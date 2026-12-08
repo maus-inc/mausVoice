@@ -52,6 +52,14 @@ export type UserPreferences = {
   /** Update channel; beta offers prereleases and may lag back to stable. */
   updateChannel: UpdateChannel;
   alwaysRequestAdminOnStartup: boolean;
+  /**
+   * Start with the dashboard hidden, reachable from the tray.
+   *
+   * Independent of operating-system auto-launch: this decides whether the
+   * dashboard appears when mausVoice launches, whoever launched it. The native
+   * startup path reads it before the renderer loads.
+   */
+  startMinimized: boolean;
   handsFreeDelayMs: Nullable<number>;
   /** Optional opt-in for activation-key + arrow style cycling while dictating. */
   inDictationStyleSwitchingEnabled: boolean;

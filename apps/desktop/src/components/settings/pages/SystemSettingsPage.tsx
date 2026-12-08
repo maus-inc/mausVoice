@@ -1,6 +1,7 @@
 import {
   BellRing,
   FileText,
+  Minimize2,
   Power,
   ShieldCheck,
   Stethoscope,
@@ -15,6 +16,7 @@ import {
   setAlwaysRequestAdminOnStartup,
   setIgnoreUpdateDialog,
 } from "../../../actions/user.actions";
+import { setStartMinimized } from "../../../actions/user-settings.actions";
 import { produceAppState, useAppStore } from "../../../store";
 import { getPlatform } from "../../../utils/platform.utils";
 import { getLogger } from "../../../utils/log.utils";
@@ -41,10 +43,13 @@ export default function SystemSettingsPage() {
     state.settings.autoLaunchEnabled,
     state.settings.autoLaunchStatus,
   ]);
-  const [ignoreUpdateDialog, alwaysRequestAdmin] = useAppStore((state) => [
-    getMyUserPreferences(state)?.ignoreUpdateDialog ?? false,
-    state.userPrefs?.alwaysRequestAdminOnStartup ?? false,
-  ]);
+  const [ignoreUpdateDialog, alwaysRequestAdmin, startMinimized] = useAppStore(
+    (state) => [
+      getMyUserPreferences(state)?.ignoreUpdateDialog ?? false,
+      state.userPrefs?.alwaysRequestAdminOnStartup ?? false,
+      getMyUserPreferences(state)?.startMinimized ?? false,
+    ],
+  );
 
   const [setupConfirmOpen, setSetupConfirmOpen] = useState(false);
   const setupRunning = useInputPermissionSetupRunning();
@@ -130,6 +135,15 @@ export default function SystemSettingsPage() {
     );
   };
 
+  const handleToggleStartMinimized = (event: ChangeEvent<HTMLInputElement>) => {
+    // `logOnRejection`, not a bare `void`: the write shows its own error
+    // snackbar and then rethrows, so the rejection has to be handled here.
+    logOnRejection(
+      setStartMinimized(event.target.checked),
+      "settings page: setStartMinimized",
+    );
+  };
+
   const handleToggleAlwaysRequestAdmin = (
     event: ChangeEvent<HTMLInputElement>,
   ) => {
@@ -154,6 +168,16 @@ export default function SystemSettingsPage() {
           checked={autoLaunchEnabled}
           disabled={autoLaunchStatus === "loading"}
           onChange={handleToggleAutoLaunch}
+        />
+        <SettingToggleRow
+          settingKey="start_minimized"
+          title={<FormattedMessage defaultMessage="Start minimized" />}
+          description={
+            <FormattedMessage defaultMessage="Start mausVoice with the dashboard hidden. Open it from the tray menu when needed." />
+          }
+          icon={<Minimize2 {...settingGlyphProps} />}
+          checked={startMinimized}
+          onChange={handleToggleStartMinimized}
         />
         {availability.always_run_as_administrator && (
           <SettingToggleRow
