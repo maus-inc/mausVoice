@@ -156,21 +156,29 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc]);
 }
 
-let table = null;
-/** CRC-32 over the PNG's own polynomial, built once and reused per byte. */
-function crc32(buffer) {
-  if (!table) {
-    table = new Int32Array(256);
-    for (let n = 0; n < 256; n += 1) {
-      let c = n;
-      for (let k = 0; k < 8; k += 1)
-        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      table[n] = c;
-    }
+/**
+ * CRC-32 over the PNG's own polynomial, computed once at load.
+ *
+ * This was a lazily-filled module-level table. A mutable module variable that some
+ * caller fills in on first use is a thing a reader has to trace to know what the next
+ * call sees; the table is 256 entries over a fixture that never changes, so it costs
+ * nothing to build it up front and keep it `const`.
+ */
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
   }
+  return table;
+})();
+
+/** CRC-32 of `buffer`, using the table above. */
+function crc32(buffer) {
   let crc = -1;
   for (let index = 0; index < buffer.length; index += 1) {
-    crc = table[(crc ^ buffer[index]) & 0xff] ^ (crc >>> 8);
+    crc = CRC_TABLE[(crc ^ buffer[index]) & 0xff] ^ (crc >>> 8);
   }
   return crc ^ -1;
 }
