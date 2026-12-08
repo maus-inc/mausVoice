@@ -37,3 +37,18 @@ The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoic
 | `pnpm gen:bindings` | The generator binary needs `libunistring.so.2`, which the sandbox sysroot does not carry. The committed `bindings.ts` already contains the Link commands. |
 
 The full `pnpm run test` pass reported one timeout in `PreviewApp.test.tsx` under load. It passed alone in under 5 seconds, and CI `Desktop TS Unit Tests` passed on the same head.
+
+## 2026-12-08: Desktop dictionary and replacement sync
+
+Ran at `b45fef6c` on Linux x86-64. The desktop Link store now projects `dictionary` and `replacements` records into `terms`, captures desktop term edits into `link_sync_records`, and backfills existing terms when the host starts.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Link host tests | `cargo test --locked --lib system::link::` | 28 passed, 0 failed |
+| Desktop Rust lib | `CARGO_BUILD_JOBS=1 cargo test --locked --lib` | 1018 passed, 55 ignored |
+| Rust clippy | `cargo clippy --locked -- -D warnings` | Clean |
+| Rust format | `cargo fmt --check` | Clean |
+
+The Link tests cover dictionary and replacement projection, term tombstones, rejection of invalid term payloads, a stale push that must not overwrite the newer projection, desktop capture, backfill, deletion tombstones, and capture before Link has an identity.
+
+Not run in this slice: Android unit tests, an install on a phone, and an end-to-end sync between the desktop host and a device.
