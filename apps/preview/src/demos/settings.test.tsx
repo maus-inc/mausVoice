@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SettingsRowDemo } from "./settings";
+import type { AiProviderSummary } from "@desktop/utils/ai-provider-summary.utils";
+import {
+  AI_POST_PROCESSING_STATES,
+  AI_TRANSCRIPTION_STATES,
+  SettingsRowDemo,
+} from "./settings";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -68,9 +74,11 @@ describe("SettingsRowDemo", () => {
   it("mounts every row shape and keeps the glyph out of the name", () => {
     act(() => {
       root.render(
-        <MemoryRouter>
-          <SettingsRowDemo />
-        </MemoryRouter>,
+        <IntlProvider locale="en" defaultLocale="en" messages={{}}>
+          <MemoryRouter>
+            <SettingsRowDemo />
+          </MemoryRouter>
+        </IntlProvider>,
       );
     });
 
@@ -115,5 +123,103 @@ describe("SettingsRowDemo", () => {
     // The row's own description does not leak into the name either.
     expect(name).not.toContain("Turns phrases");
     expect(nameOf(requireSwitch("Real-time output"))).toBe("Real-time output");
+  });
+});
+
+/**
+ * The provider-row matrix is copied from the page, and its whole value is that
+ * it shows every state at once. A state the resolver grows that this matrix
+ * does not carry would be a page shape nobody has looked at, so the count is
+ * pinned to the union rather than to a number that drifts.
+ */
+const previewKey = {
+  id: "preview-openai",
+  name: "Work OpenAI",
+  provider: "openai" as const,
+  keyFull: "sk-preview",
+  keySuffix: "9f2c",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+describe("AI provider row states", () => {
+  it("shows a row for every state the resolver can report", () => {
+    // Compile-time exhaustive mapping: every `AiProviderSummary["kind"]` must
+    // appear as a key in this record, or TypeScript flags a missing kind.
+    const byKind: Record<AiProviderSummary["kind"], AiProviderSummary> = {
+      configured: {
+        kind: "configured",
+        provider: "openai",
+        providerName: "OpenAI",
+        apiKey: previewKey,
+      },
+      "needs-reentry": {
+        kind: "needs-reentry",
+        provider: "groq",
+        providerName: "Groq",
+        apiKey: previewKey,
+      },
+      "needs-attention": {
+        kind: "needs-attention",
+        provider: "openai-compatible",
+        providerName: "OpenAI Compatible",
+        apiKey: previewKey,
+      },
+      "missing-key": { kind: "missing-key" },
+      "not-configured": { kind: "not-configured" },
+      local: { kind: "local" },
+      "unknown-provider": { kind: "unknown-provider" },
+      "unsupported-for-task": {
+        kind: "unsupported-for-task",
+        provider: "claude",
+        providerName: "Claude",
+        apiKey: previewKey,
+      },
+      loading: { kind: "loading" },
+      "needs-setup": {
+        // Only Ollama and OpenAI Compatible require an explicit model; Groq
+        // has a default and runs without one, so it is the wrong example here.
+        kind: "needs-setup",
+        provider: "ollama",
+        providerName: "Ollama",
+        apiKey: previewKey,
+      },
+      off: { kind: "off" },
+    };
+
+    // Every state in the mapping must be rendered somewhere in the matrix.
+    const allStates = [
+      ...AI_TRANSCRIPTION_STATES,
+      ...AI_POST_PROCESSING_STATES,
+    ];
+    const allKinds = new Set(allStates.map((s) => s.summary.kind));
+    expect(allKinds.size).toBe(Object.keys(byKind).length);
+    for (const state of allStates) {
+      expect(byKind[state.summary.kind]).toBeDefined();
+    }
+
+    act(() => {
+      root.render(
+        <IntlProvider locale="en" defaultLocale="en" messages={{}}>
+          <MemoryRouter>
+            <SettingsRowDemo />
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+    });
+
+    // Anchors are `setting-*` ids and a row's markup carries the state's own
+    // label twice, so match the anchor element rather than every descendant.
+    const allIds = [
+      ...AI_TRANSCRIPTION_STATES.map((s) => `preview_ai_transcription_${s.id}`),
+      ...AI_POST_PROCESSING_STATES.map(
+        (s) => `preview_ai_post_processing_${s.id}`,
+      ),
+    ];
+    const rendered = allIds.map((id) =>
+      container.querySelector(`[id="setting-${id}"]`),
+    );
+    expect(rendered.filter(Boolean)).toHaveLength(allIds.length);
   });
 });
