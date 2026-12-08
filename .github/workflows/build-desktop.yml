@@ -41,11 +41,15 @@ jobs:
     # reached it twice — macOS at 35 minutes while the arm64 pool reported
     # capacity constraints, then Linux at 35m16s — so the ceiling is 60.
     timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.4"
     permissions:
       contents: read
       actions: write
     strategy:
       fail-fast: false
+      # The same platform and architecture set the release publishes, so a
+      # target that cannot build is caught here rather than at release time.
       matrix:
         include:
           - label: macOS
@@ -54,23 +58,47 @@ jobs:
             rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             tauri_platform: macos
             node_platform: darwin
-            bundle_dir: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+            artifact_suffix: macos
             require_gpu_sidecar: true
-          - label: Windows
+          - label: Windows (x64)
             os: windows-latest
             args: ""
             rust_targets: ""
             tauri_platform: windows
             node_platform: win32
-            bundle_dir: D:\cargo\release\bundle
+            artifact_suffix: windows-x64
+            binary_format: pe
+            binary_arch: x86_64
             require_gpu_sidecar: false
-          - label: Linux
+          - label: Windows (ARM64)
+            os: windows-11-arm
+            args: ""
+            rust_targets: ""
+            tauri_platform: windows
+            node_platform: win32
+            artifact_suffix: windows-arm64
+            binary_format: pe
+            binary_arch: aarch64
+            require_gpu_sidecar: false
+          - label: Linux (x64)
             os: ubuntu-22.04
-            args: "--bundles deb"
+            args: "--bundles deb,rpm,appimage"
             rust_targets: ""
             tauri_platform: linux
             node_platform: linux
-            bundle_dir: apps/desktop/src-tauri/target/release/bundle
+            artifact_suffix: linux-x64
+            binary_format: elf
+            binary_arch: x86_64
+            require_gpu_sidecar: false
+          - label: Linux (ARM64)
+            os: ubuntu-22.04-arm
+            args: "--bundles deb,rpm,appimage"
+            rust_targets: ""
+            tauri_platform: linux
+            node_platform: linux
+            artifact_suffix: linux-arm64
+            binary_format: elf
+            binary_arch: aarch64
             require_gpu_sidecar: false
     steps:
       - name: Checkout source
@@ -98,26 +126,45 @@ jobs:
           targets: ${{ matrix.rust_targets }}
 
       - name: Ensure universal macOS Rust targets
-        if: matrix.os == 'macos-15'
+        if: matrix.tauri_platform == 'macos'
         run: |
           rustup target add aarch64-apple-darwin
           rustup target add x86_64-apple-darwin
+
+      - name: Resolve build directories (Windows)
+        if: matrix.tauri_platform == 'windows'
+        shell: pwsh
+        run: |
+          $root = if (Test-Path 'D:\') { 'D:\cargo' } else { Join-Path $env:RUNNER_TEMP 'cargo' }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          "CARGO_TARGET_DIR=$root" >> $env:GITHUB_ENV
+          "BUNDLE_DIR=$root\release\bundle" >> $env:GITHUB_ENV
+          "APP_BINARY=$root\release\mausVoice.exe" >> $env:GITHUB_ENV
+
+      - name: Resolve build directories (Unix)
+        if: matrix.tauri_platform != 'windows'
+        shell: bash
+        run: |
+          # Absolute, and CARGO_TARGET_DIR stays unset so cargo keeps its
+          # default location. A relative CARGO_TARGET_DIR would resolve against
+          # src-tauri and move the bundle out from under the upload glob.
+          if [ "${{ matrix.tauri_platform }}" = "macos" ]; then
+            root="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/universal-apple-darwin"
+          else
+            root="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target"
+          fi
+          echo "BUNDLE_DIR=$root/release/bundle" >> "$GITHUB_ENV"
+          echo "APP_BINARY=$root/release/mausVoice" >> "$GITHUB_ENV"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
         with:
           workspaces: |
-            apps/desktop/src-tauri -> target
+            apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && env.CARGO_TARGET_DIR || 'target' }}
           key: ${{ matrix.os }}-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
 
-      - name: Set Windows-only build environment
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          echo "CARGO_TARGET_DIR=D:\cargo" >> $env:GITHUB_ENV
-
       - name: Clear Node modules (Windows)
-        if: matrix.os == 'windows-latest'
+        if: matrix.tauri_platform == 'windows'
         shell: pwsh
         run: |
           if (Test-Path "node_modules") {
@@ -125,23 +172,23 @@ jobs:
           }
 
       - name: Set sidecar build environment (Linux)
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.tauri_platform == 'linux'
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=${GITHUB_WORKSPACE}/packages/rust_transcription/cmake/linux-ci-toolchain.cmake" >> "$GITHUB_ENV"
 
       - name: Set sidecar build environment (macOS)
-        if: matrix.os == 'macos-15'
+        if: matrix.tauri_platform == 'macos'
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=${GITHUB_WORKSPACE}/packages/rust_transcription/cmake/macos-ci-toolchain.cmake" >> "$GITHUB_ENV"
 
       - name: Set sidecar build environment (Windows)
-        if: matrix.os == 'windows-latest'
+        if: matrix.tauri_platform == 'windows'
         shell: pwsh
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE\packages\rust_transcription\cmake\windows-ci-toolchain.cmake" >> $env:GITHUB_ENV
 
       - name: Install system dependencies (Linux)
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.tauri_platform == 'linux'
         run: |
           ./.github/scripts/install-desktop-linux-deps.sh
 
@@ -160,8 +207,8 @@ jobs:
         env:
           TAURI_PLATFORM: ${{ matrix.tauri_platform }}
           MAUSVOICE_DESKTOP_PLATFORM: ${{ matrix.node_platform }}
-          NODE_OPTIONS: ${{ matrix.os == 'windows-latest' && '--max-old-space-size=4096' || '' }}
-        run: pnpm exec turbo run build --filter=desktop... --verbosity=2 --continue ${{ matrix.os == 'windows-latest' && '--concurrency=1' || '' }}
+          NODE_OPTIONS: ${{ matrix.tauri_platform == 'windows' && '--max-old-space-size=4096' || '' }}
+        run: pnpm exec turbo run build --filter=desktop... --verbosity=2 --continue ${{ matrix.tauri_platform == 'windows' && '--concurrency=1' || '' }}
 
       - name: Build Tauri app
         shell: bash
@@ -169,8 +216,7 @@ jobs:
           TAURI_PLATFORM: ${{ matrix.tauri_platform }}
           MAUSVOICE_DESKTOP_PLATFORM: ${{ matrix.node_platform }}
           MAUSVOICE_REQUIRE_GPU_SIDECAR: ${{ matrix.require_gpu_sidecar && 'true' || 'false' }}
-          MACOSX_DEPLOYMENT_TARGET: "13.3"
-          CMAKE_OSX_DEPLOYMENT_TARGET: "13.3"
+          CMAKE_OSX_DEPLOYMENT_TARGET: ${{ env.MACOSX_DEPLOYMENT_TARGET }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         working-directory: apps/desktop
         # This job only validates that the app compiles and bundles. It signs
@@ -182,17 +228,40 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" desktop-build pnpm run tauri build --ci --features debug-assist ${{ matrix.args }} -- --locked
 
+      - name: Verify packaged binaries match the target architecture
+        if: matrix.binary_format != ''
+        shell: bash
+        env:
+          APP_BINARY: ${{ env.APP_BINARY }}
+        run: |
+          node scripts/ci/verify-binary-arch.mjs \
+            --format "${{ matrix.binary_format }}" \
+            --arch "${{ matrix.binary_arch }}" \
+            apps/desktop/src-tauri/binaries \
+            apps/desktop/src-tauri/resources \
+            "$APP_BINARY"
+
+      - name: Verify macOS deployment target and universal slices
+        if: matrix.tauri_platform == 'macos'
+        shell: bash
+        run: |
+          node scripts/ci/verify-macos-deployment-target.mjs \
+            --min-os "$MACOSX_DEPLOYMENT_TARGET" \
+            --require-archs arm64,x86_64 \
+            "${{ env.BUNDLE_DIR }}/macos"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: mausvoice-${{ matrix.tauri_platform }}
+          name: mausvoice-${{ matrix.artifact_suffix }}
           path: |
-            ${{ matrix.bundle_dir }}/**/*.dmg
-            ${{ matrix.bundle_dir }}/**/*.app.tar.gz
-            ${{ matrix.bundle_dir }}/**/*.msi
-            ${{ matrix.bundle_dir }}/**/*.nsis.zip
-            ${{ matrix.bundle_dir }}/**/*.exe
-            ${{ matrix.bundle_dir }}/**/*.deb
-            ${{ matrix.bundle_dir }}/**/*.AppImage
-          if-no-files-found: warn
+            ${{ env.BUNDLE_DIR }}/**/*.dmg
+            ${{ env.BUNDLE_DIR }}/**/*.app.tar.gz
+            ${{ env.BUNDLE_DIR }}/**/*.msi
+            ${{ env.BUNDLE_DIR }}/**/*.nsis.zip
+            ${{ env.BUNDLE_DIR }}/**/*.exe
+            ${{ env.BUNDLE_DIR }}/**/*.deb
+            ${{ env.BUNDLE_DIR }}/**/*.rpm
+            ${{ env.BUNDLE_DIR }}/**/*.AppImage
+          if-no-files-found: error
           retention-days: 7

@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+import {
+  readMachOSlices,
+  verifyPaths,
+} from "./verify-macos-deployment-target.mjs";
+
+const CPU_TYPE_X86_64 = 0x01000007;
+const CPU_TYPE_ARM64 = 0x0100000c;
+
+const version = (text) => {
+  const [major, minor, patch = 0] = text.split(".").map(Number);
+  return (major << 16) | (minor << 8) | patch;
+};
+
+/** A 64-bit Mach-O with one LC_BUILD_VERSION command. */
+function thinMachO({ cpu, minOs }) {
+  const buffer = Buffer.alloc(32 + 24);
+  buffer.writeUInt32LE(0xfeedfacf, 0);
+  buffer.writeInt32LE(cpu, 4);
+  buffer.writeUInt32LE(1, 16);
+  buffer.writeUInt32LE(24, 20);
+  buffer.writeUInt32LE(0x32, 32);
+  buffer.writeUInt32LE(24, 36);
+  buffer.writeUInt32LE(1, 40);
+  buffer.writeUInt32LE(version(minOs), 44);
+  buffer.writeUInt32LE(version("15.0"), 48);
+  buffer.writeUInt32LE(0, 52);
+  return buffer;
+}
+
+/** A fat binary holding the given slices. */
+function fatMachO(slices) {
+  const header = Buffer.alloc(8 + slices.length * 20);
+  header.writeUInt32BE(0xcafebabe, 0);
+  header.writeUInt32BE(slices.length, 4);
+  const offsets = [];
+  let offset = header.length;
+  for (const [index, slice] of slices.entries()) {
+    offsets.push(offset);
+    const entry = 8 + index * 20;
+    header.writeInt32BE(slice.cpu, entry);
+    header.writeUInt32BE(0, entry + 4);
+    header.writeUInt32BE(offset, entry + 8);
+    header.writeUInt32BE(slice.buffer.length, entry + 12);
+    header.writeUInt32BE(3, entry + 16);
+    offset += slice.buffer.length;
+  }
+  return Buffer.concat([header, ...slices.map((slice) => slice.buffer)]);
+}
+
+const tempDirs = [];
+const fixture = (name, contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "mausvoice-macho-"));
+  tempDirs.push(dir);
+  const file = join(dir, name);
+  writeFileSync(file, contents);
+  return file;
+};
+
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("Mach-O minimum OS reader", () => {
+  it("reads a thin binary", () => {
+    const buffer = thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "13.4" });
+    assert.deepEqual(readMachOSlices(buffer), [
+      { arch: "x86_64", minOs: "13.4.0" },
+    ]);
+  });
+
+  it("reads every slice of a fat binary", () => {
+    const buffer = fatMachO([
+      {
+        cpu: CPU_TYPE_ARM64,
+        buffer: thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "11.0" }),
+      },
+      {
+        cpu: CPU_TYPE_X86_64,
+        buffer: thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "10.14" }),
+      },
+    ]);
+    assert.deepEqual(readMachOSlices(buffer), [
+      { arch: "arm64", minOs: "11.0.0" },
+      { arch: "x86_64", minOs: "10.14.0" },
+    ]);
+  });
+
+  it("returns null for a file that is not Mach-O", () => {
+    assert.equal(readMachOSlices(Buffer.from("not a binary at all")), null);
+    assert.equal(readMachOSlices(Buffer.alloc(4)), null);
+  });
+});
+
+describe("macOS bundle verification", () => {
+  it("fails a binary that requires a newer macOS than declared", async () => {
+    const file = fixture(
+      "libonnxruntime.dylib",
+      thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.4" }),
+    );
+    const problems = await verifyPaths([file], { minOs: "13.3" });
+    assert.equal(problems.length, 1);
+    assert.match(
+      problems[0],
+      /requires macOS 13\.4\.0, above the declared 13\.3/,
+    );
+  });
+
+  it("passes when every slice is at or below the declared minimum", async () => {
+    const file = fixture(
+      "libsherpa.dylib",
+      fatMachO([
+        {
+          cpu: CPU_TYPE_ARM64,
+          buffer: thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "11.0" }),
+        },
+        {
+          cpu: CPU_TYPE_X86_64,
+          buffer: thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "10.14" }),
+        },
+      ]),
+    );
+    assert.deepEqual(await verifyPaths([file], { minOs: "13.3" }), []);
+  });
+
+  it("fails a universal claim when a slice is missing", async () => {
+    const file = fixture(
+      "rust-transcription-cpu",
+      thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.3" }),
+    );
+    const problems = await verifyPaths([file], {
+      requireArchs: ["arm64", "x86_64"],
+    });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /missing x86_64 slice \(found arm64\)/);
+  });
+
+  it("walks directories and ignores non-Mach-O resources", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mausvoice-bundle-"));
+    tempDirs.push(dir);
+    mkdirSync(join(dir, "Resources"), { recursive: true });
+    writeFileSync(
+      join(dir, "Resources", "icon.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    );
+    writeFileSync(
+      join(dir, "mausVoice"),
+      fatMachO([
+        {
+          cpu: CPU_TYPE_ARM64,
+          buffer: thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.3" }),
+        },
+        {
+          cpu: CPU_TYPE_X86_64,
+          buffer: thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "13.3" }),
+        },
+      ]),
+    );
+    assert.deepEqual(
+      await verifyPaths([dir], {
+        minOs: "13.4",
+        requireArchs: ["arm64", "x86_64"],
+      }),
+      [],
+    );
+  });
+
+  it("reports a missing path instead of silently passing", async () => {
+    const problems = await verifyPaths(["/nonexistent/mausvoice.app"], {
+      minOs: "13.4",
+    });
+    assert.match(problems[0], /does not exist/);
+  });
+});

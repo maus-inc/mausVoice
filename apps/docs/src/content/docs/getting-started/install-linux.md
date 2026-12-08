@@ -5,7 +5,11 @@ sidebar:
   order: 5
 ---
 
-Linux releases include a Debian package and an AppImage. Check the latest [GitHub release](https://github.com/maus-inc/mausVoice/releases) for the filenames actually published for that version.
+Linux releases include Debian, RPM and AppImage packages for x64 and ARM64. Check the latest [GitHub release](https://github.com/maus-inc/mausVoice/releases) for the filenames actually published for that version.
+
+## Choose the architecture
+
+Run `uname -m`. A result of `x86_64` needs the x64 packages, and `aarch64` needs the ARM64 packages. The architecture is part of each filename, for example `mausVoice_0.1.6_amd64.deb` and `mausVoice-0.1.6-1.aarch64.rpm`. Installing the wrong architecture fails at the package manager and is not a supported configuration.
 
 ## Debian package
 
@@ -15,6 +19,14 @@ sudo apt-get install -f
 ```
 
 The second command resolves missing package dependencies if `dpkg` reports them. Upgrade by installing the newer package over the existing one.
+
+## RPM package
+
+```bash
+sudo dnf install ./mausVoice-*.rpm
+```
+
+`dnf` resolves the declared dependencies and refuses a package built for another architecture. On openSUSE, use `sudo zypper install ./mausVoice-*.rpm`. If the desktop session is missing WebKitGTK 4.1, install the distribution package that provides it (`webkit2gtk4.1` on Fedora, `libwebkit2gtk-4_1-0` on openSUSE) before launching mausVoice.
 
 ## AppImage
 

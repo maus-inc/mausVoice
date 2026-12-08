@@ -372,6 +372,118 @@ describe("updater manifest builder", () => {
     );
   });
 
+  it("emits per-architecture keys when Windows ships x64 and ARM64", () => {
+    const manifest = buildManifestWithPlatforms(
+      {
+        "win-x64/mausVoice_0.1.7_x64-setup.nsis.zip": "x64-bundle",
+        "win-x64/mausVoice_0.1.7_x64-setup.nsis.zip.sig": "x64-signature\n",
+        "win-arm64/mausVoice_0.1.7_arm64-setup.nsis.zip": "arm64-bundle",
+        "win-arm64/mausVoice_0.1.7_arm64-setup.nsis.zip.sig":
+          "arm64-signature\n",
+      },
+      [
+        "windows-aarch64",
+        "windows-aarch64-nsis",
+        "windows-x86_64",
+        "windows-x86_64-nsis",
+      ],
+    );
+    // The two architectures must never collapse onto one key: an ARM64 client
+    // that resolved the x64 bundle would download a binary it cannot run.
+    assert.equal(
+      manifest.platforms["windows-x86_64-nsis"].signature,
+      "x64-signature",
+    );
+    assert.equal(
+      manifest.platforms["windows-aarch64-nsis"].signature,
+      "arm64-signature",
+    );
+    assert.match(
+      manifest.platforms["windows-aarch64"].url,
+      /arm64-setup\.nsis\.zip$/,
+    );
+    assert.match(
+      manifest.platforms["windows-x86_64"].url,
+      /x64-setup\.nsis\.zip$/,
+    );
+  });
+
+  it("keeps the MSI bare-fallback precedence per Windows architecture", () => {
+    const manifest = buildManifestWithPlatforms(
+      {
+        "win/mausVoice_0.1.7_arm64_en-US.msi.zip": "arm64-msi",
+        "win/mausVoice_0.1.7_arm64_en-US.msi.zip.sig": "arm64-msi-sig\n",
+        "win/mausVoice_0.1.7_arm64-setup.nsis.zip": "arm64-nsis",
+        "win/mausVoice_0.1.7_arm64-setup.nsis.zip.sig": "arm64-nsis-sig\n",
+      },
+      ["windows-aarch64", "windows-aarch64-msi", "windows-aarch64-nsis"],
+    );
+    assert.equal(
+      manifest.platforms["windows-aarch64"].signature,
+      "arm64-msi-sig",
+    );
+  });
+
+  it("emits per-architecture keys when Linux ships x64 and ARM64", () => {
+    const manifest = buildManifestWithPlatforms(
+      {
+        "linux-x64/mausVoice_0.1.7_amd64.AppImage": "x64-bundle",
+        "linux-x64/mausVoice_0.1.7_amd64.AppImage.sig": "x64-signature\n",
+        "linux-arm64/mausVoice_0.1.7_aarch64.AppImage": "arm64-bundle",
+        "linux-arm64/mausVoice_0.1.7_aarch64.AppImage.sig": "arm64-signature\n",
+      },
+      [
+        "linux-aarch64",
+        "linux-aarch64-appimage",
+        "linux-x86_64",
+        "linux-x86_64-appimage",
+      ],
+    );
+    assert.equal(
+      manifest.platforms["linux-aarch64-appimage"].signature,
+      "arm64-signature",
+    );
+    assert.equal(
+      manifest.platforms["linux-x86_64-appimage"].signature,
+      "x64-signature",
+    );
+  });
+
+  it("refuses a bundle whose architecture token it cannot read", () => {
+    // A `.AppImage` that names an unsupported architecture must fail the
+    // release. Publishing it under a guessed key would hand a RISC-V user an
+    // x86_64 or ARM64 binary.
+    assert.throws(
+      () =>
+        buildManifestWithPlatforms(
+          {
+            "linux/mausVoice_0.1.7_riscv64.AppImage": "riscv-bundle",
+            "linux/mausVoice_0.1.7_riscv64.AppImage.sig": "riscv-sig\n",
+          },
+          [],
+        ),
+      /Cannot determine the architecture/,
+    );
+  });
+
+  it("refuses two signed bundles of one type and architecture", () => {
+    // Both a `.AppImage` and its `.AppImage.tar.gz` signed for the same
+    // architecture leaves the updater's download target ambiguous.
+    assert.throws(
+      () =>
+        buildManifestWithPlatforms(
+          {
+            "linux/mausVoice_0.1.7_amd64.AppImage": "appimage",
+            "linux/mausVoice_0.1.7_amd64.AppImage.sig": "sig-a\n",
+            "linux/mausVoice_0.1.7_amd64.AppImage.tar.gz": "appimage-tar",
+            "linux/mausVoice_0.1.7_amd64.AppImage.tar.gz.sig": "sig-b\n",
+          },
+          [],
+        ),
+      /Multiple signed lin-appimage bundles for x86_64/,
+    );
+  });
+
   it("refuses to publish a bundle whose signature is missing", () => {
     const artifacts = makeArtifacts({
       "mac/mausVoice.app.tar.gz": "mac-bundle",

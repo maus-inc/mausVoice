@@ -14,6 +14,12 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import {
+  archLabel,
+  archRank,
+  collectDownloads,
+  groupDownloads,
+} from "./release-artifacts.mjs";
 import { normalizeReleaseNotes } from "./release-notes.mjs";
 
 const artifactsRoot = path.resolve(process.env.ARTIFACTS_DIR ?? "dist");
@@ -52,50 +58,6 @@ const MAUSVOICE_LOGO = `https://raw.githubusercontent.com/${owner}/${repo}/main/
 function assetUrl(basename) {
   const encoded = encodeURIComponent(basename);
   return `https://github.com/${owner}/${repo}/releases/download/${tag}/${encoded}`;
-}
-
-async function collectFiles(dir) {
-  const out = [];
-  const queue = [dir];
-  while (queue.length) {
-    const current = queue.pop();
-    const entries = await fs
-      .readdir(current, { withFileTypes: true })
-      .catch(() => []);
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) queue.push(full);
-      else if (entry.isFile()) out.push(full);
-    }
-  }
-  return out;
-}
-
-function classify(fileName) {
-  const lower = fileName.toLowerCase();
-  // Detached minisign signatures are never downloadable installers — skip
-  // them so a `mausVoice_x.x.x_x64-setup.exe.sig` isn't offered as a Windows
-  // installer download.
-  if (lower.endsWith(".sig")) return null;
-  if (lower.endsWith(".app.tar.gz"))
-    return { platform: "macOS", kind: "app", label: "macOS app archive" };
-  if (lower.endsWith(".dmg"))
-    return { platform: "macOS", kind: "dmg", label: "macOS DMG (.dmg)" };
-  if (lower.endsWith(".exe"))
-    return {
-      platform: "Windows",
-      kind: "installer",
-      label: "Windows installer (.exe)",
-    };
-  if (lower.endsWith(".msi"))
-    return { platform: "Windows", kind: "msi", label: "Windows MSI (.msi)" };
-  if (lower.endsWith(".appimage"))
-    return { platform: "Linux", kind: "appimage", label: "Linux AppImage" };
-  if (lower.endsWith(".deb"))
-    return { platform: "Linux", kind: "deb", label: "Linux DEB (.deb)" };
-  if (lower.endsWith(".rpm"))
-    return { platform: "Linux", kind: "rpm", label: "Linux RPM (.rpm)" };
-  return null;
 }
 
 function markdownLink(label, url) {
@@ -153,33 +115,58 @@ async function autoNotes() {
   }
 }
 
-const files = await collectFiles(artifactsRoot);
-const downloads = [];
-for (const file of files) {
-  const rel = path
-    .relative(artifactsRoot, file)
-    .split(path.sep)
-    .join(path.posix.sep);
-  const info = classify(path.basename(file));
-  if (!info) continue;
-  downloads.push({ ...info, rel, basename: path.basename(file) });
-}
+const downloads = await collectDownloads(artifactsRoot);
 
-const win =
-  downloads.find((d) => d.platform === "Windows" && d.kind === "installer") ??
-  downloads.find((d) => d.platform === "Windows");
-const mac =
-  downloads.find((d) => d.platform === "macOS" && d.kind === "dmg") ??
-  downloads.find((d) => d.platform === "macOS");
-const linDeb = downloads.find(
-  (d) => d.platform === "Linux" && d.kind === "deb",
-);
-const linAppImage = downloads.find(
-  (d) => d.platform === "Linux" && d.kind === "appimage",
-);
-const linRpm = downloads.find(
-  (d) => d.platform === "Linux" && d.kind === "rpm",
-);
+const githubBase = `https://github.com/${owner}/${repo}`;
+const releasesUrl = `${githubBase}/releases`;
+const licenceUrl = `${githubBase}/blob/main/LICENCE`;
+
+const PLATFORM_ORDER = ["macOS", "Windows", "Linux"];
+const groups = groupDownloads(downloads);
+
+const firstOfKind = (list, kind) => list.find((entry) => entry.kind === kind);
+
+const macDownloads = groups.get("macOS");
+const macArch = macDownloads
+  ? [...macDownloads.keys()].sort((a, b) => archRank(a) - archRank(b))[0]
+  : null;
+const macList = macArch ? macDownloads.get(macArch) : [];
+const macInstaller =
+  firstOfKind(macList, "dmg") ?? firstOfKind(macList, "app") ?? macList[0];
+
+/**
+ * One chip per platform. When a platform ships more than one architecture the
+ * chip opens the release page rather than a single asset, because linking a
+ * generic "Windows" chip at the x64 installer would silently send an ARM64
+ * user the wrong binary.
+ */
+function platformChip(platform, badge) {
+  const byArch = groups.get(platform);
+  if (!byArch) return null;
+  const arches = [...byArch.keys()].sort((a, b) => archRank(a) - archRank(b));
+  const archText = arches.map(archLabel).join(" and ");
+  const all = [...byArch.values()].flat();
+  const installer =
+    platform === "Windows"
+      ? (firstOfKind(all, "installer") ?? firstOfKind(all, "msi"))
+      : platform === "Linux"
+        ? (firstOfKind(all, "appimage") ??
+          firstOfKind(all, "deb") ??
+          firstOfKind(all, "rpm"))
+        : firstOfKind(all, "dmg");
+  if (arches.length === 1 && installer) {
+    return houseBadge(
+      badge,
+      `Download mausVoice for ${platform} (${archText})`,
+      assetUrl(installer.basename),
+    );
+  }
+  return houseBadge(
+    badge,
+    `Download mausVoice for ${platform} (${archText})`,
+    `${githubBase}/releases/tag/${tag}`,
+  );
+}
 
 let notes = normalizeReleaseNotes(customNotes);
 if (!notes) notes = normalizeReleaseNotes(await autoNotes());
@@ -192,38 +179,19 @@ if (process.env.RELEASE_NOTES_FILE) {
   await fs.writeFile(notesPath, notes, "utf8");
 }
 
-const githubBase = `https://github.com/${owner}/${repo}`;
-const releasesUrl = `${githubBase}/releases`;
-const licenceUrl = `${githubBase}/blob/main/LICENCE`;
-
 const downloadChips = [
-  ...(mac
+  ...(macInstaller
     ? [
         houseBadge(
           "macos",
-          "Download mausVoice for macOS",
-          assetUrl(mac.basename),
+          `Download mausVoice for macOS (${archLabel(macArch)})`,
+          assetUrl(macInstaller.basename),
         ),
       ]
     : []),
-  ...(win
-    ? [
-        houseBadge(
-          "windows",
-          "Download mausVoice for Windows",
-          assetUrl(win.basename),
-        ),
-      ]
-    : []),
-  ...(linDeb || linAppImage || linRpm
-    ? [
-        houseBadge(
-          "linux",
-          "Download mausVoice for Linux",
-          assetUrl((linAppImage ?? linDeb ?? linRpm).basename),
-        ),
-      ]
-    : []),
+  ...["Windows", "Linux"]
+    .map((platform) => platformChip(platform, platform.toLowerCase()))
+    .filter(Boolean),
 ];
 
 const body = [
@@ -254,24 +222,26 @@ const body = [
   ...(downloadChips.length
     ? [`<p align="center">`, ...downloadChips.map((b) => `  ${b}`), `</p>`, ""]
     : []),
-  "| Platform | Package |",
-  "| --- | --- |",
-  ...(mac
-    ? [`| macOS | ${markdownLink(mac.basename, assetUrl(mac.basename))} |`]
-    : []),
-  ...(win
-    ? [`| Windows | ${markdownLink(win.basename, assetUrl(win.basename))} |`]
-    : []),
-  ...(linDeb || linAppImage || linRpm
-    ? [
-        `| Linux | ${[linDeb, linAppImage, linRpm]
-          .filter(Boolean)
-          .map((d) => markdownLink(d.basename, assetUrl(d.basename)))
-          .join(" · ")} |`,
-      ]
-    : []),
+  "| Platform | Architecture | Package |",
+  "| --- | --- | --- |",
+  ...PLATFORM_ORDER.flatMap((platform) => {
+    const byArch = groups.get(platform);
+    if (!byArch) return [];
+    return [...byArch.keys()]
+      .sort((a, b) => archRank(a) - archRank(b))
+      .map((arch) => {
+        const packages = byArch
+          .get(arch)
+          .filter((entry) => entry.kind !== "app")
+          .map((entry) =>
+            markdownLink(entry.basename, assetUrl(entry.basename)),
+          )
+          .join(" · ");
+        return `| ${platform} | ${archLabel(arch)} | ${packages} |`;
+      });
+  }),
   "",
-  ...(!mac || !win || !(linDeb || linAppImage)
+  ...(PLATFORM_ORDER.some((platform) => !groups.has(platform))
     ? [
         "> Some platform packages may be missing if a matrix build failed. Check the run log for details.",
         "",
@@ -283,9 +253,11 @@ const body = [
     ? "This is an **unsigned pre-release** build for personal testing. No code signing or notarization."
     : "Unsigned, self-built binaries for personal use. No code signing or notarization.",
   "",
-  '- **macOS** — right-click the `.dmg`, choose **Open**, then confirm. The first launch bypasses the "unidentified developer" warning.',
-  "- **Windows** — SmartScreen may warn about an unknown publisher. Click **More info → Run anyway**.",
-  "- **Linux** — install the `.deb` with `sudo dpkg -i <file>.deb`, or mark the AppImage executable and run it.",
+  '- **macOS.** The DMG is universal, so it runs natively on Apple Silicon and Intel. Right-click the `.dmg`, choose **Open**, then confirm. The first launch bypasses the "unidentified developer" warning.',
+  "- **Windows.** Pick the installer that matches your processor. Settings → System → About shows **ARM-based** or **x64**. SmartScreen may warn about an unknown publisher. Click **More info → Run anyway**.",
+  "- **Linux.** The `.deb` installs with `sudo dpkg -i <file>.deb` and `sudo apt-get install -f`. The `.rpm` installs with `sudo dnf install <file>.rpm` or `sudo zypper install <file>.rpm`. The AppImage runs after `chmod +x <file>.AppImage`.",
+  "",
+  "> An ARM64 package only runs on ARM64 systems, and an x64 package only on x64 systems. Check `uname -m` on Linux (`x86_64` or `aarch64`) before choosing.",
   "",
   "> You'll need your own transcription (Deepgram) and cleanup (Groq) API keys on first launch. Keys stay on your machine, encrypted.",
   "",

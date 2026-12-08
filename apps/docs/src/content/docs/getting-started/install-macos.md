@@ -7,6 +7,8 @@ sidebar:
 
 Current public artifacts are intentionally unsigned and are not notarized. macOS therefore requires an explicit first-open confirmation even when the download is valid.
 
+Releases need macOS 13.4 or newer. The bundled ONNX Runtime is built against that version, so an older system cannot load the local transcription engine. One universal disk image covers both Apple Silicon and Intel, and macOS picks the matching slice when the app launches.
+
 ## Disk image
 
 1. Open the latest [mausVoice release](https://github.com/maus-inc/mausVoice/releases) and download the macOS `.dmg`.

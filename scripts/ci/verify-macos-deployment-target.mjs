@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+
+// Checks the Mach-O load commands of every binary in a macOS bundle.
+//
+// Two facts decide whether a macOS build runs on the version it claims to
+// support, and neither is visible from `tauri.conf.json`:
+//
+// 1. `LC_BUILD_VERSION`/`LC_VERSION_MIN_MACOSX` records the oldest OS each
+//    image will load on. dyld refuses an image whose minimum is newer than the
+//    running system, so one dependency built against a newer SDK raises the
+//    real floor above the configured deployment target. ONNX Runtime 1.23.2 is
+//    built with a 13.4 minimum while the project declared 13.3, which is how
+//    this check came to exist.
+// 2. A universal build has to contain both slices. A sidecar that lost its
+//    x86_64 half still packages and still runs on Apple Silicon.
+//
+// Usage:
+//   node scripts/ci/verify-macos-deployment-target.mjs \
+//     --min-os 13.4 --require-archs arm64,x86_64 <path> [<path>...]
+
+import { promises as fs } from "node:fs";
+import path from "node:path";
+
+import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
+
+export { isDirectInvocation };
+
+const FAT_MAGIC = 0xcafebabe;
+const FAT_MAGIC_64 = 0xcafebabf;
+const MH_MAGIC_64 = 0xfeedfacf;
+const MH_CIGAM_64 = 0xcffaedfe;
+const LC_VERSION_MIN_MACOSX = 0x24;
+const LC_BUILD_VERSION = 0x32;
+
+const CPU_ARCH_ABI64 = 0x01000000;
+const CPU_TYPE_X86_64 = CPU_ARCH_ABI64 | 7;
+const CPU_TYPE_ARM64 = CPU_ARCH_ABI64 | 12;
+
+const ARCH_NAMES = new Map([
+  [CPU_TYPE_X86_64, "x86_64"],
+  [CPU_TYPE_ARM64, "arm64"],
+]);
+
+const formatVersion = (value) =>
+  `${value >>> 16}.${(value >>> 8) & 0xff}.${value & 0xff}`;
+
+const readSliceHeaders = (buffer, offset, is64) => {
+  const cpuType = buffer.readInt32LE(offset + 4);
+  const commandCount = buffer.readUInt32LE(offset + 16);
+  let cursor = offset + (is64 ? 32 : 28);
+  const versions = [];
+  for (let index = 0; index < commandCount; index += 1) {
+    const command = buffer.readUInt32LE(cursor);
+    const commandSize = buffer.readUInt32LE(cursor + 4);
+    if (commandSize === 0) break;
+    if (command === LC_BUILD_VERSION) {
+      versions.push(formatVersion(buffer.readUInt32LE(cursor + 12)));
+    } else if (command === LC_VERSION_MIN_MACOSX) {
+      versions.push(formatVersion(buffer.readUInt32LE(cursor + 8)));
+    }
+    cursor += commandSize;
+  }
+  return {
+    arch: ARCH_NAMES.get(cpuType) ?? `cpu-0x${cpuType.toString(16)}`,
+    minOs: versions.length ? versions[0] : null,
+  };
+};
+
+/**
+ * Reads the architecture and minimum macOS version of every slice in a
+ * Mach-O file.
+ *
+ * Returns null when the buffer is not Mach-O (an icon, a text file, a script).
+ */
+export function readMachOSlices(buffer) {
+  if (buffer.length < 8) return null;
+  const magic = buffer.readUInt32BE(0);
+  if (magic === FAT_MAGIC || magic === FAT_MAGIC_64) {
+    const count = buffer.readUInt32BE(4);
+    const entrySize = magic === FAT_MAGIC ? 20 : 32;
+    const slices = [];
+    for (let index = 0; index < count; index += 1) {
+      const entry = 8 + index * entrySize;
+      const offset =
+        magic === FAT_MAGIC
+          ? buffer.readUInt32BE(entry + 8)
+          : Number(buffer.readBigUInt64BE(entry + 8));
+      slices.push(readSliceHeaders(buffer, offset, true));
+    }
+    return slices;
+  }
+  const littleEndianMagic = buffer.readUInt32LE(0);
+  if (littleEndianMagic === MH_MAGIC_64 || magic === MH_MAGIC_64) {
+    return [readSliceHeaders(buffer, 0, true)];
+  }
+  // MH_CIGAM_64 is the same header read the other way round.
+  if (littleEndianMagic === MH_CIGAM_64) {
+    return [readSliceHeaders(buffer, 0, true)];
+  }
+  return null;
+}
+
+const compareVersions = (left, right) => {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+};
+
+/**
+ * Inspects one file and returns a list of problem descriptions.
+ *
+ * @param {string} file
+ * @param {{minOs?: string, requireArchs?: string[]}} options
+ */
+export async function inspectFile(file, options) {
+  let buffer;
+  try {
+    buffer = await fs.readFile(file);
+  } catch (error) {
+    return [`${file}: cannot read (${error.code ?? error.message})`];
+  }
+  const slices = readMachOSlices(buffer);
+  if (!slices) return [];
+
+  const problems = [];
+  const archs = new Set(slices.map((slice) => slice.arch));
+  if (options.requireArchs?.length) {
+    for (const arch of options.requireArchs) {
+      if (!archs.has(arch)) {
+        problems.push(
+          `${file}: missing ${arch} slice (found ${[...archs].join(", ") || "none"})`,
+        );
+      }
+    }
+  }
+  if (options.minOs) {
+    for (const slice of slices) {
+      if (slice.minOs && compareVersions(slice.minOs, options.minOs) > 0) {
+        problems.push(
+          `${file}: ${slice.arch} slice requires macOS ${slice.minOs}, above the declared ${options.minOs}`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+async function collectPaths(targets) {
+  const files = [];
+  const queue = [...targets];
+  while (queue.length) {
+    const current = queue.pop();
+    const stats = await fs.stat(current).catch(() => null);
+    if (!stats) {
+      files.push({ missing: current });
+      continue;
+    }
+    if (stats.isDirectory()) {
+      for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+        queue.push(path.join(current, entry.name));
+      }
+    } else if (stats.isFile()) {
+      files.push({ file: current });
+    }
+  }
+  return files;
+}
+
+/** Runs the check over a set of files and directories. */
+export async function verifyPaths(targets, options) {
+  const problems = [];
+  for (const entry of await collectPaths(targets)) {
+    if (entry.missing) {
+      problems.push(`${entry.missing}: does not exist`);
+      continue;
+    }
+    problems.push(...(await inspectFile(entry.file, options)));
+  }
+  return problems;
+}
+
+function parseArguments(argv) {
+  const options = { requireArchs: [] };
+  const targets = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === "--min-os") {
+      options.minOs = argv[index + 1];
+      index += 1;
+    } else if (argument === "--require-archs") {
+      options.requireArchs = argv[index + 1].split(",").filter(Boolean);
+      index += 1;
+    } else {
+      targets.push(argument);
+    }
+  }
+  return { options, targets };
+}
+
+async function main() {
+  const { options, targets } = parseArguments(process.argv.slice(2));
+  if (!options.minOs && options.requireArchs.length === 0) {
+    throw new Error(
+      "Nothing to check: pass --min-os <version> and/or --require-archs <list>.",
+    );
+  }
+  if (targets.length === 0) {
+    throw new Error("Pass at least one file or directory to inspect.");
+  }
+  const problems = await verifyPaths(targets, options);
+  if (problems.length > 0) {
+    console.error(
+      `macOS bundle check failed:\n${problems.map((line) => `- ${line}`).join("\n")}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  console.log(
+    `macOS bundle check passed (${targets.length} path(s), minimum ${options.minOs ?? "unchecked"}).`,
+  );
+}
+
+await runIfDirect(import.meta.url, process.argv[1], main);

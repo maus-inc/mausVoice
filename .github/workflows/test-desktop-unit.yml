@@ -69,6 +69,19 @@ on:
       - "scripts/ci/release-cask-workflow.test.mjs"
       - "homebrew-mausvoice/**"
       - "scripts/ci/release-notes.test.mjs"
+      - "scripts/ci/release-body.test.mjs"
+      - "scripts/ci/generate-release-body.mjs"
+      - "scripts/ci/release-artifacts.mjs"
+      - "scripts/ci/updater-manifest.test.mjs"
+      - "scripts/ci/build-updater-manifest.mjs"
+      - "scripts/ci/verify-release-artifacts.test.mjs"
+      - "scripts/ci/verify-release-artifacts.mjs"
+      - "scripts/ci/verify-binary-arch.test.mjs"
+      - "scripts/ci/verify-binary-arch.mjs"
+      - "scripts/ci/verify-macos-deployment-target.test.mjs"
+      - "scripts/ci/verify-macos-deployment-target.mjs"
+      - "scripts/ci/macos-deployment-target.test.mjs"
+      - "scripts/ci/direct-invocation.mjs"
       - "scripts/ci/verify-sherpa-archives.test.mjs"
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
       - "scripts/ci/verify-wait-for-truthy.test.mjs"
@@ -323,18 +336,26 @@ jobs:
       - name: Test workflow action pin guard
         run: node --test scripts/ci/check-workflow-pins.test.mjs
       - name: Test the release script guards
-        # `release.yml` runs these four scripts but none of their guards, so a
-        # change to the release input validation, the notes builder, the dev
-        # surface config or the sherpa archive check would have shipped on the
-        # strength of the script's own exit code alone. All four are plain
-        # `node --test` with no workspace dependency, which is why they belong
-        # on this job rather than one that installs pnpm.
+        # `release.yml` runs these scripts but not all of their guards, so a
+        # change to the release input validation, the notes builder, the
+        # release body, the updater manifest, the artifact guard, the binary
+        # architecture check, the macOS bundle check or the sherpa archive
+        # check would have shipped on the strength of the script's own exit
+        # code alone. All of them are plain `node --test` with no workspace
+        # dependency, which is why they belong on this job rather than one
+        # that installs pnpm.
         run: |
           node --test scripts/ci/validate-release-inputs.test.mjs
           node --test scripts/ci/render-cask.test.mjs
           node --test scripts/ci/publish-cask.test.mjs
           node --test scripts/ci/release-cask-workflow.test.mjs
           node --test scripts/ci/release-notes.test.mjs
+          node --test scripts/ci/release-body.test.mjs
+          node --test scripts/ci/updater-manifest.test.mjs
+          node --test scripts/ci/verify-release-artifacts.test.mjs
+          node --test scripts/ci/verify-binary-arch.test.mjs
+          node --test scripts/ci/verify-macos-deployment-target.test.mjs
+          node --test scripts/ci/macos-deployment-target.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
       - name: Test workspace hygiene guards
         # This suite reads the repository rather than a build output. It rejects
