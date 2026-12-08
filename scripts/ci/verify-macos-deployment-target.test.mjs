@@ -126,6 +126,20 @@ describe("macOS bundle verification", () => {
     assert.deepEqual(await verifyPaths([file], { minOs: "13.3" }), []);
   });
 
+  it("fails a slice that carries no deployment version", async () => {
+    // A binary linked without LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX has an
+    // unreadable floor. Skipping it let the bundle pass with a slice nobody
+    // checked, which is the same vacuous pass as an empty bundle.
+    const header = Buffer.alloc(32);
+    header.writeUInt32LE(0xfeedfacf, 0);
+    header.writeInt32LE(CPU_TYPE_ARM64, 4);
+    header.writeUInt32LE(0, 16);
+    const file = fixture("libunversioned.dylib", header);
+    const problems = await verifyPaths([file], { minOs: "13.3" });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /carries no deployment version/);
+  });
+
   it("fails a universal claim when a slice is missing", async () => {
     const file = fixture(
       "rust-transcription-cpu",

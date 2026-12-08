@@ -70,9 +70,13 @@ describe("required release artifact guard", () => {
       new URL("../../.github/workflows/release.yml", import.meta.url),
       "utf8",
     );
-    const publishBlock = /files: \|\n((?:\s+\S.*\n)+)/.exec(workflow);
+    // The block scalar ends at the first line indented less than its own
+    // content, so a glob that appears in a later step cannot satisfy the check.
+    const publishBlock = /^(\s+)files: \|\n((?:\1\s+.*\n|\s*\n)*)/m.exec(
+      workflow,
+    );
     assert.ok(publishBlock, "release.yml has no files: list to publish");
-    const globs = publishBlock[1];
+    const globs = publishBlock[2];
 
     const globsFor = {
       dmg: "dist/**/*.dmg",

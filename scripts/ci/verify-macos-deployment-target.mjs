@@ -119,14 +119,24 @@ const archProblems = (file, archs, requireArchs) =>
         `${file}: missing ${arch} slice (found ${[...archs].join(", ") || "none"})`,
     );
 
-/** One line per slice built against a newer macOS than the bundle declares. */
+/**
+ * One line per slice whose floor is above the declared one, or whose floor
+ * cannot be read at all. A slice that carries neither deployment-version load
+ * command would otherwise drop out of the check and the bundle would pass with
+ * an unverified binary inside it.
+ */
 const minOsProblems = (file, slices, minOs) =>
-  slices
-    .filter((slice) => slice.minOs && compareVersions(slice.minOs, minOs) > 0)
-    .map(
-      (slice) =>
-        `${file}: ${slice.arch} slice requires macOS ${slice.minOs}, above the declared ${minOs}`,
-    );
+  slices.flatMap((slice) => {
+    if (!slice.minOs)
+      return [
+        `${file}: ${slice.arch} slice carries no deployment version, so the declared ${minOs} floor cannot be checked`,
+      ];
+    return compareVersions(slice.minOs, minOs) > 0
+      ? [
+          `${file}: ${slice.arch} slice requires macOS ${slice.minOs}, above the declared ${minOs}`,
+        ]
+      : [];
+  });
 
 /**
  * Inspects one file and returns its problem descriptions, or `null` when the
