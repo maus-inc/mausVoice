@@ -117,7 +117,18 @@ const PLATFORM_MATCHERS = {
   linux: /linux|ubuntu/i,
   macos: /macos|mac os|osx/i,
   windows: /windows|win32/i,
-  windowsArm64: /windows|win32/i,
+  // The x64 matcher matches every Windows step, so this one has to name the
+  // ARM runner or step. Without it, handing the ARM64 toolchain to the x64 leg
+  // and the x64 toolchain to the ARM64 leg both pass while the ARM64 baseline
+  // goes unverified.
+  windowsArm64: /windows.*arm|win32.*arm|arm.*windows/i,
+};
+
+// Representative owning contexts, so the ARM64 matcher is shown to separate the
+// two Windows legs rather than merely matching `windows`.
+const WINDOWS_CONTEXTS = {
+  arm64: "- name: Build (Windows ARM64) runs-on: windows-11-arm",
+  x64: "- name: Build (Windows x64) runs-on: windows-2022",
 };
 
 const owningContext = (lines, index) => {
@@ -196,6 +207,12 @@ const WORKFLOW_TOOLCHAINS = {
 };
 
 describe("transcription sidecar CPU baseline", () => {
+  it("separates the Windows ARM64 context from the x64 one", () => {
+    assert.match(WINDOWS_CONTEXTS.arm64, PLATFORM_MATCHERS.windowsArm64);
+    assert.doesNotMatch(WINDOWS_CONTEXTS.x64, PLATFORM_MATCHERS.windowsArm64);
+    assert.match(WINDOWS_CONTEXTS.x64, PLATFORM_MATCHERS.windows);
+  });
+
   for (const [platform, path] of Object.entries(X86_TOOLCHAINS)) {
     it(`disables native tuning in the ${platform} toolchain`, () => {
       const assignments = optionAssignments(

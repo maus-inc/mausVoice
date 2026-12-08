@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -59,6 +60,35 @@ describe("required release artifact guard", () => {
       "an ARM64-less release must be refused",
     );
     assert.ok(missing.some((line) => line.startsWith("Linux ARM64")));
+  });
+
+  it("publishes every kind the completeness guard requires", () => {
+    // The guard reads the downloaded artifacts, so it stays green while the
+    // release step uploads a narrower set. That is how the RPM check passed
+    // for a matrix that built RPMs and never published them.
+    const workflow = readFileSync(
+      new URL("../../.github/workflows/release.yml", import.meta.url),
+      "utf8",
+    );
+    const publishBlock = /files: \|\n((?:\s+\S.*\n)+)/.exec(workflow);
+    assert.ok(publishBlock, "release.yml has no files: list to publish");
+    const globs = publishBlock[1];
+
+    const globsFor = {
+      dmg: "dist/**/*.dmg",
+      app: "dist/**/*.app.tar.gz",
+      installer: "dist/**/*.exe",
+      msi: "dist/**/*.msi",
+      deb: "dist/**/*.deb",
+      rpm: "dist/**/*.rpm",
+      appimage: "dist/**/*.AppImage",
+    };
+    for (const kind of new Set(REQUIRED_TARGETS.flatMap((t) => t.kinds))) {
+      assert.ok(
+        globs.includes(globsFor[kind]),
+        `release.yml builds ${kind} artifacts but does not publish ${globsFor[kind]}`,
+      );
+    }
   });
 
   it("requires a package for every architecture the matrix declares", () => {

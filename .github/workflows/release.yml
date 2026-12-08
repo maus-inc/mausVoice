@@ -531,6 +531,9 @@ jobs:
           MAUSVOICE_DESKTOP_PLATFORM: ${{ matrix.node_platform }}
           MAUSVOICE_REQUIRE_GPU_SIDECAR: ${{ matrix.require_gpu_sidecar && 'true' || 'false' }}
           CMAKE_OSX_DEPLOYMENT_TARGET: ${{ env.MACOSX_DEPLOYMENT_TARGET }}
+          # AppImage packaging mounts a squashfs image, and the hosted Linux
+          # runners expose no FUSE, so the tool has to unpack itself instead.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
           # Dispatcher prereleases opt into the compile-time DevTools surface
@@ -910,6 +913,7 @@ jobs:
             dist/**/*.nsis.zip
             dist/**/*.exe
             dist/**/*.deb
+            dist/**/*.rpm
             dist/**/*.AppImage
             dist/**/*.AppImage.tar.gz
             dist/**/*.sig
