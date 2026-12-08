@@ -3250,7 +3250,15 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
     } = placement;
     // Remembered for the parked measure in `tick_crossing`, which runs after the drag
     // has already been released and cannot ask the placement again.
-    state.parked_edge_mask.set(edge_mask);
+    //
+    // Only from an *active-drag* placement. This function also runs while the release
+    // settle plays out, and a settling pill sits where the ease put it -- often right on
+    // a monitor seam -- so the mask taken then would open edges the drag never touched
+    // and the parked measure would treat the seam as a wall. The mask describes the
+    // arrangement the drag ended in, and only the drag frame knows that.
+    if dragging {
+        state.parked_edge_mask.set(edge_mask);
+    }
     let output = state.drag_motion.borrow_mut().advance(&DragFrame {
         pointer_x: cursor.x as f64,
         pointer_y: cursor.y as f64,
@@ -3511,20 +3519,35 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         monitor.height,
     );
     let now = drag_now();
+    // The origin is recorded *before* the gate, not after it. `note_measured_origin`
+    // copies `origin` at the moment the contact is measured, so on the first poll it
+    // copied the NaN default and every later `stale_since_poll` answered "not stale" --
+    // the re-home was dead code that looked alive, and no static check could see it.
+    // Recording the position first is what makes that copy meaningful.
+    //
+    // It also has to run every frame rather than inside the gate, for the same reason:
+    // `note_travel` measures lean from `travel_from` and does not set `origin`, so a
+    // frame that skipped this line would leave `origin` pointing at an older position
+    // than the lean it just measured.
+    state
+        .boundary
+        .borrow()
+        .note_origin(pill_rect.x, pill_rect.y);
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        // The origin this measurement belongs to: `note_origin` below records where
-        // the pill is on every frame, and pointing at it here is what lets the re-home
-        // test ask "has the pill left the place this was measured" rather than "did it
-        // move since the previous frame", which every drag frame would answer yes to.
+        // The origin this measurement belongs to: `note_origin` above records where the
+        // pill is on every frame, and pointing at it here is what lets the re-home test
+        // ask "has the pill left the place this was measured" rather than "did it move
+        // since the previous frame", which every drag frame would answer yes to.
         //
-        // `note_origin` has to have run first -- here and every frame, which is why the
-        // call below is outside this gate as well. `stale_since_poll` compares `origin`
-        // against `measured_at`, and `measured_at` is a copy of `origin` taken at this
-        // line. Copying an unset (NaN) origin makes every later comparison answer
-        // "not stale", so the re-home is dead code that looks alive. `note_travel` does
-        // *not* set `origin`; it measures lean from `travel_from`. The first version of
-        // this fix relied on it and was therefore inert.
+        // The order matters and was wrong. `stale_since_poll` compares `origin` against
+        // `measured_at`, and `measured_at` is a copy of `origin` taken at this line.
+        // Copying an unset (NaN) origin makes every later comparison answer "not stale",
+        // so the re-home was dead code that looked alive -- and no static check could see
+        // it, because the call existed and the comparison existed. It has to be recorded
+        // *before* this point, which is why the call now sits above the gate rather than
+        // after it. `note_travel` does not set `origin` either; it measures lean from
+        // `travel_from`.
         state.boundary.borrow().note_measured_origin();
         // The probe is the pill widened by the approach band, not the centre point
         // it used to pass -- see `window_probe`. A point only ever returns a window
@@ -3586,16 +3609,8 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // The pill's own origin this frame, with the frame's dt, so the silhouette can lean
     // into the move. Outside the poll gate on purpose: travel changes every frame, and
     // a lean sampled at a quarter second would be a stutter rather than a response.
-    // `note_travel` measures lean and does *not* set `origin`, so the position is
-    // recorded here as well. Without this line `origin` stays at its NaN default,
-    // `note_measured_origin` inside the gate copies NaN into `measured_at`, and
-    // `stale_since_poll` answers false forever -- the re-home below would never run
-    // while every static check for it still passed. Windows had no `note_origin`
-    // call at all; GTK and macOS both make it every frame.
-    state
-        .boundary
-        .borrow()
-        .note_origin(pill_rect.x, pill_rect.y);
+    // The position is recorded above, before the poll gate, which is where
+    // `note_measured_origin` needs it.
     state
         .boundary
         .borrow()

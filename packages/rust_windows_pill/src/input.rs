@@ -1,4 +1,3 @@
-use crate::constants::{EXPANDED_PILL_WIDTH, MIN_PILL_WIDTH, PILL_AREA_HEIGHT};
 use crate::ipc::{self, OutMessage};
 use crate::state::{ClickAction, PillState};
 
@@ -277,32 +276,35 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-    let expand_t = state.expand_t.get();
-    let pill_w = crate::gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let hit_x = (dw - pill_w) / 2.0;
-
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
+    // The painted body is the authority, not the laid-out rectangle. `handle_click`
+    // dispatches through the `ClickAction::Pill` region for exactly this reason: the
+    // layout bounds keep a strip that is no longer drawn looking live while the pressed
+    // side can fall outside them. Arming a drag from the layout bounds while clicks go by
+    // the painted region meant a press on a squeezed-away strip armed a drag the user
+    // could not see, and a press on the body's pressed side did nothing at all.
+    let regions = state.click_regions.borrow();
+    let on_body = regions.iter().any(|region| {
+        matches!(region.action, ClickAction::Pill) && region.contains(x, y)
+    });
+    if !on_body {
+        return false;
     }
-
-    false
+    // A control or banner painted on top of the body is not the body, even when the
+    // region it sits in also matched.
+    for region in regions.iter().rev() {
+        if matches!(region.action, ClickAction::Pill) {
+            continue;
+        }
+        if region.contains(x, y) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn handle_scroll(state: &PillState, delta: f64) {
