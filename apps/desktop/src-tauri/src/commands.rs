@@ -3290,9 +3290,17 @@ pub async fn term_update(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
+    let previous = crate::db::term_queries::fetch_term(database.pool(), &term.id)
+        .await
+        .map_err(|err| err.to_string())?;
     let saved = crate::db::term_queries::update_term(database.pool(), &term)
         .await
         .map_err(|err| err.to_string())?;
+    if let Some(previous) = previous {
+        if previous.is_replacement != saved.is_replacement {
+            capture_term_for_link(database.pool(), &previous, true).await;
+        }
+    }
     capture_term_for_link(database.pool(), &saved, false).await;
     Ok(saved)
 }
