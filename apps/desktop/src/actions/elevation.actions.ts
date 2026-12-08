@@ -5,6 +5,7 @@ import { produceAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import type { Platform } from "../utils/platform.utils";
 import { setUserPreferences } from "../utils/user.utils";
+import { surfaceMainWindowDetached } from "../utils/window.utils";
 import { quitApp, requestAdminRelaunch } from "./native.actions";
 
 /** Single write-site for releasing the startup elevation gate. */
@@ -39,6 +40,10 @@ export const launchNormallyAfterElevationDecline = (): void => {
  * therefore reports the outcome and leaves the UI to whoever can still act.
  */
 const openElevationDeclinedDialog = (): void => {
+  // The prompt has to be seen. A launch that begins with the dashboard hidden,
+  // an auto-launch or the start-minimized preference, would otherwise open this
+  // dialog behind an invisible window while startup stays gated on it.
+  surfaceMainWindowDetached();
   produceAppState((draft) => {
     draft.settings.elevationDeclinedDialogOpen = true;
   });

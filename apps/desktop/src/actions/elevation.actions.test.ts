@@ -4,20 +4,30 @@ import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
 import { createDefaultPreferences } from "./user.actions";
 
-const { prefsRepoMock, requestAdminRelaunchMock, quitAppMock, loggerMock } =
-  vi.hoisted(() => ({
-    prefsRepoMock: {
-      getUserPreferences: vi.fn(),
-    },
-    requestAdminRelaunchMock: vi.fn(),
-    quitAppMock: vi.fn(() => Promise.resolve(undefined)),
-    loggerMock: {
-      info: vi.fn(),
-      warning: vi.fn(),
-      error: vi.fn(),
-      verbose: vi.fn(),
-    },
-  }));
+const {
+  prefsRepoMock,
+  requestAdminRelaunchMock,
+  quitAppMock,
+  loggerMock,
+  surfaceMainWindowMock,
+} = vi.hoisted(() => ({
+  prefsRepoMock: {
+    getUserPreferences: vi.fn(),
+  },
+  requestAdminRelaunchMock: vi.fn(),
+  quitAppMock: vi.fn(() => Promise.resolve(undefined)),
+  loggerMock: {
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    verbose: vi.fn(),
+  },
+  surfaceMainWindowMock: vi.fn(),
+}));
+
+vi.mock("../utils/window.utils", () => ({
+  surfaceMainWindowDetached: () => surfaceMainWindowMock(),
+}));
 
 vi.mock("../repos", () => ({
   getUserPreferencesRepo: () => prefsRepoMock,
@@ -179,6 +189,39 @@ describe("runStartupElevationPreflight", () => {
     expect(requestAdminRelaunchMock).not.toHaveBeenCalled();
     expect(getAppState().settings.elevationStartupPending).toBe(false);
     expect(loggerMock.warning).toHaveBeenCalled();
+  });
+
+  it("shows the decline dialog on screen, not behind a hidden window", async () => {
+    // Auto-launch and the start-minimized preference both begin with the
+    // dashboard hidden. The dialog is the only thing the person can act on, so
+    // opening it has to bring the window forward.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+
+    await runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(true);
+    expect(surfaceMainWindowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not surface the window for a relaunch that is not declined", async () => {
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("success");
+
+    await runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+    expect(surfaceMainWindowMock).not.toHaveBeenCalled();
   });
 
   it("holds the gate on cancelled so Launch normally owns the release", async () => {
