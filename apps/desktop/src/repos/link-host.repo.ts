@@ -11,7 +11,7 @@ export interface LinkPairingRequest {
   expiresAt: string;
 }
 
-export abstract class BaseLinkHostRepo {
+abstract class BaseLinkHostRepo {
   abstract start(): Promise<LinkHostStatus>;
   abstract stop(): Promise<void>;
   abstract status(): Promise<LinkHostStatus | null>;
@@ -26,7 +26,7 @@ export abstract class BaseLinkHostRepo {
   abstract revokeDevice(deviceId: string): Promise<boolean>;
 }
 
-export class LocalLinkHostRepo extends BaseLinkHostRepo {
+class LocalLinkHostRepo extends BaseLinkHostRepo {
   start(): Promise<LinkHostStatus> {
     return invoke<LinkHostStatus>("link_host_start");
   }

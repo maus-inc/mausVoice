@@ -33,6 +33,263 @@ function scopesLabel(scopes: string[]): string {
   return scopes.join(", ");
 }
 
+function LinkPairingRequestAlert({
+  request,
+  busy,
+  onApprove,
+}: {
+  request: LinkPairingRequest;
+  busy: boolean;
+  onApprove: (approved: boolean) => void;
+}) {
+  return (
+    <Alert
+      severity="info"
+      action={
+        <Stack direction="row" spacing={1}>
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => onApprove(true)}
+            disabled={busy}
+          >
+            <FormattedMessage defaultMessage="Approve" />
+          </Button>
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => onApprove(false)}
+            disabled={busy}
+          >
+            <FormattedMessage defaultMessage="Reject" />
+          </Button>
+        </Stack>
+      }
+    >
+      <FormattedMessage
+        defaultMessage="{name} ({platform}) wants {scopes}"
+        values={{
+          name: request.deviceName,
+          platform: request.platform,
+          scopes: scopesLabel(request.scopes),
+        }}
+      />
+    </Alert>
+  );
+}
+
+function LinkDeviceRow({
+  device,
+  editing,
+  draftName,
+  busy,
+  onDraftName,
+  onStartEdit,
+  onCancelEdit,
+  onSave,
+  onRevoke,
+}: {
+  device: LinkDevice;
+  editing: boolean;
+  draftName: string;
+  busy: boolean;
+  onDraftName: (value: string) => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSave: () => void;
+  onRevoke: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{ alignItems: "center", justifyContent: "space-between" }}
+    >
+      <Stack spacing={0} sx={{ minWidth: 0, flex: 1 }}>
+        {editing ? (
+          <TextField
+            size="small"
+            autoFocus
+            value={draftName}
+            onChange={(event) => onDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onSave();
+              if (event.key === "Escape") onCancelEdit();
+            }}
+            slotProps={{
+              htmlInput: {
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Device name",
+                }),
+              },
+            }}
+          />
+        ) : (
+          <Typography variant="body2">{device.name}</Typography>
+        )}
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          {scopesLabel(device.scopes)}
+        </Typography>
+      </Stack>
+      <Stack direction="row" spacing={0.5}>
+        {editing ? (
+          <>
+            <Button
+              size="small"
+              variant="text"
+              onClick={onSave}
+              disabled={busy || draftName.trim().length === 0}
+            >
+              <FormattedMessage defaultMessage="Save" />
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              onClick={onCancelEdit}
+              disabled={busy}
+            >
+              <FormattedMessage defaultMessage="Cancel" />
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              size="small"
+              variant="text"
+              onClick={onStartEdit}
+              disabled={busy}
+            >
+              <FormattedMessage defaultMessage="Rename" />
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              color="error"
+              onClick={onRevoke}
+              disabled={busy}
+            >
+              <FormattedMessage defaultMessage="Revoke" />
+            </Button>
+          </>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
+
+function LinkHostRuntime({
+  status,
+  pin,
+  busy,
+  onStartPairing,
+  onCancelPairing,
+}: {
+  status: LinkHostStatus;
+  pin: string | null;
+  busy: boolean;
+  onStartPairing: () => void;
+  onCancelPairing: () => void;
+}) {
+  return (
+    <Stack spacing={1}>
+      <Stack spacing={0.5}>
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <FormattedMessage
+            defaultMessage="Address: {address}:{port}"
+            values={{
+              address: status.addresses[0] ?? "127.0.0.1",
+              port: status.port,
+            }}
+          />
+        </Typography>
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <FormattedMessage
+            defaultMessage="Certificate fingerprint: {fingerprint}"
+            values={{
+              fingerprint: shortFingerprint(status.fingerprintSha256),
+            }}
+          />
+        </Typography>
+      </Stack>
+      <Stack direction="row" spacing={1}>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={onStartPairing}
+          disabled={busy || pin !== null}
+        >
+          <FormattedMessage defaultMessage="Pair a phone" />
+        </Button>
+        {pin && (
+          <Button size="small" variant="text" onClick={onCancelPairing}>
+            <FormattedMessage defaultMessage="Cancel pairing" />
+          </Button>
+        )}
+      </Stack>
+      {pin && (
+        <Stack spacing={0.5}>
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Enter this PIN on the phone" />
+          </Typography>
+          <Typography
+            variant="h4"
+            sx={{
+              letterSpacing: "0.3em",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {pin}
+          </Typography>
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+function LinkDeviceList({
+  devices,
+  editingId,
+  draftName,
+  busy,
+  onDraftName,
+  onStartEdit,
+  onCancelEdit,
+  onSave,
+  onRevoke,
+}: {
+  devices: LinkDevice[];
+  editingId: string | null;
+  draftName: string;
+  busy: boolean;
+  onDraftName: (value: string) => void;
+  onStartEdit: (device: LinkDevice) => void;
+  onCancelEdit: () => void;
+  onSave: (deviceId: string) => void;
+  onRevoke: (deviceId: string) => void;
+}) {
+  return (
+    <Stack spacing={1}>
+      {devices
+        .filter((device) => !device.revokedAt)
+        .map((device) => (
+          <LinkDeviceRow
+            key={device.deviceId}
+            device={device}
+            editing={editingId === device.deviceId}
+            draftName={draftName}
+            busy={busy}
+            onDraftName={onDraftName}
+            onStartEdit={() => onStartEdit(device)}
+            onCancelEdit={onCancelEdit}
+            onSave={() => onSave(device.deviceId)}
+            onRevoke={() => onRevoke(device.deviceId)}
+          />
+        ))}
+    </Stack>
+  );
+}
+
 export const LinkHostSection = () => {
   const intl = useIntl();
   const [status, setStatus] = useState<LinkHostStatus | null>(null);
@@ -76,27 +333,27 @@ export const LinkHostSection = () => {
 
   const handleToggle = () => {
     if (status?.running) {
-      run(async () => {
+      void run(async () => {
         await linkHostRepo.stop();
         setPin(null);
         setRequest(null);
       });
     } else {
-      run(async () => {
+      void run(async () => {
         await linkHostRepo.start();
       });
     }
   };
 
   const handleStartPairing = () => {
-    run(async () => {
+    void run(async () => {
       setPin(await linkHostRepo.startPairing());
     });
   };
 
   const handleApprove = (approved: boolean) => {
     if (!request) return;
-    run(async () => {
+    void run(async () => {
       await linkHostRepo.approvePairing(request.deviceId, approved);
       setRequest(null);
       if (approved) setPin(null);
@@ -106,7 +363,7 @@ export const LinkHostSection = () => {
   const handleRename = (deviceId: string) => {
     const name = draftName.trim();
     if (!name) return;
-    run(async () => {
+    void run(async () => {
       await linkHostRepo.renameDevice(deviceId, name);
       setEditingId(null);
       setDraftName("");
@@ -114,7 +371,7 @@ export const LinkHostSection = () => {
   };
 
   const handleRevoke = (deviceId: string) => {
-    run(async () => {
+    void run(async () => {
       await linkHostRepo.revokeDevice(deviceId);
     });
   };
@@ -149,197 +406,40 @@ export const LinkHostSection = () => {
       )}
 
       {status?.running && (
-        <Stack spacing={0.5}>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            <FormattedMessage
-              defaultMessage="Address: {address}:{port}"
-              values={{
-                address: status.addresses[0] ?? "127.0.0.1",
-                port: status.port,
-              }}
-            />
-          </Typography>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            <FormattedMessage
-              defaultMessage="Certificate fingerprint: {fingerprint}"
-              values={{
-                fingerprint: shortFingerprint(status.fingerprintSha256),
-              }}
-            />
-          </Typography>
-        </Stack>
-      )}
-
-      {status?.running && (
-        <Stack direction="row" spacing={1} sx={{ pt: 0.5 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={handleStartPairing}
-            disabled={busy || pin !== null}
-          >
-            <FormattedMessage defaultMessage="Pair a phone" />
-          </Button>
-          {pin && (
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => {
-                setPin(null);
-                void linkHostRepo.cancelPairing();
-              }}
-            >
-              <FormattedMessage defaultMessage="Cancel pairing" />
-            </Button>
-          )}
-        </Stack>
-      )}
-
-      {pin && (
-        <Stack spacing={0.5}>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            <FormattedMessage defaultMessage="Enter this PIN on the phone" />
-          </Typography>
-          <Typography
-            variant="h4"
-            sx={{
-              letterSpacing: "0.3em",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {pin}
-          </Typography>
-        </Stack>
+        <LinkHostRuntime
+          status={status}
+          pin={pin}
+          busy={busy}
+          onStartPairing={handleStartPairing}
+          onCancelPairing={() => {
+            setPin(null);
+            void linkHostRepo.cancelPairing();
+          }}
+        />
       )}
 
       {request && (
-        <Alert
-          severity="info"
-          action={
-            <Stack direction="row" spacing={1}>
-              <Button
-                size="small"
-                variant="contained"
-                onClick={() => handleApprove(true)}
-                disabled={busy}
-              >
-                <FormattedMessage defaultMessage="Approve" />
-              </Button>
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => handleApprove(false)}
-                disabled={busy}
-              >
-                <FormattedMessage defaultMessage="Reject" />
-              </Button>
-            </Stack>
-          }
-        >
-          <FormattedMessage
-            defaultMessage="{name} ({platform}) wants {scopes}"
-            values={{
-              name: request.deviceName,
-              platform: request.platform,
-              scopes: scopesLabel(request.scopes),
-            }}
-          />
-        </Alert>
+        <LinkPairingRequestAlert
+          request={request}
+          busy={busy}
+          onApprove={handleApprove}
+        />
       )}
 
-      {devices.filter((device) => !device.revokedAt).length > 0 && (
-        <Stack spacing={1}>
-          {devices
-            .filter((device) => !device.revokedAt)
-            .map((device) => (
-              <Stack
-                key={device.deviceId}
-                direction="row"
-                spacing={1}
-                sx={{ alignItems: "center", justifyContent: "space-between" }}
-              >
-                <Stack spacing={0} sx={{ minWidth: 0, flex: 1 }}>
-                  {editingId === device.deviceId ? (
-                    <TextField
-                      size="small"
-                      autoFocus
-                      value={draftName}
-                      onChange={(event) => setDraftName(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          handleRename(device.deviceId);
-                        }
-                        if (event.key === "Escape") {
-                          setEditingId(null);
-                        }
-                      }}
-                      slotProps={{
-                        htmlInput: {
-                          "aria-label": intl.formatMessage({
-                            defaultMessage: "Device name",
-                          }),
-                        },
-                      }}
-                    />
-                  ) : (
-                    <Typography variant="body2">{device.name}</Typography>
-                  )}
-                  <Typography
-                    variant="caption"
-                    sx={{ color: "text.secondary" }}
-                  >
-                    {scopesLabel(device.scopes)}
-                  </Typography>
-                </Stack>
-                <Stack direction="row" spacing={0.5}>
-                  {editingId === device.deviceId ? (
-                    <>
-                      <Button
-                        size="small"
-                        variant="text"
-                        onClick={() => handleRename(device.deviceId)}
-                        disabled={busy || draftName.trim().length === 0}
-                      >
-                        <FormattedMessage defaultMessage="Save" />
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="text"
-                        onClick={() => setEditingId(null)}
-                        disabled={busy}
-                      >
-                        <FormattedMessage defaultMessage="Cancel" />
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        size="small"
-                        variant="text"
-                        onClick={() => {
-                          setEditingId(device.deviceId);
-                          setDraftName(device.name);
-                        }}
-                        disabled={busy}
-                      >
-                        <FormattedMessage defaultMessage="Rename" />
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="text"
-                        color="error"
-                        onClick={() => handleRevoke(device.deviceId)}
-                        disabled={busy}
-                      >
-                        <FormattedMessage defaultMessage="Revoke" />
-                      </Button>
-                    </>
-                  )}
-                </Stack>
-              </Stack>
-            ))}
-        </Stack>
-      )}
+      <LinkDeviceList
+        devices={devices}
+        editingId={editingId}
+        draftName={draftName}
+        busy={busy}
+        onDraftName={setDraftName}
+        onStartEdit={(device) => {
+          setEditingId(device.deviceId);
+          setDraftName(device.name);
+        }}
+        onCancelEdit={() => setEditingId(null)}
+        onSave={handleRename}
+        onRevoke={handleRevoke}
+      />
     </Stack>
   );
 };

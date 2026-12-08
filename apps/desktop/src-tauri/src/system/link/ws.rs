@@ -107,7 +107,8 @@ where
 }
 
 pub fn websocket_accept(key: &str) -> String {
-    let mut hasher = Sha1::new();
+    // RFC 6455 section 4.2.2 fixes SHA-1 for the Sec-WebSocket-Accept value.
+    let mut hasher = Sha1::new(); // NOSONAR rust:S4790
     hasher.update(key.as_bytes());
     hasher.update(WEBSOCKET_GUID.as_bytes());
     STANDARD.encode(hasher.finalize())

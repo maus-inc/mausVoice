@@ -13,7 +13,12 @@ use tokio::sync::{oneshot, watch, Mutex, RwLock};
 use tokio_rustls::TlsAcceptor;
 
 use super::pairing;
-use super::protocol::*;
+use super::protocol::{
+    new_id, now_iso, DevicePlatform, DictationStateMessage, InboundMessage, LinkCapability,
+    LinkError, LinkErrorCode, PairApprove, PairChallenge, PairReject, PairRequest, SessionHello,
+    SessionWelcome, SettingsValue, SyncAck, SyncPage, SyncPush, TextAck, TextDeliver, TextRoute,
+    HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
+};
 use super::store::{LinkDevice, LinkStore};
 use super::tls::LinkTlsIdentity;
 use super::ws;
@@ -810,6 +815,124 @@ async fn session(
     result
 }
 
+async fn handle_text_deliver(
+    host: &LinkHost,
+    device: &LinkDevice,
+    session_id: &str,
+    stream: &mut tokio_rustls::server::TlsStream<TcpStream>,
+    delivery: TextDeliver,
+) -> Result<(), String> {
+    if !device.has(LinkCapability::DictationDeliver) {
+        send_error(
+            stream,
+            Some(session_id),
+            LinkErrorCode::Forbidden,
+            "dictation.deliver is not granted",
+        )
+        .await?;
+        return Ok(());
+    }
+    if delivery.text.len() > 64 * 1024 {
+        send_error(
+            stream,
+            Some(session_id),
+            LinkErrorCode::InvalidRequest,
+            "Transcript is too large",
+        )
+        .await?;
+        return Ok(());
+    }
+    if host
+        .store
+        .has_delivery(&device.device_id, &delivery.event_id)
+        .await?
+    {
+        let ack = TextAck {
+            protocol_version: PROTOCOL_VERSION,
+            message_id: new_id(),
+            sent_at: now_iso(),
+            event_id: delivery.event_id,
+            sequence: delivery.sequence,
+            delivered_at: now_iso(),
+        };
+        return ws::write_text(stream, &serde_json::to_string(&ack).unwrap()).await;
+    }
+    match host
+        .text_sink
+        .deliver(
+            &device.device_id,
+            &delivery.event_id,
+            &delivery.text,
+            delivery.route,
+        )
+        .await
+    {
+        Ok(()) => {
+            host.store
+                .record_delivery_once(&device.device_id, &delivery.event_id)
+                .await?;
+            let ack = TextAck {
+                protocol_version: PROTOCOL_VERSION,
+                message_id: new_id(),
+                sent_at: now_iso(),
+                event_id: delivery.event_id,
+                sequence: delivery.sequence,
+                delivered_at: now_iso(),
+            };
+            ws::write_text(
+                stream,
+                &serde_json::to_string(&ack).map_err(|err| err.to_string())?,
+            )
+            .await
+        }
+        Err(error) => send_error(stream, Some(session_id), LinkErrorCode::Internal, &error).await,
+    }
+}
+
+async fn handle_sync_push(
+    host: &LinkHost,
+    device: &LinkDevice,
+    session_id: &str,
+    stream: &mut tokio_rustls::server::TlsStream<TcpStream>,
+    push: SyncPush,
+) -> Result<(), String> {
+    if !device.has(LinkCapability::Sync) {
+        send_error(
+            stream,
+            Some(session_id),
+            LinkErrorCode::Forbidden,
+            "sync is not granted",
+        )
+        .await?;
+        return Ok(());
+    }
+    if push.records.len() > 200 {
+        send_error(
+            stream,
+            Some(session_id),
+            LinkErrorCode::InvalidRequest,
+            "Sync batch exceeds 200 records",
+        )
+        .await?;
+        return Ok(());
+    }
+    let (applied, rejected) = host.store.apply_push(push.group_id, &push.records).await?;
+    let ack = SyncAck {
+        protocol_version: PROTOCOL_VERSION,
+        message_id: new_id(),
+        sent_at: now_iso(),
+        batch_id: push.batch_id,
+        applied,
+        rejected,
+        next_cursor: None,
+    };
+    ws::write_text(
+        stream,
+        &serde_json::to_string(&ack).map_err(|err| err.to_string())?,
+    )
+    .await
+}
+
 async fn handle_message(
     host: &LinkHost,
     device: &LinkDevice,
@@ -852,110 +975,10 @@ async fn handle_message(
         }
         InboundMessage::SessionHeartbeat(_) => Ok(()),
         InboundMessage::TextDeliver(delivery) => {
-            if !device.has(LinkCapability::DictationDeliver) {
-                send_error(
-                    stream,
-                    Some(session_id),
-                    LinkErrorCode::Forbidden,
-                    "dictation.deliver is not granted",
-                )
-                .await?;
-                return Ok(());
-            }
-            if delivery.text.len() > 64 * 1024 {
-                send_error(
-                    stream,
-                    Some(session_id),
-                    LinkErrorCode::InvalidRequest,
-                    "Transcript is too large",
-                )
-                .await?;
-                return Ok(());
-            }
-            if host
-                .store
-                .has_delivery(&device.device_id, &delivery.event_id)
-                .await?
-            {
-                let ack = TextAck {
-                    protocol_version: PROTOCOL_VERSION,
-                    message_id: new_id(),
-                    sent_at: now_iso(),
-                    event_id: delivery.event_id,
-                    sequence: delivery.sequence,
-                    delivered_at: now_iso(),
-                };
-                return ws::write_text(stream, &serde_json::to_string(&ack).unwrap()).await;
-            }
-            match host
-                .text_sink
-                .deliver(
-                    &device.device_id,
-                    &delivery.event_id,
-                    &delivery.text,
-                    delivery.route,
-                )
-                .await
-            {
-                Ok(()) => {
-                    host.store
-                        .record_delivery_once(&device.device_id, &delivery.event_id)
-                        .await?;
-                    let ack = TextAck {
-                        protocol_version: PROTOCOL_VERSION,
-                        message_id: new_id(),
-                        sent_at: now_iso(),
-                        event_id: delivery.event_id,
-                        sequence: delivery.sequence,
-                        delivered_at: now_iso(),
-                    };
-                    ws::write_text(
-                        stream,
-                        &serde_json::to_string(&ack).map_err(|err| err.to_string())?,
-                    )
-                    .await
-                }
-                Err(error) => {
-                    send_error(stream, Some(session_id), LinkErrorCode::Internal, &error).await
-                }
-            }
+            handle_text_deliver(host, device, session_id, stream, delivery).await
         }
         InboundMessage::SyncPush(push) => {
-            if !device.has(LinkCapability::Sync) {
-                send_error(
-                    stream,
-                    Some(session_id),
-                    LinkErrorCode::Forbidden,
-                    "sync is not granted",
-                )
-                .await?;
-                return Ok(());
-            }
-            if push.records.len() > 200 {
-                send_error(
-                    stream,
-                    Some(session_id),
-                    LinkErrorCode::InvalidRequest,
-                    "Sync batch exceeds 200 records",
-                )
-                .await?;
-                return Ok(());
-            }
-            let (applied, rejected) = host.store.apply_push(push.group_id, &push.records).await?;
-            let ack = SyncAck {
-                protocol_version: PROTOCOL_VERSION,
-                message_id: new_id(),
-                sent_at: now_iso(),
-                batch_id: push.batch_id,
-                applied,
-                rejected,
-                next_cursor: None,
-            };
-            ws::write_text(
-                stream,
-                &serde_json::to_string(&ack).map_err(|err| err.to_string())?,
-            )
-            .await
+            handle_sync_push(host, device, session_id, stream, push).await
         }
         InboundMessage::SyncPull(pull) => {
             if !device.has(LinkCapability::Sync) {
