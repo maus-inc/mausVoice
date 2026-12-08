@@ -99,8 +99,13 @@ export function measureLean(
   // 0.00 for every frame while the Rust recorder measured up to 1.56px on the same
   // pixels -- a measurement that agrees with itself and with nothing else.
   const { bytes } = frame;
+  // One centroid per row that carries ink, in top-to-bottom order. The row *number*
+  // is deliberately not kept: the measurement is about which quarter of the ink a
+  // row belongs to, and `centres` already runs in that order, so a parallel array of
+  // `y` values would be collected and never read. The count is what the band and the
+  // "nothing painted" check need, so it is a number.
   const centres = [];
-  const byRow = [];
+  let inkedRows = 0;
   for (let y = 0; y < height; y += 1) {
     let sum = 0;
     let count = 0;
@@ -112,17 +117,17 @@ export function measureLean(
     }
     if (count > 0) {
       centres.push(sum / count);
-      byRow.push(y);
+      inkedRows += 1;
     }
   }
-  if (byRow.length < 8) throw new Error("the frame has nothing painted on it");
-  const band = Math.max(2, Math.floor(byRow.length / 4));
+  if (inkedRows < 8) throw new Error("the frame has nothing painted on it");
+  const band = Math.max(2, Math.floor(inkedRows / 4));
   const mean = (from, to) => {
     let total = 0;
     for (let index = from; index < to; index += 1) total += centres[index];
     return total / (to - from);
   };
-  return mean(0, band) - mean(byRow.length - band, byRow.length);
+  return mean(0, band) - mean(inkedRows - band, inkedRows);
 }
 
 /** Nearest-neighbour upscale, so a 200px pill is legible in a sheet. */
