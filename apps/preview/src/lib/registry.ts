@@ -1517,7 +1517,7 @@ export const REGISTRY: RegistryEntry[] = [
       `${D}components/settings/ApiKeyList.tsx`,
       `${D}components/settings/home/YourModelsCard.tsx`,
       `${D}components/settings/pages/AiModelsSettingsPage.tsx`,
-      `${D}components/settings/PersonalApiKeyDialog.tsx`,
+      `${D}components/settings/AiProviderRow.tsx`,
     ],
     demo: "provider-logo",
     spec: [
