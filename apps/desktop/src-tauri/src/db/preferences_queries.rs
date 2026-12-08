@@ -655,10 +655,16 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap_or_else(|error| {
-                    panic!("apply migration {} ({}): {error}", migration.version, migration.description)
+                    panic!(
+                        "apply migration {} ({}): {error}",
+                        migration.version, migration.description
+                    )
                 });
         }
-        assert!(voice_seen, "the voice activation migration must be in the list");
+        assert!(
+            voice_seen,
+            "the voice activation migration must be in the list"
+        );
         sqlx::query("INSERT INTO user_preferences (user_id) VALUES ('upgrade-user')")
             .execute(&pool)
             .await
