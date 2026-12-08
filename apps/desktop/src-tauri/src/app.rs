@@ -721,7 +721,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 log::error!("Failed to read the startup surface preferences: {err}");
                 crate::db::preferences_queries::StartupSurfacePreferences::default()
             });
-            let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_HIDDEN_ARG);
+            // `args_os`, not `args`: `args` panics on an argument that is not
+            // valid Unicode, and on Unix an unrelated argument can be exactly
+            // that. Comparing `OsStr` keeps the marker check byte-exact.
+            let launched_by_autostart =
+                std::env::args_os().any(|arg| arg == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG));
             let visibility = startup_visibility(
                 launched_by_autostart,
                 startup.start_minimized,
@@ -737,6 +741,15 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             };
             if let Err(err) = applied {
                 log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
+                // A launch that decided to show the dashboard must not end
+                // hidden because the platform surface call failed: the plain
+                // show is the last thing that can still put it on screen, and
+                // a visible window is the only state the person can act on.
+                if visibility == StartupVisibility::Dashboard {
+                    if let Err(show_err) = main_window.show() {
+                        log::error!("Failed to show the main window directly: {show_err}");
+                    }
+                }
             }
         }
 
