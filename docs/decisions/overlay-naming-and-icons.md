@@ -171,7 +171,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
 | `Select` menus (18 desktop call sites, excluding preview) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
 | `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`. In a Chromium component harness with the production theme and three fixture models, the open paper measured 14px in light and dark; ArrowDown and Enter selected the first option. This does not verify the provider connection or full dialog path. |
-| `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
+| `settings/OllamaModelPicker.tsx` | yes, via `FreeSoloModelAutocomplete` | Chromium checked synthetic loading, connection failure, keyboard selection and dismissal in both schemes at 360 × 380. Real Ollama connections and native persistence remain unverified. |
 | `settings/OpenAICompatibleModelPicker.tsx` | yes, `Autocomplete` | In a Chromium fixture with synthetic responses, loading, keyboard selection and the manual-entry fallback were checked in both schemes at 360 × 380. Live endpoints and native Tauri remain unverified. |
 | `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
 
@@ -193,7 +193,7 @@ usable.
 | `home/HomeAnalyticsGrid.tsx` | Chromium preview focus revealed the speed explanation with a 2px outline; Escape dismissed it in both themes. |
 | `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |
 | `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks: hidden guidance remained in the accessibility tree. The shared component now hides inactive content from that tree; a Chromium component harness checked both visibility states in both schemes. The real onboarding flow and dictation remain unverified. |
-| `root/Header.tsx` | Account menu, with conditional GPU migration action. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific action was not checked. |
+| `root/Header.tsx` | Account menu and a separate conditional GPU migration button. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific button was not checked. |
 | `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips were pointer-only; both chips now expose their descriptions on keyboard focus, with a visible ring. A Chromium component harness checked both schemes; native device routing remains unverified. |
 | `root/ThemeModeToggle.tsx` | Theme selection menu. Chromium component checks found a 28px paper and 21px rows; both now use the 12px menu rung. Enter, Escape and focus return were checked in both themes; native title-bar behavior remains unverified. |
 | `settings/AITranscriptionConfiguration.tsx` | Processing-device and local-model selects; device-dependent choices remain unverified. |

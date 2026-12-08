@@ -92,7 +92,6 @@ export const OllamaModelPicker = ({
           () => controller.abort(),
         );
         if (cancelled) return;
-        setIsAvailable(available);
 
         if (available) {
           const fetchedModels = await withTimeout(
@@ -103,8 +102,10 @@ export const OllamaModelPicker = ({
           );
           if (cancelled) return;
           setModels(fetchedModels);
+          setIsAvailable(true);
           return;
         }
+        setIsAvailable(false);
         setModels([]);
         timer = setTimeout(() => void run(), 3000);
       } catch (error) {

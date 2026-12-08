@@ -476,3 +476,19 @@ This fixture does not establish native pairing or durable storage. The
 [light](https://github.com/maus-inc/mausVoice/raw/c486d60c422a34b7406367001872829aca9c28da/docs/assets/437/multi-save-busy-light.png)
 and [dark](https://github.com/maus-inc/mausVoice/raw/c486d60c422a34b7406367001872829aca9c28da/docs/assets/437/multi-save-busy-dark.png)
 captures show the pending state at 720 × 620.
+
+## Ollama model picker
+
+The Ollama picker shares the free-solo overlay but has its own connection and
+model-list requests. A deferred-list test found that it previously enabled an
+empty picker after the availability request answered, before its model list
+arrived. It now keeps the checking state until both requests succeed. A second
+test covers a timed-out list, abort, error, retry and a late result that must not
+replace the newer options.
+
+In a Chromium component fixture at 360 × 380 in both schemes, synthetic
+availability succeeded while the list remained pending. Checking stayed visible
+until the list arrived. Arrow keys opened and selected a model, and Escape first
+closed the list with focus retained, then closed the dialog. A synthetic failed
+connection showed its error. No live Ollama connection or restart persistence
+was tested.
