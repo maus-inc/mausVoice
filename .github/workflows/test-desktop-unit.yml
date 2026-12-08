@@ -82,6 +82,7 @@ on:
       - "scripts/ci/verify-macos-deployment-target.mjs"
       - "scripts/ci/macos-deployment-target.test.mjs"
       - "scripts/ci/direct-invocation.mjs"
+      - "scripts/ci/path-walk.mjs"
       - "scripts/ci/verify-sherpa-archives.test.mjs"
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
       - "scripts/ci/verify-wait-for-truthy.test.mjs"
