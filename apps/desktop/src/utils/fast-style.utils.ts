@@ -910,7 +910,12 @@ const SELF_CORRECTION_MARKER_SOURCE =
   "no wait make that|no wait|wait no|make that|or rather|sorry i meant|i meant";
 
 export const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
-  String.raw`(\S+)(\s+(?:${SELF_CORRECTION_MARKER_SOURCE})\s*,?\s+)(\S+)`,
+  // The lead starts a token. Without that assertion the engine retries the
+  // pattern at every character of a long token it already scanned, because a
+  // match could begin mid-token, which is quadratic on a run like ".........".
+  // A lead that begins mid-token was never a whole word anyway, so no accepted
+  // correction changes.
+  String.raw`(?<!\S)(\S+)(\s+(?:${SELF_CORRECTION_MARKER_SOURCE})\s*,?\s+)(\S+)`,
   "gi",
 );
 

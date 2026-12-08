@@ -96,8 +96,11 @@ const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
 // The left boundary is a lookbehind rather than \b, because \b is defined on
 // ASCII word characters: before "ecole" with an accent it finds no boundary and
 // the match starts at the first ASCII letter, inside the label.
+// A hyphen is part of the host, so it is part of the left boundary too. Left
+// out, every label in "a-a-a-a" opened a start whose host ran to the end of the
+// text before the " dot " it wanted failed, which is quadratic.
 const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
+  String.raw`(?<![\p{L}\p{N}-])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
   "giu",
 );
 

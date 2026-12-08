@@ -1907,6 +1907,30 @@ describe("fast style written-form passes", () => {
     );
   });
 
+  it("costs one pass over a long token, not one per character", () => {
+    // The lead could start inside a token, so the pattern rescanned from every
+    // character of a long run before it failed, which is quadratic. A fragment
+    // of a token was never a value to correct, so nothing is lost here: the
+    // long numeral keeps its marker and the sentence after it is still cased.
+    const start = performance.now();
+    const styled = applyFastStyle(
+      `${"9".repeat(5000)} no wait thursday`,
+      "default",
+    );
+
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(styled.endsWith("Thursday.")).toBe(true);
+  });
+
+  it("corrects the value before a marker that follows a long sentence", () => {
+    expect(
+      applyFastStyle(
+        `${"alpha ".repeat(800)}friday no wait thursday`,
+        "default",
+      ),
+    ).toMatch(/Thursday\.$/);
+  });
+
   it("writes numbers, times, dates, currency and percent", () => {
     expect(
       applyFastStyle(

@@ -41,6 +41,21 @@ describe("normalizeSpokenForms", () => {
     );
   });
 
+  it("keeps a hyphenated host whole and stays linear on a long one", () => {
+    // A hyphen was outside the left boundary, so every label of a hyphen run
+    // opened a start whose host scanned to the end of the text before its
+    // " dot " failed, which is quadratic.
+    expect(normalizeSpokenForms("go to co-op dot com")).toBe("go to co-op.com");
+
+    const run = "a-".repeat(5000);
+    const start = performance.now();
+    const joined = normalizeSpokenForms(`go to ${run} dot com`);
+    const elapsed = performance.now() - start;
+
+    expect(joined).toBe(`go to ${run}.com`);
+    expect(elapsed).toBeLessThan(1500);
+  });
+
   it("leaves text with no spoken forms untouched", () => {
     const samples = [
       "",

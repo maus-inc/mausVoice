@@ -43,6 +43,7 @@ import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
   overlapsProtectedSpan,
+  spanOverlapping,
 } from "./protected-spans.utils";
 
 type PatternRule = {
@@ -72,13 +73,10 @@ const overlapsKind = (
   end: number,
   spans: readonly ProtectedSpan[],
   kinds: ReadonlySet<ProtectedSpanKind>,
-): boolean =>
-  spans.some(
-    (span) =>
-      span.start < end &&
-      span.end > start &&
-      span.kinds.some((kind) => kinds.has(kind)),
-  );
+): boolean => {
+  const span = spanOverlapping(start, end, spans);
+  return span !== null && span.kinds.some((kind) => kinds.has(kind));
+};
 
 const collectPatternEdits = (
   text: string,

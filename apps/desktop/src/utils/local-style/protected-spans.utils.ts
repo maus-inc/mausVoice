@@ -258,7 +258,9 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   // spelling and grammar rules, which rewrote words the speaker quoted. The
   // dictation itself is bounded, so the quote cannot run away.
   { kind: "quoted", pattern: /"[^"\n]+"/gu },
-  { kind: "quoted", pattern: /“[^”\n]+”/gu },
+  // The opening mark is excluded from the body too, so a run of opening marks
+  // does not give the engine a start whose scan runs to the end of the text.
+  { kind: "quoted", pattern: /“[^“”\n]+”/gu },
   // A single-quoted phrase counts only when the opening quote starts a word,
   // so possessives and contractions are left to the grammar rules. A quote
   // inside the phrase is an apostrophe when a letter follows it, as in
@@ -407,6 +409,33 @@ export const findProtectedSpans = (
 };
 
 /**
+ * The protected span that touches `[start, end)`, or null when none does. The
+ * spans are sorted and merged, so at most one can overlap and a binary search
+ * finds it. Scanning from the front cost a full pass per match, which is
+ * quadratic on a chunk that is mostly numbers or paths.
+ */
+export const spanOverlapping = (
+  start: number,
+  end: number,
+  spans: readonly ProtectedSpan[],
+): ProtectedSpan | null => {
+  let low = 0;
+  let high = spans.length - 1;
+  let candidate: ProtectedSpan | null = null;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const span = spans[middle];
+    if (span.start < end) {
+      candidate = span;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return candidate && candidate.end > start ? candidate : null;
+};
+
+/**
  * Whether `[start, end)` touches a protected span. Half-open, so a rule that
  * ends exactly where a span starts is allowed.
  */
@@ -414,10 +443,4 @@ export const overlapsProtectedSpan = (
   start: number,
   end: number,
   spans: readonly ProtectedSpan[],
-): boolean => {
-  for (const span of spans) {
-    if (span.start >= end) return false;
-    if (span.end > start) return true;
-  }
-  return false;
-};
+): boolean => spanOverlapping(start, end, spans) !== null;

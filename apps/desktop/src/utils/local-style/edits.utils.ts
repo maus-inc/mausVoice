@@ -92,11 +92,15 @@ export const applyLocalEdits = (
   }
   accepted.sort((left, right) => left.start - right.start);
 
-  let out = text;
-  for (let index = accepted.length - 1; index >= 0; index -= 1) {
-    const edit = accepted[index];
-    out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
+  // One assembly pass, so a chunk dense with edits costs one copy of the text
+  // rather than one per edit.
+  let out = "";
+  let cursor = 0;
+  for (const edit of accepted) {
+    out += text.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
   }
+  out += text.slice(cursor);
 
   return { text: out, applied: accepted };
 };
