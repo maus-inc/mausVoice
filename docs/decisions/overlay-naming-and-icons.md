@@ -83,10 +83,11 @@ measured from the tree by walking every component that renders a `Dialog` rather
 than by sampling. The selector is written down so the count can be re-taken
 rather than trusted: a file under `apps/desktop/src` containing `<Dialog` or
 `<Dialog ` (the element, so `<DialogTitle` and `<DialogActions` are not matched)
-and not ending in `.test.tsx`. That query returns thirty-three files, and
+and not ending in `.test.tsx`. After the base branch removed
+`PersonalApiKeyDialog.tsx` in PR #460, that query returns thirty-two files, and
 `grep -l '@mui/icons-material'` over those files returns exactly the five below.
 
-Each file is listed below. The thirty-three files do not equal thirty-three
+Each file is listed below. The thirty-two files do not equal thirty-two
 dialogs: `MultiDeviceDialog.tsx` renders three, and `ApiKeyList.tsx` renders a
 delete confirmation. The scan checks a naming route at file level, not every
 conditional state. A dialog is named by a `DialogTitle` child, by an explicit
@@ -118,7 +119,6 @@ separates observed nested dialogs from the remaining checks.
 | `settings/DictationLanguageDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/MicrophoneDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | Main, Add trusted device and Import pairing invite dialogs. Their default and validation states were checked in Chromium; pairing and edit remain unverified. |
-| `settings/PersonalApiKeyDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/ProfileDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/ShortcutsDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/StyleHotkeysDialog.tsx` | `DialogTitle` | clean | clean |
