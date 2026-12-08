@@ -1,3 +1,4 @@
+use crate::db::preferences_queries::StartupSurfacePreferences;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +40,30 @@ enum StartupVisibility {
 /// tray icon in Appearance, the dashboard is the only entrance left and is
 /// shown whatever the other two asked for. Hiding it there would leave a
 /// process with no window and no tray item to open.
+/// The startup decision when the preference read may have failed.
+///
+/// A failed read leaves both preferences unknown, and the tray state with them.
+/// A hidden launch is only safe when the tray is there to open it, so an
+/// unknown state falls back to showing the dashboard: a window that should have
+/// stayed hidden is a nuisance, while a hidden window whose tray icon is gone is
+/// a running app with no way in.
+fn startup_visibility_after_read(
+    launched_by_autostart: bool,
+    preferences: Result<StartupSurfacePreferences, String>,
+) -> StartupVisibility {
+    match preferences {
+        Ok(preferences) => startup_visibility(
+            launched_by_autostart,
+            preferences.start_minimized,
+            preferences.tray_icon_hidden,
+        ),
+        Err(err) => {
+            log::error!("Failed to read the startup surface preferences: {err}");
+            StartupVisibility::Dashboard
+        }
+    }
+}
+
 fn startup_visibility(
     launched_by_autostart: bool,
     start_minimized: bool,
@@ -717,20 +742,13 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             let startup = tauri::async_runtime::block_on(
                 crate::db::preferences_queries::fetch_startup_surface_preferences(pool.clone()),
             )
-            .unwrap_or_else(|err| {
-                log::error!("Failed to read the startup surface preferences: {err}");
-                crate::db::preferences_queries::StartupSurfacePreferences::default()
-            });
+            .map_err(|err| err.to_string());
             // `args_os`, not `args`: `args` panics on an argument that is not
             // valid Unicode, and on Unix an unrelated argument can be exactly
             // that. Comparing `OsStr` keeps the marker check byte-exact.
             let launched_by_autostart =
                 std::env::args_os().any(|arg| arg == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG));
-            let visibility = startup_visibility(
-                launched_by_autostart,
-                startup.start_minimized,
-                startup.tray_icon_hidden,
-            );
+            let visibility = startup_visibility_after_read(launched_by_autostart, startup);
             let applied = match visibility {
                 StartupVisibility::Dashboard => {
                     crate::platform::window::surface_main_window(&main_window)
@@ -1212,9 +1230,10 @@ pub fn run(context: tauri::Context) -> Result<(), tauri::Error> {
 mod tests {
     use super::{
         default_main_physical_size, infer_maximized_from_work_area, is_maximized_session,
-        is_normal_window_size, is_work_area_window_size, startup_visibility, StartupVisibility,
-        WINDOW_STATE_FLAGS,
+        is_normal_window_size, is_work_area_window_size, startup_visibility,
+        startup_visibility_after_read, StartupVisibility, WINDOW_STATE_FLAGS,
     };
+    use crate::db::preferences_queries::StartupSurfacePreferences;
     use tauri::PhysicalSize;
     use tauri_plugin_window_state::StateFlags;
 
@@ -1233,6 +1252,42 @@ mod tests {
         assert_eq!(
             startup_visibility(false, true, false),
             StartupVisibility::TrayOnly
+        );
+    }
+
+    #[test]
+    fn a_failed_preference_read_shows_the_dashboard_even_on_autostart() {
+        // Both preferences are unknown, and so is whether the tray icon is
+        // there to open a hidden window. A dashboard that should have stayed
+        // hidden is a nuisance; a hidden window with no tray is a running app
+        // with no way in.
+        assert_eq!(
+            startup_visibility_after_read(true, Err("database is locked".to_string())),
+            StartupVisibility::Dashboard
+        );
+        assert_eq!(
+            startup_visibility_after_read(false, Err("database is locked".to_string())),
+            StartupVisibility::Dashboard
+        );
+    }
+
+    #[test]
+    fn a_successful_read_keeps_the_preferences_in_charge() {
+        let tray_only = StartupSurfacePreferences {
+            start_minimized: true,
+            tray_icon_hidden: false,
+        };
+        assert_eq!(
+            startup_visibility_after_read(false, Ok(tray_only)),
+            StartupVisibility::TrayOnly
+        );
+        let hidden_tray = StartupSurfacePreferences {
+            start_minimized: true,
+            tray_icon_hidden: true,
+        };
+        assert_eq!(
+            startup_visibility_after_read(false, Ok(hidden_tray)),
+            StartupVisibility::Dashboard
         );
     }
 

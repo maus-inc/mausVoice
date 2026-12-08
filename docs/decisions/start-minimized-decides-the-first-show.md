@@ -23,9 +23,10 @@ a hidden one. Both are the same functions the tray's "Open Dashboard" action
 already uses, so there is no second way to show or hide the dashboard.
 
 The preference is read from SQLite before the renderer loads, because the first
-show happens first. A read failure logs and falls back to the behaviour from
-before either preference existed: the auto-launch argument still decides, and a
-manual launch shows the dashboard.
+show happens first. A read failure logs and shows the dashboard. Both
+preferences are unknown at that point, and the tray state with them, so hiding
+could end as a process with no window and no tray item to open it: a dashboard
+that should have stayed hidden is the cheaper mistake.
 
 A hidden launch is only reachable through the tray, so the same function reads
 `menu_bar_icon_hidden` and shows the dashboard when the person hid the tray
