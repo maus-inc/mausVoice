@@ -224,28 +224,18 @@ jobs:
           # leaves the target triple, which is the only flag this leg needs.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc"
-          # bindgen 0.71 reads the forward declaration of a struct when the
-          # parser is libclang 22 or later, so whisper_full_params comes back
-          # as an empty byte and the size assertion in the generated bindings
-          # cannot compile. The image's own LLVM is 22, and Visual Studio
-          # ships further copies, so pick a parser below 22 and hand its
-          # directory to bindgen.
-          $roots = @(
-            (Join-Path $env:ProgramFiles 'Microsoft Visual Studio'),
-            (Join-Path $env:ProgramFiles 'LLVM')
-          ) | Where-Object { Test-Path $_ }
-          $chosen = $null
-          foreach ($dll in Get-ChildItem -Path $roots -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
-            $clangExe = Join-Path $dll.DirectoryName 'clang.exe'
-            if (-not (Test-Path $clangExe)) { continue }
-            $banner = (& $clangExe --version 2>&1 | Select-Object -First 1)
-            Write-Host "libclang candidate $($dll.DirectoryName): $banner"
-            if (-not $chosen -and $banner -match 'clang version (\d+)\.' -and [int]$Matches[1] -lt 22) {
-              $chosen = $dll.DirectoryName
-            }
-          }
-          if (-not $chosen) { throw 'No libclang below 22 was found, and bindgen 0.71 cannot read libclang 22 or later' }
-          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$chosen"
+          # bindgen 0.71 reads the forward declaration of a struct when this
+          # leg's parser sees the ARM64 headers, so whisper_full_params comes
+          # back as an empty byte and the size assertion in the generated
+          # bindings cannot compile. Every parser on the image is LLVM 22 and
+          # reproduces it, while the x64 leg parses the same header fine. Pin
+          # the parser bindgen was written against instead.
+          $libclangRoot = Join-Path $env:RUNNER_TEMP 'libclang-18'
+          python -m pip install --quiet --no-deps --disable-pip-version-check --target $libclangRoot libclang==18.1.1
+          $libclang = Get-ChildItem -Path $libclangRoot -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $libclang) { throw 'The libclang wheel did not contain libclang.dll' }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$($libclang.DirectoryName)"
           # That library is built for the architecture of the machine that
           # shipped it, so name the target explicitly and keep the parse on the
           # same architecture as the ARM64 headers INCLUDE points at.
