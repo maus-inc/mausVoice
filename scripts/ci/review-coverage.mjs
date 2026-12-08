@@ -161,7 +161,11 @@ function threadRoots(comments) {
     const [first, ...later] = [...group].sort((a, b) =>
       String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")),
     );
-    const head = firstLine(first.body);
+    // The *comparison* key, not the display excerpt. `firstLine` truncates at 120
+    // characters and is meant for the report; using it here meant the fold compared
+    // only what fits in a one-line summary, and the equality test below silently
+    // became a prefix test -- the exact failure its own comment warns against.
+    const head = strippedBody(first.body);
     if (!head) continue;
     for (const comment of later) {
       if (!looksLikeReply(comment, head)) continue;
@@ -264,6 +268,41 @@ function namesTheNote(answerBody, note) {
  * the gate exited 0. Folding the answer check into `coverage` inline pushed that
  * function over the complexity threshold, which is the signal to name the concern.
  */
+/**
+ * An `APPROVED` review whose body carries no finding.
+ *
+ * `LGTM`, "Ship it", "Looks good to me" -- there is no finding here and nobody owes an
+ * answer, so counting one as an unaddressed review body fails the gate over a clean
+ * approval. The state alone cannot decide it: a review may approve *and* raise
+ * something ("LGTM apart from the leak in `drag.rs`"), and discarding that would be the
+ * false negative this whole file exists to prevent. So the body has to be short *and*
+ * fail the substance test as well.
+ *
+ * Deliberately conservative: an approval whose body is long, or that points at a file,
+ * or that contains a clause, is treated as substantive and stays in the report. Wrong
+ * in that direction only costs a reader one line.
+ */
+function isBareApproval(review) {
+  const state = String(review.state ?? "").toUpperCase();
+  if (state !== "APPROVED") return false;
+  if (String(review.body ?? "").trim().length === 0) return true;
+  const opening = openingOf(review.body);
+  if (opening.length > 80) return false;
+  // A path, a line reference or a severity word is a finding, whatever the state.
+  if (
+    /(?:^|\s)`?[\w./-]+\.(?:rs|mjs|ts|md|json|toml|yml)`?(?:\b|:)/.test(opening)
+  )
+    return false;
+  if (
+    /\b(?:bug|leak|panic|regress|fail|broken|wrong|should|must|need|missing|risk|issue)\b/i.test(
+      opening,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function reviewBodyFindings({ comments, reviews, issueComments, me }) {
   const everyComment = [
     ...comments.map((comment) => ({
@@ -277,27 +316,33 @@ function reviewBodyFindings({ comments, reviews, issueComments, me }) {
       body: comment.body,
     })),
   ];
-  return reviews
-    .filter((review) => (review.body ?? "").trim().length > 0)
-    .filter((review) => review.user?.login !== me)
-    .filter((review) => !looksLikeStatusPost(review.body))
-    .map((review) => ({
-      kind: "review-body",
-      id: review.id,
-      author: review.user?.login ?? "unknown",
-      submitted: review.submitted_at,
-      excerpt: firstLine(review.body),
-      body: review.body,
-    }))
-    .map((review) => ({
-      ...review,
-      responded: everyComment.some(
-        (later) =>
-          later.login === me &&
-          String(later.at ?? "") > String(review.submitted ?? "") &&
-          namesTheNote(later.body, review),
-      ),
-    }));
+  return (
+    reviews
+      .filter((review) => (review.body ?? "").trim().length > 0)
+      .filter((review) => review.user?.login !== me)
+      .filter((review) => !looksLikeStatusPost(review.body))
+      // An approval with nothing in it is not a finding. Kept separate from
+      // `looksLikeStatusPost` because the question is different: that one asks "is this
+      // body an announcement?", this asks "is there anything here to answer at all?".
+      .filter((review) => !isBareApproval(review))
+      .map((review) => ({
+        kind: "review-body",
+        id: review.id,
+        author: review.user?.login ?? "unknown",
+        submitted: review.submitted_at,
+        excerpt: firstLine(review.body),
+        body: review.body,
+      }))
+      .map((review) => ({
+        ...review,
+        responded: everyComment.some(
+          (later) =>
+            later.login === me &&
+            String(later.at ?? "") > String(review.submitted ?? "") &&
+            namesTheNote(later.body, review),
+        ),
+      }))
+  );
 }
 
 /**
@@ -477,15 +522,8 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
  * So the templates below are the status posts these bots post on every PR. Anything
  * else that a bot wrote is reported, and a human reads it.
  */
-function looksLikeStatusPost(body) {
+function openingOf(body) {
   const text = String(body ?? "");
-  if (!text.trim()) return true;
-  // Only the opening matters: the templates are identifiable from it, and searching the
-  // whole body would exclude a real finding that merely mentions a quality gate.
-  // Order matters, and the first version had it wrong: a heading inside a blockquote
-  // (`> ## Review limit reached`) does not begin the line, so stripping headings before
-  // the `>` markers left `## Review limit reached` behind and the template never matched.
-  // Quote markers come off first, then the headings they were hiding, then the rules.
   const opening = text
     .replace(/<!--[\s\S]*?-->/g, "")
     // Only the *analysis* sections, by their summary line. Stripping every `<details>`
@@ -514,6 +552,24 @@ function looksLikeStatusPost(body) {
     .replace(/\*\*|__/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  // Announcements that can precede a finding. Stripping the *prefix* rather than
+  // discarding the body is the whole point: "Review completed. The parser still drops
+  // the tail." is a finding with an announcement in front of it, and the earlier
+  // whole-body template threw the finding away with the announcement and let the gate
+  // pass. Applied only at the start, so a finding that merely mentions a review
+  // completing is untouched.
+  const stripped = opening.replace(STATUS_PREFIXES, "").trim();
+  return stripped;
+}
+
+// Only the review-completion announcement. "Action performed" and "Summary by
+// CodeRabbit" stay whole-body templates: their tails are status text too ("reviewed 12
+// files"), so stripping the prefix would turn the tail into a finding.
+const STATUS_PREFIXES =
+  /^(?:Reviews? (?:completed|finished|passed)\b[.:!\s]*|#{0,6}\s*Actionable comments(?: posted \(\d+\))?(?![\w(])[.:!\s]*|#{0,6}\s*Review comments that did not fit the review summary(?: for `?[0-9a-f]{7,}`?)? \(part \d+\/\d+\)\s*)/i;
+
+function looksLikeStatusPost(body) {
+  const opening = openingOf(body);
   if (!opening) return true;
   const templates = [
     // CodeRabbit: budget notices, "action performed" replies, review-completed summaries.
@@ -521,7 +577,13 @@ function looksLikeStatusPost(body) {
     /^Review rate limited/i,
     /^Sorry @/i,
     /^Action (not )?(performed|completed)\b/i,
-    /^Reviews? (completed|finished|passed)\b/i,
+    // A *prefix*, not a whole-body match. These open with a line that says nothing and
+    // then carry findings: "Review completed. The parser still drops the tail." used to
+    // be discarded whole, and the gate passed with the finding unread. `STATUS_PREFIXES`
+    // strips just the announcement and re-tests what is left, so a body that is only the
+    // announcement still classifies as status and one with a finding under it does not.
+    /^Action (not )?(performed|completed)\b/i,
+    /^Summar(?:y|ies) (?:by|of) CodeRabbit/i,
     /^Summar(?:y|ies) (?:by|of) CodeRabbit/i,
     // CodeAnt: quality gates, coverage, review-status and "thanks for using" footers.
     /^CodeAnt (Quality Gate|Coverage|Review Status|Quality)\b/i,
@@ -546,8 +608,33 @@ function looksLikeStatusPost(body) {
     /^SonarQube\b/i,
     /^DeepSource\b.*\bno (new )?issues/i,
     /^Code Review Summary\s*Status:\s*No Issues Found/i,
+    // Review bodies that are wrappers around findings the bot posted elsewhere, rather
+    // than findings themselves. Counting these as open made the new review-body surface
+    // report ten notices as unread: "All reported issues were addressed", the "did not
+    // fit the review summary" overflow headers that point at an inline thread, and the
+    // bare section headings that precede a list. A heading with no finding under it is
+    // a container, and a container is not a finding.
+    /^All reported issues were addressed\b/i,
+    // These are headings, and a heading is only a container when nothing follows it.
+    // A body of `## Review comments that did not fit the review summary` with findings
+    // listed underneath is a finding carrier and must stay -- the `(part 1/1)` overflow
+    // notices that point at an inline thread are bare, and that is the difference the
+    // pattern has to encode. `$` after the phrase is what makes it bare.
+    /^Review comments that did not fit the review summary(?: for `?[0-9a-f]{7,}`?)? \(part \d+\/\d+\)$/i,
+    /^Actionable comments$/i,
+    /^CodeAnt (?:Nitpicks|PR Risk)$/i,
   ];
-  return templates.some((pattern) => pattern.test(opening));
+  if (templates.some((pattern) => pattern.test(opening))) return true;
+  // `LGTM` is not a finding, and an `APPROVED` review has nothing for anyone to answer.
+  // The gate used to skip only reviews whose *body* matched a status template, so a bare
+  // "LGTM" approval was collected, printed as unread, and made the CLI fail -- a false
+  // positive over an approval is as corrosive as a false negative over a finding,
+  // because both teach the reader to ignore the count.
+  //
+  // The state alone is not enough: a review can approve *and* raise something. So the
+  // body has to be free of substance too -- short, and without the clause structure a
+  // finding has. `looksSubstantive` is the cheap test for that.
+  return false;
 }
 
 /**
@@ -643,27 +730,15 @@ function strippedBody(body) {
 }
 
 function firstLine(body) {
-  const text = String(body ?? "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    // The *analysis* blocks hold the reasoning, the prompt scaffolding and the
-    // vendor's own analysis chain; stripping them is why the excerpt of a real finding
-    // does not read "Analysis chain". Stripping every `<details>` went too far: a
-    // finding collapsed into one produced an empty excerpt, and an issue note with no
-    // excerpt is a finding nothing can display or quote. Same narrow pattern as the
-    // status-post filter, two passes for nesting.
-    .replace(
-      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
-      "",
-    )
-    .replace(
-      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
-      "",
-    )
-    .replace(/<[^>]+>/g, "")
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  return (text ?? "").slice(0, 120);
+  // Deliberately the *same* normalization the status filter uses, so the excerpt a
+  // reader sees in the report is exactly the text the template was matched against.
+  // They used to be separate chains, and `firstLine` was missing the bold strip: the
+  // body `**Review comments that did not fit the review summary for \`35381f28\` (part
+  // 1/1)**` was excluded by the filter, whose pattern expects the phrase with the
+  // asterisks gone -- and then shown in the report with them back, under a heading that
+  // claimed it had not been followed up. A one-line invariant is cheaper than two
+  // chains that have to be kept in step: whatever the excerpt says is what was matched.
+  return openingOf(body).slice(0, 120);
 }
 
 function parseArgs(argv) {

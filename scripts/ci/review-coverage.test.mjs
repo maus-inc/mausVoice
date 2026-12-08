@@ -994,3 +994,142 @@ test("an approval body is not a finding", () => {
   );
   assert.equal(openFindings(report), 0);
 });
+
+test("a review that opens with an announcement still carries its finding", () => {
+  // The other way to lose a finding: a body whose *first line* is a status template and
+  // whose remainder is the finding. The status filter used to match the opening and
+  // discard the whole review, so the gate passed with the finding unread. Stripping the
+  // announcement is the fix; discarding the body was the bug.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 21,
+        user: { login: "coderabbitai[bot]" },
+        state: "CHANGES_REQUESTED",
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "Review completed. The parser still drops the tail when the last line is blank.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.reviewBodies.length,
+    1,
+    "the finding under the announcement is still a finding",
+  );
+  assert.equal(
+    report.unaddressedReviewBodies.length,
+    1,
+    "and nothing has answered it",
+  );
+  assert.match(
+    report.reviewBodies[0].excerpt,
+    /^The parser still drops the tail/,
+    "the excerpt is the finding, not the announcement in front of it",
+  );
+});
+
+test("an approval with nothing in it is not a finding", () => {
+  // `LGTM` on an APPROVED review is not something anyone owes an answer to. Counting it
+  // failed the gate over a clean approval, which teaches the reader to ignore the count
+  // just as effectively as missing a finding does.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 22,
+        user: { login: "a-human-reviewer" },
+        state: "APPROVED",
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "LGTM",
+      },
+      {
+        id: 23,
+        user: { login: "a-human-reviewer" },
+        state: "APPROVED",
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.unaddressedReviewBodies.length,
+    0,
+    "an approval asks for no answer",
+  );
+});
+
+test("an approval that also raises something keeps its finding", () => {
+  // The state cannot decide this on its own, which is why the body has to be empty of
+  // substance as well. Discarding every APPROVED review would be exactly the false
+  // negative this file exists to prevent.
+  const bodies = [
+    "LGTM apart from the leak in `drag.rs`.",
+    "Approve, but the panic on teardown should be fixed first.",
+  ];
+  for (const body of bodies) {
+    const report = coverage({
+      comments: [],
+      reviews: [
+        {
+          id: 24,
+          user: { login: "a-human-reviewer" },
+          state: "APPROVED",
+          submitted_at: "2026-12-01T00:00:00Z",
+          body,
+        },
+      ],
+      me: "Owie6789",
+    });
+    assert.equal(
+      report.unaddressedReviewBodies.length,
+      1,
+      `an approval carrying a finding stays: ${body}`,
+    );
+  }
+});
+
+test("the numbered round heading is not part of the finding", () => {
+  // `## Actionable comments 4 Keep redraws for...` is CodeRabbit's per-round body: the
+  // heading, then the round's numbering, then the finding. The excerpt is what a reader
+  // sees in the report, so it has to open with the finding. The first attempt used `\b`
+  // after the optional `(6)` and failed on `posted (6) Due` -- `)` and a space are both
+  // non-word characters, so there is no boundary between them, and the strip took
+  // `comments ` and left `posted (6)`. A negative lookahead is the right test.
+  const cases = [
+    [
+      "## Actionable comments 4 Keep redraws for state changes",
+      "4 Keep redraws",
+    ],
+    [
+      "## Actionable comments posted (6) Due to the large number",
+      "Due to the large number",
+    ],
+  ];
+  for (const [body, expected] of cases) {
+    const report = coverage({
+      comments: [],
+      reviews: [
+        {
+          id: 31,
+          user: { login: "coderabbitai[bot]" },
+          state: "COMMENTED",
+          submitted_at: "2026-12-01T00:00:00Z",
+          body,
+        },
+      ],
+      me: "Owie6789",
+    });
+    assert.equal(
+      report.reviewBodies.length,
+      1,
+      "the round body still carries its finding",
+    );
+    assert.ok(
+      report.reviewBodies[0].excerpt.startsWith(expected),
+      `excerpt opens with the finding: ${report.reviewBodies[0].excerpt}`,
+    );
+  }
+});
