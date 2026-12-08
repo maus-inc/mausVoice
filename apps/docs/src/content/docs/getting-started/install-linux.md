@@ -14,26 +14,38 @@ Run `uname -m`. A result of `x86_64` needs the x64 packages, and `aarch64` needs
 ## Debian package
 
 ```bash
-sudo dpkg -i ./mausVoice_*.deb
+# x86_64
+sudo dpkg -i ./mausVoice_*_amd64.deb
+# aarch64
+sudo dpkg -i ./mausVoice_*_arm64.deb
 sudo apt-get install -f
 ```
 
-The second command resolves missing package dependencies if `dpkg` reports them. Upgrade by installing the newer package over the existing one.
+Run the line that matches `uname -m`. A wildcard without the architecture matches both packages when both are in the same directory, and `dpkg` then tries to install the one built for the other processor.
+
+`apt-get install -f` resolves missing package dependencies if `dpkg` reports them. Upgrade by installing the newer package over the existing one.
 
 ## RPM package
 
 ```bash
-sudo dnf install ./mausVoice-*.rpm
+# x86_64
+sudo dnf install ./mausVoice-*.x86_64.rpm
+# aarch64
+sudo dnf install ./mausVoice-*.aarch64.rpm
 ```
 
-`dnf` resolves the declared dependencies and refuses a package built for another architecture. On openSUSE, use `sudo zypper install ./mausVoice-*.rpm`. If the desktop session is missing WebKitGTK 4.1, install the distribution package that provides it (`webkit2gtk4.1` on Fedora, `libwebkit2gtk-4_1-0` on openSUSE) before launching mausVoice.
+`dnf` resolves the declared dependencies and refuses a package built for another architecture. On openSUSE, use `sudo zypper install ./mausVoice-*.x86_64.rpm` on x86_64 and `./mausVoice-*.aarch64.rpm` on aarch64. If the desktop session is missing WebKitGTK 4.1, install the distribution package that provides it (`webkit2gtk4.1` on Fedora, `libwebkit2gtk-4_1-0` on openSUSE) before launching mausVoice.
 
 ## AppImage
 
 ```bash
-chmod +x ./mausVoice_*.AppImage
-./mausVoice_*.AppImage
+# x86_64
+chmod +x ./mausVoice_*_amd64.AppImage && ./mausVoice_*_amd64.AppImage
+# aarch64
+chmod +x ./mausVoice_*_aarch64.AppImage && ./mausVoice_*_aarch64.AppImage
 ```
+
+Run the line that matches `uname -m`. An architecture-free wildcard launches whichever AppImage the shell lists first.
 
 An AppImage is portable, but microphone, global shortcut, and simulated-input permissions still come from the desktop session. Moving the file later may invalidate a launcher entry you created for its old path.
 

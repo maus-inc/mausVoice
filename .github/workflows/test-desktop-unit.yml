@@ -84,6 +84,7 @@ on:
       - "scripts/ci/direct-invocation.mjs"
       - "scripts/ci/path-walk.mjs"
       - "scripts/ci/path-walk.test.mjs"
+      - "scripts/ci/build-desktop-fork-sync.test.mjs"
       - "scripts/ci/verify-sherpa-archives.test.mjs"
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
       - "scripts/ci/verify-wait-for-truthy.test.mjs"
@@ -358,6 +359,7 @@ jobs:
           node --test scripts/ci/verify-binary-arch.test.mjs
           node --test scripts/ci/verify-macos-deployment-target.test.mjs
           node --test scripts/ci/path-walk.test.mjs
+          node --test scripts/ci/build-desktop-fork-sync.test.mjs
           node --test scripts/ci/macos-deployment-target.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
       - name: Test workspace hygiene guards

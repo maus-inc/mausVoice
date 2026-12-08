@@ -38,6 +38,14 @@ runs `scripts/ci/verify-macos-deployment-target.mjs`. The publish job runs
 manifest is written, so a target that produced nothing stops the release
 instead of shipping an incomplete set.
 
+The publish step and that guard are compared directly. The step lists a glob
+per kind, and a kind the guard requires without a glob would be built, named in
+the release body and never uploaded, which is what the RPM row did before
+`dist/**/*.rpm` was added. `scripts/ci/verify-release-artifacts.test.mjs` reads
+the `files:` block and fails on any missing kind, and
+`scripts/ci/build-desktop-fork-sync.test.mjs` fails when the fallback copy under
+`personal-fork-ci/` stops matching the workflow it stands in for.
+
 ## Artifact naming
 
 The bundler spells one architecture three ways (`x64` for MSI and NSIS,
