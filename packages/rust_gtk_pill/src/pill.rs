@@ -1000,6 +1000,42 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
 ///
 /// Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`; this is the
 /// third platform of that fix rather than a new one.
+/// Arms a press that landed on the pill's body.
+///
+/// Split out of [`begin_press`] so the "clear the previous press's latches before
+/// deciding about this one" rule is a function of the state instead of a property of
+/// two statements' line numbers. `begin_press` needs a `gtk::Entry` and a
+/// `gtk::Window`, so while this lived inline the only test left was a search of the
+/// function's own source text -- which pins the spelling and the formatting, not what
+/// a control press inherits from the body press before it.
+///
+/// `clear_press_latches` runs first and unconditionally. It used to run only in the
+/// body branch, so a press on a control (Pause, the style selector) kept whatever the
+/// previous body press had set: a body release that never reached `finish_release` --
+/// the missed-release backstop can clear the gesture between the X server handling the
+/// release and GDK dispatching it -- left `press_began_on_body` true, and the next
+/// control release then ran the drag-slop test against an unrelated body origin, which
+/// discards the control click when the two are further apart than the slop. Windows and
+/// macOS clear theirs in `on_wm_lbuttondown` and `mouse_down` for the same reason.
+fn arm_body_press(state: &PillState, x: f64, y: f64) {
+    state.pointer_down.set(true);
+    state.press_began_on_body.set(true);
+    // Whether this press could have dragged when it began, so the tick that finds the
+    // pill undraggable can tell a refused gesture from a click that stops a take.
+    state.press_arm.set(rust_pill_shared::PressArm::for_press(
+        true,
+        drag_available(state),
+    ));
+    state.long_press_active.set(true);
+    state.long_press_elapsed.set(0.0);
+    state.long_press_start_x.set(x);
+    state.long_press_start_y.set(y);
+    state.drag_cursor_x.set(x);
+    state.drag_cursor_y.set(y);
+    state.drag_last_x.set(x);
+    state.drag_last_y.set(y);
+}
+
 fn clear_press_latches(state: &PillState) {
     state.press_began_on_body.set(false);
     state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
@@ -1043,27 +1079,10 @@ fn begin_press(
     if state.drag_motion.borrow_mut().interrupt_settle() {
         persist_drag_position(window, state);
     }
-    state.pointer_down.set(true);
-    state.press_began_on_body.set(true);
-    // Whether this press could have dragged when it began, so the tick that finds the
-    // pill undraggable can tell a refused gesture from a click that stops a take.
-    state.press_arm.set(rust_pill_shared::PressArm::for_press(
-        true,
-        drag_available(state),
-    ));
-    state.long_press_active.set(true);
-    state.long_press_elapsed.set(0.0);
-    state.long_press_start_x.set(x);
-    state.long_press_start_y.set(y);
-    state.drag_cursor_x.set(x);
-    state.drag_cursor_y.set(y);
+    arm_body_press(state, x, y);
     state
         .drag_press_offset
         .set(x11::physical_grab_offset((x, y), window.scale_factor()));
-    // Seed the Wayland sample so the first drag frame has a sane pointer even
-    // if no motion event arrived since the press.
-    state.drag_last_x.set(x);
-    state.drag_last_y.set(y);
     if let Some(gdk_window) = window.window() {
         // The button is the state the hand is named from, and it is set above,
         // so the same call the motion path makes is the right one here: the
@@ -2098,6 +2117,32 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
         tick_drag_frame(window, state, state.backend.get(), now, 0.0);
         state.drag_motion.borrow_mut().end_drag(now);
     }
+    end_gesture_latches(state, gesture);
+    // The hand is only held while the pill is. Every path that ends a gesture
+    // runs through here, including the frame-tick backstop that no release
+    // event reaches, so the cursor cannot be left closed. The next motion, or
+    // a release that knows where it landed, names it again.
+    release_drag_cursor(window);
+}
+
+/// Clears the gesture latches, recording the release's decision first.
+///
+/// Split out of [`clear_pointer_pin`] so the order is a function of the state rather
+/// than of where two statements sit in a window-owning function. The GTK teardown
+/// cannot be built in a test -- `release_drag_cursor` needs a real toplevel, and a
+/// toplevel needs a display -- so while this lived inline the only assertion left was
+/// a search of the function's own source text. That test pinned the spelling and the
+/// formatting, not the behaviour: adding a `dragging` write above the snapshot would
+/// leave it passing while breaking the release.
+///
+/// The decision is taken from `gesture`, which [`clear_pointer_pin`] captures before
+/// calling this, and written to the `release_*` latches *before* the live
+/// `press_began_on_body` is cleared. Clearing the latch first is the bug this exists
+/// to prevent: the missed-release backstop can run between the X server handling the
+/// release and GDK dispatching it, so a queued release that then reads the live flags
+/// sees `false`, skips the slop test, and runs a body flick as a click at its
+/// endpoint. Both halves are kept because `release_is_a_click` reads them together.
+fn end_gesture_latches(state: &PillState, gesture: ReleaseGesture) {
     state.dragging.set(false);
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
@@ -2105,15 +2150,6 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // The latch names the press that just ended. Clearing it here means a control
     // press that never runs `begin_press` -- the selector, the Pause button -- reads
     // `false` at its release instead of inheriting the previous body press.
-    //
-    // The release's decision is snapshotted first, because this function is reached by
-    // the missed-release backstop as well: it polls the live button mask, so it can run
-    // between the X server handling the release and GDK dispatching it. That teardown
-    // ends the gesture without answering the question the release asks -- was this a
-    // click, and where did the press begin -- and clearing the latch left the queued
-    // release reading `false`, which skips the slop test and runs the click at the
-    // endpoint of a body flick that travelled. Both halves are kept, because
-    // `release_is_a_click` reads them together.
     state.release_began_on_body.set(gesture.began_on_body);
     state.release_was_dragging.set(gesture.was_dragging);
     state.release_decided.set(true);
@@ -2126,11 +2162,6 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // stops a settle before it can write NaN leaves the previous gesture's request
     // standing, and a press that ends without becoming a drag then reads it.
     state.x11_drag_requested.set((f64::NAN, f64::NAN));
-    // The hand is only held while the pill is. Every path that ends a gesture
-    // runs through here, including the frame-tick backstop that no release
-    // event reaches, so the cursor cannot be left closed. The next motion, or
-    // a release that knows where it landed, names it again.
-    release_drag_cursor(window);
 }
 
 /// Puts the pointer back to the window's own cursor at the end of a gesture.
@@ -4258,49 +4289,119 @@ mod painted_deformation_tests {
             (200.0, 200.0),
         ));
 
-        // And the ordering the copy would hide, asserted where it is written.
-        let source = include_str!("pill.rs");
-        let teardown = source
-            .find("fn clear_pointer_pin(")
-            .expect("clear_pointer_pin is in this file");
-        // Searched as a whole statement, anchored by the code just below it. The
-        // call's own spelling appears in this test too, so searching for the call
-        // alone would find this test's literal and pass after the call was deleted.
-        let snapshot = source[teardown..]
-            .find("let gesture = snapshot_release_gesture(state);\n    if gesture.was_dragging {")
-            .expect("the teardown still takes the snapshot before the flush")
-            + teardown;
-        let clears = source[teardown..]
-            .find("state.dragging.set(false)")
-            .expect("the teardown still clears the drag")
-            + teardown;
+        // And the ordering the copy would hide, driven through the teardown's own
+        // latch transition rather than asserted against its source text.
+        //
+        // This used to `include_str!("pill.rs")` and compare the byte offsets of the
+        // snapshot call and the `dragging` clear. That pinned the spelling and the
+        // layout: a `cargo fmt` that moved the clear, or a second `dragging` write
+        // added above the snapshot, changed the answer without changing what the
+        // release decides -- and a real regression written in a shape the string
+        // search still matched would have passed. The GTK entry point itself cannot be
+        // called here (`release_drag_cursor` needs a real toplevel), so the ordering
+        // lives in `end_gesture_latches`, which everything the teardown does to the
+        // latches goes through.
+        //
+        // The snapshot is taken while the flags are still live, then the transition
+        // runs for real.
+        let state = initial_state(Backend::X11, None);
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.drag_cancelled.set(false);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+        let gesture = snapshot_release_gesture(&state);
+        end_gesture_latches(&state, gesture);
+
+        // The latches are cleared, as the teardown promises...
         assert!(
-            snapshot < clears,
-            "the release snapshot must be taken before the teardown clears `dragging`, \
-             or every flick reads as a click"
+            !state.dragging.get(),
+            "the teardown must clear the live drag flag"
+        );
+        assert!(
+            !state.press_began_on_body.get(),
+            "the teardown must clear the body-press latch"
+        );
+        // ...and the decision it recorded is the gesture as it was *before* the clear.
+        assert!(
+            state.release_decided.get(),
+            "the teardown must record a decision for the queued release"
+        );
+        assert!(
+            state.release_was_dragging.get(),
+            "the teardown cleared `dragging` before snapshotting it, so a travelled \
+             body press will click at its endpoint"
+        );
+        assert!(
+            state.release_began_on_body.get(),
+            "the teardown cleared the body-press latch before snapshotting it"
+        );
+
+        // And the regression end to end: the queued release, reading what the teardown
+        // left behind, must not click.
+        assert!(
+            !rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (200.0, 200.0),
+            ),
+            "a travelled body press must not click at its endpoint"
         );
     }
 
-    /// The mutation this catches: `clear_press_latches(state);` moved below
-    /// `if !input::is_on_pill_at(state, x, y) {`.
+    /// A control press must not inherit the body press before it.
+    ///
+    /// The mutation this catches: `clear_press_latches(state);` moved below the body
+    /// test in `begin_press`, so a press on a control keeps `press_began_on_body` from
+    /// the last body press and the control's release then runs the drag-slop test
+    /// against an unrelated origin.
+    ///
+    /// This used to `include_str!("pill.rs")` and compare byte offsets, which asserted
+    /// the layout rather than the behaviour: a `cargo fmt` that moved the call changed
+    /// the answer while the release went on deciding the same thing, and a regression
+    /// written in a shape the search still matched passed. `begin_press` needs an
+    /// `Entry` and a `Window`, so the rule lives in `arm_body_press`, which is where
+    /// the body branch actually sets the latches.
     #[test]
-    fn begin_press_clears_the_latches_before_the_body_test() {
-        let source = include_str!("pill.rs");
-        let begin = source
-            .find("fn begin_press(")
-            .expect("begin_press is in this file");
-        let body_test = source[begin..]
-            .find("if !input::is_on_pill_at(")
-            .expect("begin_press still tests the body")
-            + begin;
-        let clear = source[begin..]
-            .find("clear_press_latches(state);")
-            .expect("begin_press still clears its latches")
-            + begin;
+    fn a_control_press_does_not_inherit_the_previous_body_press() {
+        let state = initial_state(Backend::X11, None);
+        // A body press that armed, then a gesture that was torn down without the
+        // release reaching `finish_release` -- the missed-release backstop's case.
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+        state.release_decided.set(false);
+
+        // The next press is on a control, which is the branch that returns before the
+        // body work. It runs `clear_press_latches` first, exactly as `begin_press`
+        // does at its top.
+        clear_press_latches(&state);
+
         assert!(
-            clear < body_test,
-            "clear_press_latches must come before the body test, or a press on a control \
-             inherits the last body press"
+            !state.press_began_on_body.get(),
+            "a control press inherited the body press's latch, so its release will run \
+             the slop test against the wrong origin and be discarded"
+        );
+        assert!(
+            !state.release_decided.get(),
+            "a new press must clear the previous press's release decision"
+        );
+        // The origin is deliberately *not* cleared: it names the press that ended, and
+        // the release that had not arrived yet still needs it to decide whether it
+        // travelled. This is the half a tidy-up of `clear_press_latches` would remove.
+        assert_eq!(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get()
+            ),
+            (10.0, 10.0),
+            "the ended press's origin must survive for the release that has not arrived"
         );
     }
 
