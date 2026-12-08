@@ -182,6 +182,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [includeV1Path, setIncludeV1Path] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const { saveRef, setRestore } = useFailedSaveFocus(saving);
 
   const config = useMemo(
@@ -200,9 +201,10 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   }, []);
 
   const handleSave = useCallback(async () => {
-    if (!canSave || saving) return;
+    if (!canSave || savingRef.current) return;
 
     const shouldRestoreFocus = captureFormFocus();
+    savingRef.current = true;
     setSaving(true);
     try {
       const apiKeyValue = fieldValues.apiKey || "";
@@ -233,11 +235,11 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       setRestore(shouldRestoreFocus());
       console.error("Failed to save API key", error);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [
     canSave,
-    saving,
     name,
     provider,
     fieldValues,
@@ -449,6 +451,7 @@ const EditApiKeyCard = ({
     apiKey.includeV1Path ?? true,
   );
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const { saveRef, setRestore } = useFailedSaveFocus(saving);
 
   const config = useMemo(
@@ -468,8 +471,9 @@ const EditApiKeyCard = ({
 
   const handleSave = useCallback(
     async (clearKey = false) => {
-      if (!canSave || saving) return;
+      if (!canSave || savingRef.current) return;
       const shouldRestoreFocus = captureFormFocus();
+      savingRef.current = true;
       setSaving(true);
       try {
         await onSave(
@@ -486,12 +490,12 @@ const EditApiKeyCard = ({
         setRestore(shouldRestoreFocus());
         console.error("Failed to save API key", error);
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
     [
       canSave,
-      saving,
       name,
       fieldValues,
       includeV1Path,

@@ -200,6 +200,71 @@ describe("ApiKeyList", () => {
     await flush();
   };
 
+  it.each(["add", "edit"] as const)(
+    "prevents duplicate %s saves before rerender",
+    async (mode) => {
+      seedApiKeys([groqKey]);
+      let finish!: () => void;
+      if (mode === "add") {
+        mocks.createApiKey.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve({ id: "new-key" });
+            }),
+        );
+      } else {
+        mocks.updateApiKey.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finish = resolve;
+            }),
+        );
+      }
+      await renderList();
+      const byText = (text: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+          (button) => button.textContent?.trim() === text,
+        )!;
+      if (mode === "add") {
+        await act(async () => byText("Add another key").click());
+        const name =
+          container.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const key = container.querySelector<HTMLInputElement>(
+          'input[type="password"]',
+        )!;
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!;
+        await act(async () => {
+          setter.call(name, "Fixture key");
+          name.dispatchEvent(new Event("input", { bubbles: true }));
+          setter.call(key, "synthetic-value");
+          key.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      } else {
+        await act(async () =>
+          container
+            .querySelector<HTMLButtonElement>('button[aria-label="Edit key"]')!
+            .click(),
+        );
+      }
+      const save = byText("Save");
+      expect(save.disabled).toBe(false);
+      await act(async () => {
+        save.click();
+        save.click();
+      });
+      expect(
+        mode === "add" ? mocks.createApiKey : mocks.updateApiKey,
+      ).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish();
+        await Promise.resolve();
+      });
+    },
+  );
+
   it.each(["edit", "attention"] as const)(
     "returns focus to the %s trigger after cancelling key editing",
     async (source) => {
@@ -505,6 +570,12 @@ describe("ApiKeyList", () => {
         });
         expect(save.disabled).toBe(false);
         expect(document.activeElement).toBe(moveFocus ? other : save);
+        mocks.updateApiKey.mockResolvedValueOnce();
+        await act(async () => {
+          save.click();
+          await Promise.resolve();
+        });
+        expect(mocks.updateApiKey).toHaveBeenCalledTimes(2);
       } finally {
         consoleError.mockRestore();
       }
@@ -567,6 +638,12 @@ describe("ApiKeyList", () => {
         });
         expect(save.disabled).toBe(false);
         expect(document.activeElement).toBe(moveFocus ? other : save);
+        mocks.createApiKey.mockResolvedValueOnce({ id: "new-key" });
+        await act(async () => {
+          save.click();
+          await Promise.resolve();
+        });
+        expect(mocks.createApiKey).toHaveBeenCalledTimes(2);
       } finally {
         consoleError.mockRestore();
       }
