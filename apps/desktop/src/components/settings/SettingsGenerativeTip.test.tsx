@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { setAppState } from "../../store";
+import { getAppState, setAppState } from "../../store";
 import { getTipAction } from "../onboarding/tip-actions";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -135,7 +135,7 @@ describe("AiModels page generative-provider tip action", () => {
     expect(handler).toBeTypeOf("function");
   });
 
-  it("reveals the Groq key row and opens the focused dialog", async () => {
+  it("reveals the post-processing row and opens the dialog that owns the choice", async () => {
     await renderPage();
 
     const handler = getTipAction("generative-provider");
@@ -148,27 +148,14 @@ describe("AiModels page generative-provider tip action", () => {
     await drainFrames();
 
     // The layout owns the scroll and the highlight; the page only names the row.
-    expect(focusSetting).toHaveBeenCalledWith("groq_api_key");
+    expect(focusSetting).toHaveBeenCalledWith("ai_post_processing");
 
-    // The dialog body copy is unique to the dialog (the row's title shares
-    // the "Groq API key" wording).
-    const dialogCopy = Array.from(
-      document.querySelectorAll("p, span, div"),
-    ).some(
-      (node) =>
-        node.textContent ===
-        "Used for transcription and AI post processing. Encrypted and stored on this computer before it is saved.",
-    );
-    expect(dialogCopy).toBe(true);
-
-    // The dialog content mounts when the enter transition runs, so the field
-    // takes focus a beat after open, not synchronously.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    const keyInput = document.querySelector("input[type='password']");
-    expect(keyInput).toBeTruthy();
-    expect(document.activeElement).toBe(keyInput);
+    // The action lands where a provider is chosen, not on one provider's key
+    // form: the tip says a provider is missing, and any provider answers it.
+    // The dialog itself is mounted at the root, so the page's half is the flag
+    // that opens it.
+    expect(getAppState().settings.aiPostProcessingDialogOpen).toBe(true);
+    expect(getAppState().settings.aiTranscriptionDialogOpen).toBe(false);
   });
 
   it("unregisters the handler on unmount", async () => {

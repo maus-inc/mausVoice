@@ -202,13 +202,13 @@ const leadsWithGlyphProps = (block: string): boolean => {
 /**
  * The leading mark a row passes, when it passes one.
  *
- * The identity row and the models card both route their mark through a helper
- * that decides between a provider logo and a glyph at render time, so the mark
- * is an expression rather than an element literal. That is still a named
- * decision the row makes, and `leadsWithGlyphProps` reads the helper itself, so
- * the row is not skipped for not spelling the element out.
+ * The identity row, the models card and the AI provider rows all route their
+ * mark through a helper that decides between a provider logo and a glyph at
+ * render time, so the mark is an expression rather than an element literal.
+ * That is still a named decision the row makes, and the helper itself is read
+ * for how it draws, so the row is not skipped for not spelling it out.
  */
-const LEADING_MARK_HELPERS = ["leadingGlyph("];
+const LEADING_MARK_HELPERS = ["leadingGlyph(", "leadingMark("];
 
 /** The element a row passes as its leading mark, when it passes one. */
 const glyphOf = (block: string): string | null =>
@@ -317,6 +317,7 @@ describe("settings row icon coverage", () => {
     // the audit is known to cover, and a surface that renders rows without
     // appearing here means the walk broke, not that the surface is fine.
     expect(sources.map(({ path }) => path).sort()).toEqual([
+      "apps/desktop/src/components/settings/AiProviderRow.tsx",
       "apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx",
       "apps/desktop/src/components/settings/PillPlacementSetting.tsx",
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
