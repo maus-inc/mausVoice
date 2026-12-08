@@ -277,6 +277,83 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+function launchPreview(serial, screen, theme) {
+  adbTarget(serial, ["shell", "am", "force-stop", packageName], {
+    allowFailure: true,
+  });
+  wakeDevice(serial);
+  const power = adbTarget(serial, ["shell", "dumpsys", "power"], {
+    allowFailure: true,
+  }).stdout;
+  if (!power.includes("mWakefulness=Awake")) return false;
+  adbTarget(
+    serial,
+    [
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-n",
+      previewActivity,
+      "--es",
+      "preview_screen",
+      screen,
+      "--es",
+      "preview_theme",
+      theme,
+    ],
+    { allowFailure: true, timeout: 90_000 },
+  );
+  return true;
+}
+
+function waitForPreviewFocus(serial) {
+  let focus = "";
+  for (let attempt = 0; attempt < 45; attempt += 1) {
+    focus = adbTarget(serial, ["shell", "dumpsys", "window"], {
+      allowFailure: true,
+    }).stdout;
+    if (
+      focus.includes("mCurrentFocus") &&
+      focus.includes("PreviewPlaneActivity")
+    )
+      return true;
+    sleepSync(2000);
+  }
+  return false;
+}
+
+function screenshotPng(serial) {
+  const png = spawnSync(adb, ["-s", serial, "exec-out", "screencap", "-p"], {
+    timeout: 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (png.error) throw png.error;
+  return png.status === 0 && png.stdout && png.stdout.length >= 12_000
+    ? png.stdout
+    : null;
+}
+
+function captureScreen(serial, theme, screen, dir) {
+  const label = `${theme}/${screen}`;
+  console.log(`Capturing ${label}.`);
+  if (!launchPreview(serial, screen, theme))
+    return `${label}: device is not awake`;
+  if (!waitForPreviewFocus(serial))
+    return `${label}: preview activity did not become focused`;
+  sleepSync(10_000);
+  const png = screenshotPng(serial);
+  if (!png) return `${label}: screenshot was empty or captured the splash`;
+  writeFileSync(join(dir, `${screen}.png`), png);
+  const xml = adbTarget(
+    serial,
+    ["exec-out", "uiautomator", "dump", "/dev/tty"],
+    { allowFailure: true, timeout: 60_000 },
+  );
+  if (xml.stdout) writeFileSync(join(dir, `${screen}.xml`), xml.stdout);
+  return `${label}: captured`;
+}
+
 function capture(serial, args) {
   const themes = String(args.themes || "light,dark")
     .split(",")
@@ -289,87 +366,8 @@ function capture(serial, args) {
   for (const theme of themes) {
     const dir = join(outRoot, theme);
     mkdirSync(dir, { recursive: true });
-    for (const screen of selected) {
-      console.log(`Capturing ${theme}/${screen}.`);
-      adbTarget(serial, ["shell", "am", "force-stop", packageName], {
-        allowFailure: true,
-      });
-      wakeDevice(serial);
-      const power = adbTarget(serial, ["shell", "dumpsys", "power"], {
-        allowFailure: true,
-      }).stdout;
-      if (!power.includes("mWakefulness=Awake")) {
-        log.push(`${theme}/${screen}: device is not awake`);
-        continue;
-      }
-      adbTarget(
-        serial,
-        [
-          "shell",
-          "am",
-          "start",
-          "-W",
-          "-n",
-          previewActivity,
-          "--es",
-          "preview_screen",
-          screen,
-          "--es",
-          "preview_theme",
-          theme,
-        ],
-        {
-          allowFailure: true,
-          timeout: 90_000,
-        },
-      );
-      let focus = "";
-      for (let attempt = 0; attempt < 45; attempt += 1) {
-        focus = adbTarget(serial, ["shell", "dumpsys", "window"], {
-          allowFailure: true,
-        }).stdout;
-        if (
-          focus.includes("mCurrentFocus") &&
-          focus.includes("PreviewPlaneActivity")
-        )
-          break;
-        sleepSync(2000);
-      }
-      if (
-        !focus.includes("mCurrentFocus") ||
-        !focus.includes("PreviewPlaneActivity")
-      ) {
-        log.push(`${theme}/${screen}: preview activity did not become focused`);
-        continue;
-      }
-      sleepSync(10_000);
-      const png = spawnSync(
-        adb,
-        ["-s", serial, "exec-out", "screencap", "-p"],
-        {
-          timeout: 60_000,
-          maxBuffer: 64 * 1024 * 1024,
-        },
-      );
-      if (png.error) throw png.error;
-      if (png.status !== 0 || !png.stdout || png.stdout.length < 12_000) {
-        log.push(
-          `${theme}/${screen}: screenshot was empty or captured the splash`,
-        );
-        continue;
-      }
-      writeFileSync(join(dir, `${screen}.png`), png.stdout);
-      const xml = adbTarget(
-        serial,
-        ["exec-out", "uiautomator", "dump", "/dev/tty"],
-        {
-          allowFailure: true,
-          timeout: 60_000,
-        },
-      );
-      if (xml.stdout) writeFileSync(join(dir, `${screen}.xml`), xml.stdout);
-      log.push(`${theme}/${screen}: captured`);
-    }
+    for (const screen of selected)
+      log.push(captureScreen(serial, theme, screen, dir));
   }
   const meta = {
     capturedAt: new Date().toISOString(),
