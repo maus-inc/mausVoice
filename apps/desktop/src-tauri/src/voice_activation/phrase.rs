@@ -57,6 +57,9 @@ pub enum PhraseError {
     EmptyStop,
     NoLetters,
     SamePhrase,
+    /// One phrase contains the other as a whole-word run, so the detector
+    /// would fire the stop inside the start (or the reverse).
+    Overlap,
     TooLong,
     TooShort,
 }
@@ -344,6 +347,9 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
     if start == stop {
         return Err(PhraseError::SamePhrase);
     }
+    if phrase_detected(&start, &stop) || phrase_detected(&stop, &start) {
+        return Err(PhraseError::Overlap);
+    }
     Ok((start, stop))
 }
 
@@ -479,6 +485,24 @@ mod tests {
         );
         let long = "a".repeat(super::MAX_PHRASE_CHARS + 1);
         assert_eq!(validate_phrases(&long, "stop"), Err(PhraseError::TooLong));
+    }
+
+    #[test]
+    fn validation_rejects_phrases_that_contain_each_other() {
+        // The stop phrase would fire inside the start phrase's audio.
+        assert_eq!(
+            validate_phrases("computer", "computer please"),
+            Err(PhraseError::Overlap)
+        );
+        assert_eq!(
+            validate_phrases("hey maus now", "maus now"),
+            Err(PhraseError::Overlap)
+        );
+        // A shared word that is not a whole-word run is not an overlap.
+        assert_eq!(
+            validate_phrases("hey maus", "they stop"),
+            Ok(("hey maus".into(), "they stop".into()))
+        );
     }
 
     #[test]

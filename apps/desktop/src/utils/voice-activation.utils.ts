@@ -83,6 +83,7 @@ export type VoiceActivationPhraseError =
   | "empty-stop"
   | "no-letters"
   | "same"
+  | "overlap"
   | "too-short"
   | "too-long";
 
@@ -147,7 +148,23 @@ export const validateVoiceActivationPhrases = (
     return stopProblem === "empty" ? "empty-stop" : stopProblem;
   }
   if (normalizedStart === normalizedStop) return "same";
+  if (
+    containsWordRun(normalizedStart, normalizedStop) ||
+    containsWordRun(normalizedStop, normalizedStart)
+  ) {
+    return "overlap";
+  }
   return null;
+};
+
+/**
+ * True when `needle` appears in `haystack` as a whole-word run. Both inputs are
+ * normalized (lowercase, single-space separated), so "maus" is inside "hey maus"
+ * but not inside "mausoleum".
+ */
+const containsWordRun = (haystack: string, needle: string): boolean => {
+  const padded = ` ${haystack} `;
+  return padded.includes(` ${needle} `);
 };
 
 const escapeRegExp = (value: string): string =>

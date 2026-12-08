@@ -802,6 +802,7 @@
   "off": "꺼짐",
   "on_this_computer": "이 컴퓨터에서",
   "one_month_unstoppable": "한 달! 멈출 수 없어! 🚀",
+  "one_phrase_cannot_contain_the_other_use_different_words": "한 문구가 다른 문구를 포함할 수 없습니다. 다른 단어를 사용하세요.",
   "one_week_on_us_no_payment_info_required": "일주일 무료 체험. 결제 정보가 필요 없습니다.",
   "online_styling_could_not_be_used_for_this_dictation": "이 받아쓰기에는 온라인 스타일링을 사용할 수 없었습니다.",
   "online_styling_failed_because_reason_your_local_style_was_ap": "온라인 스타일링에 실패했습니다. 사유: {reason}. 대신 로컬 스타일을 적용했습니다.",

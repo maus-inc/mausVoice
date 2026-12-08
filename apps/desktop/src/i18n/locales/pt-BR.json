@@ -802,6 +802,7 @@
   "off": "Desativado",
   "on_this_computer": "Neste computador",
   "one_month_unstoppable": "Um mês! Imparável! 🚀",
+  "one_phrase_cannot_contain_the_other_use_different_words": "Uma frase não pode conter a outra. Use palavras diferentes.",
   "one_week_on_us_no_payment_info_required": "Uma semana por nossa conta. Não é necessário informar dados de pagamento.",
   "online_styling_could_not_be_used_for_this_dictation": "Não foi possível usar a formatação online para este ditado.",
   "online_styling_failed_because_reason_your_local_style_was_ap": "A formatação online falhou porque {reason}. Seu estilo local foi aplicado.",

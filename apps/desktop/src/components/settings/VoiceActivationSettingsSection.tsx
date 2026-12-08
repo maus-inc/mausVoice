@@ -237,6 +237,11 @@ const getPhraseErrorMessage = (
       return intl.formatMessage({
         defaultMessage: "The start and stop phrases must differ.",
       });
+    case "overlap":
+      return intl.formatMessage({
+        defaultMessage:
+          "One phrase cannot contain the other. Use different words.",
+      });
     case "too-short":
       return intl.formatMessage({
         defaultMessage: "Use at least two characters.",
@@ -1659,10 +1664,13 @@ const PhraseRows = ({ state }: { state: VoiceActivationDialogState }) => {
   const invalidStart =
     state.showError &&
     (state.error === "same" ||
+      state.error === "overlap" ||
       !isVoiceActivationPhraseUsable(state.startDraft));
   const invalidStop =
     state.showError &&
-    (state.error === "same" || !isVoiceActivationPhraseUsable(state.stopDraft));
+    (state.error === "same" ||
+      state.error === "overlap" ||
+      !isVoiceActivationPhraseUsable(state.stopDraft));
   return (
     <>
       <PhraseRow

@@ -70,6 +70,22 @@ describe("validateVoiceActivationPhrases", () => {
   });
 });
 
+describe("validateVoiceActivationPhrases overlap", () => {
+  it("rejects a phrase that contains the other as whole words", () => {
+    expect(validateVoiceActivationPhrases("computer", "computer please")).toBe(
+      "overlap",
+    );
+    expect(validateVoiceActivationPhrases("hey maus now", "maus now")).toBe(
+      "overlap",
+    );
+  });
+
+  it("allows phrases that share letters but not a whole-word run", () => {
+    expect(validateVoiceActivationPhrases("hey maus", "mausoleum")).toBeNull();
+    expect(validateVoiceActivationPhrases("hey maus", "they stop")).toBeNull();
+  });
+});
+
 describe("isVoiceActivationPhraseUsable", () => {
   it("accepts a usable phrase and rejects each invalid shape", () => {
     expect(isVoiceActivationPhraseUsable("hey maus")).toBe(true);
