@@ -472,4 +472,7 @@ A Chromium component fixture delayed the manual write and injected a failure.
 At 360 × 380 in both schemes, a second Enter did not start another write, Escape
 did not close the dialog, Save retained focus, and the disabled fields and busy
 state were visible. After failure the button retained focus and a retry succeeded.
-This fixture does not establish native pairing or durable storage.
+This fixture does not establish native pairing or durable storage. The
+[light](https://github.com/maus-inc/mausVoice/raw/c486d60c422a34b7406367001872829aca9c28da/docs/assets/437/multi-save-busy-light.png)
+and [dark](https://github.com/maus-inc/mausVoice/raw/c486d60c422a34b7406367001872829aca9c28da/docs/assets/437/multi-save-busy-dark.png)
+captures show the pending state at 720 × 620.
