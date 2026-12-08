@@ -415,16 +415,28 @@ jobs:
           # leaves the target triple, which is the only flag this leg needs.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc"
-          # bindgen 0.71 walks the forward declaration of a struct under
-          # libclang 22 and later, so whisper_full_params comes back as an
-          # empty byte and the size assertion in the generated bindings cannot
-          # compile. The image's LLVM is newer than that. The Visual Studio
-          # clang toolset is older and parses the same header correctly, so
-          # point bindgen at it.
-          $libclang = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\Llvm') -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object FullName | Select-Object -First 1
-          if (-not $libclang) { throw 'The Visual Studio clang toolset did not supply libclang.dll, which bindgen needs below libclang 22' }
-          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$($libclang.DirectoryName)"
+          # bindgen 0.71 reads the forward declaration of a struct when the
+          # parser is libclang 22 or later, so whisper_full_params comes back
+          # as an empty byte and the size assertion in the generated bindings
+          # cannot compile. The image's own LLVM is 22, and Visual Studio
+          # ships further copies, so pick a parser below 22 and hand its
+          # directory to bindgen.
+          $roots = @(
+            (Join-Path $env:ProgramFiles 'Microsoft Visual Studio'),
+            (Join-Path $env:ProgramFiles 'LLVM')
+          ) | Where-Object { Test-Path $_ }
+          $chosen = $null
+          foreach ($dll in Get-ChildItem -Path $roots -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
+            $clangExe = Join-Path $dll.DirectoryName 'clang.exe'
+            if (-not (Test-Path $clangExe)) { continue }
+            $banner = (& $clangExe --version 2>&1 | Select-Object -First 1)
+            Write-Host "libclang candidate $($dll.DirectoryName): $banner"
+            if (-not $chosen -and $banner -match 'clang version (\d+)\.' -and [int]$Matches[1] -lt 22) {
+              $chosen = $dll.DirectoryName
+            }
+          }
+          if (-not $chosen) { throw 'No libclang below 22 was found, and bindgen 0.71 cannot read libclang 22 or later' }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$chosen"
           # That library is built for the architecture of the machine that
           # shipped it, so name the target explicitly and keep the parse on the
           # same architecture as the ARM64 headers INCLUDE points at.
