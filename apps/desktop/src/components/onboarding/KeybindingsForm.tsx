@@ -11,6 +11,7 @@ import { trackButtonClick } from "../../utils/analytics.utils";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
+import { createHotkeySyncAttempt } from "../../utils/hotkey-sync-reporting";
 import {
   beginOnboardingHotkeyWrite,
   enqueueHotkeyWrite,
@@ -75,10 +76,13 @@ const syncOnboardingHotkeys = async (
   scope: ReturnType<typeof createLoadedHotkeySyncScope>,
 ) => {
   if (hasPendingOptimisticHotkeyWrites()) return;
+  const attempt = createHotkeySyncAttempt(scope.generation);
   try {
+    attempt.capture();
     const activated = await syncHotkeyCombosToNative(
       scope.shouldSync,
       scope.canContinueLoaded,
+      attempt.capture,
     );
     if (
       !activated &&
@@ -90,7 +94,7 @@ const syncOnboardingHotkeys = async (
       );
     }
   } catch (error) {
-    if (!scope.hasAuthority()) return;
+    if (!scope.hasAuthority() || !attempt.isCurrent()) return;
     console.error("Failed to synchronize hotkey", error);
     showErrorSnackbar(
       intl.formatMessage({

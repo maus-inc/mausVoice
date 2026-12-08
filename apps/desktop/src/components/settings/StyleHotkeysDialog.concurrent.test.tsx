@@ -119,6 +119,7 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
     expect(mocks.sync).toHaveBeenCalledWith(
       expect.any(Function),
       expect.any(Function),
+      expect.any(Function),
     );
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
   } finally {

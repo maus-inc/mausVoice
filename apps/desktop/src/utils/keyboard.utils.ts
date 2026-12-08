@@ -782,6 +782,7 @@ let syncQueue: Promise<void> = Promise.resolve();
 export const syncHotkeyCombosToNative = (
   shouldSync?: () => boolean,
   canContinueLoaded?: () => boolean,
+  onStart?: () => void,
 ): Promise<boolean> => {
   try {
     const retained =
@@ -792,13 +793,14 @@ export const syncHotkeyCombosToNative = (
       retained !== null &&
       !!canContinueLoaded?.() &&
       isLoadedNativeSnapshotUnchanged(retained);
-    const run = syncQueue.then(() =>
-      syncHotkeyCombosToNativeNow(
+    const run = syncQueue.then(() => {
+      onStart?.();
+      return syncHotkeyCombosToNativeNow(
         shouldSync,
         canContinueLoaded,
         canUseQueuedSnapshot,
-      ),
-    );
+      );
+    });
     syncQueue = run.then(
       () => undefined,
       () => undefined,

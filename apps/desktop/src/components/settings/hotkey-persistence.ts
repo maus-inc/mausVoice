@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import type { Hotkey } from "@maus-inc/types";
 import { showErrorSnackbar } from "../../actions/app.actions";
@@ -22,9 +22,38 @@ import {
   shortcutBaseline,
   shortcutBaselineRevision,
 } from "../../utils/hotkey-write-queue";
-import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
+import {
+  beginLocalDataWrite,
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
+  subscribeToLocalDataClearRequested,
+} from "../../utils/local-data-write-gate";
+import {
+  hotkeySyncSuccessRevision,
+  subscribeToHotkeySyncSuccess,
+} from "../../utils/hotkey-sync-episode";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
+import { createHotkeySyncAttempt } from "../../utils/hotkey-sync-reporting";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
+
+type ActivationFailure = { generation: number; successRevision: number };
+
+const subscribeToActivationStatus = (listener: () => void): (() => void) => {
+  const unsubscribeSuccess = subscribeToHotkeySyncSuccess(listener);
+  const unsubscribeClear = subscribeToLocalDataClearRequested(listener);
+  return () => {
+    unsubscribeSuccess();
+    unsubscribeClear();
+  };
+};
+
+const isActivationFailureCurrent = (
+  failure: ActivationFailure | null,
+): boolean =>
+  failure !== null &&
+  !isLocalDataClearRequested() &&
+  getLocalDataClearGeneration() === failure.generation &&
+  hotkeySyncSuccessRevision(failure.generation) === failure.successRevision;
 
 const restoreDurableShortcut = (draft: AppState, durable: Hotkey): void => {
   upsertHotkey(draft, durable);
@@ -51,19 +80,35 @@ const restoreDurableShortcut = (draft: AppState, durable: Hotkey): void => {
  */
 export const useHotkeyPersistence = (actionName: string) => {
   const intl = useIntl();
-  const [activationFailed, setActivationFailed] = useState(false);
+  const [activationFailure, setActivationFailure] =
+    useState<ActivationFailure | null>(null);
+  const activationFailed = useSyncExternalStore(
+    subscribeToActivationStatus,
+    () => isActivationFailureCurrent(activationFailure),
+    () => false,
+  );
   const [isActivating, setIsActivating] = useState(false);
   const activationInFlight = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const synchronizeSavedHotkeys = async (
     scope = createLoadedHotkeySyncScope(),
   ) => {
     // The last settling optimistic writer will synchronize the stable map.
     if (hasPendingOptimisticHotkeyWrites()) return;
+    const attempt = createHotkeySyncAttempt(scope.generation);
     try {
+      attempt.capture();
       const activated = await syncHotkeyCombosToNative(
         scope.shouldSync,
         scope.canContinueLoaded,
+        attempt.capture,
       );
       if (!activated) {
         if (scope.hasAuthority() && !hasPendingOptimisticHotkeyWrites()) {
@@ -73,10 +118,21 @@ export const useHotkeyPersistence = (actionName: string) => {
         }
         return;
       }
-      if (scope.hasAuthority()) setActivationFailed(false);
+      if (scope.hasAuthority() && mounted.current) {
+        setActivationFailure((previous) =>
+          previous?.generation === scope.generation &&
+          previous.successRevision <= attempt.successRevision()
+            ? null
+            : previous,
+        );
+      }
     } catch (error) {
-      if (!scope.hasAuthority()) return;
-      setActivationFailed(true);
+      if (!scope.hasAuthority() || !attempt.isCurrent()) return;
+      if (mounted.current)
+        setActivationFailure({
+          generation: scope.generation,
+          successRevision: attempt.successRevision(),
+        });
       console.error("Failed to synchronize hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({
@@ -246,7 +302,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       await synchronizeSavedHotkeys();
     } finally {
       activationInFlight.current = false;
-      setIsActivating(false);
+      if (mounted.current) setIsActivating(false);
     }
   };
 

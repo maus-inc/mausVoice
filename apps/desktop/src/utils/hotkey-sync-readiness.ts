@@ -45,6 +45,7 @@ export const createLoadedHotkeySyncScope = () => {
   const hasAuthority = () =>
     isMainLocalDataWindow() && sameClearGeneration(generation);
   return {
+    generation,
     shouldSync: () => hasAuthority() && canSyncLoadedHotkeys(generation),
     canContinueLoaded: () =>
       hasAuthority() && canContinueLoadedHotkeys(generation),

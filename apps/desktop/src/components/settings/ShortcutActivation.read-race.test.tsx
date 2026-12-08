@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { getAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import { LOCAL_USER_ID } from "../../utils/user.utils";
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +44,7 @@ vi.mock("react-intl", async (original) => {
 vi.mock("../common/Keycap3d", () => ({ Keycap3d: () => <span /> }));
 
 import { loadHotkeys } from "../../actions/hotkey.actions";
+import { useHotkeyGrabSync } from "../root/useHotkeyGrabSync";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
 import { DictationLanguageDialog } from "./DictationLanguageDialog";
 import { StyleHotkeysDialog } from "./StyleHotkeysDialog";
@@ -253,5 +254,177 @@ it.each(["style", "language"] as const)(
         ? getAppState().settings.styleHotkeysDialogOpen
         : getAppState().settings.dictationLanguageDialogOpen,
     ).toBe(false);
+  },
+);
+
+const GrabSubscriber = () => {
+  useHotkeyGrabSync(true);
+  return null;
+};
+
+it.each([
+  ["style", "resolve", "resolve"],
+  ["style", "reject", "resolve"],
+  ["language", "resolve", "resolve"],
+  ["language", "reject", "resolve"],
+  ["style", "resolve", "reject"],
+  ["language", "reject", "reject"],
+] as const)(
+  "waits for the current %s activation when the obsolete IPC %ss and the newer one %ss",
+  async (kind, oldOutcome, currentOutcome) => {
+    const oldNative = deferred<void>();
+    const currentNative = deferred<void>();
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const consoleWarn = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    let oldStarted = false;
+    let currentStarted = false;
+    let activationCalls = 0;
+    let currentCombos: string[][] | undefined;
+    const original: Hotkey =
+      kind === "style"
+        ? { id: "old", actionName: "switch-to-style:test", keys: ["KeyA"] }
+        : { id: "old", actionName: "dictate", keys: ["KeyA"] };
+    let database: Hotkey[] = [original];
+    mocks.list.mockImplementation(async () => structuredClone(database));
+    mocks.replaceStyle.mockImplementation(
+      async (_prefix: string, next: Hotkey[]) => {
+        database = structuredClone(next);
+        return structuredClone(database);
+      },
+    );
+    mocks.replaceLanguage.mockImplementation(
+      async (primary: Hotkey, additional: Hotkey[]) => {
+        database = structuredClone([primary, ...additional]);
+      },
+    );
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.hotkeyStrategy = "listener";
+    state.settings.hotkeysStatus = "success";
+    state.settings.hotkeyIds = [original.id];
+    state.hotkeyById[original.id] = original;
+    state.tones.status = "success";
+    state.userById[LOCAL_USER_ID] = {
+      id: LOCAL_USER_ID,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      name: "Tester",
+      onboarded: true,
+      preferredLanguage: "en",
+      playInteractionChime: false,
+      hasFinishedTutorial: true,
+      wordsThisMonth: 0,
+      wordsTotal: 0,
+    };
+    if (kind === "style") {
+      state.settings.styleHotkeysDialogOpen = true;
+      state.toneById.test = {
+        id: "test",
+        name: "Concise",
+        sortOrder: 1,
+        isDeprecated: false,
+      } as (typeof state.toneById)[string];
+    } else {
+      state.settings.dictationLanguageDialogOpen = true;
+    }
+    setAppState(state, true);
+    const isOpen = () =>
+      kind === "style"
+        ? getAppState().settings.styleHotkeysDialogOpen
+        : getAppState().settings.dictationLanguageDialogOpen;
+    try {
+      await act(async () => {
+        await loadHotkeys();
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <GrabSubscriber />
+            {kind === "style" ? (
+              <StyleHotkeysDialog />
+            ) : (
+              <DictationLanguageDialog />
+            )}
+          </IntlProvider>,
+        );
+        await flush();
+        await syncHotkeyCombosToNative(() => false);
+      });
+      mocks.error.mockClear();
+      mocks.invoke.mockImplementation((command: string, payload: unknown) => {
+        if (command !== "sync_hotkey_combos") return Promise.resolve();
+        activationCalls += 1;
+        if (activationCalls === 2) {
+          oldStarted = true;
+          return oldNative.promise;
+        }
+        if (activationCalls === 3) {
+          currentStarted = true;
+          currentCombos = (payload as { combos: string[][] }).combos;
+          return currentNative.promise;
+        }
+        if (activationCalls > 3 && currentOutcome === "reject") {
+          return Promise.reject(new Error("current activation failed"));
+        }
+        return Promise.resolve();
+      });
+      act(() =>
+        button(
+          kind === "style" ? "Clear style hotkey" : "Add language",
+        ).click(),
+      );
+      await act(async () => {
+        button("Save").click();
+        await vi.waitFor(() => expect(oldStarted).toBe(true));
+      });
+      expect(
+        kind === "style" ? mocks.replaceStyle : mocks.replaceLanguage,
+      ).toHaveBeenCalledOnce();
+      act(() =>
+        produceAppState((draft) => {
+          draft.activeRecordingMode = "dictate";
+        }),
+      );
+      await act(async () => {
+        if (oldOutcome === "resolve") oldNative.resolve();
+        else oldNative.reject(new Error("obsolete activation failed"));
+        await vi.waitFor(() => expect(currentStarted).toBe(true));
+      });
+      // A dispatched newer push has not proved activation yet.
+      expect(currentCombos).toContainEqual(["Escape"]);
+      if (kind === "style") expect(currentCombos).not.toContainEqual(["KeyA"]);
+      else expect(currentCombos).toContainEqual(["KeyA"]);
+      expect(isOpen()).toBe(true);
+      expect(mocks.error).not.toHaveBeenCalled();
+      expect(document.body.textContent).not.toContain(
+        "Some changes may be saved",
+      );
+      await act(async () => {
+        if (currentOutcome === "resolve") currentNative.resolve();
+        else currentNative.reject(new Error("current activation failed"));
+        await syncHotkeyCombosToNative(() => false);
+        await flush();
+      });
+      expect(isOpen()).toBe(currentOutcome === "reject");
+      expect(database).not.toEqual([original]);
+      if (currentOutcome === "reject") {
+        if (kind === "style") expect(mocks.error).toHaveBeenCalled();
+        else
+          expect(document.body.textContent).toContain(
+            "Some changes may be saved",
+          );
+      } else {
+        expect(mocks.error).not.toHaveBeenCalled();
+      }
+    } finally {
+      oldNative.resolve();
+      currentNative.resolve();
+      await act(async () => {
+        await syncHotkeyCombosToNative(() => false);
+      });
+      consoleError.mockRestore();
+      consoleWarn.mockRestore();
+    }
   },
 );

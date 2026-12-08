@@ -30,6 +30,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
 import { createId } from "../../utils/id.utils";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
+import { syncCommittedHotkeys } from "../../utils/hotkey-sync-committed";
 import { getIntl } from "../../i18n/intl";
 import { enqueueHotkeyWrite } from "../../utils/hotkey-write-queue";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
@@ -37,7 +38,6 @@ import {
   getHotkeyCombosForAction,
   getSwitchToStyleActionName,
   SWITCH_TO_STYLE_HOTKEY_PREFIX,
-  syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
@@ -364,10 +364,7 @@ const saveStyleHotkeyDraft = async (
     setSnapshot(saved.map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] })));
 
     try {
-      const activated = await syncHotkeyCombosToNative(
-        syncScope.shouldSync,
-        syncScope.canContinueLoaded,
-      );
+      const activated = await syncCommittedHotkeys(syncScope);
       if (!activated && syncScope.hasAuthority()) {
         showErrorSnackbar(
           getIntl().formatMessage({

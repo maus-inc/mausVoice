@@ -3,7 +3,10 @@ import { getIntl } from "../i18n/intl";
 import type { AppState } from "../state/app.state";
 import { getAppState } from "../store";
 import { getEffectiveStylingMode } from "./feature.utils";
-import { beginHotkeySyncFailureNotice } from "./hotkey-sync-episode";
+import {
+  beginHotkeySyncFailureNotice,
+  hotkeySyncSuccessRevision,
+} from "./hotkey-sync-episode";
 import { getIsDictationUnlocked } from "./user.utils";
 
 // Binding order matters because the bridge takes the first eligible chord.
@@ -34,6 +37,23 @@ export const captureHotkeyGrabIdentity = (): (() => boolean) => {
       current.settings.hotkeyIds === ids &&
       hotkeyGrabFingerprint(current) === fingerprint
     );
+  };
+};
+
+/** Capture again when the native queue starts, after any earlier success. */
+export const createHotkeySyncAttempt = (generation: number) => {
+  let successRevision = hotkeySyncSuccessRevision(generation);
+  let sameSnapshot = () => true;
+  const capture = () => {
+    successRevision = hotkeySyncSuccessRevision(generation);
+    sameSnapshot = captureHotkeyGrabIdentity();
+  };
+  return {
+    capture,
+    successRevision: () => successRevision,
+    isCurrent: () =>
+      sameSnapshot() &&
+      hotkeySyncSuccessRevision(generation) === successRevision,
   };
 };
 

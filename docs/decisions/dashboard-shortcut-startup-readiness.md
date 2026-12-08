@@ -99,12 +99,24 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    part of the subscription fingerprint because the bridge selects the first
    eligible chord for each action. While an optimistic row write is pending,
    complete native pushes wait for the last writer to reconcile the durable or
-   rolled-back store. Settings
-   and onboarding share durable per-ID baselines and revision guards, and restore
-   both list and map order when a deleted row returns, including when a later save
-   succeeds. A skipped activation retry does not clear an existing warning. An
-   already dispatched native command cannot be cancelled; a later stable snapshot
-   queues a fresh sync.
+   rolled-back store. Settings and onboarding share durable per-ID baselines and
+   revision guards, and restore both list and map order when a deleted row returns,
+   including when a later save
+   succeeds. Settings and onboarding capture the shortcut snapshot and the latest
+   confirmed activation revision when a native queue entry starts. A failed entry
+   cannot report a newer snapshot or a failure superseded by a later success.
+   Settings rows observe complete current activations from every sync caller, so a
+   successful edit in another row or an automatic recovery clears an old warning.
+   A success queued before a newer failure does not hide that failure. A skipped
+   retry or a stale, partial success does not clear a warning. Clear invalidates
+   warnings from the previous generation, and unmounted rows release their status
+   subscriptions. A style or language group save retries an obsolete activation
+   once when a complete snapshot is ready. It waits for that attempt before closing
+   and reports a current retry failure. If a refresh or optimistic edit makes the
+   snapshot unready, the editor keeps the committed draft open for retry instead.
+   A native success here means the IPC accepted a complete current payload, not that
+   physical key capture was verified. An already dispatched native command cannot
+   be cancelled; a later stable snapshot queues a fresh sync.
    If recording stops while a read is pending or failed, a removal-only task
    uses the idle payloads saved with the last native pushes, not the incomplete
    store. Listener and compositor payloads are tracked separately because one
@@ -246,8 +258,14 @@ navigation after startup, edits racing reads, style-group replacement, elevation
 clear recovery, composer independence, native-sync ownership and strategy order.
 Additional tests cover overlapping optimistic saves/deletes, mixed outcomes and
 bridge priority, activation-warning retry, explicit/untouched language intent,
-and in-flight clear IPC ordering. Separate microtask-order tests observe both
-atomic publication before a later edit and a reread when an edit runs before the
+and in-flight clear IPC ordering. Activation tests hold real renderer queue
+entries with mocked native IPC. They cover stale failure across settings rows and
+onboarding, recovery from another row or an automatic read, a newer failure after
+an earlier success, stale and skipped successes, local clear, and editor unmount.
+Style and language group tests start recording during a held activation, then
+check newer success and failure. Separate microtask-order tests observe both
+atomic publication before a later edit
+and a reread when an edit runs before the
 read continuation. Deferred native tests cover a refresh starting after
 publication, a queued push, the boundary between the bridge's two IPCs, and
 invalidation by ownership, clear, intervening or already-pending writes, and

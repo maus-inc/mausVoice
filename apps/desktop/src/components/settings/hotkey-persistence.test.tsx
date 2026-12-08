@@ -229,6 +229,7 @@ it("leaves a successful save in place and syncs the native listener", async () =
     expect(mocks.sync).toHaveBeenCalledWith(
       expect.any(Function),
       expect.any(Function),
+      expect.any(Function),
     );
     expect(mocks.error).not.toHaveBeenCalled();
   } finally {

@@ -5,6 +5,7 @@ import { getHotkeyRepo } from "../../repos";
 import { getAppState, produceAppState } from "../../store";
 import { createId } from "../../utils/id.utils";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
+import { syncCommittedHotkeys } from "../../utils/hotkey-sync-committed";
 import {
   enqueueHotkeyWrite,
   hasNewerOptimisticHotkeyWrite,
@@ -17,7 +18,6 @@ import {
   DICTATE_HOTKEY,
   getAdditionalLanguageActionName,
   getDictationPrimaryRowId,
-  syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import type { LocalDataWriteLease } from "../../utils/local-data-write-gate";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
@@ -190,10 +190,7 @@ export const saveDictationLanguageSettings = async (
   // Activation is ordered by the native queue, not the durable-write queue.
   // A hung compositor must not retain the completed transaction's clear lease.
   try {
-    const activated = await syncHotkeyCombosToNative(
-      syncScope.shouldSync,
-      syncScope.canContinueLoaded,
-    );
+    const activated = await syncCommittedHotkeys(syncScope);
     if (!activated && syncScope.hasAuthority()) {
       throw new Error(
         "Shortcut activation was deferred while shortcuts reloaded.",

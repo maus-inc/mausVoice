@@ -114,6 +114,7 @@ it("writes the primary and the language rows in one group replacement", async ()
   expect(mocks.sync).toHaveBeenCalledWith(
     expect.any(Function),
     expect.any(Function),
+    expect.any(Function),
   );
 });
 

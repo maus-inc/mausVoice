@@ -169,6 +169,7 @@ it("saves the complete chord once on release, not intermediate keys", async () =
   expect(mocks.sync).toHaveBeenCalledWith(
     expect.any(Function),
     expect.any(Function),
+    expect.any(Function),
   );
 });
 
@@ -388,6 +389,44 @@ it("keeps a saved shortcut if native synchronization fails", async () => {
       expect.stringContaining("Could not activate the current hotkey"),
     );
   } finally {
+    error.mockRestore();
+  }
+});
+
+it("does not report an older native failure after a newer onboarding edit is saved", async () => {
+  let failOld!: (error: Error) => void;
+  let finishNew!: (activated: boolean) => void;
+  const oldNative = new Promise<boolean>((_, reject) => {
+    failOld = reject;
+  });
+  const newNative = new Promise<boolean>((resolve) => {
+    finishNew = resolve;
+  });
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    act(() =>
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = "listener";
+        draft.settings.hotkeysStatus = "success";
+      }),
+    );
+    mocks.sync.mockReturnValueOnce(oldNative).mockReturnValueOnce(newNative);
+    start();
+    held(["KeyB"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledTimes(1));
+    start();
+    held(["KeyC"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledTimes(2));
+    await flushEffects(() => failOld(new Error("obsolete native failure")));
+    expect(mocks.error).not.toHaveBeenCalled();
+    await flushEffects(() => finishNew(true));
+    const id = mocks.save.mock.calls[1][0].id;
+    expect(getAppState().hotkeyById[id].keys).toEqual(["KeyC"]);
+  } finally {
+    finishNew(true);
     error.mockRestore();
   }
 });
