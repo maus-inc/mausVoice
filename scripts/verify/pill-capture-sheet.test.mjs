@@ -24,11 +24,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
  * transparent field. Enough to exercise the geometry without a GTK build, which is
  * what lets this run in CI where the pill cannot paint.
  */
-function capsule({ left = 0, lean = 0 } = {}) {
+function capsule({ lean = 0 } = {}) {
   const bytes = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4);
   const w = 120;
   const h = 32;
-  const x0 = 40 + left;
+  const x0 = 40;
   const y0 = 27;
   for (let y = 0; y < h; y += 1) {
     // The shear: a lean displaces the row by up to `lean` pixels across the height.
