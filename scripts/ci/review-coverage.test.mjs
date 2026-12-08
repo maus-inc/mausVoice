@@ -102,6 +102,16 @@ test("a resolved thread whose last word is pushback is reported", () => {
     "disagrees",
     "a rejection phrased without an object is still a rejection",
   );
+  // And the *gate*, not just the verdict. Asserting the verdict alone left the failure
+  // mode open in the other direction: `openFindings` excludes anything that is not a
+  // disagreement, so a classifier that returned `comment` here would leave the row present
+  // and the gate passing. The synthetic-report tests elsewhere do not cover this path.
+  assert.equal(
+    openFindings(report),
+    1,
+    "an unanswered rejection keeps the gate open",
+  );
+  assert.equal(shouldFail(report, 0), true, "and `--max-open 0` must fail");
 });
 
 test("a resolution hand-off does not neutralise an explicit disagreement", () => {
@@ -1363,43 +1373,68 @@ test("an approval-only allowlist keeps a finding that names no keyword", () => {
 });
 
 test("an answer that fits two same-author notes associates with neither", () => {
-  // Naming the author and quoting a shared forty characters was still ambiguous: the
-  // answer names one note and quotes what both say, so both were marked answered and the
-  // second went unread. The association has to be unique, or it is a guess.
+  // Naming the author and quoting a shared run was still ambiguous: the answer names one
+  // note and quotes what both say, so both were marked answered and the second went
+  // unread. The association has to be unique, or it is a guess.
+  //
+  // Two cases, because there are two guards and each has to be pinned on its own. An
+  // earlier version of this fixture used notes that diverged inside the 80-character
+  // opening, which meant the quote path never matched at all and only the id did the
+  // work -- removing the quote guard left the test passing.
   const shared =
-    "The resize handler reads the stale width after the frame tick is scheduled";
-  const report = coverage({
-    comments: [],
-    reviews: [],
-    issueComments: [
-      {
-        id: 1,
-        user: { login: "coderabbitai[bot]" },
-        created_at: "2026-12-01T00:00:00Z",
-        body: `${shared} on the first pass.`,
-      },
-      {
-        id: 2,
-        user: { login: "coderabbitai[bot]" },
-        created_at: "2026-12-01T00:00:01Z",
-        body: `${shared} again on the retry.`,
-      },
-      {
-        id: 3,
-        user: { login: "Owie6789" },
-        created_at: "2026-12-02T00:00:00Z",
-        // Names the author, quotes the shared opening, answers only the first.
-        body: `@coderabbitai[bot] ${shared} on the first pass is fixed now. See #1.`,
-      },
-    ],
-    me: "Owie6789",
-  });
-  // `#1` is unambiguous and closes note 1. Note 2 shares the quoted run, so the quote
-  // answers neither and it stays open.
-  assert.equal(
-    report.unaddressedIssueComments.length,
-    1,
-    "one note is still open",
-  );
-  assert.equal(report.unaddressedIssueComments[0].id, 2, "the unnamed sibling");
+    "The resize handler reads the stale width after the frame tick is scheduled and then writes it back to the layout cache";
+  const cases = [
+    // Both notes share the whole 80-character opening, so the answer's quote fits both.
+    {
+      notes: [`${shared} on the first pass.`, `${shared} on the retry.`],
+      answer: `@coderabbitai[bot] ${shared} on the first pass. See #1.`,
+      why: "a quote that fits both notes names neither",
+    },
+    // The author path: the answer quotes a 40-character run and names the author, which
+    // is the weaker form and must be refused for the same reason.
+    {
+      notes: [`${shared} on the first pass.`, `${shared} on the retry.`],
+      answer: `@coderabbitai[bot] ${shared.slice(0, 44)}... fixed. See #1.`,
+      why: "the author plus a shared run names neither either",
+    },
+  ];
+  for (const { notes, answer, why } of cases) {
+    const report = coverage({
+      comments: [],
+      reviews: [],
+      issueComments: [
+        {
+          id: 1,
+          user: { login: "coderabbitai[bot]" },
+          created_at: "2026-12-01T00:00:00Z",
+          body: notes[0],
+        },
+        {
+          id: 2,
+          user: { login: "coderabbitai[bot]" },
+          created_at: "2026-12-01T00:00:01Z",
+          body: notes[1],
+        },
+        {
+          id: 3,
+          user: { login: "Owie6789" },
+          created_at: "2026-12-02T00:00:00Z",
+          body: answer,
+        },
+      ],
+      me: "Owie6789",
+    });
+    // `#1` is unambiguous and closes note 1. Note 2 shares the quoted run, so the quote
+    // answers neither and it stays open.
+    assert.equal(
+      report.unaddressedIssueComments.length,
+      1,
+      `one note is still open: ${why}`,
+    );
+    assert.equal(
+      report.unaddressedIssueComments[0].id,
+      2,
+      `the unnamed sibling: ${why}`,
+    );
+  }
 });
