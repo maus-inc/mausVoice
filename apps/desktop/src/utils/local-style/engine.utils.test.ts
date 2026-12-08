@@ -285,6 +285,20 @@ describe("local style engine", () => {
     ).toBe("Dr. smith arrived.\nWe started.");
   });
 
+  it("keeps a closing quote with the sentence its mark ended", () => {
+    // A span that stopped at the mark left the quote to open the next line.
+    expect(
+      run('he said "ship it." then call sam', { paragraphs: "sentence" }),
+    ).toBe('He said "ship it."\nThen call sam.');
+    expect(
+      run("we shipped it (finally.) then we rest", { paragraphs: "sentence" }),
+    ).toBe(
+      // The bracket holds the mark and the lowercase word after it keeps the
+      // line whole, so the paragraph pass never breaks inside the clause.
+      "We shipped it (finally.) then we rest.",
+    );
+  });
+
   it("does not split a sentence inside a fenced block", () => {
     const input = "```\nconst a = 1.5;\n```";
     expect(run(input, { paragraphs: "sentence" })).toBe(input);

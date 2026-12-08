@@ -6,9 +6,9 @@ import {
 } from "./protected-spans.utils";
 import {
   endsSentenceAt,
-  isAbbreviationDot,
   isProtectedIndex,
   sentenceSpans,
+  withoutSentenceClosers,
 } from "./sentences.utils";
 
 type Token = { start: number; end: number; lower: string };
@@ -885,20 +885,25 @@ const boundaryAt = (
 };
 
 /**
- * Whether the gap between two words holds a mark that ends a sentence. A dot
- * that closes an abbreviation ("Dr. Smith") is part of the word, not a
- * boundary, and counting it as one delays the next sentence break.
+ * Whether the gap between two words holds a mark that ends a sentence.
+ *
+ * A dot that closes an abbreviation ("Dr. Smith") is part of the word, not a
+ * boundary, and counting it as one delays the next sentence break. The gap can
+ * hold more than one mark, as in `build?! Then`, and a mark that fails on its
+ * own, such as a `?` followed by `!` with no space, must not stop the scan
+ * before the one that qualifies.
  */
-/** The index of the mark in the gap that closes a sentence, or -1. */
-const gapCloseIndex = (text: string, gap: string, gapStart: number): number => {
+const gapClosesSentence = (
+  text: string,
+  gap: string,
+  gapStart: number,
+  spans: readonly ProtectedSpan[],
+): boolean => {
   for (let offset = 0; offset < gap.length; offset += 1) {
-    const mark = gap[offset];
-    if (mark === "!" || mark === "?") return offset + gapStart;
-    if (mark === "." && !isAbbreviationDot(text, offset + gapStart)) {
-      return offset + gapStart;
-    }
+    if (!/[.!?…。！？]/u.test(gap[offset] ?? "")) continue;
+    if (endsSentenceAt(text, offset + gapStart, spans)) return true;
   }
-  return -1;
+  return false;
 };
 
 /**
@@ -941,9 +946,11 @@ const findBoundaries = (
   ) {
     const gapStart = tokens[index - 1].end;
     const gap = text.slice(gapStart, tokens[index].start);
-    const gapMark = gapCloseIndex(text, gap, gapStart);
-    const mark = gapMark >= 0 ? gapMark : tailCloseIndex(text, gapStart);
-    if (mark >= 0 && endsSentenceAt(text, mark, spans)) {
+    const tail = tailCloseIndex(text, gapStart);
+    if (
+      gapClosesSentence(text, gap, gapStart, spans) ||
+      (tail >= 0 && endsSentenceAt(text, tail, spans))
+    ) {
       lastBoundary = index;
       sinceBoundary = 0;
       continue;
@@ -1067,14 +1074,19 @@ const assemble = (
       cursor,
     );
     out += text.slice(cursor, cut);
+    // A closer belongs to the sentence its mark ended, so the mark this boundary
+    // adds goes back inside it, as in `He said "ship it." Then`, and never after
+    // it.
+    const bare = boundary.mark === "," ? out : withoutSentenceClosers(out);
+    const closers = out.slice(bare.length);
     // A boundary replaces a weak trailing mark rather than stacking on it. The
     // speaker dictated "Tuesday," and the next clause starts a sentence, so the
     // comma goes and the full stop takes its place, not "Tuesday,.". A full
     // stop already there is the same case, so "Acme Inc." does not become
     // "Acme Inc..".
-    if (boundary.mark !== ",") out = out.replace(/[,;:.]$/u, "");
+    if (boundary.mark !== ",") out = bare.replace(/[,;:.]$/u, "");
     const width = firstCharLength(text, boundary.textStart);
-    out += boundary.mark + separatorText(separator);
+    out += boundary.mark + closers + separatorText(separator);
     out += boundaryHead(
       text,
       boundary.textStart,
@@ -1095,12 +1107,17 @@ const assemble = (
  */
 const withTrailingMark = (sentence: string, mark: string): string => {
   const trimmed = sentence.trimEnd();
-  if (trimmed.endsWith(mark)) return trimmed;
-  if (trimmed.endsWith("!") || trimmed.endsWith("?")) return trimmed;
+  // The mark can sit inside a closing quote or bracket, as in `He said "ship
+  // it."`, so the test runs on the text before the closers and a mark it adds
+  // goes back inside them.
+  const bare = withoutSentenceClosers(trimmed);
+  const closers = trimmed.slice(bare.length);
+  if (bare.endsWith(mark)) return trimmed;
+  if (bare.endsWith("!") || bare.endsWith("?")) return trimmed;
   // A full stop or a dictated pause at the end of the sentence is replaced by
   // the mark rather than stacked under it, so "file," never becomes "file,?".
-  if (/[.,;:]$/u.test(trimmed)) return `${trimmed.slice(0, -1)}${mark}`;
-  return `${trimmed}${mark}`;
+  if (/[.,;:]$/u.test(bare)) return `${bare.slice(0, -1)}${mark}${closers}`;
+  return `${bare}${mark}${closers}`;
 };
 
 const capitalizeWord = (word: string): string =>

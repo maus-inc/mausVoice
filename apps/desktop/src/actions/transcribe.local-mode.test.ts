@@ -191,6 +191,63 @@ describe("local-only post-processing", () => {
     expect(generateTextMock).not.toHaveBeenCalled();
   });
 
+  it("never sends a dictation to the provider while post-processing is off", async () => {
+    // Off hid the provider controls but the action still built a repo and spent
+    // a request. The local transform is the only thing that may run.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "none";
+      draft.userById[LOCAL_USER_ID] = {
+        id: LOCAL_USER_ID,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        name: "Tester",
+        onboarded: true,
+        playInteractionChime: true,
+        hasFinishedTutorial: true,
+        wordsThisMonth: 0,
+        wordsTotal: 0,
+      };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.metadata.postProcessMode).toBe("fast");
+    expect(result.transcript).not.toBe(LONG_DICTATION);
+    expect(result.transcript).toContain("we shipped the release today");
+  });
+
+  it("leaves a style with no local transform untouched while off", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "none";
+      draft.toneById["custom"] = tone({ id: "custom" });
+      draft.userById[LOCAL_USER_ID] = {
+        id: LOCAL_USER_ID,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        name: "Tester",
+        onboarded: true,
+        playInteractionChime: true,
+        hasFinishedTutorial: true,
+        wordsThisMonth: 0,
+        wordsTotal: 0,
+      };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "custom",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBeDefined();
+  });
+
   it("returns verbatim text untouched in local mode", async () => {
     seed(() => undefined);
 

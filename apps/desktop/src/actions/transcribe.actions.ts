@@ -847,7 +847,7 @@ type LocalStyleRequest = {
   toneId: Nullable<string>;
   metadata: PostProcessMetadata;
   warnings: string[];
-  reason: "no-llm" | "llm-failed" | "short-input" | "local-mode";
+  reason: "no-llm" | "llm-failed" | "short-input" | "local-mode" | "off";
   dictionaryTerms?: readonly string[];
   /** The dictation language. The local rules are English-only. */
   language: string;
@@ -1169,6 +1169,7 @@ const applyLocalModePostProcessing = (
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
+  reason: "local-mode" | "off" = "local-mode",
 ): string => {
   onPolishStart?.();
   const local = applyFastLocalStyle({
@@ -1176,7 +1177,7 @@ const applyLocalModePostProcessing = (
     toneId,
     metadata,
     warnings,
-    reason: "local-mode",
+    reason,
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
     reportUnsupported: true,
@@ -1284,6 +1285,17 @@ const applyPreProviderRoute = (
     getLogger().info(`Post-processing disabled for tone=${input.toneId}`);
     metadata.postProcessMode = "none";
     return input.rawTranscript;
+  }
+  // An explicit Off must never reach a configured provider. The stored mode
+  // decides, because an unset mode has always meant "use the provider".
+  if (state.settings.aiPostProcessing.mode === "none") {
+    return applyLocalModePostProcessing(
+      input,
+      state,
+      metadata,
+      warnings,
+      "off",
+    );
   }
   // A local style is an explicit on-device promise, so it runs locally even
   // while API mode is selected. A local profile has no prompt, and a local

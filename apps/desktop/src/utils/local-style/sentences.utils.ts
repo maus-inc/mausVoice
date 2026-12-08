@@ -320,6 +320,18 @@ const closesQuotedSpan = (
   return after >= span.end;
 };
 
+/**
+ * `value` without the closers its last mark ended.
+ *
+ * A span ends on the closers, so every caller that asks whether the sentence
+ * already carries a mark has to look past them.
+ */
+export const withoutSentenceClosers = (value: string): string => {
+  let end = value.length;
+  while (end > 0 && SENTENCE_CLOSERS.has(value[end - 1] ?? "")) end -= 1;
+  return value.slice(0, end);
+};
+
 /** The first character after the closers and spaces that follow `index`. */
 const nextTokenStart = (text: string, index: number): string | undefined => {
   let next = index + 1;
@@ -367,8 +379,23 @@ export const sentenceSpans = (
   const spans: SentenceSpan[] = [];
   let start = 0;
   for (const match of text.matchAll(/[.!?…。！？]/gu)) {
-    if (!endsSentenceAt(text, match.index, protectedSpans)) continue;
-    const end = match.index + 1;
+    // A mark followed by a closer ends the sentence only when a capital comes
+    // after it, the same rule the boundary pass applies. Otherwise `(finally.)
+    // then` opens a line the speaker never broke.
+    const endsAtCloser = SENTENCE_CLOSERS.has(text[match.index + 1] ?? "");
+    if (
+      !endsSentenceAt(text, match.index, protectedSpans, {
+        requireCapitalAfter: endsAtCloser,
+      })
+    ) {
+      continue;
+    }
+    // The closers belong to the sentence their mark ended, so a span never
+    // ends on `"Ship it.` and leaves the quote to start the next one.
+    let end = match.index + 1;
+    while (end < text.length && SENTENCE_CLOSERS.has(text[end] ?? "")) {
+      end += 1;
+    }
     spans.push({ start, end });
     start = end;
     while (start < text.length && /\s/u.test(text[start] ?? "")) start += 1;

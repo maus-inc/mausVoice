@@ -28,15 +28,31 @@ const localProfileToTone = (
   localProfileId: definition.id,
 });
 
-/** Replace every synthesized local profile tone, leaving cloud tones alone. */
+/**
+ * Replace every synthesized local profile tone, leaving cloud tones alone.
+ *
+ * A cloud tone id is an unrestricted string, so one can start with the local
+ * prefix. `localProfileId` is what marks a tone this module synthesized, and it
+ * is the only safe test for deletion or replacement. Taking the prefix alone
+ * would delete the user's own style, and writing a profile over the same id
+ * would hide it just as well.
+ */
 export const applyLocalProfileTones = (draft: AppState): void => {
-  for (const id of Object.keys(draft.toneById)) {
-    if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX)) delete draft.toneById[id];
+  for (const [id, tone] of Object.entries(draft.toneById)) {
+    if (
+      id.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
+      tone.localProfileId !== undefined
+    ) {
+      delete draft.toneById[id];
+    }
   }
   draft.settings.localStyleProfiles.custom.forEach((definition, index) => {
-    draft.toneById[localProfileToneId(definition.id)] = localProfileToTone(
-      definition,
-      index,
-    );
+    const id = localProfileToneId(definition.id);
+    // A missing tone is a profile that has never been synthesized, so it is
+    // created. Only an entry that exists and is not one of ours is a cloud tone
+    // holding the same id, and that one stays as the user made it.
+    const existing = draft.toneById[id];
+    if (existing !== undefined && existing.localProfileId === undefined) return;
+    draft.toneById[id] = localProfileToTone(definition, index);
   });
 };

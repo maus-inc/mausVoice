@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AppState } from "../../state/app.state";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import type { LocalStyleProfileDefinition } from "./local-style.types";
+import { applyLocalProfileTones } from "./local-profile-tones.utils";
+
+vi.mock("../../i18n/intl", () => ({
+  getIntl: () => ({ formatMessage: () => "On device" }),
+}));
+
+const profile = (id: string, name: string): LocalStyleProfileDefinition => ({
+  id,
+  name,
+  baseToneId: "default",
+  overrides: {},
+});
+
+const draftWith = (
+  tones: AppState["toneById"],
+  profiles: LocalStyleProfileDefinition[],
+): AppState => {
+  const draft = structuredClone(INITIAL_APP_STATE);
+  draft.toneById = tones;
+  draft.settings.localStyleProfiles.custom = profiles;
+  return draft;
+};
+
+describe("applyLocalProfileTones", () => {
+  it("drops the tone of a profile that was deleted", () => {
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    applyLocalProfileTones(draft);
+    expect(Object.keys(draft.toneById)).toEqual(["local:notes"]);
+
+    draft.settings.localStyleProfiles.custom = [];
+    applyLocalProfileTones(draft);
+    expect(Object.keys(draft.toneById)).toEqual([]);
+  });
+
+  it("keeps a cloud tone whose id starts with the local prefix", () => {
+    // A cloud tone id is an unrestricted string. Deleting by prefix alone would
+    // remove a style the user made on another device.
+    const draft = draftWith(
+      {
+        "local:cloud": {
+          id: "local:cloud",
+          name: "Cloud tone",
+          promptTemplate: "Write like a pirate.",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 1,
+        },
+      },
+      [],
+    );
+    applyLocalProfileTones(draft);
+    expect(draft.toneById["local:cloud"]?.name).toBe("Cloud tone");
+  });
+
+  it("does not overwrite a cloud tone that holds a profile's id", () => {
+    const draft = draftWith(
+      {
+        "local:notes": {
+          id: "local:notes",
+          name: "Cloud tone",
+          promptTemplate: "Write like a pirate.",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 1,
+        },
+      },
+      [profile("notes", "Notes")],
+    );
+    applyLocalProfileTones(draft);
+    expect(draft.toneById["local:notes"]?.name).toBe("Cloud tone");
+  });
+});

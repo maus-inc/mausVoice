@@ -1959,6 +1959,14 @@ describe("fast style written-form passes", () => {
     ).toBe("mausVoice is the app.");
   });
 
+  it("counts the same on a repeated call", () => {
+    // `matchAll` clones the global regex, so its lastIndex survives a call. This
+    // fails the moment someone swaps it for `exec` or `test`.
+    const text = 'He said "Ship it." Then call Sam.';
+    expect(countFastStyleSentences(text)).toBe(2);
+    expect(countFastStyleSentences(text)).toBe(2);
+  });
+
   it("counts sentences the way the transforms split them", () => {
     expect(countFastStyleSentences("")).toBe(0);
     expect(countFastStyleSentences("hello there")).toBe(1);

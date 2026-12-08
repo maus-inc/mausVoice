@@ -33,12 +33,11 @@ describe("sentenceSpans", () => {
     ).toEqual(["we ship on friday.", "check example.com for the notes."]);
   });
 
-  it("still splits at a terminator a closing bracket follows", () => {
-    // The bracket is stepped over before the separator is read, so the mark
-    // still ends the sentence it closed.
+  it("keeps the closing bracket inside the sentence its mark ended", () => {
+    // A span that stopped at the mark would leave `)` to open the next one.
     expect(sentenceSpans("we shipped (finally.) Then we rest.")).toEqual([
-      { start: 0, end: 20 },
-      { start: 20, end: 35 },
+      { start: 0, end: 21 },
+      { start: 22, end: 35 },
     ]);
   });
 
@@ -47,12 +46,12 @@ describe("sentenceSpans", () => {
     // quote is what makes it a sentence end rather than a full stop inside a
     // quotation.
     expect(split('He said "Ship it." Then call Sam.')).toEqual([
-      'He said "Ship it.',
-      '" Then call Sam.',
+      'He said "Ship it."',
+      "Then call Sam.",
     ]);
     expect(split('The flag is "on." We ship.')).toEqual([
-      'The flag is "on.',
-      '" We ship.',
+      'The flag is "on."',
+      "We ship.",
     ]);
   });
 

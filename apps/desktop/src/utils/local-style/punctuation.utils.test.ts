@@ -27,6 +27,15 @@ describe("restorePunctuation", () => {
     );
   });
 
+  it("reads the second mark of a two mark stop as the sentence end", () => {
+    // The `?` is followed by `!` with no space, so it does not end the sentence
+    // on its own. The scan has to reach the `!`, or the `then` cue adds a period
+    // and produces "build?!.".
+    expect(restore("we shipped the whole build?! Then we rest.")).toBe(
+      "We shipped the whole build?! Then we rest.",
+    );
+  });
+
   it("reuses a stop the speaker already dictated", () => {
     // "Inc." ends the sentence, so the boundary after it must not add a second
     // stop on top of the one already there.

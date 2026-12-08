@@ -35,6 +35,7 @@ import {
   isAbbreviationDot,
   isProtectedIndex,
   sentenceSpans,
+  withoutSentenceClosers,
 } from "./sentences.utils";
 import type { SentenceSpan } from "./sentences.utils";
 import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
@@ -1208,7 +1209,9 @@ const pausedQuestionMark = (
   span: SentenceSpan,
   protectedSpans: readonly ProtectedSpan[],
 ): LocalEdit | null => {
-  const pause = /[,;:]\s*$/u.exec(text.slice(span.start, span.end));
+  const pause = /[,;:]\s*["'\u201d\u2019)\]}]*$/u.exec(
+    text.slice(span.start, span.end),
+  );
   return pause
     ? questionMarkAt(span.start + pause.index, protectedSpans)
     : null;
@@ -1219,10 +1222,14 @@ const pausedQuestionMark = (
  * protected span (a URL, a code fence) gains its mark without losing it.
  */
 const appendedQuestionMark = (text: string, span: SentenceSpan): LocalEdit => {
-  const lastIndex = span.end - 1;
+  // The mark goes inside the closing quote or bracket, not after it.
+  const lastIndex =
+    span.start +
+    withoutSentenceClosers(text.slice(span.start, span.end)).length -
+    1;
   return {
     start: lastIndex,
-    end: span.end,
+    end: lastIndex + 1,
     replacement: `${text[lastIndex] ?? ""}?`,
     ...QUESTION_MARK_EDIT,
   };
@@ -1234,7 +1241,7 @@ const questionMarkEditForSpan = (
   protectedSpans: readonly ProtectedSpan[],
   closeEnd = true,
 ): LocalEdit | null => {
-  const raw = text.slice(span.start, span.end).trim();
+  const raw = withoutSentenceClosers(text.slice(span.start, span.end).trim());
   if (!raw || raw.endsWith("?")) return null;
   if (!isQuestionSentence(raw)) return null;
   const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
