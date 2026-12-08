@@ -76,6 +76,7 @@ import {
   recordVoiceActivationSample,
   recoverVoiceActivationSidecar,
   replaceVoiceActivationSample,
+  restartVoiceActivationIfEnabled,
   restoreVoiceActivation,
   setVoiceActivationEnabled,
   stopVoiceActivation,
@@ -409,5 +410,65 @@ describe("a start still in flight when the user turns voice activation off", () 
     expect(commands.lastIndexOf("voice_activation_stop")).toBeGreaterThan(
       commands.indexOf("voice_activation_start"),
     );
+  });
+});
+
+describe("overlapping restarts after a phrase or sensitivity edit", () => {
+  // Interleaving: the first edit's start is still in flight when a second edit
+  // restarts the worker. A stop issued while a start is pending supersedes it
+  // natively, and the superseded start reports failure. That supersession is
+  // not a user disable, so the preference must stay on and no rollback runs.
+  it("keeps voice activation on when a restart overlaps a pending start", async () => {
+    const prefs = { ...enabledPrefs };
+    mocks.state.userPrefs = prefs;
+    let holdFirstStart = true;
+    let pending: {
+      resolve: () => void;
+      reject: (error: Error) => void;
+    } | null = null;
+    let supersededByStop = false;
+    mocks.invoke.mockImplementation((command: unknown) => {
+      if (command === "voice_activation_start" && holdFirstStart) {
+        holdFirstStart = false;
+        return new Promise<void>((resolve, reject) => {
+          pending = { resolve, reject };
+        });
+      }
+      if (command === "voice_activation_stop" && pending) {
+        supersededByStop = true;
+        const { reject } = pending;
+        pending = null;
+        reject(new Error("voice activation was stopped while it was starting"));
+      }
+      return Promise.resolve();
+    });
+
+    const first = restartVoiceActivationIfEnabled();
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (pending) break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const second = restartVoiceActivationIfEnabled();
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    // The first start completes on its own, as it does natively when nothing
+    // supersedes it.
+    const release = pending as { resolve: () => void } | null;
+    pending = null;
+    release?.resolve();
+    await Promise.all([first, second]);
+
+    expect(supersededByStop).toBe(false);
+    expect(prefs.voiceActivationEnabled).toBe(true);
+    expect(updateUserPreferences).not.toHaveBeenCalled();
+    expect(mocks.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining("could not restart"),
+    );
+    const commands = mocks.invoke.mock.calls.map((c) => c[0]);
+    expect(commands.filter((c) => c === "voice_activation_start").length).toBe(
+      2,
+    );
+    expect(commands.at(-1)).toBe("voice_activation_start");
   });
 });

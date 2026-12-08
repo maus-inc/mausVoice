@@ -110,7 +110,9 @@ const rollbackVoiceActivation = async (): Promise<void> => {
  * Skip when the new phrases are invalid so a bad edit does not stop a working
  * worker.
  */
-export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
+let restartChain: Promise<void> = Promise.resolve();
+
+const restartVoiceActivationNow = async (): Promise<void> => {
   if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
   const started = await startVoiceActivation();
@@ -123,6 +125,19 @@ export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
       "Voice activation could not restart after a settings change.",
     );
   }
+};
+
+/**
+ * Restarts are queued so two edits that land close together run one after the
+ * other. Unqueued, the second restart's stop supersedes the first restart's
+ * start, which then reports failure and rolls back an enabled toggle the user
+ * never turned off. Each restart reads the saved phrases when it runs, so the
+ * last queued restart arms the newest pair.
+ */
+export const restartVoiceActivationIfEnabled = (): Promise<void> => {
+  const run = restartChain.then(restartVoiceActivationNow);
+  restartChain = run.catch(() => undefined);
+  return run;
 };
 
 /**
