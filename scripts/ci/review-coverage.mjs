@@ -236,7 +236,7 @@ function looksLikeReply(comment, head) {
  * Comparison is on the stripped opening, because an author quoting a finding usually
  * gets the surrounding markup back from the UI and drops the `<!-- -->` markers.
  */
-function namesTheNote(answerBody, note) {
+function namesTheNote(answerBody, note, siblings = []) {
   const answer = strippedBody(answerBody);
   if (!answer) return false;
   // `#<id>` anywhere: the unambiguous form.
@@ -244,7 +244,14 @@ function namesTheNote(answerBody, note) {
   const head = strippedBody(note.body).slice(0, 80).trim();
   // A quote of the note's opening, long enough not to match by accident. Fourteen
   // characters is roughly two words and holds no wording that appears in a summary.
-  if (head.length >= 14 && answer.includes(head)) return true;
+  if (head.length >= 14 && answer.includes(head)) {
+    // "Not by accident" was too generous. The uniqueness test below only guarded the
+    // author-plus-run path, so this shorter quote returned before it ran: an answer naming
+    // one finding while quoting shared characters closed its sibling too. Both textual
+    // forms go through the same ambiguity check now, which is the only way the "unique
+    // association" rule means anything.
+    return !sharedWithSibling(head, note, siblings);
+  }
   // The author plus a distinctive run. The comment above claimed this from the start and
   // the code never did it: it matched a bare 24-character prefix against every answer,
   // with no author test at all. Twenty-four characters is not distinctive -- two findings
@@ -259,8 +266,33 @@ function namesTheNote(answerBody, note) {
   const author = String(note.author ?? note.user?.login ?? "").toLowerCase();
   if (!author) return false;
   const namesAuthor = answer.toLowerCase().includes(author);
+  // The run has to be unique among the notes it could be answering. Naming the author and
+  // quoting forty shared characters is still ambiguous when two findings by that author
+  // open the same way: the answer names one and quotes both, so both were marked answered
+  // and the second went unread. `siblings` is the other findings on the surface; if any of
+  // them starts with the same run, the answer has not distinguished this note and the
+  // association is a guess -- which is the thing this whole function exists to refuse.
   const run = head.slice(0, 40).toLowerCase();
-  return namesAuthor && run.length >= 24 && answer.toLowerCase().includes(run);
+  if (run.length < 24) return false;
+  if (sharedWithSibling(run, note, siblings)) return false;
+  return namesAuthor && answer.toLowerCase().includes(run);
+}
+
+/// Whether `text` is also the opening of another finding on the same surface.
+///
+/// A quoted run that fits two notes has not named either of them, and treating it as an
+/// answer marks the sibling handled when nobody handled it. Both textual association
+/// forms call this, because a rule enforced on one of two paths is not enforced.
+function sharedWithSibling(text, note, siblings) {
+  const needle = String(text ?? "").toLowerCase();
+  if (needle.length < 14) return false;
+  return siblings.some((other) => {
+    if (other === note || other.id === note.id) return false;
+    const otherHead = strippedBody(other.body ?? "").toLowerCase();
+    return (
+      otherHead.startsWith(needle.slice(0, 40)) || otherHead.startsWith(needle)
+    );
+  });
 }
 
 /**
@@ -297,31 +329,20 @@ function isBareApproval(review) {
   if (state !== "APPROVED") return false;
   if (String(review.body ?? "").trim().length === 0) return true;
   const opening = openingOf(review.body);
+  // A closed list of approval-only phrases, and nothing else. This was open in the other
+  // direction -- short, no path, no severity word, no request word -- and each keyword
+  // added to it caught one example while missing the next: "LGTM, but this can hang
+  // forever." names no severity word and asks for nothing, so it was discarded and a
+  // finding went unread. An allowlist cannot fail that way. Anything an approver writes
+  // that is not on this list is a finding and gets read, which costs one line of report
+  // and is the side to err on.
+  //
+  // Length is still a guard: an approval-only phrase is short by nature, and a long body
+  // that merely opens with "LGTM" is carrying something.
   if (opening.length > 80) return false;
-  // A path, a line reference or a severity word is a finding, whatever the state.
-  if (
-    /(?:^|\s)`?[\w./-]+\.(?:rs|mjs|ts|md|json|toml|yml)`?(?:\b|:)/.test(opening)
-  )
-    return false;
-  if (
-    /\b(?:bug|leak|panic|regress|fail|broken|wrong|should|must|need|missing|risk|issue)\b/i.test(
-      opening,
-    )
-  ) {
-    return false;
-  }
-  // An imperative or a request is a finding even when the approval is warm. "LGTM, but
-  // please add retry coverage." is short, carries no path and names no severity word, so
-  // it survived the tests above and was discarded -- an approval that also asks for work
-  // is the one shape where the state is most misleading.
-  if (
-    /\b(?:please|kindly|consider|suggest|recommend|add|adds|remove|rename|replace|update|fix|handle|guard|test|cover|document)\b/i.test(
-      opening,
-    )
-  ) {
-    return false;
-  }
-  return true;
+  return /^(?:lgtm|lgtm\.|looks good|looks good to me|looks fine|ship it|shipit|approved|approve|nice work|great work|great|best|beautiful|excellent|perfect|awesome|no notes|no concerns|nothing to add|all good|good to go|sounds good|rubber stamp|\+1|:\+1:|:thumbsup:|:shipit:)[\s.!]*$/i.test(
+    opening,
+  );
 }
 
 function reviewBodyFindings({ comments, reviews, issueComments, me }) {
@@ -337,33 +358,34 @@ function reviewBodyFindings({ comments, reviews, issueComments, me }) {
       body: comment.body,
     })),
   ];
-  return (
-    reviews
-      .filter((review) => (review.body ?? "").trim().length > 0)
-      .filter((review) => review.user?.login !== me)
-      .filter((review) => !looksLikeStatusPost(review.body))
-      // An approval with nothing in it is not a finding. Kept separate from
-      // `looksLikeStatusPost` because the question is different: that one asks "is this
-      // body an announcement?", this asks "is there anything here to answer at all?".
-      .filter((review) => !isBareApproval(review))
-      .map((review) => ({
-        kind: "review-body",
-        id: review.id,
-        author: review.user?.login ?? "unknown",
-        submitted: review.submitted_at,
-        excerpt: firstLine(review.body),
-        body: review.body,
-      }))
-      .map((review) => ({
-        ...review,
-        responded: everyComment.some(
-          (later) =>
-            later.login === me &&
-            String(later.at ?? "") > String(review.submitted ?? "") &&
-            namesTheNote(later.body, review),
-        ),
-      }))
-  );
+  const findings = reviews
+    .filter((review) => (review.body ?? "").trim().length > 0)
+    .filter((review) => review.user?.login !== me)
+    .filter((review) => !looksLikeStatusPost(review.body))
+    // An approval with nothing in it is not a finding. Kept separate from
+    // `looksLikeStatusPost` because the question is different: that one asks "is this
+    // body an announcement?", this asks "is there anything here to answer at all?".
+    .filter((review) => !isBareApproval(review))
+    .map((review) => ({
+      kind: "review-body",
+      id: review.id,
+      author: review.user?.login ?? "unknown",
+      submitted: review.submitted_at,
+      excerpt: firstLine(review.body),
+      body: review.body,
+    }));
+  // Built before the answer check, so `namesTheNote` can see the whole surface and refuse
+  // an association that would also fit a sibling. Ten findings here open alike, so a
+  // per-note check cannot tell which one an answer meant.
+  return findings.map((review) => ({
+    ...review,
+    responded: everyComment.some(
+      (later) =>
+        later.login === me &&
+        String(later.at ?? "") > String(review.submitted ?? "") &&
+        namesTheNote(later.body, review, findings),
+    ),
+  }));
 }
 
 /**
@@ -379,28 +401,26 @@ function reviewBodyFindings({ comments, reviews, issueComments, me }) {
  * handled when nobody handled it.
  */
 function issueCommentFindings(issueComments, me) {
-  return (
-    issueComments
-      .filter((comment) => comment.user?.login !== me)
-      .map((comment) => ({
-        kind: "issue-comment",
-        id: comment.id,
-        author: comment.user?.login ?? "unknown",
-        submitted: comment.created_at,
-        excerpt: firstLine(comment.body),
-        body: comment.body,
-        responded: issueComments.some(
-          (later) =>
-            later.user?.login === me &&
-            String(later.created_at ?? "") > String(comment.created_at ?? "") &&
-            namesTheNote(later.body, comment),
-        ),
-      }))
-      // Status posts and rate-limit notices carry no finding; a finding's opening line
-      // names what it found. This keeps the list readable without dropping anything that
-      // reads like a report.
-      .filter((note) => !looksLikeStatusPost(note.body))
-  );
+  const findings = issueComments
+    .filter((comment) => comment.user?.login !== me)
+    // Status posts and rate-limit notices carry no finding; a finding's opening line
+    // names what it found. This keeps the list readable without dropping anything that
+    // reads like a report.
+    .filter((comment) => !looksLikeStatusPost(comment.body));
+  return findings.map((comment) => ({
+    kind: "issue-comment",
+    id: comment.id,
+    author: comment.user?.login ?? "unknown",
+    submitted: comment.created_at,
+    excerpt: firstLine(comment.body),
+    body: comment.body,
+    responded: issueComments.some(
+      (later) =>
+        later.user?.login === me &&
+        String(later.created_at ?? "") > String(comment.created_at ?? "") &&
+        namesTheNote(later.body, comment, findings),
+    ),
+  }));
 }
 
 /**
@@ -692,10 +712,13 @@ export function verdictOf(body) {
   // "the finding remains" is disagreement whether or not the writer also handed off
   // resolution, so it is tested apart from `disagree`: folding it in let "The finding
   // remains. I will leave thread resolution to a maintainer." pass as a comment.
-  // The hedge is not a rejection. `still return` was in this list, so "It still returns
-  // zero. Let me know if you want more detail." counted as an assertion that something
-  // was still wrong and the deflection exception was skipped -- but "let me know if you
-  // want more detail" is an offer of help, which is exactly what the exception is for.
+  // The hedge is not a rejection. A bare `still return` used to match this reply, so "It
+  // still returns zero. Let me know if you want more detail." counted as an assertion that
+  // something was still wrong and the offer of help was never consulted. Precisely where
+  // that pattern lived changed: at `216cfa29` it was already in `disagree` and not here,
+  // so the mismatch surfaced on the line below rather than at the deflection exception.
+  // The correction is recorded because I described it the other way round in the thread,
+  // and a comment about a bug's history that has the history wrong is its own trap.
   // A statement of a defect is a *result*: "still returns zero", "still drops the tail",
   // "still panics". Verb forms that describe what the code does, not what it might.
   const explicitDisagreement =

@@ -1162,11 +1162,11 @@ test("the status templates are listed once each", () => {
 });
 
 test("an offer of help does not disarm a defect report", () => {
-  // `still return` sat in `explicitDisagreement`, which made this a rejection and skipped
-  // the deflection exception. "It still returns zero." is a result; "Let me know if you
-  // want more detail." is the offer of help the exception exists for. The result has to
-  // be a verb form -- still returns, still drops, still panics -- not the base form,
-  // which is what let the hedge through.
+  // A bare `still return` used to match, which made this a rejection. "It still returns
+  // zero." is a result; "Let me know if you want more detail." is the offer of help that
+  // should have decided it. The result has to be a verb form -- still returns, still
+  // drops, still panics -- not the base form, which also matches "still returns" as a
+  // prefix and so catches far more than it should.
   const cases = [
     [
       "It still returns zero. Let me know if you want more detail.",
@@ -1297,4 +1297,109 @@ test("an approval that asks for work is still a finding", () => {
       `a bare approval is not a finding: ${body}`,
     );
   }
+});
+
+test("an approval-only allowlist keeps a finding that names no keyword", () => {
+  // The filter used to be open the other way -- short, no path, no severity word, no
+  // request word -- and each keyword caught one example while missing the next. "LGTM,
+  // but this can hang forever." names no severity word and asks for nothing, so it was
+  // discarded and the finding went unread. A closed list of approval-only phrases cannot
+  // fail that way: anything not on it is read, which is the side to err on.
+  const findings = [
+    "LGTM, but this can hang forever.",
+    "LGTM, but please add retry coverage.",
+    "LGTM apart from the leak in `drag.rs`.",
+    "Nice work, one thing: the panic on teardown.",
+  ];
+  for (const body of findings) {
+    const report = coverage({
+      comments: [],
+      reviews: [
+        {
+          id: 51,
+          user: { login: "a-human-reviewer" },
+          state: "APPROVED",
+          submitted_at: "2026-12-01T00:00:00Z",
+          body,
+        },
+      ],
+      me: "Owie6789",
+    });
+    assert.equal(
+      report.unaddressedReviewBodies.length,
+      1,
+      `kept as a finding: ${body}`,
+    );
+  }
+
+  // And the phrases the allowlist exists for still drop out.
+  for (const body of [
+    "LGTM",
+    "LGTM.",
+    "Ship it.",
+    "Looks good to me.",
+    "Approve.",
+    "+1",
+  ]) {
+    const report = coverage({
+      comments: [],
+      reviews: [
+        {
+          id: 52,
+          user: { login: "a-human-reviewer" },
+          state: "APPROVED",
+          submitted_at: "2026-12-01T00:00:00Z",
+          body,
+        },
+      ],
+      me: "Owie6789",
+    });
+    assert.equal(
+      report.unaddressedReviewBodies.length,
+      0,
+      `approval only: ${body}`,
+    );
+  }
+});
+
+test("an answer that fits two same-author notes associates with neither", () => {
+  // Naming the author and quoting a shared forty characters was still ambiguous: the
+  // answer names one note and quotes what both say, so both were marked answered and the
+  // second went unread. The association has to be unique, or it is a guess.
+  const shared =
+    "The resize handler reads the stale width after the frame tick is scheduled";
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 1,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: `${shared} on the first pass.`,
+      },
+      {
+        id: 2,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:01Z",
+        body: `${shared} again on the retry.`,
+      },
+      {
+        id: 3,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-02T00:00:00Z",
+        // Names the author, quotes the shared opening, answers only the first.
+        body: `@coderabbitai[bot] ${shared} on the first pass is fixed now. See #1.`,
+      },
+    ],
+    me: "Owie6789",
+  });
+  // `#1` is unambiguous and closes note 1. Note 2 shares the quoted run, so the quote
+  // answers neither and it stays open.
+  assert.equal(
+    report.unaddressedIssueComments.length,
+    1,
+    "one note is still open",
+  );
+  assert.equal(report.unaddressedIssueComments[0].id, 2, "the unnamed sibling");
 });
