@@ -637,6 +637,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn voice_activation_migration_upgrades_an_existing_row_to_inert_defaults() {
+        // An upgrade keeps the user's row and gives the new columns their
+        // defaults. The feature stays off, and no phrase or sample is invented.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect to in-memory database");
+        let mut voice_seen = false;
+        for migration in crate::db::migrations() {
+            if migration.sql == crate::db::VOICE_ACTIVATION_MIGRATION_SQL {
+                voice_seen = true;
+                continue;
+            }
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("apply migration {} ({}): {error}", migration.version, migration.description)
+                });
+        }
+        assert!(voice_seen, "the voice activation migration must be in the list");
+        sqlx::query("INSERT INTO user_preferences (user_id) VALUES ('upgrade-user')")
+            .execute(&pool)
+            .await
+            .expect("insert a pre-upgrade preferences row");
+
+        sqlx::raw_sql(crate::db::VOICE_ACTIVATION_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .expect("apply the voice activation migration to an existing row");
+
+        let loaded = fetch_user_preferences(pool, "upgrade-user")
+            .await
+            .expect("load preferences after upgrade")
+            .expect("the existing row must survive the upgrade");
+        assert!(!loaded.voice_activation_enabled);
+        assert_eq!(loaded.voice_activation_start_phrase, None);
+        assert_eq!(loaded.voice_activation_stop_phrase, None);
+        assert_eq!(loaded.voice_activation_sensitivity, "balanced");
+        assert!(loaded.voice_activation_visual_feedback);
+        assert!(loaded.voice_activation_audible_feedback);
+        assert!(loaded.voice_activation_retain_samples);
+        assert_eq!(loaded.voice_activation_samples, "[]");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_voice_activation_phrase_persists_null_not_the_old_phrase() {
+        // An explicit clear must read back as absent. A write that skipped the
+        // column would leave the previous phrase in place on the next launch.
+        let pool = migrated_pool().await;
+        let mut preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "clear-phrase-user",
+            "voiceActivationStartPhrase": "hey maus",
+        }))
+        .expect("deserialize preferences");
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save the phrase");
+        preferences.voice_activation_start_phrase = None;
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save the cleared phrase");
+
+        let loaded = fetch_user_preferences(pool, "clear-phrase-user")
+            .await
+            .expect("load preferences")
+            .expect("saved preferences must exist");
+        assert_eq!(loaded.voice_activation_start_phrase, None);
+    }
+
+    #[tokio::test]
     async fn eleven_labs_keyterms_enabled_round_trips_through_storage() {
         let pool = migrated_pool().await;
         let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
