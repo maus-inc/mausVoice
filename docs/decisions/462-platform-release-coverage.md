@@ -45,3 +45,32 @@ The bundler spells one architecture three ways (`x64` for MSI and NSIS,
 holds one table that reads all three and maps them to the updater vocabulary,
 and the release body, the missing-artifact guard and the updater manifest all
 read it. A new format is added there once.
+
+## Why the Windows ARM64 leg overrides three toolchain defaults
+
+ggml refuses to configure its ARM backend with MSVC (`MSVC is not supported
+for ARM, use clang` in `ggml/src/ggml-cpu/CMakeLists.txt`), so the leg builds
+the transcription sidecar with clang while the Tauri app keeps MSVC. Three
+defaults in that path are wrong for it, and each one failed the leg on its own.
+
+- whisper-rs-sys asks cmake-rs for position independent code, cmake-rs builds
+  the CMake flag list from the flags cc-rs produced, and cc-rs honours the
+  request with `-fPIC` for a clang GNU driver. clang answers
+  `unsupported option '-fPIC' for target 'aarch64-pc-windows-msvc'` during its
+  own compiler test. Defining `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` in the
+  environment makes cmake-rs skip that list, so the flags carry the target
+  triple and nothing else.
+- bindgen 0.71 returns `whisper_full_params` as an empty byte when it parses
+  the ARM64 headers with libclang 22, so the size assertion in the generated
+  bindings fails with `1_usize - 296_usize`. The x64 Windows leg parses the
+  same header with the same libclang and succeeds, and every parser on the
+  image is LLVM 22, so the leg installs `libclang==18.1.1` from PyPI and points
+  `LIBCLANG_PATH` at it.
+- The Tauri build selects the Visual Studio generator, which ignores `CC` and
+  `CXX`. `CMAKE_GENERATOR=Ninja` is what carries the compiler choice to CMake.
+
+The durable fix for the bindgen problem is bindgen 0.72 or newer, which
+whisper-rs-sys 0.15 ships and whisper-rs 0.16 requires. That upgrade also moves
+whisper.cpp from 1.7.6 to 1.8.3, which changes the transcription engine on
+every platform, so it belongs in its own change with its own listening tests.
+Until then the leg pins the parser instead.
