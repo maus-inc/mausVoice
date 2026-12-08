@@ -229,7 +229,7 @@ function prepareDevice(serial) {
   ]);
 }
 
-function install(serial, args) {
+function install(serial) {
   console.log("Building the debug APK.");
   run(join(androidRoot, "gradlew"), ["--no-daemon", ":app:assembleDebug"], {
     cwd: androidRoot,
@@ -302,7 +302,7 @@ function capture(serial, args) {
         log.push(`${theme}/${screen}: device is not awake`);
         continue;
       }
-      const launch = adbTarget(
+      adbTarget(
         serial,
         [
           "shell",
@@ -484,7 +484,7 @@ Environment: ANDROID_HOME, ANDROID_AVD, ANDROID_SERIAL.
   if (command === "boot") return void (await boot(args));
   const serial = targetSerial(args);
   if (!serial) throw new Error("No device. Run boot or pass --serial.");
-  if (command === "install") return install(serial, args);
+  if (command === "install") return install(serial);
   if (command === "capture") {
     prepareDevice(serial);
     return capture(serial, args);
@@ -493,7 +493,7 @@ Environment: ANDROID_HOME, ANDROID_AVD, ANDROID_SERIAL.
   if (command === "all") {
     const device = await boot(args);
     prepareDevice(device);
-    install(device, args);
+    install(device);
     const outRoot = capture(device, args);
     report(outRoot);
     return;
