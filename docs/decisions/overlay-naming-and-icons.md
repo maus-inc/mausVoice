@@ -172,7 +172,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 | `Select` menus (18 desktop call sites, excluding preview) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
 | `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`. In a Chromium component harness with the production theme and three fixture models, the open paper measured 14px in light and dark; ArrowDown and Enter selected the first option. This does not verify the provider connection or full dialog path. |
 | `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
-| `settings/OpenAICompatibleModelPicker.tsx` | yes, `Autocomplete` | separate MUI `Autocomplete` instance; provider-dependent open and error states have not yet been visually verified |
+| `settings/OpenAICompatibleModelPicker.tsx` | yes, `Autocomplete` | In a Chromium fixture with synthetic responses, loading, keyboard selection and the manual-entry fallback were checked in both schemes at 360 × 380. Live endpoints and native Tauri remain unverified. |
 | `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
 
 A further search for direct and wrapped tooltip, menu and autocomplete usage

@@ -435,3 +435,13 @@ shown only after the list arrives. A fake-timer regression test failed before
 the change and now verifies that a stalled listing is aborted, manual entry is
 shown, retry starts, and a late listing cannot replace the newer state. This is
 component-test evidence, not a visual inspection or live server verification.
+
+A Chromium component fixture substituted synthetic availability and model-list
+responses for a live endpoint. At 360 × 380 in both schemes, the initial
+checking status appeared; a successful response exposed two options in a 14px
+paper contained by the viewport. Escape closed the list while retaining focus
+and leaving the dialog open. Reopening, moving to the first option with the
+arrow key and pressing Enter selected it; a subsequent Escape closed the dialog.
+An unavailable response exposed the manual model-name field, accepted typed
+input and allowed Escape to dismiss the dialog. These checks do not establish
+real endpoint behavior, durable selection or native Tauri behavior.
