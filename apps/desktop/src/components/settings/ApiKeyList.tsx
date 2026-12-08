@@ -176,10 +176,19 @@ const useFailedSaveFocus = (saving: boolean) => {
   return { saveRef, setRestore };
 };
 
+const useApiKeyFieldValues = (initial: () => Record<string, string>) => {
+  const [fieldValues, setFieldValues] = useState(initial);
+  const handleFieldChange = useCallback((key: string, value: string) => {
+    setFieldValues((previous) => ({ ...previous, [key]: value }));
+  }, []);
+  return { fieldValues, setFieldValues, handleFieldChange };
+};
+
 const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<SettingsApiKeyProvider>("groq");
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const { fieldValues, setFieldValues, handleFieldChange } =
+    useApiKeyFieldValues(() => ({}));
   const [includeV1Path, setIncludeV1Path] = useState(true);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -195,10 +204,6 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const canSave =
     !!name &&
     config.fields.filter((f) => f.required).every((f) => !!fieldValues[f.key]);
-
-  const handleFieldChange = useCallback((key: string, value: string) => {
-    setFieldValues((prev) => ({ ...prev, [key]: value }));
-  }, []);
 
   const handleSave = useCallback(async () => {
     if (!canSave || savingRef.current) return;
@@ -444,7 +449,7 @@ const EditApiKeyCard = ({
   context,
 }: EditApiKeyCardProps) => {
   const [name, setName] = useState(apiKey.name);
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
+  const { fieldValues, handleFieldChange } = useApiKeyFieldValues(() =>
     buildInitialEditFieldValues(apiKey),
   );
   const [includeV1Path, setIncludeV1Path] = useState(
@@ -464,10 +469,6 @@ const EditApiKeyCard = ({
   const testDisabled = isEditTestDisabled(apiKey, fieldValues.apiKey);
 
   const canSave = canSaveEditedKey(name, config, fieldValues);
-
-  const handleFieldChange = useCallback((key: string, value: string) => {
-    setFieldValues((prev) => ({ ...prev, [key]: value }));
-  }, []);
 
   const handleSave = useCallback(
     async (clearKey = false) => {
