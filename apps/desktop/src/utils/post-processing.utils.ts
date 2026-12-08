@@ -47,7 +47,3 @@ export const toneNeedsLlm = (
   !tone.localProfileId &&
   !tone.isLocalStyle &&
   !canApplyFastStyle(tone.id);
-
-/** Whether the user chose the on-device pipeline and no provider may run. */
-export const isLocalOnlyPostProcessing = (state: AppState): boolean =>
-  getEffectivePostProcessingMode(state) === "local";
