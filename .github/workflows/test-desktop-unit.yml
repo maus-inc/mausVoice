@@ -65,6 +65,13 @@ on:
       - "apps/desktop/src-tauri/tests/fixtures/**"
       - "scripts/ci/package-exports.test.mjs"
       - "scripts/ci/validate-release-inputs.test.mjs"
+      - "scripts/ci/validate-release-inputs.mjs"
+      - "scripts/ci/render-cask.test.mjs"
+      - "scripts/ci/render-cask.mjs"
+      - "scripts/ci/publish-cask.test.mjs"
+      - "scripts/ci/publish-cask.mjs"
+      - "scripts/ci/release-cask-workflow.test.mjs"
+      - "homebrew-mausvoice/**"
       - "scripts/ci/release-notes.test.mjs"
       - "scripts/ci/verify-sherpa-archives.test.mjs"
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
@@ -328,6 +335,9 @@ jobs:
         # on this job rather than one that installs pnpm.
         run: |
           node --test scripts/ci/validate-release-inputs.test.mjs
+          node --test scripts/ci/render-cask.test.mjs
+          node --test scripts/ci/publish-cask.test.mjs
+          node --test scripts/ci/release-cask-workflow.test.mjs
           node --test scripts/ci/release-notes.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
       - name: Test the review-coverage counter
