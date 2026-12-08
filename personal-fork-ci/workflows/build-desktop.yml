@@ -210,13 +210,20 @@ jobs:
           # leaves the target triple, which is the only flag this leg needs.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc"
-          # bindgen reads whisper.h through the runner's libclang, and on this
-          # image it hands back whisper_full_params as an opaque byte, so the
-          # crate's own size assertion fails to compile. whisper-rs-sys ships
-          # bindings generated for the whisper.cpp it vendors, and those
-          # bindings assert every struct size and offset at compile time, so
-          # the ABI is still checked here rather than assumed.
-          Add-Content -Path $env:GITHUB_ENV -Value "WHISPER_DONT_GENERATE_BINDINGS=1"
+          # bindgen 0.71 walks the forward declaration of a struct under
+          # libclang 22 and later, so whisper_full_params comes back as an
+          # empty byte and the size assertion in the generated bindings cannot
+          # compile. The image's LLVM is newer than that. The Visual Studio
+          # clang toolset is older and parses the same header correctly, so
+          # point bindgen at it.
+          $libclang = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\Llvm') -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -First 1
+          if (-not $libclang) { throw 'The Visual Studio clang toolset did not supply libclang.dll, which bindgen needs below libclang 22' }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$($libclang.DirectoryName)"
+          # That library is built for the architecture of the machine that
+          # shipped it, so name the target explicitly and keep the parse on the
+          # same architecture as the ARM64 headers INCLUDE points at.
+          Add-Content -Path $env:GITHUB_ENV -Value "BINDGEN_EXTRA_CLANG_ARGS_aarch64-pc-windows-msvc=--target=aarch64-pc-windows-msvc"
           # The Visual Studio generator ignores CC and CXX, so the compiler
           # choice only reaches CMake through Ninja.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=Ninja"
