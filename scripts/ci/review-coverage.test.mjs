@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it, test } from "node:test";
 
 import {
@@ -167,21 +171,36 @@ test("a neutral follow-up does not bury the disagreement before it", () => {
   );
 });
 
-test("the CLI runs when it is the entry point", () => {
-  // The guard used to build `file://${process.argv[1]}`, which is not the module URL
-  // on Windows (nor on POSIX for a path a URL encodes), so `main()` never ran: the
-  // script exited 0 without fetching anything and `--max-open` passed on a PR with
-  // every finding open. `node --test` imports this file, so a broken guard is silent
-  // here unless it is asserted directly.
-  const source = readFileSync(
-    new URL("./review-coverage.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    source,
-    /if \(import\.meta\.url === pathToFileURL\(process\.argv\[1\]\)\.href\) main\(\);/,
-  );
-  assert.doesNotMatch(source, /file:\/\/\$\{process\.argv\[1\]\}/);
+test("the CLI runs when it is the entry point, through a symlink", () => {
+  // The guard has been wrong twice. It first built `file://${process.argv[1]}`, which is
+  // not the module URL on Windows nor on POSIX for a path a URL encodes. It then compared
+  // two URLs as strings, which still fails when one side is a symlink: `import.meta.url`
+  // is the real path while `process.argv[1]` keeps the path as typed. Both times `main()`
+  // never ran, the script exited 0 without fetching, and `--max-open` passed on a PR with
+  // every finding open.
+  //
+  // The previous version of this test asserted the *text* of the expression, which could
+  // not see either bug. This one runs the script through a symlinked directory and
+  // requires the usage line that only `main()` prints. `--max-open` without a PR is the
+  // cheapest input that proves `main()` was reached and did nothing else.
+  const source = new URL("./review-coverage.mjs", import.meta.url);
+  const dir = mkdtempSync(join(tmpdir(), "review-coverage-link-"));
+  try {
+    const linked = join(dir, "scripts");
+    symlinkSync(fileURLToPath(new URL(".", source)), linked, "dir");
+    const script = join(linked, "review-coverage.mjs");
+    // The usage line goes to stderr and the exit is non-zero, which is itself the
+    // evidence: nothing at all was printed when the guard rejected the symlink.
+    const run = spawnSync(process.execPath, [script], { encoding: "utf8" });
+    assert.match(
+      `${run.stdout}${run.stderr}`,
+      /a pull request number is required/,
+      "main() ran despite the symlinked path",
+    );
+    assert.notEqual(run.status, 0, "and it failed for the missing argument, not silently");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a later human answer closes an earlier disagreement", () => {

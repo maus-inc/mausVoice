@@ -624,6 +624,11 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
             // then run the body slop test against the old body origin and drop a
             // stationary click that ended far from it.
             ctx.state.press_began_on_body.set(false);
+            // The armed-drag latch too, for the same reason: left standing from a drag
+            // whose release never arrived, the next press on a control would read it as
+            // a drag and refuse the click the user made.
+            ctx.state.release_was_dragging.set(false);
+            ctx.state.release_decided.set(false);
             ctx.state
                 .press_arm
                 .set(rust_pill_shared::PressArm::NotOnBody);
@@ -839,8 +844,17 @@ extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
 
 extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| {
-        // Track whether we were dragging (to suppress click on release)
-        let was_dragging = ctx.state.dragging.get();
+        // Whether we were dragging. The backstop can end the gesture before this event
+        // is dispatched, and then the live flag is already false -- a hold that armed a
+        // drag and released without travelling would read as a stationary click and
+        // start dictation. So when the gesture has already ended, read the latch
+        // `end_drag` wrote at that moment; otherwise read `dragging` itself, because the
+        // latch still describes the gesture before this one.
+        let was_dragging = if ctx.state.release_decided.get() {
+            ctx.state.release_was_dragging.get()
+        } else {
+            ctx.state.dragging.get()
+        };
         // The press origin below is a *body* press origin: `mouse_down` records it
         // only inside the `is_on_pill_at` branch, which is the same branch that
         // sets `pointer_down`. A press on a control (Pause, the style selector)
@@ -1546,6 +1560,11 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
 /// clears the drag and gesture flags, so a missed `mouseUp:` caught by the
 /// frame-tick backstop does not strand the pill at its old position.
 fn end_drag(state: &PillState, _window: id, now: f64) {
+    // Record the armed state before anything clears it. The release backstop runs on a
+    // timer and can reach here before AppKit dispatches `mouseUp:`; a release that then
+    // read `dragging` would see `false` for a hold the user made as a drag and click.
+    state.release_was_dragging.set(state.dragging.get());
+    state.release_decided.set(true);
     if state.dragging.get() {
         // The drop point persists when the release settle finishes (the frame
         // tick calls persist_drag_position on the settled frame), so the saved
@@ -4249,6 +4268,8 @@ unsafe fn setup(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        release_was_dragging: Cell::new(false),
+        release_decided: Cell::new(false),
         press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         ring_points: RefCell::new(Vec::new()),
     });

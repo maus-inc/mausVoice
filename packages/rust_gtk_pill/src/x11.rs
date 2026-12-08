@@ -717,10 +717,14 @@ unsafe fn has_wm_state(display: *mut GdkDisplay, xdisplay: *mut XDisplay, window
 
 /// The client behind a root child, or the child when nothing names one.
 ///
-/// Tried in order: the manager's stacking list, the child's own `WM_STATE`, then
-/// the child's immediate descendants for one carrying that marker. A manager that
-/// nests a group window deeper than that leaves the child answered as itself, and
-/// the fallback is what keeps the walk from reporting nothing.
+/// Tried in order: the manager's stacking list, the child's own `WM_STATE`, the server's
+/// answer for what sits at the frame's origin, then the frame's immediate descendants.
+///
+/// The two tree-based answers are one level deep -- `XTranslateCoordinates` returns an
+/// immediate child, and the scan covers immediate children -- so both follow their answer
+/// through [`descend_to_client`] before comparing it. Without that, the ordinary
+/// `frame -> wrapper -> client` nesting answered the wrapper, whose id is not the pill's,
+/// and the walk below then compared a frame against a window that was not under it.
 unsafe fn resolve_client(
     display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
@@ -759,8 +763,24 @@ unsafe fn resolve_client(
                 &mut ignored_y,
                 &mut child_under,
             );
-            if guard.finish() == 0 && mapped != 0 && client_rank(child_under, stacking).is_some() {
-                return child_under;
+            // `child_under` is `None` when the point is over the frame itself and over
+            // none of its children, which is not a client and must not be descended into.
+            if guard.finish() == 0 && mapped != 0 && child_under != 0 {
+                // `XTranslateCoordinates` answers the *immediate* child of the frame
+                // under that point, not the client inside it. For the common
+                // `frame -> wrapper -> client` nesting it therefore names the wrapper,
+                // which is not the window the pill has to compare against: the frame
+                // would reach `cover_at` with a different id from the pill and the pill
+                // could select its own frame instead of the application underneath.
+                // Walking down from the answered child costs at most
+                // `MAX_NESTED_CLIENT_DEPTH` tree queries and only happens when the
+                // stacking list already failed to name it.
+                let nested = descend_to_client(display, xdisplay, child_under, stacking);
+                if client_rank(nested, stacking).is_some()
+                    || is_client_marker(has_wm_state(display, xdisplay, nested))
+                {
+                    return nested;
+                }
             }
         }
         let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
@@ -805,9 +825,86 @@ unsafe fn resolve_client(
             }
         }
         XFree(children as *mut c_void);
-        client.unwrap_or(frame)
+        // The same nesting problem at the top level: a child of the frame may itself be a
+        // wrapper. One descent covers it, and the cap inside keeps a pathological chain
+        // from costing a round trip per level.
+        client
+            .map(|child| descend_to_client(display, xdisplay, child, stacking))
+            .unwrap_or(frame)
     }
 }
+
+/// Follows a `frame -> wrapper -> client` chain down to the window that is a client.
+///
+/// `resolve_client` asks the server which child of the frame sits at the frame's own
+/// origin, and that answer is one level deep. Toolkits nest a toplevel a wrapper down --
+/// `frame -> wrapper -> client` is the ordinary shape for a reparenting manager -- so the
+/// answer is the wrapper, whose id is not the pill's. This walks the rest of the way,
+/// preferring a child the manager's stacking list already names and falling back to the
+/// `WM_STATE` marker.
+///
+/// Bounded twice: by depth, because a pathological chain must not cost a round trip per
+/// level on the GTK main loop, and by the same child cap the flat scan uses. Returns the
+/// window it started from when nothing below it qualifies, which leaves the caller's
+/// other answers intact.
+unsafe fn descend_to_client(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    start: XWindow,
+    stacking: &[XWindow],
+) -> XWindow {
+    unsafe {
+        let mut current = start;
+        for _ in 0..MAX_NESTED_CLIENT_DEPTH {
+            let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+            let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
+            let mut guard = ErrorGuard::new(display);
+            let queried = XQueryTree(
+                xdisplay,
+                current,
+                &mut root_return,
+                &mut parent_return,
+                &mut children,
+                &mut count,
+            );
+            let errors = guard.finish();
+            if errors != 0 || queried == 0 || children.is_null() || count == 0 {
+                if !children.is_null() {
+                    XFree(children as *mut c_void);
+                }
+                return current;
+            }
+            let mut next = None;
+            for index in 0..(count as usize).min(MAX_CLIENT_CHILD_PROBES) {
+                let child = *children.add(index);
+                if client_rank(child, stacking).is_some() {
+                    next = Some(child);
+                    break;
+                }
+                if is_client_marker(has_wm_state(display, xdisplay, child)) {
+                    next = Some(child);
+                    break;
+                }
+            }
+            XFree(children as *mut c_void);
+            match next {
+                Some(child) => current = child,
+                // Nothing below this level is a client: the wrapper *is* the deepest
+                // window the manager named, so answering it is more useful than
+                // answering the frame.
+                None => return current,
+            }
+        }
+        current
+    }
+}
+
+/// How far [`descend_to_client`] follows a wrapper chain.
+///
+/// Two levels past the frame covers the ordinary `frame -> wrapper -> client` shape with
+/// one to spare; beyond that the nesting is not something a manager is expected to
+/// produce, and every extra level is a round trip on the main loop.
+const MAX_NESTED_CLIENT_DEPTH: usize = 4;
 
 /// The top-left corner of `window` in root space, or `None` if it vanished.
 ///

@@ -349,6 +349,22 @@ pub(crate) struct PillState {
     /// Latched at the press beside the press origin the slop test already reads, and
     /// cleared when the release consumes it.
     pub(crate) press_began_on_body: Cell<bool>,
+    /// Whether the gesture `end_drag` just ended had armed a drag, recorded at that
+    /// moment for a `mouseUp:` that may arrive afterwards.
+    ///
+    /// The release backstop polls the button mask and calls `end_drag`, which clears
+    /// `dragging`. A `mouseUp:` dispatched after it then read `was_dragging == false`,
+    /// found no movement past the slop in an *armed* gesture that was released without
+    /// travelling, and dispatched a dictation click for a hold the user made as a drag.
+    /// The latch is written before the clear, which is the ordering the GTK pill uses.
+    pub(crate) release_was_dragging: Cell<bool>,
+    /// Whether the release latches describe the gesture being released.
+    ///
+    /// Only true once `end_drag` has run, because only then has the gesture actually
+    /// ended. A release that arrives *before* the backstop must read the live `dragging`
+    /// flag, not this latch: the latch still describes the previous gesture, and an
+    /// armed drag released by the backstop late does not describe this one.
+    pub(crate) release_decided: Cell<bool>,
     /// What the press could do about dragging when it began.
     ///
     /// Reading eligibility when the refusal is decided cannot answer this: the take

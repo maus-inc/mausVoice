@@ -30,6 +30,7 @@
  * with write scope, and the check never posts anything.
  */
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const USAGE = `Usage: node scripts/ci/review-coverage.mjs [--json] [--max-open <n>] <pr>`;
@@ -924,4 +925,12 @@ function main() {
 // `file://${path}` is not the module URL on Windows, and not on POSIX for any path
 // a URL percent-encodes. The CLI then never ran: it exited 0 without fetching
 // anything, so `--max-open N` passed on a PR with every finding still open.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+//
+// Comparing the two URLs as strings is still not enough, because they are resolved
+// differently: `import.meta.url` is the real path, while `process.argv[1]` keeps the path
+// as typed. Through a symlinked directory or a symlinked file the two disagree --
+// `file:///tmp/link/m.mjs` against `file:///tmp/real/m.mjs` -- and the guard silently
+// turns the CLI back into a no-op with the same exit-0 consequence as the Windows bug it
+// replaced. Both sides go through `realpathSync` so a symlinked checkout or a symlinked
+// tool directory behaves like the real one.
+if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) main();

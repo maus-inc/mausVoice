@@ -70,30 +70,41 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    // The hit box, not the drawn box: the press dip shrinks what is painted, and a
-    // clickable area that shrinks with it rejects a release near the edge.
-    let (px, py, pw, ph) = pill_hit_box(state, dw, dh);
-    if rect_contains(x, y, px, py, pw, ph) {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
+    // The painted body is the authority, and this used to be a second opinion.
+    //
+    // `pill_hit_box` is the *undeformed* pill: it deliberately excludes the press dip,
+    // with a good reason -- a clickable area that shrinks by a pixel a side rejects a
+    // release near the edge. But `handle_click` dispatches through the `ClickAction::Pill`
+    // region, which is `paint.body()`, the *deformed* rectangle. When a recording pill
+    // dents on the right, a click inside the undeformed right edge passed this test and
+    // then found no region to dispatch to, so the click did nothing: the two halves
+    // disagreed about where the pill was.
+    //
+    // The dip is paint-only and starts under the cursor, so honouring the painted body
+    // costs nothing at the edge -- the pixels it gives up are ones the pointer is already
+    // on. One rectangle, the one that dispatches, is the honest answer for both.
+    let regions = state.click_regions.borrow();
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
+    if !on_body {
+        return false;
     }
-
-    false
+    // A control or banner painted over the body is not the body.
+    for region in regions.iter().rev() {
+        if matches!(region.action, ClickAction::Pill) {
+            continue;
+        }
+        if region.contains(x, y) {
+            return false;
+        }
+    }
+    true
 }
 
 thread_local! {
