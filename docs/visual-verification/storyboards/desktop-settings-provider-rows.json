@@ -1,7 +1,7 @@
 {
   "name": "desktop-settings-provider-rows",
   "description": "Settings → AI and models after issue #458: each of the two rows names the provider the task is actually set to and which saved key answers for it, and a row opens the dialog that owns that choice rather than one provider's key form. The clip opens the post-processing row, holds while the dialog is up, then closes it and holds again on the rows underneath, which is the moment the Groq row used to flash in behind a dismissing Deepgram dialog.",
-  "url": "http://127.0.0.1:1420/dashboard/settings/ai-models?previewPopup=hidden",
+  "url": "http://127.0.0.1:1420/dashboard/settings/ai-models?previewPopup=hidden&scenario=voquill-migration",
   "viewport": {
     "width": 1152,
     "height": 720

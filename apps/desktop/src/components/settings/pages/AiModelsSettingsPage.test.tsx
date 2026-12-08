@@ -638,6 +638,59 @@ describe("AiModelsSettingsPage", () => {
     expect(row.textContent).not.toContain("Deepgram");
   });
 
+  it("reports Model needed for Ollama with no post-processing model", () => {
+    setKeys([makeKey({ id: "key-ollama", provider: "ollama" })]);
+    setPostProcessing("api", "key-ollama", null);
+    render();
+
+    const row = rowOf("ai_post_processing");
+    expect(row.textContent).toContain("Ollama");
+    expect(row.textContent).toContain("Model needed");
+  });
+
+  it("reports Configured for Ollama with a post-processing model", () => {
+    setKeys([makeKey({ id: "key-ollama", provider: "ollama" })]);
+    setPostProcessing("api", "key-ollama", "llama3.2");
+    render();
+
+    const row = rowOf("ai_post_processing");
+    expect(row.textContent).toContain("Ollama");
+    expect(row.textContent).toContain("Configured");
+  });
+
+  it("reports Model needed for OpenAI-compatible with no post-processing model", () => {
+    setKeys([makeKey({ id: "key-oai-compat", provider: "openai-compatible" })]);
+    setPostProcessing("api", "key-oai-compat", null);
+    render();
+
+    const row = rowOf("ai_post_processing");
+    expect(row.textContent).toContain("OpenAI Compatible");
+    expect(row.textContent).toContain("Model needed");
+  });
+
+  it("reports Configured for OpenAI-compatible with a post-processing model", () => {
+    setKeys([makeKey({ id: "key-oai-compat", provider: "openai-compatible" })]);
+    setPostProcessing("api", "key-oai-compat", "gpt-4o-mini");
+    render();
+
+    const row = rowOf("ai_post_processing");
+    expect(row.textContent).toContain("OpenAI Compatible");
+    expect(row.textContent).toContain("Configured");
+  });
+
+  it("does not report Model needed for a default-capable provider with no model", () => {
+    // OpenAI has a default model, so a null postProcessingModel must not
+    // produce a false "Model needed" while cleanup actually runs.
+    setKeys([makeKey({ id: "key-openai", provider: "openai" })]);
+    setPostProcessing("api", "key-openai", null);
+    render();
+
+    const row = rowOf("ai_post_processing");
+    expect(row.textContent).toContain("OpenAI");
+    expect(row.textContent).toContain("Configured");
+    expect(row.textContent).not.toContain("Model needed");
+  });
+
   it("leaves dialog lifecycle to the root, so closing one cannot repaint a row", () => {
     // The flash this fixes: the page used to mount its own credential dialog
     // with `provider={keyDialog ?? "groq"}`, so the moment the dialog closed
