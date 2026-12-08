@@ -139,6 +139,8 @@ export const ThemeModeToggle = () => {
         <MenuItem
           onClick={(event) => handleSelect("light", event)}
           selected={activeChoice === "light"}
+          role="menuitemradio"
+          aria-checked={activeChoice === "light"}
           sx={menuItemSx}
         >
           <Stack
@@ -164,6 +166,8 @@ export const ThemeModeToggle = () => {
         <MenuItem
           onClick={(event) => handleSelect("dark", event)}
           selected={activeChoice === "dark"}
+          role="menuitemradio"
+          aria-checked={activeChoice === "dark"}
           sx={menuItemSx}
         >
           <Stack
@@ -189,6 +193,8 @@ export const ThemeModeToggle = () => {
         <MenuItem
           onClick={(event) => handleSelect("system", event)}
           selected={activeChoice === "system"}
+          role="menuitemradio"
+          aria-checked={activeChoice === "system"}
           sx={menuItemSx}
         >
           <Stack

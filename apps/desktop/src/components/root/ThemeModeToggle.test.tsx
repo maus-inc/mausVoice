@@ -31,7 +31,7 @@ const renderToggle = () => {
 
 const clickMenuItem = (label: string, detail: number) => {
   const item = Array.from(
-    document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
   ).find((element) => element.textContent?.includes(label));
   if (!item) throw new Error(`menu item "${label}" not rendered`);
   act(() => {
@@ -73,8 +73,13 @@ describe("theme mode toggle", () => {
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     const paper = menu.closest<HTMLElement>(".MuiPaper-root")!;
     expect(emittedBorderRadius(paper)).toBe("12px");
-    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const items = [
+      ...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ];
     expect(items).toHaveLength(3);
+    expect(
+      items.filter((item) => item.getAttribute("aria-checked") === "true"),
+    ).toHaveLength(1);
     for (const item of items) expect(emittedBorderRadius(item)).toBe("12px");
   });
 
@@ -97,5 +102,10 @@ describe("theme mode toggle", () => {
 
     expect(changeSpy).toHaveBeenCalledTimes(1);
     expect(changeSpy.mock.calls[0][1]).toEqual({ animate: false });
+    openMenu();
+    const dark = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ].find((item) => item.textContent?.includes("Dark"));
+    expect(dark?.getAttribute("aria-checked")).toBe("true");
   });
 });

@@ -401,6 +401,7 @@ Chromium component fixture its menu paper rendered at 28px radius and its rows
 at 21px because the numeric `sx` values were multiplied by the shape token.
 Both now use the 12px menu rung. In both schemes Enter opened Light, Dark and
 System; Escape returned focus to the trigger. The trigger now exposes its menu
-and expanded state. The rendered-radius test checks all three rows as well as
-the paper. The native title bar and theme persistence were not exercised by
-this fixture.
+and expanded state, and the choices expose their checked state as menu radios.
+Tests check the rendered radii and that selecting Dark updates the checked
+choice. The native title bar and persistence across restart were not exercised
+by this fixture.
