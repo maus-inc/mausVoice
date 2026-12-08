@@ -24,6 +24,15 @@ const jobsOf = (workflow) => {
   return workflow.slice(index);
 };
 
+const eventsOf = (workflow) => {
+  const on = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(workflow);
+  assert.ok(on, "workflow has no on: block");
+  return on[1]
+    .split("\n")
+    .filter((line) => /^ {2}\S/.test(line))
+    .map((line) => line.trim().replace(/:$/, ""));
+};
+
 const pathLinesOf = (workflow) =>
   workflow
     .split("\n")
@@ -37,6 +46,13 @@ describe("build-desktop fallback copy", () => {
       jobsOf(read(MAIN)),
       `${FORK} has drifted from ${MAIN}. Copy the jobs: block across, or the fallback builds something the repository no longer builds.`,
     );
+  });
+
+  it("declares no trigger the workflow it stands in for does not", () => {
+    // The fallback carried a pull_request trigger while its job held
+    // `actions: write`, so branch code could reach a write-scoped token. A
+    // trigger is only ever removed here, never added.
+    assert.deepEqual(eventsOf(read(FORK)), eventsOf(read(MAIN)));
   });
 
   it("triggers on the same paths as the workflow it stands in for", () => {

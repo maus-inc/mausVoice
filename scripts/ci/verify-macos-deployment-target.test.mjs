@@ -18,7 +18,7 @@ const version = (text) => {
 };
 
 /** A 64-bit Mach-O with one LC_BUILD_VERSION command. */
-function thinMachO({ cpu, minOs }) {
+function thinMachO({ cpu, minOs, platform = 1 }) {
   const buffer = Buffer.alloc(32 + 24);
   buffer.writeUInt32LE(0xfeedfacf, 0);
   buffer.writeInt32LE(cpu, 4);
@@ -26,7 +26,7 @@ function thinMachO({ cpu, minOs }) {
   buffer.writeUInt32LE(24, 20);
   buffer.writeUInt32LE(0x32, 32);
   buffer.writeUInt32LE(24, 36);
-  buffer.writeUInt32LE(1, 40);
+  buffer.writeUInt32LE(platform, 40);
   buffer.writeUInt32LE(version(minOs), 44);
   buffer.writeUInt32LE(version("15.0"), 48);
   buffer.writeUInt32LE(0, 52);
@@ -68,7 +68,7 @@ describe("Mach-O minimum OS reader", () => {
   it("reads a thin binary", () => {
     const buffer = thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "13.4" });
     assert.deepEqual(readMachOSlices(buffer), [
-      { arch: "x86_64", minOs: "13.4.0" },
+      { arch: "x86_64", minOs: "13.4.0", platform: 1, bits: 64 },
     ]);
   });
 
@@ -84,8 +84,8 @@ describe("Mach-O minimum OS reader", () => {
       },
     ]);
     assert.deepEqual(readMachOSlices(buffer), [
-      { arch: "arm64", minOs: "11.0.0" },
-      { arch: "x86_64", minOs: "10.14.0" },
+      { arch: "arm64", minOs: "11.0.0", platform: 1, bits: 64 },
+      { arch: "x86_64", minOs: "10.14.0", platform: 1, bits: 64 },
     ]);
   });
 
@@ -124,6 +124,33 @@ describe("macOS bundle verification", () => {
       ]),
     );
     assert.deepEqual(await verifyPaths([file], { minOs: "13.3" }), []);
+  });
+
+  it("fails a slice linked for a platform other than macOS", async () => {
+    // LC_BUILD_VERSION carries a platform field, and an iOS slice records a
+    // minos that says nothing about macOS. Accepting the version without the
+    // platform let such a slice satisfy the floor.
+    const file = fixture(
+      "libios.dylib",
+      thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "11.0", platform: 2 }),
+    );
+    const problems = await verifyPaths([file], { minOs: "13.3" });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /built for platform 2, not macOS/);
+  });
+
+  it("fails a 32-bit image instead of reading it as a resource", async () => {
+    // A 32-bit Mach-O cannot load on any macOS this app supports. Treating it
+    // as a resource let it through unexamined whenever another 64-bit binary
+    // satisfied the empty-bundle guard.
+    const header = Buffer.alloc(28);
+    header.writeUInt32LE(0xfeedface, 0);
+    header.writeInt32LE(CPU_TYPE_X86_64, 4);
+    header.writeUInt32LE(0, 16);
+    const file = fixture("legacy-helper", header);
+    const problems = await verifyPaths([file], { minOs: "13.3" });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /32-bit image, which cannot load on macOS 13\.3/);
   });
 
   it("fails a slice that carries no deployment version", async () => {

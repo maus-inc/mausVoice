@@ -4,6 +4,10 @@
 # in its place, so everything below the trigger must match the real workflow
 # byte for byte. `scripts/ci/build-desktop-fork-sync.test.mjs` compares the two
 # `jobs:` blocks and fails when they drift.
+#
+# It carries no pull_request trigger on purpose. The job holds `actions: write`
+# so it can read its own artifacts, and a pull request would run branch code
+# with that token. The workflow it replaces runs on branch pushes only.
 name: Build Desktop
 
 on:
@@ -26,11 +30,6 @@ on:
       - "scripts/ci/run-with-diagnostics.sh"
       - "branding/mausvoice-sidebar-installerimg.png"
       - "scripts/generate-windows-installer-sidebar.mjs"
-  pull_request:
-    branches:
-      - main
-      - linting
-    paths: *build-desktop-paths
 
 permissions: {}
 

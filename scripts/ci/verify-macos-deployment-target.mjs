@@ -27,10 +27,16 @@ export { isDirectInvocation };
 
 const FAT_MAGIC = 0xcafebabe;
 const FAT_MAGIC_64 = 0xcafebabf;
+const MH_MAGIC = 0xfeedface;
 const MH_MAGIC_64 = 0xfeedfacf;
 const MH_CIGAM_64 = 0xcffaedfe;
 const LC_VERSION_MIN_MACOSX = 0x24;
 const LC_BUILD_VERSION = 0x32;
+
+// LC_BUILD_VERSION names the platform the image was linked for. Only macOS
+// images belong in a macOS bundle, and an iOS slice records a minos that says
+// nothing about the macOS floor.
+const PLATFORM_MACOS = 1;
 
 const CPU_ARCH_ABI64 = 0x01000000;
 const CPU_TYPE_X86_64 = CPU_ARCH_ABI64 | 7;
@@ -44,25 +50,37 @@ const ARCH_NAMES = new Map([
 const formatVersion = (value) =>
   `${value >>> 16}.${(value >>> 8) & 0xff}.${value & 0xff}`;
 
-const readSliceHeaders = (buffer, offset, is64) => {
+const readSliceHeaders = (buffer, offset) => {
+  const littleEndianMagic = buffer.readUInt32LE(offset);
+  const bigEndianMagic = buffer.readUInt32BE(offset);
+  const is64 =
+    littleEndianMagic === MH_MAGIC_64 ||
+    bigEndianMagic === MH_MAGIC_64 ||
+    littleEndianMagic === MH_CIGAM_64;
   const cpuType = buffer.readInt32LE(offset + 4);
   const commandCount = buffer.readUInt32LE(offset + 16);
   let cursor = offset + (is64 ? 32 : 28);
-  const versions = [];
+  let minOs = null;
+  let platform = null;
   for (let index = 0; index < commandCount; index += 1) {
     const command = buffer.readUInt32LE(cursor);
     const commandSize = buffer.readUInt32LE(cursor + 4);
     if (commandSize === 0) break;
-    if (command === LC_BUILD_VERSION) {
-      versions.push(formatVersion(buffer.readUInt32LE(cursor + 12)));
-    } else if (command === LC_VERSION_MIN_MACOSX) {
-      versions.push(formatVersion(buffer.readUInt32LE(cursor + 8)));
+    if (command === LC_BUILD_VERSION && minOs === null) {
+      platform = buffer.readUInt32LE(cursor + 8);
+      minOs = formatVersion(buffer.readUInt32LE(cursor + 12));
+    } else if (command === LC_VERSION_MIN_MACOSX && minOs === null) {
+      // The older command only ever describes a macOS image.
+      platform = PLATFORM_MACOS;
+      minOs = formatVersion(buffer.readUInt32LE(cursor + 8));
     }
     cursor += commandSize;
   }
   return {
     arch: ARCH_NAMES.get(cpuType) ?? `cpu-0x${cpuType.toString(16)}`,
-    minOs: versions.length ? versions[0] : null,
+    minOs,
+    platform,
+    bits: is64 ? 64 : 32,
   };
 };
 
@@ -85,17 +103,22 @@ export function readMachOSlices(buffer) {
         magic === FAT_MAGIC
           ? buffer.readUInt32BE(entry + 8)
           : Number(buffer.readBigUInt64BE(entry + 8));
-      slices.push(readSliceHeaders(buffer, offset, true));
+      slices.push(readSliceHeaders(buffer, offset));
     }
     return slices;
   }
   const littleEndianMagic = buffer.readUInt32LE(0);
-  if (littleEndianMagic === MH_MAGIC_64 || magic === MH_MAGIC_64) {
-    return [readSliceHeaders(buffer, 0, true)];
+  if (
+    littleEndianMagic === MH_MAGIC_64 ||
+    littleEndianMagic === MH_CIGAM_64 ||
+    magic === MH_MAGIC_64
+  ) {
+    return [readSliceHeaders(buffer, 0)];
   }
-  // MH_CIGAM_64 is the same header read the other way round.
-  if (littleEndianMagic === MH_CIGAM_64) {
-    return [readSliceHeaders(buffer, 0, true)];
+  // A 32-bit image is still an image. Reporting it as a resource would let a
+  // binary that cannot load on any supported macOS pass unexamined.
+  if (magic === MH_MAGIC || littleEndianMagic === MH_MAGIC) {
+    return [readSliceHeaders(buffer, 0)];
   }
   return null;
 }
@@ -127,6 +150,14 @@ const archProblems = (file, archs, requireArchs) =>
  */
 const minOsProblems = (file, slices, minOs) =>
   slices.flatMap((slice) => {
+    if (slice.bits !== 64)
+      return [
+        `${file}: ${slice.arch} slice is a 32-bit image, which cannot load on macOS ${minOs}`,
+      ];
+    if (slice.platform !== null && slice.platform !== PLATFORM_MACOS)
+      return [
+        `${file}: ${slice.arch} slice is built for platform ${slice.platform}, not macOS`,
+      ];
     if (!slice.minOs)
       return [
         `${file}: ${slice.arch} slice carries no deployment version, so the declared ${minOs} floor cannot be checked`,
