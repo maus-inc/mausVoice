@@ -230,7 +230,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       setFieldValues({});
       setIncludeV1Path(true);
     } catch (error) {
-      if (shouldRestoreFocus()) setRestore(true);
+      setRestore(shouldRestoreFocus());
       console.error("Failed to save API key", error);
     } finally {
       setSaving(false);
@@ -421,6 +421,18 @@ const isEditTestDisabled = (
   enteredKey: string | undefined,
 ): boolean => apiKeyNeedsReentry(apiKey) && !(enteredKey ?? "").trim();
 
+const canSaveEditedKey = (
+  name: string,
+  config: ReturnType<typeof getProviderFormConfig>,
+  fieldValues: Record<string, string>,
+) =>
+  Boolean(name) &&
+  config.fields
+    .filter((field) => field.required)
+    .every(
+      (field) => field.type === "password" || Boolean(fieldValues[field.key]),
+    );
+
 const EditApiKeyCard = ({
   apiKey,
   onSave,
@@ -448,14 +460,7 @@ const EditApiKeyCard = ({
     !config.fields.some((f) => f.key === "apiKey" && f.required);
   const testDisabled = isEditTestDisabled(apiKey, fieldValues.apiKey);
 
-  const canSave =
-    !!name &&
-    config.fields
-      .filter((f) => f.required)
-      .every((f) => {
-        if (f.type === "password") return true;
-        return !!fieldValues[f.key];
-      });
+  const canSave = canSaveEditedKey(name, config, fieldValues);
 
   const handleFieldChange = useCallback((key: string, value: string) => {
     setFieldValues((prev) => ({ ...prev, [key]: value }));
@@ -478,7 +483,7 @@ const EditApiKeyCard = ({
           }),
         );
       } catch (error) {
-        if (shouldRestoreFocus()) setRestore(true);
+        setRestore(shouldRestoreFocus());
         console.error("Failed to save API key", error);
       } finally {
         setSaving(false);
