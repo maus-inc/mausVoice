@@ -1274,6 +1274,24 @@ const appendedQuestionMark = (
   };
 };
 
+/**
+ * The edit a dictated terminator needs. A full stop becomes the question mark,
+ * and any other mark already closes the question. `undefined` means the speaker
+ * dictated no mark at all.
+ */
+const dictatedQuestionMark = (
+  text: string,
+  span: SentenceSpan,
+  raw: string,
+  protectedSpans: readonly ProtectedSpan[],
+): LocalEdit | null | undefined => {
+  const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
+  if (terminator === ".") {
+    return swappedQuestionMark(text, span, protectedSpans);
+  }
+  return terminator ? null : undefined;
+};
+
 const questionMarkEditForSpan = (
   text: string,
   span: SentenceSpan,
@@ -1283,11 +1301,8 @@ const questionMarkEditForSpan = (
   const raw = withoutSentenceClosers(text.slice(span.start, span.end).trim());
   if (!raw || raw.endsWith("?")) return null;
   if (!isQuestionSentence(raw)) return null;
-  const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
-  if (terminator === ".") {
-    return swappedQuestionMark(text, span, protectedSpans);
-  }
-  if (terminator) return null;
+  const dictated = dictatedQuestionMark(text, span, raw, protectedSpans);
+  if (dictated !== undefined) return dictated;
   // The dictation carries on past this text, so a question with no dictated
   // mark may still be mid-sentence. Only the text that closes the dictation can
   // read an opener as a question it should mark. This runs before the dictated
@@ -1295,10 +1310,11 @@ const questionMarkEditForSpan = (
   // sentence: "can you send it, and then a summary" must not become
   // "can you send it? and then a summary".
   if (!closeEnd && span.end >= text.trimEnd().length) return null;
-  const paused = pausedQuestionMark(text, span, protectedSpans);
-  if (paused) return paused;
   if (span.end <= span.start) return null;
-  return appendedQuestionMark(text, span);
+  return (
+    pausedQuestionMark(text, span, protectedSpans) ??
+    appendedQuestionMark(text, span)
+  );
 };
 
 /**

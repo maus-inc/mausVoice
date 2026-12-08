@@ -1292,6 +1292,26 @@ const applyShortInputRoute = (
   return null;
 };
 
+/**
+ * Whether this take was promised on-device styling. A local style is an
+ * explicit promise, so it runs locally even while API mode is selected. A local
+ * profile has no prompt to send. A take records `local:<id>`, and the profile
+ * behind that id may be deleted while the take is in flight; the missing tone
+ * then makes the id itself the proof. A cloud tone that holds a `local:` id is a
+ * style the person made, so it goes to the provider like any other.
+ */
+const isLocalStyledTake = (
+  tone: Nullable<Tone>,
+  toneId: Nullable<string>,
+  state: AppState,
+): boolean =>
+  state.settings.aiPostProcessing.mode === "local" ||
+  Boolean(tone?.localProfileId) ||
+  tone?.isLocalStyle === true ||
+  (tone === null &&
+    toneId !== null &&
+    parseLocalProfileToneId(toneId) !== null);
+
 const applyPreProviderRoute = (
   tone: Nullable<Tone>,
   input: RoutablePostProcessInput,
@@ -1327,12 +1347,7 @@ const applyPreProviderRoute = (
   // The id is the record only while the tone it names is missing, which is the
   // deleted-profile case. A cloud tone that holds a `local:` id is a style the
   // person made, so it goes to the provider like any other.
-  const localRequested =
-    state.settings.aiPostProcessing.mode === "local" ||
-    Boolean(tone?.localProfileId) ||
-    tone?.isLocalStyle === true ||
-    (tone === null && parseLocalProfileToneId(input.toneId) !== null);
-  if (!localRequested) return null;
+  if (!isLocalStyledTake(tone, input.toneId, state)) return null;
   return applyLocalModePostProcessing(input, state, metadata, warnings);
 };
 

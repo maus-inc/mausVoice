@@ -50,6 +50,18 @@ import { BaseStrategy } from "./base.strategy";
 const LOAD_APP_TARGET_TIMEOUT_MS = 1500;
 
 /**
+ * The text the router delivered when it changed what was sent, so a bulk take
+ * records what actually reached the field. `null` means nothing to record.
+ */
+const editedDelivery = (
+  result: Awaited<ReturnType<typeof routeTranscriptOutput>>,
+  textToPaste: string,
+): string | null => {
+  if (!result.delivered || result.deliveredText === null) return null;
+  return result.deliveredText === textToPaste ? null : result.deliveredText;
+};
+
+/**
  * Thin wrapper around the Tauri `check_focused_paste_target` command.
  * Returns the target state without any side effects.
  */
@@ -407,21 +419,36 @@ export class DictationStrategy extends BaseStrategy {
     // Target is editable (or unknown -- optimistically try to paste).
     // Drain any accumulated backlog first, then paste the current segment.
     if (hasDictationBacklog()) {
-      const delivered = await this.drainBacklogAndAppendSpace(text);
-      if (this.sessionGeneration !== generation) {
-        return;
-      }
-      if (!delivered) {
-        // The drain preserved the older backlog entries but never owned
-        // this segment; park it too instead of dropping it on the floor.
-        this.appendToBacklog(text);
-        return;
-      }
-      this.backlogActive = false;
+      await this.deliverThroughBacklog(text, generation);
       return;
     }
+    await this.pasteLiveInterim(text, textToPaste, generation);
+  }
 
-    // No backlog -- paste this segment live as before.
+  /**
+   * Hand this segment to the shared backlog and let it own the paste. A drain
+   * that never owned this segment leaves the older entries in place, so the
+   * segment is parked rather than dropped on the floor.
+   */
+  private async deliverThroughBacklog(
+    text: string,
+    generation: number,
+  ): Promise<void> {
+    const delivered = await this.drainBacklogAndAppendSpace(text);
+    if (this.sessionGeneration !== generation) return;
+    if (!delivered) {
+      this.appendToBacklog(text);
+      return;
+    }
+    this.backlogActive = false;
+  }
+
+  /** Paste this segment live, with no backlog to drain. */
+  private async pasteLiveInterim(
+    text: string,
+    textToPaste: string,
+    generation: number,
+  ): Promise<void> {
     this.backlogActive = false;
     try {
       const result = await routeTranscriptOutput(
@@ -870,19 +897,13 @@ export class DictationStrategy extends BaseStrategy {
         // detached take left the stop with review off: reading the live
         // preference here would open a card for an utterance that is finishing
         // behind a recording the user has already started.
-        skipReview: concurrentPersistence || this.detached ? true : undefined,
+        skipReview: concurrentPersistence || this.detached || undefined,
         ...this.takeRoutingGates,
       },
       args.trace ?? null,
       this.routeOutputHooks,
     );
-    const editedText =
-      result.delivered &&
-      result.deliveredText !== null &&
-      result.deliveredText !== textToPaste
-        ? result.deliveredText
-        : null;
-    return { result, editedText };
+    return { result, editedText: editedDelivery(result, textToPaste) };
   }
 
   private reportRemoteDelivery(

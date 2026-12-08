@@ -240,6 +240,28 @@ const belongsToMultiDotAbbreviation = (
   });
 };
 
+/**
+ * Whether the capital after a single-letter word is a name, as in "J. Smith",
+ * rather than the next sentence's first word, as in "plan B. Then we ship".
+ */
+const initialNamesAFollower = (
+  text: string,
+  index: number,
+  next: string,
+): boolean => {
+  if (next.length !== 1) return !SENTENCE_OPENERS.has(next.toLowerCase());
+  const rest = text.slice(index + 1);
+  // A second initial ("J. A. Smith") or an apostrophized name ("J. O'Connor")
+  // continues the name. "plan B. I'm happy" ends the sentence, because "m" is a
+  // contraction and not a surname.
+  if (/^\s*\p{L}\./u.test(rest)) return true;
+  const afterApostrophe = /^\s*\p{L}['\u2019](\p{L}+)/u.exec(rest)?.[1];
+  return (
+    afterApostrophe !== undefined &&
+    !CONTRACTION_SUFFIXES.has(afterApostrophe.toLowerCase())
+  );
+};
+
 /** Whether the dot at `index` closes an abbreviation rather than a sentence. */
 export const isAbbreviationDot = (text: string, index: number): boolean => {
   if (isClockTime(text, index) || belongsToMultiDotAbbreviation(text, index)) {
@@ -254,20 +276,7 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   if (word.length === 1 && word === word.toUpperCase()) {
     const next = wordAfter(text, index);
     if (!next || next !== capitalizeWord(next)) return false;
-    // A single capital is a second initial when its own dot follows, as in
-    // "J. A. Smith", or when it opens an apostrophized name, as in
-    // "J. O'Connor". "plan B. I'm happy" ends the sentence: "m" is a
-    // contraction, not a surname.
-    if (next.length === 1) {
-      const rest = text.slice(index + 1);
-      if (/^\s*\p{L}\./u.test(rest)) return true;
-      const afterApostrophe = /^\s*\p{L}['\u2019](\p{L}+)/u.exec(rest)?.[1];
-      return (
-        afterApostrophe !== undefined &&
-        !CONTRACTION_SUFFIXES.has(afterApostrophe.toLowerCase())
-      );
-    }
-    return !SENTENCE_OPENERS.has(next.toLowerCase());
+    return initialNamesAFollower(text, index, next);
   }
   const lower = word.toLowerCase();
   if (NUMBERED_ABBREVIATIONS.has(lower)) {
