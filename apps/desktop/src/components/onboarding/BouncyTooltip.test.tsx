@@ -69,6 +69,15 @@ describe("BouncyTooltip", () => {
     return wrapper;
   };
 
+  it("exposes only visible guidance to assistive technology", async () => {
+    const wrapper = await renderTooltip(false);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+    await renderTooltip(true);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("false");
+    await renderTooltip(false);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("wears the app design language: neutral paper on the surface ladder, never an inverted slab", async () => {
     const wrapper = await renderTooltip(true);
     const css = cssForSubtree(wrapper);

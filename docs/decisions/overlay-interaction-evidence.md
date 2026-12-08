@@ -300,3 +300,14 @@ keyboard Enter opened its named options menu. The help and all three choices
 were visible; the menu measured 280px wide with no horizontal content overflow
 and stayed within the viewport. Escape closed it and returned focus to the
 options button. No shortcut was changed, and native persistence was not tested.
+
+## Tutorial coach marks
+
+A Chromium component harness rendered the two guidance strings used by the
+tutorial, one visible at a time. Before the fix, both the visible and
+opacity-hidden messages appeared together in the accessibility tree in light
+and dark, including after toggling the visible state. `BouncyTooltip` now marks
+inactive guidance hidden from assistive technology while preserving its exit
+animation. After the fix, the accessibility tree contained only the active
+message in each state and both schemes. A component test covers hidden, shown
+and hidden again. This does not exercise the real onboarding or dictation flow.

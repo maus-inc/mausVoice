@@ -88,6 +88,7 @@ export const BouncyTooltip = ({
 
   return (
     <Box
+      aria-hidden={!visible}
       sx={{
         position: "absolute",
         // Sits inside the strip the anchoring container reserves beneath the

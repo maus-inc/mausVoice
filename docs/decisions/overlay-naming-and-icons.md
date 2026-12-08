@@ -192,7 +192,7 @@ usable.
 | `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
 | `home/HomeAnalyticsGrid.tsx` | Speed metric tooltip. |
 | `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |
-| `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks shown according to focus and dictation state; interactive states remain unverified. |
+| `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks: hidden guidance remained in the accessibility tree. The shared component now hides inactive content from that tree; a Chromium component harness checked both visibility states in both schemes. The real onboarding flow and dictation remain unverified. |
 | `root/Header.tsx` | Account menu, with conditional GPU migration action. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific action was not checked. |
 | `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips. |
 | `root/ThemeModeToggle.tsx` | Theme selection `Menu`. |
