@@ -118,7 +118,7 @@ separates observed nested dialogs from the remaining checks.
 | `settings/DiagnosticsDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/DictationLanguageDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/MicrophoneDialog.tsx` | `DialogTitle` | clean | clean |
-| `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | Main, Add trusted device and Import pairing invite dialogs. Their default and validation states were checked in Chromium; pairing and edit remain unverified. |
+| `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | Main, Add trusted device and Import pairing invite dialogs. Chromium checked default and validation states, plus synthetic add and edit; live pairing and restart persistence remain unverified. |
 | `settings/ProfileDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/ShortcutsDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/StyleHotkeysDialog.tsx` | `DialogTitle` | clean | clean |
@@ -200,7 +200,7 @@ usable.
 | `settings/ApiKeyList.tsx` | Model `Autocomplete` and API-key action tooltips. |
 | `settings/AppKeybindingsDialog.tsx` | Default and per-app insertion selects; their names and selected conditional typing controls were checked in Chromium. |
 | `settings/DictationLanguageDialog.tsx` | Language selects; the open paper was measured and adding a language was checked in Chromium. |
-| `settings/MultiDeviceDialog.tsx` | Device role, platform and target selects; conditional pairing states remain unverified. |
+| `settings/MultiDeviceDialog.tsx` | Device role and platform selects were checked in the add form. Synthetic add and edit were exercised in Chromium; actual pairing and device-dependent targets remain unverified. |
 | `settings/OpenRouterProviderRouting.tsx` | With synthetic provider data, Chromium opened the Add provider picker from two expanded routing cards; labels are now unique, options fit at 360 × 380, and Escape returned focus in both themes. Deferred-write tests cover the busy guard and retry. Live provider loading, persistence and failure remain unverified. |
 | `settings/SettingRowControls.tsx` | Shared select wrapper used by setting rows; each caller still needs its own name and interaction check. |
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |

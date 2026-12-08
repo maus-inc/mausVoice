@@ -94,3 +94,210 @@ it("names switches, bounds its width and preserves composing device names", asyn
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   }
 });
+
+it("blocks duplicate manual saves and dismissal until a failed write can be retried", async () => {
+  const actions = await import("../../actions/paired-remote-device.actions");
+  let rejectWrite: ((error: Error) => void) | undefined;
+  const write = vi
+    .spyOn(actions, "upsertPairedRemoteDevice")
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectWrite = reject;
+        }),
+    );
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const main = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const add = [...main.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add device",
+    )!;
+    act(() => add.click());
+    const pair = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].at(-1)!;
+    const inputs = [...pair.querySelectorAll<HTMLInputElement>("input")];
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    for (const [field, value] of [
+      [inputs[0], "Device"],
+      [inputs[1], "device-1"],
+      [inputs[4], "192.0.2.1:1234"],
+      [inputs[5], "test-secret"],
+    ] as const) {
+      act(() => {
+        setter.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    const save = [...pair.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Save",
+    )!;
+    act(() => {
+      save.focus();
+      save.click();
+      save.click();
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(pair.getAttribute("aria-busy")).toBe("true");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.textContent).toBe("Saving...");
+    expect(inputs[0].disabled).toBe(true);
+    const cancel = [...pair.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    expect(cancel.disabled).toBe(true);
+    act(() =>
+      pair.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    await act(async () => {
+      rejectWrite?.(new Error("write failed"));
+      await Promise.resolve();
+    });
+    expect(pair.getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(save);
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(inputs[0].disabled).toBe(false);
+    write.mockImplementationOnce(async (device) => device);
+    await act(async () => {
+      save.click();
+      await Promise.resolve();
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  } finally {
+    write.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("guards invite pairing against duplicate submission and permits retry", async () => {
+  const actions = await import("../../actions/remote-pairing.actions");
+  let rejectPairing: ((error: Error) => void) | undefined;
+  const pairing = vi
+    .spyOn(actions, "pairWithRemoteInvite")
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPairing = reject;
+        }),
+    );
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const main = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() =>
+      [...main.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Import invite")!
+        .click(),
+    );
+    const dialog = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].at(-1)!;
+    const input = dialog.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!;
+    act(() => {
+      setter.call(input, "fixture-invite");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const button = [...dialog.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Pair",
+    )!;
+    act(() => {
+      button.focus();
+      button.click();
+      button.click();
+    });
+    expect(pairing).toHaveBeenCalledTimes(1);
+    expect(dialog.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(input.disabled).toBe(true);
+    act(() =>
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    await act(async () => {
+      rejectPairing?.(new Error("pairing failed"));
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(button);
+    expect(input.value).toBe("fixture-invite");
+    expect(input.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    pairing.mockResolvedValueOnce({
+      id: "device-1",
+      name: "Receiver",
+      platform: "windows",
+      role: "receiver",
+      sharedSecret: "fixture",
+      pairedAt: "2026-01-01T00:00:00Z",
+      lastSeenAt: null,
+      lastKnownAddress: null,
+      trusted: true,
+    });
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+    expect(pairing).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  } finally {
+    pairing.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});

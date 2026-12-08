@@ -447,3 +447,29 @@ arrow key and pressing Enter selected it; a subsequent Escape closed the dialog.
 An unavailable response exposed the manual model-name field, accepted typed
 input and allowed Escape to dismiss the dialog. These checks do not establish
 real endpoint behavior, durable selection or native Tauri behavior.
+
+## Multi-device save and pairing
+
+In the Chromium desktop preview at 360 × 380, a synthetic receiver could be
+added and renamed in both schemes. The edit dialog populated its existing
+fields, and Escape returned focus to Edit. Selecting Sender changed the address
+to optional; the empty form reported the sender-specific required fields, and a
+sender without an address was accepted. The preview writes to an in-memory
+fixture; it does not prove that a real device was paired or that the record
+survives restart.
+
+A deferred-write test found that pressing Save twice before a render started two
+manual pairing writes. The import-invite handler had the same timing gap because
+its busy state was updated only on the next render. Both handlers now guard the
+operation synchronously. While either operation is pending, the dialog exposes
+busy state, prevents dismissal, keeps the submit button focused, and prevents
+changes to the form. On rejection the entered values remain available for retry.
+Tests cover repeated activation, Escape, failure and successful retry. Replacing
+the invite guard with the previous state-only check made the duplicate-write test
+fail; restoring it made the test pass.
+
+A Chromium component fixture delayed the manual write and injected a failure.
+At 360 × 380 in both schemes, a second Enter did not start another write, Escape
+did not close the dialog, Save retained focus, and the disabled fields and busy
+state were visible. After failure the button retained focus and a retry succeeded.
+This fixture does not establish native pairing or durable storage.

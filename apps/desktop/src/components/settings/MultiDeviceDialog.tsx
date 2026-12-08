@@ -244,6 +244,7 @@ const PairDeviceDialog = ({
   addressLabel,
   addressHelperText,
   validationError,
+  saving,
   onChange,
   onSave,
   onClose,
@@ -254,6 +255,7 @@ const PairDeviceDialog = ({
   addressLabel: string;
   addressHelperText: string;
   validationError: boolean;
+  saving: boolean;
   onChange: (patch: Partial<PairForm>) => void;
   onSave: () => void;
   onClose: () => void;
@@ -265,7 +267,13 @@ const PairDeviceDialog = ({
       errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [validationError]);
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      fullWidth
+      slotProps={{ paper: { "aria-busy": saving || undefined } }}
+    >
       <DialogTitle>
         {editingDeviceId ? (
           <FormattedMessage defaultMessage="Edit trusted device" />
@@ -280,12 +288,14 @@ const PairDeviceDialog = ({
             value={form.name}
             onChange={(event) => onChange({ name: event.target.value })}
             fullWidth
+            disabled={saving}
           />
           <TextField
             label={intl.formatMessage({ defaultMessage: "Device ID" })}
             value={form.deviceId}
             onChange={(event) => onChange({ deviceId: event.target.value })}
             fullWidth
+            disabled={saving}
           />
           <Select<RemoteDeviceRole>
             size="small"
@@ -295,6 +305,7 @@ const PairDeviceDialog = ({
               onChange({ role: event.target.value as RemoteDeviceRole })
             }
             fullWidth
+            disabled={saving}
           >
             <MenuItem value="receiver">
               {intl.formatMessage({ defaultMessage: "Receiver device" })}
@@ -315,6 +326,7 @@ const PairDeviceDialog = ({
               })
             }
             fullWidth
+            disabled={saving}
           >
             <MenuItem value="windows">
               {intl.formatMessage({ defaultMessage: "Windows" })}
@@ -329,6 +341,7 @@ const PairDeviceDialog = ({
             value={form.address}
             onChange={(event) => onChange({ address: event.target.value })}
             fullWidth
+            disabled={saving}
           />
           <TextField
             label={intl.formatMessage({ defaultMessage: "Shared secret" })}
@@ -339,6 +352,7 @@ const PairDeviceDialog = ({
             value={form.secret}
             onChange={(event) => onChange({ secret: event.target.value })}
             fullWidth
+            disabled={saving}
           />
           {validationError && (
             <Alert ref={errorRef} severity="error">
@@ -352,11 +366,19 @@ const PairDeviceDialog = ({
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>
+        <Button onClick={onClose} disabled={saving}>
           <FormattedMessage defaultMessage="Cancel" />
         </Button>
-        <Button variant="contained" onClick={onSave}>
-          <FormattedMessage defaultMessage="Save" />
+        <Button
+          variant="contained"
+          onClick={onSave}
+          aria-disabled={saving || undefined}
+        >
+          {saving ? (
+            <FormattedMessage defaultMessage="Saving..." />
+          ) : (
+            <FormattedMessage defaultMessage="Save" />
+          )}
         </Button>
       </DialogActions>
     </Dialog>
@@ -380,7 +402,13 @@ const ImportInviteDialog = ({
 }) => {
   const intl = useIntl();
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      fullWidth
+      slotProps={{ paper: { "aria-busy": pairingBusy || undefined } }}
+    >
       <DialogTitle>
         <FormattedMessage defaultMessage="Import pairing invite" />
       </DialogTitle>
@@ -402,6 +430,7 @@ const ImportInviteDialog = ({
             minRows={3}
             maxRows={8}
             fullWidth
+            disabled={pairingBusy}
           />
         </Stack>
       </DialogContent>
@@ -412,9 +441,14 @@ const ImportInviteDialog = ({
         <Button
           variant="contained"
           onClick={onImport}
-          disabled={!inviteCodeDraft.trim() || pairingBusy}
+          disabled={!inviteCodeDraft.trim()}
+          aria-disabled={pairingBusy || undefined}
         >
-          <FormattedMessage defaultMessage="Pair" />
+          {pairingBusy ? (
+            <FormattedMessage defaultMessage="Saving..." />
+          ) : (
+            <FormattedMessage defaultMessage="Pair" />
+          )}
         </Button>
       </DialogActions>
     </Dialog>
@@ -726,6 +760,18 @@ const DEFAULT_PAIR_FORM: PairForm = {
   role: "receiver",
 };
 
+const normalizePairForm = (form: PairForm) => {
+  const name = form.name.trim();
+  const deviceId = form.deviceId.trim();
+  const address = form.address.trim();
+  const secret = form.secret.trim();
+  const requiresAddress = form.role === "receiver";
+  if (!name || !deviceId || !secret || (requiresAddress && !address)) {
+    return null;
+  }
+  return { name, deviceId, address, secret, requiresAddress };
+};
+
 type PairDialogState = {
   pairDialogOpen: boolean;
   editingDeviceId: string | null;
@@ -733,6 +779,7 @@ type PairDialogState = {
   addressLabel: string;
   addressHelperText: string;
   validationError: boolean;
+  saving: boolean;
   openPairDialog: (device?: PairedRemoteDevice) => void;
   closePairDialog: () => void;
   handleSaveManualPair: () => Promise<void>;
@@ -749,6 +796,8 @@ const usePairDialogState = (
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
   const [form, setForm] = useState<PairForm>(DEFAULT_PAIR_FORM);
   const [validationError, setValidationError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const updatePairForm = (patch: Partial<PairForm>) => {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -772,26 +821,29 @@ const usePairDialogState = (
     setPairDialogOpen(true);
   };
 
-  const closePairDialog = () => {
+  const resetPairDialog = () => {
     setValidationError(false);
     setPairDialogOpen(false);
     setEditingDeviceId(null);
     setForm(DEFAULT_PAIR_FORM);
   };
 
-  const handleSaveManualPair = async () => {
-    const name = form.name.trim();
-    const deviceId = form.deviceId.trim();
-    const address = form.address.trim();
-    const secret = form.secret.trim();
-    const requiresAddress = form.role === "receiver";
+  const closePairDialog = () => {
+    if (!savingRef.current) resetPairDialog();
+  };
 
-    if (!name || !deviceId || !secret || (requiresAddress && !address)) {
+  const handleSaveManualPair = async () => {
+    if (savingRef.current) return;
+    const normalized = normalizePairForm(form);
+    if (!normalized) {
       setValidationError(true);
       return;
     }
+    const { name, deviceId, address, secret, requiresAddress } = normalized;
 
     setValidationError(false);
+    savingRef.current = true;
+    setSaving(true);
     try {
       const existing = pairedDevices.find(
         (device) => device.id === (editingDeviceId ?? deviceId),
@@ -851,9 +903,12 @@ const usePairDialogState = (
           }
         }
       }
-      closePairDialog();
+      resetPairDialog();
     } catch (error) {
       showErrorSnackbar(error);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -879,6 +934,7 @@ const usePairDialogState = (
     addressLabel,
     addressHelperText,
     validationError,
+    saving,
     openPairDialog,
     closePairDialog,
     handleSaveManualPair,
@@ -900,12 +956,14 @@ const useImportInviteState = (): ImportInviteState => {
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [inviteCodeDraft, setInviteCodeDraft] = useState("");
   const [pairingBusy, setPairingBusy] = useState(false);
+  const pairingBusyRef = useRef(false);
 
   const handleImportInvite = async () => {
-    if (pairingBusy) {
+    if (pairingBusyRef.current) {
       return;
     }
 
+    pairingBusyRef.current = true;
     setPairingBusy(true);
     try {
       const device = await pairWithRemoteInvite(inviteCodeDraft);
@@ -915,12 +973,13 @@ const useImportInviteState = (): ImportInviteState => {
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      pairingBusyRef.current = false;
       setPairingBusy(false);
     }
   };
 
   const closeImportDialog = () => {
-    if (!pairingBusy) {
+    if (!pairingBusyRef.current) {
       setImportDialogOpen(false);
       setInviteCodeDraft("");
     }
@@ -1325,6 +1384,7 @@ export const MultiDeviceDialog = () => {
         addressLabel={pair.addressLabel}
         addressHelperText={pair.addressHelperText}
         validationError={pair.validationError}
+        saving={pair.saving}
         onChange={pair.updatePairForm}
         onSave={() => void pair.handleSaveManualPair()}
         onClose={pair.closePairDialog}
