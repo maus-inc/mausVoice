@@ -140,10 +140,11 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 // the surface calls and the window's own minimized state have
                 // to agree, and an unreadable state counts as minimized so
                 // the keepalive stays on.
+                let visible = window_for_handle.is_visible().unwrap_or(false);
                 if restored
                     && shown
                     && keepalive_can_be_released(
-                        window_for_handle.is_visible().unwrap_or(false),
+                        visible,
                         window_for_handle.is_minimized().unwrap_or(true),
                     )
                 {
@@ -152,6 +153,17 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                     log::warn!(
                         "Window not confirmed on screen; leaving the WebView2 keepalive running"
                     );
+                }
+
+                // "Surfaced" has to mean on screen: the startup first show and
+                // the elevation decline dialog both recover from a failed one,
+                // and neither can if a logged and swallowed error reports
+                // success.
+                if !crate::platform::window_surface::surface_reached_screen(
+                    restored && shown,
+                    visible,
+                ) {
+                    return Err("window is not on screen after surfacing".to_string());
                 }
 
                 Ok(())

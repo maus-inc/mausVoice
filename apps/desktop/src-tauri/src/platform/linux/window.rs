@@ -24,14 +24,31 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 gtk_window.set_keep_above(true);
                 gtk_window.set_keep_above(false);
 
-                if let Err(err) = window_for_handle.unminimize() {
-                    log::error!("Failed to unminimize window: {err}");
-                }
-                if let Err(err) = window_for_handle.show() {
-                    log::error!("Failed to show window: {err}");
-                }
+                let restored = match window_for_handle.unminimize() {
+                    Ok(()) => true,
+                    Err(err) => {
+                        log::error!("Failed to unminimize window: {err}");
+                        false
+                    }
+                };
+                let shown = match window_for_handle.show() {
+                    Ok(()) => true,
+                    Err(err) => {
+                        log::error!("Failed to show window: {err}");
+                        false
+                    }
+                };
                 if let Err(err) = window_for_handle.set_focus() {
                     log::error!("Failed to focus window: {err}");
+                }
+
+                // "Surfaced" has to mean on screen: the startup first show and
+                // the elevation decline dialog both recover from a failed one.
+                if !crate::platform::window_surface::surface_reached_screen(
+                    restored && shown,
+                    window_for_handle.is_visible().unwrap_or(false),
+                ) {
+                    return Err("window is not on screen after surfacing".to_string());
                 }
 
                 Ok(())
