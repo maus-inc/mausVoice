@@ -211,6 +211,14 @@ disabled, the Confirm label remained present with `aria-busy`, a progress bar wa
 present, and Escape did not dismiss the dialog. This tests the shared component,
 not every caller or a real GPU migration. The external download link was not opened.
 
+The conditional header entry was also checked in the desktop preview by
+intercepting the preview Tauri app shim's identifier and returning a synthetic
+`com.mausvoice.gpu` value. In both schemes at 360 × 380 and 800 × 600, the
+actual header button opened the named migration dialog; the paper fit without
+horizontal overflow, and Escape returned focus to that button. At 360 × 380 the
+paper measured 296 × 316px. This exercises the real conditional header path
+with a mocked build identifier, not a GPU build or the external download.
+
 ## WebKitGTK preview of Audio
 
 A Debian WebKitGTK MiniBrowser rendered the desktop preview under Xvfb. This was
@@ -492,3 +500,12 @@ until the list arrived. Arrow keys opened and selected a model, and Escape first
 closed the list with focus retained, then closed the dialog. A synthetic failed
 connection showed its error. No live Ollama connection or restart persistence
 was tested.
+
+## API-key save concurrency
+
+Component tests reproduced two add writes and two edit writes when Save was
+activated twice before React rendered its disabled state. Each form now guards
+the operation synchronously and releases the guard on completion or rejection.
+The regression cases fail without the guards and pass with them; existing
+rejection tests also retry successfully. These mocked writes do not establish
+live provider or native persistence behavior.
