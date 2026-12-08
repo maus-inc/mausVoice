@@ -33,6 +33,15 @@ describe("sentenceSpans", () => {
     ).toEqual(["we ship on friday.", "check example.com for the notes."]);
   });
 
+  it("splits an unspaced exclamation boundary", () => {
+    // A dictated stop can arrive with no space after it. The dot check protects
+    // an address, and it must not suppress a `!` or `?` the speaker used.
+    expect(split("Stop!Don't send that.")).toEqual([
+      "Stop!",
+      "Don't send that.",
+    ]);
+  });
+
   it("keeps the closing bracket inside the sentence its mark ended", () => {
     // A span that stopped at the mark would leave `)` to open the next one.
     expect(sentenceSpans("we shipped (finally.) Then we rest.")).toEqual([
