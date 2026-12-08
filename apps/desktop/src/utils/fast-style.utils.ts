@@ -22,6 +22,7 @@ import { findProtectedSpans } from "./local-style/protected-spans.utils";
 import {
   endsSentenceAt,
   SENTENCE_CLOSERS_SOURCE,
+  withoutSentenceClosers,
 } from "./local-style/sentences.utils";
 import {
   BULLETS_TONE_ID,
@@ -254,14 +255,29 @@ const keepCutOutsideSpans = (
  * `findChunkCut` has two returns and they point at different things. A cut past
  * a whitespace run leaves the next chunk's first letter at `end`, so a
  * non-space means a sentence start. A cut that returns the separator itself
- * points at a space, and the terminator before it decides. Reading a space as
- * always mid-sentence left an opener behind at the seam, so the same words came
- * back as "Alpha. so I went home." under the cap and "alpha alpha alpha. So I
- * went home." over it.
+ * points at a space, and the mark before it decides. Reading a space as always
+ * mid-sentence left an opener behind at the seam, so the same words came back
+ * as "Alpha. so I went home." under the cap and "alpha alpha alpha. So I went
+ * home." over it. The mark is read past any closers, because a cut that keeps
+ * `<link>.)` together ends on `)` and the terminator before it still decides.
  */
-const opensSentenceAt = (text: string, end: number): boolean =>
-  end < text.length &&
-  (!isSpace(text[end] ?? "") || SENTENCE_TERMINATORS.has(text[end - 1] ?? ""));
+const opensSentenceAt = (text: string, end: number): boolean => {
+  if (end >= text.length) return false;
+  if (!isSpace(text[end] ?? "")) return true;
+  let mark = end - 1;
+  // The walk stops at the first terminator rather than stepping over it, because
+  // the set of closing marks includes the terminators themselves: `…)` used to
+  // walk past both the bracket and the full stop, land on the link's last
+  // letter, and report a continuation at the seam.
+  while (
+    mark >= 0 &&
+    CLOSING_MARKS.has(text.charAt(mark)) &&
+    !SENTENCE_TERMINATORS.has(text.charAt(mark))
+  ) {
+    mark -= 1;
+  }
+  return mark >= 0 && SENTENCE_TERMINATORS.has(text.charAt(mark));
+};
 
 /**
  * Where the chunk starting at `start` ends. A protected span that opens at the
@@ -488,7 +504,35 @@ const SELF_CORRECTION_PREPOSITIONS: ReadonlySet<string> = new Set([
  * tuesday" the corrected value is "monday", so the cut belongs at "on" and not at
  * the earlier "to", which would delete the recipient as well.
  */
-const cutBackToPreposition = (words: readonly string[]): string[] | null => {
+const SELF_CORRECTION_TIMES: ReadonlySet<string> = new Set([
+  "today",
+  "tomorrow",
+  "tonight",
+  "yesterday",
+  "now",
+  "later",
+  "soon",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
+
+const cutBackToPreposition = (
+  words: readonly string[],
+  correction: string,
+): string[] | null => {
+  // A time replaces the time in the lead, not the object of the preposition
+  // before it: "I went to the store yesterday, no, today" keeps the store, and
+  // only "yesterday" goes. Cutting back to "to" produced "I went to today".
+  if (
+    SELF_CORRECTION_TIMES.has(correction.toLowerCase().split(/\s+/)[0] ?? "")
+  ) {
+    return null;
+  }
   for (let index = words.length - 1; index >= 0; index -= 1) {
     if (!SELF_CORRECTION_PREPOSITIONS.has((words[index] ?? "").toLowerCase())) {
       continue;
@@ -619,7 +663,7 @@ export const selfCorrectionHead = (
   const words = lead.trimEnd().split(/\s+/);
   const head =
     cutBackToDeterminer(words, correction) ??
-    cutBackToPreposition(words) ??
+    cutBackToPreposition(words, correction) ??
     words.slice(0, Math.max(0, words.length - 1));
   return head.length > 0 ? `${head.join(" ")} ` : "";
 };
@@ -749,7 +793,11 @@ export const ensureSentencePunctuation = (
 ): string => {
   const trimmed = sentence.trim();
   if (!trimmed) return "";
-  if (ENDS_SENTENCE_RE.test(trimmed)) return trimmed;
+  // A mark inside the closing quote or bracket still ends the sentences it
+  // belongs to, so `He asked "is it ready?"` already carries one and must not
+  // gain a full stop after the quote. The fast splitter steps over the closers
+  // the same way.
+  if (ENDS_SENTENCE_RE.test(withoutSentenceClosers(trimmed))) return trimmed;
   // A list item is a fragment, so it keeps the shape the speaker dictated.
   const lastLine = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
   if (/^(?:[-*•]|\d+\.)\s+/u.test(lastLine)) return trimmed;

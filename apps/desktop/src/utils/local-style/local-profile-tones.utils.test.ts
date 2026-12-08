@@ -26,6 +26,28 @@ const draftWith = (
 };
 
 describe("applyLocalProfileTones", () => {
+  it("clears a target that still names a dropped profile", () => {
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:notes",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+
+    applyLocalProfileTones(draft);
+    draft.settings.localStyleProfiles.custom = [];
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBeNull();
+  });
+
   it("drops the tone of a profile that was deleted", () => {
     const draft = draftWith({}, [profile("notes", "Notes")]);
     applyLocalProfileTones(draft);

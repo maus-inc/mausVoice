@@ -42,9 +42,23 @@ export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
  * would hide it just as well.
  */
 export const applyLocalProfileTones = (draft: AppState): void => {
+  const removed: string[] = [];
   for (const [id, tone] of Object.entries(draft.toneById)) {
     if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX) && isLocalProfileTone(tone)) {
       delete draft.toneById[id];
+      removed.push(id);
+    }
+  }
+  // A target still naming a style that no longer exists renders no style and
+  // keeps the dictation raw. Clearing the pointer here covers every way a
+  // profile disappears, including a preference sync that never passes through
+  // the delete action.
+  if (removed.length > 0) {
+    const gone = new Set(removed);
+    for (const target of Object.values(draft.appTargetById ?? {})) {
+      if (target.toneId != null && gone.has(target.toneId)) {
+        target.toneId = null;
+      }
     }
   }
   draft.settings.localStyleProfiles.custom.forEach((definition, index) => {

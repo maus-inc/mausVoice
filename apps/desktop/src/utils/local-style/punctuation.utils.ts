@@ -597,10 +597,51 @@ const opensDegreeQuestion = (tokens: readonly Token[], at: number): boolean =>
   AUXILIARIES.has(tokenWord(tokens, at + 1));
 
 /**
- * A question needs inversion or a wh-word with an auxiliary. A sentence that
- * merely opens with "what" or "will" is not one: "What I need is a break" and
- * "Will Smith is here" are statements, and a question mark on them is a defect
- * a reader notices immediately.
+ * Wh-words that can be the subject of their own clause. English asks those
+ * questions without inversion: "Who called?", "What happened yesterday?".
+ */
+const WH_SUBJECT_WORDS: ReadonlySet<string> = new Set([
+  "what",
+  "which",
+  "who",
+  "whose",
+]);
+
+/**
+ * Verbs that read as the predicate of a subject question. The list is closed on
+ * purpose. "What matters most is the team" and "What I need is a break" are
+ * statements, and a question mark on one is a defect a reader notices at once,
+ * so a wh-word before an arbitrary verb is not enough evidence.
+ */
+const WH_SUBJECT_VERBS: ReadonlySet<string> = new Set([
+  "arrived",
+  "broke",
+  "called",
+  "came",
+  "caused",
+  "changed",
+  "cost",
+  "died",
+  "happened",
+  "happens",
+  "helped",
+  "left",
+  "made",
+  "paid",
+  "said",
+  "started",
+  "stopped",
+  "took",
+  "went",
+  "won",
+  "wrote",
+]);
+
+/**
+ * A question needs inversion, a wh-word with an auxiliary, or a wh-word as the
+ * subject of its own clause. A sentence that merely opens with "what" or "will"
+ * is not one: "What I need is a break" and "Will Smith is here" are statements,
+ * and a question mark on them is a defect a reader notices immediately.
  */
 const opensQuestion = (
   tokens: readonly Token[],
@@ -615,7 +656,11 @@ const opensQuestion = (
   }
   if (!WH_WORDS.has(first)) return false;
   if (AUXILIARIES.has(tokenWord(tokens, start + 1))) return true;
-  return opensDegreeQuestion(tokens, start + 1);
+  if (opensDegreeQuestion(tokens, start + 1)) return true;
+  return (
+    WH_SUBJECT_WORDS.has(first) &&
+    WH_SUBJECT_VERBS.has(tokenWord(tokens, start + 1))
+  );
 };
 
 /**
@@ -628,15 +673,26 @@ export const opensQuestionText = (text: string): boolean => {
   return opensQuestion(tokens, 0, tokens.length);
 };
 
+/**
+ * The conjunction the cut absorbs, when it may.
+ *
+ * The words between the conjunction and the cue are all that survives in the
+ * separator, and a separator that is not whitespace is replaced with one space.
+ * So the conjunction is absorbed only when the gap holds whitespace alone. A
+ * dictated emoji or symbol there is content, and "build and 👍 then we checked"
+ * must keep it.
+ */
 const absorbConjunction = (
+  text: string,
   tokens: readonly Token[],
   index: number,
   lastBoundary: number,
-): number =>
-  index - 1 > lastBoundary &&
-  ABSORBED_CONJUNCTIONS.has(tokens[index - 1]?.lower ?? "")
-    ? index - 1
-    : index;
+): number => {
+  if (index - 1 <= lastBoundary) return index;
+  if (!ABSORBED_CONJUNCTIONS.has(tokens[index - 1]?.lower ?? "")) return index;
+  const gap = text.slice(tokens[index - 1].end, tokens[index].start);
+  return /^\s*$/u.test(gap) ? index - 1 : index;
+};
 
 type CueMatch = { length: number; split: boolean };
 
@@ -753,7 +809,7 @@ const cueBoundary = (
   const start = tokens[index].start;
   const cueEnd = tokens[index + cue.length - 1]?.end ?? start + cue.length;
   if (overlapsProtectedSpan(start, cueEnd, spans)) return null;
-  const cut = absorbConjunction(tokens, index, lastBoundary);
+  const cut = absorbConjunction(text, tokens, index, lastBoundary);
   if (!cue.split && alreadyMarkedBefore(text, tokens[cut].start)) return null;
   return {
     index: cut,
@@ -1108,17 +1164,19 @@ const assemble = (
  */
 const withTrailingMark = (sentence: string, mark: string): string => {
   const trimmed = sentence.trimEnd();
-  // The mark can sit inside a closing quote or bracket, as in `He said "ship
-  // it."`, so the test runs on the text before the closers and a mark it adds
-  // goes back inside them.
   const bare = withoutSentenceClosers(trimmed);
   const closers = trimmed.slice(bare.length);
+  // A mark the speaker dictated inside the quote is theirs, and it already
+  // closes the sentence: `Did he ask "is it ready?"` keeps its own mark.
   if (bare.endsWith(mark)) return trimmed;
   if (bare.endsWith("!") || bare.endsWith("?")) return trimmed;
-  // A full stop or a dictated pause at the end of the sentence is replaced by
-  // the mark rather than stacked under it, so "file," never becomes "file,?".
-  if (/[.,;:]$/u.test(bare)) return `${bare.slice(0, -1)}${mark}${closers}`;
-  return `${bare}${mark}${closers}`;
+  // A dictated pause or full stop at the end is replaced rather than stacked
+  // under the mark, so "file," never becomes "file,?".
+  const head = /[.,;:]$/u.test(bare) ? bare.slice(0, -1) : bare;
+  // The inferred mark goes after a closing quote or bracket. The quote is the
+  // object of the question, not a question of its own, so `Can you show me
+  // "ready".` closes as `Can you show me "ready"?` and never `"ready?"`.
+  return `${head}${closers}${mark}`;
 };
 
 type Protected = (start: number, end: number) => boolean;
@@ -1198,15 +1256,19 @@ const closeWithQuestionMark = (
   text: string,
   dictionaryTerms: readonly string[],
   inferQuestionMark: boolean,
+  opensQuestionCarried: boolean,
 ): string => {
   if (!inferQuestionMark) return text;
-  const lastSpan = sentenceSpans(
-    text,
-    findProtectedSpans(text, dictionaryTerms),
-  ).at(-1);
+  const spans = sentenceSpans(text, findProtectedSpans(text, dictionaryTerms));
+  const lastSpan = spans.at(-1);
   if (!lastSpan) return text;
   const tailTokens = tokenize(text.slice(lastSpan.start, lastSpan.end));
-  return opensQuestion(tailTokens, 0, tailTokens.length)
+  // A long dictation is corrected in chunks, so the opener of the last
+  // sentence can sit in an earlier chunk. The caller carries that context in.
+  // It only describes the closing sentence when the chunk holds exactly one,
+  // because an opener cannot carry across a boundary this text already has.
+  const carried = opensQuestionCarried && spans.length === 1;
+  return carried || opensQuestion(tailTokens, 0, tailTokens.length)
     ? withTrailingMark(text, "?")
     : text;
 };
@@ -1271,6 +1333,12 @@ export const restorePunctuation = (
      * question.
      */
     inferQuestionMark?: boolean;
+    /**
+     * The last sentence opened as a question in an earlier chunk of a long
+     * dictation, so its mark is inferred here even though this chunk does not
+     * carry the opener.
+     */
+    opensQuestionCarried?: boolean;
   } = {},
 ): { text: string; ruleIds: string[] } => {
   const trimmed = text.trim();
@@ -1307,7 +1375,12 @@ export const restorePunctuation = (
     findProtectedSpans(capitalized, dictionaryTerms),
   );
   const finalText = closeEnd
-    ? closeWithQuestionMark(sentences.text, dictionaryTerms, inferQuestionMark)
+    ? closeWithQuestionMark(
+        sentences.text,
+        dictionaryTerms,
+        inferQuestionMark,
+        options.opensQuestionCarried ?? false,
+      )
     : sentences.text;
   return {
     text: finalText,

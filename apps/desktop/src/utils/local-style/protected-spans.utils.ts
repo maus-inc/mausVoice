@@ -134,7 +134,9 @@ const FILENAME_RE = new RegExp(
   // that does not continue a name closes it. A dot that does continue one, as
   // in `notes.ts.bak`, leaves the name whole and unprotected by extension.
   String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_BODY}]|\.(?=[${NAME_CHAR}]))`,
-  "gu",
+  // Case-insensitive: a dictated `recieve.TS` is one filename, and a
+  // case-sensitive list left the name open to spelling correction.
+  "giu",
 );
 
 const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
@@ -146,8 +148,11 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
-  { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
-  { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
+  // No length cap. A quoted passage longer than the cap was left to the
+  // spelling and grammar rules, which rewrote words the speaker quoted. The
+  // dictation itself is bounded, so the quote cannot run away.
+  { kind: "quoted", pattern: /"[^"\n]+"/gu },
+  { kind: "quoted", pattern: /“[^”\n]+”/gu },
   // A single-quoted phrase counts only when the opening quote starts a word,
   // so possessives and contractions are left to the grammar rules. A quote
   // inside the phrase is an apostrophe when a letter follows it, as in
@@ -156,7 +161,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   {
     kind: "quoted",
     pattern:
-      /(?:^|(?<=[\s([{"“‘]))'(?:[^'\n]|'(?=[\p{L}\p{N}])){1,500}'(?=[\s.,!?;:)\]}”’]|$)/gu,
+      /(?:^|(?<=[\s([{"“‘]))'(?:[^'\n]|'(?=[\p{L}\p{N}]))+'(?=[\s.,!?;:)\]}”’]|$)/gu,
   },
   {
     kind: "file-path",

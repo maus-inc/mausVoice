@@ -215,6 +215,9 @@ describe("local-only post-processing", () => {
     });
 
     expect(generateTextMock).not.toHaveBeenCalled();
+    // Building the repo is the step that spends a key lookup and can add its
+    // own warnings, so Off must not reach it either.
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
     expect(result.metadata.postProcessMode).toBe("fast");
     expect(result.transcript).not.toBe(LONG_DICTATION);
     expect(result.transcript).toContain("we shipped the release today");
@@ -243,9 +246,56 @@ describe("local-only post-processing", () => {
     });
 
     expect(generateTextMock).not.toHaveBeenCalled();
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
     expect(result.transcript).toBe(LONG_DICTATION);
     expect(result.metadata.postProcessMode).toBe("none");
     expect(result.metadata.postProcessUnsupportedLocalReason).toBeDefined();
+  });
+
+  it("leaves the saved local overrides out of the off path", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "none";
+      draft.settings.localStyleProfiles.builtIn.default = {
+        contractions: "expand",
+      };
+      draft.userById[LOCAL_USER_ID] = {
+        id: LOCAL_USER_ID,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        name: "Tester",
+        onboarded: true,
+        playInteractionChime: true,
+        hasFinishedTutorial: true,
+        wordsThisMonth: 0,
+        wordsTotal: 0,
+      };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "I can't go today.",
+      toneId: "default",
+    });
+
+    // Off runs the fixed transform, so the Local-mode preference to expand
+    // contractions never reaches a dictation made in Off.
+    expect(result.transcript).toBe("I can't go today.");
+    expect(result.metadata.postProcessMode).toBe("fast");
+  });
+
+  it("reports a deleted style as unavailable rather than as needing a provider", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "local";
+      draft.toneById["deleted-style"] = undefined as unknown as Tone;
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "we shipped the release today",
+      toneId: "deleted-style",
+    });
+
+    expect(result.transcript).toBe("we shipped the release today");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("profile");
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
   });
 
   it("returns verbatim text untouched in local mode", async () => {

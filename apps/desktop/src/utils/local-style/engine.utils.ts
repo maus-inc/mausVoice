@@ -105,38 +105,66 @@ const hasNoteHeadings = (text: string): boolean =>
       segment.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim())),
   );
 
-const FENCE_RUN_RE = /`{3,}/gu;
+type FenceScan = {
+  /** Alternating prose and fence segments, so an odd index is always a fence. */
+  segments: string[];
+  /** One entry per line of the input: whether the line belongs to a fence. */
+  fenced: boolean[];
+};
 
 /**
- * Split into prose and fenced segments, alternating, so an odd index is always
- * a fence. A fence closes on a run at least as long as the one that opened it,
- * per CommonMark, so a four-backtick block may hold a three-backtick line. An
+ * Split the text into prose and fenced segments and mark every fenced line.
+ *
+ * A run of three or more backticks opens a fence wherever it sits, because a
+ * dictated marker arrives mid-line ("here is the fix ```"). A run closes the
+ * fence when it is at least as long as the opener, per CommonMark, and either
+ * sits on the opening line or starts its own line. A run embedded in a code
+ * line is content: in `let x = ```;` the backticks are part of the snippet, and
+ * reading them as a close left the rest of the block to the prose passes. An
  * unclosed run is prose, as it always was.
  */
-const splitCodeFences = (text: string): string[] => {
+const scanFences = (text: string): FenceScan => {
   const segments: string[] = [];
+  const fenced: boolean[] = [];
+  const lines = text.split("\n");
   let cursor = 0;
   let openLength = 0;
-  for (const run of text.matchAll(FENCE_RUN_RE)) {
-    const start = run.index ?? 0;
-    const length = run[0].length;
-    if (openLength === 0) {
-      openLength = length;
-      segments.push(text.slice(cursor, start));
-      cursor = start;
-    } else if (length >= openLength) {
-      segments.push(text.slice(cursor, start + length));
-      cursor = start + length;
-      openLength = 0;
+  let openLine = -1;
+  let lineStart = 0;
+  lines.forEach((line, index) => {
+    let belongs = openLength > 0;
+    for (const run of line.matchAll(/`{3,}/gu)) {
+      const start = lineStart + (run.index ?? 0);
+      const length = run[0].length;
+      if (openLength === 0) {
+        openLength = length;
+        openLine = index;
+        belongs = true;
+        segments.push(text.slice(cursor, start));
+        cursor = start;
+        continue;
+      }
+      const startsLine = line.slice(0, run.index).trim() === "";
+      if (length >= openLength && (index === openLine || startsLine)) {
+        segments.push(text.slice(cursor, start + length));
+        cursor = start + length;
+        openLength = 0;
+        openLine = -1;
+        belongs = true;
+      }
     }
-  }
+    fenced.push(belongs);
+    lineStart += line.length + 1;
+  });
   if (openLength > 0) {
     segments.push(`${segments.pop() ?? ""}${text.slice(cursor)}`);
-    return segments;
+    return { segments, fenced };
   }
   segments.push(text.slice(cursor));
-  return segments;
+  return { segments, fenced };
 };
+
+const splitCodeFences = (text: string): string[] => scanFences(text).segments;
 
 /**
  * Run `transform` over the prose around each fenced block and keep the block
@@ -229,21 +257,8 @@ const applyParagraphMode = (
  * carries as many runs as it holds, so a fence that opens and closes on one
  * line closes again, and a closer after code on the same line clears the block.
  */
-const fencedLines = (lines: readonly string[]): boolean[] => {
-  let openLength = 0;
-  return lines.map((line) => {
-    const runs = Array.from(
-      line.matchAll(FENCE_RUN_RE),
-      (run) => run[0].length,
-    );
-    const belongs = openLength > 0 || runs.length > 0;
-    for (const length of runs) {
-      if (openLength === 0) openLength = length;
-      else if (length >= openLength) openLength = 0;
-    }
-    return belongs;
-  });
-};
+const fencedLines = (lines: readonly string[]): boolean[] =>
+  scanFences(lines.join("\n")).fenced;
 
 /**
  * Inline spans outside every fenced block. A fence's backticks pair with each
@@ -341,14 +356,20 @@ const noteItems = (text: string): NoteItem[] => {
     }
     flushFence();
     const item = line.trim();
+    if (!item) return;
     // A line that opens inside an inline span is the speaker's code, so a
-    // checkbox in it is part of the snippet rather than an item to sort.
-    if (item) {
-      items.push({
-        text: item,
-        isAction: !inInlineCode[lineIndex] && isTaskItem(item),
-      });
+    // checkbox in it is part of the snippet rather than an item to sort. The
+    // span can continue from the line before, and a snippet split across
+    // sections would corrupt it, so the line stays with its opening item.
+    const previous = items.at(-1);
+    if (inInlineCode[lineIndex] && previous) {
+      previous.text = `${previous.text}\n${item}`;
+      return;
     }
+    items.push({
+      text: item,
+      isAction: !inInlineCode[lineIndex] && isTaskItem(item),
+    });
   });
   flushFence();
   return items;

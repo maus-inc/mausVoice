@@ -50,6 +50,18 @@ const ABBREVIATIONS: ReadonlySet<string> = new Set([
   "vs",
 ]);
 
+/**
+ * Abbreviations that end a sentence when a capital follows them. The rest of
+ * `ABBREVIATIONS` are titles or company suffixes whose dot always sits before a
+ * name ("Dr. Smith", "Acme Inc. Dublin"), so a capital after those proves
+ * nothing.
+ */
+const SENTENCE_CLOSING_ABBREVIATIONS: ReadonlySet<string> = new Set([
+  "approx",
+  "est",
+  "etc",
+]);
+
 export const isProtectedIndex = (
   spans: readonly ProtectedSpan[],
   index: number,
@@ -261,6 +273,13 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   if (NUMBERED_ABBREVIATIONS.has(lower)) {
     return /^\s*\d/u.test(text.slice(index + 1));
   }
+  // These shortenings close a sentence as readily as a word does, so a capital
+  // after one opens a new sentence: "cables, adapters, etc. Please call Sam."
+  // A title such as "Dr." never does, because a name follows it.
+  if (SENTENCE_CLOSING_ABBREVIATIONS.has(lower)) {
+    const next = wordAfter(text, index);
+    return !next || !/^[A-Z0-9]/u.test(next);
+  }
   return ABBREVIATIONS.has(lower);
 };
 
@@ -283,13 +302,19 @@ const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([
  * and a question about a site was never read as one. `findChunkCut` already
  * reads `www.example.com` the same way, and the mark a quotation leaves behind
  * is stepped over so `he said "hi." Then` still ends a sentence.
+ *
+ * Only the full stop can sit inside a word. A dictated `!` or `?` with no space
+ * after it still ends its sentence, because no token is spelled that way:
+ * `Stop!Don't send that` is two sentences, not one.
  */
 const endsToken = (text: string, index: number): boolean => {
   let after = index + 1;
   while (after < text.length && SENTENCE_CLOSERS.has(text[after] ?? "")) {
     after += 1;
   }
-  return after >= text.length || /\s/u.test(text[after] ?? "");
+  if (after >= text.length) return true;
+  if (text[index] !== ".") return true;
+  return /\s/u.test(text[after] ?? "");
 };
 
 /** The closers as a regex class body, so a splitter can step over them. */

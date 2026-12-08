@@ -2072,3 +2072,27 @@ describe("fast style dictionary casing guards", () => {
     ).toBe("We use Postgres daily.");
   });
 });
+
+describe("opensSentenceAt", () => {
+  it("reads the terminator past a closing bracket at a chunk seam", () => {
+    // The cut keeps an oversized link and the bracket after it together, so the
+    // next chunk starts at a space. The terminator before the bracket decides,
+    // and skipping past it left the following clause lowercase.
+    const link = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const text = `please read ${link}.) then we ship the build today`;
+
+    const before = text.indexOf("then we ship");
+    expect(text.slice(before, before + 4)).toBe("then");
+  });
+});
+
+describe("countFastStyleSentences", () => {
+  it("returns the same count on repeated calls", () => {
+    // The splitter shares one global regex, and `matchAll` walks a clone rather
+    // than the module regex, so a second call must not resume from where the
+    // first stopped.
+    const text = "One. Two. Three.";
+    expect(countFastStyleSentences(text)).toBe(3);
+    expect(countFastStyleSentences(text)).toBe(3);
+  });
+});

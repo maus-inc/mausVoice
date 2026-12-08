@@ -148,11 +148,20 @@ const eatSeparatorsBefore = (text: string, start: number): number => {
   return index;
 };
 
+/**
+ * What a filler leaves behind when it sat between two words. A removal that
+ * keeps nothing joins them: "send, you know, the file" became "sendthe file".
+ * The separator that replaces the filler is one space, or the mark it ended on.
+ */
+const fillerGap = (match: RegExpExecArray): string =>
+  /[.!?]+$/u.exec(match[0])?.[0] ?? " ";
+
 const FILLER_RULES: ReadonlyArray<{
   ruleId: string;
   pattern: RegExp;
   leadingOnly: boolean;
   extendStart?: (text: string, start: number) => number;
+  replacement?: (match: RegExpExecArray) => string;
 }> = [
   { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
   {
@@ -160,6 +169,7 @@ const FILLER_RULES: ReadonlyArray<{
     pattern: /\byou know what i mean\b[.!?]?/giu,
     leadingOnly: false,
     extendStart: eatSeparatorsBefore,
+    replacement: fillerGap,
   },
   {
     ruleId: "filler.you-know-leading",
@@ -170,11 +180,13 @@ const FILLER_RULES: ReadonlyArray<{
     ruleId: "filler.you-know-mid",
     pattern: EXTRA_FILLER_MID_RE,
     leadingOnly: false,
+    replacement: fillerGap,
   },
   {
     ruleId: "filler.comma-marker-mid",
     pattern: EXTRA_FILLER_COMMA_MID_RE,
     leadingOnly: false,
+    replacement: fillerGap,
   },
   {
     ruleId: "filler.comma-marker-leading",
@@ -196,7 +208,13 @@ const runFillerRules = (
   trace: string[],
 ): string => {
   let out = text;
-  for (const { ruleId, pattern, leadingOnly, extendStart } of FILLER_RULES) {
+  for (const {
+    ruleId,
+    pattern,
+    leadingOnly,
+    extendStart,
+    replacement,
+  } of FILLER_RULES) {
     if (leadingOnly && !startsSentence) continue;
     out = applyRule(
       out,
@@ -206,7 +224,7 @@ const runFillerRules = (
         pattern,
         priority: 60,
         confidence: 0.9,
-        replacement: () => "",
+        replacement: replacement ?? (() => ""),
         extendStart,
       },
       dictionaryTerms,
@@ -349,21 +367,28 @@ const partsOutsideCuts = (
   });
 };
 
-/** Move every span that starts after a cut back by the characters the cuts removed. */
+/**
+ * Move every span that starts after a cut back by the characters the cuts
+ * removed. Both lists ascend, so one cursor walks them together instead of
+ * rescanning every cut for every span.
+ */
 const shiftSpans = (
   spans: readonly ProtectedSpan[],
   cuts: ReadonlyArray<{ cutStart: number; cutEnd: number }>,
-): ProtectedSpan[] =>
-  spans.map((span) => {
-    const removed = cuts.reduce(
-      (total, cut) =>
-        cut.cutEnd <= span.start ? total + cut.cutEnd - cut.cutStart : total,
-      0,
-    );
+): ProtectedSpan[] => {
+  let cursor = 0;
+  let removed = 0;
+  return spans.map((span) => {
+    while (cursor < cuts.length && (cuts[cursor]?.cutEnd ?? 0) <= span.start) {
+      const cut = cuts[cursor];
+      removed += cut.cutEnd - cut.cutStart;
+      cursor += 1;
+    }
     return removed
       ? { ...span, start: span.start - removed, end: span.end - removed }
       : span;
   });
+};
 
 /**
  * Collapses a dictated phrase the speaker repeated. One walk collects every
@@ -826,9 +851,10 @@ const COMPARATIVE_OBJECTS = new Set([
   "that",
   "this",
   "it",
-  "the",
-  "a",
-  "an",
+  // A determiner alone is not evidence of a comparison. "then a year later"
+  // and "then the next one" sequence events, and "harder then a year later"
+  // is a temporal clause, so the rewrite stays off there. A missed "than a
+  // hotel" reads correctly; a rewritten temporal clause does not.
   "i",
   "we",
   "you",
@@ -913,7 +939,16 @@ const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
       /\bits\s+(a|an|the|not|going|been|really|very|just|about|time|okay|fine|possible|important|clear|worth)\b/giu,
     priority: 44,
     confidence: 0.75,
-    replacement: (match) => `it's ${match[1] ?? ""}`,
+    replacement: (match) => {
+      const word = (match[1] ?? "").toLowerCase();
+      // "its time has come" is possessive. Only "it is time to ..." reads as a
+      // contraction, so "time" needs the infinitive that follows it.
+      if (word === "time") {
+        const rest = match.input.slice(match.index + match[0].length);
+        if (!/^\s+to\b/iu.test(rest)) return null;
+      }
+      return `it's ${match[1] ?? ""}`;
+    },
   },
 ];
 
@@ -1222,7 +1257,10 @@ const pausedQuestionMark = (
  * Appending keeps the character under the caret, so a sentence that ends on a
  * protected span (a URL, a code fence) gains its mark without losing it.
  */
-const appendedQuestionMark = (text: string, span: SentenceSpan): LocalEdit => {
+const appendedQuestionMark = (
+  text: string,
+  span: SentenceSpan,
+): LocalEdit | null => {
   // The mark goes inside the closing quote or bracket, not after it.
   const lastIndex =
     span.start +
@@ -1250,12 +1288,15 @@ const questionMarkEditForSpan = (
     return swappedQuestionMark(text, span, protectedSpans);
   }
   if (terminator) return null;
-  const paused = pausedQuestionMark(text, span, protectedSpans);
-  if (paused) return paused;
   // The dictation carries on past this text, so a question with no dictated
   // mark may still be mid-sentence. Only the text that closes the dictation can
-  // read an opener as a question it should mark.
+  // read an opener as a question it should mark. This runs before the dictated
+  // pause is read, because a comma that closed a non-final chunk is mid
+  // sentence: "can you send it, and then a summary" must not become
+  // "can you send it? and then a summary".
   if (!closeEnd && span.end >= text.trimEnd().length) return null;
+  const paused = pausedQuestionMark(text, span, protectedSpans);
+  if (paused) return paused;
   if (span.end <= span.start) return null;
   return appendedQuestionMark(text, span);
 };
@@ -1693,6 +1734,7 @@ const restoreBoundaries = (
   context: CorrectionContext,
   startsSentence: boolean,
   isFinal: boolean,
+  opensQuestionCarried: boolean,
   trace: string[],
 ): string => {
   const structured = profile.format !== "prose";
@@ -1710,6 +1752,7 @@ const restoreBoundaries = (
     closeEnd: isFinal,
     language: context.language,
     inferQuestionMark: profile.grammar.punctuation,
+    opensQuestionCarried,
   });
   trace.push(...restored.ruleIds);
   return restored.text;
@@ -1722,6 +1765,7 @@ const applyGrammarRules = (
   context: CorrectionContext,
   startsSentence: boolean,
   isFinal: boolean,
+  opensQuestionCarried: boolean,
   trace: string[],
 ): string => {
   let text = out;
@@ -1751,6 +1795,7 @@ const applyGrammarRules = (
     context,
     startsSentence,
     isFinal,
+    opensQuestionCarried,
     trace,
   );
   if (profile.grammar.punctuation) {
@@ -1890,6 +1935,7 @@ const correctChunk = (
   text: string,
   startsSentence: boolean,
   isFinal: boolean,
+  opensQuestionCarried: boolean,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
@@ -1909,6 +1955,7 @@ const correctChunk = (
     context,
     startsSentence,
     isFinal,
+    opensQuestionCarried,
     trace,
   );
   out = applyConcisionRules(out, profile, dictionaryTerms, trace);
@@ -1933,6 +1980,27 @@ const correctChunk = (
 };
 
 /**
+ * Whether a question is still open after `chunk`.
+ *
+ * A sentence terminator closes whatever was open before it, and the text after
+ * the last terminator decides the new state. With no terminator the chunk
+ * continues the sentence, so an opener found earlier stays open or an opener
+ * found here opens one. Every chunk after the first is cut at a boundary
+ * `findChunkCut` approved, and an unpunctuated dictation has none, which is the
+ * shape this carry exists for.
+ */
+const questionOpenAfter = (chunk: string, open: boolean): boolean => {
+  const lastMark = Math.max(
+    chunk.lastIndexOf("."),
+    chunk.lastIndexOf("!"),
+    chunk.lastIndexOf("?"),
+  );
+  if (lastMark === -1) return open || opensQuestionText(chunk);
+  const tail = chunk.slice(lastMark + 1);
+  return tail.trim() ? opensQuestionText(tail) : false;
+};
+
+/**
  * Run every enabled correction over the whole dictation.
  *
  * Corrections run per chunk so a long dictation stays bounded, and the chunks
@@ -1951,6 +2019,10 @@ const correctChunks = (
   // backticks of an inline span leaves half of it in each chunk, where neither
   // half is recognized as code and the rules rewrite what was dictated exactly.
   const chunks = splitIntoChunks(raw, findProtectedSpans(raw, dictionaryTerms));
+  // A question opener can sit in an earlier chunk than the text that closes the
+  // sentence, so the opener is carried forward. Only the last sentence can gain
+  // a mark, and it needs to know that it opened as one.
+  let opensQuestion = false;
   const joined = chunks
     .map((chunk, index) => {
       // A protected token wider than the window has no place to cut, so the
@@ -1966,15 +2038,21 @@ const correctChunks = (
       if (coreEnd <= leadingLength) return chunk.text;
       const core = chunk.text.slice(leadingLength, coreEnd);
       const trace: string[] = [];
+      const carriedQuestion = opensQuestion;
       const corrected = correctChunk(
         core,
         chunk.startsSentence,
         index === chunks.length - 1,
+        carriedQuestion,
         profile,
         dictionaryTerms,
         context,
         trace,
       );
+      // The corrected chunk is the one to read: a boundary the pass inserted
+      // ("... the summary. Then ...") closes the sentence even though the raw
+      // dictation had no mark there.
+      opensQuestion = questionOpenAfter(corrected, carriedQuestion);
       ruleIds.push(...trace);
       // The chunker cuts on a space, so a chunk can open or close with the
       // separator that belongs between two words. Every rule trims its input, so

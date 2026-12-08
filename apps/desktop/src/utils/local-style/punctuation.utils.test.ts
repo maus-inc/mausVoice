@@ -19,6 +19,21 @@ const restore = (
   }).text;
 
 describe("restorePunctuation", () => {
+  it("places an inferred question mark after a quoted object", () => {
+    // The quotation is what the question is about, not a question of its own,
+    // so the mark belongs outside it. Rewriting the quote also rewrites the
+    // words the speaker dictated.
+    expect(
+      restore('can you show me "ready."', { inferQuestionMark: true }),
+    ).toBe('Can you show me "ready"?');
+  });
+
+  it("keeps a dictated question mark inside the quote", () => {
+    expect(
+      restore('did he ask "is it ready?"', { inferQuestionMark: true }),
+    ).toBe('Did he ask "is it ready?"');
+  });
+
   it("does not treat an abbreviation dot as a sentence end", () => {
     // "Dr." closes an abbreviation. Counting its dot as a boundary resets the
     // word count, so the pronoun clause after it was never split off.

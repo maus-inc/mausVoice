@@ -50,6 +50,34 @@ describe("local style profile resolution", () => {
 });
 
 describe("local style engine", () => {
+  it("keeps the object when a self-correction replaces the time", () => {
+    // The correction is "today", a time, so it replaces "yesterday" and not
+    // the object of "to". Cutting back to the preposition gave "I went to
+    // today".
+    expect(
+      runTone("I went to the store yesterday, no, today", POLISHED_TONE_ID),
+    ).toBe("I went to the store today.");
+  });
+
+  it("splits a bullet after a sentence-final label", () => {
+    // "B." is a label at the end of a sentence, not an initial, so the next
+    // sentence is a bullet of its own.
+    expect(
+      runTone("We chose plan B. The launch is tomorrow.", BULLETS_TONE_ID),
+    ).toBe("- We chose plan B\n- The launch is tomorrow");
+  });
+
+  it("keeps an abbreviation that closes a sentence", () => {
+    // "etc." ends the list and the sentence, so the next capital opens a new
+    // one: dropping the split merged two sentences into one line.
+    expect(
+      runTone(
+        "We packed cables, adapters, etc. Please call Sam.",
+        POLISHED_TONE_ID,
+      ),
+    ).toBe("We packed cables, adapters, etc. Please call Sam.");
+  });
+
   it("removes hesitation fillers and capitalizes", () => {
     expect(run("um so we shipped the release")).toBe("We shipped the release.");
   });

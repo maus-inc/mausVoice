@@ -743,13 +743,18 @@ const applyEngineStyle = ({
   reason,
   language,
 }: LocalStyleAttempt): { styled: string | null; failed: boolean } => {
+  // Off runs the fixed built-in transforms, and Local is the mode that applies
+  // the profiles a person edited. Reading the saved overrides here let an edit
+  // made for Local change what Off does.
+  const profiles =
+    reason === "off" ? undefined : state.settings.localStyleProfiles;
   try {
     return {
       styled:
         applyLocalStyleToTone(
           rawTranscript,
           toneId,
-          state.settings.localStyleProfiles,
+          profiles,
           { dictionaryTerms, language },
           customProfileId,
         )?.text ?? null,
@@ -814,12 +819,13 @@ const reportMissingStyle = (
   toneId: Nullable<string>,
   failed: boolean,
   customProfileId: string | null,
+  toneMissing: boolean,
 ): void => {
   if (!reportUnsupported) return;
-  // A custom profile that no longer resolves was deleted, or lost the style it
-  // was built on, between the take and this run. That is not the same as a
-  // provider style having no local implementation.
-  const missingStyle = customProfileId ? "profile" : "style";
+  // A style id that no longer resolves was deleted between the take and this
+  // run, and a custom profile can also lose the style it was built on. Neither
+  // is a prompt style that needs a provider, so both say the style is gone.
+  const missingStyle = toneMissing || customProfileId ? "profile" : "style";
   markLocalModeUnsupported(metadata, failed ? "error" : missingStyle);
   getLogger().warning(
     failed
@@ -899,6 +905,7 @@ const buildFastLocalStyle = ({
       effectiveToneId,
       failed,
       customProfileId,
+      tone === null,
     );
     return null;
   }
@@ -977,13 +984,6 @@ const runPostProcessingRequest = async ({
   warnings,
   previousEditFailureCount,
 }: RunPostProcessingRequestArgs): Promise<string> => {
-  beginPostProcessingRequest({
-    metadata,
-    toneName,
-    genApiKeyId,
-    genProvider,
-  });
-
   const dictationLanguage = await resolvePromptLanguage(
     state,
     dictationLanguageOverride,
@@ -1003,6 +1003,16 @@ const runPostProcessingRequest = async ({
     metadata.postProcessMode = "none";
     return rawTranscript;
   }
+
+  // Attribution starts here, after the style resolved. Recorded earlier, a
+  // deleted style still stamped the provider and key onto a run that never
+  // contacted either.
+  beginPostProcessingRequest({
+    metadata,
+    toneName,
+    genApiKeyId,
+    genProvider,
+  });
   const { system, prompt, glossaryTruncated } = request;
   if (glossaryTruncated) {
     warnings.push(
@@ -1226,6 +1236,13 @@ const applyNoProviderFallback = (
   if (!metadata.postProcessUnsupportedLocal) {
     markLocalModeUnsupported(metadata, "style");
   }
+  // The style was left unapplied, so the reason reaches the person the same way
+  // it does on the explicit Off path. Without this the transcript came back
+  // unchanged and said nothing about why.
+  pushLocalUnsupportedWarning(
+    metadata.postProcessUnsupportedLocalReason,
+    warnings,
+  );
   return rawTranscript;
 };
 
@@ -1287,8 +1304,9 @@ const applyPreProviderRoute = (
     metadata.postProcessMode = "none";
     return input.rawTranscript;
   }
-  // An explicit Off must never reach a configured provider. The stored mode
-  // decides, because an unset mode has always meant "use the provider".
+  // An explicit Off must never reach a configured provider. Only the stored
+  // "none" counts: a null mode is the state before preferences load, and this
+  // route has always sent it to the provider.
   if (state.settings.aiPostProcessing.mode === "none") {
     return applyLocalModePostProcessing(
       input,
