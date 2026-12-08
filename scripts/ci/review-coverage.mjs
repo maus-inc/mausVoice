@@ -695,18 +695,16 @@ export function verdictOf(body) {
     .replace(/<details>[\s\S]*?<\/details>/g, "")
     .toLowerCase();
   // "I am leaving thread resolution to you or a maintainer" is not disagreement. It is
-  // the reviewer's own policy for who presses the button, and the repository asks for
-  // it: the finder resolves, the author does not. Counting it as pushback inflated the
-  // number with eight reports that were, in their own words, satisfied.
-  const deference =
-    /leaving (the )?(thread )?resolution|leave (the )?(thread )?resolution|leaving that to (you|a maintainer)|resolve (it|this) (at )?your (discretion|convenience)/;
+  // the reviewer's own policy for who presses the button, and the repository asks for it:
+  // the finder resolves, the author does not. Counting it as pushback inflated the number
+  // with eight reports that were, in their own words, satisfied.
+  //
+  // It used to be a named `deference` pattern that gated every phrase in `disagree`, and
+  // that blanket exception is what let a stated defect through -- see the `ambiguousOnly`
+  // comment below. The hand-off now disarms one phrase instead of all of them, so there is
+  // no value to name here; the rule lives at the call site that applies it.
   const agree =
     /thanks for (the )?(fix|fixing)|thank you for (the )?fix|thanks for restoring|confirmed as addressed|verified .*addressed|marked this thread resolved|the find has been addressed|\bresolved\./;
-  // "I did not make the fix" is ambiguous on its own: it opens "so I will leave
-  // resolution to a maintainer", which is deference, and "so the finding remains",
-  // which is not. Only the second is a disagreement, so the deference test is applied
-  // first and the ambiguous phrase only counts once that has failed.
-  const handedOff = deference.test(text);
   // A hand-off only disarms the ambiguous "I did not make the fix", which reads as
   // deference ("so I will leave resolution to a maintainer") on its own. An explicit
   // "the finding remains" is disagreement whether or not the writer also handed off
@@ -761,7 +759,20 @@ export function verdictOf(body) {
   if (!explicitDisagreement.test(text) && deflecting.test(text))
     return "comment";
   if (explicitDisagreement.test(text)) return "disagrees";
-  if (!handedOff && disagree.test(text)) return "disagrees";
+  // The hand-off only disarms the one phrase that is genuinely ambiguous, not every
+  // rejection `disagree` knows. As a blanket exception it swallowed real findings: "The
+  // function still appears to return zero; please make this correction. I will leave
+  // thread resolution to a maintainer." states a defect, asks for a fix, and then defers
+  // the *resolution* -- a deferral of the button, not of the finding. The old rule
+  // returned `comment` and the gate passed over it.
+  //
+  // `I did not make the fix` is the phrase that needs the exception: on its own it reads
+  // as "I did not write a fix", which is deference, and only a hand-off makes that
+  // reading plausible. Everything else in `disagree` asserts something is wrong and is
+  // actionable whether or not the writer also defers the button.
+  const ambiguousOnly = /i did not make the fix/;
+  const stated = text.replace(ambiguousOnly, "");
+  if (disagree.test(stated)) return "disagrees";
   if (agree.test(text)) return "agrees";
   return "comment";
 }

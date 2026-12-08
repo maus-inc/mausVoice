@@ -953,9 +953,19 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         // No token, no action to send: a region with an empty token would only clear
         // a banner nobody answered.
         let Some(token) = token else { continue };
+        // The generation is stamped alongside the token, because the token alone does
+        // not identify the toast: the desktop can present two toasts carrying the same
+        // action (a `surface_window` failure with no correlation ID is the concrete
+        // case), and then a click on the region left by the first passes the token
+        // comparison and dismisses the second before it is seen. The generation is
+        // bumped whenever a toast is presented, so the stale region never matches.
+        let generation = state.flash_generation.get();
         let action = match button {
-            BannerButton::Action => ClickAction::FlashAction(token.clone()),
-            BannerButton::Reject => ClickAction::FlashReject(token),
+            BannerButton::Action => ClickAction::FlashAction {
+                token: token.clone(),
+                generation,
+            },
+            BannerButton::Reject => ClickAction::FlashReject { token, generation },
         };
         let (sx, sy, sw, sh) = rust_pill_shared::scaled_click_rect(
             rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,

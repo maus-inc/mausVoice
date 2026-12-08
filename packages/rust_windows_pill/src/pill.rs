@@ -1273,6 +1273,12 @@ fn stick_on_new_assistant_content(
 
 fn clear_flash(state: &PillState) {
     rust_pill_shared::flash_banner::FlashHost::clear_flash(state);
+    // A finished toast has no region worth honouring. Bumping rather than zeroing keeps
+    // the counter monotonic, so a region stamped with the previous generation can never be
+    // revived by an unrelated reset.
+    state
+        .flash_generation
+        .set(state.flash_generation.get().wrapping_add(1));
 }
 
 /// Applies one IPC message to the pill state and marks the surface dirty so
@@ -1312,6 +1318,13 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             *state.flash_action_label.borrow_mut() = action_label;
             *state.flash_reject_action.borrow_mut() = reject_action;
             *state.flash_reject_action_label.borrow_mut() = reject_action_label;
+            // A new toast invalidates every region laid out for the previous one. The
+            // action token cannot do this on its own: two toasts may carry the same one
+            // (a `surface_window` failure with no correlation ID is the concrete case), so
+            // a leftover region would pass a token comparison and dismiss the new toast.
+            state
+                .flash_generation
+                .set(state.flash_generation.get().wrapping_add(1));
         }
         InMessage::DismissToast => {
             clear_flash(state);
@@ -2818,6 +2831,7 @@ fn initial_state(
         flash_action_label: RefCell::new(None),
         flash_reject_action: RefCell::new(None),
         flash_reject_action_label: RefCell::new(None),
+        flash_generation: Cell::new(0),
         fireworks_active: Cell::new(false),
         fireworks_elapsed: Cell::new(0.0),
         fireworks_next_launch: Cell::new(0),

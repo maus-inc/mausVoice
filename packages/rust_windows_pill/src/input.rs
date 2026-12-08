@@ -181,7 +181,14 @@ fn submit_send_button(state: &PillState) {
 /// B before the user had seen it. The token identifies the banner, so a region whose
 /// banner is no longer the one on screen does nothing at all -- clearing the current
 /// banner here would be the same mistake in the other direction.
-fn dismiss_flash(state: &PillState, token: String, reject: bool) {
+fn dismiss_flash(state: &PillState, token: String, generation: u64, reject: bool) {
+    // The generation has to match as well as the token. A token comparison alone cannot
+    // tell the presented toast from the one it replaced when both carry the same action,
+    // and the region from the replaced toast survives until the next paint rebuilds the
+    // regions -- so the click would dismiss the toast on screen before it was read.
+    if generation != state.flash_generation.get() {
+        return;
+    }
     let current = if reject {
         state.flash_reject_action.borrow().clone()
     } else {
@@ -255,8 +262,12 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
         ClickAction::InputField => crate::pill::focus_edit_control(),
-        ClickAction::FlashAction(token) => dismiss_flash(state, token.clone(), false),
-        ClickAction::FlashReject(token) => dismiss_flash(state, token.clone(), true),
+        ClickAction::FlashAction { token, generation } => {
+            dismiss_flash(state, token.clone(), *generation, false)
+        }
+        ClickAction::FlashReject { token, generation } => {
+            dismiss_flash(state, token.clone(), *generation, true)
+        }
     }
 }
 

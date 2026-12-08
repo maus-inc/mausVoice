@@ -57,8 +57,14 @@ pub(crate) enum ClickAction {
     /// Without the token the handler reads whichever banner is current, so a click
     /// on the button still visible from banner A dismisses banner B and sends B's
     /// action -- or sends B's action for a banner B that was about to appear.
-    FlashAction(String),
-    FlashReject(String),
+    FlashAction {
+        token: String,
+        generation: u64,
+    },
+    FlashReject {
+        token: String,
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +180,17 @@ pub(crate) struct PillState {
     pub(crate) flash_action_label: RefCell<Option<String>>,
     pub(crate) flash_reject_action: RefCell<Option<String>>,
     pub(crate) flash_reject_action_label: RefCell<Option<String>>,
+    /// Identifies the toast that is currently presented.
+    ///
+    /// Two toasts can carry the same action token -- the desktop may send
+    /// `surface_window` with no correlation ID at all -- so the token alone cannot tell
+    /// a click on the toast on screen from a click on a region left over from the one it
+    /// replaced. The region stores this value when it is laid out; `dismiss_flash`
+    /// ignores a click whose generation no longer matches. It is bumped both when a
+    /// toast is presented and when one is cleared, and never reset to zero: monotonic
+    /// means a region stamped before a dismissal can never match a later toast, even if
+    /// the counter wraps.
+    pub(crate) flash_generation: Cell<u64>,
 
     pub(crate) fireworks_active: Cell<bool>,
     pub(crate) fireworks_elapsed: Cell<f64>,

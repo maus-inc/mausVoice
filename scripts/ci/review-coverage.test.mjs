@@ -1438,3 +1438,30 @@ test("an answer that fits two same-author notes associates with neither", () => 
     );
   }
 });
+
+test("a hand-off disarms only the ambiguous phrase, not every rejection", () => {
+  // The hand-off was a blanket exception over everything in `disagree`, so any rejection
+  // the writer also deferred the *button* on read as a neutral comment. That is a
+  // deferral of who resolves the thread, not of whether the finding is real: "still
+  // appears to return zero; please make this correction" states a defect and asks for a
+  // fix, and the gate passed over it.
+  const cases = [
+    [
+      "The function still appears to return zero; please make this correction. I will leave thread resolution to a maintainer.",
+      "disagrees",
+    ],
+    [
+      "still appears to be wrong. I will leave thread resolution to a maintainer.",
+      "disagrees",
+    ],
+    // The one phrase the hand-off is meant to disarm: on its own it reads as "I did not
+    // write a fix", which is deference, and the hand-off makes that reading plausible.
+    [
+      "I did not make the fix. I will leave thread resolution to a maintainer.",
+      "comment",
+    ],
+  ];
+  for (const [body, expected] of cases) {
+    assert.equal(verdictOf(body), expected, body);
+  }
+});
