@@ -1,5 +1,5 @@
 import { Brush, RefreshCw, Zap } from "lucide-react";
-import { Alert, Box, Chip, Stack } from "@mui/material";
+import { Alert, Chip, Stack } from "@mui/material";
 import type { ApiKey, ApiKeyProvider, StylingMode } from "@maus-inc/types";
 import type { ActionStatus } from "../../../types/state.types";
 import type { ChangeEvent } from "react";
@@ -19,7 +19,6 @@ import {
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
-import { isPostProcessingOff } from "../../../utils/post-processing.utils";
 import {
   apiKeyNeedsReentry,
   countApiKeysNeedingAttention,
@@ -45,11 +44,7 @@ import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions
 import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
-import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
-import {
-  settingGlyphProps,
-  settingsRowLeadingSlotFloor,
-} from "../setting-row-chassis";
+import { settingGlyphProps } from "../setting-row-chassis";
 
 const openDialog = (
   key: "aiTranscriptionDialogOpen" | "aiPostProcessingDialogOpen",
@@ -253,11 +248,6 @@ export default function AiModelsSettingsPage() {
       ] as const,
   );
 
-  // Sourced from the engine's own predicate rather than from the switch's
-  // stored preference: the notice describes what will run, and the preference
-  // only says what the user would like to run.
-  const postProcessingOff = useAppStore(isPostProcessingOff);
-
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
   };
@@ -320,17 +310,6 @@ export default function AiModelsSettingsPage() {
             checked={fastStyleShortDictationsEnabled}
             onChange={handleToggleFastStyleShortDictations}
           />
-        )}
-        {postProcessingOff && (
-          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
-            {/* The row's leading lane, held open so the notice starts on the
-                same column as the titles it explains. */}
-            <Box
-              aria-hidden
-              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
-            />
-            <LocalStylingNotice />
-          </Box>
         )}
       </SettingGroup>
 

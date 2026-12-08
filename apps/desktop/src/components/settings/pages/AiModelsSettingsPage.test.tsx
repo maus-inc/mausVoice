@@ -165,13 +165,11 @@ describe("AiModelsSettingsPage", () => {
 
     render();
 
-    // The off state has to say that styling still happens and that a custom
-    // style does not. It names no individual styles: that list read as a
-    // quality promise for the structured styles and had to be translated and
-    // ordered, so the docs carry it instead.
-    expect(container.textContent).toContain("AI post-processing is off");
-    expect(container.textContent).toContain(
-      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
+    // The off row itself says that styling still happens; the row no longer
+    // shows a separate LocalStylingNotice card below it.
+    expect(container.textContent).not.toContain("AI post-processing is off");
+    expect(container.textContent).not.toContain(
+      "Built-in styles still run on this device, with no network call.",
     );
     expect(container.textContent).not.toContain("Polished and Email");
     // The switch decides whether a short dictation skips the provider call. In
