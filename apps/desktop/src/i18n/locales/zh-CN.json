@@ -1058,7 +1058,7 @@
   "start_a_conversation_to_get_things_going": "开始对话，让事情顺利进行",
   "start_a_short_test_to_see_live_audio_levels_and_play_back_wh": "开始简短测试以查看实时音频电平并播放录制的内容。",
   "start_dictating_instantly_by_opening_the_microphone_ahead_of": "预先打开麦克风即可立即开始听写。开启期间系统会一直显示麦克风正在使用。",
-  "start_mausvoice_with_the_dashboard_hidden_open_it_from_the_t": "启动 mausVoice 时隐藏仪表盘。需要时从托盘菜单打开。",
+  "start_mausvoice_with_the_dashboard_hidden_open_it_from_the_t": "启动 mausVoice 时隐藏仪表盘。需要时从菜单栏打开。",
   "start_minimized": "最小化启动",
   "start_on_system_startup": "开机自启",
   "start_receiver_automatically": "自动启动接收器",
