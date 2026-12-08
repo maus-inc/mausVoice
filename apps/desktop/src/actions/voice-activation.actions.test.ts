@@ -77,6 +77,7 @@ import {
   recoverVoiceActivationSidecar,
   replaceVoiceActivationSample,
   restoreVoiceActivation,
+  setVoiceActivationEnabled,
   stopVoiceActivation,
 } from "./voice-activation.actions";
 
@@ -363,5 +364,50 @@ describe("clearVoiceActivationSamples", () => {
         .voiceActivationSamples,
     ) as Array<{ id: string }>;
     expect(saved.map((entry) => entry.id)).toEqual(["during"]);
+  });
+});
+
+describe("a start still in flight when the user turns voice activation off", () => {
+  // Interleaving: enable pauses inside the native start, the user disables
+  // while it is paused, and only then does the start complete. The start must
+  // not report itself as running, and a stop must follow it.
+  it("reports the start as failed and stops the worker it started", async () => {
+    const prefs = { ...enabledPrefs, voiceActivationEnabled: false };
+    mocks.state.userPrefs = prefs;
+    vi.mocked(updateUserPreferences).mockImplementation(async (apply) => {
+      apply(prefs as never);
+    });
+    let releaseStart: () => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_start"
+        ? new Promise<void>((resolve) => {
+            releaseStart = resolve;
+          })
+        : Promise.resolve(),
+    );
+
+    const enabling = setVoiceActivationEnabled(true);
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (
+        mocks.invoke.mock.calls.some((c) => c[0] === "voice_activation_start")
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
+
+    await setVoiceActivationEnabled(false);
+    releaseStart();
+    const started = await enabling;
+
+    const commands = mocks.invoke.mock.calls.map((c) => c[0]);
+    expect(prefs.voiceActivationEnabled).toBe(false);
+    expect(started).toBe(false);
+    expect(commands.lastIndexOf("voice_activation_stop")).toBeGreaterThan(
+      commands.indexOf("voice_activation_start"),
+    );
   });
 });
