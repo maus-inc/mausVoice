@@ -1116,7 +1116,6 @@ const pushLocalUnsupportedWarning = (
     case "language":
       warnings.push(
         getIntl().formatMessage({
-          id: "local_styling_supports_english_only_so_this_dictation_was_le",
           defaultMessage:
             "Local styling supports English only, so this dictation was left unchanged.",
         }),
@@ -1125,7 +1124,6 @@ const pushLocalUnsupportedWarning = (
     case "style":
       warnings.push(
         getIntl().formatMessage({
-          id: "this_style_needs_a_provider_so_the_transcript_was_left_uncha",
           defaultMessage:
             "This style needs a provider, so the transcript was left unchanged.",
         }),
@@ -1142,7 +1140,6 @@ const pushLocalUnsupportedWarning = (
     case "error":
       warnings.push(
         getIntl().formatMessage({
-          id: "local_styling_failed_so_the_transcript_was_left_unchanged",
           defaultMessage:
             "Local styling failed, so the transcript was left unchanged.",
         }),
@@ -1151,7 +1148,6 @@ const pushLocalUnsupportedWarning = (
     default:
       warnings.push(
         getIntl().formatMessage({
-          id: "local_styling_removed_the_whole_transcript_so_the_original_t",
           defaultMessage:
             "Local styling removed the whole transcript, so the original text was kept.",
         }),
