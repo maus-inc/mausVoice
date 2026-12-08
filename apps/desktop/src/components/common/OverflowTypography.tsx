@@ -1,6 +1,7 @@
 import { Tooltip, Typography } from "@mui/material";
 import { Box, type SxProps } from "@mui/system";
 import { forwardRef, useEffect, useRef, useState } from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 type OverflowTypographyProps = Omit<
   React.ComponentProps<typeof Typography>,
@@ -8,15 +9,22 @@ type OverflowTypographyProps = Omit<
 > & {
   maxRows?: number;
   sx?: SxProps;
+  /** A containing action owns keyboard focus; do not nest a tab stop. */
+  parentFocus?: boolean;
 };
 
 export const OverflowTypography = forwardRef<
   HTMLDivElement,
   OverflowTypographyProps
->(({ maxRows = 1, sx, ...rest }, ref) => {
+>(({ maxRows = 1, sx, parentFocus, ...rest }, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [isOverflow, setIsOverflow] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (parentFocus !== undefined) setOpen(parentFocus && isOverflow);
+  }, [parentFocus, isOverflow]);
 
   const getOverflow = () => {
     if (!containerRef.current || !textRef.current) return false;
@@ -65,9 +73,24 @@ export const OverflowTypography = forwardRef<
     <Tooltip
       title={isOverflow ? rest.children : undefined}
       disableInteractive={true}
+      open={open && isOverflow}
+      onOpen={() => setOpen(true)}
+      onClose={() => setOpen(false)}
       {...rest}
     >
-      <Box sx={sx}>
+      <Box
+        tabIndex={isOverflow && parentFocus === undefined ? 0 : undefined}
+        sx={[
+          ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
+          {
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          },
+        ]}
+      >
         <Box
           sx={{
             overflow: "hidden",

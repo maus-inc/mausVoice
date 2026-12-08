@@ -311,3 +311,20 @@ inactive guidance hidden from assistive technology while preserving its exit
 animation. After the fix, the accessibility tree contained only the active
 message in each state and both schemes. A component test covers hidden, shown
 and hidden again. This does not exercise the real onboarding or dictation flow.
+
+## Overflow text keyboard finding
+
+A Chromium component harness constrained `OverflowTypography` to 120px with a
+long tool-status fixture. In both schemes the full paragraph remained in the
+accessibility tree, and pointer hover revealed the full tooltip. With the
+pointer away, Tab skipped the clipped text and moved directly to the following
+button; the tooltip did not open. Clipped standalone text now has a visible
+keyboard focus target. Interactive `ListTile` rows instead open their title's
+tooltip when the row receives focus, without adding a nested tab stop. In both
+schemes at 360 × 380, Tab opened each tooltip in turn, Escape dismissed each,
+and the next Tab reached the following button. The accessibility tree retained
+the complete text. A component test covers overflow appearing and clearing,
+row focus, Escape and the absence of a nested tab stop. Removing either the
+standalone tab stop or row-focus disclosure made that test fail; restoring each
+made it pass. Pointer hover still revealed the text after the fix. Native Tauri
+and actual chat/list routes remain unverified.

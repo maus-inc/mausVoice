@@ -114,18 +114,24 @@ const ListTileContent = ({
   subtitle,
   trailing,
   inFlow,
+  parentFocus,
 }: {
   leading: ReactNode;
   title: ReactNode;
   subtitle: ReactNode;
   trailing: ReactNode;
   inFlow: boolean;
+  parentFocus?: boolean;
 }) => (
   <Stack direction="row" sx={{ alignItems: "center", width: "100%" }}>
     {leading ? <ListTileLeading>{leading}</ListTileLeading> : null}
     <Box sx={{ flexGrow: 1, overflow: "hidden" }}>
       <ListItemText
-        primary={<OverflowTypography>{title}</OverflowTypography>}
+        primary={
+          <OverflowTypography parentFocus={parentFocus}>
+            {title}
+          </OverflowTypography>
+        }
         secondary={subtitle}
       />
     </Box>
@@ -164,6 +170,8 @@ type ListTileBodyProps = {
   content: ReactNode;
   indicator: ReactNode;
   trailing: ReactNode;
+  onRowFocus: () => void;
+  onRowBlur: () => void;
 };
 
 /**
@@ -182,6 +190,8 @@ const ListTileBody = ({
   content,
   indicator,
   trailing,
+  onRowFocus,
+  onRowBlur,
 }: ListTileBodyProps) => {
   if (!isClickable) {
     return (
@@ -216,6 +226,8 @@ const ListTileBody = ({
         aria-checked={ariaChecked}
         aria-current={ariaCurrent}
         onClick={onClick}
+        onFocus={onRowFocus}
+        onBlur={onRowBlur}
         disabled={disabled}
         disableRipple={disableRipple}
         sx={{
@@ -317,6 +329,7 @@ export const ListTile = forwardRef(function ListTile<
 ) {
   const { hovered, shellHandlers } = useListTileHover();
   const isClickable = Boolean(onClick);
+  const [rowFocused, setRowFocused] = useState(false);
 
   const content = (
     <ListTileContent
@@ -331,6 +344,7 @@ export const ListTile = forwardRef(function ListTile<
         />
       }
       inFlow={!isClickable}
+      parentFocus={isClickable ? rowFocused : undefined}
     />
   );
 
@@ -344,6 +358,8 @@ export const ListTile = forwardRef(function ListTile<
       ariaCurrent={ariaCurrent}
       disableRipple={disableRipple}
       onClick={onClick}
+      onRowFocus={() => setRowFocused(true)}
+      onRowBlur={() => setRowFocused(false)}
       content={content}
       indicator={indicator}
       trailing={

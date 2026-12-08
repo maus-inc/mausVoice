@@ -184,7 +184,7 @@ usable.
 | Surface | Purpose / source finding |
 | --- | --- |
 | `chats/ConversationListItem.tsx` | Conversation options and context menus. In a Chromium component harness with a long title, Tab revealed the contextual options button, Enter opened Delete, and Escape returned focus. Right-click opened Delete conversation and Escape closed it. Both themes were checked at 360 × 380; deletion was not executed. |
-| `common/OverflowTypography.tsx` | Reveals clipped text on hover; keyboard accessibility needs inspection. |
+| `common/OverflowTypography.tsx` | Reveals clipped text on hover and keyboard focus. Standalone text and clickable `ListTile` rows were checked in a Chromium component harness; actual routes and native Tauri remain unverified. |
 | `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
 | `dictionary/DictionaryRowActions.tsx` | Explains global dictionary entries. |
