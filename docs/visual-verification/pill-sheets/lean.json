@@ -1,0 +1,12 @@
+{
+  "description": "The lean the recorder measures while a drag travels, plated to docs/assets/pill-window-boundary-deformation.png. Regenerate with: PILL_CAPTURE_DIR=$PWD/target/lean cargo test --locked -p rust_gtk_pill record_the_lean, then node scripts/verify/pill-capture-sheet.mjs target/lean docs/visual-verification/pill-sheets/lean.json docs/assets/pill-window-boundary-deformation.png",
+  "source": "packages/rust_gtk_pill/src/pill.rs :: painted_deformation_tests::record_the_lean",
+  "frames": [
+    { "file": "000.bgra", "caption": "REST" },
+    { "file": "014.bgra", "caption": "DRAGGING, LEAN GROWING" },
+    { "file": "030.bgra", "caption": "FULL LEAN, MEETS A WINDOW EDGE" },
+    { "file": "034.bgra", "caption": "HELD STILL, LEAN DECAYS" },
+    { "file": "052.bgra", "caption": "MOVING AGAIN, LEAN RETURNS" },
+    { "file": "058.bgra", "caption": "LEAN HOLDS WHILE TRAVELLING" }
+  ]
+}

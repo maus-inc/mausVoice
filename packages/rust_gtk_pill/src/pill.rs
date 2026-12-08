@@ -3546,6 +3546,61 @@ mod painted_deformation_tests {
         (x0, y0, x1 - x0 + 1.0, y1 - y0 + 1.0)
     }
 
+    /// How far the ink's horizontal centre drifts from the top rows to the bottom.
+    ///
+    /// This is the signature of a shear, and the bounding box cannot see it. A lean
+    /// pivots the silhouette about the axes' midpoints, so the box keeps the same
+    /// corners -- the contour's own test measures the whole movement as under 0.3px at
+    /// 120x32. What does move is the centre line: under a lean the top rows sit left of
+    /// the bottom rows (or right of them), and under a symmetric squeeze every row
+    /// shares one centre. So the measurement is the difference between the centroid of
+    /// the top quarter and the centroid of the bottom quarter, which is zero for the
+    /// squeeze the feature replaced and non-zero for the tilt it added.
+    fn painted_lean(state: &PillState) -> f64 {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
+        let mut row_centre = [0.0_f64; DICTATION_WINDOW_HEIGHT as usize];
+        let mut painted_rows = 0usize;
+        for row in 0..h as usize {
+            let mut sum = 0.0;
+            let mut count = 0.0;
+            for col in 0..w as usize {
+                if COVERED(data[row * stride + col * 4 + 3]) {
+                    sum += col as f64;
+                    count += 1.0;
+                }
+            }
+            if count > 0.0 {
+                row_centre[row] = sum / count;
+                painted_rows += 1;
+            }
+        }
+        assert!(painted_rows > 8, "nothing was painted at all");
+        // Average the quarter nearest each end, skipping the cap rows where the
+        // silhouette narrows to a point and the centroid is dominated by rounding.
+        let band = (painted_rows / 4).max(2);
+        let rows: Vec<usize> = (0..h as usize)
+            .filter(|row| {
+                let mut any = false;
+                for col in 0..w as usize {
+                    any |= COVERED(data[*row * stride + col * 4 + 3]);
+                }
+                any
+            })
+            .collect();
+        let top: f64 = rows[..band].iter().map(|row| row_centre[*row]).sum::<f64>() / band as f64;
+        let bottom: f64 = rows[rows.len() - band..]
+            .iter()
+            .map(|row| row_centre[*row])
+            .sum::<f64>()
+            / band as f64;
+        top - bottom
+    }
+
     /// Whether a pixel carries enough coverage to count as painted. Low enough to
     /// include a 1-in-255 anti-aliased edge, high enough to exclude nothing at all.
     const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
@@ -3853,6 +3908,104 @@ mod painted_deformation_tests {
         assert!(
             (rest.2 - settled.2).abs() <= 1.0 && (rest.3 - settled.3).abs() <= 1.0,
             "the recording must end at the resting size, started {rest:?} ended {settled:?}"
+        );
+    }
+
+    /// Records motion leaning the pill, which no contact-only recording can show.
+    ///
+    /// Every other recorder here drives `set_target` and nothing else, so the pill's
+    /// origin never changes and `note_travel` never has a displacement to measure. The
+    /// lean is driven by travel and not by contact (§3.4 asks for response to "relative
+    /// movement speed"), so a timeline built only from contacts records a pill that
+    /// compresses symmetrically and never leans -- which is exactly the shape §3.2 says
+    /// it replaced.
+    ///
+    /// That is why the published contact sheet showed no lean: the frames were real, and
+    /// the timeline had no motion in it. This timeline moves the pill, meets a window
+    /// edge, travels along it, and leaves.
+    ///
+    /// The lean is a shear about the axes' midpoints, so it moves both ends and the far
+    /// edge cannot be used to tell it from a squeeze. `the_recorded_press_holds_the_far_edge`
+    /// therefore still asserts on a timeline with no travel, where it is the right
+    /// instrument. Here the claims are different ones: the top and bottom rows must end
+    /// up vertically offset from each other, which a symmetric squeeze can never
+    /// produce.
+    #[test]
+    fn record_the_lean() {
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        // Where the window's left edge sits. The pill is dragged across it, so the
+        // contact depth rises and falls as the travel carries it over the line.
+        const EDGE_X: f64 = 150.0;
+        let mut frame = 0;
+        // The origin the drag has reached. A held drag tracks the pointer 1:1, so the
+        // origin IS the travel the lean is measured from.
+        let mut origin_x = 40.0_f64;
+        // Per frame: the origin and the painted row extents, so the timeline is
+        // asserted rather than only drawn.
+        // origin, lean, (unused)
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+        let mut hold = |state: &Rc<PillState>, frames: usize, dx: f64| {
+            for _ in 0..frames {
+                origin_x += dx;
+                {
+                    let mut rig = state.boundary.borrow_mut();
+                    // A held drag reports the pill's own origin every frame, which is
+                    // how the real tick does it.
+                    rig.note_travel(origin_x, 0.0, FRAME_SECONDS);
+                    // The window's left edge is crossed when the pill's leading edge
+                    // passes it: the depth is how far past the line the pill has gone,
+                    // and the side being pressed is the pill's right, because the edge
+                    // it meets is on that side.
+                    let leading = origin_x + DICTATION_WINDOW_WIDTH as f64;
+                    let past = ((leading - EDGE_X) / 40.0).clamp(0.0, 1.0);
+                    rig.set_target(rust_pill_shared::boundary::WindowContact {
+                        depth_x: past,
+                        depth_y: 0.0,
+                        toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                        toward_y: 0,
+                    });
+                    rig.advance(200.0, FRAME_SECONDS, false);
+                }
+                // The pill is painted at its resting place for every frame. The travel
+                // is real -- it is what `note_travel` measures the lean from -- but a
+                // sheet whose frames also slide sideways makes the shape the hard thing
+                // to compare, and the shape is the evidence. Only the silhouette moves
+                // here.
+                rows.push((origin_x, painted_lean(state), 0.0));
+                dump(state, &format!("{frame:03}"));
+                frame += 1;
+            }
+        };
+
+        // Rest, then a deliberate drag to the right, across the window's edge.
+        hold(&state, 6, 0.0);
+        // 8px a frame is 480px/s, which is inside the lean band and past the deadzone.
+        hold(&state, 26, 8.0);
+        // A hold at the edge: the travel stops, so the lean decays while the dent stays.
+        hold(&state, 8, 0.0);
+        // Off the edge again.
+        hold(&state, 20, 8.0);
+
+        // What the recording has to show: the shape tilts, which a squeeze cannot do.
+        let skews: Vec<f64> = rows.iter().map(|(_, corners, _)| *corners).collect();
+        let widest = skews.iter().cloned().fold(f64::MIN, f64::max);
+        let narrowest = skews.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(
+            widest - narrowest > 1.2,
+            "the recording must show a shear, saw lean {}..{} over {} frames",
+            narrowest,
+            widest,
+            rows.len()
+        );
+        // Moving *during* the run is what makes it a recording rather than a still, and
+        // it is also the only thing the lean is measured from. Asserted on the origin
+        // the drag reached rather than on the painted rows: a row can move for its own
+        // reasons, and the claim here is that the timeline has motion in it.
+        let span = rows.last().expect("a last frame").0 - rows.first().expect("a first").0;
+        assert!(
+            span.abs() > 100.0,
+            "the recording must travel, the origin moved {span}px"
         );
     }
 

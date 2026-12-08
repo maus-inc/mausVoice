@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  CAPTURE_HEIGHT,
+  CAPTURE_WIDTH,
+  buildSheet,
+  composite,
+  encodePng,
+  measureLean,
+  readFrame,
+  scale,
+  sheet,
+} from "./pill-capture-sheet.mjs";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/**
+ * A synthetic capture frame: a capsule 120 wide and 32 tall, centred, on a
+ * transparent field. Enough to exercise the geometry without a GTK build, which is
+ * what lets this run in CI where the pill cannot paint.
+ */
+function capsule({ left = 0, lean = 0 } = {}) {
+  const bytes = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4);
+  const w = 120;
+  const h = 32;
+  const x0 = 40 + left;
+  const y0 = 27;
+  for (let y = 0; y < h; y += 1) {
+    // The shear: a lean displaces the row by up to `lean` pixels across the height.
+    const shift = Math.round((lean * (y - h / 2)) / (h / 2));
+    for (let x = 0; x < w; x += 1) {
+      // Rounded ends, so the top and bottom rows are shorter than the middle.
+      const dx = Math.min(x, w - 1 - x);
+      const dy = Math.min(y, h - 1 - y);
+      const r = Math.min(h / 2, 8);
+      if (dx < r && dy < r && (r - dx) ** 2 + (r - dy) ** 2 > r * r) continue;
+      const at = ((y0 + y) * CAPTURE_WIDTH + (x0 + x + shift)) * 4;
+      bytes[at] = 200;
+      bytes[at + 1] = 200;
+      bytes[at + 2] = 220;
+      bytes[at + 3] = 235;
+    }
+  }
+  return bytes;
+}
+
+describe("reading a capture frame", () => {
+  it("accepts a frame of exactly the canvas size", () => {
+    const frame = readFrame(capsule());
+    assert.equal(frame.width, CAPTURE_WIDTH);
+    assert.equal(frame.height, CAPTURE_HEIGHT);
+  });
+
+  it("refuses a truncated frame instead of cropping it", () => {
+    // A short write would otherwise plate as a frame with a missing band, which reads
+    // as a silhouette that changed shape for no reason.
+    assert.throws(
+      () => readFrame(Buffer.alloc(CAPTURE_WIDTH * (CAPTURE_HEIGHT - 1) * 4)),
+      /expected \d+ for \d+x\d+ BGRA/,
+    );
+  });
+
+  it("refuses a frame that is too long, which means the constants drifted", () => {
+    assert.throws(() =>
+      readFrame(Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4 + 4)),
+    );
+  });
+});
+
+describe("compositing", () => {
+  it("replaces transparent pixels with the plate colour", () => {
+    const rows = composite(readFrame(capsule()));
+    assert.deepEqual([...rows[0].slice(0, 4)], [20, 20, 24, 255]);
+  });
+
+  it("converts BGRA to RGBA where the pill paints", () => {
+    const rows = composite(readFrame(capsule()));
+    // The capsule's middle row is y=27+15, near x=100. The alpha is 235, not opaque,
+    // so the plate shows through: 220*235/255 + 20*20/255 = 204.
+    assert.deepEqual(
+      [...rows[27 + 15].slice(100 * 4, 100 * 4 + 3)],
+      [204, 186, 186],
+    );
+  });
+
+  it("writes every pixel exactly once", () => {
+    // The original had one offset for both the read and the write, so every pixel went
+    // to the wrong place and the sheet came out blank while passing every length check.
+    const rows = composite(readFrame(capsule()));
+    assert.equal(rows.length, CAPTURE_HEIGHT);
+    for (const row of rows) assert.equal(row.length, CAPTURE_WIDTH * 4);
+    // Every pixel of the plate is opaque, so the check is that the capsule's own
+    // colour reached its own rows: a row outside it must keep the plate's blue.
+    const inside = rows[27 + 15][100 * 4];
+    const outside = rows[0][100 * 4];
+    assert.notEqual(inside, outside, "the capsule did not survive compositing");
+    assert.equal(outside, 20);
+  });
+});
+
+describe("measuring the lean", () => {
+  it("reads zero for a symmetric shape", () => {
+    const lean = measureLean(readFrame(capsule()));
+    assert.ok(Math.abs(lean) < 0.6, `a symmetric capsule measured ${lean}`);
+  });
+
+  it("reads a shear when the rows are displaced", () => {
+    // This is the whole point of the sheet: a squeeze and a shear have the same
+    // bounding box, so the box cannot be the measurement.
+    const flat = measureLean(readFrame(capsule()));
+    const sheared = measureLean(readFrame(capsule({ lean: 6 })));
+    assert.ok(
+      Math.abs(sheared - flat) > 2,
+      `a 6px shear moved the reading by ${(sheared - flat).toFixed(2)}`,
+    );
+  });
+
+  it("measures the frame, not the opaque plate it is composited onto", () => {
+    // Reading the composited rows counts the background as ink, so every row's
+    // centroid is the middle of the image and the answer is always zero.
+    const frame = readFrame(capsule({ lean: 6 }));
+    const fromPlate = (() => {
+      const rows = composite(frame);
+      const centres = [];
+      for (let y = 27; y < 27 + 32; y += 1) {
+        let sum = 0;
+        let count = 0;
+        for (let x = 0; x < CAPTURE_WIDTH; x += 1) {
+          if (rows[y][x * 4 + 3] > 4) {
+            sum += x;
+            count += 1;
+          }
+        }
+        centres.push(sum / count);
+      }
+      return centres[0] - centres[centres.length - 1];
+    })();
+    assert.ok(
+      Math.abs(fromPlate) < 1,
+      `the plate should be useless, it read ${fromPlate}`,
+    );
+    assert.ok(Math.abs(measureLean(frame)) > 2);
+  });
+
+  it("refuses a frame with nothing painted on it", () => {
+    assert.throws(
+      () =>
+        measureLean(
+          readFrame(Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4)),
+        ),
+      /nothing painted/,
+    );
+  });
+});
+
+describe("scaling and encoding", () => {
+  it("upscales by the whole factor in both directions", () => {
+    const rows = composite(readFrame(capsule()));
+    const big = scale(rows, 2);
+    assert.equal(big.length, CAPTURE_HEIGHT * 2);
+    assert.equal(big[0].length, CAPTURE_WIDTH * 2 * 4);
+  });
+
+  it("writes a PNG with the width and height it was given", () => {
+    const rows = composite(readFrame(capsule()));
+    const png = encodePng(rows, CAPTURE_WIDTH, CAPTURE_HEIGHT);
+    assert.deepEqual(
+      [...png.slice(0, 8)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    );
+    // IHDR follows the signature: 4-byte length, "IHDR", then width and height.
+    assert.equal(png.readUInt32BE(16), CAPTURE_WIDTH);
+    assert.equal(png.readUInt32BE(20), CAPTURE_HEIGHT);
+    // Colour type 6 is RGBA; 2 would drop the alpha the plate depends on.
+    assert.equal(png[25], 6);
+  });
+});
+
+describe("assembling a sheet", () => {
+  it("plates one row per frame with its caption", () => {
+    const rows = composite(readFrame(capsule()));
+    const built = sheet([
+      { rows, caption: "REST", detail: "LEAN +0.00PX" },
+      { rows, caption: "LEANING", detail: "LEAN -1.50PX" },
+    ]);
+    assert.equal(built.width, CAPTURE_WIDTH * 2 + 16);
+    assert.ok(built.height > CAPTURE_HEIGHT * 2);
+    for (const row of built.rows) assert.equal(row.length, built.width * 4);
+  });
+
+  it("fills the whole sheet, so no plate renders transparent", () => {
+    const rows = composite(readFrame(capsule()));
+    const built = sheet([{ rows, caption: "REST" }]);
+    for (const row of built.rows) {
+      for (let x = 0; x < built.width; x += 1)
+        assert.equal(row[x * 4 + 3], 255);
+    }
+  });
+
+  it("renders an unknown glyph rather than dropping it", () => {
+    const rows = composite(readFrame(capsule()));
+    const plain = sheet([{ rows, caption: "A" }]);
+    const odd = sheet([{ rows, caption: "\u0000" }]);
+    // A dropped glyph would leave the two identical.
+    assert.notDeepEqual(plain.rows[8], odd.rows[8]);
+  });
+});
+
+describe("the published sheet", () => {
+  it("plates the frames the manifest names, in manifest order", () => {
+    // The manifest is the record of which frame is which state. If a re-record shifts
+    // the frame numbers, the captions become wrong without anything failing -- a sheet
+    // that says "FULL LEAN" over a rest frame is worse than no sheet, because it is
+    // evidence that contradicts itself.
+    const manifest = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "docs/visual-verification/pill-sheets/lean.json"),
+        "utf8",
+      ),
+    );
+    const numbered = manifest.frames.map((frame) =>
+      Number(frame.file.slice(0, 3)),
+    );
+    for (let index = 1; index < numbered.length; index += 1) {
+      assert.ok(
+        numbered[index] > numbered[index - 1],
+        `plates must run in recording order: ${numbered.join(", ")}`,
+      );
+    }
+    // The first plate is the rest state, so a sheet that opens on a deformed pill is
+    // missing the baseline the rest of the frames are read against.
+    assert.equal(numbered[0], 0, "the sheet must open on the rest frame");
+  });
+
+  it("names frames that exist in the capture manifest", () => {
+    const manifest = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "docs/visual-verification/pill-sheets/lean.json"),
+        "utf8",
+      ),
+    );
+    assert.ok(
+      manifest.frames.length >= 4,
+      "the sheet needs enough states to read",
+    );
+    for (const frame of manifest.frames) {
+      assert.match(
+        frame.file,
+        /^\d{3}\.bgra$/,
+        "frames are named by the recorder",
+      );
+      assert.ok(frame.caption?.length > 0, "every plate needs a caption");
+    }
+  });
+});

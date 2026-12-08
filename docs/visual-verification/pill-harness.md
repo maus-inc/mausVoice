@@ -234,17 +234,33 @@ differ, and a reviewer should know them before reading a frame:
   instead by the raster of the draw pass in
   `docs/assets/pill-window-boundary-deformation.png`.
 
-  Its provenance, stated so it can be reproduced rather than assumed: the test
-  `painted_deformation_tests` in `packages/rust_gtk_pill` renders each frame with
-  `crate::draw::draw_all` onto a Cairo ARGB32 surface and asserts its measured
-  silhouette. With `PILL_CAPTURE_DIR` set it also writes each frame as raw
-  little-endian BGRA (`<name>.bgra`, `DICTATION_WINDOW_WIDTH` x
-  `DICTATION_WINDOW_HEIGHT`). Nothing in the repository converts that to a PNG:
-  the PNG is a labelled contact sheet assembled from those frames by hand, one
-  silhouette per state, and no script in this tree regenerates it. Treat the PNG
-  as evidence of what the draw pass produced, and treat `PILL_CAPTURE_DIR` plus
-  the asserted silhouette as the reproducible part. State the limitation in the
-  pull request rather than captioning such a clip as the feature.
+  Its provenance: the test `record_the_lean` in `painted_deformation_tests`
+  (`packages/rust_gtk_pill`) drives the real `BoundaryRig` at 60 Hz through a drag
+  that travels, meets a window edge, holds, and moves on. Each frame is rendered by
+  `crate::draw::draw_all` onto a Cairo ARGB32 surface, with `PILL_CAPTURE_DIR` set it
+  is written as raw little-endian BGRA (`<name>.bgra`, `DICTATION_WINDOW_WIDTH` x
+  `DICTATION_WINDOW_HEIGHT`), and its silhouette is asserted rather than assumed.
+
+  `scripts/verify/pill-capture-sheet.mjs` converts those frames to the published PNG,
+  from `docs/visual-verification/pill-sheets/lean.json`, which names the
+  frames and their captions. The conversion used to be done by hand and no script
+  regenerated it, which meant a re-record was a redraw and the image could go stale
+  with no gate to notice. To reproduce:
+
+  ```
+  PILL_CAPTURE_DIR=$PWD/target/lean cargo test --locked -p rust_gtk_pill record_the_lean
+  node scripts/verify/pill-capture-sheet.mjs target/lean \
+    docs/visual-verification/pill-sheets/lean.json \
+    docs/assets/pill-window-boundary-deformation.png
+  ```
+
+  Each plate carries the **measured** lean for its own frame, computed by the script
+  from the pixels it is about to draw, not copied from a log. That number is on the
+  sheet because the shape is subtle by design -- `CONTOUR_MAX_LEAN` is 9% of the short
+  side, under 3px at full engagement and about 1px at an ordinary drag -- so a caption
+  reading only "leaning" would invite the conclusion that nothing happens. The top and
+  bottom quarters of the ink have horizontal centroids, and a shear moves them apart
+  while a symmetric squeeze leaves them coincident; that difference is the number.
 
 Stage text is laid out with Pango, so Chinese and Korean fall back to the Noto CJK
 faces, as on a desktop. Those faces are not vendored and `doctor` does not check them: a

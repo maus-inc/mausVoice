@@ -3750,6 +3750,87 @@ mod tests {
         assert!(influence.scale_x < 1.0);
     }
 
+    /// §10 asks for "the pill crossing between monitors while near a window boundary".
+    ///
+    /// The composability tests cover two *sources* on one monitor and two axes at one
+    /// instant. Neither covers the transition: the window half is measured against the
+    /// monitor the pill is on, so the same absolute window rectangle is a boundary from
+    /// one display and not from the other. That is the property worth pinning, because a
+    /// checker comparing absolute coordinates would agree with itself and still be wrong.
+    #[test]
+    fn crossing_a_monitor_seam_re_measures_the_window_against_the_new_monitor() {
+        // Two displays side by side. The window's right edge is at 1800, on the left one.
+        let left = rect(0.0, 0.0, 1920.0, 1080.0);
+        let right = rect(1920.0, 0.0, 1920.0, 1080.0);
+        let window = rect(1000.0, 300.0, 800.0, 600.0);
+        // The pill straddling that edge, 28px past it.
+        let straddling = rect(1772.0, 700.0, 48.0, 24.0);
+        let on_left = boundary_influence(straddling, Some(WindowCover::of(window)), left, false);
+        assert!(
+            on_left.deformed(),
+            "the window's right edge is a boundary while the pill is on its display"
+        );
+        // The identical pill geometry, measured against the other monitor. The window
+        // stops at 1800 and that monitor starts at 1920, so there is nothing to meet --
+        // and the answer must be rest rather than the same contact scaled differently.
+        let on_right = boundary_influence(straddling, Some(WindowCover::of(window)), right, false);
+        assert_eq!(
+            on_right,
+            BoundaryInfluence::at_rest(),
+            "a window that ends before the pill's monitor begins is not a boundary"
+        );
+        // Which means the crossing itself is continuous in the only sense this layer can
+        // promise: once the pill is past the seam, the window it left contributes
+        // nothing, so the monitor change cannot add a step of its own. §7's "no
+        // discontinuities when switching between environmental boundaries", measured at
+        // the instant the switched-to monitor disagrees with the switched-from one.
+        for x in [1920.0, 1921.0, 1960.0] {
+            assert_eq!(
+                boundary_influence(
+                    rect(x, 700.0, 48.0, 24.0),
+                    Some(WindowCover::of(window)),
+                    right,
+                    false
+                ),
+                BoundaryInfluence::at_rest(),
+                "past the seam the window is behind the pill, at x={x}"
+            );
+        }
+    }
+
+    /// A window minimised or closed under the pill takes its boundary with it.
+    ///
+    /// §10 lists both cases. They reach this layer the same way: the adapter's walk
+    /// stops answering for that window, so the next poll supplies `None` rather than a
+    /// rectangle. What must not happen is the last rectangle being held -- the pill
+    /// would keep deforming toward an edge that is no longer on screen, and it would
+    /// keep doing it indefinitely, which is the "animation that continues after the pill
+    /// returns to rest" §7 rules out.
+    #[test]
+    fn a_window_that_closes_under_the_pill_releases_the_contact() {
+        let (pill, window) = crossing_left_edge(20.0);
+        let met = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false);
+        assert!(
+            met.deformed(),
+            "the edge is a boundary while the window exists"
+        );
+        // The window is closed or minimised: the walk now answers nothing.
+        let gone = boundary_influence(pill, None, MONITOR, false);
+        assert_eq!(
+            gone,
+            BoundaryInfluence::at_rest(),
+            "a boundary the adapter can no longer see must not be held"
+        );
+        // And it stays released on every later frame, rather than decaying toward the
+        // edge it remembers.
+        for _ in 0..5 {
+            assert_eq!(
+                boundary_influence(pill, None, MONITOR, false),
+                BoundaryInfluence::at_rest()
+            );
+        }
+    }
+
     #[test]
     fn a_window_from_another_space_is_not_a_boundary() {
         // A window on a display that is no longer connected, or a snapshot in a
