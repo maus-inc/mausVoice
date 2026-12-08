@@ -1160,3 +1160,141 @@ test("the status templates are listed once each", () => {
     "no pattern appears twice",
   );
 });
+
+test("an offer of help does not disarm a defect report", () => {
+  // `still return` sat in `explicitDisagreement`, which made this a rejection and skipped
+  // the deflection exception. "It still returns zero." is a result; "Let me know if you
+  // want more detail." is the offer of help the exception exists for. The result has to
+  // be a verb form -- still returns, still drops, still panics -- not the base form,
+  // which is what let the hedge through.
+  const cases = [
+    [
+      "It still returns zero. Let me know if you want more detail.",
+      "disagrees",
+    ],
+    [
+      "It still drops the trailing byte. Let me know if you want more detail.",
+      "disagrees",
+    ],
+    ["Still not fixed. Let me know if you want more detail.", "disagrees"],
+    // The stall formula is unchanged: a question and a hedge on the button.
+    [
+      "What would you like me to do with comment `4`? I'm not marking the finding as addressed.",
+      "comment",
+    ],
+  ];
+  for (const [body, expected] of cases) {
+    assert.equal(verdictOf(body), expected, body);
+  }
+});
+
+test("naming one note does not answer another that opens the same way", () => {
+  // `namesTheNote`'s comment said "the author plus a shorter excerpt" and the code did
+  // neither: it matched a bare 24-character prefix with no author test. Two findings that
+  // share an opening were one answer away from both counting as closed, and the second
+  // finding would go unread -- the exact failure the association rule was added to stop.
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 1,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "The controller index is out of range on teardown.",
+      },
+      {
+        id: 2,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:01Z",
+        body: "The controller index is out of sync after resize.",
+      },
+      {
+        // Names the author and quotes the opening both notes share, then answers only
+        // the first. Under the old bare-24-character test this marked *both* answered.
+        id: 3,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-02T00:00:00Z",
+        body: "@coderabbitai[bot] The controller index is in range now. See #1.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.unaddressedIssueComments.length,
+    1,
+    "the note that was not named is still open",
+  );
+  assert.equal(
+    report.unaddressedIssueComments[0].id,
+    2,
+    "and it is the second one",
+  );
+});
+
+test("an approval that asks for work is still a finding", () => {
+  // Short, no path, no severity word: this survived every test in `isBareApproval` and was
+  // discarded. An approval that also asks for something is exactly the case where the
+  // state is most misleading, so a request has to count as substance.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 41,
+        user: { login: "a-human-reviewer" },
+        state: "APPROVED",
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "LGTM, but please add retry coverage.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.unaddressedReviewBodies.length,
+    1,
+    "the request survives the approval",
+  );
+
+  // Without the `please`: the request words are the only signal left, so this is the case
+  // that fails if the list is trimmed to the politeness words it started with.
+  const implied = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 43,
+        user: { login: "a-human-reviewer" },
+        state: "APPROVED",
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "LGTM, though I would cover the resize path.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    implied.unaddressedReviewBodies.length,
+    1,
+    "a request without a politeness word is still a request",
+  );
+
+  // And the bare approvals it was written for still drop out.
+  for (const body of ["LGTM", "Ship it.", "Looks good to me."]) {
+    const bare = coverage({
+      comments: [],
+      reviews: [
+        {
+          id: 42,
+          user: { login: "a-human-reviewer" },
+          state: "APPROVED",
+          submitted_at: "2026-12-01T00:00:00Z",
+          body,
+        },
+      ],
+      me: "Owie6789",
+    });
+    assert.equal(
+      bare.unaddressedReviewBodies.length,
+      0,
+      `a bare approval is not a finding: ${body}`,
+    );
+  }
+});

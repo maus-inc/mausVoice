@@ -245,12 +245,22 @@ function namesTheNote(answerBody, note) {
   // A quote of the note's opening, long enough not to match by accident. Fourteen
   // characters is roughly two words and holds no wording that appears in a summary.
   if (head.length >= 14 && answer.includes(head)) return true;
-  // The author plus a shorter excerpt. A reply that names the author and quotes any
-  // distinctive run of the finding is answering that finding.
-  return (
-    head.length >= 14 &&
-    answer.toLowerCase().includes(head.slice(0, 24).toLowerCase())
-  );
+  // The author plus a distinctive run. The comment above claimed this from the start and
+  // the code never did it: it matched a bare 24-character prefix against every answer,
+  // with no author test at all. Twenty-four characters is not distinctive -- two findings
+  // that open "The controller index is out of" and "The controller index is out of sync"
+  // share it -- so answering one marked the other answered too. The author has to be
+  // named *and* the run has to be long enough that a shared opening is not enough.
+  // Two shapes reach this function: the mapped finding objects built here, which carry
+  // `author`, and the raw API comments, whose author is `user.login`. Reading only
+  // `note.author` silently returned false for every issue comment -- the check looked
+  // like it worked and answered nothing, which is the same failure it was added to
+  // prevent.
+  const author = String(note.author ?? note.user?.login ?? "").toLowerCase();
+  if (!author) return false;
+  const namesAuthor = answer.toLowerCase().includes(author);
+  const run = head.slice(0, 40).toLowerCase();
+  return namesAuthor && run.length >= 24 && answer.toLowerCase().includes(run);
 }
 
 /**
@@ -295,6 +305,17 @@ function isBareApproval(review) {
     return false;
   if (
     /\b(?:bug|leak|panic|regress|fail|broken|wrong|should|must|need|missing|risk|issue)\b/i.test(
+      opening,
+    )
+  ) {
+    return false;
+  }
+  // An imperative or a request is a finding even when the approval is warm. "LGTM, but
+  // please add retry coverage." is short, carries no path and names no severity word, so
+  // it survived the tests above and was discarded -- an approval that also asks for work
+  // is the one shape where the state is most misleading.
+  if (
+    /\b(?:please|kindly|consider|suggest|recommend|add|adds|remove|rename|replace|update|fix|handle|guard|test|cover|document)\b/i.test(
       opening,
     )
   ) {
@@ -671,8 +692,14 @@ export function verdictOf(body) {
   // "the finding remains" is disagreement whether or not the writer also handed off
   // resolution, so it is tested apart from `disagree`: folding it in let "The finding
   // remains. I will leave thread resolution to a maintainer." pass as a comment.
+  // The hedge is not a rejection. `still return` was in this list, so "It still returns
+  // zero. Let me know if you want more detail." counted as an assertion that something
+  // was still wrong and the deflection exception was skipped -- but "let me know if you
+  // want more detail" is an offer of help, which is exactly what the exception is for.
+  // A statement of a defect is a *result*: "still returns zero", "still drops the tail",
+  // "still panics". Verb forms that describe what the code does, not what it might.
   const explicitDisagreement =
-    /still not (fixed|addressed)|needs (one )?correction|one correction|does not verify|finding remains|finding therefore remains|still needs|not resolved|reopen/i;
+    /still not (fixed|addressed)|needs (one )?correction|one correction|does not verify|finding remains|finding therefore remains|still needs|not resolved|reopen|still (?:returns|returned|drops|dropped|panics|panicked|fails|failed|leaks|leaked|throws|threw)\b/i;
   // "I'm not marking it as addressed" is a disagreement when the bot means it and a
   // stall when the bot is asking which finding it is. Six of the seven disagreements on
   // this PR were the stall: a repair reply to a review request that had no question in
