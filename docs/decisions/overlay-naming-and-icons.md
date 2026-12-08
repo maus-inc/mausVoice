@@ -208,7 +208,7 @@ usable.
 | `styling/AppStylingRow.tsx` | Per-app paste keybind menu; a Chromium component harness verified keyboard opening, geometry and Escape/focus return in both themes at 360 × 380. Selection and native persistence remain unverified. |
 | `styling/ManualAddStyle.tsx` | Managed and last-selected explanations are visible in the menu item, not only on its pointer-only icons. Chromium component checks covered keyboard navigation and geometry in both themes. |
 | `styling/ManualStylingRow.tsx` | The managed-style explanation is now a named status button; Chromium component checks covered focus, click and Escape in both themes. |
-| `styling/StylingDialog.tsx` | The managed-style explanation is now a named status button, separate from the dialog's accessible title. Chromium component checks covered focus and Escape in both themes; edit-style tooltip still needs its own interactive check. |
+| `styling/StylingDialog.tsx` | The managed-style explanation is now a named status button, separate from the dialog's accessible title. Chromium component checks covered focus and Escape in both themes. The Edit style button's tooltip also appeared on keyboard focus; Escape dismissed both that label tooltip and the dialog. |
 | `tones/ToneSelect.tsx` | The explanation for a non-editable global style is visible within its option. Chromium component checks covered geometry and Escape in both themes. |
 | `transcriptions/RetranscribeDialog.tsx` and `TranscriptionsPage.tsx` | Style and language selects in Retranscribe and Import audio; Chromium keyboard, focus and paper geometry are recorded in `overlay-interaction-evidence.md`. |
 | `transcriptions/TranscriptionOptionsMenu.tsx` | Copy, retranscribe and options tooltips; also a menu. |
