@@ -42,6 +42,63 @@ type ProtectedPattern = {
   find?: (text: string) => ReadonlyArray<{ start: number; end: number }>;
 };
 
+const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+-]/u;
+const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
+
+/**
+ * Where the domain that starts at `from` ends, or null when it is not one. A
+ * domain needs at least two labels, and it ends on the last character that is
+ * not a hyphen, because the address has to end on a word character.
+ */
+const domainEnd = (text: string, from: number): number | null => {
+  let cursor = from;
+  let labels = 0;
+  let lastEnd = -1;
+  for (;;) {
+    let raw = cursor;
+    while (raw < text.length && EMAIL_DOMAIN_CHAR.test(text.charAt(raw))) {
+      raw += 1;
+    }
+    // An empty label ends the domain, so a trailing dot is not part of it.
+    if (raw === cursor) break;
+    labels += 1;
+    let word = raw;
+    while (word > cursor && text.charAt(word - 1) === "-") word -= 1;
+    lastEnd = word;
+    if (text.charAt(raw) !== ".") break;
+    cursor = raw + 1;
+  }
+  return labels >= 2 ? lastEnd : null;
+};
+
+/**
+ * Email addresses, found with a scan anchored on each `@`.
+ *
+ * An address is `<local part>@<label>.<label>`, and each half stops at a
+ * character it cannot hold, so one pass from the `@` decides it. The pattern
+ * this replaces had to try every start in a run of dots, because a dot also
+ * ends a word there, and every failed start scanned the rest of the run.
+ */
+const emailSpans = (
+  text: string,
+): ReadonlyArray<{ start: number; end: number }> => {
+  const spans: Array<{ start: number; end: number }> = [];
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    let start = at;
+    while (start > 0 && EMAIL_LOCAL_CHAR.test(text.charAt(start - 1))) {
+      start -= 1;
+    }
+    // A local part opens on a word character, so a leading dot or sign is not
+    // part of the address.
+    while (start < at && !/[\p{L}\p{N}_]/u.test(text.charAt(start))) {
+      start += 1;
+    }
+    const end = domainEnd(text, at + 1);
+    if (start < at && end !== null) spans.push({ start, end });
+  }
+  return spans;
+};
+
 /** A quote opens a phrase only after whitespace or an opening bracket. */
 const QUOTE_OPENS_AFTER = /[\s([{"“‘]/u;
 /** A quote closes a phrase only before whitespace, punctuation or the end. */
@@ -194,10 +251,7 @@ const FILENAME_RE = new RegExp(
 const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "url", pattern: /\bhttps?:\/\/[^\s<>"'`]+/giu },
   { kind: "url", pattern: /\bwww\.[^\s<>"'`]+/giu },
-  {
-    kind: "email",
-    pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
-  },
+  { kind: "email", find: emailSpans },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
   // No length cap. A quoted passage longer than the cap was left to the

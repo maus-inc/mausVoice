@@ -64,6 +64,32 @@ describe("findProtectedSpans", () => {
     expect(spans.map((span) => span.kinds[0])).toEqual(["email", "file-path"]);
   });
 
+  it("protects an address that follows a long run of dots", () => {
+    const text = `${"a.".repeat(2000)}mail me@a.com now`;
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "me@a.com",
+    );
+  });
+
+  it("keeps a trailing dot out of the address", () => {
+    const text = "write to ops@mail.example.co.uk. then stop";
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "ops@mail.example.co.uk",
+    );
+  });
+
+  it("does not read a bare host as an email address", () => {
+    const spans = findProtectedSpans("mail me@localhost now", []);
+
+    expect(spans.some((span) => span.kinds.includes("email"))).toBe(false);
+  });
+
   it("gives a plain match its single kind", () => {
     const spans = findProtectedSpans("read /tmp/x.json", []);
 
