@@ -166,6 +166,17 @@ describe("scaling and encoding", () => {
     assert.equal(big[0].length, CAPTURE_WIDTH * 2 * 4);
   });
 
+  it("gives every output row its own buffer", () => {
+    // A scale that pushed one buffer twice would still pass the length checks above,
+    // because both slots would report the right length. The difference only shows when
+    // a caller writes to one row, which the sheet does not do today -- so this asserts
+    // the aliasing directly rather than waiting for a caller to depend on it.
+    const big = scale(composite(readFrame(capsule())), 2);
+    assert.notEqual(big[0], big[1], "two output rows share one buffer");
+    big[0][0] = 251;
+    assert.notEqual(big[1][0], 251, "writing one output row changed another");
+  });
+
   it("writes a PNG with the width and height it was given", () => {
     const rows = composite(readFrame(capsule()));
     const png = encodePng(rows, CAPTURE_WIDTH, CAPTURE_HEIGHT);

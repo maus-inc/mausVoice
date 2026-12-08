@@ -135,7 +135,11 @@ export function scale(rows, factor) {
         row.copy(wide, (x * factor + k) * 4, x * 4, x * 4 + 4);
       }
     }
-    for (let k = 0; k < factor; k += 1) out.push(wide);
+    // One copy per output row. Pushing `wide` itself would put the same Buffer in two
+    // slots, so a caller that edited one output row would silently edit the other --
+    // nothing in this file writes to an output row, and that is exactly the kind of
+    // guarantee that stops being true later.
+    for (let k = 0; k < factor; k += 1) out.push(Buffer.from(wide));
   }
   return out;
 }
