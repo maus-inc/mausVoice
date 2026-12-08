@@ -1,6 +1,7 @@
 import { Globe, Trash2 } from "lucide-react";
-import { IconButton, Tooltip } from "@mui/material";
-import { FormattedMessage, useIntl } from "react-intl";
+import { IconButton } from "@mui/material";
+import { useIntl } from "react-intl";
+import { StatusTooltip } from "../common/StatusTooltip";
 
 /**
  * Global terms are organization-managed. The disabled badge is the only
@@ -20,18 +21,13 @@ export const DictionaryRowActions = ({
 
   if (isGlobal) {
     return (
-      <Tooltip
-        disableInteractive
-        title={
-          <FormattedMessage defaultMessage="This term is managed by your organization." />
-        }
+      <StatusTooltip
+        label={intl.formatMessage({
+          defaultMessage: "This term is managed by your organization.",
+        })}
       >
-        <span>
-          <IconButton size="small" disabled>
-            <Globe size={16} strokeWidth={1.9} />
-          </IconButton>
-        </span>
-      </Tooltip>
+        <Globe size={16} strokeWidth={1.9} aria-hidden />
+      </StatusTooltip>
     );
   }
 

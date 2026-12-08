@@ -97,10 +97,22 @@ export function ManualAddStyle() {
             <StyleSelectionIcon active={isActive} lastActive={isLastActive} />
           ),
           title: (
-            <Typography variant="body2" noWrap>
+            <Typography component="span" variant="body2" noWrap>
               {tone.name}
             </Typography>
           ),
+          subtitle:
+            isGlobal || isLastActive ? (
+              <>
+                {isGlobal && (
+                  <FormattedMessage defaultMessage="This style is managed by your organization." />
+                )}
+                {isGlobal && isLastActive ? " " : null}
+                {isLastActive && (
+                  <FormattedMessage defaultMessage="At least one style must be selected." />
+                )}
+              </>
+            ) : undefined,
           checked: isActive,
           trailing: isGlobal ? (
             <Tooltip

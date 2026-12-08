@@ -110,6 +110,21 @@ describe("ToneSelect off-state labels", () => {
     expect(option("Polished")).toBe("Polished");
   });
 
+  it("shows the managed-style restriction as part of the option", () => {
+    setAppState((state) => ({
+      ...state,
+      toneById: {
+        ...state.toneById,
+        "my-style": { ...CUSTOM, isGlobal: true },
+      },
+    }));
+    render(false);
+    openMenu();
+    expect(option("Project update")).toContain(
+      "This is a global style and cannot be edited",
+    );
+  });
+
   it("leaves every option unlabelled once post-processing is on", () => {
     render(false);
     openMenu();

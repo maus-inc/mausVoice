@@ -187,7 +187,7 @@ usable.
 | `common/OverflowTypography.tsx` | Reveals clipped text on hover and keyboard focus. Standalone text and clickable `ListTile` rows were checked in a Chromium component harness; actual routes and native Tauri remain unverified. |
 | `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
-| `dictionary/DictionaryRowActions.tsx` | Explains global dictionary entries. |
+| `dictionary/DictionaryRowActions.tsx` | The organization-managed explanation was hover-only on a disabled icon. It is now a named, keyboard- and click-operable status button; Chromium component checks covered both themes. |
 | `home/ActivityHeatmap.tsx` | Per-day activity tooltip. |
 | `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
 | `home/HomeAnalyticsGrid.tsx` | Speed metric tooltip. |
@@ -206,10 +206,10 @@ usable.
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
 | `settings/SettingSummaryRow.tsx` | Conditionally displays setting information. |
 | `styling/AppStylingRow.tsx` | Per-app paste keybind menu; a Chromium component harness verified keyboard opening, geometry and Escape/focus return in both themes at 360 × 380. Selection and native persistence remain unverified. |
-| `styling/ManualAddStyle.tsx` | Style action and global-style tooltips. |
-| `styling/ManualStylingRow.tsx` | Global-style tooltip. |
-| `styling/StylingDialog.tsx` | Global-style and edit-style tooltips. |
-| `tones/ToneSelect.tsx` | Explains why a global style cannot be edited. |
+| `styling/ManualAddStyle.tsx` | Managed and last-selected explanations are visible in the menu item, not only on its pointer-only icons. Chromium component checks covered keyboard navigation and geometry in both themes. |
+| `styling/ManualStylingRow.tsx` | The managed-style explanation is now a named status button; Chromium component checks covered focus, click and Escape in both themes. |
+| `styling/StylingDialog.tsx` | The managed-style explanation is now a named status button, separate from the dialog's accessible title. Chromium component checks covered focus and Escape in both themes; edit-style tooltip still needs its own interactive check. |
+| `tones/ToneSelect.tsx` | The explanation for a non-editable global style is visible within its option. Chromium component checks covered geometry and Escape in both themes. |
 | `transcriptions/RetranscribeDialog.tsx` and `TranscriptionsPage.tsx` | Style and language selects in Retranscribe and Import audio; Chromium keyboard, focus and paper geometry are recorded in `overlay-interaction-evidence.md`. |
 | `transcriptions/TranscriptionOptionsMenu.tsx` | Copy, retranscribe and options tooltips; also a menu. |
 | `preview/PreviewRoot.tsx` | Preview-only toolbar tooltip, not shipped desktop UI. |

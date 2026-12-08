@@ -11,9 +11,11 @@ import {
   Typography,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
+import { useId } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { StatusTooltip } from "../common/StatusTooltip";
 
 const closeStylingDialog = () => {
   produceAppState((draft) => {
@@ -23,6 +25,7 @@ const closeStylingDialog = () => {
 
 export const StylingDialog = () => {
   const intl = useIntl();
+  const titleId = useId();
   const viewingToneId = useAppStore((state) => state.tones.viewingToneId);
   const tone = useAppStore((state) =>
     viewingToneId ? getRec(state.toneById, viewingToneId) : null,
@@ -39,7 +42,13 @@ export const StylingDialog = () => {
   };
 
   return (
-    <Dialog open={isOpen} onClose={closeStylingDialog} maxWidth="sm" fullWidth>
+    <Dialog
+      open={isOpen}
+      onClose={closeStylingDialog}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby={titleId}
+    >
       <DialogTitle>
         <Stack
           direction="row"
@@ -48,7 +57,7 @@ export const StylingDialog = () => {
             justifyContent: "space-between",
           }}
         >
-          {tone?.name}
+          <span id={titleId}>{tone?.name}</span>
           <Stack
             direction="row"
             spacing={0.5}
@@ -57,14 +66,13 @@ export const StylingDialog = () => {
             }}
           >
             {isGlobal && (
-              <Tooltip
-                disableInteractive
-                title={
-                  <FormattedMessage defaultMessage="This style is managed by your organization." />
-                }
+              <StatusTooltip
+                label={intl.formatMessage({
+                  defaultMessage: "This style is managed by your organization.",
+                })}
               >
-                <PublicOutlined fontSize="small" color="disabled" />
-              </Tooltip>
+                <PublicOutlined fontSize="small" aria-hidden />
+              </StatusTooltip>
             )}
             {!isGlobal && !isSystem && (
               <Tooltip

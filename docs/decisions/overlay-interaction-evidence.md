@@ -344,3 +344,25 @@ In both schemes, Tab reached each chip, its tooltip appeared, Escape dismissed
 it, and the next Tab reached the following button. A component test covers both
 descriptions and Escape. The chips remain hidden at the existing extra-small
 breakpoint; actual pairing and routing were not exercised.
+
+## Managed dictionary and style status
+
+The organization-managed badges in dictionary rows, manual style rows and the
+style dialog were disabled or non-focusable, leaving their explanations available
+only on hover. They now use named status buttons that open the explanation on
+focus or click. At 360 × 380 in Chromium component fixtures, each showed a
+2px keyboard focus outline and the explanation in light and dark; Escape closed
+the tooltip while retaining focus. In the style dialog, the first Escape now
+closes only the tooltip rather than also dismissing the dialog; the second
+Escape dismisses the dialog. The dialog remains named by the style title, not
+the status button. Tests cover the dictionary button, dialog naming and the two
+Escape presses. These checks do not establish native Tauri behavior or actual
+organization provisioning.
+
+In the manual style menu, the managed and last-selected restrictions were also
+attached only to icons. They are now visible in the relevant item's supporting
+text. In the style selector, the global-style edit restriction is visible in
+its option. Chromium fixtures at 360 × 380 in both schemes confirmed menu item
+keyboard focus, visible explanation text, no horizontal overflow and Escape
+focus return. Component tests cover both descriptions and selected state. Real
+organization-managed styles and actual selection persistence remain unverified.

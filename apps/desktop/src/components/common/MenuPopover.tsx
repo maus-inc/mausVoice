@@ -26,6 +26,8 @@ export type MenuPopoverListItem = {
   id: string;
   kind: "listItem";
   title?: React.ReactNode;
+  /** Optional supporting text, visible and announced with the item. */
+  subtitle?: React.ReactNode;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
   /** A separate focusable action alongside the primary menu item. */
@@ -205,6 +207,7 @@ function MenuPopoverItemRend({
         ariaChecked={item.checked}
         leading={item.leading}
         title={item.title}
+        subtitle={item.subtitle}
         trailing={item.trailing}
         disabled={item.disabled}
         onClick={(e) => item.onClick?.({ close, closeThen, event: e })}

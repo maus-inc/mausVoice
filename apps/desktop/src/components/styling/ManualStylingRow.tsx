@@ -6,14 +6,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import {
-  Box,
-  IconButton,
-  Radio,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Radio, Stack, Typography } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import type { Tone } from "@maus-inc/types";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
@@ -35,6 +28,7 @@ import {
 } from "../../utils/tone.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ListTile } from "../common/ListTile";
+import { StatusTooltip } from "../common/StatusTooltip";
 import { prepareStyleDeleteFocus } from "./style-delete-focus";
 import {
   MenuPopoverBuilder,
@@ -246,18 +240,13 @@ const ToneRowTrailing = ({
       }}
     >
       {isGlobal && (
-        <Tooltip
-          disableInteractive
-          title={
-            <FormattedMessage defaultMessage="This style is managed by your organization." />
-          }
+        <StatusTooltip
+          label={intl.formatMessage({
+            defaultMessage: "This style is managed by your organization.",
+          })}
         >
-          <span>
-            <IconButton size="small" disabled>
-              <Globe size={16} strokeWidth={1.9} />
-            </IconButton>
-          </span>
-        </Tooltip>
+          <Globe size={16} strokeWidth={1.9} aria-hidden />
+        </StatusTooltip>
       )}
       <MenuPopoverBuilder items={menuItems}>
         {({ ref, open, isOpen }) => (

@@ -65,6 +65,15 @@ const ToneOptionLabel = ({
     >
       <Stack sx={{ minWidth: 0 }}>
         <div>{tone.name}</div>
+        {tone.isGlobal && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}
+          >
+            <FormattedMessage defaultMessage="This is a global style and cannot be edited" />
+          </Typography>
+        )}
         {postProcessingOff && toneNeedsLlm(tone) && (
           <Typography variant="caption" color="text.secondary">
             <FormattedMessage defaultMessage="Needs AI" />
