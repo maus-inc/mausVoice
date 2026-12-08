@@ -509,3 +509,25 @@ the operation synchronously and releases the guard on completion or rejection.
 The regression cases fail without the guards and pass with them; existing
 rejection tests also retry successfully. These mocked writes do not establish
 live provider or native persistence behavior.
+
+## Conditional system dialogs
+
+A Chromium component fixture opened the actual Changelog, Update, Elevation
+Declined and Permissions dialogs in both schemes at 360 × 380 and 800 × 600.
+The papers stayed within the viewport with no horizontal paper overflow. A
+synthetic unavailable changelog showed an error and Retry; Escape closed it and
+returned focus to its fixture trigger. A synthetic ready update showed release
+notes and actions; Escape closed it and returned focus. The elevation dialog
+focused Launch normally on opening; Escape closed it and restored fixture
+focus. The permissions fixture showed a denied microphone and authorized
+accessibility state. Escape did not close it, consistent with its blocking
+permission gate. These checks did not install an update, open external links,
+request permissions or exercise Windows elevation. Loading, successful release
+history, retries and other updater/permission states were not visually checked.
+
+A separate Chromium fixture supplied an eligible existing user to the actual
+feature-release gate. In both schemes at 360 × 380 and 800 × 600, keyboard
+activation of Next traversed the three non-community pages; each paper stayed
+within the viewport without horizontal paper overflow. Escape did not dismiss
+the wizard. The community-only processor page, hotkey capture, dictation, final
+Got it action and durable feature-seen state were not exercised.
