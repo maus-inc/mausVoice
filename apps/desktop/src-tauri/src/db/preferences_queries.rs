@@ -577,6 +577,33 @@ mod tests {
         assert!(loaded.eleven_labs_keyterms_enabled);
     }
 
+    /// A per-style override survives a save and a reload.
+    ///
+    /// The column is nullable, so a profile set on one style and left alone on
+    /// the rest has to come back as that same object rather than as a default
+    /// or an empty string, which the engine would read as a profile for no
+    /// style at all.
+    #[tokio::test]
+    async fn local_style_profiles_round_trip_through_storage() {
+        let pool = migrated_pool().await;
+        let profiles = r#"{"default":{"formality":"formal"},"email":{"formality":"casual"}}"#;
+        let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "local-style-user",
+            "localStyleProfiles": profiles,
+        }))
+        .expect("deserialize preferences");
+
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save preferences");
+        let loaded = fetch_user_preferences(pool, "local-style-user")
+            .await
+            .expect("load preferences")
+            .expect("saved preferences must exist");
+
+        assert_eq!(loaded.local_style_profiles.as_deref(), Some(profiles));
+    }
+
     /// The three keep-ready fields survive a save and a reload.
     ///
     /// A review asked whether they are silently dropped on write, because the
