@@ -1761,7 +1761,9 @@ export const DictationSideEffects = () => {
   const overlayPhase = useAppStore((state) => state.overlayPhase);
   const linkCommandIdRef = useRef<string | null>(null);
   const lastLinkPhaseRef = useRef<string | null>(null);
-  const cancelDictationNowRef = useRef<() => Promise<void>>(async () => undefined);
+  const cancelDictationNowRef = useRef<() => Promise<void>>(
+    async () => undefined,
+  );
   const linkStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const publishLinkDictationState = useCallback(
@@ -1779,32 +1781,41 @@ export const DictationSideEffects = () => {
   );
 
   useEffect(() => {
-    const start = listen<{ commandId?: string }>("link_dictation_start", (event) => {
-      const commandId = event.payload?.commandId;
-      if (!commandId) return;
-      linkCommandIdRef.current = commandId;
-      lastLinkPhaseRef.current = null;
-      if (linkStartTimerRef.current) clearTimeout(linkStartTimerRef.current);
-      linkStartTimerRef.current = setTimeout(() => {
-        linkStartTimerRef.current = null;
-        if (linkCommandIdRef.current === commandId && lastLinkPhaseRef.current === null) {
-          publishLinkDictationState(commandId, "error");
-          linkCommandIdRef.current = null;
+    const start = listen<{ commandId?: string }>(
+      "link_dictation_start",
+      (event) => {
+        const commandId = event.payload?.commandId;
+        if (!commandId) return;
+        linkCommandIdRef.current = commandId;
+        lastLinkPhaseRef.current = null;
+        if (linkStartTimerRef.current) clearTimeout(linkStartTimerRef.current);
+        linkStartTimerRef.current = setTimeout(() => {
+          linkStartTimerRef.current = null;
+          if (
+            linkCommandIdRef.current === commandId &&
+            lastLinkPhaseRef.current === null
+          ) {
+            publishLinkDictationState(commandId, "error");
+            linkCommandIdRef.current = null;
+          }
+        }, 10_000);
+        if (dictationController.isActive) {
+          publishLinkDictationState(commandId, "recording");
+        } else {
+          dictationController.toggle();
         }
-      }, 10_000);
-      if (dictationController.isActive) {
-        publishLinkDictationState(commandId, "recording");
-      } else {
-        dictationController.toggle();
-      }
-    });
-    const cancel = listen<{ commandId?: string }>("link_dictation_cancel", (event) => {
-      const commandId = event.payload?.commandId;
-      if (!commandId) return;
-      linkCommandIdRef.current = null;
-      lastLinkPhaseRef.current = null;
-      void cancelDictationNowRef.current();
-    });
+      },
+    );
+    const cancel = listen<{ commandId?: string }>(
+      "link_dictation_cancel",
+      (event) => {
+        const commandId = event.payload?.commandId;
+        if (!commandId) return;
+        linkCommandIdRef.current = null;
+        lastLinkPhaseRef.current = null;
+        void cancelDictationNowRef.current();
+      },
+    );
     return () => {
       if (linkStartTimerRef.current) clearTimeout(linkStartTimerRef.current);
       start.then((dispose) => dispose()).catch(() => undefined);
