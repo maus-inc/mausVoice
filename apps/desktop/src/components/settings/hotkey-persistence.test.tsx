@@ -44,6 +44,10 @@ import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
 import { getAdditionalLanguageActionName } from "../../utils/keyboard.utils";
+import {
+  beginLocalDataClear,
+  LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
+} from "../../utils/local-data-write-gate";
 import { useHotkeyPersistence } from "./hotkey-persistence";
 import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
 
@@ -518,3 +522,126 @@ it.each(["save", "delete"] as const)(
     }
   },
 );
+
+const pendingOperation = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+it.each(["save", "delete"] as const)(
+  "drains a durable write, but not a stalled native %s activation, before clear",
+  async (operation) => {
+    seed([
+      { id: "h1", keys: ["KeyA"] },
+      { id: "h2", keys: ["KeyB"] },
+    ]);
+    const native = pendingOperation<boolean>();
+    const disk = pendingOperation<void>();
+    mocks.sync.mockReturnValue(native.promise);
+    mocks.save.mockImplementation((hotkey: { id: string }) =>
+      hotkey.id === "h2" ? disk.promise : Promise.resolve(),
+    );
+    const { api, cleanup } = mountApi("dictate");
+    let first: Promise<unknown> | undefined;
+    let second: Promise<unknown> | undefined;
+    let clear: Promise<() => void> | undefined;
+    let clearReady = false;
+    try {
+      act(() => {
+        first =
+          operation === "save"
+            ? api.current!.saveKey("h1", ["KeyC"])
+            : api.current!.deleteHotkey("h1");
+      });
+      await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledOnce());
+      act(() => {
+        second = api.current!.saveKey("h2", ["KeyD"]);
+      });
+      await vi.waitFor(() =>
+        expect(
+          mocks.save.mock.calls.some(([hotkey]) => hotkey.id === "h2"),
+        ).toBe(true),
+      );
+      clear = beginLocalDataClear().then((release) => {
+        clearReady = true;
+        return release;
+      });
+      await Promise.resolve();
+      expect(clearReady).toBe(false);
+      disk.resolve();
+      await vi.waitFor(() => expect(clearReady).toBe(true));
+      // The old activation still has not settled. Cleanup must serialize with
+      // it separately rather than holding the database-write barrier open.
+      expect(mocks.sync).toHaveBeenCalled();
+    } finally {
+      disk.resolve();
+      native.resolve(true);
+      await act(async () => {
+        await Promise.allSettled([first, second].filter(Boolean));
+      });
+      if (clear) {
+        const release = await clear;
+        window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+        release();
+      }
+      cleanup();
+    }
+  },
+);
+
+it("does not hold the shortcut write queue or clear behind language activation", async () => {
+  seed([
+    { id: "h1", keys: ["KeyA"] },
+    { id: "h2", keys: ["KeyB"] },
+  ]);
+  mocks.list.mockResolvedValue([
+    { id: "h1", actionName: "dictate", keys: ["KeyA"] },
+    { id: "h2", actionName: "dictate", keys: ["KeyB"] },
+  ]);
+  const native = pendingOperation<boolean>();
+  const disk = pendingOperation<void>();
+  mocks.sync.mockReturnValue(native.promise);
+  mocks.save.mockReturnValue(disk.promise);
+  const { api, cleanup } = mountApi("dictate");
+  let language: Promise<void> | undefined;
+  let second: Promise<boolean> | undefined;
+  let clear: Promise<() => void> | undefined;
+  let clearReady = false;
+  try {
+    act(() => {
+      language = saveDictationLanguageSettings(
+        [{ language: "en", hotkeyKeys: ["KeyC"] }],
+        "en",
+      );
+    });
+    await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledOnce());
+    act(() => {
+      second = api.current!.saveKey("h2", ["KeyD"]);
+    });
+    // A later durable shortcut write is independent of the first native IPC.
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+    clear = beginLocalDataClear().then((release) => {
+      clearReady = true;
+      return release;
+    });
+    await Promise.resolve();
+    expect(clearReady).toBe(false);
+    disk.resolve();
+    await vi.waitFor(() => expect(clearReady).toBe(true));
+  } finally {
+    disk.resolve();
+    native.resolve(true);
+    await act(async () => {
+      await Promise.allSettled([language, second].filter(Boolean));
+    });
+    if (clear) {
+      const release = await clear;
+      window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      release();
+    }
+    cleanup();
+  }
+});

@@ -5711,10 +5711,9 @@ pub fn notify_pill_style_info(app: AppHandle, count: u32, name: String) {
 #[tauri::command]
 #[specta::specta]
 pub fn start_key_listener(app: AppHandle) -> Result<(), String> {
-    if crate::db::local_data_write_gate::current_write_generation().is_none() {
-        return Err("Local data is being cleared".to_string());
-    }
-    crate::platform::keyboard::start_key_listener(&app)
+    let generation = crate::db::local_data_write_gate::current_write_generation()
+        .ok_or_else(|| "Local data is being cleared".to_string())?;
+    crate::platform::keyboard::start_key_listener(&app, generation)
 }
 
 #[tauri::command]
@@ -5746,10 +5745,7 @@ pub fn get_key_listener_health() -> String {
 #[tauri::command]
 #[specta::specta]
 pub fn retry_key_listener(app: AppHandle) -> Result<(), String> {
-    if crate::db::local_data_write_gate::current_write_generation().is_none() {
-        return Err("Local data is being cleared".to_string());
-    }
-    crate::platform::keyboard::start_key_listener(&app)
+    start_key_listener(app)
 }
 
 /// Re-registers the global keyboard hook. Used by the Windows resume

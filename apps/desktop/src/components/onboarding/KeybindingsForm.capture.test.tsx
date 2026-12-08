@@ -413,12 +413,15 @@ it("resynchronizes a rollback after an earlier native sync was already in flight
     held(["KeyB"]);
     held([]);
     await flushEffects();
-    expect(mocks.save).toHaveBeenCalledTimes(1);
-    await flushEffects(() => finishSync());
+    // Disk writes no longer wait for native activation. The corrective push is
+    // submitted to the native queue even while the earlier push is pending.
+    expect(mocks.save).toHaveBeenCalledTimes(2);
     const id = mocks.save.mock.calls[0][0].id;
     expect(getAppState().hotkeyById[id].keys).toEqual(["KeyA"]);
     expect(mocks.sync).toHaveBeenCalledTimes(2);
+    await flushEffects(() => finishSync());
   } finally {
+    finishSync?.();
     error.mockRestore();
   }
 });
@@ -903,3 +906,44 @@ it.each(["save", "delete"] as const)(
     }
   },
 );
+
+it("drains onboarding disk writes without waiting for an earlier native activation", async () => {
+  let finishNative!: (value: boolean) => void;
+  let finishDisk!: () => void;
+  const native = new Promise<boolean>((resolve) => {
+    finishNative = resolve;
+  });
+  const disk = new Promise<void>((resolve) => {
+    finishDisk = resolve;
+  });
+  mocks.sync.mockReturnValue(native);
+  mocks.save.mockResolvedValueOnce(undefined).mockReturnValueOnce(disk);
+  let clear: Promise<() => void> | undefined;
+  let clearReady = false;
+  try {
+    start();
+    held(["KeyA"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledOnce());
+    start();
+    held(["KeyB"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    clear = beginLocalDataClear().then((release) => {
+      clearReady = true;
+      return release;
+    });
+    await Promise.resolve();
+    expect(clearReady).toBe(false);
+    await flushEffects(() => finishDisk());
+    await vi.waitFor(() => expect(clearReady).toBe(true));
+  } finally {
+    finishDisk();
+    await flushEffects(() => finishNative(true));
+    if (clear) {
+      const release = await clear;
+      window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      release();
+    }
+  }
+});

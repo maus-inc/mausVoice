@@ -45,7 +45,12 @@ import {
   clearNativeHotkeyGrabs,
   syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
-import { getLocalDataClearGeneration } from "../../utils/local-data-write-gate";
+import {
+  beginLocalDataClear,
+  getLocalDataClearGeneration,
+  LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
+} from "../../utils/local-data-write-gate";
+import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
 import { useHotkeyPersistence } from "./hotkey-persistence";
 
 ensureUiHarness();
@@ -908,5 +913,150 @@ it("reports a later automatic failure after a saved shortcut successfully activa
     expect(mocks.error).toHaveBeenCalledTimes(2);
   } finally {
     warning.mockRestore();
+  }
+});
+
+it("stops the listener after a durable save while its real native sync queue is stalled", async () => {
+  const native = deferred();
+  let saving: Promise<boolean> | undefined;
+  let clearing: Promise<() => void> | undefined;
+  let stopping: Promise<void> | undefined;
+  let releaseClear: (() => void) | undefined;
+  try {
+    act(() =>
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = "bridge";
+      }),
+    );
+    await drain();
+    mocks.invoke.mockClear();
+    let held = false;
+    mocks.invoke.mockImplementation((command: string, payload?: unknown) => {
+      const bindings = (payload as { bindings?: { keys: string[] }[] })
+        ?.bindings;
+      if (
+        command === "sync_compositor_hotkeys" &&
+        bindings?.some(({ keys }) => keys.includes("KeyB")) &&
+        !held
+      ) {
+        held = true;
+        return native.promise;
+      }
+      return Promise.resolve();
+    });
+    act(() => {
+      saving = api.saveKey("primary", ["KeyB"]);
+    });
+    await vi.waitFor(() => expect(held).toBe(true));
+    expect(mocks.save).toHaveBeenCalledOnce();
+    clearing = beginLocalDataClear();
+    stopping = clearing.then(async (release) => {
+      releaseClear = release;
+      await stopLocalDataSubsystems();
+    });
+    await vi.waitFor(() =>
+      expect(
+        mocks.invoke.mock.calls.some(
+          ([command]) => command === "stop_key_listener",
+        ),
+      ).toBe(true),
+    );
+    // The pending push remains ahead of empty cleanup, but it does not retain
+    // the completed write lease or prevent capture teardown from beginning.
+    expect(
+      mocks.invoke.mock.calls.some(
+        ([command, payload]) =>
+          command === "sync_compositor_hotkeys" &&
+          (payload as { bindings: unknown[] }).bindings.length === 0,
+      ),
+    ).toBe(false);
+    native.resolve();
+    await act(async () => {
+      await saving;
+      await stopping;
+    });
+    const payloads = mocks.invoke.mock.calls
+      .filter(([command]) => command === "sync_compositor_hotkeys")
+      .map(([, payload]) => payload);
+    expect(payloads.at(-1)).toEqual({ bindings: [] });
+  } finally {
+    native.resolve();
+    await act(async () => {
+      await Promise.allSettled([saving, stopping].filter(Boolean));
+    });
+    if (clearing && !releaseClear) releaseClear = await clearing;
+    if (releaseClear) {
+      window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      releaseClear();
+    }
+  }
+});
+
+it("reactivates a saved shortcut under a fresh generation after a clear is cancelled", async () => {
+  const native = deferred();
+  let saving: Promise<boolean> | undefined;
+  let releaseClear: (() => void) | undefined;
+  try {
+    act(() =>
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = "bridge";
+      }),
+    );
+    await drain();
+    mocks.invoke.mockClear();
+    let held = false;
+    mocks.invoke.mockImplementation((command: string, payload?: unknown) => {
+      const bindings = (payload as { bindings?: { keys: string[] }[] })
+        ?.bindings;
+      if (
+        command === "sync_compositor_hotkeys" &&
+        bindings?.some(({ keys }) => keys.includes("KeyB")) &&
+        !held
+      ) {
+        held = true;
+        return native.promise;
+      }
+      return Promise.resolve();
+    });
+    act(() => {
+      saving = api.saveKey("primary", ["KeyB"]);
+    });
+    await vi.waitFor(() => expect(held).toBe(true));
+    releaseClear = await beginLocalDataClear();
+    window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+    releaseClear();
+    releaseClear = undefined;
+
+    // A failed account deletion reloads the untouched database. Its new
+    // activation must queue behind the old IPC and use the new clear epoch.
+    mocks.list.mockResolvedValueOnce([
+      { id: "primary", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    await act(async () => expect(await loadHotkeys()).toBe(true));
+    native.resolve();
+    await act(async () => {
+      await saving;
+      await syncHotkeyCombosToNative(() => false);
+    });
+    const bindings = mocks.invoke.mock.calls
+      .filter(([command]) => command === "sync_compositor_hotkeys")
+      .map(([, payload]) => payload as { bindings: { keys: string[] }[] });
+    expect(bindings).toHaveLength(2);
+    expect(bindings.at(-1)?.bindings).toContainEqual({
+      actionName: "dictate",
+      keys: ["KeyB"],
+    });
+    expect(getAppState().settings.hotkeysLoadedGeneration).toBe(
+      getLocalDataClearGeneration(),
+    );
+  } finally {
+    native.resolve();
+    await act(async () => {
+      await Promise.allSettled([saving].filter(Boolean));
+    });
+    if (releaseClear) {
+      window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      releaseClear();
+    }
   }
 });

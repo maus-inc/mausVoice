@@ -29,6 +29,9 @@ vi.mock("../../repos", () => ({
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: (...args: unknown[]) => mocks.showSnackbar(...args),
 }));
+vi.mock("../../actions/hotkey.actions", () => ({
+  loadHotkeys: vi.fn().mockResolvedValue(true),
+}));
 
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =

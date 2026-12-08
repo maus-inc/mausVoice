@@ -98,7 +98,7 @@ export const saveDictationLanguageSettings = async (
   const optimisticRevision = snapshotOptimisticHotkeyRevision();
   const syncScope = createLoadedHotkeySyncScope();
 
-  await withLocalDataWrite((lease) =>
+  const saved = await withLocalDataWrite((lease) =>
     enqueueHotkeyWrite(async () => {
       if (writePrimaryLanguage || primary.language !== currentLanguage) {
         await setPreferredLanguage(primary.language, lease, {
@@ -183,21 +183,25 @@ export const saveDictationLanguageSettings = async (
         optimisticRevision,
         lease,
       );
-      try {
-        const activated = await syncHotkeyCombosToNative(
-          syncScope.shouldSync,
-          syncScope.canContinueLoaded,
-        );
-        if (!activated && syncScope.hasAuthority()) {
-          throw new Error(
-            "Shortcut activation was deferred while shortcuts reloaded.",
-          );
-        }
-      } catch (error) {
-        if (syncScope.hasAuthority()) {
-          throw new DictationHotkeyActivationError(saved, error);
-        }
-      }
+      return saved;
     }),
   );
+
+  // Activation is ordered by the native queue, not the durable-write queue.
+  // A hung compositor must not retain the completed transaction's clear lease.
+  try {
+    const activated = await syncHotkeyCombosToNative(
+      syncScope.shouldSync,
+      syncScope.canContinueLoaded,
+    );
+    if (!activated && syncScope.hasAuthority()) {
+      throw new Error(
+        "Shortcut activation was deferred while shortcuts reloaded.",
+      );
+    }
+  } catch (error) {
+    if (syncScope.hasAuthority()) {
+      throw new DictationHotkeyActivationError(saved, error);
+    }
+  }
 };

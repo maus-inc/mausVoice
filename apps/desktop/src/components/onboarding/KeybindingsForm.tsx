@@ -70,9 +70,11 @@ const rollbackHotkey = (
   }, lease);
 };
 
-const syncOnboardingHotkeys = async (intl: ReturnType<typeof useIntl>) => {
+const syncOnboardingHotkeys = async (
+  intl: ReturnType<typeof useIntl>,
+  scope: ReturnType<typeof createLoadedHotkeySyncScope>,
+) => {
   if (hasPendingOptimisticHotkeyWrites()) return;
-  const scope = createLoadedHotkeySyncScope();
   try {
     const activated = await syncHotkeyCombosToNative(
       scope.shouldSync,
@@ -188,6 +190,7 @@ export const KeybindingsForm = () => {
       );
       return;
     }
+    const syncScope = createLoadedHotkeySyncScope();
     const newValue = {
       id: primaryHotkey?.id ?? createId(),
       actionName: DICTATE_HOTKEY,
@@ -223,15 +226,20 @@ export const KeybindingsForm = () => {
           finishOnboardingHotkeyWrite(newValue.id);
           markOnboardingSyncNeeded();
         }
-        if (takeOnboardingSyncNeeded()) {
-          await syncOnboardingHotkeys(intl);
-        }
       } finally {
         releaseWrite();
       }
-    }).catch((error) =>
-      console.error("Unexpected hotkey write failure", error),
-    );
+    })
+      .then(async () => {
+        // Native sync has its own serialized queue. Do not keep the database
+        // write queue or clear lease while an activation IPC is pending.
+        if (takeOnboardingSyncNeeded()) {
+          await syncOnboardingHotkeys(intl, syncScope);
+        }
+      })
+      .catch((error) =>
+        console.error("Unexpected hotkey write failure", error),
+      );
   };
 
   const handleChangeShortcut = () => {

@@ -35,10 +35,10 @@ const restoreDurableShortcut = (draft: AppState, durable: Hotkey): void => {
  * The durable write path a shortcut row uses: save a binding, delete one, and
  * re-sync the native listener after either.
  *
- * Every write takes a local-data lease, publishes optimistically, queues the
- * repo write behind any earlier one, and only then syncs the native side, so a
- * failed save reports itself instead of leaving the listener on a binding the
- * store never kept. The lease is released on every path, including failure.
+ * Every write takes a local-data lease, publishes optimistically, and queues the
+ * repo write behind any earlier one. The lease protects the durable write and
+ * its rollback, but is released before awaiting native activation: a stalled
+ * native IPC must not keep local-data clear from draining completed writes.
  *
  * A write that never reached disk is also taken back out of the store, so a
  * failed save does not leave a row showing a binding the listener never got.
@@ -55,10 +55,11 @@ export const useHotkeyPersistence = (actionName: string) => {
   const [isActivating, setIsActivating] = useState(false);
   const activationInFlight = useRef(false);
 
-  const synchronizeSavedHotkeys = async () => {
+  const synchronizeSavedHotkeys = async (
+    scope = createLoadedHotkeySyncScope(),
+  ) => {
     // The last settling optimistic writer will synchronize the stable map.
     if (hasPendingOptimisticHotkeyWrites()) return;
-    const scope = createLoadedHotkeySyncScope();
     try {
       const activated = await syncHotkeyCombosToNative(
         scope.shouldSync,
@@ -103,10 +104,12 @@ export const useHotkeyPersistence = (actionName: string) => {
       );
       return false;
     }
+    const syncScope = createLoadedHotkeySyncScope();
     beginShortcutBaseline(
       newValue.id,
       useAppStore.getState().hotkeyById[newValue.id],
     );
+    let saved = false;
     try {
       markOptimisticHotkeyWrite(newValue.id);
       const revision = shortcutBaselineRevision(newValue.id);
@@ -147,21 +150,21 @@ export const useHotkeyPersistence = (actionName: string) => {
           endShortcutBaseline(newValue.id);
         }
       });
-      await synchronizeSavedHotkeys();
-      return true;
+      saved = true;
     } catch (error) {
-      // Rollback also needs a final push if a prior IPC was already in flight.
-      await synchronizeSavedHotkeys();
       console.error("Failed to save hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({
           defaultMessage: "Failed to save hotkey. Please try again.",
         }),
       );
-      return false;
     } finally {
       releaseWrite();
     }
+    // Both a commit and a rollback need a final push. The captured scope cannot
+    // regain authority after a clear, and the native queue retains in-flight IPC.
+    await synchronizeSavedHotkeys(syncScope);
+    return saved;
   };
 
   const deleteHotkey = async (id: string) => {
@@ -174,6 +177,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       );
       return;
     }
+    const syncScope = createLoadedHotkeySyncScope();
     const previous = useAppStore.getState().hotkeyById[id];
     // Join the shared order baseline rather than remembering this delete's own
     // index: two deletes issued before either write lands both read an index the
@@ -217,9 +221,7 @@ export const useHotkeyPersistence = (actionName: string) => {
           endDeleteOrder();
         }
       });
-      await synchronizeSavedHotkeys();
     } catch (error) {
-      await synchronizeSavedHotkeys();
       console.error("Failed to delete hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({
@@ -229,6 +231,7 @@ export const useHotkeyPersistence = (actionName: string) => {
     } finally {
       releaseWrite();
     }
+    await synchronizeSavedHotkeys(syncScope);
   };
 
   const retryActivation = async () => {
