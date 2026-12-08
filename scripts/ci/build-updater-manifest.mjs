@@ -21,9 +21,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
+import { walkDirectory } from "./path-walk.mjs";
+import { readReleaseNotes } from "./release-notes.mjs";
 
 export { isDirectInvocation };
-import { readReleaseNotes } from "./release-notes.mjs";
 
 // Tauri resolves an installer URL by `{os}-{arch}-{installer}` first and then
 // falls back to the bare `{os}-{arch}` key. The release job builds with
@@ -163,34 +164,6 @@ export function assetUrl(repository, tag, basename) {
   )}/${encodeURIComponent(basename)}`;
 }
 
-async function collectFiles(dir) {
-  const out = [];
-  const queue = [dir];
-  while (queue.length) {
-    const current = queue.pop();
-    // A directory that is gone is not an error: the artifact root itself may be
-    // absent, and a matrix job that produced nothing leaves nothing to walk. Any
-    // other failure means the bundles in there exist but cannot be read, and
-    // treating that as an empty directory would publish a manifest missing
-    // platforms rather than failing the release.
-    const entries = await fs
-      .readdir(current, { withFileTypes: true })
-      .catch((error) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        queue.push(full);
-      } else if (entry.isFile()) {
-        out.push(full);
-      }
-    }
-  }
-  return out;
-}
-
 /**
  * Groups one installer type's bundles by updater architecture and pairs each
  * architecture with the signed bundle Tauri wrote a `.sig` beside.
@@ -318,7 +291,7 @@ async function main() {
     throw new Error("Refusing to build an updater manifest for a prerelease");
   }
 
-  const files = await collectFiles(artifactsRoot);
+  const files = await walkDirectory(artifactsRoot);
   const platforms = buildPlatforms(files, { repository, tag });
 
   if (Object.keys(platforms).length === 0) {

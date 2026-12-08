@@ -4,10 +4,11 @@
 // given file is and which architecture it serves. They read the same table
 // here so a new format or a new architecture spelling is added once.
 
-import { promises as fs } from "node:fs";
 import path from "node:path";
 
-export const ARCH_LABELS = new Map([
+import { walkDirectory } from "./path-walk.mjs";
+
+const ARCH_LABELS = new Map([
   ["x86_64", "x64"],
   ["aarch64", "ARM64"],
   ["universal", "Universal (Apple Silicon + Intel)"],
@@ -15,19 +16,11 @@ export const ARCH_LABELS = new Map([
   ["armv7", "ARMv7"],
 ]);
 
-export const ARCH_ORDER = ["universal", "x86_64", "aarch64", "i686", "armv7"];
+const ARCH_ORDER = ["universal", "x86_64", "aarch64", "i686", "armv7"];
 
 // Within one architecture, list the manual installers before the portable
 // bundle, so a reader sees the native package first.
-export const KIND_ORDER = [
-  "dmg",
-  "installer",
-  "msi",
-  "deb",
-  "rpm",
-  "appimage",
-  "app",
-];
+const KIND_ORDER = ["dmg", "installer", "msi", "deb", "rpm", "appimage", "app"];
 
 export const archRank = (arch) => {
   const index = ARCH_ORDER.indexOf(arch);
@@ -42,7 +35,7 @@ export const archLabel = (arch) =>
  *
  * Returns null when the filename carries no architecture the bundler emits.
  */
-export function archOf(fileName) {
+function archOf(fileName) {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".dmg") || lower.endsWith(".app.tar.gz")) {
     // The macOS build is universal, so its assets name no architecture.
@@ -120,31 +113,10 @@ export function classify(fileName) {
   return null;
 }
 
-/** Every file under `dir`, recursively. A missing directory reads as empty. */
-export async function collectFiles(dir) {
-  const out = [];
-  const queue = [dir];
-  while (queue.length) {
-    const current = queue.pop();
-    const entries = await fs
-      .readdir(current, { withFileTypes: true })
-      .catch((error) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) queue.push(full);
-      else if (entry.isFile()) out.push(full);
-    }
-  }
-  return out;
-}
-
 /** Classified downloads, in the order the release page presents them. */
 export async function collectDownloads(artifactsRoot) {
   const downloads = [];
-  for (const file of await collectFiles(artifactsRoot)) {
+  for (const file of await walkDirectory(artifactsRoot)) {
     const info = classify(path.basename(file));
     if (!info) continue;
     downloads.push({

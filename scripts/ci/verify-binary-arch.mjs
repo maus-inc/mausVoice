@@ -18,6 +18,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
+import { reportProblems, walkFiles } from "./path-walk.mjs";
 
 export { isDirectInvocation };
 
@@ -101,27 +102,6 @@ async function readPrefix(file) {
   }
 }
 
-async function collectPaths(targets) {
-  const files = [];
-  const queue = [...targets];
-  while (queue.length) {
-    const current = queue.pop();
-    const stats = await fs.stat(current).catch(() => null);
-    if (!stats) {
-      files.push({ missing: current });
-      continue;
-    }
-    if (stats.isDirectory()) {
-      for (const entry of await fs.readdir(current, { withFileTypes: true })) {
-        queue.push(path.join(current, entry.name));
-      }
-    } else if (stats.isFile()) {
-      files.push({ file: current });
-    }
-  }
-  return files;
-}
-
 /**
  * Checks every PE or ELF file under the given paths.
  *
@@ -135,7 +115,7 @@ export async function verifyPaths(targets, { format, arch }) {
   }
   const problems = [];
   let inspected = 0;
-  for (const entry of await collectPaths(targets)) {
+  for (const entry of await walkFiles(targets)) {
     if (entry.missing) {
       problems.push(`${entry.missing}: does not exist`);
       continue;
@@ -193,14 +173,9 @@ function parseArguments(argv) {
 async function main() {
   const { options, targets } = parseArguments(process.argv.slice(2));
   const problems = await verifyPaths(targets, options);
-  if (problems.length > 0) {
-    console.error(
-      `Binary architecture check failed:\n${problems.map((line) => `- ${line}`).join("\n")}`,
-    );
-    process.exitCode = 1;
-    return;
-  }
-  console.log(
+  process.exitCode = reportProblems(
+    "Binary architecture check",
+    problems,
     `Binary architecture check passed: every ${options.format.toUpperCase()} image is ${options.arch}.`,
   );
 }

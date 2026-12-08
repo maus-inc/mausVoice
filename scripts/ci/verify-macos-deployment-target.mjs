@@ -22,6 +22,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
+import { reportProblems, walkFiles } from "./path-walk.mjs";
 
 export { isDirectInvocation };
 
@@ -110,6 +111,24 @@ const compareVersions = (left, right) => {
   return 0;
 };
 
+/** One line per architecture the bundle was required to contain and does not. */
+const archProblems = (file, archs, requireArchs) =>
+  requireArchs
+    .filter((arch) => !archs.has(arch))
+    .map(
+      (arch) =>
+        `${file}: missing ${arch} slice (found ${[...archs].join(", ") || "none"})`,
+    );
+
+/** One line per slice built against a newer macOS than the bundle declares. */
+const minOsProblems = (file, slices, minOs) =>
+  slices
+    .filter((slice) => slice.minOs && compareVersions(slice.minOs, minOs) > 0)
+    .map(
+      (slice) =>
+        `${file}: ${slice.arch} slice requires macOS ${slice.minOs}, above the declared ${minOs}`,
+    );
+
 /**
  * Inspects one file and returns a list of problem descriptions.
  *
@@ -126,54 +145,17 @@ export async function inspectFile(file, options) {
   const slices = readMachOSlices(buffer);
   if (!slices) return [];
 
-  const problems = [];
   const archs = new Set(slices.map((slice) => slice.arch));
-  if (options.requireArchs?.length) {
-    for (const arch of options.requireArchs) {
-      if (!archs.has(arch)) {
-        problems.push(
-          `${file}: missing ${arch} slice (found ${[...archs].join(", ") || "none"})`,
-        );
-      }
-    }
-  }
-  if (options.minOs) {
-    for (const slice of slices) {
-      if (slice.minOs && compareVersions(slice.minOs, options.minOs) > 0) {
-        problems.push(
-          `${file}: ${slice.arch} slice requires macOS ${slice.minOs}, above the declared ${options.minOs}`,
-        );
-      }
-    }
-  }
-  return problems;
-}
-
-async function collectPaths(targets) {
-  const files = [];
-  const queue = [...targets];
-  while (queue.length) {
-    const current = queue.pop();
-    const stats = await fs.stat(current).catch(() => null);
-    if (!stats) {
-      files.push({ missing: current });
-      continue;
-    }
-    if (stats.isDirectory()) {
-      for (const entry of await fs.readdir(current, { withFileTypes: true })) {
-        queue.push(path.join(current, entry.name));
-      }
-    } else if (stats.isFile()) {
-      files.push({ file: current });
-    }
-  }
-  return files;
+  return [
+    ...archProblems(file, archs, options.requireArchs ?? []),
+    ...(options.minOs ? minOsProblems(file, slices, options.minOs) : []),
+  ];
 }
 
 /** Runs the check over a set of files and directories. */
 export async function verifyPaths(targets, options) {
   const problems = [];
-  for (const entry of await collectPaths(targets)) {
+  for (const entry of await walkFiles(targets)) {
     if (entry.missing) {
       problems.push(`${entry.missing}: does not exist`);
       continue;
@@ -212,14 +194,9 @@ async function main() {
     throw new Error("Pass at least one file or directory to inspect.");
   }
   const problems = await verifyPaths(targets, options);
-  if (problems.length > 0) {
-    console.error(
-      `macOS bundle check failed:\n${problems.map((line) => `- ${line}`).join("\n")}`,
-    );
-    process.exitCode = 1;
-    return;
-  }
-  console.log(
+  process.exitCode = reportProblems(
+    "macOS bundle check",
+    problems,
     `macOS bundle check passed (${targets.length} path(s), minimum ${options.minOs ?? "unchecked"}).`,
   );
 }

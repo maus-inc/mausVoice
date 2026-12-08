@@ -134,6 +134,23 @@ const macList = macArch ? macDownloads.get(macArch) : [];
 const macInstaller =
   firstOfKind(macList, "dmg") ?? firstOfKind(macList, "app") ?? macList[0];
 
+/** The installer kinds a platform's chip should prefer, best first. */
+const INSTALLER_PREFERENCE = {
+  Windows: ["installer", "msi"],
+  Linux: ["appimage", "deb", "rpm"],
+  macOS: ["dmg"],
+};
+
+/** The best installer of a platform's preferred kind, or null. */
+const preferredInstaller = (platform, downloads) => {
+  const kinds = INSTALLER_PREFERENCE[platform] ?? [];
+  for (const kind of kinds) {
+    const found = firstOfKind(downloads, kind);
+    if (found) return found;
+  }
+  return null;
+};
+
 /**
  * One chip per platform. When a platform ships more than one architecture the
  * chip opens the release page rather than a single asset, because linking a
@@ -144,27 +161,14 @@ function platformChip(platform, badge) {
   const byArch = groups.get(platform);
   if (!byArch) return null;
   const arches = [...byArch.keys()].sort((a, b) => archRank(a) - archRank(b));
-  const archText = arches.map(archLabel).join(" and ");
-  const all = [...byArch.values()].flat();
-  const installer =
-    platform === "Windows"
-      ? (firstOfKind(all, "installer") ?? firstOfKind(all, "msi"))
-      : platform === "Linux"
-        ? (firstOfKind(all, "appimage") ??
-          firstOfKind(all, "deb") ??
-          firstOfKind(all, "rpm"))
-        : firstOfKind(all, "dmg");
-  if (arches.length === 1 && installer) {
-    return houseBadge(
-      badge,
-      `Download mausVoice for ${platform} (${archText})`,
-      assetUrl(installer.basename),
-    );
-  }
+  const installer = preferredInstaller(platform, [...byArch.values()].flat());
+  const singleAsset = arches.length === 1 && installer;
   return houseBadge(
     badge,
-    `Download mausVoice for ${platform} (${archText})`,
-    `${githubBase}/releases/tag/${tag}`,
+    `Download mausVoice for ${platform} (${arches.map(archLabel).join(" and ")})`,
+    singleAsset
+      ? assetUrl(installer.basename)
+      : `${githubBase}/releases/tag/${tag}`,
   );
 }
 

@@ -38,10 +38,8 @@ function fatMachO(slices) {
   const header = Buffer.alloc(8 + slices.length * 20);
   header.writeUInt32BE(0xcafebabe, 0);
   header.writeUInt32BE(slices.length, 4);
-  const offsets = [];
   let offset = header.length;
   for (const [index, slice] of slices.entries()) {
-    offsets.push(offset);
     const entry = 8 + index * 20;
     header.writeInt32BE(slice.cpu, entry);
     header.writeUInt32BE(0, entry + 4);
