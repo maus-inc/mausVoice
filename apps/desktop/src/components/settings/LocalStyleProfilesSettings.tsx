@@ -1517,6 +1517,10 @@ const PreviewResultBody = ({
           <Typography
             variant="caption"
             component="p"
+            // The result itself is long, and re-reading it on every keystroke
+            // buries the answer. The count is the short summary a screen reader
+            // can announce once the sample settles.
+            role="status"
             sx={{ color: "text.secondary" }}
           >
             <PreviewChangeCount unchanged={state.unchanged} marks={marks} />
