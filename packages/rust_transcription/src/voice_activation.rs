@@ -356,8 +356,6 @@ impl VoiceActivationRegistry {
     }
 }
 
-/// Download the Silero VAD weights if they are missing or do not match the
-/// pinned digest.
 /// Reads the cached VAD model without trusting its size on disk. The metadata
 /// check races with a replacement, so the read itself stops at the bound and an
 /// oversized file is rejected before it is hashed.
@@ -378,6 +376,8 @@ async fn read_vad_model_bounded(path: PathBuf) -> Result<Vec<u8>, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Download the Silero VAD weights if they are missing or do not match the
+/// pinned digest.
 pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
     let directory = state.config.models_dir.join(VAD_MODEL_DIRECTORY);
     let path = directory.join(VAD_MODEL_FILENAME);
