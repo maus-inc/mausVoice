@@ -393,3 +393,14 @@ last week to the first and back with Home and End, and dismissed with Escape.
 The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
+
+## Theme selection menu
+
+The title-bar theme selector was not present in the browser preview route. In a
+Chromium component fixture its menu paper rendered at 28px radius and its rows
+at 21px because the numeric `sx` values were multiplied by the shape token.
+Both now use the 12px menu rung. In both schemes Enter opened Light, Dark and
+System; Escape returned focus to the trigger. The trigger now exposes its menu
+and expanded state. The rendered-radius test checks all three rows as well as
+the paper. The native title bar and theme persistence were not exercised by
+this fixture.

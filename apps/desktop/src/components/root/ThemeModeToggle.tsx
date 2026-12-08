@@ -19,6 +19,7 @@ import { useCallback, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { cssTransition } from "../../styles/motion";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 type ThemeChoice = "light" | "dark" | "system";
 
@@ -31,7 +32,7 @@ function getMorphIcon(choice: ThemeChoice): IconNode {
 const menuItemSx = {
   py: 1,
   px: 1.5,
-  borderRadius: 1.5,
+  borderRadius: OVERLAY_RADIUS.menu,
   mx: 0.5,
   my: 0.25,
   gap: 1.25,
@@ -85,6 +86,8 @@ export const ThemeModeToggle = () => {
         <IconButton
           onClick={handleOpen}
           aria-label={ariaLabel}
+          aria-haspopup="menu"
+          aria-expanded={open}
           size="small"
           title={tooltipTitle}
           sx={{
@@ -128,7 +131,7 @@ export const ThemeModeToggle = () => {
             sx: {
               minWidth: 140,
               mt: 0.5,
-              borderRadius: 2,
+              borderRadius: OVERLAY_RADIUS.menu,
             },
           },
         }}

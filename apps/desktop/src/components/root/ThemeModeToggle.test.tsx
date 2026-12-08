@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { mountWithTheme } from "../../../test/helpers/render";
+import { emittedBorderRadius } from "../../../test/helpers/css-cascade";
 import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { ThemeModeToggle } from "./ThemeModeToggle";
 
@@ -61,6 +62,21 @@ describe("theme mode toggle", () => {
       );
     });
   };
+
+  it("names the menu trigger and uses the menu radius for its paper and rows", () => {
+    mounted = renderToggle();
+    const trigger = mounted.container.querySelector("button")!;
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    openMenu();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    const paper = menu.closest<HTMLElement>(".MuiPaper-root")!;
+    expect(emittedBorderRadius(paper)).toBe("12px");
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items).toHaveLength(3);
+    for (const item of items) expect(emittedBorderRadius(item)).toBe("12px");
+  });
 
   it("crossfades a pointer-chosen scheme", () => {
     mounted = renderToggle();
