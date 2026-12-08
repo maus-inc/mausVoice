@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
 }));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "linux" }));
 
-import { createLoadedHotkeySyncGuard } from "./hotkey-sync-readiness";
+import { createLoadedHotkeySyncScope } from "./hotkey-sync-readiness";
 import { syncHotkeyCombosToNative } from "./keyboard.utils";
 import { stopLocalDataSubsystems } from "./stop-local-data-subsystems";
 
@@ -70,7 +70,11 @@ it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
       applied[command] = args;
     });
 
-    const syncing = syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+    const scope = createLoadedHotkeySyncScope();
+    const syncing = syncHotkeyCombosToNative(
+      scope.shouldSync,
+      scope.canContinueLoaded,
+    );
     await vi.waitFor(() =>
       expect(
         invoke.mock.calls.some(([command]) => command === blockedCommand),
@@ -93,6 +97,15 @@ it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
       await stopping;
       expect(applied.sync_hotkey_combos).toEqual({ combos: [] });
       expect(applied.sync_compositor_hotkeys).toEqual({ bindings: [] });
+      if (blockedCommand === "sync_hotkey_combos") {
+        // The new partial-completion exception must not install an old bridge
+        // payload after the clear generation has changed.
+        expect(
+          invoke.mock.calls
+            .filter(([command]) => command === "sync_compositor_hotkeys")
+            .map(([, payload]) => payload),
+        ).toEqual([{ bindings: [] }]);
+      }
       const names = invoke.mock.calls.map(([command]) => command);
       expect(names.lastIndexOf("stop_key_listener")).toBeGreaterThan(
         names.lastIndexOf("sync_compositor_hotkeys"),

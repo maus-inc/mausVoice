@@ -364,7 +364,10 @@ const saveStyleHotkeyDraft = async (
     setSnapshot(saved.map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] })));
 
     try {
-      const activated = await syncHotkeyCombosToNative(syncScope.shouldSync);
+      const activated = await syncHotkeyCombosToNative(
+        syncScope.shouldSync,
+        syncScope.canContinueLoaded,
+      );
       if (!activated && syncScope.hasAuthority()) {
         showErrorSnackbar(
           getIntl().formatMessage({

@@ -437,6 +437,19 @@ describe("startup shortcut readiness", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
+  it("still notifies shortcut errors in a secondary non-composer view", async () => {
+    mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
+    mocks.isMainWindow.mockReturnValue(false);
+    window.history.replaceState(null, "", "/dashboard");
+    setReady(true, false);
+    await render();
+
+    expect(host.textContent).toContain("Could not load shortcuts");
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Failed to load hotkeys. Please try again.",
+    );
+  });
+
   it("keeps the separate composer open if its background shortcut read fails", async () => {
     mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
     mocks.isMainWindow.mockReturnValue(false);
@@ -447,6 +460,7 @@ describe("startup shortcut readiness", () => {
     expect(getAppState().settings.hotkeysStatus).toBe("error");
     expect(host.textContent).toContain("Composer route");
     expect(host.textContent).not.toContain("Could not load shortcuts");
+    expect(mocks.error).not.toHaveBeenCalled();
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
     expect(mocks.routerUnmounted).not.toHaveBeenCalled();
     expect(mocks.sync).not.toHaveBeenCalled();

@@ -222,7 +222,10 @@ it("leaves a successful save in place and syncs the native listener", async () =
       await api.current?.saveKey("h1", ["KeyB"]);
     });
     expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyB"]);
-    expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
+    expect(mocks.sync).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.any(Function),
+    );
     expect(mocks.error).not.toHaveBeenCalled();
   } finally {
     cleanup();

@@ -135,6 +135,40 @@ afterEach(() => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
 });
 
+it("keeps a cleared primary row cleared when another dictate binding is saved", async () => {
+  const cleared: Hotkey = { id: "a-cleared", actionName: "dictate", keys: [] };
+  const bound: Hotkey = {
+    id: "b-bound",
+    actionName: "dictate",
+    keys: ["KeyB"],
+  };
+  act(() => {
+    produceAppState((draft) => {
+      draft.settings.dictationLanguageDialogOpen = false;
+    });
+  });
+  database = [bound, cleared];
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyById = { "b-bound": bound, "a-cleared": cleared };
+      draft.settings.hotkeyIds = ["b-bound", "a-cleared"];
+      draft.settings.dictationLanguageDialogOpen = true;
+    });
+  });
+  expect(
+    document.querySelector('[aria-label="Hotkey for language 1"]')?.textContent,
+  ).toContain("Set hotkey");
+
+  await act(async () => button("Save").click());
+  expect(orderById(database)).toEqual(orderById([cleared, bound]));
+  expect(mocks.replace).toHaveBeenCalledWith(
+    cleared,
+    [bound],
+    orderById([cleared, bound]),
+    expect.any(Object),
+  );
+});
+
 it("does not write an untouched language when the preference changes after Save is queued", async () => {
   let release!: () => void;
   const blocked = enqueueHotkeyWrite(

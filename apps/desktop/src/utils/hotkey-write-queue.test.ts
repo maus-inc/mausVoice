@@ -8,6 +8,11 @@ import {
   endShortcutBaseline,
   enqueueHotkeyWrite,
   finishOnboardingHotkeyWrite,
+  hasNewerOptimisticHotkeyWrite,
+  hasPendingHotkeyWrites,
+  markOptimisticHotkeyWrite,
+  snapshotHotkeyWrites,
+  snapshotOptimisticHotkeyRevision,
 } from "./hotkey-write-queue";
 
 it("continues later shortcut writes after a rejected write", async () => {
@@ -17,6 +22,30 @@ it("continues later shortcut writes after a rejected write", async () => {
   const second = enqueueHotkeyWrite(async () => "saved");
   await expect(first).rejects.toThrow("write failed");
   await expect(second).resolves.toBe("saved");
+});
+
+it("tracks pending writes and retains per-row revisions until the queue drains", async () => {
+  let release!: () => void;
+  const first = enqueueHotkeyWrite(
+    () => new Promise<void>((resolve) => (release = resolve)),
+  );
+  const revision = snapshotOptimisticHotkeyRevision();
+  markOptimisticHotkeyWrite("one");
+  const second = enqueueHotkeyWrite(async () => {
+    throw new Error("write failed");
+  });
+  const rejected = expect(second).rejects.toThrow("write failed");
+  expect(hasPendingHotkeyWrites()).toBe(true);
+  expect(hasNewerOptimisticHotkeyWrite("one", revision)).toBe(true);
+  expect(hasNewerOptimisticHotkeyWrite("two", revision)).toBe(false);
+  await Promise.resolve();
+  release();
+  await first;
+  expect(hasPendingHotkeyWrites()).toBe(true);
+  await rejected;
+  await snapshotHotkeyWrites().drained;
+  expect(hasPendingHotkeyWrites()).toBe(false);
+  expect(hasNewerOptimisticHotkeyWrite("one", revision)).toBe(false);
 });
 
 const beginDelete = (id: string, ids: string[]) => {

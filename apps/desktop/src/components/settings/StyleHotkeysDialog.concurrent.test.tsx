@@ -116,7 +116,10 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
       button("Save").click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(2);
-    expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
+    expect(mocks.sync).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.any(Function),
+    );
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
   } finally {
     act(() => root.unmount());

@@ -10,6 +10,11 @@ import { getEffectiveStylingMode } from "./feature.utils";
 import { getPlatform } from "./platform.utils";
 import { getIsDictationUnlocked } from "./user.utils";
 import { getLocalDataClearGeneration } from "./local-data-write-gate";
+import { recordHotkeySyncSuccess } from "./hotkey-sync-episode";
+import {
+  hasPendingHotkeyWrites,
+  snapshotHotkeyWrites,
+} from "./hotkey-write-queue";
 
 export const DICTATE_HOTKEY = "dictate";
 export const AGENT_DICTATE_HOTKEY = "agent-dictate";
@@ -537,10 +542,17 @@ type RecordingPayload<T> = {
   pendingCandidate: T | null;
   activeApplied: boolean;
   generation: number;
+  databaseRevision: number;
   strategy: HotkeyStrategy | null;
 };
 let listenerPayload: RecordingPayload<string[][]> | null = null;
 let compositorPayload: RecordingPayload<CompositorBinding[]> | null = null;
+let recordingDatabaseRevision = 0;
+
+/** A database swap invalidates restore candidates, including in-flight IPCs. */
+export const invalidateRetainedRecordingGrabs = (): void => {
+  recordingDatabaseRevision += 1;
+};
 
 // An idle sync may retain a recording payload only if that exact payload was
 // already confirmed. Computing it from idle state alone could activate a stale
@@ -549,9 +561,11 @@ const confirmedRecordingPayload = <T>(
   previous: RecordingPayload<T> | null,
   candidate: T,
   generation: number,
+  databaseRevision: number,
   strategy: HotkeyStrategy | null,
 ): T | null =>
   previous?.generation === generation &&
+  previous.databaseRevision === databaseRevision &&
   previous.strategy === strategy &&
   previous.active !== null &&
   JSON.stringify(previous.active) === JSON.stringify(candidate)
@@ -587,12 +601,70 @@ const isNativeSnapshotCurrent = (
   JSON.stringify(nativeHotkeySnapshot(useAppStore.getState())) ===
     JSON.stringify(snapshot);
 
+type RetainedNativeSnapshot = {
+  hotkeys: AppState["hotkeyById"];
+  ids: AppState["settings"]["hotkeyIds"];
+  strategy: HotkeyStrategy | null;
+  native: NativeHotkeySnapshot;
+  writeRevision: number;
+};
+
+// Keep only shortcut inputs, not the whole app state, while a native queue is
+// waiting. A slow IPC must not retain old transcription or message trees.
+const retainNativeSnapshot = (
+  state: AppState,
+  native = nativeHotkeySnapshot(state),
+  writeRevision = snapshotHotkeyWrites().revision,
+): RetainedNativeSnapshot => ({
+  hotkeys: state.hotkeyById,
+  ids: state.settings.hotkeyIds,
+  strategy: state.hotkeyStrategy,
+  native,
+  writeRevision,
+});
+
+const isLoadedNativeSnapshotUnchanged = (
+  retained: RetainedNativeSnapshot,
+): boolean => {
+  const latest = useAppStore.getState();
+  return (
+    retained.hotkeys === latest.hotkeyById &&
+    retained.ids === latest.settings.hotkeyIds &&
+    retained.writeRevision === snapshotHotkeyWrites().revision &&
+    isNativeSnapshotCurrent(retained.strategy, retained.native)
+  );
+};
+
+// The listener may already have accepted a complete snapshot when a refresh
+// makes readiness false. Only finish its compositor half if no write crossed
+// that push and the exact loaded snapshot can still be used.
+const canCompleteCompositorSnapshot = (
+  retained: RetainedNativeSnapshot,
+  hadPendingWrite: boolean,
+  shouldSync?: () => boolean,
+  canContinueLoaded?: () => boolean,
+): boolean => {
+  const finishPartial =
+    !hadPendingWrite &&
+    canContinueLoaded?.() &&
+    isLoadedNativeSnapshotUnchanged(retained);
+  return (
+    (!shouldSync || shouldSync() || !!finishPartial) &&
+    isNativeSnapshotCurrent(retained.strategy, retained.native)
+  );
+};
+
 const syncHotkeyCombosToNativeNow = async (
   shouldSync?: () => boolean,
+  canContinueLoaded?: () => boolean,
+  canUseQueuedSnapshot?: () => boolean,
 ): Promise<boolean> => {
-  if (shouldSync && !shouldSync()) return false;
+  if (shouldSync && !shouldSync() && !canUseQueuedSnapshot?.()) return false;
   const state = useAppStore.getState();
+  const writeRevision = snapshotHotkeyWrites().revision;
+  const hadPendingWrite = hasPendingHotkeyWrites();
   const generation = getLocalDataClearGeneration();
+  const databaseRevision = recordingDatabaseRevision;
   const isRecording = state.activeRecordingMode !== null;
   const current = nativeHotkeySnapshot(state);
   const idle = isRecording
@@ -610,6 +682,7 @@ const syncHotkeyCombosToNativeNow = async (
         listenerPayload,
         active.combos,
         generation,
+        databaseRevision,
         state.hotkeyStrategy,
       );
   listenerPayload = {
@@ -618,6 +691,7 @@ const syncHotkeyCombosToNativeNow = async (
     pendingCandidate: null,
     activeApplied: false,
     generation,
+    databaseRevision,
     strategy: state.hotkeyStrategy,
   };
   await invoke("sync_hotkey_combos", { combos: current.combos });
@@ -627,13 +701,22 @@ const syncHotkeyCombosToNativeNow = async (
     pendingCandidate: active.combos,
     activeApplied: isRecording,
     generation,
+    databaseRevision,
     strategy: state.hotkeyStrategy,
   };
 
   if (state.hotkeyStrategy === "bridge") {
+    // A refresh can make readiness false after the listener was already
+    // updated. Finish only the same last-loaded snapshot, not a newer read or
+    // an edit that began and settled during the first IPC. The caller's
+    // separate authority guard also rules out pending writes and local clear.
     if (
-      (shouldSync && !shouldSync()) ||
-      !isNativeSnapshotCurrent(state.hotkeyStrategy, current)
+      !canCompleteCompositorSnapshot(
+        retainNativeSnapshot(state, current, writeRevision),
+        hadPendingWrite,
+        shouldSync,
+        canContinueLoaded,
+      )
     )
       return false;
     const compositorActive = isRecording
@@ -642,6 +725,7 @@ const syncHotkeyCombosToNativeNow = async (
           compositorPayload,
           active.compositorBindings,
           generation,
+          databaseRevision,
           state.hotkeyStrategy,
         );
     compositorPayload = {
@@ -650,6 +734,7 @@ const syncHotkeyCombosToNativeNow = async (
       pendingCandidate: null,
       activeApplied: false,
       generation,
+      databaseRevision,
       strategy: state.hotkeyStrategy,
     };
     await invoke("sync_compositor_hotkeys", {
@@ -661,15 +746,19 @@ const syncHotkeyCombosToNativeNow = async (
       pendingCandidate: active.compositorBindings,
       activeApplied: isRecording,
       generation,
+      databaseRevision,
       strategy: state.hotkeyStrategy,
     };
   }
   // Readiness may have changed while the final IPC was in flight. A caller
   // saving a draft must not mistake that for activation of the current map.
-  return (
+  const activated =
     (!shouldSync || shouldSync()) &&
-    isNativeSnapshotCurrent(state.hotkeyStrategy, current)
-  );
+    isNativeSnapshotCurrent(state.hotkeyStrategy, current);
+  if (activated && generation === getLocalDataClearGeneration()) {
+    recordHotkeySyncSuccess(generation);
+  }
+  return activated;
 };
 
 // Serializes native combo syncs. The store subscription in AppSideEffects
@@ -686,18 +775,40 @@ const syncHotkeyCombosToNativeNow = async (
 // value would silently swallow them.
 let syncQueue: Promise<void> = Promise.resolve();
 
-// Automatic callers pass a guard that is checked at each native boundary,
-// after queued work drains and again between the two native commands.
-/** Returns false when a guard prevents a complete, current native push. */
+// Automatic callers pass a guard checked after queued work drains and between
+// native commands. The optional second guard can retain only the unchanged
+// complete snapshot captured while ready, if a later refresh is unready.
+/** Returns false when the push is no longer a complete, current activation. */
 export const syncHotkeyCombosToNative = (
   shouldSync?: () => boolean,
+  canContinueLoaded?: () => boolean,
 ): Promise<boolean> => {
-  const run = syncQueue.then(() => syncHotkeyCombosToNativeNow(shouldSync));
-  syncQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  try {
+    const retained =
+      canContinueLoaded && shouldSync?.() && !hasPendingHotkeyWrites()
+        ? retainNativeSnapshot(useAppStore.getState())
+        : null;
+    const canUseQueuedSnapshot = () =>
+      retained !== null &&
+      !!canContinueLoaded?.() &&
+      isLoadedNativeSnapshotUnchanged(retained);
+    const run = syncQueue.then(() =>
+      syncHotkeyCombosToNativeNow(
+        shouldSync,
+        canContinueLoaded,
+        canUseQueuedSnapshot,
+      ),
+    );
+    syncQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  } catch (error) {
+    // Snapshot capture happens before queueing. Preserve the async contract so
+    // callers can report activation failure without invalidating the read.
+    return Promise.reject(error);
+  }
 };
 
 /**
@@ -785,6 +896,7 @@ const restoreRecordingTarget = async <T>(
 ): Promise<void> => {
   if (
     payload?.generation !== generation ||
+    payload.databaseRevision !== recordingDatabaseRevision ||
     payload.strategy !== strategy ||
     payload.activeApplied
   )

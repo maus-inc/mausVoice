@@ -1,5 +1,8 @@
 import { getAppState } from "../store";
-import { hasPendingOptimisticHotkeyWrites } from "./hotkey-write-queue";
+import {
+  hasPendingHotkeyWrites,
+  hasPendingOptimisticHotkeyWrites,
+} from "./hotkey-write-queue";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
@@ -16,16 +19,35 @@ const hasNativeStrategy = (): boolean => getAppState().hotkeyStrategy !== null;
 export const canSyncLoadedHotkeys = (clearGeneration: number): boolean =>
   sameClearGeneration(clearGeneration) &&
   hasNativeStrategy() &&
+  !getAppState().voquillMigration.retrying &&
   getAppState().settings.hotkeysStatus === "success" &&
   !hasPendingOptimisticHotkeyWrites();
 
-/** Keep both checks tied to the same clear generation, even across awaits. */
+/** During a refresh, only a previously captured complete snapshot may proceed,
+ * and only if no write is pending. The native queue checks snapshot identity,
+ * payload and write revision again before each affected native boundary. */
+export const canContinueLoadedHotkeys = (clearGeneration: number): boolean => {
+  const status = getAppState().settings.hotkeysStatus;
+  return (
+    sameClearGeneration(clearGeneration) &&
+    hasNativeStrategy() &&
+    !getAppState().voquillMigration.retrying &&
+    getAppState().settings.hotkeysLoadedGeneration === clearGeneration &&
+    (status === "loading" || status === "error") &&
+    !hasPendingHotkeyWrites() &&
+    !hasPendingOptimisticHotkeyWrites()
+  );
+};
+
+/** Keep all checks tied to the same clear generation, even across awaits. */
 export const createLoadedHotkeySyncScope = () => {
   const generation = getLocalDataClearGeneration();
   const hasAuthority = () =>
     isMainLocalDataWindow() && sameClearGeneration(generation);
   return {
     shouldSync: () => hasAuthority() && canSyncLoadedHotkeys(generation),
+    canContinueLoaded: () =>
+      hasAuthority() && canContinueLoadedHotkeys(generation),
     hasAuthority,
   };
 };
@@ -40,8 +62,10 @@ export const canRemoveRecordingGrabs = (clearGeneration: number): boolean =>
   hasNativeStrategy() &&
   getAppState().activeRecordingMode === null;
 
-/** A previous confirmed recording payload can be restored, but not after clear. */
+/** Restore only while the snapshot's database and clear generation remain valid. */
 export const canRestoreRecordingGrabs = (clearGeneration: number): boolean =>
   sameClearGeneration(clearGeneration) &&
   hasNativeStrategy() &&
+  !getAppState().voquillMigration.retrying &&
+  getAppState().settings.hotkeysLoadedGeneration === clearGeneration &&
   getAppState().activeRecordingMode !== null;

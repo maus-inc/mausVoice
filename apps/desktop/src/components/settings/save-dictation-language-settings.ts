@@ -7,9 +7,10 @@ import { createId } from "../../utils/id.utils";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
 import {
   enqueueHotkeyWrite,
-  optimisticHotkeyRevision,
+  hasNewerOptimisticHotkeyWrite,
   rebaseShortcutBaselines,
   setOnboardingSavedHotkey,
+  snapshotOptimisticHotkeyRevision,
 } from "../../utils/hotkey-write-queue";
 import {
   ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
@@ -44,62 +45,24 @@ const isDictationGroupRow = (hotkey: Hotkey): boolean =>
 const byId = (left: Hotkey, right: Hotkey): number =>
   left.id.localeCompare(right.id);
 
-/** Publish the committed dictation group without undoing edits that landed
- * while the write was queued. When a newer optimistic revision exists for a
- * row, the committed value for that row loses: a diverged primary is left as
- * the editor published it, changed language rows keep their optimistic keys,
- * and rows an editor deleted are not resurrected by the replacement. */
+/** Publish the committed group without undoing later optimistic edits or
+ * resurrecting later deletions, including other kept dictate bindings. Check
+ * each row's revision: a change to one row must not hide a queued save to a
+ * different row, even when the store order differs from database id order. */
 const publishReplacedDictationHotkeys = (
   saved: Hotkey[],
   removedIds: string[],
-  primary: Hotkey,
-  beforePrimary: Hotkey | undefined,
-  beforeAdditional: Hotkey[],
-  revisions: { primary: number; additional: number },
+  revision: number,
   lease: LocalDataWriteLease | undefined,
 ): void => {
-  const store = getAppState();
-  const primaryNewer =
-    optimisticHotkeyRevision(DICTATE_HOTKEY) !== revisions.primary;
-  const additionalNewer =
-    optimisticHotkeyRevision(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX) !==
-    revisions.additional;
-  const currentPrimary = Object.values(store.hotkeyById).find(
-    (item) => item.actionName === DICTATE_HOTKEY,
-  );
-  const keepPrimary = primaryNewer && currentPrimary !== beforePrimary;
-  const changedAdditional = new Set(
-    additionalNewer
-      ? Object.values(store.hotkeyById)
-          .filter(
-            (item) =>
-              item.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX) &&
-              !beforeAdditional.includes(item),
-          )
-          .map((item) => item.id)
-      : [],
-  );
-  const deletedAdditional = new Set(
-    additionalNewer
-      ? beforeAdditional
-          .filter((item) => !store.hotkeyById[item.id])
-          .map((item) => item.id)
-      : [],
-  );
-  const removal = removedIds.filter(
-    (id) => !(keepPrimary && id === primary.id) && !changedAdditional.has(id),
-  );
-  const publishable = saved.filter(
-    (item) =>
-      !(keepPrimary && item.id === primary.id) &&
-      // An optimistically edited row keeps its store value: it is already out
-      // of the removal set, and republishing the committed keys here would
-      // clobber the newer ones the editor just published.
-      !changedAdditional.has(item.id) &&
-      !deletedAdditional.has(item.id),
-  );
+  const hasNewerEdit = (id: string) =>
+    hasNewerOptimisticHotkeyWrite(id, revision);
   produceAppState((draft) => {
-    applyReplacedHotkeys(draft, removal, publishable);
+    applyReplacedHotkeys(
+      draft,
+      removedIds.filter((id) => !hasNewerEdit(id)),
+      saved.filter((item) => !hasNewerEdit(item.id)),
+    );
   }, lease);
 };
 
@@ -129,17 +92,10 @@ export const saveDictationLanguageSettings = async (
   const [primary, ...additional] = rows;
   if (!primary) throw new Error("A primary dictation language is required.");
 
-  const before = Object.values(getAppState().hotkeyById);
-  const beforePrimary = before.find(
-    (item) => item.actionName === DICTATE_HOTKEY,
+  const beforeAdditional = Object.values(getAppState().hotkeyById).filter(
+    (item) => item.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX),
   );
-  const beforeAdditional = before.filter((item) =>
-    item.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX),
-  );
-  const primaryRevision = optimisticHotkeyRevision(DICTATE_HOTKEY);
-  const additionalRevision = optimisticHotkeyRevision(
-    ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
-  );
+  const optimisticRevision = snapshotOptimisticHotkeyRevision();
   const syncScope = createLoadedHotkeySyncScope();
 
   await withLocalDataWrite((lease) =>
@@ -224,14 +180,14 @@ export const saveDictationLanguageSettings = async (
       publishReplacedDictationHotkeys(
         saved,
         replacedIds,
-        primaryHotkey,
-        beforePrimary,
-        beforeAdditional,
-        { primary: primaryRevision, additional: additionalRevision },
+        optimisticRevision,
         lease,
       );
       try {
-        const activated = await syncHotkeyCombosToNative(syncScope.shouldSync);
+        const activated = await syncHotkeyCombosToNative(
+          syncScope.shouldSync,
+          syncScope.canContinueLoaded,
+        );
         if (!activated && syncScope.hasAuthority()) {
           throw new Error(
             "Shortcut activation was deferred while shortcuts reloaded.",

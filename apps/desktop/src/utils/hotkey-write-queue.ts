@@ -3,7 +3,9 @@ import type { AppState } from "../state/app.state";
 
 let queue: Promise<void> = Promise.resolve();
 let writeRevision = 0;
-const optimisticRevisions = new Map<string, number>();
+let pendingWrites = 0;
+let optimisticRevision = 0;
+const optimisticRevisionsById = new Map<string, number>();
 
 /** A read can wait for these writes, then verify no newer write joined them. */
 export const snapshotHotkeyWrites = () => ({
@@ -11,30 +13,38 @@ export const snapshotHotkeyWrites = () => ({
   drained: queue,
 });
 
+/** A partial native push may not complete while any shortcut write is pending. */
+export const hasPendingHotkeyWrites = (): boolean => pendingWrites > 0;
+
 /** Track changes published before their queued persistence finishes. */
-export const markOptimisticHotkeyWrite = (action: string, id?: string) => {
-  optimisticRevisions.set(action, (optimisticRevisions.get(action) ?? 0) + 1);
-  const pending = id === undefined ? undefined : onboardingWrites.get(id);
+export const markOptimisticHotkeyWrite = (id: string): void => {
+  optimisticRevision += 1;
+  optimisticRevisionsById.set(id, optimisticRevision);
+  const pending = onboardingWrites.get(id);
   if (pending) pending.revision += 1;
-  const shortcut = id === undefined ? undefined : shortcutBaselines.get(id);
+  const shortcut = shortcutBaselines.get(id);
   if (shortcut) shortcut.revision += 1;
 };
 
-export const optimisticHotkeyRevision = (prefix: string) =>
-  [...optimisticRevisions].reduce(
-    (total, [action, revision]) =>
-      total + (action.startsWith(prefix) ? revision : 0),
-    0,
-  );
+export const snapshotOptimisticHotkeyRevision = (): number =>
+  optimisticRevision;
+
+/** A later edit of this row wins over an earlier queued group replacement. */
+export const hasNewerOptimisticHotkeyWrite = (
+  id: string,
+  revision: number,
+): boolean => (optimisticRevisionsById.get(id) ?? 0) > revision;
 
 /** Order shortcut persistence across editors, including after an editor unmounts. */
 export const enqueueHotkeyWrite = <T>(write: () => Promise<T>): Promise<T> => {
   writeRevision += 1;
+  pendingWrites += 1;
   const result = queue.then(write);
-  queue = result.then(
-    () => undefined,
-    () => undefined,
-  );
+  const settle = () => {
+    pendingWrites -= 1;
+    if (pendingWrites === 0) optimisticRevisionsById.clear();
+  };
+  queue = result.then(settle, settle);
   return result;
 };
 

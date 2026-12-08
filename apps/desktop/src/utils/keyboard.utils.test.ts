@@ -148,6 +148,17 @@ describe("syncHotkeyCombosToNative", () => {
     ]);
   });
 
+  it("reports a snapshot-guard exception as a rejection without breaking the queue", async () => {
+    const failing = syncHotkeyCombosToNative(
+      () => {
+        throw new Error("guard failed");
+      },
+      () => false,
+    );
+    await expect(failing).rejects.toThrow("guard failed");
+    await expect(syncHotkeyCombosToNative()).resolves.toBe(true);
+  });
+
   it("keeps the queue alive when a sync's native invoke fails", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let failedFirstSync = false;

@@ -58,26 +58,53 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
 6. The floating composer does not render the dashboard and must deliver its
    `composer-ready` handshake within 15 seconds. Its separate webview keeps the
    existing initialization gate but does not wait for the shortcut read; that
-   read runs in the background and cannot own process-global native grabs.
+   read runs in the background and cannot own process-global native grabs. A
+   failed background read is logged and recorded as an error, but does not show
+   an unrelated shortcut-retry toast over the composer. Other views still notify.
 7. Native shortcut synchronization is independent of visual readiness. The
    main-window subscriber waits for both a successful snapshot and a known
    strategy, then resynchronizes when grab-relevant inputs change. The loader's
-   own best-effort synchronization is detached and also main-window-only; the
-   subscriber defers to that push for the same successful read, avoiding a
-   duplicate. If the strategy arrives later, the subscriber handles that change.
-   Automatic requests and post-save syncs recheck readiness, main-window ownership
-   and the clear generation when the native queue runs and between its two
-   commands. They also compare the actual native payload and strategy after each
-   IPC, so a newer successful snapshot cannot make an old in-flight push look
-   current. Binding order is part of the subscription fingerprint because the
-   bridge selects the first eligible chord for each action. While an optimistic
-   row write is pending, complete native pushes wait for the last writer to
-   reconcile the durable or rolled-back store. Settings and onboarding share
-   durable per-ID baselines and revision guards, and restore both list and map
-   order when a deleted row returns, including when a later save succeeds. A
-   skipped activation retry does not clear an existing warning. An already
-   dispatched native command cannot be cancelled; a later stable snapshot queues
-   a fresh sync.
+   own best-effort synchronization is detached and also main-window-only; it is
+   scheduled in the same turn as publication, and the subscriber defers to that
+   push for the same successful read. If the strategy arrives later, the
+   subscriber handles it. Load-triggered and subscriber failures share one
+   notification episode, and any complete current native sync ends that episode.
+   An older activation failure cannot notify for a newer snapshot. Automatic
+   requests and post-save syncs recheck readiness, main-window ownership and the
+   clear generation when the native queue runs and between its two commands. If a
+   refresh begins after a complete snapshot was captured, a queued or partially
+   dispatched push may continue that last complete snapshot while the refresh is
+   loading or failed, but only while its map and ID list identities, actual native
+   payload, strategy, clear generation and ownership remain unchanged and no
+   shortcut write was pending or intervened. It still reports `false` while the
+   current read is unready; it does not construct a push from the incomplete map.
+   If the refresh fails, the app keeps its retry state visible. It can also
+   restore the last complete snapshot with committed or rolled-back in-process
+   edits once the shortcut write queue drains. Recovery requires a complete read
+   in the same clear generation and rechecks the write revision, snapshot,
+   strategy and ownership between commands. A newer read takes precedence. It
+   coalesces repeated requests while an IPC is pending and does not use pending
+   optimistic edits. If the native strategy or a shortcut edit arrives after the
+   failed read, the mounted subscriber requests recovery again. A later edit must
+   commit or roll back before its value can reach native code. The subscriber
+   leaves the initial error transition to the loader so it does not queue the same
+   recovery twice. Database migration pauses native activation. A retry that may
+   replace the database invalidates the snapshot, any in-flight read and retained
+   recording restore candidates; shortcut reads are held until that retry settles.
+   An asset-only retry preserves provenance and resumes activation when it ends.
+   A failed first read cannot recover from defaults, including when its strategy
+   arrives later. This fallback
+   represents the last known in-process state, not
+   proof that an external process did not change the database. Binding order is
+   part of the subscription fingerprint because the bridge selects the first
+   eligible chord for each action. While an optimistic row write is pending,
+   complete native pushes wait for the last writer to reconcile the durable or
+   rolled-back store. Settings
+   and onboarding share durable per-ID baselines and revision guards, and restore
+   both list and map order when a deleted row returns, including when a later save
+   succeeds. A skipped activation retry does not clear an existing warning. An
+   already dispatched native command cannot be cancelled; a later stable snapshot
+   queues a fresh sync.
    If recording stops while a read is pending or failed, a removal-only task
    uses the idle payloads saved with the last native pushes, not the incomplete
    store. Listener and compositor payloads are tracked separately because one
@@ -89,9 +116,11 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    all its grabs until a successful complete refresh restores the normal set.
    If a new take starts while an idle cleanup is already in flight, a queued
    restoration can reapply the last *confirmed* recording payload from the same
-   clear generation and strategy, even if the refresh later fails. It never
-   constructs a recording payload from an incomplete map or revives one across
-   a clear. During an optimistic write with a still-successful loaded snapshot,
+   clear generation, database revision and strategy, even if the refresh later
+   fails. An older IPC finishing after database replacement cannot make its
+   retained payload eligible for restoration. It never constructs a recording
+   payload from an incomplete map or revives one across a clear. During an
+   optimistic write with a still-successful loaded snapshot,
    it can instead use the recording variant derived from the last successfully
    applied idle snapshot; it never uses the pending row. Without a safe payload,
    restoration cannot guarantee a grab until a complete snapshot is synchronized.
@@ -119,7 +148,13 @@ its write-queue entry. The other reachable row editors write different actions:
 `ShortcutsDialog` edits `switch-writing-style-forward` and
 `switch-writing-style-backward`, not that prefix; the assistant dialogs edit
 `agent-dictate`; and onboarding edits `dictate`. The language transaction owns
-only dictation and additional-language rows. A primary language not edited in
+only dictation and additional-language rows. Its draft reads the same lowest-ID
+primary dictate row the transaction will replace, including a cleared row;
+other dictate rows remain separate, and only a genuinely missing row gets a
+platform default. Per-row optimistic revision markers keep a later edit or
+deletion from being republished by an earlier group transaction, without hiding
+a queued change to another row. The markers are retained while shortcut writes
+are queued and discarded once the queue drains. A primary language not edited in
 this dialog follows the current user preference without resetting shortcut edits
 or their comparison snapshot, and is not written by Save. An explicit primary
 edit joins the separately serialized user-mutation queue even if the current
@@ -180,5 +215,19 @@ navigation after startup, edits racing reads, style-group replacement, elevation
 clear recovery, composer independence, native-sync ownership and strategy order.
 Additional tests cover overlapping optimistic saves/deletes, mixed outcomes and
 bridge priority, activation-warning retry, explicit/untouched language intent,
-and in-flight clear IPC ordering. The keycap raster itself and its existing
-fallback remain unchanged.
+and in-flight clear IPC ordering. Separate microtask-order tests observe both
+atomic publication before a later edit and a reread when an edit runs before the
+read continuation. Deferred native tests cover a refresh starting after
+publication, a queued push, the boundary between the bridge's two IPCs, and
+invalidation by ownership, clear, intervening or already-pending writes, and
+newer snapshots. Mounted-subscriber tests exercise real queued persistence with
+mocked native IPC, including save success and rollback before and after a failed
+refresh. They check a late strategy, later committed and rolled-back edits, and a
+failed first read with no safe snapshot. They also check the final listener and
+compositor payloads, migration invalidation, superseding reads, coalesced retries,
+and notification recovery. Migration tests cover interrupted reads, queued and
+partial native pushes, asset-only retries, and recording payloads confirmed or
+in flight before a database replacement.
+The dialog transaction tests cover a cleared primary row and simultaneous edits
+to different dictate rows. The clear-ordering test holds each IPC in turn.
+The keycap raster itself and its existing fallback remain unchanged.

@@ -166,7 +166,10 @@ it("saves the complete chord once on release, not intermediate keys", async () =
   expect(mocks.save).toHaveBeenCalledTimes(1);
   expect(mocks.save.mock.calls[0][0].keys).toEqual(["ControlLeft", "KeyK"]);
   expect(mocks.sync).toHaveBeenCalledTimes(1);
-  expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
+  expect(mocks.sync).toHaveBeenCalledWith(
+    expect.any(Function),
+    expect.any(Function),
+  );
 });
 
 it("releases the recording guard when unmounted during capture", () => {

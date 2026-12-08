@@ -4,8 +4,11 @@ import {
   fetchVoquillMigrationStatus,
   retryVoquillMigration,
 } from "../repos/voquill-migration.repo";
+import type { SettingsState } from "../state/settings.state";
 import { getAppState, produceAppState } from "../store";
 import { notifyDailyActivityChanged } from "../utils/daily-activity.events";
+import { recoverHotkeysAfterFailedRefresh } from "../utils/hotkey-refresh-recovery";
+import { invalidateRetainedRecordingGrabs } from "../utils/keyboard.utils";
 import { getLogger } from "../utils/log.utils";
 import {
   getLocalDataClearGeneration,
@@ -106,12 +109,22 @@ export const loadVoquillMigrationStatus = async (
   return active;
 };
 
+// The database may have been replaced: an old complete map and any in-flight
+// repository read no longer establish readiness. Keep a retry UI available
+// until a new read publishes a snapshot from the resulting database.
+const invalidateHotkeySnapshot = (settings: SettingsState): void => {
+  settings.hotkeysLoadedGeneration = null;
+  settings.hotkeysStatus = "error";
+  settings.hotkeysRequestId = null;
+};
+
 const applyVoquillMigrationSuccess = (
   clearGeneration: number,
   requestSeq: number,
   report: VoquillMigrationReport,
   clearFlag: "dismissing" | "retrying",
   resetApiKeys = false,
+  shouldInvalidateHotkeySnapshot = false,
 ): void => {
   produceAppState((draft) => {
     if (isLatestVoquillMigrationRequestSeq(requestSeq)) {
@@ -125,6 +138,9 @@ const applyVoquillMigrationSuccess = (
     if (resetApiKeys) {
       // Force API keys reload so the newly swapped migrated DB is hydrated.
       draft.settings.apiKeysStatus = "idle";
+    }
+    if (shouldInvalidateHotkeySnapshot) {
+      invalidateHotkeySnapshot(draft.settings);
     }
   });
 };
@@ -185,10 +201,13 @@ const executeVoquillMigrationRetry = async (
 ): Promise<VoquillMigrationReport> => {
   const clearGeneration = getLocalDataClearGeneration();
   const requestSeq = nextVoquillMigrationRequestSeq();
+  const mayReplaceDatabase = previousDatabasePhase !== "migrated";
+  if (mayReplaceDatabase) invalidateRetainedRecordingGrabs();
   produceAppState((draft) => {
     draft.voquillMigration.retrying = true;
     draft.voquillMigration.dismissFailed = false;
     draft.voquillMigration.error = null;
+    if (mayReplaceDatabase) invalidateHotkeySnapshot(draft.settings);
   });
 
   try {
@@ -206,6 +225,7 @@ const executeVoquillMigrationRetry = async (
         report,
         "retrying",
         dbPromoted,
+        mayReplaceDatabase,
       );
     }
 
@@ -229,6 +249,7 @@ const executeVoquillMigrationRetry = async (
     if (isClearStillSame(clearGeneration)) {
       produceAppState((draft) => {
         draft.voquillMigration.retrying = false;
+        if (mayReplaceDatabase) invalidateHotkeySnapshot(draft.settings);
         if (isLatestVoquillMigrationRequestSeq(requestSeq)) {
           draft.voquillMigration.error =
             error instanceof Error ? error.message : String(error);
@@ -240,7 +261,13 @@ const executeVoquillMigrationRetry = async (
     if (getAppState().voquillMigration.retrying) {
       produceAppState((draft) => {
         draft.voquillMigration.retrying = false;
+        if (mayReplaceDatabase && isClearStillSame(clearGeneration)) {
+          invalidateHotkeySnapshot(draft.settings);
+        }
       });
+    }
+    if (isClearStillSame(clearGeneration)) {
+      recoverHotkeysAfterFailedRefresh(clearGeneration);
     }
   }
 };

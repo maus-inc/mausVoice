@@ -1,7 +1,12 @@
 import type { Hotkey } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, produceAppState, setAppState } from "../store";
+import {
+  getAppState,
+  produceAppState,
+  setAppState,
+  useAppStore,
+} from "../store";
 import { upsertHotkey } from "../utils/app.utils";
 import { enqueueHotkeyWrite } from "../utils/hotkey-write-queue";
 import {
@@ -11,7 +16,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn<() => Promise<Hotkey[]>>(),
-  sync: vi.fn<(shouldSync?: () => boolean) => Promise<void>>(),
+  sync: vi.fn<(shouldSync?: () => boolean) => Promise<boolean>>(),
   error: vi.fn(),
   isMainWindow: vi.fn(() => true),
   formatMessage: vi.fn(
@@ -60,7 +65,7 @@ const flush = async () => {
 describe("shortcut load readiness", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.sync.mockResolvedValue(undefined);
+    mocks.sync.mockResolvedValue(true);
     mocks.isMainWindow.mockReturnValue(true);
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     produceAppState((draft) => {
@@ -132,20 +137,103 @@ describe("shortcut load readiness", () => {
     expect(getAppState().settings.hotkeysStatus).toBe("success");
   });
 
-  it("rechecks for an edit that lands between the read resolving and its publication", async () => {
+  it("publishes a resolved read atomically before a later microtask edits it", async () => {
     const oldRead = deferred<Hotkey[]>();
     const edited = binding(["KeyN"]);
     mocks.list.mockReturnValueOnce(oldRead.promise).mockResolvedValue([edited]);
     const loading = loadHotkeys();
     await flush();
-
-    oldRead.resolve([binding(["KeyO"])]);
-    queueMicrotask(() => {
-      produceAppState((draft) => upsertHotkey(draft, edited));
-      void enqueueHotkeyWrite(async () => undefined);
+    expect(mocks.list).toHaveBeenCalledOnce();
+    const snapshots: string[][] = [];
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.hotkeyById !== previous.hotkeyById) {
+        snapshots.push(state.hotkeyById.primary?.keys ?? []);
+      }
     });
-    await loading;
 
+    try {
+      oldRead.resolve([binding(["KeyO"])]);
+      queueMicrotask(() => {
+        produceAppState((draft) => upsertHotkey(draft, edited));
+        void enqueueHotkeyWrite(async () => undefined);
+      });
+      await loading;
+
+      expect(snapshots).toEqual([["KeyO"], ["KeyN"]]);
+      expect(mocks.list).toHaveBeenCalledOnce();
+      expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("rereads when an edit runs after resolution but before the read continuation", async () => {
+    const oldRead = deferred<Hotkey[]>();
+    const edited = binding(["KeyN"]);
+    mocks.list.mockReturnValueOnce(oldRead.promise).mockResolvedValue([edited]);
+    const loading = loadHotkeys();
+    await flush();
+    expect(mocks.list).toHaveBeenCalledOnce();
+    const published: string[][] = [];
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (
+        state.settings.hotkeysStatus === "success" &&
+        previous.settings.hotkeysStatus !== "success"
+      ) {
+        published.push(state.hotkeyById.primary?.keys ?? []);
+      }
+    });
+
+    try {
+      // The edit is queued first but runs after resolve, before the read's await.
+      queueMicrotask(() => {
+        produceAppState((draft) => upsertHotkey(draft, edited));
+        void enqueueHotkeyWrite(async () => undefined);
+      });
+      oldRead.resolve([binding(["KeyO"])]);
+      await loading;
+
+      expect(mocks.list).toHaveBeenCalledTimes(2);
+      expect(published).toEqual([["KeyN"]]);
+      expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("discards a pre-migration read that finishes after its request is invalidated", async () => {
+    const oldRead = deferred<Hotkey[]>();
+    mocks.list.mockReturnValueOnce(oldRead.promise);
+    const loading = loadHotkeys();
+    await flush();
+    expect(mocks.list).toHaveBeenCalledOnce();
+    produceAppState((draft) => {
+      draft.voquillMigration.retrying = true;
+      draft.settings.hotkeysStatus = "error";
+      draft.settings.hotkeysLoadedGeneration = null;
+      draft.settings.hotkeysRequestId = null;
+    });
+    oldRead.resolve([binding(["KeyO"])]);
+    await expect(loading).resolves.toBe(false);
+    expect(getAppState().hotkeyById.primary).toBeUndefined();
+    expect(mocks.sync).not.toHaveBeenCalled();
+  });
+
+  it("does not read a shortcut snapshot while a database migration is replacing its source", async () => {
+    produceAppState((draft) => {
+      draft.voquillMigration.retrying = true;
+      draft.settings.hotkeysStatus = "error";
+      draft.settings.hotkeysLoadedGeneration = null;
+    });
+    expect(await loadHotkeys()).toBe(false);
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(getAppState().settings.hotkeysStatus).toBe("error");
+
+    produceAppState((draft) => {
+      draft.voquillMigration.retrying = false;
+    });
+    mocks.list.mockResolvedValueOnce([binding(["KeyN"])]);
+    expect(await loadHotkeys()).toBe(true);
     expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
   });
 

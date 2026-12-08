@@ -44,6 +44,7 @@ vi.mock("react-intl", async (original) => {
 vi.mock("../common/Keycap3d", () => ({ Keycap3d: () => <span /> }));
 
 import { loadHotkeys } from "../../actions/hotkey.actions";
+import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
 import { DictationLanguageDialog } from "./DictationLanguageDialog";
 import { StyleHotkeysDialog } from "./StyleHotkeysDialog";
 
@@ -154,6 +155,12 @@ it.each(["style", "language"] as const)(
       } as (typeof state.toneById)[string];
     } else state.settings.dictationLanguageDialogOpen = true;
     setAppState(state, true);
+    // Start with an actual completed read, not a hand-marked success state.
+    await act(async () => {
+      await loadHotkeys();
+      await syncHotkeyCombosToNative(() => false);
+    });
+    mocks.invoke.mockClear();
     await act(async () => {
       root.render(
         <IntlProvider locale="en" messages={en}>
@@ -210,6 +217,20 @@ it.each(["style", "language"] as const)(
     });
     expect(getAppState().settings.hotkeysStatus).toBe("error");
     expect(button("Save").disabled).toBe(true);
+    // The failed read stays visible, but the committed group can still restore
+    // native grabs after the real write queue has settled.
+    await vi.waitFor(() =>
+      expect(
+        mocks.invoke.mock.calls.filter(
+          ([command]) => command === "sync_hotkey_combos",
+        ),
+      ).toHaveLength(1),
+    );
+    const applied = mocks.invoke.mock.calls.find(
+      ([command]) => command === "sync_hotkey_combos",
+    )?.[1] as { combos: string[][] };
+    if (kind === "style") expect(applied.combos).not.toContainEqual(["KeyA"]);
+    else expect(applied.combos).toContainEqual(["KeyA"]);
     await act(async () => {
       button("Try again").click();
       await flush();

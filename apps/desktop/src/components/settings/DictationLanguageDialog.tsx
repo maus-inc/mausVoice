@@ -223,11 +223,18 @@ const useLanguageDraft = (open: boolean) => {
       ...hotkey,
       keys: [...hotkey.keys],
     }));
+    const primaryId = getDictationPrimaryRowId(hotkeySnapshot.current);
+    // Save rewrites this exact row, including an explicitly cleared shortcut.
+    // The filtered combo selector would instead borrow another dictate binding.
+    const primaryKeys =
+      primaryId === undefined
+        ? (getHotkeyCombosForAction(state, DICTATE_HOTKEY)[0] ?? [])
+        : (state.hotkeyById[primaryId]?.keys ?? []);
     setRows([
       {
         rowId: createId(),
         language: primaryLanguage,
-        hotkeyKeys: getHotkeyCombosForAction(state, DICTATE_HOTKEY)[0] ?? [],
+        hotkeyKeys: primaryKeys,
       },
       ...getAdditionalLanguageEntries(state).map((entry) => ({
         rowId: createId(),

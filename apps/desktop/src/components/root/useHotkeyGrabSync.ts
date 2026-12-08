@@ -1,12 +1,17 @@
 import { useEffect } from "react";
-import type { AppState } from "../../state/app.state";
 import { getAppState, useAppStore } from "../../store";
-import { getEffectiveStylingMode } from "../../utils/feature.utils";
+import { recoverHotkeysAfterFailedRefresh } from "../../utils/hotkey-refresh-recovery";
 import {
+  canContinueLoadedHotkeys,
   canRemoveRecordingGrabs,
   canRestoreRecordingGrabs,
   canSyncLoadedHotkeys,
 } from "../../utils/hotkey-sync-readiness";
+import {
+  captureHotkeyGrabIdentity,
+  hotkeyGrabFingerprint,
+  reportAutomaticHotkeySyncFailure,
+} from "../../utils/hotkey-sync-reporting";
 import { hasPendingOptimisticHotkeyWrites } from "../../utils/hotkey-write-queue";
 import {
   removeRecordingGrabsFromNative,
@@ -14,40 +19,35 @@ import {
   syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import { getLocalDataClearGeneration } from "../../utils/local-data-write-gate";
-import { getIsDictationUnlocked } from "../../utils/user.utils";
-
-// All inputs that decide which combinations the native listener grabs can
-// arrive in a different order. A successful empty list also needs a push.
-const hotkeyGrabFingerprint = (state: AppState): string => {
-  // Binding order matters: the bridge uses the first non-modifier combo for
-  // each action. Sorting here would miss a change to that primary shortcut.
-  return JSON.stringify([
-    state.hotkeyStrategy,
-    state.settings.hotkeysStatus,
-    state.activeRecordingMode,
-    getIsDictationUnlocked(state),
-    getEffectiveStylingMode(state),
-    Object.values(state.hotkeyById).map((hotkey) => [
-      hotkey.actionName,
-      hotkey.keys,
-    ]),
-  ]);
-};
 
 export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
   useEffect(() => {
     if (!isMainWindow) return;
 
     let active = true;
-    const push = () => {
+    const push = (recoverFailedRead = true) => {
       const generation = getLocalDataClearGeneration();
       const shouldSync = () => active && canSyncLoadedHotkeys(generation);
+      const canContinueLoaded = () =>
+        active && canContinueLoadedHotkeys(generation);
       if (shouldSync()) {
-        void syncHotkeyCombosToNative(shouldSync).catch((error: unknown) => {
-          if (shouldSync())
-            console.warn("[AppSideEffects] hotkey sync failed", error);
-        });
+        const sameSnapshot = captureHotkeyGrabIdentity();
+        const isCurrent = () => shouldSync() && sameSnapshot();
+        void syncHotkeyCombosToNative(shouldSync, canContinueLoaded).catch(
+          (error: unknown) => {
+            if (isCurrent())
+              reportAutomaticHotkeySyncFailure(generation, error);
+          },
+        );
       } else {
+        // A strategy or a durable edit can arrive after the read failed. The
+        // original recovery could not activate that later settled snapshot.
+        if (
+          recoverFailedRead &&
+          getAppState().settings.hotkeysStatus === "error"
+        ) {
+          recoverHotkeysAfterFailedRefresh(generation);
+        }
         const mayUsePendingCandidate = () =>
           getAppState().settings.hotkeysStatus === "success" &&
           hasPendingOptimisticHotkeyWrites();
@@ -104,7 +104,16 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
         previous.settings.hotkeysRequestId !== null &&
         state.settings.hotkeysStatus === "success" &&
         state.settings.hotkeysRequestId === null;
-      if (!publishedByLoad) push();
+      if (!publishedByLoad) {
+        // The failing load schedules its own recovery after publishing error.
+        // Other changes while failed need a fresh attempt from the subscriber.
+        const failedByLoad =
+          previous.settings.hotkeysStatus === "loading" &&
+          previous.settings.hotkeysRequestId !== null &&
+          state.settings.hotkeysStatus === "error" &&
+          state.settings.hotkeysRequestId === null;
+        push(!failedByLoad);
+      }
     });
     return () => {
       active = false;

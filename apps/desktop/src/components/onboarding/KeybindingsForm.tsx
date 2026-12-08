@@ -74,7 +74,10 @@ const syncOnboardingHotkeys = async (intl: ReturnType<typeof useIntl>) => {
   if (hasPendingOptimisticHotkeyWrites()) return;
   const scope = createLoadedHotkeySyncScope();
   try {
-    const activated = await syncHotkeyCombosToNative(scope.shouldSync);
+    const activated = await syncHotkeyCombosToNative(
+      scope.shouldSync,
+      scope.canContinueLoaded,
+    );
     if (
       !activated &&
       scope.hasAuthority() &&
@@ -192,7 +195,7 @@ export const KeybindingsForm = () => {
     };
 
     beginOnboardingHotkeyWrite(newValue.id, primaryHotkey);
-    markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
+    markOptimisticHotkeyWrite(newValue.id);
     const revision = onboardingHotkeyRevision(newValue.id);
     produceAppState(
       (draft) => upsertHotkey(draft, newValue),

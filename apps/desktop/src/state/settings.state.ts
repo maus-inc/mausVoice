@@ -102,6 +102,8 @@ export type SettingsState = {
   hotkeyIds: string[];
   hotkeysStatus: ActionStatus;
   hotkeysRequestId: string | null;
+  /** Clear generation of the last complete repository snapshot. */
+  hotkeysLoadedGeneration: number | null;
   autoLaunchEnabled: boolean;
   autoLaunchStatus: ActionStatus;
   openRouterModels: OpenRouterModel[];
@@ -205,6 +207,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   hotkeyIds: [],
   hotkeysStatus: "idle",
   hotkeysRequestId: null,
+  hotkeysLoadedGeneration: null,
   autoLaunchEnabled: false,
   autoLaunchStatus: "idle",
   openRouterModels: [],

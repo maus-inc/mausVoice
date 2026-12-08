@@ -64,9 +64,11 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
     // owner while holding the router closed would deadlock startup. The status
     // check also prevents StrictMode from issuing a second initial read.
     if (elevationReady && getAppState().settings.hotkeysStatus === "idle") {
-      void loadHotkeys();
+      // The composer never uses shortcuts; its background read should not
+      // interrupt transcript review with an unrelated retry notification.
+      void loadHotkeys({ notifyOnError: !isComposerWindow });
     }
-  }, [elevationReady]);
+  }, [elevationReady, isComposerWindow]);
 
   useEffect(() => {
     if (initializedForApp && hotkeysStatus === "success") {

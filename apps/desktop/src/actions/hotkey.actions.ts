@@ -2,7 +2,15 @@ import { getIntl } from "../i18n/intl";
 import { getHotkeyRepo } from "../repos";
 import { getAppState, produceAppState } from "../store";
 import { registerHotkeys } from "../utils/app.utils";
-import { canSyncLoadedHotkeys } from "../utils/hotkey-sync-readiness";
+import { recoverHotkeysAfterFailedRefresh } from "../utils/hotkey-refresh-recovery";
+import {
+  canContinueLoadedHotkeys,
+  canSyncLoadedHotkeys,
+} from "../utils/hotkey-sync-readiness";
+import {
+  captureHotkeyGrabIdentity,
+  reportAutomaticHotkeySyncFailure,
+} from "../utils/hotkey-sync-reporting";
 import { snapshotHotkeyWrites } from "../utils/hotkey-write-queue";
 import { syncHotkeyCombosToNative } from "../utils/keyboard.utils";
 import {
@@ -24,6 +32,8 @@ const HOTKEY_LOAD_TIMEOUT_MS = 30_000;
  */
 const readAndPublishHotkeys = async (
   isCurrentLoad: () => boolean,
+  clearGeneration: number,
+  onPublish: () => void,
 ): Promise<boolean> => {
   while (isCurrentLoad()) {
     const writes = snapshotHotkeyWrites();
@@ -50,7 +60,11 @@ const readAndPublishHotkeys = async (
         draft.settings.hotkeyIds = hotkeys.map((hotkey) => hotkey.id);
         draft.settings.hotkeysStatus = "success";
         draft.settings.hotkeysRequestId = null;
+        draft.settings.hotkeysLoadedGeneration = clearGeneration;
       });
+      // Schedule activation in the same turn as publication. A later read may
+      // start before the caller's Promise.race continuation gets to run.
+      onPublish();
       return true;
     }
   }
@@ -60,21 +74,32 @@ const readAndPublishHotkeys = async (
 const syncLoadedHotkeys = (clearGeneration: number): void => {
   const shouldSync = () =>
     isMainLocalDataWindow() && canSyncLoadedHotkeys(clearGeneration);
+  const canContinueLoaded = () =>
+    isMainLocalDataWindow() && canContinueLoadedHotkeys(clearGeneration);
   if (!shouldSync()) return;
-  void syncHotkeyCombosToNative(shouldSync).catch((error: unknown) => {
-    if (!shouldSync()) return;
-    console.warn("Failed to synchronize hotkeys", error);
-    showErrorSnackbar(
-      getIntl().formatMessage({
-        defaultMessage:
-          "Could not activate the current hotkey. Please try again.",
-      }),
-    );
-  });
+  const sameSnapshot = captureHotkeyGrabIdentity();
+  const isCurrent = () => shouldSync() && sameSnapshot();
+  void syncHotkeyCombosToNative(shouldSync, canContinueLoaded).catch(
+    (error: unknown) => {
+      if (isCurrent()) reportAutomaticHotkeySyncFailure(clearGeneration, error);
+    },
+  );
 };
 
 /** Returns true only when this request published a complete snapshot. */
-export const loadHotkeys = async (): Promise<boolean> => {
+export const loadHotkeys = async ({
+  notifyOnError = true,
+}: { notifyOnError?: boolean } = {}): Promise<boolean> => {
+  // A database retry invalidates provenance before it can replace the source.
+  // A user retry must not publish a read from the database being swapped.
+  const state = getAppState();
+  if (
+    state.voquillMigration.retrying &&
+    state.settings.hotkeysLoadedGeneration === null
+  ) {
+    return false;
+  }
+
   const clearGeneration = getLocalDataClearGeneration();
   const isClearStillSame = () =>
     !isLocalDataClearRequested() &&
@@ -106,7 +131,9 @@ export const loadHotkeys = async (): Promise<boolean> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const loaded = await Promise.race([
-      readAndPublishHotkeys(isCurrentLoad),
+      readAndPublishHotkeys(isCurrentLoad, clearGeneration, () =>
+        syncLoadedHotkeys(clearGeneration),
+      ),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           // Invalidate synchronously, before a late read can publish while the
@@ -116,10 +143,8 @@ export const loadHotkeys = async (): Promise<boolean> => {
         }, HOTKEY_LOAD_TIMEOUT_MS);
       }),
     ]);
-    // Native activation is independent of repository readiness. Its failure is
-    // reported, but cannot put already-loaded shortcuts back behind the gate.
-    // Only the main window owns the process-global native grab set.
-    if (loaded) syncLoadedHotkeys(clearGeneration);
+    // Native activation was scheduled on publication and remains independent
+    // of repository readiness; it cannot put loaded shortcuts behind the gate.
     return loaded;
   } catch (error) {
     if (!isCurrentRequest() || !isClearStillSame()) return false;
@@ -128,11 +153,14 @@ export const loadHotkeys = async (): Promise<boolean> => {
       draft.settings.hotkeysStatus = "error";
       draft.settings.hotkeysRequestId = null;
     });
-    showErrorSnackbar(
-      getIntl().formatMessage({
-        defaultMessage: "Failed to load hotkeys. Please try again.",
-      }),
-    );
+    recoverHotkeysAfterFailedRefresh(clearGeneration);
+    if (notifyOnError) {
+      showErrorSnackbar(
+        getIntl().formatMessage({
+          defaultMessage: "Failed to load hotkeys. Please try again.",
+        }),
+      );
+    }
     return false;
   } finally {
     if (timer !== undefined) clearTimeout(timer);

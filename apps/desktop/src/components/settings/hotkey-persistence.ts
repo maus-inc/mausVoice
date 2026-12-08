@@ -60,7 +60,10 @@ export const useHotkeyPersistence = (actionName: string) => {
     if (hasPendingOptimisticHotkeyWrites()) return;
     const scope = createLoadedHotkeySyncScope();
     try {
-      const activated = await syncHotkeyCombosToNative(scope.shouldSync);
+      const activated = await syncHotkeyCombosToNative(
+        scope.shouldSync,
+        scope.canContinueLoaded,
+      );
       if (!activated) {
         if (scope.hasAuthority() && !hasPendingOptimisticHotkeyWrites()) {
           throw new Error(
@@ -105,7 +108,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       useAppStore.getState().hotkeyById[newValue.id],
     );
     try {
-      markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
+      markOptimisticHotkeyWrite(newValue.id);
       const revision = shortcutBaselineRevision(newValue.id);
       produceAppState(
         (draft) => upsertHotkey(draft, newValue),
@@ -183,7 +186,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       Object.keys(useAppStore.getState().hotkeyById),
     );
     try {
-      if (action) markOptimisticHotkeyWrite(action, id);
+      if (action) markOptimisticHotkeyWrite(id);
       const revision = shortcutBaselineRevision(id);
       produceAppState((draft) => {
         Reflect.deleteProperty(draft.hotkeyById, id);
