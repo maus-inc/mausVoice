@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import type { UserPreferences } from "@maus-inc/types";
+import type { Tone, UserPreferences } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
@@ -73,6 +73,33 @@ it("clears the selected style when its local profile is deleted", async () => {
     getAppState().toneById[localProfileToneId(profile.id)],
   ).toBeUndefined();
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBeNull();
+});
+
+it("keeps a cloud style that holds the id of a deleted profile", async () => {
+  const id = localProfileToneId(profile.id);
+  const cloudTone: Tone = {
+    id,
+    name: "Mine",
+    promptTemplate: "Keep it short.",
+    createdAt: 0,
+    isSystem: false,
+    sortOrder: 100,
+  };
+  const preferences = createDefaultPreferences();
+  setAppState(
+    {
+      ...getAppState(),
+      userPrefs: { ...preferences, activeToneId: id },
+      toneById: { ...getAppState().toneById, [id]: cloudTone },
+    },
+    true,
+  );
+
+  await setLocalStyleProfiles({ builtIn: {}, custom: [] });
+
+  expect(getAppState().toneById[id]).toEqual(cloudTone);
+  expect(getAppState().userPrefs?.activeToneId).toBe(id);
+  expect(mocks.clearAssignments).not.toHaveBeenCalled();
 });
 
 it("keeps an unrelated selected style when another profile is deleted", async () => {

@@ -9,7 +9,10 @@ import type {
   LocalStyleProfileOverrides,
   LocalStyleProfilesConfig,
 } from "../utils/local-style/local-style.types";
-import { applyLocalProfileTones } from "../utils/local-style/local-profile-tones.utils";
+import {
+  applyLocalProfileTones,
+  isLocalProfileTone,
+} from "../utils/local-style/local-profile-tones.utils";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
 import {
   normalizeLocalStyleProfilesConfig,
@@ -166,11 +169,19 @@ export const setLocalStyleProfiles = (
   const previous = getAppState().settings.localStyleProfiles;
   const next = applyUpdate(previous);
   const removed = removedLocalToneIds(previous, next);
+  // A cloud tone can hold a profile's id, and the sweep leaves that tone in
+  // place, so only an id whose tone was ours, or absent already, is gone.
+  const gone = new Set(
+    [...removed].filter((id) => {
+      const tone = getAppState().toneById[id];
+      return tone === undefined || isLocalProfileTone(tone);
+    }),
+  );
   produceAppState((draft) => {
     draft.settings.localStyleProfiles = next;
     applyLocalProfileTones(draft);
-    if (draft.userPrefs) clearRemovedToneIds(draft.userPrefs, removed);
-    clearRemovedToneIds(draft.tones, removed);
+    if (draft.userPrefs) clearRemovedToneIds(draft.userPrefs, gone);
+    clearRemovedToneIds(draft.tones, gone);
   });
 
   // The value that gets saved is resolved again inside the queue, against the
@@ -181,9 +192,9 @@ export const setLocalStyleProfiles = (
       parseLocalStyleProfilesConfig(preferences.localStyleProfiles),
     );
     preferences.localStyleProfiles = JSON.stringify(next);
-    clearRemovedToneIds(preferences, removed);
+    clearRemovedToneIds(preferences, gone);
   }).then(async () => {
-    await clearDeletedToneAssignments(removed);
+    if (gone.size > 0) await clearDeletedToneAssignments(gone);
   });
 };
 

@@ -28,6 +28,10 @@ const localProfileToTone = (
   localProfileId: definition.id,
 });
 
+/** Whether a tone was synthesized here for a local profile. */
+export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
+  tone !== undefined && tone.localProfileId !== undefined;
+
 /**
  * Replace every synthesized local profile tone, leaving cloud tones alone.
  *
@@ -39,10 +43,7 @@ const localProfileToTone = (
  */
 export const applyLocalProfileTones = (draft: AppState): void => {
   for (const [id, tone] of Object.entries(draft.toneById)) {
-    if (
-      id.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
-      tone.localProfileId !== undefined
-    ) {
+    if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX) && isLocalProfileTone(tone)) {
       delete draft.toneById[id];
     }
   }
