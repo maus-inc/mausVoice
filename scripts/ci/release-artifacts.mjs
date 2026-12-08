@@ -67,7 +67,7 @@ function archOf(fileName) {
 export function classify(fileName) {
   const lower = fileName.toLowerCase();
   const arch = archOf(fileName);
-  // Detached minisign signatures are never downloadable installers — skip
+  // Detached minisign signatures are never downloadable installers, so skip
   // them so a `mausVoice_x.x.x_x64-setup.exe.sig` isn't offered as a Windows
   // installer download.
   if (lower.endsWith(".sig")) return null;
