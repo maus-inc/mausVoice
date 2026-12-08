@@ -43,6 +43,7 @@ type ProtectedPattern = {
 };
 
 const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+-]/u;
+const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
 const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
 
 /**
@@ -90,7 +91,7 @@ const emailSpans = (
     }
     // A local part opens on a word character, so a leading dot or sign is not
     // part of the address.
-    while (start < at && !/[\p{L}\p{N}_]/u.test(text.charAt(start))) {
+    while (start < at && !EMAIL_LOCAL_START.test(text.charAt(start))) {
       start += 1;
     }
     const end = domainEnd(text, at + 1);
