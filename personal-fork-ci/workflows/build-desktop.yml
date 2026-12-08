@@ -173,6 +173,41 @@ jobs:
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE\packages\rust_transcription\cmake\windows-ci-toolchain.cmake" >> $env:GITHUB_ENV
 
+      # ggml refuses MSVC on ARM: `ggml/src/ggml-cpu/CMakeLists.txt` fails the
+      # configure with "MSVC is not supported for ARM, use clang". This leg
+      # therefore compiles whisper.cpp with the clang the image carries, and
+      # publishes the MSVC headers and import libraries that vcvarsall arm64
+      # sets, because clang needs those to link against the UCRT.
+      - name: Set sidecar build environment (Windows ARM64)
+        if: matrix.tauri_platform == 'windows' && matrix.binary_arch == 'aarch64'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $vsPath) { $vsPath = & $vswhere -latest -products * -property installationPath }
+          if (-not $vsPath) { throw 'No Visual Studio installation was found to supply the ARM64 C++ tools' }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'
+          foreach ($line in (& cmd /c "`"$vcvars`" arm64 >nul && set")) {
+            if ($line -match '^(INCLUDE|LIB|LIBPATH|PATH)=(.*)$') {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])"
+            }
+          }
+          $clang = Join-Path $env:ProgramFiles 'LLVM\bin\clang.exe'
+          if (-not (Test-Path $clang)) {
+            $clang = (Get-Command clang.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $clang) { throw 'clang was not found, and ggml refuses to configure the ARM64 backend without it' }
+          $clangxx = Join-Path (Split-Path $clang) 'clang++.exe'
+          if (-not (Test-Path $clangxx)) { throw "clang++ was not found beside $clang" }
+          Add-Content -Path $env:GITHUB_ENV -Value "CC=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "CXX=$clangxx"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_COMPILER=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_COMPILER=$clangxx"
+          # The Visual Studio generator ignores CC and CXX, so the compiler
+          # choice only reaches CMake through Ninja.
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=Ninja"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE\packages\rust_transcription\cmake\windows-arm64-ci-toolchain.cmake"
+
       - name: Install system dependencies (Linux)
         if: matrix.tauri_platform == 'linux'
         run: |

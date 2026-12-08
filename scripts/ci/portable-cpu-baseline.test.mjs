@@ -117,6 +117,7 @@ const PLATFORM_MATCHERS = {
   linux: /linux|ubuntu/i,
   macos: /macos|mac os|osx/i,
   windows: /windows|win32/i,
+  windowsArm64: /windows|win32/i,
 };
 
 const owningContext = (lines, index) => {
@@ -138,7 +139,20 @@ const TOOLCHAINS = {
   linux: "packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
   macos: "packages/rust_transcription/cmake/macos-ci-toolchain.cmake",
   windows: "packages/rust_transcription/cmake/windows-ci-toolchain.cmake",
+  windowsArm64:
+    "packages/rust_transcription/cmake/windows-arm64-ci-toolchain.cmake",
 };
+
+// The files above that pin an x86-64 instruction set. The ARM64 file pins an
+// ARM architecture level instead, so the SSE and AVX assertions below do not
+// describe it and it carries its own.
+const X86_TOOLCHAINS = Object.fromEntries(
+  Object.entries(TOOLCHAINS).filter(
+    ([platform]) => platform !== "windowsArm64",
+  ),
+);
+
+const ARM_TOOLCHAINS = { windowsArm64: TOOLCHAINS.windowsArm64 };
 
 // ggml has no runtime dispatch between instruction-set variants in this static
 // build, so anything in this list becomes a hard requirement of the binary.
@@ -167,8 +181,22 @@ const WORKFLOWS = [
   ".github/workflows/test-package-rust-transcription.yml",
 ];
 
+// The toolchain each workflow has to feed to CMake. The desktop build and the
+// release build every target this repository ships, while the sidecar test
+// workflow runs one x86-64 leg per operating system and never compiles the
+// Windows ARM64 sidecar.
+const WORKFLOW_TOOLCHAINS = {
+  ".github/workflows/build-desktop.yml": Object.keys(TOOLCHAINS),
+  ".github/workflows/release.yml": Object.keys(TOOLCHAINS),
+  ".github/workflows/test-package-rust-transcription.yml": [
+    "linux",
+    "macos",
+    "windows",
+  ],
+};
+
 describe("transcription sidecar CPU baseline", () => {
-  for (const [platform, path] of Object.entries(TOOLCHAINS)) {
+  for (const [platform, path] of Object.entries(X86_TOOLCHAINS)) {
     it(`disables native tuning in the ${platform} toolchain`, () => {
       const assignments = optionAssignments(
         activeLines(read(path)),
@@ -228,6 +256,42 @@ describe("transcription sidecar CPU baseline", () => {
     });
   }
 
+  for (const [platform, path] of Object.entries(ARM_TOOLCHAINS)) {
+    it(`pins an ARM architecture level in the ${platform} toolchain`, () => {
+      const lines = activeLines(read(path));
+
+      const native = optionAssignments(lines, "GGML_NATIVE");
+
+      assert.ok(
+        native.length > 0,
+        `${platform} must set GGML_NATIVE OFF outside a comment, or ggml builds for whatever the runner happens to be`,
+      );
+      for (const line of native) {
+        assert.ok(
+          isOffForm(line, "GGML_NATIVE"),
+          `GGML_NATIVE must only ever be set OFF, got: ${line}`,
+        );
+      }
+
+      // Without a level, ggml's ARM path falls back to its own default and the
+      // baseline stops being a decision this repository made. `native` would
+      // undo the GGML_NATIVE line above.
+      const arch = optionAssignments(lines, "GGML_CPU_ARM_ARCH");
+
+      assert.ok(
+        arch.length > 0,
+        `${platform} must name GGML_CPU_ARM_ARCH so the shipped ARM baseline is explicit`,
+      );
+      for (const line of arch) {
+        assert.doesNotMatch(
+          line,
+          /native/i,
+          `GGML_CPU_ARM_ARCH cannot be native, got: ${line}`,
+        );
+      }
+    });
+  }
+
   const toolchainNames = Object.values(TOOLCHAINS).map((path) =>
     path.split("/").at(-1),
   );
@@ -242,8 +306,8 @@ describe("transcription sidecar CPU baseline", () => {
         assignments.length > 0,
         `${workflow} never sets CMAKE_TOOLCHAIN_FILE, so CMake keeps its default baseline`,
       );
-      for (const [platform, path] of Object.entries(TOOLCHAINS)) {
-        const name = path.split("/").at(-1);
+      for (const platform of WORKFLOW_TOOLCHAINS[workflow]) {
+        const name = TOOLCHAINS[platform].split("/").at(-1);
 
         assert.ok(
           assignments.some(({ text }) => text.includes(name)),
