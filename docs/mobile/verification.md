@@ -1,6 +1,6 @@
 # Mobile verification record
 
-Recorded 2026-12-07 on Linux x86-64. Commands ran from the repository root unless a path is shown.
+Recorded 2026-12-08 on Linux x86-64 at head `4f472f8`, based on `arena/0.1.6-consolidation` at `a091a1d`. Commands ran from the repository root unless a path is shown.
 
 ## Passed
 
@@ -11,7 +11,7 @@ Recorded 2026-12-07 on Linux x86-64. Commands ran from the repository root unles
 | Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
 | Build | `pnpm run build` | 12 tasks passed |
 | Format | `pnpm run format:check` | All matched files formatted |
-| Desktop tests | `pnpm --filter desktop test` | 469 files passed, 5542 tests passed, 54 skipped |
+| Desktop tests | `pnpm --filter desktop test` | 5541 passed, 54 skipped, one `PreviewApp.test.tsx` timeout under full-suite load. The same test passed alone in under 5 seconds |
 | Package tests | `pnpm run test` | mobile-link 17, voice-ai 555, agent 24, preview 26 passed |
 | Android unit tests | `cd apps/android && ./gradlew --no-daemon testDebugUnitTest` | 47 tests, 0 failures |
 | Android lint | `cd apps/android && ./gradlew --no-daemon :app:lintDebug` | 0 errors, 41 warnings |
@@ -36,4 +36,4 @@ The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoic
 | Release workflow | The workflow only runs on `refs/heads/main` and needs signing secrets. |
 | `pnpm gen:bindings` | The generator binary needs `libunistring.so.2`, which the sandbox sysroot does not carry. The committed `bindings.ts` already contains the Link commands. |
 
-The full `pnpm run test` pass reported one timeout in `PreviewApp.test.tsx` under load. It passed alone in 7.5 seconds.
+The full `pnpm run test` pass reported one timeout in `PreviewApp.test.tsx` under load. It passed alone in under 5 seconds, and CI `Desktop TS Unit Tests` passed on the same head.
