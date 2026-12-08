@@ -177,6 +177,22 @@ impl WorkerHandle {
     }
 }
 
+#[cfg(test)]
+impl WorkerHandle {
+    /// A handle with no thread behind it, so a test can exercise the service's
+    /// ownership rules without a sidecar or a microphone.
+    pub fn idle_for_test() -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            decline: Arc::new(AtomicBool::new(false)),
+            stop_tx: watch::channel(false).0,
+            join: None,
+            state: Arc::new(Mutex::new(VaState::Disabled)),
+            retired: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
 /// Starts the worker thread and waits for it to create the sidecar stream, so a
 /// missing model or a failed detector surfaces as a start error rather than an
 /// unavailable worker.

@@ -96,6 +96,40 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_start_installs_no_worker_and_no_tap() {
+        // Regression: a clear or stop that bumps the generation while a start is
+        // opening its stream must make that start fail, not install its worker
+        // or tap. The caller reads the false return to close the stream it
+        // opened and report the start as failed.
+        let state = VoiceActivationState::default();
+        let generation = state.generation();
+        state.bump_generation();
+        let mut installed = false;
+        let accepted = state.replace_if_current(
+            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+            generation,
+            || installed = true,
+        );
+        assert!(!accepted, "a stale start must not be accepted");
+        assert!(!installed, "a stale start must not install its tap");
+        assert_eq!(state.status(), "Disabled");
+    }
+
+    #[test]
+    fn a_current_start_installs_its_worker_and_tap() {
+        let state = VoiceActivationState::default();
+        let generation = state.generation();
+        let mut installed = false;
+        let accepted = state.replace_if_current(
+            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+            generation,
+            || installed = true,
+        );
+        assert!(accepted);
+        assert!(installed);
+    }
+
+    #[test]
     fn status_without_a_worker_is_disabled() {
         assert_eq!(VoiceActivationState::default().status(), "Disabled");
     }

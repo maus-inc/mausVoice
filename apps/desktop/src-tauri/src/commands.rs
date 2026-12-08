@@ -13223,7 +13223,16 @@ pub fn voice_activation_start(
     };
     // Install the tap under the same lock that replaces the worker, so a stale
     // start that loses the generation check never overwrites a newer tap.
-    service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
+    if !service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap))) {
+        // A stop or clear landed while this start was opening the stream. The
+        // worker is already stopped and no tap was installed, so nothing owns
+        // the warm stream this attempt opened. Close it unless readiness owned
+        // it, and report the start as failed rather than as running.
+        if !was_ready {
+            warm.warm_close();
+        }
+        return Err("voice activation was stopped while it was starting".to_owned());
+    }
     Ok(())
 }
 
