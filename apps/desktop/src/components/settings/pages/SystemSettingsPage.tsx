@@ -4,7 +4,7 @@ import {
   Power,
   ShieldCheck,
   Stethoscope,
-  Keyboard,
+  TextCursorInput,
 } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useState } from "react";
@@ -183,7 +183,7 @@ export default function SystemSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Runs the setup that lets the pill capture your keys and type for you." />
           }
-          icon={<Keyboard {...settingGlyphProps} />}
+          icon={<TextCursorInput {...settingGlyphProps} />}
           disabled={setupRunning}
           onClick={() => setSetupConfirmOpen(true)}
         />

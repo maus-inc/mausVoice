@@ -301,6 +301,28 @@ describe("settings row icon coverage", () => {
     ).toBe(true);
   });
 
+  it("draws each glyph once, so one mark means one setting", () => {
+    // A glyph is the row's whole label at a glance. Two rows that lead with the
+    // same mark in one pane read as the same setting listed twice, which is how
+    // a card starts to look assembled rather than drawn: the pill's edge row
+    // and the visibility row above it both led with `AppWindow` when this check
+    // was written. The identity rows are the exception, because their mark is
+    // the provider or the account, and a provider may legitimately lead two rows.
+    const marks = new Map<string, string[]>();
+    for (const { path, source } of sources) {
+      for (const block of rowBlocks(source)) {
+        const glyph = glyphOf(block);
+        if (glyph === null) continue;
+        const key = `${path}: ${settingKeyOf(block) ?? "unnamed row"}`;
+        marks.set(glyph, [...(marks.get(glyph) ?? []), key]);
+      }
+    }
+    const repeated = [...marks.entries()]
+      .filter(([, rows]) => rows.length > 1)
+      .map(([glyph, rows]) => `${glyph} leads ${rows.join(", ")}`);
+    expect(repeated).toEqual([]);
+  });
+
   it("draws no glyph from a second icon family", () => {
     // DESIGN.md allows one family per pane. This is the half a size assertion
     // cannot see: a Material microphone at 22px is the right size and still the
