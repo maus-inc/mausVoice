@@ -150,22 +150,60 @@ export const validateVoiceActivationPhrases = (
   }
   if (normalizedStart === normalizedStop) return "same";
   if (
-    containsWordRun(normalizedStart, normalizedStop) ||
-    containsWordRun(normalizedStop, normalizedStart)
+    phraseDetected(normalizedStart, normalizedStop) ||
+    phraseDetected(normalizedStop, normalizedStart)
   ) {
     return "overlap";
   }
   return null;
 };
 
+/** CJK code point ranges, mirroring `is_cjk` in `phrase.rs`. */
+const CJK_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x3040, 0x30ff],
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0xac00, 0xd7af],
+  [0xf900, 0xfaff],
+  [0x20000, 0x2fa1f],
+];
+
+const isCjkCode = (code: number): boolean =>
+  CJK_RANGES.some(([low, high]) => code >= low && code <= high);
+
+const isCjk = (character: string): boolean => {
+  const code = character.codePointAt(0);
+  return code !== undefined && isCjkCode(code);
+};
+
 /**
- * True when `needle` appears in `haystack` as a whole-word run. Both inputs are
- * normalized (lowercase, single-space separated), so "maus" is inside "hey maus"
- * but not inside "mausoleum".
+ * True when `phrase` appears in `text` as a whole-word run. Mirrors
+ * `phrase_detected` in `phrase.rs` so the renderer and the Rust validator agree
+ * on overlap: a word matches itself, or a word that starts with it and continues
+ * with a CJK character, and a phrase containing CJK also matches inside an
+ * unspaced run.
  */
-const containsWordRun = (haystack: string, needle: string): boolean => {
-  const padded = ` ${haystack} `;
-  return padded.includes(` ${needle} `);
+const phraseDetected = (text: string, phrase: string): boolean => {
+  const phraseWords = phrase.split(/\s+/).filter(Boolean);
+  if (phraseWords.length === 0) return false;
+  const textWords = text.split(/\s+/).filter(Boolean);
+  const matches = (phraseWord: string, textWord: string): boolean => {
+    if (textWord === phraseWord) return true;
+    if (!textWord.startsWith(phraseWord)) return false;
+    const next = textWord.codePointAt(phraseWord.length);
+    return next !== undefined && isCjkCode(next);
+  };
+  for (let i = 0; i + phraseWords.length <= textWords.length; i += 1) {
+    if (phraseWords.every((word, j) => matches(word, textWords[i + j]))) {
+      return true;
+    }
+  }
+  if ([...phrase].some(isCjk)) {
+    const compactPhrase = phraseWords.join("");
+    const compactText = text.replace(/\s+/g, "");
+    return compactPhrase.length > 0 && compactText.includes(compactPhrase);
+  }
+  return false;
 };
 
 const escapeRegExp = (value: string): string =>

@@ -5,10 +5,12 @@ const mocks = vi.hoisted(() => {
   const state: { userPrefs: Record<string, unknown> | null } = {
     userPrefs: null,
   };
+  const releaseLease = vi.fn();
   return {
     state,
+    releaseLease,
     invoke: vi.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve()),
-    acquireLease: vi.fn(() => () => undefined),
+    acquireLease: vi.fn(() => releaseLease),
     getBaseUrl: vi.fn(() => Promise.resolve("http://sidecar")),
     getModelStatus: vi.fn(() =>
       Promise.resolve({ downloaded: true, valid: true }),
@@ -95,6 +97,7 @@ beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(() => Promise.resolve());
   mocks.acquireLease.mockClear();
+  mocks.releaseLease.mockClear();
   mocks.getBaseUrl.mockReset();
   mocks.getBaseUrl.mockImplementation(() => Promise.resolve("http://sidecar"));
   mocks.getModelStatus.mockReset();
@@ -141,6 +144,38 @@ describe("restoreVoiceActivation", () => {
 
     expect(mocks.warning).toHaveBeenCalled();
     expect(mocks.state.userPrefs.voiceActivationEnabled).toBe(true);
+  });
+
+  it("releases the sidecar lease when a disable lands during restore", async () => {
+    // restoreVoiceActivation does not stop the worker on failure, so a disable
+    // that lands while the native start is in flight must still release the
+    // lease this start acquired, or the sidecar stays pinned with no worker.
+    const prefs = { ...enabledPrefs };
+    mocks.state.userPrefs = prefs;
+    let releaseStart: () => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_start"
+        ? new Promise<void>((resolve) => {
+            releaseStart = resolve;
+          })
+        : Promise.resolve(),
+    );
+
+    const restoring = restoreVoiceActivation();
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (
+        mocks.invoke.mock.calls.some((c) => c[0] === "voice_activation_start")
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
+    // A preference change only: no stop runs, so only the start can release.
+    prefs.voiceActivationEnabled = false;
+    releaseStart();
+    await restoring;
+
+    expect(mocks.releaseLease).toHaveBeenCalled();
   });
 
   it("asks the user to download a missing model instead of fetching it", async () => {

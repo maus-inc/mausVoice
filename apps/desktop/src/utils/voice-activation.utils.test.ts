@@ -88,6 +88,10 @@ describe("validateVoiceActivationPhrases overlap", () => {
       "overlap",
     );
   });
+  it("treats a CJK phrase inside another as overlap, matching the Rust validator", () => {
+    expect(validateVoiceActivationPhrases("你好世界", "世界")).toBe("overlap");
+    expect(validateVoiceActivationPhrases("世界", "你好世界")).toBe("overlap");
+  });
 
   it("allows phrases that share letters but not a whole-word run", () => {
     expect(validateVoiceActivationPhrases("hey maus", "mausoleum")).toBeNull();

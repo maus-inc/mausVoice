@@ -338,7 +338,12 @@ const startVoiceActivationInner = async (): Promise<boolean> => {
     // ordered after this start natively, so the worker is already torn down.
     // Report the start as failed and do not record this URL as live, so the
     // caller rolls back instead of showing voice activation on.
-    if (!isVoiceActivationEnabled()) return false;
+    if (!isVoiceActivationEnabled()) {
+      // Release the sidecar lease this start acquired; otherwise the sidecar
+      // stays pinned with no worker behind it.
+      releaseActivationLease();
+      return false;
+    }
     activeSidecarUrl = prepared.sidecarUrl;
     return true;
   } catch (error) {

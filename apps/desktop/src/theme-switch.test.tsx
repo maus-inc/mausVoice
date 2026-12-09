@@ -66,4 +66,32 @@ describe("switch theme", () => {
       container.remove();
     }
   });
+
+  it("gives the unchecked dark thumb the chalk color DESIGN.md specifies", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(Switch, { checked: false, onChange: () => {} }),
+          ),
+        ),
+      );
+      const base = container.querySelector<HTMLElement>(
+        ".MuiSwitch-switchBase",
+      );
+      if (!base) throw new Error("Switch was not rendered");
+      expect(getComputedStyle(base).color).toBe("rgb(26, 23, 18)");
+      document.documentElement.dataset.muiColorScheme = "dark";
+      expect(getComputedStyle(base).color).toBe("rgb(255, 255, 255)");
+    } finally {
+      delete document.documentElement.dataset.muiColorScheme;
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
