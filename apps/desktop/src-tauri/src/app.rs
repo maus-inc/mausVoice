@@ -40,6 +40,20 @@ enum StartupVisibility {
 /// tray icon in Appearance, the dashboard is the only entrance left and is
 /// shown whatever the other two asked for. Hiding it there would leave a
 /// process with no window and no tray item to open.
+fn startup_visibility(
+    launched_by_autostart: bool,
+    start_minimized: bool,
+    tray_icon_hidden: bool,
+) -> StartupVisibility {
+    if tray_icon_hidden {
+        StartupVisibility::Dashboard
+    } else if launched_by_autostart || start_minimized {
+        StartupVisibility::TrayOnly
+    } else {
+        StartupVisibility::Dashboard
+    }
+}
+
 /// The startup decision when the preference read may have failed.
 ///
 /// A failed read leaves both preferences unknown, and the tray state with them.
@@ -61,20 +75,6 @@ fn startup_visibility_after_read(
             log::error!("Failed to read the startup surface preferences: {err}");
             StartupVisibility::Dashboard
         }
-    }
-}
-
-fn startup_visibility(
-    launched_by_autostart: bool,
-    start_minimized: bool,
-    tray_icon_hidden: bool,
-) -> StartupVisibility {
-    if tray_icon_hidden {
-        StartupVisibility::Dashboard
-    } else if launched_by_autostart || start_minimized {
-        StartupVisibility::TrayOnly
-    } else {
-        StartupVisibility::Dashboard
     }
 }
 

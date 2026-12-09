@@ -15,7 +15,7 @@ use std::fmt::Display;
 use tauri::WebviewWindow;
 
 /// What a caller sees when the window never reached the screen.
-pub const SURFACE_NOT_ON_SCREEN: &str = "window is not on screen after surfacing";
+const SURFACE_NOT_ON_SCREEN: &str = "window is not on screen after surfacing";
 
 /// Run one best-effort window call, logging a failure and reporting success.
 ///
@@ -80,11 +80,6 @@ mod tests {
 
     #[test]
     fn a_window_that_still_reports_hidden_has_not_surfaced() {
-        assert!(!surface_reached_screen(true, false));
-    }
-
-    #[test]
-    fn an_unreadable_visibility_counts_as_not_surfaced() {
         // Callers pass `unwrap_or(false)`, so an unreadable state arrives here
         // as hidden and must keep the recovery path alive.
         assert!(!surface_reached_screen(true, false));
