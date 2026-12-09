@@ -338,6 +338,12 @@ impl VoiceActivationClient {
     }
 
     pub fn delete(&self, session_id: &str) {
+        // A worker that never created a stream, or cleared its id after a failed
+        // request, has nothing to delete. An empty id would send DELETE to the
+        // collection path and spend the cleanup budget for no effect.
+        if session_id.is_empty() {
+            return;
+        }
         let _ = self.run_cleanup(self.delete_request(session_id), Duration::from_secs(2));
     }
 }
@@ -413,6 +419,20 @@ mod tests {
         assert!(
             target.accept().is_err(),
             "the redirect target must not receive the audio"
+        );
+    }
+
+    #[test]
+    fn deleting_a_stream_that_was_never_created_sends_nothing() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let client =
+            VoiceActivationClient::new(&format!("http://{address}"), "model", "en").unwrap();
+        client.delete("");
+        listener.set_nonblocking(true).unwrap();
+        assert!(
+            listener.accept().is_err(),
+            "an empty session id must not reach the sidecar"
         );
     }
 
