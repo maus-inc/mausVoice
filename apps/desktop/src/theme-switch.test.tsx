@@ -42,3 +42,48 @@ describe("switch theme", () => {
     }
   });
 });
+
+const MUI_SWITCH_FOCUS_SELECTOR = ".MuiSwitch-switchBase.Mui-focusVisible";
+
+describe("switch theme focus", () => {
+  // A switch is a keyboard control and its input is transparent: before this
+  // rule a person tabbing through settings had no way to see which switch they
+  // were on. Read from the rendered sheet rather than from the source text.
+  it("draws a focus ring on the track when the switch has keyboard focus", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(Switch, { checked: true, onChange: () => {} }),
+          ),
+        ),
+      );
+      const base = container.querySelector<HTMLElement>(
+        ".MuiSwitch-switchBase",
+      );
+      const track = container.querySelector<HTMLElement>(".MuiSwitch-track");
+      if (!base || !track) throw new Error("Switch was not rendered");
+      const sheets = [...document.querySelectorAll("style")]
+        .map((style) => style.textContent ?? "")
+        .join("\n");
+      // jsdom resolves no descendant-plus-sibling selector, so this reads the
+      // generated rule rather than the computed style. The browser check that
+      // the ring actually paints is the screenshot in the pull request.
+      expect(sheets).toContain(MUI_SWITCH_FOCUS_SELECTOR);
+      const rule = sheets
+        .split("}")
+        .find((part) => part.includes("Mui-focusVisible+.MuiSwitch-track"));
+      expect(rule).toBeDefined();
+      expect(rule).toContain("outline:2px solid");
+      expect(rule).toContain("outline-offset:2px");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});

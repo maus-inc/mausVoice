@@ -507,6 +507,14 @@ export const theme = createTheme({
           "& .MuiSwitch-switchBase": {
             transition: `transform 160ms ${theme.transitions.easing.easeOut}`,
           },
+          // The input is transparent, so without this a switch reached by Tab
+          // shows nothing at all. The ring goes on the track, which is the
+          // shape a person reads as the control, and takes the same 2px ink
+          // outline every other focusable surface draws.
+          "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
+            outline: `2px solid ${theme.vars.palette.text.primary}`,
+            outlineOffset: 2,
+          },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native
           // `disabled` leaves the tab order and takes the explanation of *why*
