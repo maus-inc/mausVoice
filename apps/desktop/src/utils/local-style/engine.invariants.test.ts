@@ -198,6 +198,11 @@ describe("local style invariants", () => {
     expect(styled?.text.length ?? 0).toBeGreaterThan(long.length / 2);
     // The run holds about 0.2 MB of text, so 64 MB is the ceiling a runaway
     // allocation trips and a slow machine stays well under.
+    //
+    // GC is not forced, because that needs `--expose-gc` for the whole vitest
+    // run, so the number is a coarse ceiling rather than an allocation
+    // measurement. A runaway allocation is the retained output and cannot be
+    // collected between the two reads, which is why the guard still holds.
     expect(elapsed).toBeLessThan(5000);
     expect(growth).toBeLessThan(64 * 1048576);
   });
