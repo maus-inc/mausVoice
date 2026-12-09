@@ -8,6 +8,7 @@ import { describe, it, test } from "node:test";
 
 import {
   coverage,
+  findingsInReviewBody,
   openFindings,
   shouldFail,
   verdictOf,
@@ -197,7 +198,11 @@ test("the CLI runs when it is the entry point, through a symlink", () => {
       /a pull request number is required/,
       "main() ran despite the symlinked path",
     );
-    assert.notEqual(run.status, 0, "and it failed for the missing argument, not silently");
+    assert.notEqual(
+      run.status,
+      0,
+      "and it failed for the missing argument, not silently",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -978,6 +983,46 @@ test("a finding written into a review body counts and is reported", () => {
   );
 });
 
+test("a digest review body counts once per finding it lists", () => {
+  // The bug this pins: one CodeRabbit review summarising thirty findings was counted as
+  // one. On this PR the report said "9 review-body findings" while the bodies named 168,
+  // so the gate read far better than the PR was.
+  const digest = [
+    "<li><div><strong>First.</strong></div>",
+    "<div><code>a.rs</code>, lines <code>1</code></div>",
+    "<div>One thing is wrong.</div></li>",
+    "<li><div><strong>Second.</strong></div>",
+    "<div><code>b.rs</code>, lines <code>2</code></div>",
+    "<div>Another thing is wrong.</div></li>",
+    "<li><div><strong>Third.</strong></div>",
+    "<div><code>c.rs</code>, lines <code>3</code></div>",
+    "<div>A third thing is wrong.</div></li>",
+  ].join("\n");
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 77,
+        user: { login: "coderabbitai[bot]" },
+        submitted_at: "2026-12-08T00:00:00Z",
+        body: digest,
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.unaddressedReviewBodies.length,
+    3,
+    "three findings in the body, so three open items",
+  );
+  assert.equal(openFindings(report), 3);
+  assert.deepEqual(
+    report.unaddressedReviewBodies.map((item) => item.excerpt),
+    ["First.", "Second.", "Third."],
+    "each is reportable by name so it can be triaged on its own",
+  );
+});
+
 test("an answer that names the review body closes it", () => {
   const report = coverage({
     comments: [
@@ -1483,4 +1528,57 @@ test("a hand-off disarms only the ambiguous phrase, not every rejection", () => 
   for (const [body, expected] of cases) {
     assert.equal(verdictOf(body), expected, body);
   }
+});
+
+describe("findings inside a review body", () => {
+  it("counts every finding a digest lists, not the digest", () => {
+    // CodeRabbit posts one review whose body summarises all its findings. Counting that
+    // as a single "review body" reported 9 findings on a PR that had 168, which is the
+    // direction this file must never be wrong in.
+    const body = [
+      "<details><summary>Minor 2</summary>",
+      "<li><div><strong>First thing.</strong></div>",
+      "<div><code>a.rs</code>, lines <code>1</code> · Quick win</div>",
+      "<div>The first thing is wrong.</div></li>",
+      "<li><div><strong>Second thing.</strong></div>",
+      "<div><code>b.rs</code>, lines <code>2</code> · Heavy lift</div>",
+      "<div>The second thing is wrong.</div></li>",
+      "</details>",
+    ].join("\n");
+    const found = findingsInReviewBody(body);
+    assert.equal(found.length, 2);
+    assert.equal(found[0].title, "First thing.");
+    assert.equal(found[1].title, "Second thing.");
+    assert.match(found[1].where, /b\.rs/);
+    assert.match(found[1].detail, /second thing is wrong/);
+  });
+
+  it("does not miscount an apostrophe or an ampersand as markup", () => {
+    // The bodies are HTML, and the summariser escapes its prose. A title that reads
+    // `window's` must survive as text rather than be truncated at the entity.
+    const found = findingsInReviewBody(
+      "<li><div><strong>Fix the window&apos;s edge.</strong></div><div><code>a.rs</code></div><div>It&apos;s wrong &amp; it stays wrong.</div></li>",
+    );
+    assert.equal(found[0].title, "Fix the window's edge.");
+    assert.match(found[0].detail, /It's wrong & it stays wrong\./);
+  });
+
+  it("leaves a prose review as a single finding", () => {
+    // A human writes one note; it must stay one note. The conservative direction is
+    // never to count a review as fewer items than it names.
+    assert.deepEqual(findingsInReviewBody("This leaks a handle on exit."), []);
+    assert.deepEqual(findingsInReviewBody(""), []);
+    assert.deepEqual(findingsInReviewBody(null), []);
+  });
+
+  it("marks the link-only entries as already counted inline", () => {
+    // The "Actionable comments" list repeats findings that were also posted inline. They
+    // are worth reporting by name, but adding them to the total would double-count.
+    const found = findingsInReviewBody(
+      '<li><a href="https://x/pull/1#discussion_r9">Name it.</a> (<a href="https://x/blob/abc/a.rs#L1"><code>a.rs:1</code></a>)</li>',
+    );
+    assert.equal(found.length, 1);
+    assert.equal(found[0].inline, true);
+    assert.equal(found[0].title, "Name it.");
+  });
 });

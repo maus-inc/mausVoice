@@ -349,6 +349,64 @@ function isBareApproval(review) {
   );
 }
 
+/**
+ * The findings a review body lists, when it is a digest rather than one note.
+ *
+ * CodeRabbit posts a review whose body is a *summary* of every finding it made, and the
+ * inline comments under it are only those it attached to a line. A body carrying thirty
+ * findings was counted as one, so `unaddressedReviewBodies` read "9" on a PR with two
+ * hundred open items and the report looked far better than the PR was. That is the worst
+ * direction for this file to be wrong in.
+ *
+ * Two shapes are recognised, both of which give each finding its own title so it can be
+ * triaged and cited separately: the `<li><div><strong>Title</strong></div><div>file, lines
+ * N</div><div>what is wrong</div>` blocks the summariser writes, and the plain numbered
+ * list of links under an "Actionable comments" heading, whose entries are the inline
+ * findings and are already counted from `pulls/<n>/comments`.
+ *
+ * Anything else -- a human's review, a bot that writes prose -- stays one finding, which
+ * is the conservative reading: no review is ever counted as fewer items than it names.
+ */
+export function findingsInReviewBody(body) {
+  const text = String(body ?? "");
+  if (!text.trim()) return [];
+  const titled = [
+    ...text.matchAll(
+      /<li><div><strong>([\s\S]*?)<\/strong><\/div>\s*<div>([\s\S]*?)<\/div>\s*<div>([\s\S]*?)<\/div>/g,
+    ),
+  ].map((match) => ({
+    title: stripTags(match[1]).trim(),
+    where: stripTags(match[2])
+      .replace(/\s*·\s*/g, " · ")
+      .trim(),
+    detail: stripTags(match[3]).trim(),
+  }));
+  if (titled.length > 0) return titled;
+  // The link-only list. Each entry names a finding that was *also* posted inline, so it
+  // is reported for completeness and does not double-count: the caller labels these.
+  const linked = [
+    ...text.matchAll(
+      /<li><a href="[^"]*#discussion_r\d+">([\s\S]*?)<\/a>\s*\(<a href="[^"]*blob\/[^"]*">\s*<code>([\s\S]*?)<\/code>/g,
+    ),
+  ].map((match) => ({
+    title: stripTags(match[1]).trim(),
+    where: stripTags(match[2]).trim(),
+    detail: "",
+    inline: true,
+  }));
+  return linked;
+}
+
+function stripTags(value) {
+  return String(value ?? "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
 function reviewBodyFindings({ comments, reviews, issueComments, me }) {
   const everyComment = [
     ...comments.map((comment) => ({
@@ -370,14 +428,36 @@ function reviewBodyFindings({ comments, reviews, issueComments, me }) {
     // `looksLikeStatusPost` because the question is different: that one asks "is this
     // body an announcement?", this asks "is there anything here to answer at all?".
     .filter((review) => !isBareApproval(review))
-    .map((review) => ({
-      kind: "review-body",
-      id: review.id,
-      author: review.user?.login ?? "unknown",
-      submitted: review.submitted_at,
-      excerpt: firstLine(review.body),
-      body: review.body,
-    }));
+    // One entry per finding the body names, not one per review. A digest carrying
+    // thirty findings is thirty things to triage, and counting it as one is how this
+    // report came to say "9 review bodies" about a PR with far more open than that.
+    .flatMap((review) => {
+      const named = findingsInReviewBody(review.body);
+      if (named.length === 0)
+        return [
+          {
+            kind: "review-body",
+            id: review.id,
+            author: review.user?.login ?? "unknown",
+            submitted: review.submitted_at,
+            excerpt: firstLine(review.body),
+            body: review.body,
+          },
+        ];
+      return named.map((finding, index) => ({
+        kind: "review-body-finding",
+        id: `${review.id}-${index}`,
+        reviewId: review.id,
+        author: review.user?.login ?? "unknown",
+        submitted: review.submitted_at,
+        excerpt: finding.title,
+        where: finding.where,
+        body: `${finding.title}\n\n${finding.where}\n\n${finding.detail}`.trim(),
+        // The inline-linked entries are already counted from `pulls/<n>/comments`, so
+        // they are reported but do not add to the total a second time.
+        inline: Boolean(finding.inline),
+      }));
+    });
   // Built before the answer check, so `namesTheNote` can see the whole surface and refuse
   // an association that would also fit a sibling. Ten findings here open alike, so a
   // per-note check cannot tell which one an answer meant.
@@ -955,5 +1035,20 @@ function main() {
 // turns the CLI back into a no-op with the same exit-0 consequence as the Windows bug it
 // replaced. Both sides go through `realpathSync` so a symlinked checkout or a symlinked
 // tool directory behaves like the real one.
-if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
-  main();
+//
+// `process.argv[1]` is absent when this module is imported from `node -e` or from a
+// parent process that set no script argument, and `realpathSync(undefined)` throws
+// ENOENT before the comparison can be false. Resolving is therefore guarded: no
+// argument means "not the entry point", not a crash on import.
+const entryPoint = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+    );
+  } catch {
+    // A path that does not resolve is not this module either.
+    return false;
+  }
+};
+if (entryPoint()) main();
