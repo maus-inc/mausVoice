@@ -25,6 +25,8 @@ type SettingSectionProps = {
    */
   descriptionSlot?: ReactNode;
   action?: ReactNode;
+  /** Give a wide control its own row in a narrow window. */
+  stackOnSmallScreens?: boolean;
   sx?: SxProps;
 };
 
@@ -34,15 +36,18 @@ export const SettingSection = ({
   description,
   descriptionSlot,
   action,
+  stackOnSmallScreens = false,
   sx,
 }: SettingSectionProps) => {
   return (
     <Stack
-      direction="row"
+      direction={stackOnSmallScreens ? { xs: "column", sm: "row" } : "row"}
       spacing={2}
       sx={[
         {
-          alignItems: "center",
+          alignItems: stackOnSmallScreens
+            ? { xs: "stretch", sm: "center" }
+            : "center",
           justifyContent: "space-between",
         },
         ...(Array.isArray(sx) ? sx : [sx]),
@@ -76,7 +81,17 @@ export const SettingSection = ({
           </Typography>
         )}
       </Stack>
-      {action && <Box>{action}</Box>}
+      {action && (
+        <Box
+          sx={
+            stackOnSmallScreens
+              ? { width: { xs: "100%", sm: "auto" } }
+              : undefined
+          }
+        >
+          {action}
+        </Box>
+      )}
     </Stack>
   );
 };

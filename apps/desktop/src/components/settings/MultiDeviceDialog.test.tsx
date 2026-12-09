@@ -95,6 +95,58 @@ it("names switches, bounds its width and preserves composing device names", asyn
   }
 });
 
+it("names the active receiver selector and preserves a long receiver name", async () => {
+  const receiverName = `Receiver ${"W".repeat(90)}`;
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+    draft.userPrefs = {
+      remoteOutputEnabled: true,
+      remoteTargetDeviceId: "device-1",
+    } as NonNullable<typeof draft.userPrefs>;
+    draft.pairedRemoteDeviceById["device-1"] = {
+      id: "device-1",
+      name: receiverName,
+      platform: "windows",
+      role: "receiver",
+      sharedSecret: "fixture",
+      pairedAt: "2026-01-01T00:00:00Z",
+      lastSeenAt: null,
+      lastKnownAddress: null,
+      trusted: true,
+    };
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const select = dialog.querySelector<HTMLElement>('[role="combobox"]')!;
+    expect(select.getAttribute("aria-label")).toBe("Active receiver");
+    expect(select.textContent).toBe(receiverName);
+    act(() =>
+      select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+    );
+    const option = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((item) => item.textContent === receiverName);
+    expect(option).toBeDefined();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
 it("blocks duplicate manual saves and dismissal until a failed write can be retried", async () => {
   const actions = await import("../../actions/paired-remote-device.actions");
   let rejectWrite: ((error: Error) => void) | undefined;

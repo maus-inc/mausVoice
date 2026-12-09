@@ -202,6 +202,7 @@ const RemoteTargetDetails = ({
         variant="caption"
         sx={{
           color: "text.secondary",
+          overflowWrap: "anywhere",
         }}
       >
         <FormattedMessage
@@ -227,6 +228,7 @@ const RemoteTargetDetails = ({
         variant="caption"
         sx={{
           color: "text.secondary",
+          overflowWrap: "anywhere",
         }}
       >
         <FormattedMessage
@@ -1274,15 +1276,19 @@ const SenderSettingsSection = ({
         <>
           <SettingSection
             title={<FormattedMessage defaultMessage="Active receiver" />}
+            stackOnSmallScreens
             description={
               <FormattedMessage defaultMessage="Choose which paired desktop should receive finalized dictation when sender mode is enabled." />
             }
             action={
               <Select<string>
                 size="small"
+                aria-label={intl.formatMessage({
+                  defaultMessage: "Active receiver",
+                })}
                 value={remoteTargetDeviceId ?? ""}
                 onChange={onTargetChange}
-                sx={{ minWidth: 180 }}
+                sx={{ width: { xs: "100%", sm: 180 } }}
               >
                 <MenuItem value="" disabled>
                   {intl.formatMessage({
@@ -1291,7 +1297,9 @@ const SenderSettingsSection = ({
                 </MenuItem>
                 {receiverDevices.map((device) => (
                   <MenuItem key={device.id} value={device.id}>
-                    {device.name}
+                    <Typography noWrap sx={{ minWidth: 0 }}>
+                      {device.name}
+                    </Typography>
                   </MenuItem>
                 ))}
               </Select>
