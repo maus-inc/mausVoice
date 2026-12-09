@@ -552,7 +552,12 @@ const RecorderActions = ({
         <FormattedMessage defaultMessage="Record sample" />
       )}
     </Button>
-    <Typography variant="caption" color="text.secondary" aria-live="polite">
+    <Typography
+      variant="caption"
+      color="text.secondary"
+      role="status"
+      aria-live="polite"
+    >
       <FormattedMessage
         defaultMessage="Recorded {count} of {min} samples."
         values={{ count, min: MIN_PHRASE_SAMPLES }}

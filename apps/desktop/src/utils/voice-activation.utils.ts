@@ -369,3 +369,13 @@ export const trimVoiceActivatedResult = (
     ? result
     : { ...result, rawTranscript: trimmed };
 };
+
+/**
+ * The start cue a take may play. A cue is only meaningful for a voice take. A
+ * voice start that the controller skipped leaves its cue set, so a manual start
+ * reading it would lose its own chime when feedback is silent.
+ */
+export const voiceTakeStartCue = <T>(
+  activated: boolean,
+  cue: T | null,
+): T | null => (activated ? cue : null);

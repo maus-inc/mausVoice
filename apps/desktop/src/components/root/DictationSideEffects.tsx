@@ -222,6 +222,7 @@ import {
   effectiveVoiceActivationStopPhrase,
   trimVoiceActivatedResult,
   type VoiceActivationPhrases,
+  voiceTakeStartCue,
 } from "../../utils/voice-activation.utils";
 import {
   getEffectivePillVisibility,
@@ -3712,7 +3713,10 @@ export const DictationSideEffects = () => {
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;
-      const activationCue = voiceTake.cue;
+      const activationCue = voiceTakeStartCue(
+        voiceTake.activated,
+        voiceTake.cue,
+      );
       const state = getAppState();
       const activationPreferences = getMyUserPreferences(state);
       const activationPhrases = voiceActivated

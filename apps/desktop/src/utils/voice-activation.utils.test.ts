@@ -15,6 +15,7 @@ import {
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
   trimVoiceActivatedResult,
+  voiceTakeStartCue,
   trimVoiceActivationPhrases,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
@@ -415,5 +416,18 @@ describe("trimVoiceActivatedResult", () => {
   it("leaves the transcript alone when the stop command was not accepted", () => {
     const cloud = result("cloud", "Send the report. Stop listening");
     expect(trimVoiceActivatedResult(cloud, phrases, false, false)).toBe(cloud);
+  });
+});
+
+describe("voiceTakeStartCue", () => {
+  it("passes the pending cue through for a voice take", () => {
+    expect(voiceTakeStartCue(true, "start")).toBe("start");
+  });
+
+  it("drops a stale cue for a manual start so its own chime is not suppressed", () => {
+    // A skipped voice start leaves "start" pending. A manual start reading it
+    // would skip the start chime when feedback is silent.
+    expect(voiceTakeStartCue(false, "start")).toBeNull();
+    expect(voiceTakeStartCue(false, null)).toBeNull();
   });
 });
