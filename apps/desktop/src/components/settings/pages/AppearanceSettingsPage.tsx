@@ -108,7 +108,7 @@ export default function AppearanceSettingsPage() {
             <FormattedMessage defaultMessage="Dictation pill visibility" />
           }
           description={
-            <FormattedMessage defaultMessage="Persistent keeps the pill on screen, While active shows it only during a recording, and Hidden removes it entirely." />
+            <FormattedMessage defaultMessage="Persistent keeps the pill on screen. While active shows it only during a recording. Hidden removes it entirely." />
           }
           icon={<AppWindow {...settingGlyphProps} />}
           control={
