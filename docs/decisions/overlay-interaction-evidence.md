@@ -724,3 +724,9 @@ A 12.47-second dark browser-preview GIF records initial focus, typing, the
 mode switch, confirmation, cancellation and discard. The validator passed its
 motion, captions and three click-position checks. Its sampled frames and named
 screenshots were inspected; this is not evidence of native persistence.
+
+The browser-preview capture set is pinned at commit `de17cbfce7bae5a18b3d70a5199efaf7f965556b`:
+
+- [Initial focus before](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-entry-before-dark.png) and [after](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-entry-after-dark.png). The before image disables only the focus fallback in the same preview; it is not an issue-base capture.
+- Discard confirmation: [dark](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-dark.png), [light short window](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-light-short.png).
+- [Keyboard and discard interaction GIF](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-draft-interaction.gif).
