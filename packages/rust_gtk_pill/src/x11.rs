@@ -2685,19 +2685,22 @@ mod cover_verdict_tests {
     /// sites. Both mutations are caught: moving the lookup back after `XQueryTree`
     /// puts the wrong call first, and folding the failure flag away makes
     /// `window_types` stop returning a pair.
+    ///
+    /// The anchor is the *call*, not the prose above it. It used to search for a
+    /// sentence, which meant reordering the code while leaving the comment in place
+    /// still passed -- the assertion measured a comment's position, not the lookup's.
     #[test]
     fn the_client_lookup_prefers_the_stacking_list_before_the_tree_walk() {
         let source = include_str!("x11.rs");
         let lookup = source
-            .find("Handing\n        // the frame to itself in `XTranslateCoordinates`")
-            .or_else(|| source.find("the frame to itself in `XTranslateCoordinates`"))
-            .expect("the nested lookup must still be in this file");
+            .find("let mapped = XTranslateCoordinates(")
+            .expect("the nested lookup call must still be in this file");
         let tree = source
             .find("let queried = XQueryTree(")
             .expect("the tree walk must still be in this file");
         assert!(
             lookup < tree,
-            "the stacking-list lookup must be asked before the tree is listed"
+            "the stacking-list lookup must be *called* before the tree is listed"
         );
 
         assert!(
