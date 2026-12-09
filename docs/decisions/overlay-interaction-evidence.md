@@ -481,9 +481,12 @@ state rendered. A synchronous guard now limits it to one and releases after a
 failure so the user can retry; the test failed before the guard and passed after.
 Two quick receiver-switch activations in the component fixture started one
 receiver and no stop; this observation did not reproduce a receiver race. These
-checks use mocked transport rather than a physical remote device.
+checks use mocked transport rather than a physical remote device. A later
+same-tick Apply test did reproduce two port writes before the busy render. The
+receiver operations now share a synchronous guard; the test fails without it
+and passes after failure and retry with it.
 
-The port field accepted 65536, saved it, then passed it to a native command whose
+The port field accepted 65536 and saved it; it could then pass it to a native command whose
 port is a 16-bit integer. The component test reproduces the unwanted save; the
 field now rejects values above 65535, leaves the entered value intact and shows
 the translated range error. The boundary value 65535 still reaches the mocked

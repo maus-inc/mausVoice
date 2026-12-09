@@ -496,3 +496,76 @@ it("rejects receiver ports outside the native transport range without saving", a
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   }
 });
+
+it("does not apply the receiver port twice before rendering busy", async () => {
+  const actions = await import("../../actions/user-settings.actions");
+  let fail!: (error: Error) => void;
+  const savePort = vi
+    .spyOn(actions, "setRemoteReceiverPort")
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+    draft.remoteReceiverStatus = {
+      enabled: true,
+      deviceId: "receiver",
+      port: 3000,
+    } as NonNullable<typeof draft.remoteReceiverStatus>;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>(
+      'input[placeholder="Auto"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    act(() => {
+      setter.call(input, "4321");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const apply = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Apply",
+    )!;
+    act(() => {
+      apply.click();
+      apply.click();
+    });
+    expect(savePort).toHaveBeenCalledTimes(1);
+    expect(apply.disabled).toBe(true);
+    await act(async () => {
+      fail(new Error("save failed"));
+      await Promise.resolve();
+    });
+    expect(apply.disabled).toBe(false);
+    savePort.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      apply.click();
+      await Promise.resolve();
+    });
+    expect(savePort).toHaveBeenCalledTimes(2);
+  } finally {
+    savePort.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});

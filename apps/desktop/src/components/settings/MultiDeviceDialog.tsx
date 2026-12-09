@@ -499,6 +499,7 @@ const useReceiverSettings = ({
 }): ReceiverSettings => {
   const intl = useIntl();
   const [receiverBusy, setReceiverBusy] = useState(false);
+  const receiverBusyRef = useRef(false);
   const [receiverPortDraft, setReceiverPortDraft] = useState("");
 
   useEffect(() => {
@@ -508,10 +509,11 @@ const useReceiverSettings = ({
   }, [remoteReceiverPort, open]);
 
   const handleToggleReceiver = async (event: ChangeEvent<HTMLInputElement>) => {
-    if (receiverBusy) {
+    if (receiverBusyRef.current) {
       return;
     }
 
+    receiverBusyRef.current = true;
     setReceiverBusy(true);
     try {
       if (event.target.checked) {
@@ -522,6 +524,7 @@ const useReceiverSettings = ({
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      receiverBusyRef.current = false;
       setReceiverBusy(false);
     }
   };
@@ -553,10 +556,11 @@ const useReceiverSettings = ({
       showSnackbar("Receiver port is already up to date.");
       return;
     }
-    if (receiverBusy) {
+    if (receiverBusyRef.current) {
       return;
     }
 
+    receiverBusyRef.current = true;
     setReceiverBusy(true);
     try {
       await setRemoteReceiverPort(nextValue);
@@ -573,6 +577,7 @@ const useReceiverSettings = ({
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      receiverBusyRef.current = false;
       setReceiverBusy(false);
     }
   };
