@@ -120,6 +120,22 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "open the pod bay doors", stopped: true });
   });
 
+  it("trims a stop phrase that contains an apostrophe", () => {
+    expect(
+      trimVoiceActivationPhrases("hello world, don't stop", "", "don't stop"),
+    ).toEqual({ text: "hello world", stopped: true });
+  });
+
+  it("trims a stop phrase spoken with extra whitespace", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "hello world stop   listening",
+        "",
+        "stop listening",
+      ),
+    ).toEqual({ text: "hello world", stopped: true });
+  });
+
   it("leaves a transcript without the phrases untouched", () => {
     expect(
       trimVoiceActivationPhrases(
