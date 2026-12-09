@@ -53,6 +53,7 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "typing_speed_ms",
     "pill_reset_monitor_strategy",
     "always_request_admin_on_startup",
+    "start_minimized",
     "pill_placement",
     "hands_free_delay_ms",
     "in_dictation_style_switching_enabled",
@@ -199,6 +200,7 @@ pub async fn upsert_user_preferences(
     .bind(preferences.typing_speed_ms)
     .bind(&preferences.pill_reset_monitor_strategy)
     .bind(preferences.always_request_admin_on_startup)
+    .bind(preferences.start_minimized)
     .bind(&preferences.pill_placement)
     .bind(preferences.hands_free_delay_ms)
     .bind(preferences.in_dictation_style_switching_enabled)
@@ -383,6 +385,10 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<i64, _>("always_request_admin_on_startup")
             .map(|v| v != 0)
             .unwrap_or(false),
+        start_minimized: row
+            .try_get::<i64, _>("start_minimized")
+            .map(|v| v != 0)
+            .unwrap_or(false),
         pill_placement: row
             .try_get::<String, _>("pill_placement")
             .unwrap_or_else(|_| "bottom".to_string()),
@@ -480,6 +486,42 @@ pub async fn fetch_transcription_mode(pool: SqlitePool) -> Result<Option<String>
     .await?;
 
     Ok(row.flatten())
+}
+
+/// The two preferences that decide where a person gets into the app.
+///
+/// Both are read together because the startup decision needs both: asking for a
+/// hidden dashboard while the tray icon is hidden as well would leave the
+/// process with nothing to open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StartupSurfacePreferences {
+    pub start_minimized: bool,
+    pub tray_icon_hidden: bool,
+}
+
+/// Reads the startup visibility preferences for the native startup path.
+///
+/// The window's first show happens before the renderer has loaded, so the
+/// startup decision cannot wait for the frontend to hydrate the store. A
+/// database with no preferences row yet, which is every first launch, has
+/// nobody who chose to hide the dashboard, so the absent row reads as off.
+pub async fn fetch_startup_surface_preferences(
+    pool: SqlitePool,
+) -> Result<StartupSurfacePreferences, sqlx::Error> {
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT start_minimized, menu_bar_icon_hidden FROM user_preferences WHERE user_id = ?1 LIMIT 1",
+    )
+    .bind(LOCAL_USER_ID)
+    .fetch_optional(&pool)
+    .await?;
+
+    Ok(row.map_or_else(
+        StartupSurfacePreferences::default,
+        |(minimized, tray_hidden)| StartupSurfacePreferences {
+            start_minimized: minimized != 0,
+            tray_icon_hidden: tray_hidden != 0,
+        },
+    ))
 }
 
 /// Single-column write path that owns `expansion_flags`.
@@ -763,6 +805,7 @@ mod tests {
                 "keepMicrophoneReady": true,
                 "microphonePrerollSeconds": 37.25,
                 "microphoneLingerMs": 5000,
+                "startMinimized": true,
                 "pillLoadingIndicator": "circular"
             }"#,
         )
@@ -777,6 +820,138 @@ mod tests {
             serde_json::to_value(&saved).expect("serialize the saved row"),
             expected,
             "a column was left unbound or bound to the wrong value"
+        );
+    }
+
+    /// The startup preferences survive a save and a reload.
+    ///
+    /// Named separately from the wide round-trip because they are read by the
+    /// native startup path rather than the renderer: a column that exists but
+    /// is never bound would leave the reader reporting the default for a user
+    /// who turned a switch on, and the dashboard would appear on every launch
+    /// while the settings row said otherwise.
+    #[tokio::test]
+    async fn startup_surface_preferences_round_trip_through_storage() {
+        let pool = migrated_pool().await;
+        let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": LOCAL_USER_ID,
+            "startMinimized": true,
+            "menuBarIconHidden": true,
+        }))
+        .expect("deserialize preferences");
+
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save preferences");
+
+        let read = fetch_startup_surface_preferences(pool.clone())
+            .await
+            .expect("read the startup preferences");
+        assert_eq!(
+            read,
+            StartupSurfacePreferences {
+                start_minimized: true,
+                tray_icon_hidden: true,
+            }
+        );
+        let loaded = fetch_user_preferences(pool, LOCAL_USER_ID)
+            .await
+            .expect("load preferences")
+            .expect("saved preferences must exist");
+        assert!(loaded.start_minimized);
+        assert!(loaded.menu_bar_icon_hidden);
+    }
+
+    /// A database with no preferences row launches with the dashboard shown and
+    /// the tray icon visible, which is what an untouched install does.
+    #[tokio::test]
+    async fn startup_surface_preferences_read_as_off_before_any_are_saved() {
+        let pool = migrated_pool().await;
+        assert_eq!(
+            fetch_startup_surface_preferences(pool)
+                .await
+                .expect("read preferences"),
+            StartupSurfacePreferences::default()
+        );
+    }
+
+    /// The stored values, not the defaults, are what the startup path reads.
+    #[tokio::test]
+    async fn startup_surface_preferences_follow_the_latest_saved_values() {
+        let pool = migrated_pool().await;
+        for (minimized, tray_hidden) in [(true, false), (false, true), (true, true)] {
+            let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+                "userId": LOCAL_USER_ID,
+                "startMinimized": minimized,
+                "menuBarIconHidden": tray_hidden,
+            }))
+            .expect("deserialize preferences");
+            upsert_user_preferences(pool.clone(), &preferences)
+                .await
+                .expect("save preferences");
+            assert_eq!(
+                fetch_startup_surface_preferences(pool.clone())
+                    .await
+                    .expect("read the startup preferences"),
+                StartupSurfacePreferences {
+                    start_minimized: minimized,
+                    tray_icon_hidden: tray_hidden,
+                },
+                "a saved switch position must be the one the next launch reads"
+            );
+        }
+    }
+
+    /// A row that predates migration 102 keeps launching with the dashboard
+    /// shown, and the column is filled by the migration rather than left NULL.
+    #[tokio::test]
+    async fn a_pre_migration_row_starts_with_the_dashboard_shown() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect to in-memory database");
+
+        let migrations = crate::db::migrations();
+        for migration in migrations.iter().filter(|m| m.version < 102) {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "apply migration {} ({}): {error}",
+                        migration.version, migration.description
+                    )
+                });
+        }
+
+        sqlx::query("INSERT INTO user_preferences (user_id) VALUES (?1)")
+            .bind(LOCAL_USER_ID)
+            .execute(&pool)
+            .await
+            .expect("seed a row at the previous schema");
+
+        let migration = migrations
+            .iter()
+            .find(|m| m.version == 102)
+            .expect("migration 102 is registered");
+        sqlx::raw_sql(migration.sql)
+            .execute(&pool)
+            .await
+            .expect("apply the startup preference migration");
+
+        let stored: i64 =
+            sqlx::query_scalar("SELECT start_minimized FROM user_preferences WHERE user_id = ?1")
+                .bind(LOCAL_USER_ID)
+                .fetch_one(&pool)
+                .await
+                .expect("read the new column");
+        assert_eq!(stored, 0, "the column default has to fill existing rows");
+        assert!(
+            !fetch_startup_surface_preferences(pool)
+                .await
+                .expect("read preferences")
+                .start_minimized
         );
     }
 

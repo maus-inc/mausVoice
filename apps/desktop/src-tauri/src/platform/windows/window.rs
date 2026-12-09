@@ -109,20 +109,14 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                     let _ = BringWindowToTop(hwnd);
                 }
 
-                let restored = match window_for_handle.unminimize() {
-                    Ok(()) => true,
-                    Err(err) => {
-                        log::error!("Failed to unminimize window: {err}");
-                        false
-                    }
-                };
-                let shown = match window_for_handle.show() {
-                    Ok(()) => true,
-                    Err(err) => {
-                        log::error!("Failed to show window: {err}");
-                        false
-                    }
-                };
+                let restored = crate::platform::window_surface::best_effort(
+                    "unminimize window",
+                    window_for_handle.unminimize(),
+                );
+                let shown = crate::platform::window_surface::best_effort(
+                    "show window",
+                    window_for_handle.show(),
+                );
                 if let Err(err) = window_for_handle.set_focus() {
                     // Focus is best-effort: `SetForegroundWindow` is refused
                     // whenever this process is not the foreground one, and a
@@ -139,14 +133,12 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 // background JS and with it global hotkey detection. Both
                 // the surface calls and the window's own minimized state have
                 // to agree, and an unreadable state counts as minimized so
-                // the keepalive stays on.
-                if restored
-                    && shown
-                    && keepalive_can_be_released(
-                        window_for_handle.is_visible().unwrap_or(false),
-                        window_for_handle.is_minimized().unwrap_or(true),
-                    )
-                {
+                // the keepalive stays on. The same agreement decides what this
+                // call reports, because a window the person cannot see has not
+                // surfaced.
+                let visible = window_for_handle.is_visible().unwrap_or(false);
+                let minimized = window_for_handle.is_minimized().unwrap_or(true);
+                if restored && shown && keepalive_can_be_released(visible, minimized) {
                     set_webview_keepalive(false);
                 } else {
                     log::warn!(
@@ -154,7 +146,14 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                     );
                 }
 
-                Ok(())
+                // "Surfaced" has to mean on screen: the startup first show and
+                // the elevation decline dialog both recover from a failed one,
+                // and neither can if a logged and swallowed error reports
+                // success.
+                crate::platform::window_surface::confirm_on_screen(
+                    &window_for_handle,
+                    restored && shown && !minimized,
+                )
             })();
 
             let _ = tx.send(result);

@@ -360,6 +360,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   }),
   ...settingsForGroup("system", "startup", {
     start_on_system_startup: ["autostart", "launch", "boot"],
+    start_minimized: ["minimized", "tray", "hidden", "menu bar"],
     always_run_as_administrator: ["admin", "elevated", "uac"],
   }),
   ...settingsForGroup("system", "input_permissions", {
