@@ -696,15 +696,23 @@ The component tests use a mocked receiver and do not establish that the old
 native listener has released its socket before a restart or rollback. A source
 review found that `remote_receiver_stop` returns after signalling shutdown and
 clearing the status; the spawned accept loop owns the listener and exits
-asynchronously. If starting the requested port fails before that loop drops the
-old listener, the immediate attempt to restore the previous port can itself
-fail to bind. This is a potential timing-dependent failure, not a reproduced
-native result. Verify it with the real listener and a forced bind failure, and
-ensure stop/restart synchronization before treating rollback as verified.
+asynchronously. An immediate rollback could therefore try to bind the old port
+before it was released. Starts now wait for the previous listener to close,
+without making stop wait on the local-data write gate. Starts are serialized,
+and a stop invalidates a start that has not yet registered its listener.
 
-Native Tauri verification is blocked in this environment by the vendor
-integrity failures described above; the browser preview and tests with the
-unverified extracted sysroot are not substitutes for that verification.
+A Rust socket-level regression test holds the old listener open after stop,
+checks that a cancelled waiter does not consume its close notification, forces a
+bind failure on an occupied port, then rebinds the old port after release. A
+second test checks release on task cancellation. The full Rust library suite
+passed 1,013 tests with 55 ignored, including the receiver regressions, and
+library Clippy passed. These runs used the extracted sysroot with known vendor
+integrity failures and placeholder transcription sidecars, and did not exercise
+the complete Tauri command, settings rollback, or a companion device.
+
+Native Tauri verification remains blocked by those integrity failures; neither
+the browser preview nor these socket-level tests substitute for an end-to-end
+native restart and rollback check.
 
 ## Add term draft protection
 

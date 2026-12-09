@@ -28,6 +28,30 @@ pub struct RemoteFinalTextReceivedPayload {
 
 const RENDERER_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
+// Notify waiters only after the listening socket has actually been dropped,
+// including when the accept task is cancelled or unwinds.
+struct ListenerLease {
+    listener: Option<TcpListener>,
+    closed: watch::Sender<bool>,
+}
+
+impl ListenerLease {
+    async fn accept(&self) -> std::io::Result<(TcpStream, std::net::SocketAddr)> {
+        self.listener
+            .as_ref()
+            .expect("listener is present until lease drop")
+            .accept()
+            .await
+    }
+}
+
+impl Drop for ListenerLease {
+    fn drop(&mut self) {
+        drop(self.listener.take());
+        let _ = self.closed.send(true);
+    }
+}
+
 struct RendererReceipt<'a>(&'a AppHandle, EventId);
 
 impl Drop for RendererReceipt<'_> {
@@ -44,29 +68,40 @@ pub async fn start(
 ) -> Result<RemoteReceiverStatus, String> {
     let write_generation = crate::db::local_data_write_gate::current_write_generation()
         .ok_or_else(|| "Local data is being cleared".to_string())?;
+    let receiver_generation = state.generation();
+    let _start_guard = state.lock_start().await;
     if state.is_enabled() {
         return Ok(state.status());
     }
-
-    let bind_port = port.unwrap_or(0);
-    let listener = TcpListener::bind(("0.0.0.0", bind_port))
-        .await
-        .map_err(|err| format!("Failed to bind receiver listener: {err}"))?;
+    // stop() invalidates connections immediately but cannot wait while a local
+    // data clear holds the write gate. Wait here, before binding or taking that
+    // gate, so an immediate restart can reuse the previous port safely.
+    let listener = bind_after_previous_listener(&state, port.unwrap_or(0)).await?;
     let local_addr = listener
         .local_addr()
         .map_err(|err| format!("Failed to get receiver listener address: {err}"))?;
     let connect_address = detect_connect_address().unwrap_or_else(|| "127.0.0.1".to_string());
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let (closed_tx, closed_rx) = watch::channel(false);
+    let listener = ListenerLease {
+        listener: Some(listener),
+        closed: closed_tx,
+    };
     {
-        let _start_guard =
+        let _write_guard =
             crate::db::local_data_write_gate::lock_local_data_write(Some(write_generation))
                 .await
                 .map_err(|err| err.to_string())?;
-        if state.is_enabled() {
-            return Ok(state.status());
+        if !state.start(
+            connect_address,
+            local_addr.port(),
+            shutdown_tx,
+            closed_rx,
+            receiver_generation,
+        ) {
+            return Err("Receiver was stopped while starting".to_string());
         }
-        state.start(connect_address, local_addr.port(), shutdown_tx);
     }
 
     let state_for_task = state.clone();
@@ -119,6 +154,16 @@ pub async fn start(
     });
 
     Ok(state.status())
+}
+
+async fn bind_after_previous_listener(
+    state: &RemoteReceiverState,
+    port: u16,
+) -> Result<TcpListener, String> {
+    state.wait_for_listener_close().await;
+    TcpListener::bind(("0.0.0.0", port))
+        .await
+        .map_err(|err| format!("Failed to bind receiver listener: {err}"))
 }
 
 /// Pick a "best-guess" LAN IP address the companion device can use to reach
@@ -1006,6 +1051,82 @@ mod tests {
     };
     use crate::system::remote_channel::ReceiverMessage;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn stopped_listener_is_released_before_failed_bind_and_rollback() {
+        use super::{bind_after_previous_listener, ListenerLease};
+        use crate::state::RemoteReceiverState;
+        use tokio::net::TcpListener;
+        use tokio::sync::watch;
+
+        let state = RemoteReceiverState::new();
+        let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let old_port = listener.local_addr().unwrap().port();
+        let (closed, closed_rx) = watch::channel(false);
+        let lease = ListenerLease {
+            listener: Some(listener),
+            closed,
+        };
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        assert!(state.start(
+            "127.0.0.1".to_string(),
+            old_port,
+            shutdown,
+            closed_rx,
+            state.generation()
+        ));
+        state.stop();
+        shutdown_rx.changed().await.unwrap();
+        assert!(*shutdown_rx.borrow());
+
+        // A cancelled waiter must not consume the notification for a later try.
+        assert!(tokio::time::timeout(
+            Duration::from_millis(30),
+            bind_after_previous_listener(&state, old_port)
+        )
+        .await
+        .is_err());
+        assert!(TcpListener::bind(("0.0.0.0", old_port)).await.is_err());
+
+        let occupied = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let occupied_port = occupied.local_addr().unwrap().port();
+        drop(lease);
+        assert!(bind_after_previous_listener(&state, occupied_port)
+            .await
+            .is_err());
+        let restored = bind_after_previous_listener(&state, old_port)
+            .await
+            .expect("rollback must be able to rebind the released port");
+        assert_eq!(restored.local_addr().unwrap().port(), old_port);
+    }
+
+    #[tokio::test]
+    async fn cancelling_accept_task_releases_socket_before_notifying_waiters() {
+        use super::ListenerLease;
+        use tokio::net::TcpListener;
+        use tokio::sync::watch;
+
+        let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (closed, mut closed_rx) = watch::channel(false);
+        let lease = ListenerLease {
+            listener: Some(listener),
+            closed,
+        };
+        let task = tokio::spawn(async move {
+            let _lease = lease;
+            std::future::pending::<()>().await;
+        });
+        task.abort();
+        let _ = task.await;
+        tokio::time::timeout(Duration::from_secs(1), closed_rx.wait_for(|closed| *closed))
+            .await
+            .expect("listener closure notification timed out")
+            .unwrap();
+        TcpListener::bind(("0.0.0.0", port))
+            .await
+            .expect("socket must be released before the notification");
+    }
 
     #[test]
     fn shared_secrets_compare_without_stopping_at_the_first_difference() {
