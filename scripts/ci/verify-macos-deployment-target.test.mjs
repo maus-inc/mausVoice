@@ -105,6 +105,38 @@ describe("Mach-O minimum OS reader", () => {
   });
 });
 
+describe("Mach-O truncated input", () => {
+  it("stops at a load command the window cannot hold", () => {
+    // A binary cut short mid-command must report an unknown floor, not throw
+    // out of the reader and abort the whole bundle walk.
+    const buffer = thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.4" }).subarray(
+      0,
+      40,
+    );
+    const slices = readMachOSlices(buffer);
+    assert.equal(slices.length, 1);
+    assert.equal(slices[0].minOs, null);
+  });
+
+  it("stops at a fat table that is shorter than it claims", () => {
+    const fat = fatMachO([
+      {
+        cpu: CPU_TYPE_X86_64,
+        buffer: thinMachO({ cpu: CPU_TYPE_X86_64, minOs: "13.4" }),
+      },
+      {
+        cpu: CPU_TYPE_ARM64,
+        buffer: thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.4" }),
+      },
+    ]);
+    // The table names one entry that the truncated buffer cannot hold, so the
+    // slice is reported as unreadable rather than skipped.
+    const slices = readMachOSlices(fat.subarray(0, 8 + 20));
+    assert.equal(slices.length, 1);
+    assert.equal(slices[0].bits, null);
+  });
+});
+
 describe("Mach-O file reader", () => {
   it("reads only the header window of a large binary", () => {
     // Release bundles hold binaries in the hundreds of megabytes. Reading one

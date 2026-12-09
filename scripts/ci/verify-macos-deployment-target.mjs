@@ -74,7 +74,9 @@ const deploymentVersion = (window, headerSize, commandCount) => {
   let platform = null;
   let cursor = headerSize;
   for (let index = 0; index < commandCount; index += 1) {
-    if (cursor + 8 > window.length) break;
+    // LC_BUILD_VERSION is 16 bytes and LC_VERSION_MIN_MACOSX is 12, so a
+    // window truncated inside a command must stop before it reads past the end.
+    if (cursor + 16 > window.length) break;
     const command = window.readUInt32LE(cursor);
     const size = window.readUInt32LE(cursor + 4);
     if (size === 0) break;
@@ -127,7 +129,8 @@ const readFatSlices = (read, magic) => {
   const slices = [];
   for (let index = 0; index < count; index += 1) {
     const entry = 8 + index * entrySize;
-    if (table.length < entry + 12) break;
+    const offsetBytes = magic === FAT_MAGIC ? 4 : 8;
+    if (table.length < entry + 8 + offsetBytes) break;
     const offset =
       magic === FAT_MAGIC
         ? table.readUInt32BE(entry + 8)
@@ -213,7 +216,9 @@ const archProblems = (file, archs, requireArchs) =>
 const minOsProblems = (file, slices, minOs) =>
   slices.flatMap((slice) => {
     if (slice.bits === null)
-      return [`${file}: a slice header cannot be read, so its floor is unknown`];
+      return [
+        `${file}: a slice header cannot be read, so its floor is unknown`,
+      ];
     if (slice.bits !== 64)
       return [
         `${file}: ${slice.arch} slice is a 32-bit image, which cannot load on macOS ${minOs}`,
