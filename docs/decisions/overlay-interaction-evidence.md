@@ -416,6 +416,30 @@ The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
 
+## Microphone selector
+
+In the Dictation → Microphone settings browser preview, the separator inside
+`Select` was exposed as a blank option by MUI. It is now hidden from assistive
+technology; a focused component regression first failed on the blank option and
+then passed. A synthetic device name with 90 unbroken characters also made the
+menu scroll horizontally and expanded the selected field beyond the visible
+content area. The name now truncates visually while the full text remains in the
+option and selected DOM. At 360 × 380 the menu's scroll width fell from 1,444px
+to its 326px client width. The full name is still used as the preference key.
+
+In verified light and dark Chromium at 360 × 380 and 800 × 600, keyboard Space
+opened the menu, Escape returned focus, and Home, ArrowDown and Enter selected
+the synthetic long-name device. Screenshots of both sizes and schemes were
+inspected. This checks the preview state only: real device discovery, screen
+reader announcements and native persistence were not exercised. The long-name
+fixture replaced preview device data temporarily and was removed after capture.
+
+Pinned at `e17c975607d2663fb3d23a12ac3771025047c390`:
+
+- [Narrow selected value before](https://github.com/maus-inc/mausVoice/raw/e17c975607d2663fb3d23a12ac3771025047c390/docs/assets/437/before-selected-dark.png) and [after](https://github.com/maus-inc/mausVoice/raw/e17c975607d2663fb3d23a12ac3771025047c390/docs/assets/437/after-selected-dark.png), dark at 360 × 380.
+- [Open menu before](https://github.com/maus-inc/mausVoice/raw/e17c975607d2663fb3d23a12ac3771025047c390/docs/assets/437/before-menu-light.png) and [after](https://github.com/maus-inc/mausVoice/raw/e17c975607d2663fb3d23a12ac3771025047c390/docs/assets/437/after-menu-light.png), light at 800 × 600.
+- [Selection GIF](https://github.com/maus-inc/mausVoice/raw/e17c975607d2663fb3d23a12ac3771025047c390/docs/assets/437/microphone-select.gif) uses a synthetic device in the browser preview. All four pointer targets, captions and motion checks passed validation; the sampled frames, captions and state screenshots were inspected. It shows a draft selection, not a durable save.
+
 ## Multi-device active receiver selector
 
 The sender section's receiver select had no accessible name. With two synthetic
