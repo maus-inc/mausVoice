@@ -164,7 +164,6 @@ export default function AppearanceSettingsPage() {
             }
           />
         )}
-        <PillLoadingIndicatorSetting />
         <SettingRow
           settingKey="reset_pill_position"
           title={<FormattedMessage defaultMessage="Reset pill position" />}
@@ -196,6 +195,7 @@ export default function AppearanceSettingsPage() {
             />
           }
         />
+        <PillLoadingIndicatorSetting />
         <SettingToggleRow
           settingKey="pill_boundary_deformation"
           title={
