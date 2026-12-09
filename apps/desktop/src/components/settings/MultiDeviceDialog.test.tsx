@@ -414,7 +414,7 @@ it("starts the receiver only once before busy state renders and permits retry", 
       await Promise.resolve();
     });
     expect(toggle.disabled).toBe(false);
-    start.mockResolvedValueOnce(undefined);
+    start.mockRejectedValueOnce(new Error("retry failure"));
     await act(async () => {
       toggle.click();
       await Promise.resolve();
