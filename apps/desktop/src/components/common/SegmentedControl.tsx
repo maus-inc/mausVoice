@@ -1,4 +1,4 @@
-import { Box, Tab, Tabs } from "@mui/material";
+import { Box, Tab, Tabs, type Theme } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { SyntheticEvent, useId } from "react";
 import { springSnappy } from "../../styles/motion";
@@ -45,7 +45,7 @@ const activeIndicatorDarkSx = (theme: {
     boxShadow: "inset 0 1px 0 rgba(255,255,255,0.06)",
   });
 
-const tabSx = {
+const tabSx = (theme: Theme) => ({
   textTransform: "none",
   minHeight: "unset",
   minWidth: 0,
@@ -62,13 +62,29 @@ const tabSx = {
   "&.Mui-selected": {
     color: "text.primary",
   },
+  // The theme's global `:focus-visible` ring is a single-class rule, and MUI's
+  // own tab rule outranks it, so a tab reached by Tab was drawing no ring at
+  // all. Restated here at the specificity that wins, in the brand accent the
+  // design document names for focus.
+  // The track clips its children, so an outward ring survives as two
+  // crescents; an inset one is painted under the selected tab's own white
+  // indicator. A ring drawn on a layered pseudo-element clears both.
+  "&:focus-visible::after": {
+    content: '""',
+    position: "absolute",
+    inset: 0,
+    borderRadius: 1.5,
+    border: `2px solid ${theme.vars.palette.text.primary}`,
+    pointerEvents: "none",
+    zIndex: 2,
+  },
   "@media (hover: hover)": {
     "&:hover:not(.Mui-selected)": {
       color: "text.primary",
       bgcolor: "action.hover",
     },
   },
-};
+});
 
 export const SegmentedControl = <Value extends string>({
   value,
