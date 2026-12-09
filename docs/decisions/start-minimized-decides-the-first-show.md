@@ -28,11 +28,12 @@ preferences are unknown at that point, and the tray state with them, so hiding
 could end as a process with no window and no tray item to open it: a dashboard
 that should have stayed hidden is the cheaper mistake.
 
-A hidden launch is only reachable through the tray, so the same function reads
+A hidden launch is reached through the tray, so the same function reads
 `menu_bar_icon_hidden` and shows the dashboard when the person hid the tray
-icon in Appearance. That rule outranks both reasons to hide: an unreachable
-process with no window and no tray item is worse than a launch that ignored a
-preference the person cannot use. The settings row is disabled in that state and
+icon in Appearance. A second launch does surface the window through the
+single-instance handler, but that is not a way in the person was told about, so
+the rule stands: an unreachable process with no window and no tray item is worse
+than a launch that ignored a preference the person cannot use. The settings row is disabled in that state and
 says why, so nobody sets a switch that will not be honoured.
 
 The updater's relaunch flag is untouched. A user who restarts into an update
