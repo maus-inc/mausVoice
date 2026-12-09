@@ -133,15 +133,12 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 // background JS and with it global hotkey detection. Both
                 // the surface calls and the window's own minimized state have
                 // to agree, and an unreadable state counts as minimized so
-                // the keepalive stays on.
+                // the keepalive stays on. The same agreement decides what this
+                // call reports, because a window the person cannot see has not
+                // surfaced.
                 let visible = window_for_handle.is_visible().unwrap_or(false);
-                if restored
-                    && shown
-                    && keepalive_can_be_released(
-                        visible,
-                        window_for_handle.is_minimized().unwrap_or(true),
-                    )
-                {
+                let minimized = window_for_handle.is_minimized().unwrap_or(true);
+                if restored && shown && keepalive_can_be_released(visible, minimized) {
                     set_webview_keepalive(false);
                 } else {
                     log::warn!(
@@ -155,7 +152,7 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 // success.
                 crate::platform::window_surface::confirm_on_screen(
                     &window_for_handle,
-                    restored && shown,
+                    restored && shown && !minimized,
                 )
             })();
 
