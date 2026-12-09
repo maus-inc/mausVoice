@@ -166,6 +166,7 @@ export const createDefaultPreferences = (): UserPreferences => ({
   updateChannel: "stable",
 
   alwaysRequestAdminOnStartup: false,
+  startMinimized: false,
   spokenCommandsEnabled: true,
   realtimeOutputEnabled: false,
   remoteOutputEnabled: false,

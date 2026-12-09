@@ -14,6 +14,7 @@ const conf = JSON.parse(
       height?: number;
       minWidth?: number;
       minHeight?: number;
+      visible?: boolean;
     }>;
     security?: {
       csp?: string | null;
@@ -92,6 +93,18 @@ describe("tauri.conf.json updater contracts", () => {
       expect(url.pathname.startsWith("/maus-inc/mausVoice/")).toBe(true);
       expect(url.pathname.endsWith("/latest.json")).toBe(true);
     }
+  });
+});
+
+// The dashboard's first appearance is a native startup decision: the window is
+// created hidden so a launch that starts minimized never paints a dashboard it
+// is about to hide. Leaving it visible here reintroduces that flash on every
+// launch, which no runtime test would see.
+describe("tauri.conf.json startup visibility contract", () => {
+  const mainWindow = conf.app?.windows?.[0] ?? {};
+
+  it("creates the main window hidden and leaves the first show to setup", () => {
+    expect(mainWindow.visible).toBe(false);
   });
 });
 
