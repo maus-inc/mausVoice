@@ -553,3 +553,11 @@ the after captures use the new style. Both themes were inspected at 360 × 380:
 [dark after](https://github.com/maus-inc/mausVoice/raw/eebb2a124a50a350b55f0e8eee085b9aa0d54c06/docs/assets/437/changelog-after-dark-360x380.png).
 The fixture did not contact GitHub or open the external release link; native
 Tauri behavior remains unverified.
+
+With a longer release note, PageDown from the initially focused dialog did not
+scroll the content, and Tab jumped to a link at the end of the note. The content
+is now a named keyboard-focusable region with a visible focus outline. In the
+Chromium fixture at 360 × 380, Tab focused the region and PageDown moved its
+scroll position from 0 to 208px in both schemes; Escape closed the dialog and
+returned focus. The component test failed before the focus target was added.
+Native screen-reader and Tauri interactions remain unverified.

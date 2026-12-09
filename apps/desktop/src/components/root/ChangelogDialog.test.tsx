@@ -120,6 +120,9 @@ describe("ChangelogDialog", () => {
       ".MuiDialogContent-root",
     )!;
     expect(getComputedStyle(content).minHeight).toBe("0px");
+    expect(content.tabIndex).toBe(0);
+    expect(content.getAttribute("role")).toBe("region");
+    expect(content.getAttribute("aria-label")).toBe("What's new");
   });
 
   it("handles an opener failure without navigating and allows retry", async () => {
