@@ -162,16 +162,6 @@ export default function AppearanceSettingsPage() {
           />
         )}
         <PillLoadingIndicatorSetting />
-        <SettingToggleRow
-          settingKey="pill_boundary_deformation"
-          title={<FormattedMessage defaultMessage="Give way at window edges" />}
-          description={
-            <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
-          }
-          icon={<FoldHorizontal {...settingGlyphProps} />}
-          checked={pillBoundaryDeformation}
-          onChange={handleTogglePillBoundaryDeformation}
-        />
         <SettingRow
           settingKey="reset_pill_position"
           title={<FormattedMessage defaultMessage="Reset pill position" />}
@@ -202,6 +192,16 @@ export default function AppearanceSettingsPage() {
               })}
             />
           }
+        />
+        <SettingToggleRow
+          settingKey="pill_boundary_deformation"
+          title={<FormattedMessage defaultMessage="Give way at window edges" />}
+          description={
+            <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
+          }
+          icon={<FoldHorizontal {...settingGlyphProps} />}
+          checked={pillBoundaryDeformation}
+          onChange={handleTogglePillBoundaryDeformation}
         />
       </SettingGroup>
 
