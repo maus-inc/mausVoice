@@ -7,7 +7,8 @@ import {
   DialogContentText,
   DialogTitle,
 } from "@mui/material";
-import { ReactNode, useId } from "react";
+import { useForkRef } from "@mui/material/utils";
+import { ReactNode, useId, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { BusyButtonLabel } from "./BusyButtonLabel";
 
@@ -118,6 +119,9 @@ export const ConfirmDialog = ({
 }: ConfirmDialogProps) => {
   const titleId = useId();
   const contentId = useId();
+  const paperRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const mergedCancelRef = useForkRef(cancelRef, cancelButtonProps?.ref);
 
   return (
     <Dialog
@@ -127,7 +131,24 @@ export const ConfirmDialog = ({
       fullWidth
       aria-labelledby={titleId}
       aria-describedby={contentId}
-      slotProps={{ transition: { onExited } }}
+      slotProps={{
+        paper: { ref: paperRef },
+        transition: {
+          onExited,
+          onEntered: () => {
+            // Honor the requested safe action if the focus trap took the paper,
+            // without overriding a control the user selected during entry.
+            if (
+              cancelButtonProps?.autoFocus &&
+              !busy &&
+              !cancelButtonProps.disabled &&
+              document.activeElement === paperRef.current
+            ) {
+              cancelRef.current?.focus();
+            }
+          },
+        },
+      }}
     >
       <DialogTitle id={titleId}>{title}</DialogTitle>
       <DialogContent dividers>
@@ -139,7 +160,7 @@ export const ConfirmDialog = ({
         confirmLabel={confirmLabel}
         cancelLabel={cancelLabel}
         confirmButtonProps={confirmButtonProps}
-        cancelButtonProps={cancelButtonProps}
+        cancelButtonProps={{ ...cancelButtonProps, ref: mergedCancelRef }}
         destructive={destructive}
         busy={busy}
         busyLabel={busyLabel}

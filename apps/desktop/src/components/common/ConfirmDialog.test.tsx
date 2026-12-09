@@ -86,3 +86,71 @@ describe("ConfirmDialog busy state", () => {
     expect(button.getAttribute("aria-busy")).toBe("true");
   });
 });
+
+it("honours a requested cancel autofocus after entry without stealing another choice", async () => {
+  const cancelRef = { current: null as HTMLButtonElement | null };
+  const show = async (open: boolean) => {
+    await act(async () => {
+      root.render(
+        createElement(ConfirmDialog, {
+          isOpen: open,
+          title: "Discard changes?",
+          content: "Your draft will be lost.",
+          onCancel: vi.fn(),
+          onConfirm: vi.fn(),
+          cancelButtonProps: { autoFocus: true, ref: cancelRef },
+        }),
+      );
+    });
+  };
+  await show(true);
+  let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  act(() => dialog.focus());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  expect(cancelRef.current?.textContent).toBe("Cancel");
+  expect(document.activeElement).toBe(cancelRef.current);
+  await show(false);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  await show(true);
+  dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const confirm = [...dialog.querySelectorAll("button")].find(
+    (button) => button.textContent === "Confirm",
+  )!;
+  act(() => confirm.focus());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  expect(document.activeElement).toBe(confirm);
+});
+
+it.each([
+  { label: "not requested", autoFocus: false, busy: false },
+  { label: "busy", autoFocus: true, busy: true },
+])(
+  "leaves focus on the paper when cancel autofocus is $label",
+  async ({ autoFocus, busy }) => {
+    await act(async () => {
+      root.render(
+        createElement(ConfirmDialog, {
+          isOpen: true,
+          title: "Confirm",
+          content: "Details",
+          onCancel: vi.fn(),
+          onConfirm: vi.fn(),
+          busy,
+          cancelButtonProps: { autoFocus },
+        }),
+      );
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() => dialog.focus());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(dialog);
+  },
+);

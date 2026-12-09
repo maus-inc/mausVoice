@@ -716,11 +716,15 @@ only after the nested dialog exits, so focus can return to the original trigger.
 Saving and closing a clean form still use their existing paths. Regression tests
 cover both modes and each dismissal route. Chromium checks at 360 × 380 and
 800 × 600 in both schemes confirmed draft retention, discard and trigger focus
-restoration. The confirmation fit both viewports. In Chromium, its paper rather
-than its Cancel button initially received focus despite the button's autofocus;
-this shared confirmation behaviour remains a separate accessibility gap.
+restoration. The confirmation fit both viewports. Initially its paper, rather
+than its Cancel button, received focus despite the button's autofocus. The shared
+confirmation now honours requested Cancel autofocus after entry if the paper
+still owns focus, without changing an explicit focus choice. The browser check
+confirmed Cancel focus in both themes and sizes; component tests also cover a
+busy confirmation, a caller ref and a user-selected action. Other confirmation
+call sites were not individually checked in the browser.
 
-A 12.47-second dark browser-preview GIF records initial focus, typing, the
+A 12.47-second earlier dark browser-preview GIF records initial focus, typing, the
 mode switch, confirmation, cancellation and discard. The validator passed its
 motion, captions and three click-position checks. Its sampled frames and named
 screenshots were inspected; this is not evidence of native persistence.
@@ -728,5 +732,5 @@ screenshots were inspected; this is not evidence of native persistence.
 The browser-preview capture set is pinned at commit `de17cbfce7bae5a18b3d70a5199efaf7f965556b`:
 
 - [Initial focus before](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-entry-before-dark.png) and [after](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-entry-after-dark.png). The before image disables only the focus fallback in the same preview; it is not an issue-base capture.
-- Discard confirmation: [dark](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-dark.png), [light short window](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-light-short.png).
+- Discard confirmation before the shared focus fallback: [dark](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-dark.png), [light short window](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-discard-light-short.png).
 - [Keyboard and discard interaction GIF](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-draft-interaction.gif).
