@@ -163,9 +163,7 @@ export default function AppearanceSettingsPage() {
         <PillLoadingIndicatorSetting />
         <SettingToggleRow
           settingKey="pill_boundary_deformation"
-          title={
-            <FormattedMessage defaultMessage="Deform at window edges" />
-          }
+          title={<FormattedMessage defaultMessage="Deform at window edges" />}
           description={
             <FormattedMessage defaultMessage="The pill squeezes and leans when it meets the edge of a window on screen. Turn this off to keep the pill's shape fixed; dragging and clicking are unaffected." />
           }

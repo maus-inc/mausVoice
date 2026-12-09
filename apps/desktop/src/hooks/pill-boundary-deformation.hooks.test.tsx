@@ -6,8 +6,7 @@ import { ensureUiHarness } from "../../test/helpers/jsdom-ui-harness";
 
 const mocks = vi.hoisted(() => ({
   prefs: { pillBoundaryDeformation: true } as
-    | { pillBoundaryDeformation?: boolean }
-    | undefined,
+    { pillBoundaryDeformation?: boolean } | undefined,
   push: vi.fn((_enabled: boolean) => Promise.resolve()),
   warning: vi.fn(),
 }));

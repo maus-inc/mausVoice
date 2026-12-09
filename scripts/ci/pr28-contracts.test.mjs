@@ -2551,7 +2551,10 @@ describe("the window-boundary feature is switchable", () => {
     const rig = boundary.slice(boundary.indexOf("impl BoundaryRig {"));
     assert.ok(rig.length > 0, "the rig impl is missing");
     for (const [name, guard] of [
-      ["pub fn influence(&self) -> BoundaryInfluence", "return BoundaryInfluence::at_rest();"],
+      [
+        "pub fn influence(&self) -> BoundaryInfluence",
+        "return BoundaryInfluence::at_rest();",
+      ],
       ["pub fn lean(&self) -> (f64, f64)", "return (0.0, 0.0);"],
       ["pub fn leaning(&self) -> bool", "return false;"],
     ]) {
@@ -2579,7 +2582,11 @@ describe("the window-boundary feature is switchable", () => {
       boundary.indexOf("fn crossing_deform(&self)"),
       boundary.indexOf("fn crossing_deform(&self)") + 300,
     );
-    assert.doesNotMatch(gate, /enabled/, "the toggle reached the monitor crossing");
+    assert.doesNotMatch(
+      gate,
+      /enabled/,
+      "the toggle reached the monitor crossing",
+    );
   });
 
   it("reads a missing preference as on at every layer", () => {
@@ -2602,7 +2609,9 @@ describe("the window-boundary feature is switchable", () => {
       "the wire type would read absence as off",
     );
     assert.match(
-      read("apps/desktop/src-tauri/src/db/migrations/102_pill_boundary_deformation.sql"),
+      read(
+        "apps/desktop/src-tauri/src/db/migrations/102_pill_boundary_deformation.sql",
+      ),
       /DEFAULT TRUE/,
       "the column would not default on",
     );
@@ -2623,7 +2632,9 @@ describe("the window-boundary feature is switchable", () => {
     );
     for (const name of ["gtk", "macos", "windows"]) {
       assert.match(
-        read(`packages/rust_${name}_pill/src/${name === "macos" ? "app" : "pill"}.rs`),
+        read(
+          `packages/rust_${name}_pill/src/${name === "macos" ? "app" : "pill"}.rs`,
+        ),
         /InMessage::BoundaryDeformation \{ enabled \} =>[\s\S]{0,120}?set_enabled\(enabled\)/,
         `${name}: the message is accepted and ignored`,
       );

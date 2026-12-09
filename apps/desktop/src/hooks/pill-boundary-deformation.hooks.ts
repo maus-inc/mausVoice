@@ -19,10 +19,12 @@ export const usePushPillBoundaryDeformation = (isMainWindow: boolean) => {
   );
   useEffect(() => {
     if (!isMainWindow) return;
-    void pushPillBoundaryDeformationToNative(enabled).catch((error: unknown) => {
-      getLogger().warning(
-        `Failed to push pill boundary deformation to native pill: ${error}`,
-      );
-    });
+    void pushPillBoundaryDeformationToNative(enabled).catch(
+      (error: unknown) => {
+        getLogger().warning(
+          `Failed to push pill boundary deformation to native pill: ${error}`,
+        );
+      },
+    );
   }, [isMainWindow, enabled]);
 };
