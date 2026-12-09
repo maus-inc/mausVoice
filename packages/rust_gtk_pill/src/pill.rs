@@ -94,6 +94,9 @@ fn drain_messages(
             // Only the Win32 pill anchors to a screen edge; the desktop
             // broadcasts the preference, so accept it and ignore it here.
             InMessage::PillPlacement { .. } => {}
+            InMessage::BoundaryDeformation { enabled } => {
+                state_tick.boundary.borrow_mut().set_enabled(enabled);
+            }
             InMessage::LoadingIndicator { style } => {
                 state_tick.indicator.apply_loading_style(&style);
             }

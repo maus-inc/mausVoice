@@ -1301,6 +1301,9 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             state.style_count.set(count);
             *state.style_name.borrow_mut() = name;
         }
+        InMessage::BoundaryDeformation { enabled } => {
+            state.boundary.borrow_mut().set_enabled(enabled);
+        }
         InMessage::LoadingIndicator { style } => {
             state.indicator.apply_loading_style(&style);
         }
