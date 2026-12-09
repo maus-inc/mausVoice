@@ -39,7 +39,7 @@ const toXaiLanguageCode = (language: string): string => {
   return language.split("-")[0] ?? language;
 };
 
-export type XaiStreamingEvent = {
+type XaiStreamingEvent = {
   type?: unknown;
   text?: unknown;
   is_final?: unknown;
@@ -74,6 +74,7 @@ const createXaiStreamingSession = async (args: {
   }
 
   let socket: WebSocket | null = null;
+  let nativeAdapter: NativeWebSocketAdapter | null = null;
   let finalized = false;
   let sessionReady = false;
   let sessionError: Error | null = null;
@@ -172,10 +173,11 @@ const createXaiStreamingSession = async (args: {
     if (settler.settled) return;
 
     try {
-      socket = new NativeWebSocketAdapter(
+      nativeAdapter = new NativeWebSocketAdapter(
         `${SOCKET_URL}?${params.toString()}`,
         { Authorization: `Bearer ${apiKey.trim()}` },
-      ) as unknown as WebSocket;
+      );
+      socket = nativeAdapter as unknown as WebSocket;
     } catch {
       settler.rejectStartup(new Error("xAI WebSocket could not be created"));
       return;
@@ -191,85 +193,97 @@ const createXaiStreamingSession = async (args: {
       getLogger().verbose(`[${LOGGER_PREFIX}] Connected; awaiting readiness`);
     };
 
-    activeSocket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(String(event.data)) as XaiStreamingEvent;
-        if (data.type === "transcript.created") {
+    const handleXaiError = (data: XaiStreamingEvent): void => {
+      const message =
+        typeof data.message === "string"
+          ? data.message.slice(0, 160)
+          : "provider rejected the streaming session";
+      sessionError = new Error(`xAI STT ${message}`);
+      if (!settler.settled) settler.rejectStartup(sessionError);
+      else if (bookkeeper.pending) bookkeeper.complete("not_open");
+    };
+
+    const handleSpeechFinal = (segment: string): void => {
+      const utterance = segment.slice(
+        0,
+        MAX_TRANSCRIPT_CHARACTERS - confirmedTranscript.length,
+      );
+      finalTranscript = confirmedTranscript
+        ? `${confirmedTranscript} ${utterance}`
+        : utterance;
+      confirmedTranscript = finalTranscript;
+      currentUtteranceFinals = "";
+      partialTranscript = "";
+      onFinalTranscript(utterance);
+    };
+
+    const handleChunkFinal = (segment: string): void => {
+      const bounded = segment.slice(
+        0,
+        MAX_TRANSCRIPT_CHARACTERS - finalTranscript.length,
+      );
+      finalTranscript = finalTranscript
+        ? `${finalTranscript} ${bounded}`
+        : bounded;
+      currentUtteranceFinals = currentUtteranceFinals
+        ? `${currentUtteranceFinals} ${bounded}`
+        : bounded;
+      partialTranscript = "";
+    };
+
+    const handlePartialTranscript = (data: XaiStreamingEvent): void => {
+      const text =
+        typeof data.text === "string"
+          ? data.text.slice(0, MAX_PARTIAL_CHARACTERS)
+          : "";
+      if (data.is_final !== true) {
+        partialTranscript = text;
+        return;
+      }
+      const segment = text.trim();
+      if (!segment || finalTranscript.length >= MAX_TRANSCRIPT_CHARACTERS)
+        return;
+      if (data.speech_final === true) handleSpeechFinal(segment);
+      else handleChunkFinal(segment);
+    };
+
+    const handleTranscriptDone = (data: XaiStreamingEvent): void => {
+      if (typeof data.text === "string") {
+        completedTranscript = data.text
+          .slice(0, MAX_TRANSCRIPT_CHARACTERS)
+          .trim();
+      }
+      // Some sessions end without a speech_final marker. Flush any buffered
+      // chunk-final text once the provider confirms completion.
+      if (currentUtteranceFinals) {
+        onFinalTranscript(currentUtteranceFinals);
+        currentUtteranceFinals = "";
+        confirmedTranscript = finalTranscript;
+      }
+      bookkeeper.complete("confirmed");
+    };
+
+    const handleXaiEvent = (data: XaiStreamingEvent): void => {
+      switch (data.type) {
+        case "transcript.created":
           sessionReady = true;
           audioPump?.flushPendingSamples(false);
           settler.resolveStartup();
           return;
-        }
-        if (data.type === "error") {
-          const message =
-            typeof data.message === "string"
-              ? data.message.slice(0, 160)
-              : "provider rejected the streaming session";
-          sessionError = new Error(`xAI STT ${message}`);
-          if (!settler.settled) settler.rejectStartup(sessionError);
-          else if (bookkeeper.pending) bookkeeper.complete("not_open");
+        case "error":
+          handleXaiError(data);
           return;
-        }
-        if (data.type === "transcript.partial") {
-          const text =
-            typeof data.text === "string"
-              ? data.text.slice(0, MAX_PARTIAL_CHARACTERS)
-              : "";
-          if (data.is_final === true) {
-            const segment = text.trim();
-            if (segment && finalTranscript.length < MAX_TRANSCRIPT_CHARACTERS) {
-              if (data.speech_final === true) {
-                // xAI's speech-final event carries the whole stitched utterance,
-                // including any preceding chunk-final segments. Replace those
-                // buffered chunks rather than appending the utterance twice.
-                const utterance = segment.slice(
-                  0,
-                  MAX_TRANSCRIPT_CHARACTERS - confirmedTranscript.length,
-                );
-                finalTranscript = confirmedTranscript
-                  ? `${confirmedTranscript} ${utterance}`
-                  : utterance;
-                confirmedTranscript = finalTranscript;
-                currentUtteranceFinals = "";
-                partialTranscript = "";
-                // Chunk-final events are buffered until this utterance boundary.
-                // Their text can be revised by the stitched speech-final event,
-                // and the output strategy can append but cannot retract text.
-                onFinalTranscript(utterance);
-              } else {
-                const bounded = segment.slice(
-                  0,
-                  MAX_TRANSCRIPT_CHARACTERS - finalTranscript.length,
-                );
-                finalTranscript = finalTranscript
-                  ? `${finalTranscript} ${bounded}`
-                  : bounded;
-                currentUtteranceFinals = currentUtteranceFinals
-                  ? `${currentUtteranceFinals} ${bounded}`
-                  : bounded;
-                partialTranscript = "";
-              }
-            }
-          } else {
-            partialTranscript = text;
-          }
+        case "transcript.partial":
+          handlePartialTranscript(data);
           return;
-        }
-        if (data.type === "transcript.done") {
-          if (typeof data.text === "string") {
-            completedTranscript = data.text
-              .slice(0, MAX_TRANSCRIPT_CHARACTERS)
-              .trim();
-          }
-          // Some sessions may end without a speech_final marker. Flush any
-          // remaining chunk-final text once the provider confirms completion.
-          if (currentUtteranceFinals) {
-            onFinalTranscript(currentUtteranceFinals);
-            currentUtteranceFinals = "";
-            confirmedTranscript = finalTranscript;
-          }
-          bookkeeper.complete("confirmed");
-        }
+        case "transcript.done":
+          handleTranscriptDone(data);
+      }
+    };
+
+    activeSocket.onmessage = (event) => {
+      try {
+        handleXaiEvent(JSON.parse(String(event.data)) as XaiStreamingEvent);
       } catch (error) {
         sessionError = new Error("xAI returned an invalid response", {
           cause: error,
@@ -301,6 +315,7 @@ const createXaiStreamingSession = async (args: {
         cleanup();
       }
     };
+    nativeAdapter?.connect();
   });
 };
 

@@ -288,87 +288,98 @@ const createGeminiLiveSession = async (args: {
         }
       }
     };
+    const recordSessionFailure = (error: Error): void => {
+      sessionError = error;
+      if (!settler.settled) settler.rejectStartup(error);
+      else if (finalizationRequested) bookkeeper.complete("socket_closed");
+      else cleanup();
+    };
+
+    const failSession = (message: string): void => {
+      recordSessionFailure(new Error(message));
+    };
+
+    const handleServerError = (message: GeminiServerEvent): void => {
+      const detail = message.error?.message;
+      const safeMessage =
+        typeof detail === "string"
+          ? redactSessionCredential(detail, [apiKey.trim(), token])
+          : "Gemini Live rejected the session";
+      failSession(safeMessage);
+    };
+
+    const handleSetupComplete = (): void => {
+      setupCompletedAt ??= performance.now();
+      ready = true;
+      pump.flushPendingSamples();
+      settler.resolveStartup();
+    };
+
+    const handleTranscription = (
+      serverContent: GeminiServerEvent["serverContent"],
+    ): void => {
+      const interim = serverContent?.interimInputTranscription?.text;
+      if (typeof interim === "string") {
+        interimTranscript = interim.slice(0, MAX_TRANSCRIPT_CHARACTERS);
+      }
+      const finalValue = serverContent?.inputTranscription?.text;
+      if (typeof finalValue !== "string") return;
+      const finalText = finalValue.slice(0, MAX_TRANSCRIPT_CHARACTERS);
+      interimTranscript = "";
+      if (!finalText) return;
+      transcript = (
+        transcript ? `${transcript} ${finalText}` : finalText
+      ).slice(0, MAX_TRANSCRIPT_CHARACTERS);
+      firstFinalTranscriptAt ??= performance.now();
+      onFinalTranscript(finalText);
+    };
+
+    const logFinalizationTiming = (): void => {
+      if (finalizationTimingLogged || finalizationRequestedAt === null) return;
+      finalizationTimingLogged = true;
+      getLogger().verbose("[Gemini Live] Streaming timing", {
+        setupMs:
+          setupCompletedAt === null
+            ? null
+            : Math.round(setupCompletedAt - sessionStartedAt),
+        firstAudioMs:
+          firstAudioAt === null
+            ? null
+            : Math.round(firstAudioAt - sessionStartedAt),
+        firstFinalTranscriptMs:
+          firstFinalTranscriptAt === null
+            ? null
+            : Math.round(firstFinalTranscriptAt - sessionStartedAt),
+        finalizeWaitMs: Math.round(performance.now() - finalizationRequestedAt),
+      });
+    };
+
+    const handleServerContent = (
+      serverContent: GeminiServerEvent["serverContent"],
+    ): void => {
+      handleTranscription(serverContent);
+      if (serverContent?.turnComplete !== true || !finalizationRequested)
+        return;
+      logFinalizationTiming();
+      bookkeeper.complete("confirmed");
+    };
+
     activeSocket.onmessage = (event) => {
       try {
         const message = JSON.parse(String(event.data)) as GeminiServerEvent;
         if (message.error) {
-          sessionError = new Error(
-            typeof message.error.message === "string"
-              ? redactSessionCredential(message.error.message, [
-                  apiKey.trim(),
-                  token,
-                ])
-              : "Gemini Live rejected the session",
-          );
-          if (!settler.settled) settler.rejectStartup(sessionError);
-          else if (finalizationRequested) bookkeeper.complete("socket_closed");
-          else cleanup();
+          handleServerError(message);
           return;
         }
         if (message.setupComplete === true) {
-          setupCompletedAt ??= performance.now();
-          ready = true;
-          pump.flushPendingSamples();
-          settler.resolveStartup();
+          handleSetupComplete();
           return;
         }
-        const serverContent = message.serverContent;
-        // `handleInterimSegment` appends finalized segments; Gemini's interim
-        // hypothesis replaces itself on every event. Keep it only for
-        // incomplete-finalization recovery rather than pasting duplicates.
-        if (
-          typeof serverContent?.interimInputTranscription?.text === "string"
-        ) {
-          interimTranscript =
-            serverContent.interimInputTranscription.text.slice(
-              0,
-              MAX_TRANSCRIPT_CHARACTERS,
-            );
-        }
-        if (typeof serverContent?.inputTranscription?.text === "string") {
-          const finalText = serverContent.inputTranscription.text.slice(
-            0,
-            MAX_TRANSCRIPT_CHARACTERS,
-          );
-          interimTranscript = "";
-          if (finalText) {
-            transcript = (
-              transcript ? `${transcript} ${finalText}` : finalText
-            ).slice(0, MAX_TRANSCRIPT_CHARACTERS);
-            firstFinalTranscriptAt ??= performance.now();
-            onFinalTranscript(finalText);
-          }
-        }
-        if (serverContent?.turnComplete === true && finalizationRequested) {
-          if (!finalizationTimingLogged && finalizationRequestedAt !== null) {
-            finalizationTimingLogged = true;
-            getLogger().verbose("[Gemini Live] Streaming timing", {
-              setupMs:
-                setupCompletedAt === null
-                  ? null
-                  : Math.round(setupCompletedAt - sessionStartedAt),
-              firstAudioMs:
-                firstAudioAt === null
-                  ? null
-                  : Math.round(firstAudioAt - sessionStartedAt),
-              firstFinalTranscriptMs:
-                firstFinalTranscriptAt === null
-                  ? null
-                  : Math.round(firstFinalTranscriptAt - sessionStartedAt),
-              finalizeWaitMs: Math.round(
-                performance.now() - finalizationRequestedAt,
-              ),
-            });
-          }
-          bookkeeper.complete("confirmed");
-        }
+        handleServerContent(message.serverContent);
       } catch (error) {
-        sessionError = new Error("Gemini Live returned an invalid event", {
-          cause: error,
-        });
-        if (!settler.settled) settler.rejectStartup(sessionError);
-        else if (finalizationRequested) bookkeeper.complete("socket_closed");
-        else cleanup();
+        recordSessionFailure(
+          new Error("Gemini Live returned an invalid event", { cause: error }),
+        );
       }
     };
     activeSocket.onerror = () => {

@@ -293,112 +293,145 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       const type = getJsonPath(event, config.transcriptMapping.eventTypePath);
       return typeof type === "string" ? type : null;
     };
-    const handleEvent = (event: unknown) => {
-      const type = extractType(event);
-      const mapping = config.transcriptMapping;
-      if (!type) return;
-      if (mapping.readyEventValue && type === mapping.readyEventValue) {
-        setupReady = true;
-        readinessResolve?.();
+
+    const getSegmentTimestamp = (event: unknown): number | null => {
+      const rawTimestamp = getJsonPath(
+        event,
+        config.transcriptMapping.timestampPath,
+      );
+      if (typeof rawTimestamp === "number") {
+        return Number.isFinite(rawTimestamp) ? rawTimestamp : null;
       }
+      if (typeof rawTimestamp !== "string") return null;
+      const numeric = Number(rawTimestamp);
+      const timestamp = Number.isFinite(numeric)
+        ? numeric
+        : Date.parse(rawTimestamp);
+      return Number.isFinite(timestamp) ? timestamp : null;
+    };
+
+    const appendFinalSegment = (segment: string, event: unknown): void => {
+      const available = Math.max(
+        0,
+        MAX_TRANSCRIPT_CHARACTERS - storedCharacters,
+      );
+      const bounded = segment.slice(0, available);
+      if (!bounded) return;
+      if (config.transcriptMapping.timestampPath) {
+        timestampedSegments.push({
+          text: bounded,
+          timestamp: getSegmentTimestamp(event),
+          order: timestampedSegments.length,
+        });
+        storedCharacters +=
+          bounded.length + (timestampedSegments.length === 1 ? 0 : 1);
+        return;
+      }
+      transcript = transcript ? `${transcript} ${bounded}` : bounded;
+      storedCharacters += bounded.length + (transcript === bounded ? 0 : 1);
+      this.interimCallback?.(bounded);
+    };
+
+    const handleFinalEvent = (event: unknown): void => {
+      const mapping = config.transcriptMapping;
+      const text = getJsonPath(event, mapping.finalTextPath);
+      if (typeof text !== "string" || finalSegmentCount >= MAX_SEGMENTS) return;
+      const segment = text.slice(0, MAX_TRANSCRIPT_CHARACTERS);
+      const rawId = mapping.segmentIdPath
+        ? getJsonPath(event, mapping.segmentIdPath)
+        : undefined;
+      const id = typeof rawId === "string" ? rawId.slice(0, 256) : null;
+      if (id && seenSegmentIds.has(id)) return;
+      finalSegmentCount += 1;
+      if (id) seenSegmentIds.add(id);
+      if (mapping.finalMode === "replace") {
+        transcript = segment.slice(0, MAX_TRANSCRIPT_CHARACTERS);
+        storedCharacters = transcript.length;
+      } else {
+        appendFinalSegment(segment, event);
+      }
+      latestInterim = "";
+    };
+
+    const isCompletionEvent = (type: string): boolean =>
+      Boolean(
+        (config.transcriptMapping.completionEventValue &&
+          type === config.transcriptMapping.completionEventValue) ||
+        (config.finalization.completionEventValue &&
+          type === config.finalization.completionEventValue),
+      );
+
+    const handleReadyEvent = (type: string): void => {
+      if (type !== config.transcriptMapping.readyEventValue) return;
+      setupReady = true;
+      readinessResolve?.();
+    };
+
+    const handleTranscriptEvent = (event: unknown, type: string): boolean => {
+      const mapping = config.transcriptMapping;
       if (type === mapping.errorEventValue) {
         setError("Custom provider returned an error event.");
-        return;
+        return false;
       }
       if (type === mapping.interimEventValue) {
         const text = getJsonPath(event, mapping.interimTextPath);
         if (typeof text === "string")
           latestInterim = text.slice(0, MAX_TRANSCRIPT_CHARACTERS);
       }
-      if (type === mapping.finalEventValue) {
-        const text = getJsonPath(event, mapping.finalTextPath);
-        if (typeof text !== "string" || finalSegmentCount >= MAX_SEGMENTS)
-          return;
-        const segment = text.slice(0, MAX_TRANSCRIPT_CHARACTERS);
-        const rawId = mapping.segmentIdPath
-          ? getJsonPath(event, mapping.segmentIdPath)
-          : undefined;
-        const id = typeof rawId === "string" ? rawId.slice(0, 256) : null;
-        if (id && seenSegmentIds.has(id)) return;
-        finalSegmentCount += 1;
-        if (id) seenSegmentIds.add(id);
-        if (mapping.finalMode === "replace") {
-          transcript = segment.slice(0, MAX_TRANSCRIPT_CHARACTERS);
-          storedCharacters = transcript.length;
-        } else {
-          const available = Math.max(
-            0,
-            MAX_TRANSCRIPT_CHARACTERS - storedCharacters,
-          );
-          const bounded = segment.slice(0, available);
-          if (bounded) {
-            if (mapping.timestampPath) {
-              const rawTimestamp = getJsonPath(event, mapping.timestampPath);
-              const timestamp =
-                typeof rawTimestamp === "number"
-                  ? rawTimestamp
-                  : typeof rawTimestamp === "string"
-                    ? Number.isFinite(Number(rawTimestamp))
-                      ? Number(rawTimestamp)
-                      : Date.parse(rawTimestamp)
-                    : Number.NaN;
-              timestampedSegments.push({
-                text: bounded,
-                timestamp: Number.isFinite(timestamp) ? timestamp : null,
-                order: timestampedSegments.length,
-              });
-              storedCharacters +=
-                bounded.length + (timestampedSegments.length === 1 ? 0 : 1);
-            } else {
-              transcript = transcript ? `${transcript} ${bounded}` : bounded;
-              storedCharacters +=
-                bounded.length + (transcript === bounded ? 0 : 1);
-              this.interimCallback?.(bounded);
-            }
-          }
-        }
-        latestInterim = "";
+      if (type === mapping.finalEventValue) handleFinalEvent(event);
+      return true;
+    };
+
+    const handleCompletionEvent = (type: string): void => {
+      if (!isCompletionEvent(type) || !finalized) return;
+      completionSeen = true;
+      waitForCompletion?.("confirmed");
+    };
+
+    const handleEvent = (event: unknown): void => {
+      const type = extractType(event);
+      if (!type) return;
+      handleReadyEvent(type);
+      if (!handleTranscriptEvent(event, type)) return;
+      handleCompletionEvent(type);
+    };
+
+    const handleTextMessage = (data: string): void => {
+      if (data.length > MAX_MESSAGE_CHARACTERS) {
+        setError("Custom provider response exceeded the message size limit.");
+        return;
       }
-      const terminalType =
-        (mapping.completionEventValue &&
-          type === mapping.completionEventValue) ||
-        (config.finalization.completionEventValue &&
-          type === config.finalization.completionEventValue);
-      if (terminalType && finalized) {
-        completionSeen = true;
-        waitForCompletion?.("confirmed");
+      try {
+        handleEvent(JSON.parse(data) as unknown);
+      } catch {
+        setError("Custom provider returned an invalid JSON event.");
       }
     };
 
-    const handleMessage = (message: NativeMessage) => {
-      if (generation !== this.generation) return;
-      if (isTextMessage(message)) {
-        if (message.data.length > MAX_MESSAGE_CHARACTERS) {
-          setError("Custom provider response exceeded the message size limit.");
-          return;
-        }
-        try {
-          handleEvent(JSON.parse(message.data) as unknown);
-        } catch {
-          setError("Custom provider returned an invalid JSON event.");
-        }
+    const handleSocketClose = (): void => {
+      if (!finalized) {
+        setError("Custom provider closed the WebSocket during recording.");
         return;
       }
-      if (message.type === "Close") {
-        if (
-          finalized &&
-          !config.finalization.completionEventValue &&
-          !config.transcriptMapping.completionEventValue
-        ) {
-          completionSeen = true;
-          waitForCompletion?.("confirmed");
-        } else if (!finalized) {
-          setError("Custom provider closed the WebSocket during recording.");
-        } else {
-          socketClosedAfterFinalize = true;
-          waitForCompletion?.("socket_closed");
-        }
+      if (
+        !config.finalization.completionEventValue &&
+        !config.transcriptMapping.completionEventValue
+      ) {
+        completionSeen = true;
+        waitForCompletion?.("confirmed");
+        return;
       }
+      socketClosedAfterFinalize = true;
+      waitForCompletion?.("socket_closed");
+    };
+
+    const handleMessage = (message: NativeMessage): void => {
+      if (generation !== this.generation) return;
+      if (isTextMessage(message)) {
+        handleTextMessage(message.data);
+        return;
+      }
+      if (message.type === "Close") handleSocketClose();
     };
 
     const pump = createAudioChunkPump({
@@ -440,19 +473,19 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       return { ...outcome, transcript: finalText };
     };
 
-    const finalize = async (): Promise<FinalizationOutcome> => {
-      if (finalized) {
-        return {
-          transcript: readText(),
-          settlement: completionSeen ? "confirmed" : "not_open",
-        };
-      }
-      if (sessionError) {
-        const error = withPartialTranscript(sessionError, readText());
-        cleanup();
-        throw error;
-      }
-      finalized = true;
+    const alreadyFinalizedOutcome = (): FinalizationOutcome => ({
+      transcript: readText(),
+      settlement: completionSeen ? "confirmed" : "not_open",
+    });
+
+    const throwIfSessionFailed = (): void => {
+      if (!sessionError) return;
+      const error = withPartialTranscript(sessionError, readText());
+      cleanup();
+      throw error;
+    };
+
+    const flushAudioTail = (): void => {
       try {
         const tail = resampler.flush();
         if (tail.length > 0) pump.pushSamples(tail);
@@ -462,50 +495,53 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
           "Custom provider could not flush the final audio.",
         );
       }
-      await sendQueue;
-      if (sessionError) {
-        const error = withPartialTranscript(sessionError, readText());
-        cleanup();
-        throw error;
-      }
+    };
+
+    const sendFinalizationPayload = async (): Promise<void> => {
       const payload = config.finalization.payload;
-      if (payload !== null) {
-        try {
-          send(JSON.stringify(renderStreamingJson(payload, context)), true);
-          await sendQueue;
-        } catch {
-          sessionError = new Error(
-            "Custom provider finalization message could not be sent.",
+      if (payload === null) return;
+      try {
+        send(JSON.stringify(renderStreamingJson(payload, context)), true);
+        await sendQueue;
+      } catch {
+        sessionError = new Error(
+          "Custom provider finalization message could not be sent.",
+        );
+      }
+    };
+
+    const waitForFinalization = async (): Promise<
+      FinalizationOutcome["settlement"]
+    > => {
+      if (completionSeen) return "confirmed";
+      if (socketClosedAfterFinalize) return "socket_closed";
+      const settlement = await new Promise<FinalizationOutcome["settlement"]>(
+        (resolve) => {
+          waitForCompletion = resolve;
+          completionTimer = setTimeout(
+            () => resolve("timeout"),
+            config.finalization.timeoutMs,
           );
-        }
-      }
-      if (sessionError) {
-        const error = withPartialTranscript(sessionError, readText());
-        cleanup();
-        throw error;
-      }
-      let settlement: FinalizationOutcome["settlement"] = "confirmed";
-      if (!completionSeen) {
-        if (socketClosedAfterFinalize) {
-          settlement = "socket_closed";
-        } else {
-          settlement = await new Promise<FinalizationOutcome["settlement"]>(
-            (resolve) => {
-              waitForCompletion = resolve;
-              completionTimer = setTimeout(
-                () => resolve("timeout"),
-                config.finalization.timeoutMs,
-              );
-            },
-          );
-        }
-        waitForCompletion = null;
-        if (completionTimer) clearTimeout(completionTimer);
-        completionTimer = null;
-      }
+        },
+      );
+      waitForCompletion = null;
+      if (completionTimer) clearTimeout(completionTimer);
+      completionTimer = null;
+      return settlement;
+    };
+
+    const finalize = async (): Promise<FinalizationOutcome> => {
+      if (finalized) return alreadyFinalizedOutcome();
+      throwIfSessionFailed();
+      finalized = true;
+      flushAudioTail();
+      await sendQueue;
+      throwIfSessionFailed();
+      await sendFinalizationPayload();
+      throwIfSessionFailed();
       const outcome = closeAfterFinalize({
         transcript: readText(),
-        settlement,
+        settlement: await waitForFinalization(),
       });
       cleanup();
       return outcome;
@@ -528,72 +564,91 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       },
     };
 
-    let lastConnectError: Error | null = null;
-    for (
-      let attempt = 0;
-      attempt <= config.reconnect.maxAttempts;
-      attempt += 1
-    ) {
+    const connectOnce = async (): Promise<NativeSocket> => {
       if (signal?.aborted) throw getStartupAbortReason(signal);
-      let connectArgs: { url: string; headers: Record<string, string> };
-      try {
-        // A temporary-token issuer may return single-use credentials. Mint a
-        // fresh one for every startup attempt rather than retrying with a token
-        // the provider may already have consumed during the failed handshake.
-        connectArgs = await resolveCustomWebSocketConnectArgs(
-          config,
-          this.apiKey,
-          context,
-          secureFetch,
-          signal,
-        );
-      } catch (error) {
-        cleanup();
-        throw error;
-      }
-      try {
-        socket = await connectWithTimeout(
-          connectArgs.url,
-          connectArgs.headers,
-          config.connectionTimeoutMs,
-          signal,
-        );
-        lastConnectError = null;
-        break;
-      } catch (error) {
-        if (signal?.aborted) {
-          cleanup();
-          throw getStartupAbortReason(signal);
-        }
-        lastConnectError = new Error(
-          "Custom provider WebSocket connection failed.",
-          { cause: error },
-        );
-        if (attempt < config.reconnect.maxAttempts) {
-          try {
+      const connectArgs = await resolveCustomWebSocketConnectArgs(
+        config,
+        this.apiKey,
+        context,
+        secureFetch,
+        signal,
+      );
+      return connectWithTimeout(
+        connectArgs.url,
+        connectArgs.headers,
+        config.connectionTimeoutMs,
+        signal,
+      );
+    };
+
+    const connectSocketWithRetries = async (): Promise<NativeSocket> => {
+      let lastConnectError: Error | null = null;
+      for (
+        let attempt = 0;
+        attempt <= config.reconnect.maxAttempts;
+        attempt += 1
+      ) {
+        try {
+          socket = await connectOnce();
+          lastConnectError = null;
+          break;
+        } catch (error) {
+          if (signal?.aborted) throw getStartupAbortReason(signal);
+          lastConnectError = new Error(
+            "Custom provider WebSocket connection failed.",
+            { cause: error },
+          );
+          if (attempt < config.reconnect.maxAttempts) {
             await delay(config.reconnect.delayMs * (attempt + 1), signal);
-          } catch (retryError) {
-            cleanup();
-            throw retryError;
           }
         }
       }
-    }
-    if (!socket || lastConnectError) {
-      cleanup();
-      throw (
-        lastConnectError ??
-        new Error("Custom provider WebSocket connection failed.")
-      );
-    }
+      if (!socket || lastConnectError) {
+        throw (
+          lastConnectError ??
+          new Error("Custom provider WebSocket connection failed.")
+        );
+      }
+      return socket;
+    };
 
-    if (generation !== this.generation) {
-      cleanup();
-      throw new Error(
-        "Custom provider session was canceled during connection setup.",
-      );
-    }
-    try {
+    const sendKeepalive = (): void => {
+      const active = socket;
+      const keepalive = config.keepalive;
+      if (!active || finalized || sessionError || !keepalive) return;
+      if (keepalive.mode === "ping") {
+        void active
+          .send({ type: "Ping", data: [] })
+          .catch(() => setError("Custom provider keepalive failed."));
+        return;
+      }
+      try {
+        const payload =
+          keepalive.mode === "text"
+            ? renderStreamingTemplate(String(keepalive.payload), context)
+            : JSON.stringify(renderStreamingJson(keepalive.payload, context));
+        send(payload);
+      } catch {
+        const reason =
+          keepalive.mode === "text"
+            ? "Custom provider keepalive template is invalid."
+            : "Custom provider keepalive payload is invalid.";
+        setError(reason);
+      }
+    };
+
+    const startKeepalive = (): void => {
+      if (!config.keepalive) return;
+      keepaliveTimer = setInterval(sendKeepalive, config.keepalive.intervalMs);
+    };
+
+    const initializeSessionSocket = async (): Promise<void> => {
+      if (generation !== this.generation) {
+        throw new Error(
+          "Custom provider session was canceled during connection setup.",
+        );
+      }
+      if (!socket) throw new Error("Custom provider WebSocket is unavailable.");
       removeListener = socket.addListener(handleMessage);
       const initialization = renderStreamingJson(
         config.initialization.payload,
@@ -604,66 +659,55 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       }
       await sendQueue;
       if (sessionError) throw sessionError;
-      if (config.transcriptMapping.readyEventValue && !setupReady) {
-        await new Promise<void>((resolve, reject) => {
-          readinessResolve = resolve;
-          readinessReject = reject;
-          readinessTimer = setTimeout(
-            () =>
-              reject(new Error("Custom provider initialization timed out.")),
-            config.connectionTimeoutMs,
-          );
-          if (signal?.aborted) reject(getStartupAbortReason(signal));
-          else if (signal) {
-            const abort = () => reject(getStartupAbortReason(signal));
-            signal.addEventListener("abort", abort, { once: true });
-            removeReadinessAbort = () =>
-              signal.removeEventListener("abort", abort);
-          }
-        }).finally(() => {
-          readinessResolve = null;
-          readinessReject = null;
-          removeReadinessAbort();
-          removeReadinessAbort = () => undefined;
-          if (readinessTimer) clearTimeout(readinessTimer);
-          readinessTimer = null;
-        });
-      } else {
+      await waitForReadiness();
+      ensureSessionCurrent();
+      startKeepalive();
+    };
+
+    const waitForReadiness = async (): Promise<void> => {
+      if (!config.transcriptMapping.readyEventValue || setupReady) {
         setupReady = true;
+        return;
       }
-      if (signal?.aborted || generation !== this.generation) {
-        throw signal?.aborted
-          ? getStartupAbortReason(signal)
-          : new Error(
-              "Custom provider session was canceled during initialization.",
-            );
-      }
-      if (config.keepalive) {
-        keepaliveTimer = setInterval(() => {
-          const active = socket;
-          const keepalive = config.keepalive;
-          if (!active || finalized || sessionError || !keepalive) return;
-          if (keepalive.mode === "ping") {
-            void active
-              .send({ type: "Ping", data: [] })
-              .catch(() => setError("Custom provider keepalive failed."));
-          } else if (keepalive.mode === "text") {
-            try {
-              send(renderStreamingTemplate(String(keepalive.payload), context));
-            } catch {
-              setError("Custom provider keepalive template is invalid.");
-            }
-          } else {
-            try {
-              send(
-                JSON.stringify(renderStreamingJson(keepalive.payload, context)),
-              );
-            } catch {
-              setError("Custom provider keepalive payload is invalid.");
-            }
-          }
-        }, config.keepalive.intervalMs);
-      }
+      await new Promise<void>((resolve, reject) => {
+        readinessResolve = resolve;
+        readinessReject = reject;
+        readinessTimer = setTimeout(
+          () => reject(new Error("Custom provider initialization timed out.")),
+          config.connectionTimeoutMs,
+        );
+        if (signal?.aborted) {
+          reject(getStartupAbortReason(signal));
+          return;
+        }
+        if (signal) {
+          const abort = () => reject(getStartupAbortReason(signal));
+          signal.addEventListener("abort", abort, { once: true });
+          removeReadinessAbort = () =>
+            signal.removeEventListener("abort", abort);
+        }
+      }).finally(() => {
+        readinessResolve = null;
+        readinessReject = null;
+        removeReadinessAbort();
+        removeReadinessAbort = () => undefined;
+        if (readinessTimer) clearTimeout(readinessTimer);
+        readinessTimer = null;
+      });
+    };
+
+    const ensureSessionCurrent = (): void => {
+      if (!signal?.aborted && generation === this.generation) return;
+      throw signal?.aborted
+        ? getStartupAbortReason(signal)
+        : new Error(
+            "Custom provider session was canceled during initialization.",
+          );
+    };
+
+    try {
+      socket = await connectSocketWithRetries();
+      await initializeSessionSocket();
       return session;
     } catch (error) {
       cleanup();

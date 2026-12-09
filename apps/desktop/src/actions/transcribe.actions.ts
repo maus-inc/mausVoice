@@ -458,6 +458,40 @@ const buildPostProcessingRequest = (
   };
 };
 
+const recordUnusablePostProcessResult = (
+  reason: string | null | undefined,
+  previousEditFailureCount: number | null | undefined,
+  metadata: PostProcessMetadata,
+): void => {
+  metadata.postProcessFallback = true;
+  if (reason === "partial-edits" || reason === "unreadable-edits") {
+    metadata.postProcessEditFailed = true;
+    metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
+      previousEditFailureCount,
+    );
+  }
+};
+
+const updateSuccessfulPostProcessMetadata = (
+  genOutput: GenerateTextOutput,
+  metadata: PostProcessMetadata,
+): void => {
+  metadata.postProcessMode =
+    genOutput.metadata?.postProcessingMode || metadata.postProcessMode;
+  metadata.postProcessDevice = genOutput.metadata?.inferenceDevice || null;
+  metadata.postProcessModel = genOutput.metadata?.model || null;
+  metadata.postProcessFailed = false;
+  metadata.postProcessError = null;
+  getLogger().verbose(
+    "Post-process mode:",
+    metadata.postProcessMode,
+    "device:",
+    metadata.postProcessDevice,
+    "model:",
+    metadata.postProcessModel,
+  );
+};
+
 const applyPostProcessSuccess = (
   genOutput: GenerateTextOutput,
   processedTranscript: string,
@@ -491,34 +525,15 @@ const applyPostProcessSuccess = (
     // degraded: the transcript being stored is the raw ASR, and a caller that
     // only reads the failure sentinel would treat this as a finished
     // retranscription and overwrite text the user already had polished.
-    metadata.postProcessFallback = true;
-    if (
-      parseResult.reason === "partial-edits" ||
-      parseResult.reason === "unreadable-edits"
-    ) {
-      metadata.postProcessEditFailed = true;
-      metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
-        previousEditFailureCount,
-      );
-    }
+    recordUnusablePostProcessResult(
+      parseResult.reason,
+      previousEditFailureCount,
+      metadata,
+    );
   }
 
-  metadata.postProcessMode =
-    genOutput.metadata?.postProcessingMode || metadata.postProcessMode;
-  metadata.postProcessDevice = genOutput.metadata?.inferenceDevice || null;
-  metadata.postProcessModel = genOutput.metadata?.model || null;
-  // Clear any prior failure flags so a successful run never leaves a
-  // stale postProcessFailed=true on an updated row.
-  metadata.postProcessFailed = false;
-  metadata.postProcessError = null;
-  getLogger().verbose(
-    "Post-process mode:",
-    metadata.postProcessMode,
-    "device:",
-    metadata.postProcessDevice,
-    "model:",
-    metadata.postProcessModel,
-  );
+  // Clear prior failure flags so a successful run cannot retain stale state.
+  updateSuccessfulPostProcessMetadata(genOutput, metadata);
   return nextTranscript;
 };
 
@@ -851,19 +866,70 @@ const runPostProcessingRequest = async ({
   }
 };
 
+const applyWithoutPostProcessRepo = (
+  input: PostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): string => {
+  const fast = applyFastLocalStyle({
+    rawTranscript: input.rawTranscript,
+    toneId: input.toneId,
+    metadata,
+    warnings,
+    reason: "no-llm",
+    dictionaryTerms: getFastStyleDictionaryTerms(state),
+  });
+  if (fast !== null) {
+    input.onPolishStart?.();
+    return fast.styled;
+  }
+  getLogger().info("No post-processing repo configured, skipping");
+  metadata.postProcessMode = "none";
+  return input.rawTranscript;
+};
+
+const applyShortDictationStyle = (
+  route: ReturnType<typeof resolvePostProcessingRoute>,
+  input: PostProcessInput,
+  state: AppState,
+  language: string,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): string | null => {
+  if (route.route !== "local") return null;
+  getLogger().info(
+    `Short dictation styled locally (${route.reason}), skipping the provider for tone=${input.toneId}, language=${language}`,
+  );
+  const fast = applyFastLocalStyle({
+    rawTranscript: input.rawTranscript,
+    toneId: input.toneId,
+    metadata,
+    warnings,
+    reason: "short-input",
+    dictionaryTerms: getFastStyleDictionaryTerms(state),
+  });
+  if (fast !== null) return fast.styled;
+  getLogger().info(
+    "Short dictation produced no local output; falling back to the provider",
+  );
+  return null;
+};
+
 const applyPostProcessing = async (
-  {
-    rawTranscript,
-    toneId,
-    dictationLanguage,
-    postProcessEditFailureCount,
-    onPolishStart,
-  }: PostProcessInput,
+  input: PostProcessInput,
   state: AppState,
   gen: ReturnType<typeof getGenerateTextRepo>,
   metadata: PostProcessMetadata,
   warnings: string[],
 ): Promise<string> => {
+  const {
+    rawTranscript,
+    toneId,
+    dictationLanguage,
+    postProcessEditFailureCount,
+    onPolishStart,
+  } = input;
   const tone = getToneById(state, toneId);
   if (tone?.shouldDisablePostProcessing) {
     getLogger().info(`Post-processing disabled for tone=${toneId}`);
@@ -871,21 +937,7 @@ const applyPostProcessing = async (
     return rawTranscript;
   }
   if (!gen.repo) {
-    const fast = applyFastLocalStyle({
-      rawTranscript,
-      toneId,
-      metadata,
-      warnings,
-      reason: "no-llm",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
-    });
-    if (fast !== null) {
-      onPolishStart?.();
-      return fast.styled;
-    }
-    getLogger().info("No post-processing repo configured, skipping");
-    metadata.postProcessMode = "none";
-    return rawTranscript;
+    return applyWithoutPostProcessRepo(input, state, metadata, warnings);
   }
   onPolishStart?.();
   // A short English dictation in a prose style is styled by the local
@@ -903,27 +955,17 @@ const applyPostProcessing = async (
     enabled: state.settings.fastStyleShortDictationsEnabled,
     language,
   });
-  if (route.route === "local") {
-    getLogger().info(
-      `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${language}`,
-    );
-    const fast = applyFastLocalStyle({
-      rawTranscript,
-      toneId,
-      metadata,
-      warnings,
-      reason: "short-input",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
-    });
-    // The local transform produced nothing usable (filler-only input, or a
-    // throw). The provider is still configured and the user asked it to style
-    // this dictation, so the request that was skipped is the fallback rather
-    // than handing back raw text.
-    if (fast !== null) return fast.styled;
-    getLogger().info(
-      "Short dictation produced no local output; falling back to the provider",
-    );
-  }
+  // If the local transform has no usable output (for example, filler-only
+  // input), keep the configured provider as the fallback.
+  const locallyStyled = applyShortDictationStyle(
+    route,
+    input,
+    state,
+    language,
+    metadata,
+    warnings,
+  );
+  if (locallyStyled !== null) return locallyStyled;
   return await runPostProcessingRequest({
     state,
     rawTranscript,
@@ -1106,18 +1148,21 @@ const buildTranscriptionRecord = ({
   postProcessDevice: orNull(input.postProcessMetadata.postProcessDevice),
   postProcessModel: orNull(input.postProcessMetadata.postProcessModel),
   postProcessProvider: orNull(input.postProcessMetadata.postProcessProvider),
-  postProcessFailed: input.postProcessMetadata.postProcessFailed ?? null,
-  postProcessEditFailed:
-    input.postProcessMetadata.postProcessEditFailed ?? null,
-  postProcessEditFailureCount:
-    input.postProcessMetadata.postProcessEditFailureCount ?? null,
-  postProcessEditAutoRetryUsed:
-    input.postProcessMetadata.postProcessEditAutoRetryUsed ?? null,
+  postProcessFailed: orNull(input.postProcessMetadata.postProcessFailed),
+  postProcessEditFailed: orNull(
+    input.postProcessMetadata.postProcessEditFailed,
+  ),
+  postProcessEditFailureCount: orNull(
+    input.postProcessMetadata.postProcessEditFailureCount,
+  ),
+  postProcessEditAutoRetryUsed: orNull(
+    input.postProcessMetadata.postProcessEditAutoRetryUsed,
+  ),
   // Retry context is written only when a recovery pass claims the row.
   postProcessEditRetryToneId: null,
   postProcessEditRetryLanguageCode: null,
   postProcessEditRetryClaimCount: null,
-  postProcessFallback: input.postProcessMetadata.postProcessFallback ?? null,
+  postProcessFallback: orNull(input.postProcessMetadata.postProcessFallback),
   postProcessError: orNull(input.postProcessMetadata.postProcessError),
   transcriptionDurationMs: orNull(
     input.transcriptionMetadata.transcriptionDurationMs,

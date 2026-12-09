@@ -1,8 +1,3 @@
-// Validated at runtime with bounded depth, key count, and serialized size before
-// this data is interpolated or transmitted. `unknown` keeps this opt-in feature
-// from making every application-state type recursively expand at compile time.
-export type StreamingJsonValue = unknown;
-
 export type CustomStreamingAuth =
   | { type: "none" }
   | { type: "bearer" }
@@ -13,7 +8,7 @@ export type CustomStreamingAuth =
       type: "temporary-token";
       tokenUrl: string;
       tokenPath: string;
-      tokenPayload: StreamingJsonValue;
+      tokenPayload: unknown;
       tokenTarget: "bearer" | "header" | "query" | "subprotocol";
       headerName?: string;
       parameterName?: string;
@@ -54,7 +49,7 @@ export type CustomWebSocketTranscriptionConfig = {
   keepalive: {
     intervalMs: number;
     mode: "ping" | "text" | "json";
-    payload: StreamingJsonValue;
+    payload: unknown;
   } | null;
   model: string;
   sampleRate: number;
@@ -68,7 +63,7 @@ export type CustomWebSocketTranscriptionConfig = {
     jsonType: string;
     jsonAudioPath: string;
   };
-  initialization: { payload: StreamingJsonValue };
+  initialization: { payload: unknown };
   transcriptMapping: {
     eventTypePath: string;
     readyEventValue: string;
@@ -84,7 +79,7 @@ export type CustomWebSocketTranscriptionConfig = {
     errorMessagePath: string;
   };
   finalization: {
-    payload: StreamingJsonValue | null;
+    payload: unknown | null;
     completionEventValue: string;
     timeoutMs: number;
   };

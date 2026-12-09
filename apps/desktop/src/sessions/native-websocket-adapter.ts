@@ -40,6 +40,7 @@ const binaryArray = async (
  */
 export class NativeWebSocketAdapter {
   readonly url: string;
+  // These implement the standard WebSocket surface consumed by Realtime clients.
   readonly protocol = "";
   readonly extensions = "";
   binaryType: BinaryType = "arraybuffer";
@@ -50,6 +51,7 @@ export class NativeWebSocketAdapter {
   onerror: ((this: WebSocket, event: Event) => unknown) | null = null;
   onclose: ((this: WebSocket, event: CloseEvent) => unknown) | null = null;
 
+  private readonly headers: Record<string, string>;
   private nativeSocket: Awaited<
     ReturnType<typeof NativeWebSocket.connect>
   > | null = null;
@@ -64,6 +66,7 @@ export class NativeWebSocketAdapter {
     timeoutMs = 10_000,
   ) {
     this.url = url;
+    this.headers = headers;
     this.connectionTimer = setTimeout(() => {
       if (this.readyState !== WebSocket.CONNECTING) return;
       this.closing = true;
@@ -71,13 +74,16 @@ export class NativeWebSocketAdapter {
       this.onerror?.call(this as unknown as WebSocket, new Event("error"));
       this.finishClose(1006, "WebSocket connection timed out");
     }, timeoutMs);
-    void this.connect(headers);
   }
 
-  private async connect(headers: Record<string, string>): Promise<void> {
+  connect(): void {
+    void this.connectNative();
+  }
+
+  private async connectNative(): Promise<void> {
     try {
       const nativeSocket = await NativeWebSocket.connect(this.url, {
-        headers,
+        headers: this.headers,
         writeBufferSize: 0,
         maxWriteBufferSize: MAX_BUFFERED_BYTES,
         maxMessageSize: 256 * 1_024,

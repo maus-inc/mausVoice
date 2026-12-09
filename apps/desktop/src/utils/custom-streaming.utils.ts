@@ -2,7 +2,6 @@ import type {
   CustomStreamingAuth,
   CustomWebSocketTranscriptionConfig,
   OpenAIRealtimeCompatibleConfig,
-  StreamingJsonValue,
 } from "@maus-inc/types";
 import { secureFetch } from "./secure-fetch.utils";
 
@@ -136,6 +135,41 @@ const addStringToBudget = (
   return budget.bytes <= MAX_JSON_BYTES;
 };
 
+const walkJsonArray = (
+  entries: unknown[],
+  depth: number,
+  budget: { bytes: number },
+): boolean => {
+  if (entries.length > 512) return false;
+  budget.bytes += entries.length + 2;
+  if (budget.bytes > MAX_JSON_BYTES) return false;
+  for (const entry of entries) {
+    if (!walkJson(entry, depth + 1, budget)) return false;
+  }
+  return true;
+};
+
+const walkJsonObject = (
+  value: Record<string, unknown>,
+  depth: number,
+  budget: { bytes: number },
+): boolean => {
+  const entries = Object.entries(value);
+  if (entries.length > 512) return false;
+  budget.bytes += entries.length + 2;
+  if (budget.bytes > MAX_JSON_BYTES) return false;
+  for (const [key, entry] of entries) {
+    if (
+      FORBIDDEN_PATH_SEGMENTS.has(key) ||
+      !addStringToBudget(key, budget) ||
+      !walkJson(entry, depth + 1, budget)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const walkJson = (
   value: unknown,
   depth: number,
@@ -150,28 +184,8 @@ const walkJson = (
   if (typeof value === "number") {
     return Number.isFinite(value) && ++budget.bytes <= MAX_JSON_BYTES;
   }
-  if (Array.isArray(value)) {
-    if (value.length > 512) return false;
-    budget.bytes += value.length + 2;
-    return (
-      budget.bytes <= MAX_JSON_BYTES &&
-      value.every((entry) => walkJson(entry, depth + 1, budget))
-    );
-  }
-  if (isPlainObject(value)) {
-    const entries = Object.entries(value);
-    if (entries.length > 512) return false;
-    budget.bytes += entries.length + 2;
-    return (
-      budget.bytes <= MAX_JSON_BYTES &&
-      entries.every(
-        ([key, entry]) =>
-          !FORBIDDEN_PATH_SEGMENTS.has(key) &&
-          addStringToBudget(key, budget) &&
-          walkJson(entry, depth + 1, budget),
-      )
-    );
-  }
+  if (Array.isArray(value)) return walkJsonArray(value, depth, budget);
+  if (isPlainObject(value)) return walkJsonObject(value, depth, budget);
   return false;
 };
 
@@ -276,42 +290,33 @@ const readBoundedJsonResponse = async (
   }
 };
 
-const validHttpsEndpoint = (endpoint: string): boolean => {
-  if (!endpoint || endpoint.length > MAX_ENDPOINT_LENGTH) return false;
+const hasSafeEndpointComponents = (parsed: URL): boolean =>
+  !parsed.username &&
+  !parsed.password &&
+  !parsed.hash &&
+  Boolean(parsed.hostname) &&
+  parsed.searchParams.size <= MAX_QUERY_PARAMS &&
+  ![...parsed.searchParams.keys()].some(isCredentialQueryKey);
+
+const parseEndpoint = (endpoint: string): URL | null => {
+  if (!endpoint || endpoint.length > MAX_ENDPOINT_LENGTH) return null;
   try {
-    const parsed = new URL(endpoint);
-    return (
-      parsed.protocol === "https:" &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.hash &&
-      Boolean(parsed.hostname) &&
-      parsed.searchParams.size <= MAX_QUERY_PARAMS &&
-      ![...parsed.searchParams.keys()].some(isCredentialQueryKey)
-    );
+    return new URL(endpoint);
   } catch {
-    return false;
+    return null;
   }
 };
 
+const validHttpsEndpoint = (endpoint: string): boolean => {
+  const parsed = parseEndpoint(endpoint);
+  return Boolean(
+    parsed && parsed.protocol === "https:" && hasSafeEndpointComponents(parsed),
+  );
+};
+
 const validEndpoint = (endpoint: string): boolean => {
-  if (!endpoint || endpoint.length > MAX_ENDPOINT_LENGTH) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(endpoint);
-  } catch {
-    return false;
-  }
-  if (
-    parsed.username ||
-    parsed.password ||
-    parsed.hash ||
-    !parsed.hostname ||
-    parsed.searchParams.size > MAX_QUERY_PARAMS ||
-    [...parsed.searchParams.keys()].some((key) => isCredentialQueryKey(key))
-  ) {
-    return false;
-  }
+  const parsed = parseEndpoint(endpoint);
+  if (!parsed || !hasSafeEndpointComponents(parsed)) return false;
   if (parsed.protocol === "wss:") return true;
   return (
     parsed.protocol === "ws:" &&
@@ -319,43 +324,56 @@ const validEndpoint = (endpoint: string): boolean => {
   );
 };
 
+const validHeaderName = (name: string): boolean =>
+  /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(name) &&
+  !FORBIDDEN_HEADERS.has(name.toLowerCase());
+
+const validQueryName = (name: string): boolean =>
+  /^[A-Za-z0-9_.~-]{1,128}$/.test(name);
+
+const validSubprotocolPrefix = (prefix: string | undefined): boolean =>
+  prefix === undefined || /^[!#$%&'*+.^_`|~0-9A-Za-z-]{0,96}$/.test(prefix);
+
+type TemporaryTokenAuth = Extract<
+  CustomStreamingAuth,
+  { type: "temporary-token" }
+>;
+
+const validTokenTarget = (auth: TemporaryTokenAuth): boolean => {
+  switch (auth.tokenTarget) {
+    case "bearer":
+      return true;
+    case "header":
+      return validHeaderName(auth.headerName ?? "");
+    case "query":
+      return validQueryName(auth.parameterName ?? "");
+    case "subprotocol":
+      return validSubprotocolPrefix(auth.protocolPrefix);
+  }
+};
+
+const validTemporaryTokenAuth = (auth: TemporaryTokenAuth): boolean =>
+  validHttpsEndpoint(auth.tokenUrl) &&
+  Boolean(parseJsonPath(auth.tokenPath)) &&
+  validJsonPayload(auth.tokenPayload) &&
+  Number.isInteger(auth.timeoutMs) &&
+  auth.timeoutMs >= 1_000 &&
+  auth.timeoutMs <= 60_000 &&
+  validTokenTarget(auth);
+
 const validAuth = (auth: CustomStreamingAuth): boolean => {
   switch (auth.type) {
     case "none":
     case "bearer":
       return true;
     case "header":
-      return (
-        /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(auth.headerName) &&
-        !FORBIDDEN_HEADERS.has(auth.headerName.toLowerCase())
-      );
+      return validHeaderName(auth.headerName);
     case "query":
-      return /^[A-Za-z0-9_.~-]{1,128}$/.test(auth.parameterName);
+      return validQueryName(auth.parameterName);
     case "subprotocol":
-      return (
-        auth.protocolPrefix === undefined ||
-        /^[!#$%&'*+.^_`|~0-9A-Za-z-]{0,96}$/.test(auth.protocolPrefix)
-      );
+      return validSubprotocolPrefix(auth.protocolPrefix);
     case "temporary-token":
-      return (
-        validHttpsEndpoint(auth.tokenUrl) &&
-        Boolean(parseJsonPath(auth.tokenPath)) &&
-        validJsonPayload(auth.tokenPayload) &&
-        ["bearer", "header", "query", "subprotocol"].includes(
-          auth.tokenTarget,
-        ) &&
-        Number.isInteger(auth.timeoutMs) &&
-        auth.timeoutMs >= 1_000 &&
-        auth.timeoutMs <= 60_000 &&
-        (auth.tokenTarget !== "header" ||
-          (/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(auth.headerName ?? "") &&
-            !FORBIDDEN_HEADERS.has((auth.headerName ?? "").toLowerCase()))) &&
-        (auth.tokenTarget !== "query" ||
-          /^[A-Za-z0-9_.~-]{1,128}$/.test(auth.parameterName ?? "")) &&
-        (auth.tokenTarget !== "subprotocol" ||
-          auth.protocolPrefix === undefined ||
-          /^[!#$%&'*+.^_`|~0-9A-Za-z-]{0,96}$/.test(auth.protocolPrefix))
-      );
+      return validTemporaryTokenAuth(auth);
   }
 };
 
@@ -374,15 +392,12 @@ const validStringMap = (
       entry.length <= maxValueLength,
   );
 
-export const validateCustomWebSocketConfig = (input: unknown): string[] => {
-  if (!isPlainObject(input) || input.protocol !== "custom-websocket") {
-    return ["Choose the advanced custom WebSocket configuration type."];
-  }
-  const config = input as Partial<CustomWebSocketTranscriptionConfig>;
-  const issues: string[] = [];
-  if (!isWithinSerializedJsonLimit(config)) {
-    issues.push("Configuration must not exceed 64 KiB or 12 nested levels.");
-  }
+type PartialCustomWebSocketConfig = Partial<CustomWebSocketTranscriptionConfig>;
+
+const validateIdentity = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
   if (
     typeof config.displayName !== "string" ||
     !config.displayName.trim() ||
@@ -398,106 +413,169 @@ export const validateCustomWebSocketConfig = (input: unknown): string[] => {
       "Use a valid wss:// endpoint. ws:// is allowed only for localhost.",
     );
   }
+};
+
+const validateQueryParams = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
+  if (!validStringMap(config.queryParams, MAX_QUERY_PARAMS, 2_048)) {
+    issues.push(
+      "Use at most 32 query parameters, each no longer than 2,048 characters.",
+    );
+    return;
+  }
+  if (Object.keys(config.queryParams).some(isCredentialQueryKey)) {
+    issues.push(
+      "Configure authentication query parameters through the Authentication section.",
+    );
+  }
+};
+
+const validateHeader = (
+  key: string,
+  auth: CustomStreamingAuth | undefined,
+): string | null => {
+  const normalized = key.toLowerCase();
+  if (FORBIDDEN_HEADERS.has(normalized)) {
+    return `The ${key} header is managed by the WebSocket transport.`;
+  }
+  if (
+    isCredentialHeader(normalized) &&
+    !(auth?.type === "header" && auth.headerName.toLowerCase() === normalized)
+  ) {
+    return `Configure ${key} through the Authentication section so its value uses the encrypted API-key field.`;
+  }
+  return null;
+};
+
+const validateHeaders = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
+  if (!validStringMap(config.headers, MAX_HEADERS, 2_048)) {
+    issues.push(
+      "Use at most 16 custom headers, each no longer than 2,048 characters.",
+    );
+    return;
+  }
+  for (const key of Object.keys(config.headers)) {
+    const issue = validateHeader(key, config.auth);
+    if (issue) issues.push(issue);
+  }
+};
+
+const isValidReconnect = (
+  reconnect: CustomWebSocketTranscriptionConfig["reconnect"] | undefined,
+): boolean =>
+  Boolean(
+    reconnect &&
+    Number.isInteger(reconnect.maxAttempts) &&
+    reconnect.maxAttempts >= 0 &&
+    reconnect.maxAttempts <= 5 &&
+    Number.isInteger(reconnect.delayMs) &&
+    reconnect.delayMs >= 100 &&
+    reconnect.delayMs <= 10_000,
+  );
+
+const isValidKeepalive = (
+  keepalive: CustomWebSocketTranscriptionConfig["keepalive"] | undefined,
+): boolean =>
+  !keepalive ||
+  (Number.isInteger(keepalive.intervalMs) &&
+    keepalive.intervalMs >= 5_000 &&
+    keepalive.intervalMs <= 300_000 &&
+    ["ping", "text", "json"].includes(keepalive.mode) &&
+    validJsonPayload(keepalive.payload) &&
+    (keepalive.mode !== "text" || typeof keepalive.payload === "string"));
+
+const isValidConnectionTimeout = (timeout: number | undefined): boolean =>
+  Number.isInteger(timeout) &&
+  (timeout ?? 0) >= 1_000 &&
+  (timeout ?? 0) <= 60_000;
+
+const validateConnectionSettings = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
   if (!config.auth || !validAuth(config.auth)) {
     issues.push(
       "Choose a supported authentication method and valid field name.",
     );
   }
-  if (!validStringMap(config.queryParams, MAX_QUERY_PARAMS, 2_048)) {
-    issues.push(
-      "Use at most 32 query parameters, each no longer than 2,048 characters.",
-    );
-  } else if (Object.keys(config.queryParams).some(isCredentialQueryKey)) {
-    issues.push(
-      "Configure authentication query parameters through the Authentication section.",
-    );
-  }
-  if (!validStringMap(config.headers, MAX_HEADERS, 2_048)) {
-    issues.push(
-      "Use at most 16 custom headers, each no longer than 2,048 characters.",
-    );
-  }
-  for (const key of Object.keys(config.headers ?? {})) {
-    const normalized = key.toLowerCase();
-    if (FORBIDDEN_HEADERS.has(normalized)) {
-      issues.push(`The ${key} header is managed by the WebSocket transport.`);
-    } else if (
-      isCredentialHeader(normalized) &&
-      !(
-        config.auth?.type === "header" &&
-        config.auth.headerName.toLowerCase() === normalized
-      )
-    ) {
-      issues.push(
-        `Configure ${key} through the Authentication section so its value uses the encrypted API-key field.`,
-      );
-    }
-  }
-  if (
-    !Number.isInteger(config.connectionTimeoutMs) ||
-    (config.connectionTimeoutMs ?? 0) < 1_000 ||
-    (config.connectionTimeoutMs ?? 0) > 60_000
-  ) {
+  validateQueryParams(config, issues);
+  validateHeaders(config, issues);
+  if (!isValidConnectionTimeout(config.connectionTimeoutMs)) {
     issues.push("Connection timeout must be between 1,000 and 60,000 ms.");
   }
-  if (
-    !config.reconnect ||
-    !Number.isInteger(config.reconnect.maxAttempts) ||
-    config.reconnect.maxAttempts < 0 ||
-    config.reconnect.maxAttempts > 5 ||
-    !Number.isInteger(config.reconnect.delayMs) ||
-    config.reconnect.delayMs < 100 ||
-    config.reconnect.delayMs > 10_000
-  ) {
+  if (!isValidReconnect(config.reconnect)) {
     issues.push(
       "Reconnect attempts must be 0 to 5 and delay must be 100 to 10,000 ms.",
     );
   }
-  if (
-    config.keepalive &&
-    (!Number.isInteger(config.keepalive.intervalMs) ||
-      config.keepalive.intervalMs < 5_000 ||
-      config.keepalive.intervalMs > 300_000 ||
-      !["ping", "text", "json"].includes(config.keepalive.mode) ||
-      !validJsonPayload(config.keepalive.payload) ||
-      (config.keepalive.mode === "text" &&
-        typeof config.keepalive.payload !== "string"))
-  ) {
+  if (!isValidKeepalive(config.keepalive)) {
     issues.push(
       "Keepalive requires a valid ping, text, or JSON message and a 5,000 to 300,000 ms interval.",
     );
   }
+};
+
+const hasValidKeywords = (keywords: unknown): boolean =>
+  Array.isArray(keywords) &&
+  keywords.length <= 100 &&
+  keywords.every(
+    (keyword) => typeof keyword === "string" && keyword.length <= 128,
+  );
+
+const validateModelTextFields = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
   if (typeof config.model !== "string" || config.model.length > 256)
     issues.push("Model must be at most 256 characters.");
-  if (
-    !Number.isInteger(config.sampleRate) ||
-    (config.sampleRate ?? 0) < 8_000 ||
-    (config.sampleRate ?? 0) > 48_000
-  )
-    issues.push("Sample rate must be between 8,000 and 48,000 Hz.");
   if (typeof config.language !== "string" || config.language.length > 64)
     issues.push("Language must be at most 64 characters.");
   if (typeof config.prompt !== "string" || config.prompt.length > 4_096)
     issues.push("Prompt must be at most 4,096 characters.");
+};
+
+const validateModelOptions = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
+  validateModelTextFields(config, issues);
   if (
-    !Array.isArray(config.keywords) ||
-    config.keywords.length > 100 ||
-    config.keywords.some(
-      (keyword) => typeof keyword !== "string" || keyword.length > 128,
-    )
-  )
+    !Number.isInteger(config.sampleRate) ||
+    (config.sampleRate ?? 0) < 8_000 ||
+    (config.sampleRate ?? 0) > 48_000
+  ) {
+    issues.push("Sample rate must be between 8,000 and 48,000 Hz.");
+  }
+  if (!hasValidKeywords(config.keywords)) {
     issues.push(
       "Use at most 100 keywords, each no longer than 128 characters.",
     );
+  }
+};
+
+const isValidAudio = (
+  audio: CustomWebSocketTranscriptionConfig["audio"] | undefined,
+): boolean =>
+  Boolean(
+    audio &&
+    ["binary", "base64-json"].includes(audio.mode) &&
+    ["pcm_s16le", "wav_pcm16"].includes(audio.encoding) &&
+    Number.isInteger(audio.chunkDurationMs) &&
+    audio.chunkDurationMs >= 20 &&
+    audio.chunkDurationMs <= 1_000,
+  );
+
+const validateAudio = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
   const audio = config.audio;
-  if (
-    !audio ||
-    !["binary", "base64-json"].includes(audio.mode) ||
-    !["pcm_s16le", "wav_pcm16"].includes(audio.encoding) ||
-    !Number.isInteger(audio.chunkDurationMs) ||
-    audio.chunkDurationMs < 20 ||
-    audio.chunkDurationMs > 1_000
-  ) {
+  if (!isValidAudio(audio)) {
     issues.push(
       "Audio must use binary or base64 JSON with PCM16 (raw or WAV) chunks of 20 to 1,000 ms.",
     );
@@ -512,6 +590,129 @@ export const validateCustomWebSocketConfig = (input: unknown): string[] => {
       "Base64 JSON audio needs a message type and a safe field path.",
     );
   }
+};
+
+const hasValidOptionalTranscriptPaths = (
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"],
+): boolean =>
+  Boolean(
+    (!mapping.interimTextPath || parseJsonPath(mapping.interimTextPath)) &&
+    (!mapping.segmentIdPath || parseJsonPath(mapping.segmentIdPath)) &&
+    (!mapping.timestampPath || parseJsonPath(mapping.timestampPath)),
+  );
+
+const isValidTranscriptMapping = (
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+): boolean =>
+  Boolean(
+    mapping &&
+    parseJsonPath(mapping.eventTypePath) &&
+    parseJsonPath(mapping.finalTextPath) &&
+    parseJsonPath(mapping.errorMessagePath) &&
+    hasValidOptionalTranscriptPaths(mapping) &&
+    ["append", "replace"].includes(mapping.finalMode),
+  );
+
+const validateTranscriptEventNames = (
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+  issues: string[],
+): void => {
+  const names = [
+    mapping?.readyEventValue,
+    mapping?.interimEventValue,
+    mapping?.finalEventValue,
+    mapping?.completionEventValue,
+    mapping?.errorEventValue,
+  ];
+  for (const name of names) {
+    if (typeof name !== "string" || name.length > 128) {
+      issues.push("Event names must be no longer than 128 characters.");
+    }
+  }
+};
+
+const validateTranscriptMapping = (
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+  issues: string[],
+): void => {
+  if (!isValidTranscriptMapping(mapping)) {
+    issues.push(
+      "Transcript mapping contains an invalid field path or final-text mode.",
+    );
+  }
+  validateTranscriptEventNames(mapping, issues);
+};
+
+const hasValidFinalizationTimeout = (timeout: number): boolean =>
+  Number.isInteger(timeout) && timeout >= 1_000 && timeout <= 120_000;
+
+const hasFinalizationCompletionEvent = (
+  finalization: CustomWebSocketTranscriptionConfig["finalization"],
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+): boolean =>
+  finalization.payload !== null ||
+  Boolean(
+    finalization.completionEventValue.trim() ||
+    mapping?.completionEventValue?.trim(),
+  );
+
+const isValidFinalization = (
+  finalization: CustomWebSocketTranscriptionConfig["finalization"] | undefined,
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+): boolean =>
+  Boolean(
+    finalization &&
+    validJsonPayload(finalization.payload) &&
+    hasValidFinalizationTimeout(finalization.timeoutMs) &&
+    typeof finalization.completionEventValue === "string" &&
+    finalization.completionEventValue.length <= 128 &&
+    hasFinalizationCompletionEvent(finalization, mapping),
+  );
+
+const validateFinalization = (
+  finalization: CustomWebSocketTranscriptionConfig["finalization"] | undefined,
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+  issues: string[],
+): void => {
+  if (!isValidFinalization(finalization, mapping)) {
+    issues.push(
+      "Finalization needs a JSON message or completion event and a 1,000 to 120,000 ms timeout.",
+    );
+  }
+};
+
+const validateTemplateValues = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
+  const values: unknown[] = [
+    ...Object.values(config.queryParams ?? {}),
+    ...Object.values(config.headers ?? {}),
+    config.initialization?.payload,
+    config.finalization?.payload,
+    config.keepalive?.payload,
+    config.auth?.type === "temporary-token" ? config.auth.tokenPayload : null,
+  ];
+  if (values.some((value) => !templatesAreValid(value))) {
+    issues.push(
+      "Unsupported template variable in custom streaming configuration.",
+    );
+  }
+};
+
+export const validateCustomWebSocketConfig = (input: unknown): string[] => {
+  if (!isPlainObject(input) || input.protocol !== "custom-websocket") {
+    return ["Choose the advanced custom WebSocket configuration type."];
+  }
+  const config = input as PartialCustomWebSocketConfig;
+  const issues: string[] = [];
+  if (!isWithinSerializedJsonLimit(config)) {
+    issues.push("Configuration must not exceed 64 KiB or 12 nested levels.");
+  }
+  validateIdentity(config, issues);
+  validateConnectionSettings(config, issues);
+  validateModelOptions(config, issues);
+  validateAudio(config, issues);
   if (
     !config.initialization ||
     !validJsonPayload(config.initialization.payload)
@@ -520,68 +721,9 @@ export const validateCustomWebSocketConfig = (input: unknown): string[] => {
       "Initialization must be valid JSON no larger than 64 KiB and 12 levels deep, and must not contain credentials.",
     );
   }
-  const mapping = config.transcriptMapping;
-  if (
-    !mapping ||
-    !parseJsonPath(mapping.eventTypePath) ||
-    !parseJsonPath(mapping.finalTextPath) ||
-    !parseJsonPath(mapping.errorMessagePath) ||
-    (mapping.interimTextPath && !parseJsonPath(mapping.interimTextPath)) ||
-    (mapping.segmentIdPath && !parseJsonPath(mapping.segmentIdPath)) ||
-    (mapping.timestampPath && !parseJsonPath(mapping.timestampPath)) ||
-    !["append", "replace"].includes(mapping.finalMode)
-  ) {
-    issues.push(
-      "Transcript mapping contains an invalid field path or final-text mode.",
-    );
-  }
-  for (const name of [
-    mapping?.readyEventValue,
-    mapping?.interimEventValue,
-    mapping?.finalEventValue,
-    mapping?.completionEventValue,
-    mapping?.errorEventValue,
-  ]) {
-    if (typeof name !== "string" || name.length > 128)
-      issues.push("Event names must be no longer than 128 characters.");
-  }
-  const finalizationCompletionEvent =
-    typeof config.finalization?.completionEventValue === "string"
-      ? config.finalization.completionEventValue.trim()
-      : "";
-  const mappingCompletionEvent =
-    typeof mapping?.completionEventValue === "string"
-      ? mapping.completionEventValue.trim()
-      : "";
-  if (
-    !config.finalization ||
-    !validJsonPayload(config.finalization.payload) ||
-    !Number.isInteger(config.finalization.timeoutMs) ||
-    config.finalization.timeoutMs < 1_000 ||
-    config.finalization.timeoutMs > 120_000 ||
-    typeof config.finalization.completionEventValue !== "string" ||
-    config.finalization.completionEventValue.length > 128 ||
-    (config.finalization.payload === null &&
-      !finalizationCompletionEvent &&
-      !mappingCompletionEvent)
-  ) {
-    issues.push(
-      "Finalization needs a JSON message or completion event and a 1,000 to 120,000 ms timeout.",
-    );
-  }
-  const templateValues: unknown[] = [
-    ...Object.values(config.queryParams ?? {}),
-    ...Object.values(config.headers ?? {}),
-    config.initialization?.payload,
-    config.finalization?.payload,
-    config.keepalive?.payload,
-    config.auth?.type === "temporary-token" ? config.auth.tokenPayload : null,
-  ];
-  if (templateValues.some((value) => !templatesAreValid(value))) {
-    issues.push(
-      "Unsupported template variable in custom streaming configuration.",
-    );
-  }
+  validateTranscriptMapping(config.transcriptMapping, issues);
+  validateFinalization(config.finalization, config.transcriptMapping, issues);
+  validateTemplateValues(config, issues);
   return [...new Set(issues)];
 };
 
@@ -631,9 +773,9 @@ export const renderStreamingTemplate = (
 };
 
 const renderJson = (
-  value: StreamingJsonValue,
+  value: unknown,
   context: StreamingTemplateContext,
-): StreamingJsonValue => {
+): unknown => {
   if (typeof value === "string") return renderStreamingTemplate(value, context);
   if (Array.isArray(value))
     return value.map((entry) => renderJson(entry, context));
@@ -641,17 +783,17 @@ const renderJson = (
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         key,
-        renderJson(entry as StreamingJsonValue, context),
+        renderJson(entry as unknown, context),
       ]),
     );
   }
-  return value as StreamingJsonValue;
+  return value as unknown;
 };
 
 export const renderStreamingJson = (
-  value: StreamingJsonValue,
+  value: unknown,
   context: StreamingTemplateContext,
-): StreamingJsonValue => renderJson(value, context);
+): unknown => renderJson(value, context);
 
 /** An empty object or null means the provider has no initialization frame. */
 export const shouldSendCustomInitialization = (payload: unknown): boolean =>
@@ -719,6 +861,122 @@ export const buildCustomWebSocketConnectArgs = (
   return { url: url.toString(), headers };
 };
 
+const tokenAuthFromTarget = (
+  auth: TemporaryTokenAuth,
+): Exclude<CustomStreamingAuth, TemporaryTokenAuth> => {
+  switch (auth.tokenTarget) {
+    case "bearer":
+      return { type: "bearer" };
+    case "header":
+      return { type: "header", headerName: auth.headerName ?? "X-API-Key" };
+    case "query":
+      return { type: "query", parameterName: auth.parameterName ?? "token" };
+    case "subprotocol":
+      return { type: "subprotocol", protocolPrefix: auth.protocolPrefix };
+  }
+};
+
+type TokenRequestControl = {
+  controller: AbortController;
+  cleanup: () => void;
+};
+
+const createTokenRequestControl = (
+  timeoutMs: number,
+  signal?: AbortSignal,
+): TokenRequestControl => {
+  const controller = new AbortController();
+  const abortFromParent = () =>
+    controller.abort(
+      signal?.reason ?? new DOMException("Aborted", "AbortError"),
+    );
+  signal?.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(
+    () =>
+      controller.abort(
+        new DOMException("Token request timed out", "TimeoutError"),
+      ),
+    timeoutMs,
+  );
+  return {
+    controller,
+    cleanup: () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abortFromParent);
+    },
+  };
+};
+
+const fetchTemporaryToken = async (
+  auth: TemporaryTokenAuth,
+  secret: string,
+  context: StreamingTemplateContext,
+  fetcher: typeof globalThis.fetch,
+  signal: AbortSignal,
+): Promise<string> => {
+  const payload = renderStreamingJson(auth.tokenPayload, context);
+  const response = await fetcher(auth.tokenUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    signal,
+    redirect: "error",
+  });
+  if (!response.ok) {
+    throw new Error(`Token endpoint returned HTTP ${response.status}.`);
+  }
+  const responseBody = await readBoundedJsonResponse(response);
+  const token = getJsonPath(responseBody, auth.tokenPath);
+  if (typeof token !== "string" || !token.trim() || token.length > 4_096) {
+    throw new Error("Token endpoint response did not contain a usable token.");
+  }
+  return token;
+};
+
+const throwTokenRequestFailure = (error: unknown): never => {
+  if (error instanceof Error && error.message.startsWith("Token endpoint")) {
+    throw error;
+  }
+  throw new Error("Short-lived token could not be obtained.");
+};
+
+const requestTemporaryToken = async (
+  auth: TemporaryTokenAuth,
+  apiKey: string,
+  context: StreamingTemplateContext,
+  fetcher: typeof globalThis.fetch,
+  signal?: AbortSignal,
+): Promise<string> => {
+  const secret = apiKey.trim();
+  if (!secret) throw new Error("Enter an API key for token issuance.");
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  const control = createTokenRequestControl(auth.timeoutMs, signal);
+  try {
+    return await fetchTemporaryToken(
+      auth,
+      secret,
+      context,
+      fetcher,
+      control.controller.signal,
+    );
+  } catch (error) {
+    if (!control.controller.signal.aborted)
+      return throwTokenRequestFailure(error);
+    const reason = control.controller.signal.reason;
+    if (reason instanceof DOMException && reason.name === "TimeoutError") {
+      throw new Error("Short-lived token request timed out.");
+    }
+    throw new Error("Short-lived token request was canceled.");
+  } finally {
+    control.cleanup();
+  }
+};
+
 export const resolveCustomWebSocketConnectArgs = async (
   config: CustomWebSocketTranscriptionConfig,
   apiKey: string,
@@ -732,76 +990,18 @@ export const resolveCustomWebSocketConnectArgs = async (
   if (auth.type !== "temporary-token") {
     return buildCustomWebSocketConnectArgs(config, apiKey, context);
   }
-  const secret = apiKey.trim();
-  if (!secret) throw new Error("Enter an API key for token issuance.");
-  if (signal?.aborted) {
-    throw signal.reason ?? new DOMException("Aborted", "AbortError");
-  }
-
-  const controller = new AbortController();
-  const abortFromParent = () =>
-    controller.abort(
-      signal?.reason ?? new DOMException("Aborted", "AbortError"),
-    );
-  signal?.addEventListener("abort", abortFromParent, { once: true });
-  const timeout = setTimeout(
-    () =>
-      controller.abort(
-        new DOMException("Token request timed out", "TimeoutError"),
-      ),
-    auth.timeoutMs,
+  const token = await requestTemporaryToken(
+    auth,
+    apiKey,
+    context,
+    fetcher,
+    signal,
   );
-  try {
-    const payload = renderStreamingJson(auth.tokenPayload, context);
-    const response = await fetcher(auth.tokenUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-      redirect: "error",
-    });
-    if (!response.ok) {
-      throw new Error(`Token endpoint returned HTTP ${response.status}.`);
-    }
-    const responseBody = await readBoundedJsonResponse(response);
-    const token = getJsonPath(responseBody, auth.tokenPath);
-    if (typeof token !== "string" || !token.trim() || token.length > 4_096) {
-      throw new Error(
-        "Token endpoint response did not contain a usable token.",
-      );
-    }
-    const websocketAuth: CustomStreamingAuth =
-      auth.tokenTarget === "bearer"
-        ? { type: "bearer" }
-        : auth.tokenTarget === "header"
-          ? { type: "header", headerName: auth.headerName ?? "X-API-Key" }
-          : auth.tokenTarget === "query"
-            ? { type: "query", parameterName: auth.parameterName ?? "token" }
-            : { type: "subprotocol", protocolPrefix: auth.protocolPrefix };
-    return buildCustomWebSocketConnectArgs(
-      { ...config, auth: websocketAuth },
-      token,
-      context,
-    );
-  } catch (error) {
-    if (controller.signal.aborted) {
-      const reason = controller.signal.reason;
-      if (reason instanceof DOMException && reason.name === "TimeoutError") {
-        throw new Error("Short-lived token request timed out.");
-      }
-      throw new Error("Short-lived token request was canceled.");
-    }
-    if (error instanceof Error && error.message.startsWith("Token endpoint")) {
-      throw error;
-    }
-    throw new Error("Short-lived token could not be obtained.");
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener("abort", abortFromParent);
-  }
+  return buildCustomWebSocketConnectArgs(
+    { ...config, auth: tokenAuthFromTarget(auth) },
+    token,
+    context,
+  );
 };
 
 export const buildOpenAIRealtimeConnectArgs = (
@@ -866,7 +1066,7 @@ const toWavPcm16 = (samples: Float32Array, sampleRate: number): Uint8Array => {
   const view = new DataView(bytes.buffer);
   const write = (offset: number, text: string) => {
     for (let index = 0; index < text.length; index += 1)
-      view.setUint8(offset + index, text.charCodeAt(index));
+      view.setUint8(offset + index, text.codePointAt(index) ?? 0);
   };
   write(0, "RIFF");
   view.setUint32(4, 36 + pcm.length, true);
@@ -888,7 +1088,7 @@ const toWavPcm16 = (samples: Float32Array, sampleRate: number): Uint8Array => {
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8_192) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8_192));
+    binary += String.fromCodePoint(...bytes.subarray(offset, offset + 8_192));
   }
   return btoa(binary);
 };
@@ -912,6 +1112,6 @@ export const encodeCustomAudioChunk = (
     target[key] = next;
     target = next;
   }
-  target[path[path.length - 1]!] = toBase64(audio);
+  target[path.at(-1)!] = toBase64(audio);
   return JSON.stringify(message);
 };

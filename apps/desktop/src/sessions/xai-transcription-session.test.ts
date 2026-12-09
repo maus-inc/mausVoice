@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     readonly close = vi.fn(() => {
       this.readyState = MockSocket.CLOSED;
     });
+    readonly connect = vi.fn();
 
     constructor(url: string, headers: Record<string, string>) {
       this.url = url;

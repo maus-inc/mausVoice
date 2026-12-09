@@ -224,47 +224,58 @@ const createSonioxSession = async (args: {
       }
     };
 
+    const handleProviderError = (response: SonioxResponse): void => {
+      const suffix =
+        typeof response.error_type === "string" &&
+        /^[a-z0-9_-]{1,80}$/i.test(response.error_type)
+          ? `: ${response.error_type}`
+          : "";
+      sessionError = new Error(
+        `Soniox transcription failed (${response.error_code})${suffix}`,
+      );
+      if (bookkeeper.pending) bookkeeper.complete("not_open");
+    };
+
+    const handleTokens = (tokens: unknown[]): void => {
+      let finalPiece = "";
+      let partialPiece = "";
+      for (const rawToken of tokens) {
+        if (!rawToken || typeof rawToken !== "object") continue;
+        const token = rawToken as SonioxToken;
+        if (typeof token.text !== "string") continue;
+        if (token.is_final === true) finalPiece += token.text;
+        else partialPiece += token.text;
+      }
+      const normalizedFinalPiece = finalPiece.trim();
+      if (
+        normalizedFinalPiece &&
+        storedTranscriptCharacters < MAX_TRANSCRIPT_CHARACTERS
+      ) {
+        const boundedPiece = normalizedFinalPiece.slice(
+          0,
+          MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
+        );
+        transcriptState.appendFinal(boundedPiece);
+        storedTranscriptCharacters += boundedPiece.length;
+        onFinalTranscript(boundedPiece);
+      }
+      transcriptState.setPartial(partialPiece.trim().slice(0, 20_000));
+    };
+
+    const handleProviderResponse = (response: SonioxResponse): void => {
+      if (typeof response.error_code === "number") {
+        handleProviderError(response);
+        return;
+      }
+      if (Array.isArray(response.tokens)) handleTokens(response.tokens);
+      if (response.finished === true) bookkeeper.complete("confirmed");
+    };
+
     socket.onmessage = (event) => {
       try {
-        const response = JSON.parse(String(event.data)) as SonioxResponse;
-        if (typeof response.error_code === "number") {
-          sessionError = new Error(
-            `Soniox transcription failed (${response.error_code})${
-              typeof response.error_type === "string" &&
-              /^[a-z0-9_-]{1,80}$/i.test(response.error_type)
-                ? `: ${response.error_type}`
-                : ""
-            }`,
-          );
-          if (bookkeeper.pending) bookkeeper.complete("not_open");
-          return;
-        }
-        if (Array.isArray(response.tokens)) {
-          let finalPiece = "";
-          let partialPiece = "";
-          for (const rawToken of response.tokens) {
-            if (!rawToken || typeof rawToken !== "object") continue;
-            const token = rawToken as SonioxToken;
-            if (typeof token.text !== "string") continue;
-            if (token.is_final === true) finalPiece += token.text;
-            else partialPiece += token.text;
-          }
-          const normalizedFinalPiece = finalPiece.trim();
-          if (
-            normalizedFinalPiece &&
-            storedTranscriptCharacters < MAX_TRANSCRIPT_CHARACTERS
-          ) {
-            const boundedPiece = normalizedFinalPiece.slice(
-              0,
-              MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
-            );
-            transcriptState.appendFinal(boundedPiece);
-            storedTranscriptCharacters += boundedPiece.length;
-            onFinalTranscript(boundedPiece);
-          }
-          transcriptState.setPartial(partialPiece.trim().slice(0, 20_000));
-        }
-        if (response.finished === true) bookkeeper.complete("confirmed");
+        handleProviderResponse(
+          JSON.parse(String(event.data)) as SonioxResponse,
+        );
       } catch (error) {
         sessionError = new Error("Soniox returned an invalid response", {
           cause: error,

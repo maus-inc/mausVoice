@@ -36,23 +36,24 @@ const capabilityHosts = new Set(
     .filter((url) => url.startsWith("https://")),
 );
 
+const isIgnoredSourceDirectory = (entry: string): boolean =>
+  entry === "node_modules" ||
+  entry === "dist" ||
+  entry === ".git" ||
+  entry === "__tests__";
+
+const isSourceImplementationFile = (entry: string): boolean =>
+  (entry.endsWith(".ts") || entry.endsWith(".tsx")) &&
+  !entry.includes(".test.");
+
 function collectFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) {
-      if (
-        entry === "node_modules" ||
-        entry === "dist" ||
-        entry === ".git" ||
-        entry === "__tests__"
-      )
-        continue;
+      if (isIgnoredSourceDirectory(entry)) continue;
       collectFiles(full, acc);
-    } else if (
-      (entry.endsWith(".ts") || entry.endsWith(".tsx")) &&
-      !entry.includes(".test.")
-    ) {
+    } else if (isSourceImplementationFile(entry)) {
       acc.push(full);
     }
   }
@@ -115,19 +116,19 @@ const approvedHttpsHosts = new Set([
   "objects.githubusercontent.com",
 ]);
 
+const hasApprovedScopeComponents = (url: URL): boolean =>
+  url.protocol === "https:" &&
+  approvedHttpsHosts.has(url.hostname) &&
+  url.username === "" &&
+  url.password === "" &&
+  url.port === "" &&
+  (url.pathname === "/" || url.pathname === "/**") &&
+  url.search === "" &&
+  url.hash === "";
+
 const isApprovedHttpScope = (scope: string): boolean => {
   try {
-    const url = new URL(scope);
-    return (
-      url.protocol === "https:" &&
-      approvedHttpsHosts.has(url.hostname) &&
-      url.username === "" &&
-      url.password === "" &&
-      url.port === "" &&
-      (url.pathname === "/" || url.pathname === "/**") &&
-      url.search === "" &&
-      url.hash === ""
-    );
+    return hasApprovedScopeComponents(new URL(scope));
   } catch {
     return false;
   }

@@ -22,6 +22,82 @@ type ProviderFormFieldsProps = {
   isEditing?: boolean;
 };
 
+type ProviderFieldProps = {
+  field: ProviderFormConfig["fields"][number];
+  value: string;
+  providerName: string;
+  disabled: boolean;
+  isEditing?: boolean;
+  onChange: (value: string) => void;
+  onInvalidJsonChange?: (invalid: boolean) => void;
+};
+
+const isRetainedPassword = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+): boolean => isEditing === true && field.type === "password";
+
+const providerFieldPlaceholder = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+): string | undefined =>
+  isRetainedPassword(field, isEditing)
+    ? "Leave blank to keep current key"
+    : field.placeholder;
+
+const providerFieldHelperText = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+) =>
+  isRetainedPassword(field, isEditing) ? (
+    <FormattedMessage defaultMessage="Leave blank to keep current key" />
+  ) : (
+    field.helperText
+  );
+
+const providerFieldMinRows = (
+  field: ProviderFormConfig["fields"][number],
+): number | undefined => (field.multiline ? (field.minRows ?? 4) : undefined);
+
+const ProviderField = ({
+  field,
+  value,
+  providerName,
+  disabled,
+  isEditing,
+  onChange,
+  onInvalidJsonChange,
+}: ProviderFieldProps) => {
+  if (
+    field.key === "customStreamingConfig" &&
+    providerName === "Custom WebSocket"
+  ) {
+    return (
+      <CustomStreamingConfigEditor
+        value={value}
+        onChange={onChange}
+        onInvalidJsonChange={onInvalidJsonChange}
+        disabled={disabled}
+      />
+    );
+  }
+  return (
+    <TextField
+      label={field.label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={providerFieldPlaceholder(field, isEditing)}
+      size="small"
+      fullWidth
+      type={field.type ?? "text"}
+      multiline={field.multiline}
+      minRows={providerFieldMinRows(field)}
+      disabled={disabled}
+      helperText={providerFieldHelperText(field, isEditing)}
+    />
+  );
+};
+
 export const ProviderFormFields = ({
   config,
   values,
@@ -34,43 +110,18 @@ export const ProviderFormFields = ({
 }: ProviderFormFieldsProps) => {
   return (
     <>
-      {config.fields.map((field) =>
-        field.key === "customStreamingConfig" &&
-        config.displayName === "Custom WebSocket" ? (
-          <CustomStreamingConfigEditor
-            key={field.key}
-            value={values[field.key] ?? ""}
-            onChange={(value) => onChange(field.key, value)}
-            onInvalidJsonChange={onInvalidJsonChange}
-            disabled={disabled}
-          />
-        ) : (
-          <TextField
-            key={field.key}
-            label={field.label}
-            value={values[field.key] ?? ""}
-            onChange={(e) => onChange(field.key, e.target.value)}
-            placeholder={
-              isEditing && field.type === "password"
-                ? "Leave blank to keep current key"
-                : field.placeholder
-            }
-            size="small"
-            fullWidth
-            type={field.type ?? "text"}
-            multiline={field.multiline}
-            minRows={field.multiline ? (field.minRows ?? 4) : undefined}
-            disabled={disabled}
-            helperText={
-              isEditing && field.type === "password" ? (
-                <FormattedMessage defaultMessage="Leave blank to keep current key" />
-              ) : (
-                field.helperText
-              )
-            }
-          />
-        ),
-      )}
+      {config.fields.map((field) => (
+        <ProviderField
+          key={field.key}
+          field={field}
+          value={values[field.key] ?? ""}
+          providerName={config.displayName}
+          onChange={(value) => onChange(field.key, value)}
+          onInvalidJsonChange={onInvalidJsonChange}
+          disabled={disabled}
+          isEditing={isEditing}
+        />
+      ))}
       {config.showIncludeV1Path && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography variant="body2">

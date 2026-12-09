@@ -98,6 +98,7 @@ export const testOpenAIRealtimeConnection = async (
           finish(false);
         }
       };
+      socket.connect();
     });
   } catch {
     return false;

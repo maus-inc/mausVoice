@@ -49,6 +49,11 @@ const finalizeCapturedTakeBody = () =>
     "const finalizeCapturedTake = useCallback(",
     "const runDictationTake = useCallback(",
   );
+const resolveFinalizationContextBody = () =>
+  bodyBetween(
+    "const resolveFinalizationContext =",
+    "const saveTakeStyleForApp =",
+  );
 const captureBody = () =>
   bodyBetween(
     "const captureStopRecordingInfo = useCallback(",
@@ -321,11 +326,12 @@ describe("detached finalize", () => {
     // on a stalled one holds the slot every later take's insert is queued
     // behind, so the wait is bounded and the take goes on without it.
     const body = finalizeCapturedTakeBody();
-    const bounded = body.indexOf("await withTimeout(");
-    const context = body.indexOf("\n        context,\n", bounded);
-    expect(bounded).toBeGreaterThanOrEqual(0);
-    expect(context).toBeGreaterThan(bounded);
-    expect(body).toContain("continuing without focus context");
+    const contextResolver = resolveFinalizationContextBody();
+    expect(body).toContain("await resolveFinalizationContext(context)");
+    expect(contextResolver).toContain(
+      'withTimeout(context, STOP_CONTEXT_TIMEOUT_MS, "stop context")',
+    );
+    expect(contextResolver).toContain("continuing without focus context");
   });
 
   it("reads nothing from the recording surface after the handoff", () => {
@@ -510,14 +516,14 @@ describe("detached finalize", () => {
     // can land inside it, and the older start must not go on to write the mode,
     // the override, its tracking event, or its place in the delivery queue.
     const start = bodyBetween(
-      "const resolvedLanguage =",
-      "trackStartByMode(mode, requestedLanguage);",
+      "const prepareStartStrategy = async (language: string) => {",
+      "const language = resolveDictationLanguage(requestedLanguage, state);",
     );
     expect(start).toContain(
       "await resolveConcreteDictationLanguage(language);",
     );
     const claim = start.indexOf("!claimResolvedLanguage(");
-    const stop = start.indexOf("return;", claim);
+    const stop = start.indexOf("return null;", claim);
     const mode = start.indexOf("draft.activeRecordingMode = mode;");
     const override = start.indexOf(
       "draft.dictationLanguageOverride = language;",

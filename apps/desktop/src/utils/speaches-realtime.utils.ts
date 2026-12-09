@@ -7,8 +7,7 @@ type SpeachesRealtimeArgs = {
   apiKey?: string;
 };
 
-const buildRealtimeEndpoint = (baseUrl?: string | null): string => {
-  const endpoint = new URL(baseUrl?.trim() || SPEACHES_DEFAULT_URL);
+const assertNoUrlCredentials = (endpoint: URL): void => {
   if (
     endpoint.username ||
     endpoint.password ||
@@ -17,12 +16,26 @@ const buildRealtimeEndpoint = (baseUrl?: string | null): string => {
   ) {
     throw new Error("Speaches URL must not contain credentials or query data");
   }
+};
+
+const normalizeRealtimeProtocol = (endpoint: URL): void => {
   if (endpoint.protocol === "https:") endpoint.protocol = "wss:";
   else if (endpoint.protocol === "http:") endpoint.protocol = "ws:";
-  const basePath = endpoint.pathname.replace(/\/+$/, "");
-  endpoint.pathname = basePath.endsWith("/v1")
+};
+
+const realtimePathFor = (path: string): string => {
+  let basePath = path;
+  while (basePath.endsWith("/")) basePath = basePath.slice(0, -1);
+  return basePath.endsWith("/v1")
     ? `${basePath}/realtime`
     : `${basePath}/v1/realtime`;
+};
+
+const buildRealtimeEndpoint = (baseUrl?: string | null): string => {
+  const endpoint = new URL(baseUrl?.trim() || SPEACHES_DEFAULT_URL);
+  assertNoUrlCredentials(endpoint);
+  normalizeRealtimeProtocol(endpoint);
+  endpoint.pathname = realtimePathFor(endpoint.pathname);
   endpoint.search = "";
   endpoint.hash = "";
   return endpoint.toString();

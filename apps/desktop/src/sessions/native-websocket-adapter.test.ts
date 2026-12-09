@@ -46,6 +46,7 @@ describe("NativeWebSocketAdapter", () => {
 
   it("serializes binary sends and sends one close frame on shutdown", async () => {
     const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
     socket.send(new Uint8Array([1, 2, 3]));
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith([1, 2, 3]));
@@ -67,6 +68,7 @@ describe("NativeWebSocketAdapter", () => {
       }),
     );
     const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
     socket.close();
     expect(socket.readyState).toBe(WebSocket.CLOSED);
 
@@ -83,6 +85,7 @@ describe("NativeWebSocketAdapter", () => {
     });
     disconnect.mockReturnValueOnce(new Promise(() => undefined));
     const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
     const onerror = vi.fn();
     const onclose = vi.fn();
     socket.onerror = onerror;
@@ -101,6 +104,7 @@ describe("NativeWebSocketAdapter", () => {
   it("reports a close event when the native connection is rejected", async () => {
     connect.mockRejectedValueOnce(new Error("connection refused"));
     const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
     const onerror = vi.fn();
     const onclose = vi.fn();
     socket.onerror = onerror;
@@ -127,6 +131,7 @@ describe("NativeWebSocketAdapter", () => {
     });
 
     const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
     socket.send(new Uint8Array([1, 2, 3]));
     socket.close(1000, "Done");

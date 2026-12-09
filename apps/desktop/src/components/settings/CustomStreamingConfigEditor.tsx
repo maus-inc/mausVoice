@@ -84,45 +84,54 @@ const section = (
   </Accordion>
 );
 
-export const CustomStreamingConfigEditor = ({
-  value,
+const renderWhen = (condition: boolean, render: () => ReactNode): ReactNode =>
+  condition ? render() : null;
+
+const renderWhenDefined = <T,>(
+  value: T | null | undefined,
+  render: (value: T) => ReactNode,
+): ReactNode => (value === null || value === undefined ? null : render(value));
+
+const renderAuthType = <T extends CustomStreamingAuth["type"]>(
+  auth: CustomStreamingAuth,
+  type: T,
+  render: (value: Extract<CustomStreamingAuth, { type: T }>) => ReactNode,
+): ReactNode =>
+  auth.type === type
+    ? render(auth as Extract<CustomStreamingAuth, { type: T }>)
+    : null;
+
+const renderTokenTarget = (
+  auth: CustomStreamingAuth,
+  target: "header" | "query" | "subprotocol",
+  render: (
+    value: Extract<CustomStreamingAuth, { type: "temporary-token" }>,
+  ) => ReactNode,
+): ReactNode =>
+  auth.type === "temporary-token" && auth.tokenTarget === target
+    ? render(auth)
+    : null;
+
+type StructuredEditorProps = Omit<Props, "value"> & {
+  config: CustomWebSocketTranscriptionConfig;
+  format: (copy: string) => string;
+};
+
+const StructuredStreamingConfigEditor = ({
+  config,
   onChange,
   onInvalidJsonChange,
   disabled = false,
-}: Props) => {
-  const intl = useIntl();
-  const format = (copy: string): string => {
-    const message = customStreamingEditorMessagesByCopy.get(copy);
-    return message ? intl.formatMessage(message) : copy;
-  };
-  const config = useMemo(() => parse(value), [value]);
-  const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>({});
-  const [invalidJsonDrafts, setInvalidJsonDrafts] = useState<
-    Record<string, boolean>
-  >({});
+  format,
+}: StructuredEditorProps) => {
+  const [drafts, setDrafts] = useState<{
+    json: Record<string, string>;
+    invalid: Record<string, boolean>;
+  }>({ json: {}, invalid: {} });
   useEffect(() => {
-    onInvalidJsonChange?.(Object.values(invalidJsonDrafts).some(Boolean));
-  }, [invalidJsonDrafts, onInvalidJsonChange]);
-  if (!config) {
-    return (
-      <Box sx={{ display: "grid", gap: 1 }}>
-        <Alert severity="error">
-          {format(
-            "The saved configuration is not valid JSON. Correct it below to return to the structured editor.",
-          )}
-        </Alert>
-        <TextField
-          label={format("Streaming configuration (JSON)")}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          multiline
-          minRows={8}
-          fullWidth
-          disabled={disabled}
-        />
-      </Box>
-    );
-  }
+    onInvalidJsonChange?.(Object.values(drafts.invalid).some(Boolean));
+  }, [drafts.invalid, onInvalidJsonChange]);
+
   const update = (
     change: (
       current: CustomWebSocketTranscriptionConfig,
@@ -160,23 +169,28 @@ export const CustomStreamingConfigEditor = ({
   ) =>
     input(
       label,
-      jsonDrafts[label] ?? JSON.stringify(current, null, 2),
+      drafts.json[label] ?? JSON.stringify(current, null, 2),
       (raw) => {
-        setJsonDrafts((drafts) => ({ ...drafts, [label]: raw }));
         let parsed: unknown;
         try {
           parsed = JSON.parse(raw);
         } catch {
-          setInvalidJsonDrafts((drafts) => ({ ...drafts, [label]: true }));
+          setDrafts((previous) => ({
+            json: { ...previous.json, [label]: raw },
+            invalid: { ...previous.invalid, [label]: true },
+          }));
           return;
         }
-        setInvalidJsonDrafts((drafts) => ({ ...drafts, [label]: false }));
+        setDrafts((previous) => ({
+          json: { ...previous.json, [label]: raw },
+          invalid: { ...previous.invalid, [label]: false },
+        }));
         change(parsed);
       },
       {
-        error: invalidJsonDrafts[label] === true,
+        error: drafts.invalid[label] === true,
         helperText:
-          invalidJsonDrafts[label] === true
+          drafts.invalid[label] === true
             ? format("Enter valid JSON before saving or testing this provider.")
             : format(
                 "Valid JSON data only; credentials belong in the API key field.",
@@ -306,30 +320,29 @@ export const CustomStreamingConfigEditor = ({
               {format("Short-lived token exchange")}
             </MenuItem>
           </TextField>
-          {config.auth.type === "header" &&
-            input(
-              "Authentication header name",
-              config.auth.headerName,
-              (headerName) =>
-                update((current) => ({
-                  ...current,
-                  auth: { type: "header", headerName },
-                })),
-            )}
-          {config.auth.type === "query" &&
+          {renderAuthType(config.auth, "header", (auth) =>
+            input("Authentication header name", auth.headerName, (headerName) =>
+              update((current) => ({
+                ...current,
+                auth: { type: "header", headerName },
+              })),
+            ),
+          )}
+          {renderAuthType(config.auth, "query", (auth) =>
             input(
               "Authentication query parameter",
-              config.auth.parameterName,
+              auth.parameterName,
               (parameterName) =>
                 update((current) => ({
                   ...current,
                   auth: { type: "query", parameterName },
                 })),
-            )}
-          {config.auth.type === "subprotocol" &&
+            ),
+          )}
+          {renderAuthType(config.auth, "subprotocol", (auth) =>
             input(
               "Subprotocol prefix",
-              config.auth.protocolPrefix ?? "",
+              auth.protocolPrefix ?? "",
               (protocolPrefix) =>
                 update((current) => ({
                   ...current,
@@ -340,41 +353,36 @@ export const CustomStreamingConfigEditor = ({
                   "The encrypted API key is appended; it is not shown in settings.",
                 ),
               },
-            )}
-          {config.auth.type === "temporary-token" && (
+            ),
+          )}
+          {renderAuthType(config.auth, "temporary-token", (auth) => (
             <>
               <Alert severity="warning">
                 {format(
                   "The saved API key is sent as Bearer authorization to this HTTPS token endpoint, and its response token is sent only to the configured WebSocket endpoint using the selected target.",
                 )}
               </Alert>
-              {input(
-                "Token endpoint (HTTPS)",
-                config.auth.tokenUrl,
-                (tokenUrl) =>
-                  update((current) => ({
-                    ...current,
-                    auth:
-                      current.auth.type === "temporary-token"
-                        ? { ...current.auth, tokenUrl }
-                        : current.auth,
-                  })),
+              {input("Token endpoint (HTTPS)", auth.tokenUrl, (tokenUrl) =>
+                update((current) => ({
+                  ...current,
+                  auth:
+                    current.auth.type === "temporary-token"
+                      ? { ...current.auth, tokenUrl }
+                      : current.auth,
+                })),
               )}
-              {input(
-                "Token response JSON path",
-                config.auth.tokenPath,
-                (tokenPath) =>
-                  update((current) => ({
-                    ...current,
-                    auth:
-                      current.auth.type === "temporary-token"
-                        ? { ...current.auth, tokenPath }
-                        : current.auth,
-                  })),
+              {input("Token response JSON path", auth.tokenPath, (tokenPath) =>
+                update((current) => ({
+                  ...current,
+                  auth:
+                    current.auth.type === "temporary-token"
+                      ? { ...current.auth, tokenPath }
+                      : current.auth,
+                })),
               )}
               {jsonInput(
                 "Token request JSON payload",
-                config.auth.tokenPayload,
+                auth.tokenPayload,
                 (tokenPayload) =>
                   update((current) => ({
                     ...current,
@@ -389,7 +397,7 @@ export const CustomStreamingConfigEditor = ({
                 select
                 label={format("WebSocket token target")}
                 size="small"
-                value={config.auth.tokenTarget}
+                value={auth.tokenTarget}
                 disabled={disabled}
                 onChange={(event) =>
                   update((current) => ({
@@ -414,10 +422,10 @@ export const CustomStreamingConfigEditor = ({
                   {format("WebSocket subprotocol")}
                 </MenuItem>
               </TextField>
-              {config.auth.tokenTarget === "header" &&
+              {renderTokenTarget(auth, "header", (targetAuth) =>
                 input(
                   "Token header name",
-                  config.auth.headerName ?? "X-Session-Token",
+                  targetAuth.headerName ?? "X-Session-Token",
                   (headerName) =>
                     update((current) => ({
                       ...current,
@@ -426,11 +434,12 @@ export const CustomStreamingConfigEditor = ({
                           ? { ...current.auth, headerName }
                           : current.auth,
                     })),
-                )}
-              {config.auth.tokenTarget === "query" &&
+                ),
+              )}
+              {renderTokenTarget(auth, "query", (targetAuth) =>
                 input(
                   "Token query parameter",
-                  config.auth.parameterName ?? "token",
+                  targetAuth.parameterName ?? "token",
                   (parameterName) =>
                     update((current) => ({
                       ...current,
@@ -439,11 +448,12 @@ export const CustomStreamingConfigEditor = ({
                           ? { ...current.auth, parameterName }
                           : current.auth,
                     })),
-                )}
-              {config.auth.tokenTarget === "subprotocol" &&
+                ),
+              )}
+              {renderTokenTarget(auth, "subprotocol", (targetAuth) =>
                 input(
                   "Token subprotocol prefix",
-                  config.auth.protocolPrefix ?? "",
+                  targetAuth.protocolPrefix ?? "",
                   (protocolPrefix) =>
                     update((current) => ({
                       ...current,
@@ -452,10 +462,11 @@ export const CustomStreamingConfigEditor = ({
                           ? { ...current.auth, protocolPrefix }
                           : current.auth,
                     })),
-                )}
+                ),
+              )}
               {input(
                 "Token request timeout (ms)",
-                config.auth.timeoutMs,
+                auth.timeoutMs,
                 (raw) =>
                   update((current) => ({
                     ...current,
@@ -467,14 +478,14 @@ export const CustomStreamingConfigEditor = ({
                 { type: "number", helperText: format("1,000 to 60,000 ms") },
               )}
             </>
-          )}
-          {config.auth.type !== "none" && (
+          ))}
+          {renderWhen(config.auth.type !== "none", () => (
             <Alert severity="info">
               {format(
                 "Authentication tokens are not copied into the endpoint, static headers, initialization payload, or application logs.",
               )}
             </Alert>
-          )}
+          ))}
         </>,
       )}
       {section(
@@ -576,7 +587,7 @@ export const CustomStreamingConfigEditor = ({
               })),
             { type: "number", helperText: format("20 to 1,000 ms") },
           )}
-          {config.audio.mode === "base64-json" && (
+          {renderWhen(config.audio.mode === "base64-json", () => (
             <>
               {input("Audio message type", config.audio.jsonType, (jsonType) =>
                 update((current) => ({
@@ -594,7 +605,7 @@ export const CustomStreamingConfigEditor = ({
                   })),
               )}
             </>
-          )}
+          ))}
         </>,
       )}
       {section(
@@ -625,15 +636,12 @@ export const CustomStreamingConfigEditor = ({
             onChange={(event) => {
               const mode = event.target.value;
               if (mode === "off") {
-                setJsonDrafts((drafts) => {
-                  const next = { ...drafts };
-                  delete next["Keepalive payload"];
-                  return next;
-                });
-                setInvalidJsonDrafts((drafts) => {
-                  const next = { ...drafts };
-                  delete next["Keepalive payload"];
-                  return next;
+                setDrafts((previous) => {
+                  const json = { ...previous.json };
+                  const invalid = { ...previous.invalid };
+                  delete json["Keepalive payload"];
+                  delete invalid["Keepalive payload"];
+                  return { json, invalid };
                 });
               }
               update((current) => ({
@@ -654,11 +662,11 @@ export const CustomStreamingConfigEditor = ({
             <MenuItem value="text">{format("Text message")}</MenuItem>
             <MenuItem value="json">{format("JSON message")}</MenuItem>
           </TextField>
-          {config.keepalive && (
+          {renderWhenDefined(config.keepalive, (keepalive) => (
             <>
               {input(
                 "Keepalive interval (ms)",
-                config.keepalive.intervalMs,
+                keepalive.intervalMs,
                 (raw) =>
                   update((current) => ({
                     ...current,
@@ -670,7 +678,7 @@ export const CustomStreamingConfigEditor = ({
               )}
               {jsonInput(
                 "Keepalive payload",
-                config.keepalive.payload,
+                keepalive.payload,
                 (payload) =>
                   update((current) => ({
                     ...current,
@@ -681,7 +689,7 @@ export const CustomStreamingConfigEditor = ({
                 3,
               )}
             </>
-          )}
+          ))}
         </>,
       )}
       {section(
@@ -885,5 +893,48 @@ export const CustomStreamingConfigEditor = ({
         </>,
       )}
     </Box>
+  );
+};
+
+export const CustomStreamingConfigEditor = ({
+  value,
+  onChange,
+  onInvalidJsonChange,
+  disabled = false,
+}: Props) => {
+  const intl = useIntl();
+  const format = (copy: string): string => {
+    const message = customStreamingEditorMessagesByCopy.get(copy);
+    return message ? intl.formatMessage(message) : copy;
+  };
+  const config = useMemo(() => parse(value), [value]);
+  if (!config) {
+    return (
+      <Box sx={{ display: "grid", gap: 1 }}>
+        <Alert severity="error">
+          {format(
+            "The saved configuration is not valid JSON. Correct it below to return to the structured editor.",
+          )}
+        </Alert>
+        <TextField
+          label={format("Streaming configuration (JSON)")}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          multiline
+          minRows={8}
+          fullWidth
+          disabled={disabled}
+        />
+      </Box>
+    );
+  }
+  return (
+    <StructuredStreamingConfigEditor
+      config={config}
+      onChange={onChange}
+      onInvalidJsonChange={onInvalidJsonChange}
+      disabled={disabled}
+      format={format}
+    />
   );
 };

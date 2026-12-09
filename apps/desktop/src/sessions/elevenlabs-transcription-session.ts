@@ -251,49 +251,38 @@ const startElevenLabsStreaming = async (
       return available;
     };
 
-    const flushPendingSamples = (force = false) => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        return;
-      }
-
-      if (force && pendingSampleCountRef.value === 0) {
-        // A forced flush with nothing queued still sends the closing commit. It
-        // carries no audio and no padding, and it is what asks the server to
-        // commit whatever it is still holding as a partial.
-        sendTerminalCommit();
-        return;
-      }
-
+    const drainPendingSamples = (force: boolean): void => {
       while (
         pendingSampleCountRef.value >= minSamplesPerChunk ||
         (force && pendingSampleCountRef.value > 0)
       ) {
         const available = pendingSampleCountRef.value;
         const chunkSize = resolveChunkSize(available, force);
-        if (chunkSize === 0) {
-          break;
-        }
+        if (chunkSize === 0) break;
 
         // A forced flush sends the tail as it is. Padding it up to the 20 ms
         // minimum would add audio the user never spoke, and the commit rides
         // this frame, so the padding would be part of the recording.
         const chunk = drain(chunkSize);
-        if (chunk.length === 0) {
-          break;
-        }
+        if (chunk.length === 0) break;
 
         // Only the last drained frame carries the commit. Earlier frames are
         // ordinary audio and must not close the utterance early.
         const isLastChunk = force && pendingSampleCountRef.value === 0;
         sendAudioChunk(chunk, isLastChunk);
-
-        if (isLastChunk) {
-          // A closing commit behind the flagged frame, so the server commits
-          // even if the flag on that frame is not honoured. Empty audio, the
-          // same frame the no-audio branch above sends.
-          sendTerminalCommit();
-        }
+        if (isLastChunk) sendTerminalCommit();
       }
+    };
+
+    const flushPendingSamples = (force = false) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (force && pendingSampleCountRef.value === 0) {
+        // A forced flush with nothing queued still sends the closing commit. It
+        // carries no audio and asks the server to commit its partial.
+        sendTerminalCommit();
+        return;
+      }
+      drainPendingSamples(force);
     };
 
     const writeAudioChunk = (rawChunk: Float32Array) => {

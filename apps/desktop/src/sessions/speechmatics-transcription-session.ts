@@ -226,58 +226,63 @@ const createSpeechmaticsSession = async (args: {
       }
     };
 
-    socket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(String(event.data)) as SpeechmaticsMessage;
-        const message = typeof data.message === "string" ? data.message : "";
-        if (message === "RecognitionStarted") {
+    const handleFinalTranscript = (data: SpeechmaticsMessage): void => {
+      const value = data.metadata?.transcript;
+      const finalText = typeof value === "string" ? value.trim() : "";
+      if (!finalText || storedTranscriptCharacters >= MAX_TRANSCRIPT_CHARACTERS)
+        return;
+      const boundedText = finalText.slice(
+        0,
+        MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
+      );
+      transcriptState.appendFinal(boundedText);
+      storedTranscriptCharacters += boundedText.length;
+      transcriptState.setPartial("");
+      onFinalTranscript(boundedText);
+    };
+
+    const handlePartialTranscript = (data: SpeechmaticsMessage): void => {
+      const partial = data.metadata?.transcript;
+      transcriptState.setPartial(
+        typeof partial === "string" ? partial.slice(0, 20_000) : "",
+      );
+    };
+
+    const handleSpeechmaticsError = (data: SpeechmaticsMessage): void => {
+      const detail =
+        typeof data.reason === "string" ? `: ${data.reason.slice(0, 160)}` : "";
+      sessionError = new Error(`Speechmatics rejected the session${detail}`);
+      if (!settler.settled) settler.rejectStartup(sessionError);
+      else if (bookkeeper.pending) bookkeeper.complete("not_open");
+    };
+
+    const handleTranscriptMessage = (data: SpeechmaticsMessage): void => {
+      const message = typeof data.message === "string" ? data.message : "";
+      switch (message) {
+        case "RecognitionStarted":
           recognitionStarted = true;
           audioPump?.flushPendingSamples(false);
           settler.resolveStartup();
           return;
-        }
-        if (message === "AddPartialTranscript") {
-          const partial = data.metadata?.transcript;
-          transcriptState.setPartial(
-            typeof partial === "string" ? partial.slice(0, 20_000) : "",
-          );
+        case "AddPartialTranscript":
+          handlePartialTranscript(data);
           return;
-        }
-        if (message === "AddTranscript") {
-          const finalText =
-            typeof data.metadata?.transcript === "string"
-              ? data.metadata.transcript.trim()
-              : "";
-          if (
-            finalText &&
-            storedTranscriptCharacters < MAX_TRANSCRIPT_CHARACTERS
-          ) {
-            const boundedText = finalText.slice(
-              0,
-              MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
-            );
-            transcriptState.appendFinal(boundedText);
-            storedTranscriptCharacters += boundedText.length;
-            transcriptState.setPartial("");
-            onFinalTranscript(boundedText);
-          }
+        case "AddTranscript":
+          handleFinalTranscript(data);
           return;
-        }
-        if (message === "EndOfTranscript") {
+        case "EndOfTranscript":
           bookkeeper.complete("confirmed");
           return;
-        }
-        if (message === "Error") {
-          const detail =
-            typeof data.reason === "string"
-              ? `: ${data.reason.slice(0, 160)}`
-              : "";
-          sessionError = new Error(
-            `Speechmatics rejected the session${detail}`,
-          );
-          if (!settler.settled) settler.rejectStartup(sessionError);
-          else if (bookkeeper.pending) bookkeeper.complete("not_open");
-        }
+        case "Error":
+          handleSpeechmaticsError(data);
+      }
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        handleTranscriptMessage(
+          JSON.parse(String(event.data)) as SpeechmaticsMessage,
+        );
       } catch (error) {
         sessionError = new Error("Speechmatics returned an invalid response", {
           cause: error,

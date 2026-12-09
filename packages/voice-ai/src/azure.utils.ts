@@ -535,15 +535,15 @@ const BLANK_KEY_PATTERN =
  * key."), is the reason `/authentication/i` is in the list; it needs no
  * pattern of its own, and adding one would be dead weight.
  */
-const classifyAzureProbeFailure = (reason: string): AzureProbeFailure => {
-  const statusCode = AZURE_STATUS_CODE.exec(reason)?.[1];
-  const status = statusCode === undefined ? undefined : Number(statusCode);
-  if (status !== undefined) {
-    if (CREDENTIAL_STATUS_CODES.has(status)) return "credential";
-    if (REGION_STATUS_CODES.has(status)) return "region";
-    if (QUOTA_STATUS_CODES.has(status)) return "quota";
-    if (UNREACHABLE_STATUS_CODES.has(status)) return "unreachable";
-  }
+const classifyAzureStatus = (status: number): AzureProbeFailure | null => {
+  if (CREDENTIAL_STATUS_CODES.has(status)) return "credential";
+  if (REGION_STATUS_CODES.has(status)) return "region";
+  if (QUOTA_STATUS_CODES.has(status)) return "quota";
+  if (UNREACHABLE_STATUS_CODES.has(status)) return "unreachable";
+  return null;
+};
+
+const classifyAzureReasonText = (reason: string): AzureProbeFailure | null => {
   if (
     matchesAny(reason, [
       BLANK_KEY_PATTERN,
@@ -561,26 +561,30 @@ const classifyAzureProbeFailure = (reason: string): AzureProbeFailure => {
   if (matchesAny(reason, [/\bquota\b/i, /exhausted/i, /rate limit/i])) {
     return "quota";
   }
-  // The transport rules only decide whether the service was reached at all,
-  // and only a reason with no status can say it did not answer. Every handshake
-  // rejection is prefixed with "Unable to contact server" whatever the service
-  // replied, so on a 400 or a 500 that wording is the SDK's own boilerplate:
-  // reading it as unreachability tells the user to check a network, proxy and
-  // firewall that all worked. Such a reason lands in "unknown", which is what
-  // the status supports — Azure reached the service, and the service could not
-  // be read as confirming the key. Status 0 never reaches here: the table above
-  // already called it unreachable.
-  if (
-    status === undefined &&
-    matchesAny(reason, [
-      /unable to contact/i,
-      /\bnetwork\b/i,
-      /econnrefused/i,
-      /getaddrinfo/i,
-      /timed?\s?out/i,
-      /enotfound/i,
-    ])
-  ) {
+  return null;
+};
+
+const isAzureUnreachableReason = (reason: string): boolean =>
+  matchesAny(reason, [
+    /unable to contact/i,
+    /\bnetwork\b/i,
+    /econnrefused/i,
+    /getaddrinfo/i,
+    /timed?\s?out/i,
+    /enotfound/i,
+  ]);
+
+const classifyAzureProbeFailure = (reason: string): AzureProbeFailure => {
+  const statusCode = AZURE_STATUS_CODE.exec(reason)?.[1];
+  const status = statusCode === undefined ? undefined : Number(statusCode);
+  if (status !== undefined) {
+    const statusFailure = classifyAzureStatus(status);
+    if (statusFailure) return statusFailure;
+  }
+  const textFailure = classifyAzureReasonText(reason);
+  if (textFailure) return textFailure;
+  // On a status-bearing handshake failure, "unable to contact" is SDK boilerplate.
+  if (status === undefined && isAzureUnreachableReason(reason)) {
     return "unreachable";
   }
   return "unknown";
@@ -997,6 +1001,75 @@ const settleAzureStop = ({
   return joinedOutcome;
 };
 
+type AzureStreamingSetup = {
+  connectionScope: AzureConnectionScope;
+  activePushStream: ReturnType<typeof sdk.AudioInputStream.createPushStream>;
+  activeRecognizer: sdk.SpeechRecognizer;
+};
+
+const prepareAzureStreamingSession = ({
+  subscriptionKey,
+  region,
+  sampleRate,
+  language,
+  phrases,
+  signal,
+}: CreateAzureStreamingSessionArgs): AzureStreamingSetup => {
+  if (signal?.aborted) {
+    throw (
+      signal.reason ??
+      new DOMException("The operation was aborted", "AbortError")
+    );
+  }
+  const azureLocale = mapToAzureLocale(language);
+  const connectionScope = createAzureConnectionScope(signal);
+  let pushStream: ReturnType<
+    typeof sdk.AudioInputStream.createPushStream
+  > | null = null;
+  let recognizer: sdk.SpeechRecognizer | null = null;
+  try {
+    const speechConfig = sdk.SpeechConfig.fromSubscription(
+      subscriptionKey.trim(),
+      region.trim(),
+    );
+    speechConfig.speechRecognitionLanguage = azureLocale;
+    const audioFormat = sdk.AudioStreamFormat.getWaveFormatPCM(
+      sampleRate,
+      16,
+      1,
+    );
+    pushStream = sdk.AudioInputStream.createPushStream(audioFormat);
+    const audioConfig = sdk.AudioConfig.fromStreamInput(pushStream);
+    recognizer = createAbortableAzureRecognizer(
+      speechConfig,
+      audioConfig,
+      connectionScope,
+    );
+    applyPhraseList(recognizer, phrases);
+  } catch (error) {
+    try {
+      pushStream?.close();
+    } catch {
+      // A partially-created SDK stream must not hide the setup failure.
+    }
+    disposeAzureConnections(connectionScope, "Azure streaming setup failed");
+    try {
+      recognizer?.close();
+    } catch {
+      // A partial recognizer must not hide the setup failure.
+    }
+    throw error;
+  }
+  if (!pushStream) {
+    throw new Error("Azure streaming push stream could not be created");
+  }
+  return {
+    connectionScope,
+    activePushStream: pushStream,
+    activeRecognizer: recognizer!,
+  };
+};
+
 export const createAzureStreamingSession = async ({
   subscriptionKey,
   region,
@@ -1006,66 +1079,17 @@ export const createAzureStreamingSession = async ({
   onFinalResult,
   signal,
 }: CreateAzureStreamingSessionArgs): Promise<AzureStreamingSession> => {
+  const { connectionScope, activePushStream, activeRecognizer } =
+    prepareAzureStreamingSession({
+      subscriptionKey,
+      region,
+      sampleRate,
+      language,
+      phrases,
+      onFinalResult,
+      signal,
+    });
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(
-        signal.reason ??
-          new DOMException("The operation was aborted", "AbortError"),
-      );
-      return;
-    }
-    const azureLocale = mapToAzureLocale(language);
-    const trimmedRegion = region.trim();
-    const trimmedKey = subscriptionKey.trim();
-    const connectionScope = createAzureConnectionScope(signal);
-    let pushStream: ReturnType<
-      typeof sdk.AudioInputStream.createPushStream
-    > | null = null;
-    let recognizer: sdk.SpeechRecognizer | null = null;
-
-    try {
-      const speechConfig = sdk.SpeechConfig.fromSubscription(
-        trimmedKey,
-        trimmedRegion,
-      );
-      speechConfig.speechRecognitionLanguage = azureLocale;
-
-      const audioFormat = sdk.AudioStreamFormat.getWaveFormatPCM(
-        sampleRate,
-        16,
-        1,
-      );
-      pushStream = sdk.AudioInputStream.createPushStream(audioFormat);
-      const audioConfig = sdk.AudioConfig.fromStreamInput(pushStream);
-      recognizer = createAbortableAzureRecognizer(
-        speechConfig,
-        audioConfig,
-        connectionScope,
-      );
-      applyPhraseList(recognizer, phrases);
-    } catch (error) {
-      try {
-        pushStream?.close();
-      } catch {
-        // A partially-created SDK stream must not hide the setup failure.
-      }
-      disposeAzureConnections(connectionScope, "Azure streaming setup failed");
-      try {
-        recognizer?.close();
-      } catch {
-        // A partial recognizer must not hide the setup failure.
-      }
-      reject(error);
-      return;
-    }
-
-    if (!pushStream) {
-      reject(new Error("Azure streaming push stream could not be created"));
-      return;
-    }
-    const activePushStream = pushStream;
-    const activeRecognizer = recognizer!;
-
     let fullTranscript = "";
     let isFinalized = false;
     let startupSettled = false;

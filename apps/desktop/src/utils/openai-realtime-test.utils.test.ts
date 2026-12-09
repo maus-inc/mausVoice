@@ -16,6 +16,9 @@ vi.mock("../sessions/native-websocket-adapter", () => ({
 
     constructor() {
       sockets.push(this as unknown as Record<string, unknown>);
+    }
+
+    connect() {
       queueMicrotask(() => this.onopen?.(new Event("open")));
     }
 

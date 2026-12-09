@@ -62,12 +62,62 @@ import { OpenAICompatibleModelPicker } from "./OpenAICompatibleModelPicker";
 import { OpenRouterModelPicker } from "./OpenRouterModelPicker";
 import { OpenRouterProviderRouting } from "./OpenRouterProviderRouting";
 import { ProviderFormFields } from "./ProviderFormFields";
-import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
 import {
+  DEFAULT_CUSTOM_WEBSOCKET_CONFIG,
   buildCustomWebSocketConnectArgs,
   buildOpenAIRealtimeConnectArgs,
   validateCustomWebSocketConfig,
 } from "../../utils/custom-streaming.utils";
+
+const validationTemplateContext = (config: SavedStreamingConfig) => ({
+  model: config.model,
+  language: config.language ?? "auto",
+  sampleRate: config.sampleRate,
+  encoding: "pcm_s16le",
+  prompt: config.prompt ?? "",
+  keywords: config.keywords ?? [],
+  sessionId: "configuration-validation",
+});
+
+const validateCustomStreamingConfig = (
+  config: SavedStreamingConfig,
+  provider: SettingsApiKeyProvider,
+): SavedStreamingConfig | null => {
+  if (
+    provider !== "custom-websocket" ||
+    config.protocol !== "custom-websocket"
+  ) {
+    return null;
+  }
+  const issues = validateCustomWebSocketConfig(config);
+  if (issues.length) throw new Error(issues.join(" "));
+  if (config.auth.type !== "temporary-token") {
+    buildCustomWebSocketConnectArgs(
+      config,
+      "validation-key",
+      validationTemplateContext(config),
+    );
+  }
+  return config;
+};
+
+const validateRealtimeStreamingConfig = (
+  config: SavedStreamingConfig,
+  provider: SettingsApiKeyProvider,
+): SavedStreamingConfig | null => {
+  if (
+    provider !== "openai-compatible" ||
+    config.protocol !== "openai-realtime"
+  ) {
+    return null;
+  }
+  buildOpenAIRealtimeConnectArgs(
+    config,
+    "validation-key",
+    validationTemplateContext(config),
+  );
+  return config;
+};
 
 const parseStreamingConfigField = (
   value: string | undefined,
@@ -75,33 +125,10 @@ const parseStreamingConfigField = (
 ): SavedStreamingConfig | null => {
   if (!value?.trim()) return null;
   const config = JSON.parse(value) as SavedStreamingConfig;
-  const context = {
-    model: config.model,
-    language: config.language ?? "auto",
-    sampleRate: config.sampleRate,
-    encoding: "pcm_s16le",
-    prompt: config.prompt ?? "",
-    keywords: config.keywords ?? [],
-    sessionId: "configuration-validation",
-  };
-  if (
-    provider === "custom-websocket" &&
-    config.protocol === "custom-websocket"
-  ) {
-    const issues = validateCustomWebSocketConfig(config);
-    if (issues.length) throw new Error(issues.join(" "));
-    if (config.auth.type !== "temporary-token") {
-      buildCustomWebSocketConnectArgs(config, "validation-key", context);
-    }
-    return config;
-  }
-  if (
-    provider === "openai-compatible" &&
-    config.protocol === "openai-realtime"
-  ) {
-    buildOpenAIRealtimeConnectArgs(config, "validation-key", context);
-    return config;
-  }
+  const customConfig = validateCustomStreamingConfig(config, provider);
+  if (customConfig) return customConfig;
+  const realtimeConfig = validateRealtimeStreamingConfig(config, provider);
+  if (realtimeConfig) return realtimeConfig;
   throw new Error(
     "This streaming configuration does not match the selected provider.",
   );
@@ -195,6 +222,59 @@ type AddApiKeyPayload = {
   customStreamingConfig?: SavedStreamingConfig | null;
 };
 
+const buildAddApiKeyOptionalFields = (
+  fieldValues: Record<string, string>,
+  includeV1Path: boolean,
+  config: ReturnType<typeof getProviderFormConfig>,
+): Pick<
+  AddApiKeyPayload,
+  | "baseUrl"
+  | "azureRegion"
+  | "transcriptionModel"
+  | "includeV1Path"
+  | "transcriptionPath"
+> => ({
+  baseUrl: fieldValues.baseUrl || config.defaultBaseUrl || undefined,
+  azureRegion: fieldValues.azureRegion || undefined,
+  transcriptionModel: fieldValues.transcriptionModel || undefined,
+  includeV1Path: config.showIncludeV1Path ? includeV1Path : undefined,
+  transcriptionPath: fieldValues.transcriptionPath || undefined,
+});
+
+const buildAddApiKeyPayload = ({
+  name,
+  provider,
+  fieldValues,
+  includeV1Path,
+  config,
+}: {
+  name: string;
+  provider: SettingsApiKeyProvider;
+  fieldValues: Record<string, string>;
+  includeV1Path: boolean;
+  config: ReturnType<typeof getProviderFormConfig>;
+}): AddApiKeyPayload => {
+  const apiKeyValue = fieldValues.apiKey || "";
+  const customStreamingConfig = parseStreamingConfigField(
+    fieldValues.customStreamingConfig,
+    provider,
+  );
+  if (
+    customStreamingConfig &&
+    customStreamingConfig.auth.type !== "none" &&
+    !apiKeyValue.trim()
+  ) {
+    throw new Error("Enter an API key for this authentication method.");
+  }
+  return {
+    name,
+    provider,
+    key: apiKeyValue,
+    ...buildAddApiKeyOptionalFields(fieldValues, includeV1Path, config),
+    customStreamingConfig,
+  };
+};
+
 type AddApiKeyCardProps = {
   onSave: (payload: AddApiKeyPayload) => Promise<void>;
   onCancel: () => void;
@@ -222,7 +302,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
     config.fields.filter((f) => f.required).every((f) => !!fieldValues[f.key]);
 
   const handleFieldChange = useCallback((key: string, value: string) => {
-    setFieldValues((prev) => ({ ...prev, [key]: value }));
+    setFieldValues((previous) => ({ ...previous, [key]: value }));
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -230,39 +310,15 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
 
     setSaving(true);
     try {
-      const apiKeyValue = fieldValues.apiKey || "";
-      const baseUrl = fieldValues.baseUrl || config.defaultBaseUrl || undefined;
-      const azureRegion = fieldValues.azureRegion || undefined;
-      const transcriptionModel = fieldValues.transcriptionModel || undefined;
-      const includeV1PathValue = config.showIncludeV1Path
-        ? includeV1Path
-        : undefined;
-      const transcriptionPath = fieldValues.transcriptionPath
-        ? fieldValues.transcriptionPath
-        : undefined;
-      const customStreamingConfig = parseStreamingConfigField(
-        fieldValues.customStreamingConfig,
-        provider,
+      await onSave(
+        buildAddApiKeyPayload({
+          name,
+          provider,
+          fieldValues,
+          includeV1Path,
+          config,
+        }),
       );
-      if (
-        customStreamingConfig &&
-        customStreamingConfig.auth.type !== "none" &&
-        !apiKeyValue.trim()
-      ) {
-        throw new Error("Enter an API key for this authentication method.");
-      }
-
-      await onSave({
-        name,
-        provider,
-        key: apiKeyValue,
-        baseUrl,
-        azureRegion,
-        transcriptionModel,
-        includeV1Path: includeV1PathValue,
-        transcriptionPath,
-        customStreamingConfig,
-      });
       setName("");
       setFieldValues({});
       setIncludeV1Path(true);
@@ -358,17 +414,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
 
 type EditApiKeyCardProps = {
   apiKey: SettingsApiKey;
-  onSave: (payload: {
-    name: string;
-    key: string;
-    clearKey?: boolean;
-    baseUrl?: string | null;
-    azureRegion?: string | null;
-    includeV1Path?: boolean | null;
-    transcriptionModel?: string | null;
-    transcriptionPath?: string | null;
-    customStreamingConfig?: SavedStreamingConfig | null;
-  }) => Promise<void>;
+  onSave: (payload: EditApiKeySaveFields) => Promise<void>;
   onCancel: () => void;
   onTest: (overrides: Partial<SettingsApiKey>) => void;
   testing: boolean;
@@ -419,26 +465,36 @@ const EditApiKeyAttentionAlert = ({
   );
 };
 
-const buildEditApiKeySavePayload = ({
-  name,
-  fieldValues,
-  clearKey,
-  includeV1Path,
-  config,
-  apiKey,
-}: {
+const customStreamingConfigForSave = (
+  hasField: (key: string) => boolean,
+  fieldValues: Record<string, string>,
+  provider: SettingsApiKeyProvider,
+): SavedStreamingConfig | null | undefined => {
+  if (!hasField("customStreamingConfig")) return undefined;
+  return parseStreamingConfigField(fieldValues.customStreamingConfig, provider);
+};
+
+type BuildEditApiKeySavePayloadInput = {
   name: string;
   fieldValues: Record<string, string>;
   clearKey: boolean;
   includeV1Path: boolean;
   config: ReturnType<typeof getProviderFormConfig>;
   apiKey: SettingsApiKey;
-}) => {
-  const hasField = (key: string) => config.fields.some((f) => f.key === key);
+};
+
+const buildEditApiKeyProviderFields = ({
+  fieldValues,
+  includeV1Path,
+  config,
+  apiKey,
+}: Omit<BuildEditApiKeySavePayloadInput, "name" | "clearKey">): Omit<
+  EditApiKeySaveFields,
+  "name" | "key" | "clearKey"
+> => {
+  const hasField = (key: string) =>
+    config.fields.some((field) => field.key === key);
   return {
-    name,
-    key: clearKey ? "" : fieldValues.apiKey || "",
-    clearKey,
     baseUrl: fieldValues.baseUrl || config.defaultBaseUrl || apiKey.baseUrl,
     azureRegion: fieldValues.azureRegion || apiKey.azureRegion,
     includeV1Path: config.showIncludeV1Path
@@ -450,14 +506,32 @@ const buildEditApiKeySavePayload = ({
     transcriptionPath: hasField("transcriptionPath")
       ? fieldValues.transcriptionPath || null
       : undefined,
-    customStreamingConfig: hasField("customStreamingConfig")
-      ? parseStreamingConfigField(
-          fieldValues.customStreamingConfig,
-          apiKey.provider,
-        )
-      : undefined,
+    customStreamingConfig: customStreamingConfigForSave(
+      hasField,
+      fieldValues,
+      apiKey.provider,
+    ),
   };
 };
+
+const buildEditApiKeySavePayload = ({
+  name,
+  fieldValues,
+  clearKey,
+  includeV1Path,
+  config,
+  apiKey,
+}: BuildEditApiKeySavePayloadInput): EditApiKeySaveFields => ({
+  name,
+  key: clearKey ? "" : fieldValues.apiKey || "",
+  clearKey,
+  ...buildEditApiKeyProviderFields({
+    fieldValues,
+    includeV1Path,
+    config,
+    apiKey,
+  }),
+});
 
 const buildInitialEditFieldValues = (
   apiKey: SettingsApiKey,
@@ -491,15 +565,15 @@ const EditApiKeyCard = ({
   testing,
   context,
 }: EditApiKeyCardProps) => {
-  const [name, setName] = useState(apiKey.name);
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
-    buildInitialEditFieldValues(apiKey),
-  );
-  const [includeV1Path, setIncludeV1Path] = useState(
-    apiKey.includeV1Path ?? true,
-  );
-  const [hasInvalidJsonDraft, setHasInvalidJsonDraft] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [formState, setFormState] = useState(() => ({
+    name: apiKey.name,
+    fieldValues: buildInitialEditFieldValues(apiKey),
+    includeV1Path: apiKey.includeV1Path ?? true,
+    hasInvalidJsonDraft: false,
+    saving: false,
+  }));
+  const { name, fieldValues, includeV1Path, hasInvalidJsonDraft, saving } =
+    formState;
 
   const config = useMemo(
     () => getProviderFormConfig(apiKey.provider, context),
@@ -522,13 +596,22 @@ const EditApiKeyCard = ({
       });
 
   const handleFieldChange = useCallback((key: string, value: string) => {
-    setFieldValues((prev) => ({ ...prev, [key]: value }));
+    setFormState((previous) => ({
+      ...previous,
+      fieldValues: { ...previous.fieldValues, [key]: value },
+    }));
+  }, []);
+  const handleInvalidJsonChange = useCallback((invalid: boolean) => {
+    setFormState((previous) => ({ ...previous, hasInvalidJsonDraft: invalid }));
+  }, []);
+  const handleIncludeV1PathChange = useCallback((value: boolean) => {
+    setFormState((previous) => ({ ...previous, includeV1Path: value }));
   }, []);
 
   const handleSave = useCallback(
     async (clearKey = false) => {
       if (!canSave || saving) return;
-      setSaving(true);
+      setFormState((previous) => ({ ...previous, saving: true }));
       try {
         await onSave(
           buildEditApiKeySavePayload({
@@ -547,7 +630,7 @@ const EditApiKeyCard = ({
             : "Could not save this provider configuration.",
         );
       } finally {
-        setSaving(false);
+        setFormState((previous) => ({ ...previous, saving: false }));
       }
     },
     [canSave, saving, name, fieldValues, includeV1Path, config, apiKey, onSave],
@@ -555,33 +638,22 @@ const EditApiKeyCard = ({
 
   const handleTest = useCallback(() => {
     if (hasInvalidJsonDraft) return;
-    const overrides: Partial<SettingsApiKey> = { name };
-    if (fieldValues.apiKey) overrides.keyFull = fieldValues.apiKey;
-    if (fieldValues.baseUrl || config.defaultBaseUrl)
-      overrides.baseUrl = fieldValues.baseUrl || config.defaultBaseUrl;
-    if (fieldValues.azureRegion)
-      overrides.azureRegion = fieldValues.azureRegion;
-    const hasTranscriptionModelField = config.fields.some(
-      (f) => f.key === "transcriptionModel",
-    );
-    if (hasTranscriptionModelField) {
-      overrides.transcriptionModel = fieldValues.transcriptionModel || null;
-    }
-    if (config.showIncludeV1Path) overrides.includeV1Path = includeV1Path;
-    if (config.fields.some((field) => field.key === "customStreamingConfig")) {
-      try {
-        overrides.customStreamingConfig = parseStreamingConfigField(
-          fieldValues.customStreamingConfig,
-          apiKey.provider,
-        );
-      } catch (error) {
-        showErrorSnackbar(
-          error instanceof Error
-            ? error.message
-            : "The streaming configuration is invalid.",
-        );
-        return;
-      }
+    let overrides: Partial<SettingsApiKey>;
+    try {
+      overrides = buildApiKeyTestOverrides({
+        name,
+        fieldValues,
+        config,
+        includeV1Path,
+        apiKey,
+      });
+    } catch (error) {
+      showErrorSnackbar(
+        error instanceof Error
+          ? error.message
+          : "The streaming configuration is invalid.",
+      );
+      return;
     }
     onTest(overrides);
   }, [
@@ -632,7 +704,9 @@ const EditApiKeyCard = ({
       <TextField
         label={<FormattedMessage defaultMessage="Key name" />}
         value={name}
-        onChange={(e) => setName(e.target.value)}
+        onChange={(e) =>
+          setFormState((previous) => ({ ...previous, name: e.target.value }))
+        }
         size="small"
         fullWidth
         disabled={saving}
@@ -641,10 +715,10 @@ const EditApiKeyCard = ({
         config={config}
         values={fieldValues}
         onChange={handleFieldChange}
-        onInvalidJsonChange={setHasInvalidJsonDraft}
+        onInvalidJsonChange={handleInvalidJsonChange}
         disabled={saving}
         includeV1Path={includeV1Path}
-        onIncludeV1PathChange={setIncludeV1Path}
+        onIncludeV1PathChange={handleIncludeV1PathChange}
         isEditing
       />
       <ApiKeyFormActions
@@ -717,6 +791,50 @@ const ModelSetupSection = ({
   );
 };
 
+const canShowModelPicker = (
+  apiKey: SettingsApiKey,
+  context: ApiKeyListContext,
+): boolean =>
+  isApiKeyUsable(apiKey) &&
+  apiKey.provider !== "custom-websocket" &&
+  !(
+    context === "transcription" &&
+    apiKey.provider === "openai-compatible" &&
+    apiKey.customStreamingConfig?.protocol === "openai-realtime"
+  );
+
+const isOpenAICompatiblePostProcessing = (
+  apiKey: SettingsApiKey,
+  context: ApiKeyListContext,
+): boolean =>
+  apiKey.provider === "openai-compatible" && context === "post-processing";
+
+const OpenAICompatibleModelPickerForProvider = ({
+  apiKey,
+  context,
+  currentModel,
+  onModelChange,
+  disabled,
+}: {
+  apiKey: SettingsApiKey;
+  context: ApiKeyListContext;
+  currentModel: string | null;
+  onModelChange: (model: string | null) => void;
+  disabled: boolean;
+}) => (
+  <ModelSetupSection context={context}>
+    <OpenAICompatibleModelPicker
+      apiKeyId={apiKey.id}
+      baseUrl={apiKey.baseUrl ?? null}
+      apiKey={apiKey.keyFull}
+      includeV1Path={apiKey.includeV1Path}
+      selectedModel={currentModel}
+      onModelSelect={onModelChange}
+      disabled={disabled}
+    />
+  </ModelSetupSection>
+);
+
 const ModelPickerForProvider = ({
   apiKey,
   context,
@@ -730,13 +848,7 @@ const ModelPickerForProvider = ({
   onModelChange: (model: string | null) => void;
   disabled: boolean;
 }) => {
-  if (
-    !isApiKeyUsable(apiKey) ||
-    apiKey.provider === "custom-websocket" ||
-    (context === "transcription" &&
-      apiKey.provider === "openai-compatible" &&
-      apiKey.customStreamingConfig?.protocol === "openai-realtime")
-  ) {
+  if (!canShowModelPicker(apiKey, context)) {
     return null;
   }
 
@@ -768,26 +880,15 @@ const ModelPickerForProvider = ({
     );
   }
 
-  if (
-    apiKey.provider === "openai-compatible" &&
-    context === "post-processing"
-  ) {
-    return (
-      <ModelSetupSection context={context}>
-        <OpenAICompatibleModelPicker
-          apiKeyId={apiKey.id}
-          baseUrl={apiKey.baseUrl ?? null}
-          apiKey={apiKey.keyFull}
-          includeV1Path={apiKey.includeV1Path}
-          selectedModel={currentModel}
-          onModelSelect={onModelChange}
-          disabled={disabled}
-        />
-      </ModelSetupSection>
-    );
-  }
-
-  return (
+  return isOpenAICompatiblePostProcessing(apiKey, context) ? (
+    <OpenAICompatibleModelPickerForProvider
+      apiKey={apiKey}
+      context={context}
+      currentModel={currentModel}
+      onModelChange={onModelChange}
+      disabled={disabled}
+    />
+  ) : (
     <GenericModelPicker
       apiKey={apiKey}
       context={context}
@@ -1273,6 +1374,97 @@ const supportsContext = (key: SettingsApiKey, context: ApiKeyListContext) => {
     : repo.supportsGenerativeTextModels;
 };
 
+type EditApiKeySaveFields = {
+  name: string;
+  key: string;
+  clearKey?: boolean;
+  baseUrl?: string | null;
+  azureRegion?: string | null;
+  includeV1Path?: boolean | null;
+  transcriptionModel?: string | null;
+  transcriptionPath?: string | null;
+  customStreamingConfig?: SavedStreamingConfig | null;
+};
+
+const addApiKeyConnectionTestOverrides = (
+  overrides: Partial<SettingsApiKey>,
+  fieldValues: Record<string, string>,
+  config: ReturnType<typeof getProviderFormConfig>,
+): void => {
+  if (fieldValues.apiKey) overrides.keyFull = fieldValues.apiKey;
+  if (fieldValues.baseUrl || config.defaultBaseUrl) {
+    overrides.baseUrl = fieldValues.baseUrl || config.defaultBaseUrl;
+  }
+  if (fieldValues.azureRegion) overrides.azureRegion = fieldValues.azureRegion;
+};
+
+const addApiKeyModelTestOverrides = (
+  overrides: Partial<SettingsApiKey>,
+  fieldValues: Record<string, string>,
+  config: ReturnType<typeof getProviderFormConfig>,
+  includeV1Path: boolean,
+  provider: SettingsApiKeyProvider,
+): void => {
+  if (config.fields.some((field) => field.key === "transcriptionModel")) {
+    overrides.transcriptionModel = fieldValues.transcriptionModel || null;
+  }
+  if (config.showIncludeV1Path) overrides.includeV1Path = includeV1Path;
+  if (config.fields.some((field) => field.key === "customStreamingConfig")) {
+    overrides.customStreamingConfig = parseStreamingConfigField(
+      fieldValues.customStreamingConfig,
+      provider,
+    );
+  }
+};
+
+const buildApiKeyTestOverrides = ({
+  name,
+  fieldValues,
+  config,
+  includeV1Path,
+  apiKey,
+}: {
+  name: string;
+  fieldValues: Record<string, string>;
+  config: ReturnType<typeof getProviderFormConfig>;
+  includeV1Path: boolean;
+  apiKey: SettingsApiKey;
+}): Partial<SettingsApiKey> => {
+  const overrides: Partial<SettingsApiKey> = { name };
+  addApiKeyConnectionTestOverrides(overrides, fieldValues, config);
+  addApiKeyModelTestOverrides(
+    overrides,
+    fieldValues,
+    config,
+    includeV1Path,
+    apiKey.provider,
+  );
+  return overrides;
+};
+
+const buildApiKeyUpdatePayload = (
+  apiKeyId: string,
+  payload: EditApiKeySaveFields,
+) => ({
+  id: apiKeyId,
+  name: payload.name,
+  key: payload.clearKey ? "" : payload.key || undefined,
+  baseUrl: payload.baseUrl,
+  azureRegion: payload.azureRegion,
+  includeV1Path: payload.includeV1Path,
+  transcriptionModel:
+    payload.transcriptionModel !== undefined
+      ? payload.transcriptionModel
+      : undefined,
+  transcriptionPath:
+    payload.transcriptionPath !== undefined
+      ? payload.transcriptionPath
+      : undefined,
+  clearTranscriptionPath: payload.transcriptionPath === null,
+  customStreamingConfig: payload.customStreamingConfig,
+  clearCustomStreamingConfig: payload.customStreamingConfig === null,
+});
+
 const generateApiKeyId = () =>
   `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -1422,39 +1614,8 @@ export const ApiKeyList = ({
   );
 
   const handleEditApiKey = useCallback(
-    async (
-      apiKeyId: string,
-      payload: {
-        name: string;
-        key: string;
-        clearKey?: boolean;
-        baseUrl?: string | null;
-        azureRegion?: string | null;
-        includeV1Path?: boolean | null;
-        transcriptionModel?: string | null;
-        transcriptionPath?: string | null;
-        customStreamingConfig?: SavedStreamingConfig | null;
-      },
-    ) => {
-      await updateApiKey({
-        id: apiKeyId,
-        name: payload.name,
-        key: payload.clearKey ? "" : payload.key || undefined,
-        baseUrl: payload.baseUrl,
-        azureRegion: payload.azureRegion,
-        includeV1Path: payload.includeV1Path,
-        transcriptionModel:
-          payload.transcriptionModel !== undefined
-            ? payload.transcriptionModel
-            : undefined,
-        transcriptionPath:
-          payload.transcriptionPath !== undefined
-            ? payload.transcriptionPath
-            : undefined,
-        clearTranscriptionPath: payload.transcriptionPath === null,
-        customStreamingConfig: payload.customStreamingConfig,
-        clearCustomStreamingConfig: payload.customStreamingConfig === null,
-      });
+    async (apiKeyId: string, payload: EditApiKeySaveFields) => {
+      await updateApiKey(buildApiKeyUpdatePayload(apiKeyId, payload));
       setEditingApiKeyId(null);
     },
     [],

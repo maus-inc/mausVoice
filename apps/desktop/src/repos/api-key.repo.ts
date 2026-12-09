@@ -51,18 +51,21 @@ const parseCustomStreamingConfig = (
   }
 };
 
+const nullableField = <T>(value: T | null | undefined): T | null =>
+  value ?? null;
+
 const extractOptionalLocalApiKeyFields = (apiKey: LocalApiKey) => ({
-  keySuffix: apiKey.keySuffix ?? null,
-  keyFull: apiKey.keyFull ?? null,
+  keySuffix: nullableField(apiKey.keySuffix),
+  keyFull: nullableField(apiKey.keyFull),
   credentialStatus: apiKey.credentialStatus,
-  credentialIssue: apiKey.credentialIssue ?? null,
-  transcriptionModel: apiKey.transcriptionModel ?? null,
-  postProcessingModel: apiKey.postProcessingModel ?? null,
+  credentialIssue: nullableField(apiKey.credentialIssue),
+  transcriptionModel: nullableField(apiKey.transcriptionModel),
+  postProcessingModel: nullableField(apiKey.postProcessingModel),
   openRouterConfig: parseOpenRouterConfig(apiKey.openRouterConfig),
-  baseUrl: apiKey.baseUrl ?? null,
-  azureRegion: apiKey.azureRegion ?? null,
-  includeV1Path: apiKey.includeV1Path ?? null,
-  transcriptionPath: apiKey.transcriptionPath ?? null,
+  baseUrl: nullableField(apiKey.baseUrl),
+  azureRegion: nullableField(apiKey.azureRegion),
+  includeV1Path: nullableField(apiKey.includeV1Path),
+  transcriptionPath: nullableField(apiKey.transcriptionPath),
   customStreamingConfig: parseCustomStreamingConfig(
     apiKey.customStreamingConfig,
   ),
@@ -117,6 +120,47 @@ export abstract class BaseApiKeyRepo extends BaseRepo {
   abstract deleteApiKey(id: string, lease?: LocalDataWriteLease): Promise<void>;
 }
 
+const inferClearOverride = (
+  explicit: boolean | null | undefined,
+  value: unknown,
+): boolean | null | undefined =>
+  explicit ?? (value === null ? true : undefined);
+
+const serializeOpenRouterConfig = (
+  config: UpdateApiKeyPayload["openRouterConfig"],
+): string | null | undefined =>
+  config === undefined ? undefined : config ? JSON.stringify(config) : null;
+
+const serializeStreamingConfig = (
+  config: UpdateApiKeyPayload["customStreamingConfig"],
+): string | undefined => (config ? JSON.stringify(config) : undefined);
+
+const toLocalApiKeyUpdateRequest = (payload: UpdateApiKeyPayload) => {
+  const clearTranscriptionPath = inferClearOverride(
+    payload.clearTranscriptionPath,
+    payload.transcriptionPath,
+  );
+  const clearCustomStreamingConfig = inferClearOverride(
+    payload.clearCustomStreamingConfig,
+    payload.customStreamingConfig,
+  );
+  const { customStreamingConfig, ...payloadWithoutStreamingConfig } = payload;
+  const serializedStreamingConfig = serializeStreamingConfig(
+    customStreamingConfig,
+  );
+  return {
+    ...payloadWithoutStreamingConfig,
+    clearTranscriptionPath,
+    ...(clearCustomStreamingConfig !== undefined
+      ? { clearCustomStreamingConfig }
+      : {}),
+    ...(serializedStreamingConfig !== undefined
+      ? { customStreamingConfig: serializedStreamingConfig }
+      : {}),
+    openRouterConfig: serializeOpenRouterConfig(payload.openRouterConfig),
+  };
+};
+
 export class LocalApiKeyRepo extends BaseApiKeyRepo {
   async listApiKeys(): Promise<ApiKey[]> {
     const apiKeys = await invoke<LocalApiKey[]>("api_key_list");
@@ -145,31 +189,7 @@ export class LocalApiKeyRepo extends BaseApiKeyRepo {
     lease?: LocalDataWriteLease,
   ): Promise<ApiKey> {
     return withLocalDataWrite(async () => {
-      const clearTranscriptionPath =
-        payload.clearTranscriptionPath ??
-        (payload.transcriptionPath === null ? true : undefined);
-      const clearCustomStreamingConfig =
-        payload.clearCustomStreamingConfig ??
-        (payload.customStreamingConfig === null ? true : undefined);
-      const { customStreamingConfig, ...payloadWithoutStreamingConfig } =
-        payload;
-      const request = {
-        ...payloadWithoutStreamingConfig,
-        clearTranscriptionPath,
-        ...(clearCustomStreamingConfig !== undefined
-          ? { clearCustomStreamingConfig }
-          : {}),
-        ...(customStreamingConfig !== undefined &&
-        customStreamingConfig !== null
-          ? { customStreamingConfig: JSON.stringify(customStreamingConfig) }
-          : {}),
-        openRouterConfig:
-          payload.openRouterConfig !== undefined
-            ? payload.openRouterConfig
-              ? JSON.stringify(payload.openRouterConfig)
-              : null
-            : undefined,
-      };
+      const request = toLocalApiKeyUpdateRequest(payload);
       const updated = await invoke<LocalApiKey>("api_key_update", { request });
       return fromLocalApiKey(updated);
     }, lease);

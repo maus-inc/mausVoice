@@ -67,15 +67,14 @@ const MAX_EVENT_ID_LENGTH = 256;
 const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 const COMMIT_INTERVAL_SAMPLES = AUDIO_SAMPLE_RATE * 3;
 
-const getOpenAIClientSecret = async (
+const requestOpenAIClientSecret = async (
   apiKey: string,
   model: string,
   language: string,
   signal?: AbortSignal,
-): Promise<string> => {
-  let response: Response;
+): Promise<Response> => {
   try {
-    response = await secureFetch(REALTIME_CLIENT_SECRET_URL, {
+    return await secureFetch(REALTIME_CLIENT_SECRET_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey.trim()}`,
@@ -102,13 +101,11 @@ const getOpenAIClientSecret = async (
       "OpenAI Realtime credential request could not be completed",
     );
   }
-  if (!response.ok) {
-    throw new Error(
-      `OpenAI Realtime credential request failed (${response.status})`,
-    );
-  }
+};
 
-  const result = (await response.json()) as OpenAIClientSecretResponse;
+const validateOpenAIClientSecret = (
+  result: OpenAIClientSecretResponse,
+): string => {
   if (
     typeof result.value !== "string" ||
     result.value.trim().length === 0 ||
@@ -125,6 +122,57 @@ const getOpenAIClientSecret = async (
   }
   return result.value.trim();
 };
+
+const getOpenAIClientSecret = async (
+  apiKey: string,
+  model: string,
+  language: string,
+  signal?: AbortSignal,
+): Promise<string> => {
+  const response = await requestOpenAIClientSecret(
+    apiKey,
+    model,
+    language,
+    signal,
+  );
+  if (!response.ok) {
+    throw new Error(
+      `OpenAI Realtime credential request failed (${response.status})`,
+    );
+  }
+  const result = (await response.json()) as OpenAIClientSecretResponse;
+  return validateOpenAIClientSecret(result);
+};
+
+const realtimeModelAndLanguage = (
+  model: string,
+  language: string,
+  realtimeConfig?: OpenAIRealtimeCompatibleConfig,
+): { model: string; language: string } => ({
+  model: realtimeConfig?.model ?? model,
+  language: realtimeConfig?.language ?? language,
+});
+
+const createRealtimeTemplateContext = (
+  realtimeConfig: OpenAIRealtimeCompatibleConfig | undefined,
+  model: string,
+  language: string,
+): StreamingTemplateContext => ({
+  model,
+  language,
+  sampleRate: AUDIO_SAMPLE_RATE,
+  encoding: "pcm_s16le",
+  prompt: realtimeConfig?.prompt ?? "",
+  keywords: realtimeConfig?.keywords ?? [],
+  sessionId: globalThis.crypto?.randomUUID?.() ?? String(Date.now()),
+});
+
+const buildOptionalRealtimeConnection = (
+  config: OpenAIRealtimeCompatibleConfig | undefined,
+  credential: string,
+  context: StreamingTemplateContext,
+) =>
+  config ? buildOpenAIRealtimeConnectArgs(config, credential, context) : null;
 
 const createOpenAIRealtimeSession = async (args: {
   apiKey: string;
@@ -150,8 +198,13 @@ const createOpenAIRealtimeSession = async (args: {
   let firstFinalTranscriptAt: number | null = null;
   let finalizationRequestedAt: number | null = null;
   let finalizationTimingLogged = false;
-  const sessionModel = realtimeConfig?.model ?? model;
-  const sessionLanguage = realtimeConfig?.language ?? language;
+  const sessionSettings = realtimeModelAndLanguage(
+    model,
+    language,
+    realtimeConfig,
+  );
+  const sessionModel = sessionSettings.model;
+  const sessionLanguage = sessionSettings.language;
   const credential = realtimeConfig
     ? apiKey.trim()
     : await getOpenAIClientSecret(
@@ -161,22 +214,16 @@ const createOpenAIRealtimeSession = async (args: {
         signal,
       );
   if (signal?.aborted) throw getStartupAbortReason(signal);
-  const connectionContext: StreamingTemplateContext = {
-    model: sessionModel,
-    language: sessionLanguage,
-    sampleRate: AUDIO_SAMPLE_RATE,
-    encoding: "pcm_s16le",
-    prompt: realtimeConfig?.prompt ?? "",
-    keywords: realtimeConfig?.keywords ?? [],
-    sessionId: globalThis.crypto?.randomUUID?.() ?? String(Date.now()),
-  };
-  const customConnection = realtimeConfig
-    ? buildOpenAIRealtimeConnectArgs(
-        realtimeConfig,
-        credential,
-        connectionContext,
-      )
-    : null;
+  const connectionContext = createRealtimeTemplateContext(
+    realtimeConfig,
+    sessionModel,
+    sessionLanguage,
+  );
+  const customConnection = buildOptionalRealtimeConnection(
+    realtimeConfig,
+    credential,
+    connectionContext,
+  );
 
   let socket: WebSocket | null = null;
   let sessionReady = false;
@@ -373,17 +420,21 @@ const createOpenAIRealtimeSession = async (args: {
     if (settler.settled) return;
 
     resampler = createStreamingResampler(sampleRate, AUDIO_SAMPLE_RATE);
+    let nativeAdapter: NativeWebSocketAdapter | null = null;
     try {
-      socket = customConnection
-        ? (new NativeWebSocketAdapter(
-            customConnection.url,
-            customConnection.headers,
-            realtimeConfig?.connectionTimeoutMs,
-          ) as unknown as WebSocket)
-        : new WebSocket(REALTIME_TRANSCRIPTION_URL, [
-            "realtime",
-            `openai-insecure-api-key.${credential}`,
-          ]);
+      if (customConnection) {
+        nativeAdapter = new NativeWebSocketAdapter(
+          customConnection.url,
+          customConnection.headers,
+          realtimeConfig?.connectionTimeoutMs,
+        );
+        socket = nativeAdapter as unknown as WebSocket;
+      } else {
+        socket = new WebSocket(REALTIME_TRANSCRIPTION_URL, [
+          "realtime",
+          `openai-insecure-api-key.${credential}`,
+        ]);
+      }
     } catch {
       settler.rejectStartup(
         new Error("OpenAI Realtime WebSocket could not be created"),
@@ -443,120 +494,147 @@ const createOpenAIRealtimeSession = async (args: {
         settler.rejectStartup(setupError);
       }
     };
-    activeSocket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(String(event.data)) as OpenAIRealtimeEvent;
-        if (data.type === "session.created") {
+    const handleCommitEvent = (data: OpenAIRealtimeEvent): void => {
+      const itemId = data.item_id;
+      if (
+        acknowledgedCommitCount >= commitRequestCount ||
+        committedItems.length >= MAX_COMMITTED_ITEMS ||
+        typeof itemId !== "string" ||
+        itemId.length === 0 ||
+        itemId.length > MAX_EVENT_ID_LENGTH ||
+        committedItems.includes(itemId)
+      ) {
+        sessionError = new Error(
+          "OpenAI Realtime returned an invalid committed audio item",
+        );
+        if (finalizationRequested) bookkeeper.complete("socket_closed");
+        return;
+      }
+      acknowledgedCommitCount += 1;
+      committedItems = [...committedItems, itemId];
+      flushCompletedItems();
+      maybeCompleteFinalize();
+    };
+
+    const handleTranscriptDelta = (data: OpenAIRealtimeEvent): void => {
+      const itemId = data.item_id;
+      if (
+        typeof itemId !== "string" ||
+        itemId.length > MAX_EVENT_ID_LENGTH ||
+        !committedItems.includes(itemId) ||
+        typeof data.delta !== "string" ||
+        completedItems.has(itemId)
+      ) {
+        return;
+      }
+      const previous = partialItems.get(itemId) ?? "";
+      const availableCharacters = Math.max(
+        0,
+        MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
+      );
+      const next = `${previous}${data.delta}`.slice(
+        0,
+        Math.min(
+          MAX_ITEM_TRANSCRIPT_CHARACTERS,
+          previous.length + availableCharacters,
+        ),
+      );
+      storedTranscriptCharacters += next.length - previous.length;
+      partialItems.set(itemId, next);
+    };
+
+    const handleTranscriptCompleted = (data: OpenAIRealtimeEvent): void => {
+      const itemId = data.item_id;
+      if (
+        typeof itemId !== "string" ||
+        itemId.length > MAX_EVENT_ID_LENGTH ||
+        !committedItems.includes(itemId) ||
+        typeof data.transcript !== "string" ||
+        completedItems.has(itemId)
+      ) {
+        return;
+      }
+      const previousPartial = partialItems.get(itemId) ?? "";
+      storedTranscriptCharacters -= previousPartial.length;
+      partialItems.delete(itemId);
+      const finalText = data.transcript.slice(
+        0,
+        Math.min(
+          MAX_ITEM_TRANSCRIPT_CHARACTERS,
+          MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
+        ),
+      );
+      completedItems.set(itemId, finalText);
+      storedTranscriptCharacters += finalText.length;
+      firstFinalTranscriptAt ??= performance.now();
+      flushCompletedItems();
+    };
+
+    const handleProviderFailure = (message: string): void => {
+      sessionError = new Error(message);
+      if (!settler.settled) settler.rejectStartup(sessionError);
+      else if (finalized) bookkeeper.complete("socket_closed");
+      else cleanup();
+    };
+
+    const handleRealtimeSessionEvent = (data: OpenAIRealtimeEvent): boolean => {
+      switch (data.type) {
+        case "session.created":
           sendSessionUpdate();
-          return;
-        }
-        if (data.type === "session.updated") {
+          return true;
+        case "session.updated":
           setupCompletedAt ??= performance.now();
           sessionReady = true;
           pump.flushPendingSamples();
           settler.resolveStartup();
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    const handleRealtimeFailureEvent = (data: OpenAIRealtimeEvent): boolean => {
+      if (data.type === "conversation.item.input_audio_transcription.failed") {
+        handleProviderFailure(
+          "OpenAI Realtime could not transcribe the committed audio",
+        );
+        return true;
+      }
+      if (data.type !== "error") return false;
+      const message =
+        typeof data.error?.message === "string"
+          ? redactSessionCredential(data.error.message, [
+              apiKey.trim(),
+              credential,
+            ])
+          : "OpenAI Realtime rejected the session";
+      handleProviderFailure(message);
+      return true;
+    };
+
+    const handleRealtimeEvent = (data: OpenAIRealtimeEvent): void => {
+      if (
+        handleRealtimeSessionEvent(data) ||
+        handleRealtimeFailureEvent(data)
+      ) {
+        return;
+      }
+      switch (data.type) {
+        case "input_audio_buffer.committed":
+          handleCommitEvent(data);
           return;
-        }
-        if (data.type === "input_audio_buffer.committed") {
-          if (
-            acknowledgedCommitCount >= commitRequestCount ||
-            committedItems.length >= MAX_COMMITTED_ITEMS ||
-            typeof data.item_id !== "string" ||
-            data.item_id.length === 0 ||
-            data.item_id.length > MAX_EVENT_ID_LENGTH ||
-            committedItems.includes(data.item_id)
-          ) {
-            sessionError = new Error(
-              "OpenAI Realtime returned an invalid committed audio item",
-            );
-            if (finalizationRequested) bookkeeper.complete("socket_closed");
-            return;
-          }
-          acknowledgedCommitCount += 1;
-          committedItems = [...committedItems, data.item_id];
-          flushCompletedItems();
-          maybeCompleteFinalize();
+        case "conversation.item.input_audio_transcription.delta":
+          handleTranscriptDelta(data);
           return;
-        }
-        // The strategy callback appends stable segments, while provider deltas
-        // are revisable and segment-scoped. Retain deltas only as a partial
-        // transcript for failures; surface the segment once `completed` arrives.
-        if (data.type === "conversation.item.input_audio_transcription.delta") {
-          if (
-            typeof data.item_id === "string" &&
-            data.item_id.length <= MAX_EVENT_ID_LENGTH &&
-            committedItems.includes(data.item_id) &&
-            typeof data.delta === "string" &&
-            !completedItems.has(data.item_id)
-          ) {
-            const previous = partialItems.get(data.item_id) ?? "";
-            const availableCharacters = Math.max(
-              0,
-              MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
-            );
-            const next = `${previous}${data.delta}`.slice(
-              0,
-              Math.min(
-                MAX_ITEM_TRANSCRIPT_CHARACTERS,
-                previous.length + availableCharacters,
-              ),
-            );
-            storedTranscriptCharacters += next.length - previous.length;
-            partialItems.set(data.item_id, next);
-          }
-          return;
-        }
-        if (
-          data.type === "conversation.item.input_audio_transcription.completed"
-        ) {
-          if (
-            typeof data.item_id === "string" &&
-            data.item_id.length <= MAX_EVENT_ID_LENGTH &&
-            committedItems.includes(data.item_id) &&
-            typeof data.transcript === "string" &&
-            !completedItems.has(data.item_id)
-          ) {
-            const previousPartial = partialItems.get(data.item_id) ?? "";
-            storedTranscriptCharacters -= previousPartial.length;
-            partialItems.delete(data.item_id);
-            const finalText = data.transcript.slice(
-              0,
-              Math.min(
-                MAX_ITEM_TRANSCRIPT_CHARACTERS,
-                MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
-              ),
-            );
-            completedItems.set(data.item_id, finalText);
-            storedTranscriptCharacters += finalText.length;
-            firstFinalTranscriptAt ??= performance.now();
-            flushCompletedItems();
-          }
-          return;
-        }
-        if (
-          data.type === "conversation.item.input_audio_transcription.failed"
-        ) {
-          sessionError = new Error(
-            "OpenAI Realtime could not transcribe the committed audio",
-          );
-          if (!settler.settled) settler.rejectStartup(sessionError);
-          else if (finalized) bookkeeper.complete("socket_closed");
-          else cleanup();
-          return;
-        }
-        if (data.type === "error") {
-          const message =
-            typeof data.error?.message === "string"
-              ? redactSessionCredential(data.error.message, [
-                  apiKey.trim(),
-                  credential,
-                ])
-              : "OpenAI Realtime rejected the session";
-          sessionError = new Error(message);
-          if (!settler.settled) settler.rejectStartup(sessionError);
-          else if (finalized) bookkeeper.complete("socket_closed");
-          else cleanup();
-        }
+        case "conversation.item.input_audio_transcription.completed":
+          handleTranscriptCompleted(data);
+      }
+    };
+
+    activeSocket.onmessage = (event) => {
+      try {
+        const data = JSON.parse(String(event.data)) as OpenAIRealtimeEvent;
+        handleRealtimeEvent(data);
       } catch (error) {
         const protocolError = new Error(
           "OpenAI Realtime returned an invalid event",
@@ -585,6 +663,7 @@ const createOpenAIRealtimeSession = async (args: {
         cleanup();
       }
     };
+    nativeAdapter?.connect();
   });
 };
 

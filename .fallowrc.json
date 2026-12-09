@@ -32,13 +32,19 @@
     "apps/desktop/webdriver/specs/contracts.spec.ts",
     "scripts/verify/ui-harness.mjs",
     "scripts/verify/pill-harness.mjs",
-    "scripts/verify/pill-loading-previews.mjs"
+    "scripts/verify/pill-loading-previews.mjs",
+    "apps/preview/verify-harness/custom-streaming.tsx"
   ],
   "usedClassMembers": [
     "handleTranscript",
     "setExpansionFlags",
     "setPhase",
-    "validateAvailability"
+    "validateAvailability",
+    "protocol",
+    "extensions",
+    "binaryType",
+    { "implements": "TranscriptionSession", "members": ["cancel"] },
+    { "extends": "BaseApiTranscriptionSession", "members": ["cancel"] }
   ],
   "boundaries": {
     "zones": [
@@ -134,10 +140,20 @@
     "@maus-inc/types",
     "@maus-inc/typescript-config",
     "@maus-inc/utilities",
+    "@wdio/local-runner",
+    "@wdio/spec-reporter",
     "@tauri-apps/api",
     "morphicons",
     "react-virtuoso",
     "sharp"
   ],
-  "ignorePatterns": [".agents/**"]
+  "ignorePatterns": [
+    ".agents/**",
+    "packages/rust_gtk_pill/**",
+    "packages/rust_macos_pill/**",
+    "packages/rust_pill_shared/**",
+    "packages/rust_transcription/**",
+    "packages/rust_windows_pill/**",
+    "packages/shared-fonts/**"
+  ]
 }

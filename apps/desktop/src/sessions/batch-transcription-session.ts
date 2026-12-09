@@ -112,6 +112,10 @@ const emptyResult = (): TranscriptionSessionResult => ({
  * pauses while the user speaks so only the tail remains at stop.
  * Only handles transcription, not post-processing.
  */
+type WholeRecordingOptions = {
+  toneId?: string | null;
+} & RecordingSessionOptions;
+
 export class BatchTranscriptionSession implements TranscriptionSession {
   private pretranscriber: PauseChunkedPretranscriber | null = null;
   private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
@@ -203,9 +207,29 @@ export class BatchTranscriptionSession implements TranscriptionSession {
     };
   }
 
+  private requestWholeRecordingTranscription(
+    samples: number[] | Float32Array,
+    sampleRate: number,
+    options?: WholeRecordingOptions,
+  ): Promise<TranscribeAudioResult> {
+    return transcribeAudio({
+      samples,
+      sampleRate,
+      toneId: options?.toneId ?? null,
+      // Use the take's captured language and provider even if a detached take
+      // finishes after the user has changed settings.
+      dictationLanguage: concreteLanguageOrUndefined(
+        options?.dictationLanguage,
+      ),
+      transcriptionPrefsSnapshot:
+        options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot,
+      signal: this.abortScope.signal,
+    });
+  }
+
   private async transcribeWholeRecording(
     audio: StopRecordingResponse,
-    options?: { toneId?: string | null } & RecordingSessionOptions,
+    options?: WholeRecordingOptions,
   ): Promise<TranscriptionSessionResult> {
     const payloadSamples = audio.samples ?? [];
     const rate = audio.sampleRate;
@@ -223,20 +247,11 @@ export class BatchTranscriptionSession implements TranscriptionSession {
       getLogger().info(
         `Batch transcription: ${payloadSamples.length} samples at ${rate}Hz`,
       );
-      const result = await transcribeAudio({
-        samples: payloadSamples,
-        sampleRate: rate,
-        toneId: options?.toneId ?? null,
-        // The take's language, not whatever is selected when the upload finally
-        // runs: a detached take can finish long after the user moved on.
-        dictationLanguage: concreteLanguageOrUndefined(
-          options?.dictationLanguage,
-        ),
-        transcriptionPrefsSnapshot:
-          options?.transcriptionPrefsSnapshot ??
-          this.transcriptionPrefsSnapshot,
-        signal: this.abortScope.signal,
-      });
+      const result = await this.requestWholeRecordingTranscription(
+        payloadSamples,
+        rate,
+        options,
+      );
 
       getLogger().info(
         `Batch transcription result: ${result.rawTranscript.length} chars`,

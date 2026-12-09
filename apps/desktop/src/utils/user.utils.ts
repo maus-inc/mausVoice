@@ -14,8 +14,8 @@ import type {
   TranscriptionMode,
 } from "../types/ai.types";
 import dayjs from "dayjs";
-import { detectLocale, matchSupportedLocale } from "../i18n";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/config";
+import { detectLocale } from "../i18n";
+import { DEFAULT_LOCALE } from "../i18n/config";
 import type { TranscriptionPrefs } from "../types/transcription-prefs.types";
 import type { AppState } from "../state/app.state";
 import { applyAiPreferences } from "./ai.utils";
@@ -87,15 +87,6 @@ export const getMyUser = (state: AppState): Nullable<User> => {
 export const getMyProfileImage = (state: AppState): Nullable<string> => {
   return (
     state.local.profileImageByUserId?.[getMyEffectiveUserId(state)] ?? null
-  );
-};
-
-export const getMyPreferredLocale = (state: AppState): Locale => {
-  const user = getMyUser(state);
-  return (
-    matchSupportedLocale(user?.preferredLanguage) ??
-    detectLocale() ??
-    DEFAULT_LOCALE
   );
 };
 
@@ -197,14 +188,6 @@ export const loadMyEffectiveDictationLanguage = async (
 ): Promise<DictationLanguageCode> =>
   resolveConcreteDictationLanguage(getMyDictationLanguage(state));
 
-export const formatDictationLanguageCode = (language: string): string => {
-  if (language === AUTO_LANGUAGE) {
-    return "AUTO";
-  }
-  const baseCode = language.split("-")[0];
-  return baseCode.toUpperCase().slice(0, 2);
-};
-
 export const getMyUserPreferences = (
   state: AppState,
 ): Nullable<UserPreferences> => {
@@ -242,10 +225,6 @@ export const getMyUserFirstName = (state: AppState): string => {
   const fullName = user?.name || "";
   const { firstName } = getFirstAndLastName(fullName);
   return firstName || fullName || "Guest";
-};
-
-export const getIsSignedIn = (state: AppState): boolean => {
-  return !!state.auth;
 };
 
 export const setCurrentUser = (draft: AppState, user: User): void => {
@@ -381,6 +360,22 @@ const canDispatchApiTranscriptionKey = (
   );
 };
 
+const buildApiTranscriptionPrefs = (
+  selectedApiKey: NonNullable<AppState["apiKeyById"][string]>,
+  provider: ApiKeyProvider,
+  apiKeyId: string,
+  warnings: string[],
+): TranscriptionPrefs => ({
+  mode: "api",
+  provider,
+  apiKeyId,
+  apiKeyValue: selectedApiKey.keyFull ?? "",
+  baseUrl: selectedApiKey.baseUrl ?? null,
+  transcriptionModel: selectedApiKey.transcriptionModel ?? null,
+  customStreamingConfig: selectedApiKey.customStreamingConfig ?? null,
+  warnings,
+});
+
 const resolveApiTranscriptionPrefs = (
   state: AppState,
   warnings: string[],
@@ -404,16 +399,12 @@ const resolveApiTranscriptionPrefs = (
   }
 
   if (canDispatchApiTranscriptionKey(selectedApiKey, provider)) {
-    return {
-      mode: "api",
+    return buildApiTranscriptionPrefs(
+      selectedApiKey,
       provider,
-      apiKeyId: config.selectedApiKeyId!,
-      apiKeyValue: selectedApiKey.keyFull ?? "",
-      baseUrl: selectedApiKey.baseUrl ?? null,
-      transcriptionModel: selectedApiKey.transcriptionModel ?? null,
-      customStreamingConfig: selectedApiKey.customStreamingConfig ?? null,
+      config.selectedApiKeyId!,
       warnings,
-    };
+    );
   }
 
   warnings.push("No API key configured for API transcription.");
@@ -464,6 +455,43 @@ type GenerativeConfigInput = {
   selectedApiKeyId: string | null;
 };
 
+const canUseGenerativeApi = (
+  apiKey: string | null | undefined,
+  provider: ApiKeyProvider | undefined,
+): boolean =>
+  Boolean(apiKey) || provider === "ollama" || provider === "openai-compatible";
+
+const resolveApiGenerativePrefs = (
+  state: AppState,
+  config: GenerativeConfigInput,
+  context: GenerativeWarningContext,
+  apiKey: string | null | undefined,
+  warnings: string[],
+): ApiGenerativePrefs | null => {
+  const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
+  const provider = selectedApiKey?.provider;
+  const unusableWarning = getGenerativeUnusableKeyWarning(
+    selectedApiKey,
+    context,
+  );
+  if (unusableWarning) {
+    warnings.push(unusableWarning);
+    return null;
+  }
+  if (!canUseGenerativeApi(apiKey, provider)) {
+    warnings.push(`No API key configured for API ${context}.`);
+    return null;
+  }
+  return {
+    mode: "api",
+    provider: provider ?? "groq",
+    apiKeyId: config.selectedApiKeyId!,
+    apiKeyValue: apiKey ?? "",
+    postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
+    warnings,
+  };
+};
+
 const getGenPrefsInternal = ({
   state,
   config,
@@ -476,32 +504,16 @@ const getGenPrefsInternal = ({
   const mode = resolveMode(config.mode, "none");
   const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
-
   if (mode === "api") {
-    const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
-    const provider = selectedApiKey?.provider;
-    const noKeyRequired =
-      provider === "ollama" || provider === "openai-compatible";
-    const unusableWarning = getGenerativeUnusableKeyWarning(
-      selectedApiKey,
+    const apiPrefs = resolveApiGenerativePrefs(
+      state,
+      config,
       context,
+      apiKey,
+      warnings,
     );
-    if (unusableWarning) {
-      warnings.push(unusableWarning);
-    } else if (apiKey || noKeyRequired) {
-      return {
-        mode: "api",
-        provider: provider ?? "groq",
-        apiKeyId: config.selectedApiKeyId!,
-        apiKeyValue: apiKey ?? "",
-        postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
-        warnings,
-      };
-    } else {
-      warnings.push(`No API key configured for API ${context}.`);
-    }
+    if (apiPrefs) return apiPrefs;
   }
-
   return { mode: "none", warnings };
 };
 

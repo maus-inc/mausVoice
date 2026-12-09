@@ -14,6 +14,7 @@ import { AssemblyAITranscriptionSession } from "./assemblyai-transcription-sessi
 import type { AudioChunkAdmission } from "./audio-chunk-events";
 import { AzureTranscriptionSession } from "./azure-transcription-session";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
+import { instrumentStreamingSession } from "./streaming-session-metrics";
 import { DeepgramTranscriptionSession } from "./deepgram-transcription-session";
 import { ElevenLabsTranscriptionSession } from "./elevenlabs-transcription-session";
 import { GladiaTranscriptionSession } from "./gladia-transcription-session";
@@ -69,16 +70,12 @@ type CloudTranscriptionPlan = {
 const readAzureRegion = (apiKeyId: string): string =>
   getRec(getAppState().apiKeyById, apiKeyId)?.azureRegion || "eastus";
 
-export const supportsOpenAIRealtimeTranscription = (
-  model: string | null,
-): boolean =>
+const supportsOpenAIRealtimeTranscription = (model: string | null): boolean =>
   model == null ||
   model.trim() === "" ||
   isOpenAIRealtimeTranscriptionModel(model);
 
-export const supportsGeminiLiveTranscription = (
-  model: string | null,
-): boolean =>
+const supportsGeminiLiveTranscription = (model: string | null): boolean =>
   model == null ||
   model.trim() === "" ||
   model === GEMINI_LIVE_TRANSCRIPTION_MODEL;
@@ -210,7 +207,7 @@ export const createTranscriptionSession = (
       if (plan.supportsSelection && !plan.supportsSelection(prefs)) {
         return new BatchTranscriptionSession();
       }
-      return plan.build(prefs);
+      return instrumentStreamingSession(plan.build(prefs), prefs.provider);
     }
   }
 
