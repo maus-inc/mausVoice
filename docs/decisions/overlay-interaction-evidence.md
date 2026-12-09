@@ -651,3 +651,35 @@ and mismatched passwords and confirms no repository call; it also verifies the
 valid path. Existing treatment of an empty confirmation is unchanged. The
 fixture uses the preview's local repository, not a live authentication service;
 actual account creation, verification email and native Tauri remain unverified.
+
+## Add term mode focus and switch focus indicator
+
+In Chromium browser preview, activating Replacement with the keyboard moved
+focus from the switch to the newly mounted Original term field. That made
+changing the choice back require navigating to the switch again. Both mode
+changes now retain focus on the switch; Tab proceeds to the active field. A
+component regression test failed before this change and verifies both
+directions, draft retention, and focus on the glossary field after reopening
+in the jsdom harness. In Chromium, the dialog paper, rather than the glossary
+field, had initial focus on open and reopen; this observation is not evidence
+that the field is initially focused in the real app.
+
+After preserving switch focus, the input's focus outline was clipped inside the
+moving switch thumb. The theme now places a 2px focus-visible outline, offset by
+2px, around the stationary track instead. The emitted theme rules have a
+regression test. Chromium keyboard checks covered Add term and Audio at 360 ×
+380 and 800 × 600, in both schemes. The focused track used the theme's dark
+foreground in light mode and light foreground in dark mode. Space on Audio's
+switch disabled only the pill-click slider; Escape returned focus to Audio's
+trigger. In the short window the Audio content scrolls and the first viewport
+does not show the sliders. The screenshots below show the same Add term
+replacement state at 800 × 600 after the focus-retention change, before and
+after the track outline; they are browser-preview captures, not native Tauri:
+
+- [Light before](https://github.com/maus-inc/mausVoice/raw/fcd96f19c4e903e15ad94fcd8dc1404fdc6fb047/docs/assets/437/switch-focus-before-light.png)
+- [Light after](https://github.com/maus-inc/mausVoice/raw/fcd96f19c4e903e15ad94fcd8dc1404fdc6fb047/docs/assets/437/switch-focus-after-light.png)
+- [Dark before](https://github.com/maus-inc/mausVoice/raw/fcd96f19c4e903e15ad94fcd8dc1404fdc6fb047/docs/assets/437/switch-focus-before-dark.png)
+- [Dark after](https://github.com/maus-inc/mausVoice/raw/fcd96f19c4e903e15ad94fcd8dc1404fdc6fb047/docs/assets/437/switch-focus-after-dark.png)
+
+No screen reader, Windows high-contrast mode, native window, physical audio
+output, or durable settings write was exercised in this pass.
