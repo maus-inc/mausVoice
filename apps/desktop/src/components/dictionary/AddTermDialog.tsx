@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { ConfirmDialog } from "../common/ConfirmDialog";
 import {
   DialogTitleWithClose,
   useDialogTitleId,
@@ -342,6 +343,8 @@ export const AddTermDialog = ({
   const replacementHintId = useId();
   const paperRef = useRef<HTMLDivElement>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement>(null);
+  const discardAfterExit = useRef(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const form = useAddTermForm({
     open,
     onClose,
@@ -349,78 +352,116 @@ export const AddTermDialog = ({
     onAddReplacement,
   });
 
+  useEffect(() => {
+    if (!open) {
+      setDiscardOpen(false);
+      discardAfterExit.current = false;
+    }
+  }, [open]);
+
+  const requestClose = () => {
+    if (form.glossaryText || form.sourceValue || form.destinationValue) {
+      setDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  };
+
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      maxWidth="xs"
-      fullWidth
-      aria-labelledby={titleId}
-      slotProps={{
-        paper: { ref: paperRef },
-        transition: {
-          onEntered: () => {
-            // The focus trap can win over autoFocus while the dialog opens.
-            // Never override a control the user has already focused.
-            if (document.activeElement === paperRef.current) {
-              glossaryInputRef.current?.focus();
-            }
+    <>
+      <Dialog
+        open={open}
+        onClose={requestClose}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby={titleId}
+        slotProps={{
+          paper: { ref: paperRef },
+          transition: {
+            onEntered: () => {
+              // The focus trap can win over autoFocus while the dialog opens.
+              // Never override a control the user has already focused.
+              if (document.activeElement === paperRef.current) {
+                glossaryInputRef.current?.focus();
+              }
+            },
           },
-        },
-      }}
-    >
-      <DialogTitleWithClose onClose={onClose} titleId={titleId}>
-        <FormattedMessage defaultMessage="Add term" />
-      </DialogTitleWithClose>
+        }}
+      >
+        <DialogTitleWithClose onClose={requestClose} titleId={titleId}>
+          <FormattedMessage defaultMessage="Add term" />
+        </DialogTitleWithClose>
 
-      <DialogContent>
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", textWrap: "pretty" }}
-        >
-          {form.isReplacement ? (
-            <FormattedMessage defaultMessage="Replace one word or phrase with another whenever mausVoice hears it." />
-          ) : (
-            <FormattedMessage defaultMessage="Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line." />
-          )}
-        </Typography>
+        <DialogContent>
+          <Typography
+            variant="body2"
+            sx={{ color: "text.secondary", textWrap: "pretty" }}
+          >
+            {form.isReplacement ? (
+              <FormattedMessage defaultMessage="Replace one word or phrase with another whenever mausVoice hears it." />
+            ) : (
+              <FormattedMessage defaultMessage="Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line." />
+            )}
+          </Typography>
 
-        <ReplacementModeToggle
-          checked={form.isReplacement}
-          onChange={form.setIsReplacement}
-          labelId={replacementId}
-          hintId={replacementHintId}
-        />
-
-        <ModeFields
-          isReplacement={form.isReplacement}
-          autoFocusGlossary={form.autoFocusGlossary}
-          glossaryInputRef={glossaryInputRef}
-          sourceValue={form.sourceValue}
-          destinationValue={form.destinationValue}
-          glossaryText={form.glossaryText}
-          onSourceChange={form.setSourceValue}
-          onDestinationChange={form.setDestinationValue}
-          onGlossaryChange={form.setGlossaryText}
-        />
-      </DialogContent>
-
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button variant="text" onClick={onClose}>
-          <FormattedMessage defaultMessage="Cancel" />
-        </Button>
-        <Button
-          variant="contained"
-          startIcon={<Check size={18} strokeWidth={1.9} aria-hidden />}
-          onClick={form.save}
-          disabled={!form.canSave}
-        >
-          <AddButtonLabel
-            isReplacement={form.isReplacement}
-            termCount={form.glossaryTerms.length}
+          <ReplacementModeToggle
+            checked={form.isReplacement}
+            onChange={form.setIsReplacement}
+            labelId={replacementId}
+            hintId={replacementHintId}
           />
-        </Button>
-      </DialogActions>
-    </Dialog>
+
+          <ModeFields
+            isReplacement={form.isReplacement}
+            autoFocusGlossary={form.autoFocusGlossary}
+            glossaryInputRef={glossaryInputRef}
+            sourceValue={form.sourceValue}
+            destinationValue={form.destinationValue}
+            glossaryText={form.glossaryText}
+            onSourceChange={form.setSourceValue}
+            onDestinationChange={form.setDestinationValue}
+            onGlossaryChange={form.setGlossaryText}
+          />
+        </DialogContent>
+
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="text" onClick={requestClose}>
+            <FormattedMessage defaultMessage="Cancel" />
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<Check size={18} strokeWidth={1.9} aria-hidden />}
+            onClick={form.save}
+            disabled={!form.canSave}
+          >
+            <AddButtonLabel
+              isReplacement={form.isReplacement}
+              termCount={form.glossaryTerms.length}
+            />
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <ConfirmDialog
+        isOpen={open && discardOpen}
+        title={<FormattedMessage defaultMessage="Discard changes?" />}
+        content={
+          <FormattedMessage defaultMessage="You have unsaved changes. Closing now loses them." />
+        }
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={() => {
+          discardAfterExit.current = true;
+          setDiscardOpen(false);
+        }}
+        onExited={() => {
+          if (discardAfterExit.current) {
+            discardAfterExit.current = false;
+            onClose();
+          }
+        }}
+        cancelButtonProps={{ autoFocus: true }}
+        confirmLabel={<FormattedMessage defaultMessage="Discard" />}
+        confirmButtonProps={{ color: "warning" }}
+      />
+    </>
   );
 };

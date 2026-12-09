@@ -235,3 +235,137 @@ it("moves focus from the dialog paper to the term field after entry without stea
     host.remove();
   }
 });
+
+it("asks before discarding drafts from either mode and keeps them when cancelled", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  try {
+    await act(async () => {
+      root.render(
+        <AddTermDialog
+          open
+          onClose={onClose}
+          onAddGlossaryTerms={() => {}}
+          onAddReplacement={() => {}}
+        />,
+      );
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const glossary = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(glossary, "a draft");
+    const toggle = dialog.querySelector<HTMLInputElement>('[role="switch"]')!;
+    act(() => toggle.click());
+    setFieldValue(
+      dialog.querySelector<HTMLInputElement>(
+        'input[placeholder="What you say"]',
+      )!,
+      "original draft",
+    );
+    act(() => {
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Discard changes?");
+    const confirm = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((element) => element.textContent?.includes("Discard changes?"))!;
+    act(() => {
+      [...confirm.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Cancel")!
+        .click();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      dialog.querySelector<HTMLInputElement>(
+        'input[placeholder="What you say"]',
+      )?.value,
+    ).toBe("original draft");
+    act(() => toggle.click());
+    expect(
+      dialog.querySelector<HTMLTextAreaElement>("textarea:not([aria-hidden])")
+        ?.value,
+    ).toBe("a draft");
+    act(() => {
+      [...dialog.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Cancel")!
+        .click();
+    });
+    expect(document.body.textContent).toContain("Discard changes?");
+    const reopened = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((element) => element.textContent?.includes("Discard changes?"))!;
+    act(() => {
+      [...reopened.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Discard")!
+        .click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it.each(["Cancel", "close", "backdrop"])(
+  "asks before discarding a draft on %s",
+  async (method) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const onClose = vi.fn();
+    try {
+      await act(async () => {
+        root.render(
+          <AddTermDialog
+            open
+            onClose={onClose}
+            onAddGlossaryTerms={() => {}}
+            onAddReplacement={() => {}}
+          />,
+        );
+      });
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      setFieldValue(
+        dialog.querySelector<HTMLTextAreaElement>(
+          "textarea:not([aria-hidden])",
+        )!,
+        "draft",
+      );
+      if (method === "backdrop") {
+        const backdrop = dialog
+          .closest(".MuiDialog-root")!
+          .querySelector<HTMLElement>(".MuiBackdrop-root")!;
+        act(() => {
+          backdrop.dispatchEvent(
+            new MouseEvent("mousedown", { bubbles: true }),
+          );
+          backdrop.click();
+        });
+      } else {
+        const button =
+          method === "Cancel"
+            ? [...dialog.querySelectorAll("button")].find(
+                (item) => item.textContent?.trim() === "Cancel",
+              )!
+            : dialog.querySelector<HTMLButtonElement>(
+                'button[aria-label="Close"]',
+              )!;
+        act(() => button.click());
+      }
+      expect(onClose).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("Discard changes?");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);

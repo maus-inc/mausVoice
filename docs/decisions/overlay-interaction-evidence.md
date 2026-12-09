@@ -705,3 +705,22 @@ ensure stop/restart synchronization before treating rollback as verified.
 Native Tauri verification is blocked in this environment by the vendor
 integrity failures described above; the browser preview and tests with the
 unverified extracted sysroot are not substitutes for that verification.
+
+## Add term draft protection
+
+A browser-preview check found that Escape closed Add term and discarded typed
+text without warning. Dismissing a non-empty draft now opens the existing
+confirmation pattern for Escape, backdrop, close and Cancel. Cancelling the
+confirmation keeps drafts in both modes; confirming discard closes the parent
+only after the nested dialog exits, so focus can return to the original trigger.
+Saving and closing a clean form still use their existing paths. Regression tests
+cover both modes and each dismissal route. Chromium checks at 360 × 380 and
+800 × 600 in both schemes confirmed draft retention, discard and trigger focus
+restoration. The confirmation fit both viewports. In Chromium, its paper rather
+than its Cancel button initially received focus despite the button's autofocus;
+this shared confirmation behaviour remains a separate accessibility gap.
+
+A 12.47-second dark browser-preview GIF records initial focus, typing, the
+mode switch, confirmation, cancellation and discard. The validator passed its
+motion, captions and three click-position checks. Its sampled frames and named
+screenshots were inspected; this is not evidence of native persistence.
