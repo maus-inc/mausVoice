@@ -4,20 +4,30 @@ import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
 import { createDefaultPreferences } from "./user.actions";
 
-const { prefsRepoMock, requestAdminRelaunchMock, quitAppMock, loggerMock } =
-  vi.hoisted(() => ({
-    prefsRepoMock: {
-      getUserPreferences: vi.fn(),
-    },
-    requestAdminRelaunchMock: vi.fn(),
-    quitAppMock: vi.fn(() => Promise.resolve(undefined)),
-    loggerMock: {
-      info: vi.fn(),
-      warning: vi.fn(),
-      error: vi.fn(),
-      verbose: vi.fn(),
-    },
-  }));
+const {
+  prefsRepoMock,
+  requestAdminRelaunchMock,
+  quitAppMock,
+  loggerMock,
+  surfaceMainWindowMock,
+} = vi.hoisted(() => ({
+  prefsRepoMock: {
+    getUserPreferences: vi.fn(),
+  },
+  requestAdminRelaunchMock: vi.fn(),
+  quitAppMock: vi.fn(() => Promise.resolve(undefined)),
+  loggerMock: {
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    verbose: vi.fn(),
+  },
+  surfaceMainWindowMock: vi.fn(() => Promise.resolve(true)),
+}));
+
+vi.mock("../utils/window.utils", () => ({
+  surfaceMainWindow: () => surfaceMainWindowMock(),
+}));
 
 vi.mock("../repos", () => ({
   getUserPreferencesRepo: () => prefsRepoMock,
@@ -181,6 +191,118 @@ describe("runStartupElevationPreflight", () => {
     expect(loggerMock.warning).toHaveBeenCalled();
   });
 
+  it("shows the decline dialog on screen, not behind a hidden window", async () => {
+    // Auto-launch and the start-minimized preference both begin with the
+    // dashboard hidden. The dialog is the only thing the person can act on, so
+    // opening it has to bring the window forward.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+
+    await runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+
+    await vi.waitFor(() => {
+      expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(true);
+    });
+    expect(surfaceMainWindowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues without elevation when the window cannot be shown", async () => {
+    // A dialog the person cannot see would hold the gate forever. Falling back
+    // to the dialog's own default is the only outcome that keeps the app usable.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+    surfaceMainWindowMock.mockResolvedValueOnce(false);
+
+    await runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+
+    await vi.waitFor(() => {
+      expect(getAppState().settings.elevationStartupPending).toBe(false);
+    });
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+    expect(loggerMock.error).toHaveBeenCalled();
+  });
+
+  it("does not open the dialog once startup has stopped waiting", async () => {
+    // Surfacing is a round trip. If the startup watchdog lets the launch
+    // continue while it is in flight, the dialog would ask about a prompt this
+    // run has already moved past.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+    let resolveSurface: (surfaced: boolean) => void = () => {};
+    surfaceMainWindowMock.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveSurface = resolve;
+      }),
+    );
+
+    const preflight = runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+    await vi.waitFor(() => {
+      expect(surfaceMainWindowMock).toHaveBeenCalled();
+    });
+
+    releaseElevationStartupGate();
+    resolveSurface(true);
+    await preflight;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+  });
+
+  it("continues unelevated when showing the window never settles", async () => {
+    // The launch is gated on this pre-flight, so a surface call that hangs must
+    // not hold it: it counts as not shown and the launch carries on.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+    surfaceMainWindowMock.mockReturnValueOnce(new Promise<boolean>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const preflight = runStartupElevationPreflight({
+        isMainWindow: true,
+        platform: "windows",
+      });
+      await vi.advanceTimersByTimeAsync(16_000);
+      await preflight;
+
+      expect(getAppState().settings.elevationStartupPending).toBe(false);
+      expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+      expect(loggerMock.warning).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not surface the window for a relaunch that is not declined", async () => {
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("success");
+
+    await runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+    expect(surfaceMainWindowMock).not.toHaveBeenCalled();
+  });
+
   it("holds the gate on cancelled so Launch normally owns the release", async () => {
     prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
       prefsWithAdmin(true),
@@ -196,7 +318,9 @@ describe("runStartupElevationPreflight", () => {
     expect(getAppState().settings.elevationStartupPending).toBe(true);
     // The pre-flight is the decline dialog's owner: only it knows the result
     // arrived while the gate was still being held for it.
-    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(true);
+    await vi.waitFor(() => {
+      expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(true);
+    });
 
     launchNormallyAfterElevationDecline();
     expect(getAppState().settings.elevationStartupPending).toBe(false);
