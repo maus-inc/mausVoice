@@ -114,6 +114,7 @@ describe("preferences round-trip", () => {
       pillResetMonitorStrategy: "cursor" as const,
       pillPlacement: "top" as const,
       alwaysRequestAdminOnStartup: true,
+      startMinimized: true,
       handsFreeDelayMs: 2500,
     };
 
@@ -162,6 +163,29 @@ describe("autoLearnDictionaryEnabled preference", () => {
 
     const saved = toLocalPreferences(loaded);
     expect(saved.autoLearnDictionaryEnabled).toBe(false);
+  });
+});
+
+describe("startMinimized preference", () => {
+  it("defaults to false when the local row omits the field", () => {
+    // Every install that predates the preference reads it as off, which is how
+    // those installs already launched.
+    const loaded = fromLocalPreferences({
+      ...toLocalPreferences(createDefaultPreferences()),
+      startMinimized: undefined,
+    });
+    expect(loaded.startMinimized).toBe(false);
+  });
+
+  it("preserves an explicit true across a round-trip", () => {
+    const loaded = fromLocalPreferences({
+      ...toLocalPreferences(createDefaultPreferences()),
+      startMinimized: true,
+    });
+    expect(loaded.startMinimized).toBe(true);
+
+    const saved = toLocalPreferences(loaded);
+    expect(saved.startMinimized).toBe(true);
   });
 });
 

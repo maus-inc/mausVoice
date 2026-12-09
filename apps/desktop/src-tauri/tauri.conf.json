@@ -19,6 +19,7 @@
         "minWidth": 800,
         "minHeight": 600,
         "center": true,
+        "visible": false,
         "additionalBrowserArgs": "--disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows",
         "decorations": false,
         "transparent": false
@@ -52,7 +53,7 @@
     "resources": ["resources/*", "binaries/onnxruntime/"],
     "macOS": {
       "hardenedRuntime": true,
-      "minimumSystemVersion": "13.3",
+      "minimumSystemVersion": "13.4",
       "entitlements": "macos/mausVoice.entitlements"
     },
     "windows": {
