@@ -404,6 +404,7 @@ const createOnboardingPreferences = (
   pillResetMonitorStrategy: "current",
   pillPlacement: "bottom",
   alwaysRequestAdminOnStartup: false,
+  startMinimized: false,
   handsFreeDelayMs: DEFAULT_HANDS_FREE_DELAY_MS,
   inDictationStyleSwitchingEnabled: false,
   pillLocateGestureModifier: "none",

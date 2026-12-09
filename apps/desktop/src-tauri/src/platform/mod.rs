@@ -44,6 +44,10 @@ pub mod uia_text_field;
 
 pub mod audio_stage;
 
+// The surfacing rule is pure data and is tested on every platform, so it is not
+// `cfg`-gated either.
+pub mod window_surface;
+
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "linux")]

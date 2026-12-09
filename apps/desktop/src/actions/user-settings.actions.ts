@@ -110,6 +110,25 @@ export const setAlwaysRequestAdminOnStartup = async (
   );
 };
 
+/**
+ * Sets whether mausVoice starts with the dashboard hidden.
+ *
+ * Only the preference is stored. The native startup path reads it before the
+ * renderer loads, so the change applies to the next launch rather than to the
+ * running window, which stays exactly where it is.
+ */
+export const setStartMinimized = async (enabled: boolean): Promise<void> => {
+  await updateUserPreferences(
+    (preferences) => {
+      preferences.startMinimized = enabled;
+    },
+    getIntl().formatMessage({
+      defaultMessage:
+        "Failed to save the start minimized preference. Please try again.",
+    }),
+  );
+};
+
 export const setSpokenCommandsEnabled = async (
   enabled: boolean,
 ): Promise<void> => {

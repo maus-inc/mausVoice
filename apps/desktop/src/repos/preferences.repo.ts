@@ -72,6 +72,7 @@ type LocalUserPreferences = {
   pillPlacement?: Nullable<string>;
   updateChannel?: Nullable<string>;
   alwaysRequestAdminOnStartup?: boolean;
+  startMinimized?: boolean;
   preserveAudioOnFailure?: boolean;
   handsFreeDelayMs?: Nullable<number>;
   autoLearnDictionaryEnabled?: boolean;
@@ -258,6 +259,7 @@ const fromLocalOutputPreferences = (preferences: LocalUserPreferences) => ({
   pillPlacement: normalizePillPlacement(preferences.pillPlacement),
   updateChannel: normalizeUpdateChannel(preferences.updateChannel),
   alwaysRequestAdminOnStartup: orFalse(preferences.alwaysRequestAdminOnStartup),
+  startMinimized: orFalse(preferences.startMinimized),
   preserveAudioOnFailure: preferences.preserveAudioOnFailure ?? true,
   handsFreeDelayMs: preferences.handsFreeDelayMs ?? null,
   expansionFlags: preferences.expansionFlags ?? "{}",
@@ -340,6 +342,7 @@ const toLocalOutputPreferences = (preferences: UserPreferences) => ({
   pillPlacement: orValue(preferences.pillPlacement, "bottom"),
   updateChannel: orValue(preferences.updateChannel, "stable"),
   alwaysRequestAdminOnStartup: orFalse(preferences.alwaysRequestAdminOnStartup),
+  startMinimized: orFalse(preferences.startMinimized),
   preserveAudioOnFailure: preferences.preserveAudioOnFailure ?? true,
   handsFreeDelayMs: orNull(preferences.handsFreeDelayMs),
   expansionFlags: preferences.expansionFlags ?? "{}",

@@ -24,17 +24,7 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 gtk_window.set_keep_above(true);
                 gtk_window.set_keep_above(false);
 
-                if let Err(err) = window_for_handle.unminimize() {
-                    log::error!("Failed to unminimize window: {err}");
-                }
-                if let Err(err) = window_for_handle.show() {
-                    log::error!("Failed to show window: {err}");
-                }
-                if let Err(err) = window_for_handle.set_focus() {
-                    log::error!("Failed to focus window: {err}");
-                }
-
-                Ok(())
+                crate::platform::window_surface::finish_surface(&window_for_handle)
             })();
 
             let _ = tx.send(result);
