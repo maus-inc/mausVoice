@@ -9,7 +9,7 @@ const localesDir = path.join(desktopRoot, "src", "i18n", "locales");
 const englishLocalePath = path.join(localesDir, "en.json");
 
 const formatjsCommand =
-  'npx --no-install formatjs extract "src/**/*.{ts,tsx}" --ignore "src/**/*.d.ts" --out-file src/i18n/locales/en.json --format ./scripts/formatjs-formatter.mjs --id-interpolation-pattern "[sha1:contenthash:base64:6]"';
+  'npx --no-install formatjs extract "src/**/*.{ts,tsx}" --ignore "src/**/*.d.ts" --out-file src/i18n/locales/en.json --format ./scripts/formatjs-formatter.mjs --id-interpolation-pattern "auto_[sha1:contenthash:base64:6]"';
 
 async function readJson(filePath) {
   const content = await readFile(filePath, "utf8");

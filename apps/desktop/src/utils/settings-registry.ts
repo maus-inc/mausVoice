@@ -302,9 +302,14 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "activity",
       "transcribing",
     ],
+    // The key is this row's message id, so the title keeps its wording: a
+    // rename here would make the row unfindable. The aliases carry the plainer
+    // words a person searches with instead.
     show_pill_position_with_modifier_double_tap: [
       "find pill",
       "locate pill",
+      "point pill",
+      "flash pill",
       "alt",
       "alternate",
       "option",
@@ -316,6 +321,14 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "disabled",
     ],
     reset_pill_position: ["pill monitor", "move pill"],
+    pill_boundary_deformation: [
+      "edge",
+      "window edge",
+      "squeeze",
+      "deform",
+      "shape",
+      "lean",
+    ],
   }),
   ...settingsForGroup("appearance", "menu_bar", {
     show_menu_bar_icon: ["tray", "menu bar", "taskbar"],

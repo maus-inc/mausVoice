@@ -144,7 +144,10 @@ export default function AppearanceSettingsPage() {
           <SettingRow
             settingKey="show_pill_position_with_modifier_double_tap"
             title={
-              <FormattedMessage defaultMessage="Point out the pill with a double-tap" />
+              <FormattedMessage
+                id="show_pill_position_with_modifier_double_tap"
+                defaultMessage="Point out the pill with a double-tap"
+              />
             }
             description={
               <FormattedMessage defaultMessage="Double-tap the chosen key to make the pill show where it is." />
@@ -195,7 +198,12 @@ export default function AppearanceSettingsPage() {
         />
         <SettingToggleRow
           settingKey="pill_boundary_deformation"
-          title={<FormattedMessage defaultMessage="Give way at window edges" />}
+          title={
+            <FormattedMessage
+              id="pill_boundary_deformation"
+              defaultMessage="Give way at window edges"
+            />
+          }
           description={
             <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
           }
