@@ -890,6 +890,16 @@ async setPhase(phase: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Forwards the user's window-boundary preference to the native pill.
+ * 
+ * Off returns the pill to its pre-feature shape: the body stops squeezing and
+ * leaning, and nothing else changes. The value is a bool, so unlike the loading
+ * indicator there is no accept-list to validate.
+ */
+async setPillBoundaryDeformation(enabled: boolean) : Promise<null> {
+    return await TAURI_INVOKE("set_pill_boundary_deformation", { enabled });
+},
 async setPillPlacement(placement: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_pill_placement", { placement }) };
