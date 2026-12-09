@@ -162,6 +162,20 @@ impl From<ApiKey> for ApiKeyView {
     }
 }
 
+impl ApiKeyView {
+    pub fn with_credential_state(
+        mut self,
+        key: Option<String>,
+        status: ApiKeyCredentialStatus,
+        issue: Option<ApiKeyCredentialIssue>,
+    ) -> Self {
+        self.key_full = key;
+        self.credential_status = status;
+        self.credential_issue = issue;
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{validate_custom_streaming_config_size, MAX_CUSTOM_STREAMING_CONFIG_BYTES};
@@ -179,19 +193,5 @@ mod tests {
             validate_custom_streaming_config_size(Some(&oversized)),
             Err("Custom streaming configuration must not exceed 64 KiB.".to_string())
         );
-    }
-}
-
-impl ApiKeyView {
-    pub fn with_credential_state(
-        mut self,
-        key: Option<String>,
-        status: ApiKeyCredentialStatus,
-        issue: Option<ApiKeyCredentialIssue>,
-    ) -> Self {
-        self.key_full = key;
-        self.credential_status = status;
-        self.credential_issue = issue;
-        self
     }
 }
