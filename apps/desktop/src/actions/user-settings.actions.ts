@@ -337,7 +337,7 @@ export const setPillBoundaryDeformation = async (
     },
     getIntl().formatMessage({
       defaultMessage:
-        "Failed to save pill boundary deformation preference. Please try again.",
+        "Failed to save the window edge setting. Please try again.",
     }),
   );
 };

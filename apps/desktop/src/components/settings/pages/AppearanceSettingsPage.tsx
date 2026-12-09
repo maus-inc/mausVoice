@@ -1,4 +1,5 @@
 import {
+  FoldHorizontal,
   Locate,
   Monitor,
   PanelTop,
@@ -163,11 +164,11 @@ export default function AppearanceSettingsPage() {
         <PillLoadingIndicatorSetting />
         <SettingToggleRow
           settingKey="pill_boundary_deformation"
-          title={<FormattedMessage defaultMessage="Deform at window edges" />}
+          title={<FormattedMessage defaultMessage="Give way at window edges" />}
           description={
-            <FormattedMessage defaultMessage="The pill squeezes and leans when it meets the edge of a window on screen. Turn this off to keep the pill's shape fixed; dragging and clicking are unaffected." />
+            <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
           }
-          icon={<AppWindow {...settingGlyphProps} />}
+          icon={<FoldHorizontal {...settingGlyphProps} />}
           checked={pillBoundaryDeformation}
           onChange={handleTogglePillBoundaryDeformation}
         />
