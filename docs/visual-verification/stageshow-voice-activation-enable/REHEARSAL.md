@@ -6,7 +6,7 @@ Gold copied: `examples/form-error` (validation with a Collapse callout and a set
 
 Changed from the gold: content (the dictation settings turn-on step), the failure path (the product's real state in the browser preview), and the dialog framing.
 
-Gate: `node scripts/film.mjs "<preview>/?capture=voice-activation-enable" --select '#example' --gate` run from a `/tmp` copy. Last run: `rehearsal passed`. The film reported `inconclusive` because 14 sampling gaps exceeded 27 ms on this sandbox's CPU; motion in those gaps was not judged. The contact sheet was read frame by frame.
+Gate: `node scripts/film.mjs "<preview>/?capture=voice-activation-enable" --select '#example' --gate` run from a `/tmp` copy. Last run (final): `rehearsal passed`, with no layout or target faults. The film reported `inconclusive` because 14 sampling gaps exceeded 27 ms on this sandbox's CPU; motion in those gaps was not judged. The contact sheet was read frame by frame.
 
 Faults found by the first gate run and fixed:
 - Unsized text (16 px baseline): sized to 13, 12 and 15 px.
@@ -15,7 +15,8 @@ Faults found by the first gate run and fixed:
 - Clipped and uneven callout text: now `Text wrap`.
 - Pop-in: the callout now enters through `Collapse reveal="drop"`.
 - Missing target: a `Done` target was added for the cursor.
+- Empty lower third: the card now fills the window. A second gate run found the card 43 px over its box, which moved the Done button. Spacing was tightened until the layout and Done-position lines cleared.
 
-Frames looked at: the whole contact sheet (36 frames at 500 ms). The switch turns on, the callout drops in, the cursor lands on Done. Open for a fresh-eye review: the lower third of the card is empty in every frame, which may read as unfinished.
+Frames looked at: the whole contact sheet (36 frames at 500 ms). The switch turns on, the callout drops in, the cursor lands on Done. The lower-third empty band seen in the first contact sheet is fixed; the final sheet was read frame by frame. Open for a fresh-eye review by a person.
 
 Not checked: 390 px compact width, dark theme, and reduced motion.
