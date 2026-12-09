@@ -416,6 +416,24 @@ The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
 
+## Settings row selects
+
+A source search found three current `SettingSelect` consumers: Dictation
+language on the Dictation page, and Pill position modifier and Loading indicator
+on the Appearance page. In Chromium preview, each exposed a distinct accessible
+name and opened with Space. At 360 × 380 and 800 × 600 in both verified colour
+schemes, Escape closed the menu and returned focus; ArrowDown and Enter selected
+the next option and updated the preview control. Pointer selection also updated
+each control and returned focus at 360 × 380 in both schemes. In the short
+window, Home and End reached the first and last options; the long language menu
+scrolled its paper to reveal the last item. The three short-window dark captures,
+the short-window light language capture, and two larger light captures were
+visually inspected. The preview's floating eye control overlaps the lower-right
+edge of some menus, so those pictures do not establish an unobscured native view.
+The indicator used reduced-motion still previews. These are preview interactions,
+not evidence of native pill behavior, durable writes, every locale, or every
+other direct select in settings.
+
 ## Theme selection menu
 
 The title-bar theme selector was not present in the browser preview route. In a
