@@ -346,8 +346,8 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
 /// not touch transcription.
 pub fn notify_pill_boundary_deformation(app: &tauri::AppHandle, enabled: bool) {
     if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg = serde_json::json!({ "type": "boundary_deformation", "enabled": enabled })
-            .to_string();
+        let msg =
+            serde_json::json!({ "type": "boundary_deformation", "enabled": enabled }).to_string();
         if let Err(err) = pill.send(&msg) {
             log::error!("Failed to notify pill of boundary deformation: {err}");
         }

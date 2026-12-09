@@ -2535,6 +2535,102 @@ describe("window press tie-break", () => {
   });
 });
 
+describe("the window-boundary feature is switchable", () => {
+  it("gates the three reads that carry the feature out of the rig", () => {
+    // Off has to mean the pill as it was before the feature, not "draw nothing".
+    // The influence feeds the body plan (and through it the hit region and the
+    // re-home), the lean feeds the silhouette, and `leaning` feeds the redraw gate --
+    // so a gate on fewer than all three leaves part of the effect running. Each is
+    // asserted with the guard adjacent, because the same function name appears in a
+    // second `impl` block on `BoundaryInfluence` that must not be gated.
+    const boundary = read("packages/rust_pill_shared/src/boundary.rs");
+    // `influence` and `lean` are defined twice: once on `BoundaryInfluence`, which is a
+    // pure description of a measurement and must NOT be gated, and once on
+    // `BoundaryRig`, which is the live one. Start the search at the rig's `impl` so a
+    // gate on the wrong one cannot satisfy this.
+    const rig = boundary.slice(boundary.indexOf("impl BoundaryRig {"));
+    assert.ok(rig.length > 0, "the rig impl is missing");
+    for (const [name, guard] of [
+      ["pub fn influence(&self) -> BoundaryInfluence", "return BoundaryInfluence::at_rest();"],
+      ["pub fn lean(&self) -> (f64, f64)", "return (0.0, 0.0);"],
+      ["pub fn leaning(&self) -> bool", "return false;"],
+    ]) {
+      const at = rig.indexOf(name);
+      assert.ok(at > 0, `${name} is missing from the rig`);
+      const body = rig.slice(at, at + 400);
+      assert.match(
+        body,
+        /!self\.enabled\.get\(\)/,
+        `${name} does not check the switch`,
+      );
+      assert.ok(
+        body.includes(guard),
+        `${name} does not fall back to the identity when switched off`,
+      );
+    }
+  });
+
+  it("leaves the monitor-crossing deformation out of the switch", () => {
+    // The seam squish predates this feature and comes from `CrossingDeform`, not the
+    // rig. Turning off window boundaries must not stop the pill responding to a
+    // display edge, so the gate must not reach `crossing_deform`.
+    const boundary = read("packages/rust_pill_shared/src/boundary.rs");
+    const gate = boundary.slice(
+      boundary.indexOf("fn crossing_deform(&self)"),
+      boundary.indexOf("fn crossing_deform(&self)") + 300,
+    );
+    assert.doesNotMatch(gate, /enabled/, "the toggle reached the monitor crossing");
+  });
+
+  it("reads a missing preference as on at every layer", () => {
+    // Absence must mean on in all four places it can occur, or the feature silently
+    // disappears for a row written before the column, a payload from an older
+    // desktop, or a query that does not select it.
+    assert.match(
+      read("apps/desktop/src-tauri/src/domain/preferences.rs"),
+      /fn default_pill_boundary_deformation\(\) -> bool \{\s*true/,
+      "the serde default does not keep the feature",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/db/preferences_queries.rs"),
+      /pill_boundary_deformation:[\s\S]{0,160}?\.unwrap_or\(true\)/,
+      "a row without the column would lose the feature",
+    );
+    assert.match(
+      read("apps/desktop/src/repos/preferences.repo.ts"),
+      /pillBoundaryDeformation: orTrue\(/,
+      "the wire type would read absence as off",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/db/migrations/102_pill_boundary_deformation.sql"),
+      /DEFAULT TRUE/,
+      "the column would not default on",
+    );
+  });
+
+  it("pushes the preference to all three platforms", () => {
+    // The pill is a child process on Windows and Linux and in-process on macOS, so
+    // the two paths are separate modules and both have to carry the message.
+    assert.match(
+      read("apps/desktop/src-tauri/src/pill_process.rs"),
+      /"type": "boundary_deformation"/,
+      "the child-process pill is never told",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/platform/macos/overlay.rs"),
+      /InMessage::BoundaryDeformation \{ enabled \}/,
+      "the in-process macOS pill is never told",
+    );
+    for (const name of ["gtk", "macos", "windows"]) {
+      assert.match(
+        read(`packages/rust_${name}_pill/src/${name === "macos" ? "app" : "pill"}.rs`),
+        /InMessage::BoundaryDeformation \{ enabled \} =>[\s\S]{0,120}?set_enabled\(enabled\)/,
+        `${name}: the message is accepted and ignored`,
+      );
+    }
+  });
+});
+
 describe("pill body hit region", () => {
   it("tests the painted silhouette, not the deformed bounding box", () => {
     // `bounds_rect()` is the axis-aligned box around the *deformed* contour, so it is a
