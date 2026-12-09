@@ -2168,6 +2168,23 @@ fn end_gesture_latches(state: &PillState, gesture: ReleaseGesture) {
     state.release_was_dragging.set(gesture.was_dragging);
     state.release_decided.set(true);
     state.press_began_on_body.set(false);
+    // A press that *was* offered a drag and lost the offer mid-press is a refused
+    // gesture, and the refusal has to be recorded here rather than left to the hold tick.
+    // `tick_long_press` sets `drag_cancelled` when it finds the pill undraggable, but it
+    // only runs while the button is still down. The backstop polls the button mask and
+    // can reach this teardown with the button already up, and then that tick never runs:
+    // `drag_cancelled` stays clear, an unmoved release passes `release_is_a_click`, and a
+    // press the pill had just declined to move dispatches a body click that stops or
+    // resumes a take. This is the one place every path ends a gesture, which is what
+    // makes it the right one to ask -- and the reason the hold tick's copy cannot cover
+    // it.
+    //
+    // Only for a press that was offered a drag. `ClickOnly` is the press that stops a
+    // take, and it is *supposed* to click; refusing it here would be the bug the arm
+    // exists to prevent.
+    if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+        state.drag_cancelled.set(true);
+    }
     // The request belonged to the gesture too, and this is the common teardown --
     // every path that ends a drag runs through here, after the last held sample has
     // been flushed above. Nothing replaces it once no drag frame runs, so a leftover
