@@ -757,8 +757,8 @@ fn run(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn process_segment(
-    app: &AppHandle,
+fn process_segment<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
@@ -843,8 +843,8 @@ fn span_to_sample(segment: &VoiceActivationSegment, seconds: f64) -> u64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_wake(
-    app: &AppHandle,
+fn handle_wake<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
@@ -944,8 +944,8 @@ fn pending_stop_in_segment(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_stop(
-    app: &AppHandle,
+fn handle_stop<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     segment: &VoiceActivationSegment,
@@ -1133,7 +1133,11 @@ fn reduce_event(
 }
 
 /// Emits the renderer events for a set of effects.
-fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Effect]) {
+fn emit_effects<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    machine: &VoiceActivationMachine,
+    effects: &[Effect],
+) {
     for &effect in effects {
         let payload = match effect {
             Effect::StartDictation { keep_from_sample } => ActivationEvent {
@@ -1183,8 +1187,8 @@ fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Ef
     }
 }
 
-fn publish(
-    app: &AppHandle,
+fn publish<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     event: VaEvent,
@@ -1197,10 +1201,13 @@ fn publish(
 mod tests {
     use super::{
         accepted_stop_boundary, capture_is_excluded, map_device, phrase_span_seconds, plan_gap,
-        prune_maps, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan,
-        Sensitivity, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
-        VoiceActivationSegment,
+        process_segment, prune_maps, should_recover, CaptureTimeline, ChunkMap, Effect,
+        FailureCounter, GapPlan, Sensitivity, UnavailableReason, VaEvent, VaState,
+        VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
     };
+    use crate::voice_activation::client::VoiceActivationToken;
+    use crate::voice_activation::ring::DetectionRing;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     fn guard() -> Duration {
@@ -1435,5 +1442,103 @@ mod tests {
         prune_maps(&mut maps, 481_600);
         assert_eq!(maps.len(), 1);
         assert_eq!(maps[0].sidecar_start, 480_000);
+    }
+
+    /// A recorder that reports the given recording state and does nothing else.
+    struct RecordingState(bool);
+
+    impl crate::platform::Recorder for RecordingState {
+        fn start(
+            &self,
+            _: Option<crate::platform::LevelCallback>,
+            _: Option<crate::platform::ChunkCallback>,
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            Ok(())
+        }
+        fn stop(&self) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>> {
+            Err("not used".into())
+        }
+        fn pause(&self) -> Result<(), Box<dyn std::error::Error>> {
+            Ok(())
+        }
+        fn resume(&self) -> Result<(), Box<dyn std::error::Error>> {
+            Ok(())
+        }
+        fn is_recording(&self) -> bool {
+            self.0
+        }
+    }
+
+    /// Runs one wake-bearing segment through `process_segment` and returns the
+    /// machine state before and after, so a test can see whether the wake was
+    /// applied.
+    fn run_wake_segment(recording: bool) -> (VaState, VaState) {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let origin = Instant::now();
+        let mut machine = VoiceActivationMachine::new(Sensitivity::Balanced);
+        machine.reduce(VaEvent::Enable, origin);
+        machine.reduce(VaEvent::Ready, origin);
+        let before = machine.state();
+        let state = Arc::new(Mutex::new(before));
+        let segment = VoiceActivationSegment {
+            start_sample: 0,
+            end_sample: 16_000,
+            text: "hey maus".to_owned(),
+            tokens: vec![
+                VoiceActivationToken {
+                    text: "\u{2581}hey".to_owned(),
+                    start: 0.0,
+                    end: 0.4,
+                },
+                VoiceActivationToken {
+                    text: "\u{2581}maus".to_owned(),
+                    start: 0.4,
+                    end: 0.8,
+                },
+            ],
+        };
+        let maps = vec![ChunkMap {
+            sidecar_start: 0,
+            sidecar_len: 16_000,
+            device_start: 0,
+            device_len: 16_000,
+        }];
+        let ring = DetectionRing::new(TARGET_RATE, 2.0);
+        let recorder = RecordingState(recording);
+        process_segment(
+            &handle,
+            &state,
+            &mut machine,
+            &recorder,
+            TARGET_RATE,
+            1,
+            &segment,
+            &maps,
+            &ring,
+            "hey maus",
+            "stop listening",
+            0,
+            16_000,
+        );
+        (before, machine.state())
+    }
+
+    #[test]
+    fn a_wake_is_ignored_while_a_manual_take_records() {
+        // A transcription that started before a manual take must not toggle
+        // the user's own recording. The control below shows the same segment
+        // does wake when nothing is recording, so the guard is what stops it.
+        let (before, after) = run_wake_segment(true);
+        assert_eq!(after, before, "a manual take must not be disturbed");
+    }
+
+    #[test]
+    fn the_same_wake_is_applied_when_nothing_is_recording() {
+        let (before, after) = run_wake_segment(false);
+        assert_ne!(
+            after, before,
+            "control: the segment must wake when idle, before={before:?} after={after:?}"
+        );
     }
 }
