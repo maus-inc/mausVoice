@@ -652,6 +652,7 @@ const useSenderSettings = ({
 }): SenderSettings => {
   const intl = useIntl();
   const [testBusy, setTestBusy] = useState(false);
+  const testBusyRef = useRef(false);
 
   const handleToggleRemoteOutput = async (
     event: ChangeEvent<HTMLInputElement>,
@@ -699,16 +700,18 @@ const useSenderSettings = ({
       showErrorSnackbar("Select a paired receiver first.");
       return;
     }
-    if (testBusy) {
+    if (testBusyRef.current) {
       return;
     }
 
+    testBusyRef.current = true;
     setTestBusy(true);
     try {
       await sendRemoteTestOutput(remoteTargetDeviceId);
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      testBusyRef.current = false;
       setTestBusy(false);
     }
   };

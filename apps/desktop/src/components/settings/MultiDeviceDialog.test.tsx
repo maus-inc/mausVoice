@@ -301,3 +301,130 @@ it("guards invite pairing against duplicate submission and permits retry", async
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   }
 });
+
+it("sends only one transport test before the busy state renders and permits retry", async () => {
+  const actions = await import("../../actions/remote-output.actions");
+  let rejectSend: ((error: Error) => void) | undefined;
+  const send = vi.spyOn(actions, "sendRemoteTestOutput").mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectSend = reject;
+      }),
+  );
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+    draft.userPrefs = {
+      remoteOutputEnabled: true,
+      remoteTargetDeviceId: "device-1",
+    } as NonNullable<typeof draft.userPrefs>;
+    draft.pairedRemoteDeviceById["device-1"] = {
+      id: "device-1",
+      name: "Receiver",
+      platform: "windows",
+      role: "receiver",
+      sharedSecret: "fixture",
+      pairedAt: "2026-01-01T00:00:00Z",
+      lastSeenAt: null,
+      lastKnownAddress: null,
+      trusted: true,
+    };
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const button = [...dialog.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "Send test",
+    )!;
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    await act(async () => {
+      rejectSend?.(new Error("fixture failure"));
+      await Promise.resolve();
+    });
+    expect(button.disabled).toBe(false);
+    send.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    send.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("starts the receiver only once before busy state renders and permits retry", async () => {
+  const actions = await import("../../actions/remote-receiver.actions");
+  let rejectStart: ((error: Error) => void) | undefined;
+  const stop = vi.mocked(actions.stopRemoteReceiver);
+  const start = vi.mocked(actions.startRemoteReceiver).mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectStart = reject;
+      }),
+  );
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const toggle = document.querySelector<HTMLInputElement>(
+      '[role="switch"][aria-label="Receive transcript from another device"]',
+    )!;
+    act(() => {
+      toggle.click();
+      toggle.click();
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    expect(toggle.disabled).toBe(true);
+    await act(async () => {
+      rejectStart?.(new Error("fixture failure"));
+      await Promise.resolve();
+    });
+    expect(toggle.disabled).toBe(false);
+    start.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+    expect(start).toHaveBeenCalledTimes(2);
+  } finally {
+    start.mockReset();
+    stop.mockReset();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
