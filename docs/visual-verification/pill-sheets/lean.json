@@ -1,5 +1,5 @@
 {
-  "description": "The lean the recorder measures while a drag travels, plated to docs/assets/pill-window-boundary-deformation.png. Regenerate from the pill crate, which is its own workspace root, with: cd packages/rust_gtk_pill && PILL_CAPTURE_DIR=$PWD/../../target/lean cargo test --locked record_the_lean, then from the repository root: node scripts/verify/pill-capture-sheet.mjs target/lean docs/visual-verification/pill-sheets/lean.json docs/assets/pill-window-boundary-deformation.png",
+  "description": "The lean the recorder measures while a drag travels, plated to docs/assets/pill-window-boundary-deformation.png. Regenerate from the repository root with: PILL_CAPTURE_DIR=$PWD/target/lean cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_lean, then node scripts/verify/pill-capture-sheet.mjs target/lean docs/visual-verification/pill-sheets/lean.json docs/assets/pill-window-boundary-deformation.png",
   "source": "packages/rust_gtk_pill/src/pill.rs :: painted_deformation_tests::record_the_lean",
   "frames": [
     { "file": "000.bgra", "caption": "REST, NO CONTACT" },
