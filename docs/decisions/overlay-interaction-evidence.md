@@ -416,6 +416,37 @@ The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
 
+## Multi-device active receiver selector
+
+The sender section's receiver select had no accessible name. With two synthetic
+paired receivers in the Chromium preview, its 180px control also left only 50px
+for the title and description at 360 × 380. The title wrapped within words and
+most of the description fell below the short viewport. The select now has the
+localized name “Active receiver”; its row stacks on narrow windows and remains
+side by side at larger sizes. The control is bounded at larger sizes so a long
+receiver name cannot consume the description's width. Menu options retain their
+full accessible text while visually truncating long names; the selected device's
+name and ID can wrap in its details.
+
+Chromium checked verified light and dark schemes at 360 × 380 and 800 × 600
+with two synthetic receivers. Space opened the named select, Escape returned
+focus, and ArrowDown and Enter selected the other receiver and updated its
+preview details. The long-name check used a 90-character unbroken suffix: at
+800 × 600 the original row stretched to 1,460px and squeezed its description
+to 11px; after the fix the control measured 180px and the description 354px.
+The short-window row became a 246px-wide column. Both themes and sizes were
+inspected, including the long-name menu. A component test first failed on the
+missing name, then passed and confirms the full long name remains in the menu.
+These checks did not pair real devices, send a transport test, or establish
+native Tauri or durable settings behavior.
+
+The captures are pinned at commit `1d1c00f077a733959f416420fe7f058e07a5ddd8`:
+
+- [Light before](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-before-light.png) and [after](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-after-light.png), 360 × 380.
+- [Dark before](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-before-dark.png) and [after](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-after-dark.png), 360 × 380.
+- [Long name after](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-long-dark.png), 800 × 600.
+- [Receiver selection GIF](https://github.com/maus-inc/mausVoice/raw/1d1c00f077a733959f416420fe7f058e07a5ddd8/docs/assets/437/active-receiver-picker.gif), a 9.1-second isolated browser fixture with synthetic devices. The validator passed motion, captions and all three click-position checks; the sampled frames, subtitle strip and named screenshots were inspected. The fixture does not represent a native connection.
+
 ## Settings row selects
 
 A source search found three current `SettingSelect` consumers: Dictation
