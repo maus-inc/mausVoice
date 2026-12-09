@@ -5,6 +5,18 @@ that the full issue #437 interaction audit is complete. The screenshot filenames
 below refer to [the pinned capture directory](https://github.com/maus-inc/mausVoice/tree/d2f0d8b327ee3a70ffb355327c3fe0642668237f/docs/assets/437),
 not files in the final tree. The pull request includes the before and after pairs.
 
+**Theme-evidence limitation:** a later review found that setting the document's
+colour-scheme attribute after the preview loads can be overwritten by the app's
+own theme state. Some earlier browser scripts used that method, so a label of
+"dark" in their logs alone does not prove a dark-mode visual check. The
+settings-overview rows, home speed and heatmap interactions, History
+Retranscribe tooltip, and API-key Edit/Delete/Add flows were rechecked with
+`mui-mode` set before load and the resulting scheme and body colour verified.
+Other checks using the earlier method, including the isolated theme-menu fixture,
+need their rendered scheme independently confirmed; do not count their dark-mode
+labels as evidence until then. This does not affect captures where the actual
+dark rendering was separately inspected.
+
 ## Desktop preview: default state and Escape
 
 In Chromium, the populated desktop-preview scenario was opened at 1157 × 727,
