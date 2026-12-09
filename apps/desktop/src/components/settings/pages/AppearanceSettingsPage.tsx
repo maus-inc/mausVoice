@@ -164,7 +164,10 @@ export default function AppearanceSettingsPage() {
                 value={pillLocateGestureModifier}
                 onChange={handleTogglePillLocateGesture}
                 ariaLabel={intl.formatMessage({
-                  defaultMessage: "Pill position modifier",
+                  // The row already says "double-tap", so the control only has
+                  // to name what is pressed with it. "Modifier" is a keyboard
+                  // term the row no longer uses.
+                  defaultMessage: "Key pressed with the double-tap",
                 })}
               />
             }
