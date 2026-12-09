@@ -150,7 +150,7 @@ const ReplacementModeToggle = ({
  */
 const ModeFields = ({
   isReplacement,
-  autoFocus,
+  autoFocusGlossary,
   sourceValue,
   destinationValue,
   glossaryText,
@@ -159,7 +159,7 @@ const ModeFields = ({
   onGlossaryChange,
 }: {
   isReplacement: boolean;
-  autoFocus: boolean;
+  autoFocusGlossary: boolean;
   sourceValue: string;
   destinationValue: string;
   glossaryText: string;
@@ -179,7 +179,7 @@ const ModeFields = ({
         />
       ) : (
         <TextField
-          autoFocus={autoFocus}
+          autoFocus={autoFocusGlossary}
           fullWidth
           multiline
           minRows={3}
@@ -227,14 +227,16 @@ const useAddTermForm = ({
   "open" | "onClose" | "onAddGlossaryTerms" | "onAddReplacement"
 >) => {
   const [isReplacement, setIsReplacement] = useState(false);
-  const [modeChanged, setModeChanged] = useState(false);
+  // Only the first field mount may request focus. Remounting either mode after
+  // using the switch must not pull keyboard focus away from that switch.
+  const [hasSwitchedMode, setHasSwitchedMode] = useState(false);
   const [glossaryText, setGlossaryText] = useState("");
   const [sourceValue, setSourceValue] = useState("");
   const [destinationValue, setDestinationValue] = useState("");
 
   useEffect(() => {
     if (!open) {
-      setModeChanged(false);
+      setHasSwitchedMode(false);
       return;
     }
     setIsReplacement(false);
@@ -281,10 +283,10 @@ const useAddTermForm = ({
   return {
     isReplacement,
     setIsReplacement: (value: boolean) => {
-      setModeChanged(true);
+      setHasSwitchedMode(true);
       setIsReplacement(value);
     },
-    autoFocus: !modeChanged,
+    autoFocusGlossary: !hasSwitchedMode,
     glossaryText,
     setGlossaryText,
     sourceValue,
@@ -368,7 +370,7 @@ export const AddTermDialog = ({
 
         <ModeFields
           isReplacement={form.isReplacement}
-          autoFocus={form.autoFocus}
+          autoFocusGlossary={form.autoFocusGlossary}
           sourceValue={form.sourceValue}
           destinationValue={form.destinationValue}
           glossaryText={form.glossaryText}
