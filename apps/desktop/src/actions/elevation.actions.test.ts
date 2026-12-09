@@ -232,6 +232,37 @@ describe("runStartupElevationPreflight", () => {
     expect(loggerMock.error).toHaveBeenCalled();
   });
 
+  it("does not open the dialog once startup has stopped waiting", async () => {
+    // Surfacing is a round trip. If the startup watchdog lets the launch
+    // continue while it is in flight, the dialog would ask about a prompt this
+    // run has already moved past.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+    let resolveSurface: (surfaced: boolean) => void = () => {};
+    surfaceMainWindowMock.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveSurface = resolve;
+      }),
+    );
+
+    const preflight = runStartupElevationPreflight({
+      isMainWindow: true,
+      platform: "windows",
+    });
+    await vi.waitFor(() => {
+      expect(surfaceMainWindowMock).toHaveBeenCalled();
+    });
+
+    releaseElevationStartupGate();
+    resolveSurface(true);
+    await preflight;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+  });
+
   it("does not surface the window for a relaunch that is not declined", async () => {
     prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
       prefsWithAdmin(true),

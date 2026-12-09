@@ -1,7 +1,7 @@
 import type { NativeSetupResult } from "@maus-inc/desktop-native-apis";
 import { getUserPreferencesRepo } from "../repos";
 import type { AppState } from "../state/app.state";
-import { produceAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import type { Platform } from "../utils/platform.utils";
 import { setUserPreferences } from "../utils/user.utils";
@@ -44,6 +44,13 @@ const openElevationDeclinedDialog = async (): Promise<void> => {
   // an auto-launch or the start-minimized preference, would otherwise open this
   // dialog behind an invisible window while startup stays gated on it.
   const surfaced = await surfaceMainWindow();
+  // Surfacing is a round trip, so the startup watchdog can let this launch
+  // continue while it is in flight. A dialog after that would ask about a
+  // prompt this run has stopped waiting on, which is what `relaunchLapsed`
+  // prevents for a result that arrives late.
+  if (!getAppState().settings.elevationStartupPending) {
+    return;
+  }
   if (!surfaced) {
     // The window cannot be shown, so the dialog would be unanswerable and the
     // gate would never release. Continue unelevated instead, which is what the
