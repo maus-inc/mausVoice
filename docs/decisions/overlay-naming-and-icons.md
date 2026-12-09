@@ -102,7 +102,7 @@ separates observed nested dialogs from the remaining checks.
 | `dashboard/PermissionsDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
 | `root/UpdateDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
 | `dictionary/AddTermDialog.tsx` | `DialogTitle` | clean | clean |
-| `onboarding/SignInAccountStep.tsx` | `DialogTitle` | clean | clean |
+| `onboarding/SignInAccountStep.tsx` | `DialogTitle` | clean | Chromium fixture checked the email dialog, its password visibility controls, validation and Escape in both schemes; see `overlay-interaction-evidence.md`. Live account creation remains unverified. |
 | `root/ChangelogDialog.tsx` | `DialogTitle` | clean | clean |
 | `root/ElevationDeclinedDialog.tsx` | `DialogTitle` | clean | clean |
 | `root/GpuMigrationDialog.tsx` | `DialogTitle` | clean | clean |

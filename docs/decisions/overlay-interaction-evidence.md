@@ -624,3 +624,30 @@ an explanation naming the task. A second probe selected their stable setting
 IDs instead. All measurements cover the initial preview states only, not every
 loading, error, translation or nested-dialog state, and do not establish native
 Tauri behavior or successful persistence.
+
+## Email sign-up dialog
+
+A Chromium component fixture opened the onboarding email dialog using the real
+form and preview state. Its two password visibility icons were unnamed and
+removed from the tab order. The shared controls now have distinct localized
+names and expose their pressed state; the same correction applies to the sign-in
+form. Before the fix, the component test failed on the missing names; afterward
+it verifies independent visibility and pressed states in both forms.
+
+At 360 × 380 and 800 × 600 in both schemes, Tab from each password field
+reached its visibility button; Space or Enter changed only the intended field.
+The focused button had a 2px outline. The dialog fit the viewport, its content
+had no horizontal overflow, and the short window scrolled. Escape closed it and
+returned focus to the fixture trigger. A synthetic mismatched confirmation
+left submission disabled. A second fixture pass submitted a valid synthetic
+email with a short password: the form showed its password error, remained open,
+and disabled submission. No account was created.
+
+The short-password check exposed a separate validation defect: the sign-up
+handler had called email validation three times instead of checking the password
+and confirmation. The handler now calls the corresponding validators before
+reaching the auth repository. A regression test exercises valid email with short
+and mismatched passwords and confirms no repository call; it also verifies the
+valid path. Existing treatment of an empty confirmation is unchanged. The
+fixture uses the preview's local repository, not a live authentication service;
+actual account creation, verification email and native Tauri remain unverified.
