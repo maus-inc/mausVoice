@@ -255,6 +255,26 @@ differ, and a reviewer should know them before reading a frame:
     docs/assets/pill-window-boundary-deformation.png
   ```
 
+  The two clips the pull request shows come from the same pass, through
+  `scripts/verify/pill-boundary-recordings.mjs`. It plates every frame at the
+  capture stride over the page's paper colour and writes
+  `docs/assets/pill-window-boundary-recording.gif` from `record_the_deformation`
+  and `docs/assets/pill-screen-edge-recording.gif` from
+  `record_the_screen_edge_press`:
+
+  ```
+  PILL_CAPTURE_DIR=$PWD/target/deform \
+    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_deformation
+  PILL_CAPTURE_DIR=$PWD/target/edge \
+    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_screen_edge_press
+  node scripts/verify/pill-boundary-recordings.mjs
+  ```
+
+  The encoder is written by hand because GIF's image data is LZW, not a raw index
+  stream. The first version skipped that step and produced two files whose headers
+  read correctly and which decoded to a solid colour, which is why
+  `pill-boundary-recordings.test.mjs` runs in the unit job.
+
   Each plate carries the **measured** lean for its own frame, computed by the script
   from the pixels it is about to draw, not copied from a log. That number is on the
   sheet because the shape is subtle by design -- `CONTOUR_MAX_LEAN` is 9% of the short
