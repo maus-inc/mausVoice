@@ -468,7 +468,14 @@ describe("startup shortcut readiness", () => {
     await render();
     expect(host.textContent).toContain("Could not load shortcuts");
     expect(mocks.routerMounted).not.toHaveBeenCalled();
-    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    const errorHeading = host.querySelector("h1");
+    const errorAnnouncement = host.querySelector('[role="alert"]');
+    expect(errorHeading?.textContent).toContain("Could not load shortcuts");
+    expect(errorAnnouncement).not.toBeNull();
+    expect(errorAnnouncement).not.toBe(errorHeading);
+    expect(errorAnnouncement?.textContent).toContain(
+      "Could not load shortcuts",
+    );
     expectShortcutRetryTouchTarget(control("Try again"));
 
     click("Try again");
