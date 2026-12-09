@@ -80,6 +80,7 @@ type LocalUserPreferences = {
   inDictationStyleSwitchingEnabled?: boolean;
   pillLocateGestureModifier?: Nullable<string>;
   pillLoadingIndicator?: Nullable<string>;
+  pillBoundaryDeformation?: Nullable<boolean>;
   hallucinationFilterEnabled?: boolean;
   fastStyleShortDictationsEnabled?: boolean;
   reviewBeforeInsert?: Nullable<boolean>;
@@ -276,6 +277,9 @@ const fromLocalFeaturePreferences = (preferences: LocalUserPreferences) => ({
   pillLoadingIndicator: normalizePillLoadingIndicator(
     preferences.pillLoadingIndicator,
   ),
+  // On unless the host explicitly says off, so a payload from a build that
+  // predates the preference keeps the feature rather than hiding it.
+  pillBoundaryDeformation: orTrue(preferences.pillBoundaryDeformation),
   hallucinationFilterEnabled: orTrue(preferences.hallucinationFilterEnabled),
   fastStyleShortDictationsEnabled:
     preferences.fastStyleShortDictationsEnabled ?? true,
@@ -353,6 +357,7 @@ const toLocalFeaturePreferences = (preferences: UserPreferences) => ({
     preferences.inDictationStyleSwitchingEnabled,
   pillLocateGestureModifier: preferences.pillLocateGestureModifier,
   pillLoadingIndicator: preferences.pillLoadingIndicator,
+  pillBoundaryDeformation: preferences.pillBoundaryDeformation,
   hallucinationFilterEnabled: preferences.hallucinationFilterEnabled,
   fastStyleShortDictationsEnabled: preferences.fastStyleShortDictationsEnabled,
   reviewBeforeInsert: orNull(preferences.reviewBeforeInsert),
