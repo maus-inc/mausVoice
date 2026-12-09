@@ -16,6 +16,7 @@ import { produceAppState, useAppStore } from "../../../store";
 import {
   setDictationPillVisibility,
   setMenuBarIconHidden,
+  setPillBoundaryDeformation,
   setPillLocateGestureModifier,
   setPillResetMonitorStrategy,
 } from "../../../actions/user.actions";
@@ -41,6 +42,7 @@ export default function AppearanceSettingsPage() {
     pillLocateGestureModifier,
     menuBarIconHidden,
     disablePillRewards,
+    pillBoundaryDeformation,
   ] = useAppStore((state) => {
     const preferences = getMyUserPreferences(state);
     return [
@@ -49,6 +51,7 @@ export default function AppearanceSettingsPage() {
       preferences?.pillLocateGestureModifier ?? "none",
       preferences?.menuBarIconHidden ?? false,
       state.local.disablePillRewards,
+      preferences?.pillBoundaryDeformation ?? true,
     ] as const;
   });
 
@@ -77,6 +80,15 @@ export default function AppearanceSettingsPage() {
     logOnRejection(
       setPillLocateGestureModifier(value),
       "settings page: setPillLocateGestureModifier",
+    );
+  };
+
+  const handleTogglePillBoundaryDeformation = (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    logOnRejection(
+      setPillBoundaryDeformation(event.target.checked),
+      "settings page: setPillBoundaryDeformation",
     );
   };
 
@@ -149,6 +161,18 @@ export default function AppearanceSettingsPage() {
           />
         )}
         <PillLoadingIndicatorSetting />
+        <SettingToggleRow
+          settingKey="pill_boundary_deformation"
+          title={
+            <FormattedMessage defaultMessage="Deform at window edges" />
+          }
+          description={
+            <FormattedMessage defaultMessage="The pill squeezes and leans when it meets the edge of a window on screen. Turn this off to keep the pill's shape fixed; dragging and clicking are unaffected." />
+          }
+          icon={<AppWindow {...settingGlyphProps} />}
+          checked={pillBoundaryDeformation}
+          onChange={handleTogglePillBoundaryDeformation}
+        />
         <SettingRow
           settingKey="reset_pill_position"
           title={<FormattedMessage defaultMessage="Reset pill position" />}
