@@ -10,12 +10,12 @@ colour-scheme attribute after the preview loads can be overwritten by the app's
 own theme state. Some earlier browser scripts used that method, so a label of
 "dark" in their logs alone does not prove a dark-mode visual check. The
 settings-overview rows, home speed and heatmap interactions, History
-Retranscribe tooltip, and API-key Edit/Delete/Add flows were rechecked with
-`mui-mode` set before load and the resulting scheme and body colour verified.
-Other checks using the earlier method, including the isolated theme-menu fixture,
-need their rendered scheme independently confirmed; do not count their dark-mode
-labels as evidence until then. This does not affect captures where the actual
-dark rendering was separately inspected.
+Retranscribe tooltip, API-key Edit/Delete/Add flows, and isolated theme menu
+were rechecked with `mui-mode` set before load and the resulting scheme and body
+colour verified. Other checks using the earlier method need their rendered scheme
+independently confirmed; do not count their dark-mode labels as evidence until
+then. This does not affect captures where the actual dark rendering was
+separately inspected.
 
 ## Desktop preview: default state and Escape
 
@@ -425,8 +425,11 @@ Both now use the 12px menu rung. In both schemes Enter opened Light, Dark and
 System; Escape returned focus to the trigger. The trigger now exposes its menu
 and expanded state, and the choices expose their checked state as menu radios.
 Tests check the rendered radii and that selecting Dark updates the checked
-choice. The native title bar and persistence across restart were not exercised
-by this fixture.
+choice. A repeat with the scheme verified before interaction covered 360 × 380
+and 800 × 600 in both schemes: the checked item matched the selected mode,
+paper and row radii were 12px, and Escape restored focus. The dark short-window
+and light larger-window screenshots were inspected. The native title bar and
+persistence across restart were not exercised by this fixture.
 
 ## OpenRouter provider routing
 
