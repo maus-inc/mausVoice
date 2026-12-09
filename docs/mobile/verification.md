@@ -30,7 +30,7 @@ The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoic
 
 | Check | Reason |
 | --- | --- |
-| Install and launch on a physical phone | No physical Android device is attached. The debug APK installed and launched on the API 35 emulator. |
+| Install and launch on a physical phone | No physical Android device is attached. The debug APK installed and launched on the API 30 (Android 11) emulator. Android 12 to 17 were not run. |
 | Accessibility overlay above a third-party keyboard | Needs a physical device with a third-party keyboard. The emulator has no keyboard stack to layer over. |
 | Pairing and sync against a running desktop | Needs a desktop build and two devices on one LAN. |
 | Release workflow | The workflow only runs on `refs/heads/main` and needs signing secrets. |
@@ -70,7 +70,7 @@ Ran on Linux x86-64 against code head `92dc829` (this record lands in the follow
 | Android lint | `./gradlew --no-daemon :app:lintDebug` | 0 errors, 44 warnings, 1 information |
 | Android APK | `./gradlew --no-daemon :app:assembleDebug` | 21 MB, SHA-256 `c307e8f94af633b687e840192bb99e019a76cf2dadc940a17757164ca9d8fe3c` |
 | APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, label `mausVoice`, no input method component |
-| Emulator install and launch | `visual-harness.mjs install --serial emulator-5554` | Installed and opened on the API 35 emulator |
+| Emulator install and launch | `visual-harness.mjs install --serial emulator-5554` | Installed and opened on the API 30 (Android 11) emulator |
 | Accessibility tree | `uiautomator dump` on Home | `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` are present |
 | Visual captures | `visual-harness.mjs capture --themes light,dark` | 22 screenshots, 11 screens in both themes, 4.0 MB under the ignored `artifacts/android-redesign` |
 | Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
@@ -100,7 +100,7 @@ Ran on Linux x86-64 against merge head `09c0b527`. The branch merged base tip `d
 | Android lint | `./gradlew --no-daemon :app:lintDebug` | 0 errors, 44 warnings, 1 information |
 | Android APK | `./gradlew --no-daemon :app:assembleDebug` | 21 MB, SHA-256 `cb9b1fdaf2b966e69d5dcd9a544c7ae28a3fb0975368616557bd66e458ff3871` |
 | APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, minSdk 26, targetSdk 35, no input method component |
-| Visual captures | emulator capture across 14 screens in light and dark | 28 screenshots under the ignored `artifacts/android-redesign` |
+| Visual captures | emulator capture across 14 screens in light and dark | 28 screenshots on API 30 (Android 11) under the ignored `artifacts/android-redesign` |
 | Release scripts | `node --test scripts/ci/release-notes.test.mjs scripts/ci/release-body.test.mjs scripts/ci/verify-release-artifacts.test.mjs` | 18 passed |
 | Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
 | Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
@@ -108,6 +108,6 @@ Ran on Linux x86-64 against merge head `09c0b527`. The branch merged base tip `d
 
 The polish pass changed the launcher and splash foreground to the wordmark, inverted the selected provider chip to a primary fill, added URL and model validation before provider save, disabled the style rewrite for providers without a chat endpoint, and labelled the Azure language field. It also raised placeholder contrast, added a dark raised surface for selected segments, and updated the Android user page so Link v2, seven providers and the remaining sync gaps match the code.
 
-The captures cover onboarding, permissions, Home with recent history, Home with the setup checklist, Link, Chat, Sync, Styles, Dictionary, Provider, Settings, Diagnostics and Gallery in both themes. The emulator tree exposed `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` on Home.
+The captures cover onboarding, permissions, Home with recent history, Home with the setup checklist, Link, Chat, Sync, Styles, Dictionary, Provider, Settings, Diagnostics and Gallery in both themes. The API 30 emulator tree exposed `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` on Home.
 
-Not run: Rust format, clippy and lib tests because this sandbox has no Rust toolchain; desktop integration tests; a physical Redmi 15C or Android 17 device; overlay layering above a third-party keyboard; microphone capture and permission denial on a device; LAN Link pairing between the phone and a desktop; instrumentation tests; and a signed release APK. The release workflow now builds an unsigned engineering APK when signing secrets are absent and removes it from the public release.
+Not run: Rust format, clippy and lib tests because this sandbox has no Rust toolchain; desktop integration tests; Android 12 to 17 and a physical Redmi 15C device; overlay layering above a third-party keyboard; microphone capture and permission denial on a device; LAN Link pairing between the phone and a desktop; instrumentation tests; and a signed release APK. The release workflow now builds an unsigned engineering APK when signing secrets are absent and removes it from the public release.
