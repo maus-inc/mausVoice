@@ -112,6 +112,19 @@ describe("bundle architecture verification", () => {
     );
   });
 
+  it("fails a foreign-format binary beside a matching one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mausvoice-foreign-"));
+    tempDirs.push(dir);
+    writeFileSync(join(dir, "mausVoice.exe"), peImage(0x8664));
+    writeFileSync(join(dir, "rust-transcription-cpu"), elfImage(62));
+    const problems = await verifyPaths([dir], { format: "pe", arch: "x64" });
+    assert.equal(problems.length, 1);
+    assert.match(
+      problems[0],
+      /rust-transcription-cpu: ELF image where a PE bundle is expected/,
+    );
+  });
+
   it("fails an empty check instead of passing vacuously", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mausvoice-empty-"));
     tempDirs.push(dir);

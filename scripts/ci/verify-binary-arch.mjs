@@ -129,7 +129,16 @@ export async function verifyPaths(targets, { format, arch }) {
       continue;
     }
     const image = readBinaryMachine(buffer);
-    if (!image || image.format !== format) continue;
+    if (!image) continue;
+    // A foreign-format image is the failure this check exists to catch: a
+    // Linux sidecar inside a Windows bundle would otherwise be skipped, and
+    // the run would pass on the strength of one correct file beside it.
+    if (image.format !== format) {
+      problems.push(
+        `${entry.file}: ${image.format.toUpperCase()} image where a ${format.toUpperCase()} bundle is expected`,
+      );
+      continue;
+    }
     inspected += 1;
     if (image.arch !== expected) {
       problems.push(
