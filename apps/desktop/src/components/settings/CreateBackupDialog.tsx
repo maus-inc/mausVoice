@@ -51,7 +51,11 @@ const useCreateBackupDialog = (open: boolean) => {
   const busyRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPassword("");
+      setConfirmation("");
+      return;
+    }
     setDestination(null);
     setIncludeModels(true);
     setPassword("");

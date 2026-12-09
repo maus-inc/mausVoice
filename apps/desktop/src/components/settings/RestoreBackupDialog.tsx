@@ -69,7 +69,11 @@ const useRestoreBackupDialog = (open: boolean) => {
   const busyRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPassword("");
+      setConfirmation("");
+      return;
+    }
     setArchive(null);
     setPassword("");
     setPreview(null);
@@ -138,6 +142,7 @@ const useRestoreBackupDialog = (open: boolean) => {
     !restoring &&
     preview !== null &&
     preview.included.database &&
+    preview.databaseSchemaSupported &&
     archive !== null &&
     confirmation.trim().toLowerCase() === CONFIRMATION_PHRASE;
 

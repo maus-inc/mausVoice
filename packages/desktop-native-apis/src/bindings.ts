@@ -1491,7 +1491,7 @@ export type AudioClip = "start_recording_clip" | "stop_recording_clip" | "alert_
 export type BackupCountsView = { transcriptions: number; recordings: number; missingRecordings: number; dictionaryTerms: number; tones: number; apiKeys: number; conversations: number; chatMessages: number; pairedDevices: number; appTargets: number; hotkeys: number; dailyActivityDays: number }
 export type BackupCreateResult = { path: string; sizeBytes: number; counts: BackupCountsView; included: BackupIncludedView; warnings: string[] }
 export type BackupIncludedView = { database: boolean; frontend: boolean; recordings: boolean; assets: boolean; models: boolean; credentials: boolean }
-export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; compatibilityWarnings: string[]; credentialIssues: string[] }
+export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; databaseSchemaSupported: boolean; compatibilityWarnings: string[]; credentialIssues: string[] }
 export type BackupRestoreResult = { counts: BackupCountsView; credentialsRestored: number; credentialIssues: string[]; orphanRecordings: number; frontendIncluded: boolean; frontendState: string | null; applicationStorage: string | null }
 /**
  * One stage of a capture start, as the UI reads it.

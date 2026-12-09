@@ -116,6 +116,7 @@ const preview = {
     dailyActivityDays: 0,
   },
   databaseSchemaVersion: 101,
+  databaseSchemaSupported: true,
   compatibilityWarnings: [],
   credentialIssues: [],
 };
@@ -184,6 +185,34 @@ describe("RestoreBackupDialog", () => {
           included: { ...preview.included, database: false },
           compatibilityWarnings: [
             "This backup does not contain a database and cannot be restored.",
+          ],
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await chooseArchiveAndInspect();
+
+    const confirmation = [
+      ...document.querySelectorAll<HTMLInputElement>("input"),
+    ].at(-1)!;
+    await setInput(confirmation, "restore");
+    const restore = button("Restore this backup") as HTMLButtonElement;
+    expect(restore.disabled).toBe(true);
+  });
+
+  it("keeps restore disabled when the database schema is newer than this build", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_inspect") {
+        return Promise.resolve({
+          ...preview,
+          databaseSchemaSupported: false,
+          compatibilityWarnings: [
+            "This backup was created by a newer version of mausVoice. Update the app before restoring it.",
           ],
         });
       }

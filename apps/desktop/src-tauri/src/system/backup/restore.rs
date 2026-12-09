@@ -101,6 +101,7 @@ fn preview_from_manifest(manifest: &BackupManifest) -> BackupResult<BackupPrevie
         },
         counts: BackupCountsView::from(&manifest.counts),
         database_schema_version: manifest.database.schema_version,
+        database_schema_supported: manifest.database.schema_version <= latest_schema,
         compatibility_warnings: warnings,
         credential_issues: issues,
     })

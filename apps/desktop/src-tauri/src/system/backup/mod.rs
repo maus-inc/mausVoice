@@ -233,6 +233,7 @@ pub struct BackupPreview {
     pub included: BackupIncludedView,
     pub counts: BackupCountsView,
     pub database_schema_version: i64,
+    pub database_schema_supported: bool,
     pub compatibility_warnings: Vec<String>,
     pub credential_issues: Vec<String>,
 }
