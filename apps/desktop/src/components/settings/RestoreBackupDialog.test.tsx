@@ -72,7 +72,7 @@ const chooseArchiveAndInspect = async () => {
     document.querySelector<HTMLInputElement>('input[type="password"]')!,
     "correct horse",
   );
-  await act(async () => button("Open backup")?.click());
+  await act(async () => button("Check backup")?.click());
   await vi.waitFor(() => {
     expect(document.body.textContent).toContain("This backup contains");
   });
@@ -174,6 +174,29 @@ describe("RestoreBackupDialog", () => {
     const restore = button("Restore this backup") as HTMLButtonElement;
     expect(restore.disabled).toBe(true);
     await confirmRestore();
+  });
+
+  it("returns to the file step with the password intact when the file changes", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_inspect") {
+        return Promise.resolve(preview);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await chooseArchiveAndInspect();
+
+    await act(async () => button("Change file")?.click());
+
+    expect(document.body.textContent).toContain("Restoring will replace");
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="password"]')?.value,
+    ).toBe("correct horse");
+    expect((button("Check backup") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("keeps restore disabled when the archive has no database", async () => {

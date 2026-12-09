@@ -1,24 +1,30 @@
 import {
   Alert,
+  Box,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
+  Divider,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
+import { FileArchive, Info, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { BackupPreview } from "@maus-inc/desktop-native-apis";
 import { useAppStore } from "../../store";
 import { getBackupRepo } from "../../repos";
+import { formatBytes } from "../../utils/format-bytes.utils";
 import { getLogger } from "../../utils/log.utils";
 import {
   useDialogTitleId,
   DialogTitleWithClose,
 } from "../common/DialogTitleWithClose";
+import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { BackupPasswordField } from "./BackupPasswordField";
+import { BackupFileField, BackupInlineNote } from "./BackupDialogFields";
+import { ConsequenceList } from "./ConsequenceList";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
@@ -229,6 +235,12 @@ const useRestoreBackupDialog = (open: boolean) => {
       setCancelled(false);
     },
     setConfirmation,
+    clearPreview: () => {
+      setPreview(null);
+      setConfirmation("");
+      setErrorMessage(null);
+      setCancelled(false);
+    },
     chooseArchive,
     inspect,
     restore,
@@ -252,26 +264,31 @@ const RestorePreview = ({
 }) => {
   const intl = useIntl();
   return (
-    <Stack spacing={1.5}>
-      <Typography variant="subtitle2">
-        <FormattedMessage defaultMessage="This backup contains" />
-      </Typography>
+    <Stack spacing={2}>
+      <Box>
+        <Typography variant="subtitle2">
+          <FormattedMessage defaultMessage="This backup contains" />
+        </Typography>
+        <Typography
+          variant="caption"
+          sx={{ display: "block", mt: 0.5, color: "text.secondary" }}
+        >
+          <FormattedMessage
+            defaultMessage="Created {date} on {platform}, with mausVoice {version}."
+            values={{
+              date: formatCreatedAt(preview, intl),
+              platform: formatPlatform(preview),
+              version: preview.appVersion,
+            }}
+          />
+        </Typography>
+      </Box>
       <BackupSummary counts={preview.counts} included={preview.included} />
       {!preview.included.frontend ? (
-        <Alert severity="info" variant="outlined">
+        <BackupInlineNote icon={<Info size={16} strokeWidth={1.9} />}>
           <FormattedMessage defaultMessage="This backup has no browser preferences. Your current preferences will be kept." />
-        </Alert>
+        </BackupInlineNote>
       ) : null}
-      <Typography variant="caption" sx={{ color: "text.secondary" }}>
-        <FormattedMessage
-          defaultMessage="Created {date} on {platform}, with mausVoice {version}."
-          values={{
-            date: formatCreatedAt(preview, intl),
-            platform: formatPlatform(preview),
-            version: preview.appVersion,
-          }}
-        />
-      </Typography>
       {preview.compatibilityWarnings.length > 0 ? (
         <Alert severity="warning" variant="outlined">
           <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
@@ -291,6 +308,7 @@ const RestorePreview = ({
           </Stack>
         </Alert>
       ) : null}
+      <Divider />
       <ConfirmationField
         phrase={CONFIRMATION_PHRASE}
         value={confirmation}
@@ -300,25 +318,6 @@ const RestorePreview = ({
     </Stack>
   );
 };
-
-const OpenBackupButton = ({
-  controller,
-}: {
-  controller: RestoreBackupController;
-}) => (
-  <Button
-    variant="contained"
-    onClick={() => void controller.inspect()}
-    disabled={
-      controller.archive === null ||
-      Array.from(controller.password).length < BACKUP_MIN_PASSWORD_LENGTH ||
-      controller.inspecting ||
-      controller.restoring
-    }
-  >
-    <FormattedMessage defaultMessage="Open backup" />
-  </Button>
-);
 
 const RestoreAlerts = ({
   controller,
@@ -350,31 +349,99 @@ const RestoreBackupBody = ({
   const intl = useIntl();
   const { archive, password, preview, inspecting, restoring, confirmation } =
     controller;
-  return (
-    <DialogContent>
-      <Stack spacing={2.5} sx={{ mt: 1 }}>
-        <Alert severity="warning" variant="outlined">
-          <FormattedMessage defaultMessage="Restoring replaces the history, recordings, preferences and stored API keys on this computer with the ones in the backup. This cannot be undone from inside mausVoice." />
-        </Alert>
-        <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
-          <TextField
-            fullWidth
-            size="small"
-            label={intl.formatMessage({ defaultMessage: "Backup file" })}
-            value={archive ?? ""}
-            placeholder={intl.formatMessage({
-              defaultMessage: "Choose a .mvbackup file",
-            })}
-            slotProps={{ htmlInput: { readOnly: true } }}
-          />
-          <Button
-            variant="outlined"
-            onClick={() => void controller.chooseArchive()}
-            disabled={inspecting || restoring}
+
+  if (preview) {
+    return (
+      <DialogContent dividers>
+        <Stack spacing={2.5} sx={{ mt: 0.5 }}>
+          <Stack
+            direction="row"
+            spacing={1.5}
+            sx={{ alignItems: "center", justifyContent: "space-between" }}
           >
-            <FormattedMessage defaultMessage="Choose" />
-          </Button>
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: "center", minWidth: 0 }}
+            >
+              <Box
+                aria-hidden
+                sx={{ display: "flex", flexShrink: 0, color: "text.secondary" }}
+              >
+                <FileArchive size={18} strokeWidth={1.9} />
+              </Box>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+                >
+                  {archive}
+                </Typography>
+                <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                  {formatBytes(preview.archiveSizeBytes)}
+                </Typography>
+              </Box>
+            </Stack>
+            <Button
+              size="small"
+              onClick={controller.clearPreview}
+              disabled={restoring}
+              sx={{ flexShrink: 0 }}
+            >
+              <FormattedMessage defaultMessage="Change file" />
+            </Button>
+          </Stack>
+          <Divider />
+          <RestoreAlerts controller={controller} />
+          <RestorePreview
+            preview={preview}
+            confirmation={confirmation}
+            onConfirmation={controller.setConfirmation}
+            disabled={restoring}
+          />
         </Stack>
+      </DialogContent>
+    );
+  }
+
+  return (
+    <DialogContent dividers>
+      <Stack spacing={2.5} sx={{ mt: 0.5 }}>
+        <ConsequenceList
+          plain
+          label={<FormattedMessage defaultMessage="Restoring will replace" />}
+          items={[
+            <FormattedMessage
+              key="history"
+              defaultMessage="History and recordings"
+            />,
+            <FormattedMessage
+              key="preferences"
+              defaultMessage="Preferences and writing styles"
+            />,
+            <FormattedMessage
+              key="dictionary"
+              defaultMessage="Dictionary terms"
+            />,
+            <FormattedMessage
+              key="credentials"
+              defaultMessage="Stored API keys"
+            />,
+          ]}
+        />
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="This cannot be undone from inside mausVoice." />
+        </Typography>
+        <BackupFileField
+          label={intl.formatMessage({ defaultMessage: "Backup file" })}
+          placeholder={intl.formatMessage({
+            defaultMessage: "Choose a .mvbackup file",
+          })}
+          value={archive ?? ""}
+          chooseLabel={<FormattedMessage defaultMessage="Choose" />}
+          onChoose={() => void controller.chooseArchive()}
+          disabled={inspecting || restoring}
+        />
         <BackupPasswordField
           value={password}
           onChange={controller.setPassword}
@@ -385,16 +452,10 @@ const RestoreBackupBody = ({
             { count: BACKUP_MIN_PASSWORD_LENGTH },
           )}
         />
-        {!preview ? <OpenBackupButton controller={controller} /> : null}
+        <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
+          <FormattedMessage defaultMessage="The password is checked before anything is replaced." />
+        </BackupInlineNote>
         <RestoreAlerts controller={controller} />
-        {preview ? (
-          <RestorePreview
-            preview={preview}
-            confirmation={confirmation}
-            onConfirmation={controller.setConfirmation}
-            disabled={restoring}
-          />
-        ) : null}
       </Stack>
     </DialogContent>
   );
@@ -404,29 +465,68 @@ const RestoreBackupActions = ({
   controller,
 }: {
   controller: RestoreBackupController;
-}) => (
-  <DialogActions>
-    {controller.restoring || controller.inspecting ? null : (
-      <Button onClick={controller.close}>
-        <FormattedMessage defaultMessage="Cancel" />
-      </Button>
-    )}
-    {controller.restoring || controller.inspecting ? (
-      <Button onClick={() => void controller.cancel()}>
-        <FormattedMessage defaultMessage="Cancel operation" />
-      </Button>
-    ) : (
-      <Button
-        color="error"
-        variant="contained"
-        onClick={() => void controller.restore()}
-        disabled={!controller.canRestore}
-      >
-        <FormattedMessage defaultMessage="Restore this backup" />
-      </Button>
-    )}
-  </DialogActions>
-);
+}) => {
+  const intl = useIntl();
+  const busy = controller.inspecting || controller.restoring;
+  const canInspect =
+    controller.archive !== null &&
+    Array.from(controller.password).length >= BACKUP_MIN_PASSWORD_LENGTH &&
+    !busy;
+
+  return (
+    <DialogActions>
+      {busy ? (
+        <Button onClick={() => void controller.cancel()}>
+          <FormattedMessage defaultMessage="Cancel operation" />
+        </Button>
+      ) : (
+        <Button onClick={controller.close}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+      )}
+      {controller.preview ? (
+        <Button
+          color="error"
+          variant="contained"
+          onClick={() => void controller.restore()}
+          disabled={!controller.canRestore}
+          aria-busy={controller.restoring || undefined}
+        >
+          {controller.restoring ? (
+            <BusyButtonLabel
+              label={intl.formatMessage({
+                defaultMessage: "Restoring backup",
+              })}
+            >
+              <FormattedMessage defaultMessage="Restore this backup" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Restore this backup" />
+          )}
+        </Button>
+      ) : (
+        <Button
+          variant="contained"
+          onClick={() => void controller.inspect()}
+          disabled={!canInspect}
+          aria-busy={controller.inspecting || undefined}
+        >
+          {controller.inspecting ? (
+            <BusyButtonLabel
+              label={intl.formatMessage({
+                defaultMessage: "Checking backup",
+              })}
+            >
+              <FormattedMessage defaultMessage="Check backup" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Check backup" />
+          )}
+        </Button>
+      )}
+    </DialogActions>
+  );
+};
 
 /**
  * Restore a portable archive over the current profile. The archive is inspected

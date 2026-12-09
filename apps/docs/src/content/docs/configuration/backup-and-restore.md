@@ -42,12 +42,12 @@ Choose at least eight characters. There is no recovery path for the password. If
 3. Enter the password twice.
 4. Select **Create backup**.
 
-The dialog shows progress and then reports the file path, size, and item counts. It warns how many recordings were already missing and lists API keys that could not be decrypted on this computer.
+The dialog shows progress and then reports the file path, size, and item counts. Use **Show in folder** to open the saved file, or **Create another** to make a second backup without closing the dialog. It warns how many recordings were already missing and lists API keys that could not be decrypted on this computer.
 
 ## Restore a backup
 
 1. Choose the `.mvbackup` file and enter its password.
-2. Select **Open backup**. mausVoice decrypts the archive and shows what it contains, the creation date, the source platform, and any compatibility warnings.
+2. Select **Check backup**. mausVoice decrypts the archive and shows what it contains, the creation date, the source platform, and any compatibility warnings. If you picked the wrong file, select **Change file** to return to the file step; the password you entered stays in place.
 3. Type `restore` to confirm.
 4. Select **Restore this backup**.
 

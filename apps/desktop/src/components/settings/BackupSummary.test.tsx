@@ -40,6 +40,15 @@ const counts = {
   dailyActivityDays: 6,
 };
 
+const included = {
+  database: true,
+  frontend: true,
+  recordings: true,
+  assets: true,
+  models: false,
+  credentials: true,
+};
+
 describe("BackupSummary", () => {
   it("shows missing recordings in a warning alert", () => {
     container = document.createElement("div");
@@ -50,7 +59,7 @@ describe("BackupSummary", () => {
         createElement(
           IntlProvider,
           { locale: "en", messages: en },
-          createElement(BackupSummary, { counts }),
+          createElement(BackupSummary, { counts, included }),
         ),
       ),
     );

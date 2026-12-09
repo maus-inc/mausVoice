@@ -146,6 +146,23 @@ describe("SettingRow", () => {
     }
   });
 
+  it("drops the cast for a flat command group without changing its chassis", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <SettingGroup title="Commands" flat>
+          <SettingRow settingKey="flat" title="Flat" />
+        </SettingGroup>
+      </ThemeProvider>,
+    );
+    const card = requireElement(
+      container.querySelector("#setting-flat")?.parentElement,
+      "flat group card",
+    );
+    expect(["", "none"]).toContain(getComputedStyle(card).boxShadow);
+    expect(getComputedStyle(card).borderTopStyle).toBe("solid");
+    expect(getComputedStyle(card).borderTopLeftRadius).not.toBe("0px");
+  });
+
   it("insets and rounds a highlighted search target inside its group", () => {
     render(
       <SettingsHighlightContext.Provider value="microphone">

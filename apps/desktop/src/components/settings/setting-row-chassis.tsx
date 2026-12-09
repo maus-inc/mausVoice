@@ -72,19 +72,33 @@ export const rowSx: SystemStyleObject<Theme> = {
  * which made the same surface change its shape depending on how you reached
  * it. Sharing the card is what keeps the two from drifting apart again.
  */
-export const settingsCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
+const settingsCardBaseSx: SystemStyleObject<Theme> = {
   border: `${settingsCardBorderWidth}px solid`,
   borderColor: "divider",
   borderRadius: 1,
   bgcolor: "level1",
-  boxShadow: premiumSurface.light.rest,
-  ...theme.applyStyles("dark", { boxShadow: premiumSurface.dark.rest }),
   overflow: "hidden",
   "& > * + *": {
     borderTop: `${settingsCardBorderWidth}px solid`,
     borderColor: "divider",
   },
+};
+
+export const settingsCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  ...settingsCardBaseSx,
+  boxShadow: premiumSurface.light.rest,
+  ...theme.applyStyles("dark", { boxShadow: premiumSurface.dark.rest }),
 });
+
+/**
+ * A settings card that sits inside another floating surface, or a group of
+ * commands rather than settings.
+ *
+ * The cast is what separates a card from the page, and inside a dialog the
+ * paper already provides that separation. A second cast there reads as a card
+ * floating over a card.
+ */
+export const flatSettingsCardSx: SystemStyleObject<Theme> = settingsCardBaseSx;
 
 export const interactiveSx: SystemStyleObject<Theme> = {
   cursor: "pointer",

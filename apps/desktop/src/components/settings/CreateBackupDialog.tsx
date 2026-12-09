@@ -1,18 +1,18 @@
 import {
   Alert,
+  Box,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
-  FormControlLabel,
   Stack,
-  Switch,
-  TextField,
   Typography,
 } from "@mui/material";
+import { CircleCheck, FolderOpen, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackupCreateResult } from "@maus-inc/desktop-native-apis";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../store";
 import { getBackupRepo } from "../../repos";
 import {
@@ -25,7 +25,13 @@ import {
   useDialogTitleId,
   DialogTitleWithClose,
 } from "../common/DialogTitleWithClose";
+import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { BackupPasswordField } from "./BackupPasswordField";
+import {
+  BackupFileField,
+  BackupInlineNote,
+  BackupOptionRow,
+} from "./BackupDialogFields";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
@@ -72,6 +78,18 @@ const useCreateBackupDialog = (open: boolean) => {
 
   const close = () => {
     if (!busyRef.current) closeBackupDialog("createBackupDialogOpen");
+  };
+
+  const reset = () => {
+    if (busyRef.current) return;
+    setDestination(null);
+    setIncludeModels(true);
+    setPassword("");
+    setConfirmation("");
+    setResult(null);
+    setErrorMessage(null);
+    setCancelled(false);
+    setProgress(null);
   };
 
   const chooseDestination = async () => {
@@ -153,6 +171,7 @@ const useCreateBackupDialog = (open: boolean) => {
     setPassword,
     setConfirmation,
     close,
+    reset,
     chooseDestination,
     create,
     cancel: cancelBackupOperation,
@@ -162,16 +181,50 @@ const useCreateBackupDialog = (open: boolean) => {
 type CreateBackupController = ReturnType<typeof useCreateBackupDialog>;
 
 const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
-  <Stack spacing={1.5}>
-    <Alert severity="success" variant="outlined">
-      <FormattedMessage
-        defaultMessage="Backup saved to {path} ({size})."
-        values={{
-          path: result.path,
-          size: formatBytes(result.sizeBytes),
+  <Stack spacing={2}>
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
+      <Box
+        aria-hidden
+        sx={{
+          display: "flex",
+          flexShrink: 0,
+          mt: "2px",
+          color: "success.main",
         }}
-      />
-    </Alert>
+      >
+        <CircleCheck size={22} strokeWidth={1.9} />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>
+          <FormattedMessage defaultMessage="Backup saved" />
+        </Typography>
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+        >
+          <FormattedMessage
+            defaultMessage="Saved to {path} ({size})."
+            values={{
+              path: result.path,
+              size: formatBytes(result.sizeBytes),
+            }}
+          />
+        </Typography>
+        <Button
+          variant="text"
+          size="small"
+          startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
+          onClick={() => {
+            void revealItemInDir(result.path).catch((error) => {
+              getLogger().error("Failed to reveal the backup", error);
+            });
+          }}
+          sx={{ mt: 0.5, px: 0.5 }}
+        >
+          <FormattedMessage defaultMessage="Show in folder" />
+        </Button>
+      </Box>
+    </Stack>
     <BackupSummary counts={result.counts} included={result.included} />
     {!result.included.frontend ? (
       <Alert severity="warning" variant="outlined">
@@ -208,78 +261,73 @@ const CreateBackupBody = ({
     cancelled,
     showMismatch,
   } = controller;
-  const locked = busy || result !== null;
+  const locked = busy;
+
+  if (result) {
+    return (
+      <DialogContent dividers>
+        <CreateBackupResultView result={result} />
+      </DialogContent>
+    );
+  }
 
   return (
-    <DialogContent>
-      <Stack spacing={2.5} sx={{ mt: 1 }}>
+    <DialogContent dividers>
+      <Stack spacing={2.5} sx={{ mt: 0.5 }}>
         <Typography variant="body2" sx={{ color: "text.secondary" }}>
           <FormattedMessage defaultMessage="The backup is one encrypted file. Move it to another computer and restore it there to bring your history, recordings, preferences, dictionary, writing styles and stored API keys with you." />
         </Typography>
-        <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
-          <TextField
-            fullWidth
-            size="small"
-            label={intl.formatMessage({ defaultMessage: "Save to" })}
-            value={destination ?? ""}
-            placeholder={intl.formatMessage({
-              defaultMessage: "Choose a folder and file name",
-            })}
-            slotProps={{ htmlInput: { readOnly: true } }}
-          />
-          <Button
-            variant="outlined"
-            onClick={() => void controller.chooseDestination()}
-            disabled={locked}
-          >
-            <FormattedMessage defaultMessage="Choose" />
-          </Button>
-        </Stack>
-        <FormControlLabel
-          control={
-            <Switch
-              checked={includeModels}
-              onChange={(event) =>
-                controller.setIncludeModels(event.target.checked)
-              }
-              disabled={locked}
-            />
-          }
-          label={intl.formatMessage({
-            defaultMessage: "Include downloaded models",
+        <BackupFileField
+          label={intl.formatMessage({ defaultMessage: "Save to" })}
+          placeholder={intl.formatMessage({
+            defaultMessage: "Choose a folder and file name",
           })}
-        />
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="Models can be several gigabytes. Leaving them out keeps the backup small; mausVoice downloads them again after restoring." />
-        </Typography>
-        <BackupPasswordField
-          value={password}
-          onChange={controller.setPassword}
+          value={destination ?? ""}
+          chooseLabel={<FormattedMessage defaultMessage="Choose" />}
+          onChoose={() => void controller.chooseDestination()}
           disabled={locked}
-          autoComplete="new-password"
-          helperText={intl.formatMessage(
-            { defaultMessage: "At least {count} characters." },
-            { count: BACKUP_MIN_PASSWORD_LENGTH },
-          )}
         />
-        <BackupPasswordField
-          value={confirmation}
-          onChange={controller.setConfirmation}
-          disabled={locked}
-          autoComplete="new-password"
-          label={intl.formatMessage({ defaultMessage: "Confirm password" })}
-          helperText={
-            showMismatch
-              ? intl.formatMessage({
-                  defaultMessage: "The passwords do not match.",
-                })
-              : undefined
+        <BackupOptionRow
+          title={
+            <FormattedMessage defaultMessage="Include downloaded models" />
           }
-          error={showMismatch}
+          description={
+            <FormattedMessage defaultMessage="Models can be several gigabytes. Leaving them out keeps the backup small. mausVoice downloads them again after restoring." />
+          }
+          checked={includeModels}
+          onChange={controller.setIncludeModels}
+          disabled={locked}
         />
-        <Alert severity="info" variant="outlined">
+        <Stack spacing={2}>
+          <BackupPasswordField
+            value={password}
+            onChange={controller.setPassword}
+            disabled={locked}
+            autoComplete="new-password"
+            helperText={intl.formatMessage(
+              { defaultMessage: "At least {count} characters." },
+              { count: BACKUP_MIN_PASSWORD_LENGTH },
+            )}
+          />
+          <BackupPasswordField
+            value={confirmation}
+            onChange={controller.setConfirmation}
+            disabled={locked}
+            autoComplete="new-password"
+            label={intl.formatMessage({ defaultMessage: "Confirm password" })}
+            helperText={
+              showMismatch
+                ? intl.formatMessage({
+                    defaultMessage: "The passwords do not match.",
+                  })
+                : undefined
+            }
+            error={showMismatch}
+          />
+        </Stack>
+        <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
           <FormattedMessage defaultMessage="There is no way to recover this password. Without it, the backup cannot be opened." />
-        </Alert>
+        </BackupInlineNote>
         {progress ? <BackupProgress state={progress} /> : null}
         {cancelled ? (
           <Alert severity="info" variant="outlined">
@@ -291,7 +339,6 @@ const CreateBackupBody = ({
             {errorMessage}
           </Alert>
         ) : null}
-        {result ? <CreateBackupResultView result={result} /> : null}
       </Stack>
     </DialogContent>
   );
@@ -300,21 +347,11 @@ const CreateBackupBody = ({
 const dismissAction = (controller: CreateBackupController) => {
   if (controller.result) {
     return (
-      <Button onClick={controller.close}>
-        <FormattedMessage defaultMessage="Close" />
+      <Button onClick={controller.reset}>
+        <FormattedMessage defaultMessage="Create another" />
       </Button>
     );
   }
-  if (controller.busy) return null;
-  return (
-    <Button onClick={controller.close}>
-      <FormattedMessage defaultMessage="Cancel" />
-    </Button>
-  );
-};
-
-const primaryAction = (controller: CreateBackupController) => {
-  if (controller.result) return null;
   if (controller.busy) {
     return (
       <Button onClick={() => void controller.cancel()}>
@@ -323,12 +360,8 @@ const primaryAction = (controller: CreateBackupController) => {
     );
   }
   return (
-    <Button
-      variant="contained"
-      onClick={() => void controller.create()}
-      disabled={!controller.canCreate}
-    >
-      <FormattedMessage defaultMessage="Create backup" />
+    <Button onClick={controller.close}>
+      <FormattedMessage defaultMessage="Cancel" />
     </Button>
   );
 };
@@ -337,12 +370,39 @@ const CreateBackupActions = ({
   controller,
 }: {
   controller: CreateBackupController;
-}) => (
-  <DialogActions>
-    {dismissAction(controller)}
-    {primaryAction(controller)}
-  </DialogActions>
-);
+}) => {
+  const intl = useIntl();
+
+  return (
+    <DialogActions>
+      {dismissAction(controller)}
+      {controller.result ? (
+        <Button variant="contained" onClick={controller.close}>
+          <FormattedMessage defaultMessage="Done" />
+        </Button>
+      ) : (
+        <Button
+          variant="contained"
+          onClick={() => void controller.create()}
+          disabled={!controller.canCreate}
+          aria-busy={controller.busy || undefined}
+        >
+          {controller.busy ? (
+            <BusyButtonLabel
+              label={intl.formatMessage({
+                defaultMessage: "Creating backup",
+              })}
+            >
+              <FormattedMessage defaultMessage="Create backup" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Create backup" />
+          )}
+        </Button>
+      )}
+    </DialogActions>
+  );
+};
 
 /**
  * Create a portable archive. The native command owns the archive format and the

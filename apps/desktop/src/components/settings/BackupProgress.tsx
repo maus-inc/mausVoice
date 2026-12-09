@@ -40,13 +40,22 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Typography
         variant="body2"
+        component="div"
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        sx={{ color: "text.secondary" }}
+        sx={{
+          display: "flex",
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          gap: 2,
+          color: "text.secondary",
+        }}
       >
-        <BackupStageLabel stage={state.stage} />
-        {percent !== undefined ? ` ${percent}%` : null}
+        <span>
+          <BackupStageLabel stage={state.stage} />
+        </span>
+        {percent !== undefined ? <span>{percent}%</span> : null}
       </Typography>
       <LinearProgress
         variant={percent === undefined ? "indeterminate" : "determinate"}
@@ -54,6 +63,7 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
         aria-label={intl.formatMessage({
           defaultMessage: "Progress",
         })}
+        sx={{ height: 4, borderRadius: 1 }}
       />
     </Box>
   );

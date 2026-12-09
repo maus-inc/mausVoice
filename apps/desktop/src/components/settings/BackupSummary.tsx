@@ -1,4 +1,5 @@
-import { Alert, Stack, Typography } from "@mui/material";
+import { Alert, Box, Stack, Typography } from "@mui/material";
+import { HardDrive } from "lucide-react";
 import type { ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type {
@@ -15,13 +16,17 @@ type SummaryRow = {
 /**
  * The one inventory both backup flows show, so a person sees the same numbers
  * before creating an archive and before replacing a profile with it.
+ *
+ * This is data inside a dialog, not a settings list: two columns, no card and
+ * no cast. Eleven one-line rows in a single column pushed the one fact that
+ * matters (what is inside) into a wall.
  */
 export const BackupSummary = ({
   counts,
   included,
 }: {
   counts: BackupCountsView;
-  included?: BackupIncludedView;
+  included: BackupIncludedView;
 }) => {
   const intl = useIntl();
   const rows: SummaryRow[] = [
@@ -82,31 +87,54 @@ export const BackupSummary = ({
     },
   ];
   return (
-    <Stack spacing={1}>
-      {rows.map((row) => (
-        <Stack
-          key={row.key}
-          direction="row"
-          spacing={2}
-          sx={{ justifyContent: "space-between" }}
+    <Stack spacing={2}>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+          columnGap: 4,
+          rowGap: 0.75,
+        }}
+      >
+        {rows.map((row) => (
+          <Stack
+            key={row.key}
+            direction="row"
+            spacing={2}
+            sx={{ justifyContent: "space-between", minWidth: 0 }}
+          >
+            <Typography
+              variant="body2"
+              sx={{ color: "text.secondary", minWidth: 0 }}
+            >
+              {row.label}
+            </Typography>
+            <Typography variant="body2" sx={{ flexShrink: 0 }}>
+              {intl.formatNumber(row.value)}
+            </Typography>
+          </Stack>
+        ))}
+      </Box>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
+        <Box
+          aria-hidden
+          sx={{
+            display: "flex",
+            flexShrink: 0,
+            mt: "2px",
+            color: "text.secondary",
+          }}
         >
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            {row.label}
-          </Typography>
-          <Typography variant="body2">
-            {intl.formatNumber(row.value)}
-          </Typography>
-        </Stack>
-      ))}
-      {included?.models ? (
+          <HardDrive size={16} strokeWidth={1.9} />
+        </Box>
         <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="Downloaded models are included." />
+          {included.models ? (
+            <FormattedMessage defaultMessage="Downloaded models are included." />
+          ) : (
+            <FormattedMessage defaultMessage="Downloaded models are not included. mausVoice downloads them if needed after restoring." />
+          )}
         </Typography>
-      ) : (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="Downloaded models are not included. mausVoice downloads them if needed after restoring." />
-        </Typography>
-      )}
+      </Stack>
       {counts.missingRecordings > 0 ? (
         <Alert severity="warning" variant="outlined" sx={{ py: 0.5 }}>
           <FormattedMessage

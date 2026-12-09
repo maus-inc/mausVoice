@@ -168,15 +168,20 @@ describe("CreateBackupDialog", () => {
     await act(async () => button("Create backup")?.click());
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain(
-        "Backup saved to /tmp/profile.mvbackup",
-      );
+      expect(document.body.textContent).toContain("Backup saved");
+      expect(document.body.textContent).toContain("/tmp/profile.mvbackup");
     });
-    const cleared = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
-    expect(cleared[0]?.value).toBe("");
-    expect(cleared[1]?.value).toBe("");
+    expect(
+      document.querySelectorAll<HTMLInputElement>('input[type="password"]'),
+    ).toHaveLength(0);
+
+    await act(async () => button("Create another")?.click());
+    expect(
+      document.querySelectorAll<HTMLInputElement>('input[type="password"]'),
+    ).toHaveLength(2);
+    expect(
+      document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+    ).toBe("");
     await act(async () => {});
   });
 });
