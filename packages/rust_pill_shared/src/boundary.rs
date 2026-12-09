@@ -651,18 +651,24 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
             PRESS_LEFT,
             touching_right,
         )
+    } else if past_left_edge > 0.0 {
+        // Both crossings are equal and positive: the pill is past both edges at the same
+        // distance, which is a real press on both sides rather than a touch. Falling
+        // through to the no-press arm reported nothing while the pill was pressed 80 px
+        // into a 40 px window, and full depth arrived one pixel later in either
+        // direction.
+        //
+        // This arm has to come *before* the touch flags, not after. A positive crossing
+        // always implies its `touching` flag -- `past_left_edge > 0.0` requires
+        // `pill.right() > window.x`, which is exactly `touching_left`'s second clause --
+        // so an arm placed after them is unreachable, and the tie kept reporting the
+        // 0.06 touch depth. Positive is the discriminator: an equal *zero* pair is the
+        // touch case the flags below still handle.
+        (normalised(past_left_edge, band), PRESS_RIGHT, touching_left)
     } else if touching_left {
         (0.0, PRESS_RIGHT, true)
     } else if touching_right {
         (0.0, PRESS_LEFT, true)
-    } else if past_left_edge > 0.0 {
-        // Both crossings are equal and positive: the pill is past both edges at the same
-        // distance, which is a real press on both sides rather than a touch. The arms
-        // above cannot order it, and falling through to the no-press arm reported
-        // nothing while the pill was pressed 80 px into a 40 px window -- full depth
-        // arrived one pixel later, in either direction. Positive is the discriminator:
-        // an equal *zero* pair is the touch case the flags above already handled.
-        (normalised(past_left_edge, band), PRESS_RIGHT, touching_left)
     } else {
         (0.0, 0, false)
     };
@@ -785,14 +791,15 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
             PRESS_TOP,
             touching_bottom,
         )
+    } else if past_top_edge > 0.0 {
+        // Equal and positive: a real press on both sides. Before the touch flags, and for
+        // the reason the horizontal axis gives -- a positive crossing always implies its
+        // `touching` flag, so an arm after them can never run.
+        (normalised(past_top_edge, band), PRESS_BOTTOM, touching_top)
     } else if touching_top {
         (0.0, PRESS_BOTTOM, true)
     } else if touching_bottom {
         (0.0, PRESS_TOP, true)
-    } else if past_top_edge > 0.0 {
-        // Equal and positive: a real press on both sides, broken the same way as the
-        // horizontal axis rather than reported as no contact.
-        (normalised(past_top_edge, band), PRESS_BOTTOM, touching_top)
     } else {
         (0.0, 0, false)
     };
@@ -4351,6 +4358,59 @@ mod tests {
             "trailing overlap: {depth}, want {expect}"
         );
         assert_eq!(side, PRESS_LEFT);
+    }
+
+    /// A pill past both edges by the same distance is a real press, not a touch.
+    ///
+    /// The tie used to read as exact touch -- 0.06 instead of full depth -- and moving
+    /// the pill one pixel either way restored it. The arm that was meant to handle it
+    /// sat *after* the `touching` flags, so it could never run: a positive crossing
+    /// always implies its own touch flag, because `past_left_edge > 0.0` requires
+    /// `pill.right() > window.x`, which is one of the two clauses of `touching_left`.
+    #[test]
+    fn a_tie_between_two_real_crossings_is_a_press_and_not_a_touch() {
+        // Pill 120 wide over a narrow window: both crossings are 80px, well past the
+        // band, so both sides are saturated.
+        let window = rect(140.0, 100.0, 40.0, 40.0);
+        let band = 24.0;
+        let pill = |x: f64| MonitorRect::without_id(x, 100.0, 120.0, 32.0);
+
+        let (tied, side) = horizontal_depth(pill(100.0), window, band);
+        assert_eq!(
+            tied, 1.0,
+            "a pill past both edges belongs at full depth, not at the touch ceiling"
+        );
+        assert_eq!(side, PRESS_RIGHT, "the tie names the side it presses");
+
+        // And it is the same depth as the frames on either side of it, which is what
+        // makes the tie invisible rather than a one-frame notch.
+        for offset in [-1.0, 1.0] {
+            let (neighbour, _) = horizontal_depth(pill(100.0 + offset), window, band);
+            assert_eq!(
+                neighbour, tied,
+                "the tie must not be a dip against the frames beside it"
+            );
+        }
+
+        // The vertical axis is written the same way and had the same dead arm. The
+        // window sits at y=140..180 so a 120-tall pill at y=100 is 80px past *both* of
+        // its edges, which is the tie; putting the window at y=100 would make the pill
+        // leave it downwards instead, a different case that only looks similar.
+        let narrow = rect(140.0, 140.0, 40.0, 40.0);
+        let tall = |y: f64| MonitorRect::without_id(140.0, y, 32.0, 120.0);
+        let (tied_y, side_y) = vertical_depth(tall(100.0), narrow, band);
+        assert_eq!(tied_y, 1.0, "the vertical tie is a press too");
+        assert_eq!(side_y, PRESS_BOTTOM, "the vertical tie names its side");
+
+        // Exact touch -- nothing crossed -- is still the approach ceiling, so the fix
+        // did not turn a pill resting on the line into a full press.
+        let resting = MonitorRect::without_id(40.0, 100.0, 100.0, 32.0);
+        let touching = rect(140.0, 100.0, 40.0, 40.0);
+        assert_eq!(
+            horizontal_depth(resting, touching, band).0,
+            approach_at_touch(),
+            "a pill whose edge is exactly on the line has crossed nothing"
+        );
     }
 
     /// The vertical pair, including the bottom edge.

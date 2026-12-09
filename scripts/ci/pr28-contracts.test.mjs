@@ -2500,6 +2500,41 @@ describe("PR28 ring-alpha render-loop policy", () => {
   });
 });
 
+describe("window press tie-break", () => {
+  it("decides a positive tie before the exact-touch arms", () => {
+    // A pill 80px past both edges of a 40px window is a real press, not a touch. The arm
+    // that handles it has to come *before* the `touching` flags: a positive crossing
+    // always implies its own flag (`past_left_edge > 0.0` requires `pill.right() >
+    // window.x`, one of `touching_left`'s two clauses), so an arm placed after them can
+    // never run and the tie silently kept reporting the 0.06 touch depth.
+    const body = scope("sharedBoundary", "fn horizontal_depth(");
+    assert.ok(body.length > 0, "horizontal_depth is not recognisable");
+    const tie = body.indexOf("past_left_edge > 0.0");
+    const touchLeft = body.indexOf("} else if touching_left {");
+    assert.notEqual(tie, -1, "the positive-tie arm must still exist");
+    assert.notEqual(touchLeft, -1, "the exact-touch arm must still exist");
+    assert.ok(
+      tie < touchLeft,
+      "the positive tie must be decided before the touch flags, or it is dead code",
+    );
+
+    // The vertical mirror is written the same way and had the same dead arm.
+    const vertical = scope("sharedBoundary", "fn vertical_depth(");
+    const tieY = vertical.indexOf("past_top_edge > 0.0");
+    const touchTop = vertical.indexOf("} else if touching_top {");
+    assert.notEqual(tieY, -1, "the vertical positive-tie arm must still exist");
+    assert.notEqual(
+      touchTop,
+      -1,
+      "the vertical exact-touch arm must still exist",
+    );
+    assert.ok(
+      tieY < touchTop,
+      "the vertical tie has the same ordering requirement",
+    );
+  });
+});
+
 describe("contour fidelity budget", () => {
   it("measures the documented 2x size, not only the 1x one", () => {
     // The contour docblock gives 0.114px at 240x64 as the 2x figure, and the ceiling is
