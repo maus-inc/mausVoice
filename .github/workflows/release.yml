@@ -233,11 +233,21 @@ jobs:
     runs-on: ${{ matrix.os }}
     environment: release
     timeout-minutes: 60
+    # One declaration of the macOS floor, consumed by the Tauri build, the
+    # CMake build and the bundle check below. `tauri.conf.json`
+    # `minimumSystemVersion` and this value are kept equal by
+    # `scripts/ci/macos-deployment-target.test.mjs`.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.4"
     # Only reads the repo: the write scope stays on the publishing jobs.
     permissions:
       contents: read
     strategy:
       fail-fast: false
+      # Every row is a published target. `scripts/ci/verify-release-artifacts.mjs`
+      # pins the same set and fails the publish job when a row produced no
+      # artifact, so adding a row here without publishing it, or removing one
+      # without updating the guard, is caught at release time.
       matrix:
         include:
           - label: macOS (universal)
@@ -246,23 +256,47 @@ jobs:
             rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             tauri_platform: macos
             node_platform: darwin
-            bundle_dir: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+            artifact_suffix: macos
             require_gpu_sidecar: true
-          - label: Windows
+          - label: Windows (x64)
             os: windows-latest
             args: ""
             rust_targets: ""
             tauri_platform: windows
             node_platform: win32
-            bundle_dir: D:\cargo\release\bundle
+            artifact_suffix: windows-x64
+            binary_format: pe
+            binary_arch: x86_64
             require_gpu_sidecar: false
-          - label: Linux
+          - label: Windows (ARM64)
+            os: windows-11-arm
+            args: ""
+            rust_targets: ""
+            tauri_platform: windows
+            node_platform: win32
+            artifact_suffix: windows-arm64
+            binary_format: pe
+            binary_arch: aarch64
+            require_gpu_sidecar: false
+          - label: Linux (x64)
             os: ubuntu-22.04
-            args: "--bundles deb,appimage"
+            args: "--bundles deb,rpm,appimage"
             rust_targets: ""
             tauri_platform: linux
             node_platform: linux
-            bundle_dir: apps/desktop/src-tauri/target/release/bundle
+            artifact_suffix: linux-x64
+            binary_format: elf
+            binary_arch: x86_64
+            require_gpu_sidecar: false
+          - label: Linux (ARM64)
+            os: ubuntu-22.04-arm
+            args: "--bundles deb,rpm,appimage"
+            rust_targets: ""
+            tauri_platform: linux
+            node_platform: linux
+            artifact_suffix: linux-arm64
+            binary_format: elf
+            binary_arch: aarch64
             require_gpu_sidecar: false
     steps:
       - name: Checkout source
@@ -291,42 +325,124 @@ jobs:
           targets: ${{ matrix.rust_targets }}
 
       - name: Ensure universal macOS Rust targets
-        if: matrix.os == 'macos-15'
+        if: matrix.tauri_platform == 'macos'
         run: |
           rustup target add aarch64-apple-darwin
           rustup target add x86_64-apple-darwin
+
+      # The Windows runner redirects cargo off the workspace path to keep the
+      # linker under the MAX_PATH limit. The x64 image provides a scratch D:
+      # drive; the ARM64 image does not document one, so the directory is
+      # resolved at run time rather than assumed. Every later step reads
+      # BUNDLE_DIR, so the artifact path and the upload glob cannot disagree.
+      - name: Resolve build directories (Windows)
+        if: matrix.tauri_platform == 'windows'
+        shell: pwsh
+        run: |
+          $root = if (Test-Path 'D:\') { 'D:\cargo' } else { Join-Path $env:RUNNER_TEMP 'cargo' }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          "CARGO_TARGET_DIR=$root" >> $env:GITHUB_ENV
+          "BUNDLE_DIR=$root\release\bundle" >> $env:GITHUB_ENV
+          "APP_BINARY=$root\release\mausVoice.exe" >> $env:GITHUB_ENV
+
+      - name: Resolve build directories (Unix)
+        if: matrix.tauri_platform != 'windows'
+        shell: bash
+        run: |
+          # Absolute, and CARGO_TARGET_DIR stays unset so cargo keeps its
+          # default location. A relative CARGO_TARGET_DIR would resolve against
+          # src-tauri and move the bundle out from under the upload glob.
+          if [ "${{ matrix.tauri_platform }}" = "macos" ]; then
+            root="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/universal-apple-darwin"
+          else
+            root="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target"
+          fi
+          echo "BUNDLE_DIR=$root/release/bundle" >> "$GITHUB_ENV"
+          echo "APP_BINARY=$root/release/mausVoice" >> "$GITHUB_ENV"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
         with:
           workspaces: |
-            apps/desktop/src-tauri -> ${{ matrix.os == 'windows-latest' && 'D:\cargo' || 'target' }}
+            apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && env.CARGO_TARGET_DIR || 'target' }}
           key: ${{ matrix.os }}-release-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
 
-      - name: Set Windows-only build environment
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          echo "CARGO_TARGET_DIR=D:\cargo" >> $env:GITHUB_ENV
-
       - name: Set sidecar build environment (macOS)
-        if: matrix.os == 'macos-15'
+        if: matrix.tauri_platform == 'macos'
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=${GITHUB_WORKSPACE}/packages/rust_transcription/cmake/macos-ci-toolchain.cmake" >> "$GITHUB_ENV"
 
       - name: Set sidecar build environment (Windows)
-        if: matrix.os == 'windows-latest'
+        if: matrix.tauri_platform == 'windows'
         shell: pwsh
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE\packages\rust_transcription\cmake\windows-ci-toolchain.cmake" >> $env:GITHUB_ENV
 
+      # ggml refuses MSVC on ARM: `ggml/src/ggml-cpu/CMakeLists.txt` fails the
+      # configure with "MSVC is not supported for ARM, use clang". This leg
+      # therefore compiles whisper.cpp with the clang the image carries, and
+      # publishes the MSVC headers and import libraries that vcvarsall arm64
+      # sets, because clang needs those to link against the UCRT.
+      - name: Set sidecar build environment (Windows ARM64)
+        if: matrix.tauri_platform == 'windows' && matrix.binary_arch == 'aarch64'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $vsPath) { $vsPath = & $vswhere -latest -products * -property installationPath }
+          if (-not $vsPath) { throw 'No Visual Studio installation was found to supply the ARM64 C++ tools' }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'
+          foreach ($line in (& cmd /c "`"$vcvars`" arm64 >nul && set")) {
+            if ($line -match '^(INCLUDE|LIB|LIBPATH|PATH)=(.*)$') {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])"
+            }
+          }
+          $clang = Join-Path $env:ProgramFiles 'LLVM\bin\clang.exe'
+          if (-not (Test-Path $clang)) {
+            $clang = (Get-Command clang.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $clang) { throw 'clang was not found, and ggml refuses to configure the ARM64 backend without it' }
+          $clangxx = Join-Path (Split-Path $clang) 'clang++.exe'
+          if (-not (Test-Path $clangxx)) { throw "clang++ was not found beside $clang" }
+          Add-Content -Path $env:GITHUB_ENV -Value "CC=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "CXX=$clangxx"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_COMPILER=$clang"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_COMPILER=$clangxx"
+          # whisper-rs-sys asks cmake-rs for position independent code, and
+          # cmake-rs then hands CMake the flags cc-rs produced, which include
+          # -fPIC. clang rejects -fPIC for the Windows ABI, so defining the
+          # flag variables here stops cmake-rs from building that list and
+          # leaves the target triple, which is the only flag this leg needs.
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc"
+          # bindgen 0.71 reads the forward declaration of a struct when this
+          # leg's parser sees the ARM64 headers, so whisper_full_params comes
+          # back as an empty byte and the size assertion in the generated
+          # bindings cannot compile. Every parser on the image is LLVM 22 and
+          # reproduces it, while the x64 leg parses the same header fine. Pin
+          # the parser bindgen was written against instead.
+          $libclangRoot = Join-Path $env:RUNNER_TEMP 'libclang-18'
+          python -m pip install --quiet --no-deps --disable-pip-version-check --require-hashes --target $libclangRoot -r .github/requirements/libclang.txt
+          $libclang = Get-ChildItem -Path $libclangRoot -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $libclang) { throw 'The libclang wheel did not contain libclang.dll' }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$($libclang.DirectoryName)"
+          # That library is built for the architecture of the machine that
+          # shipped it, so name the target explicitly and keep the parse on the
+          # same architecture as the ARM64 headers INCLUDE points at.
+          Add-Content -Path $env:GITHUB_ENV -Value "BINDGEN_EXTRA_CLANG_ARGS_aarch64-pc-windows-msvc=--target=aarch64-pc-windows-msvc"
+          # The Visual Studio generator ignores CC and CXX, so the compiler
+          # choice only reaches CMake through Ninja.
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=Ninja"
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE\packages\rust_transcription\cmake\windows-arm64-ci-toolchain.cmake"
+
       - name: Set sidecar build environment (Linux)
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.tauri_platform == 'linux'
         run: |
           echo "CMAKE_TOOLCHAIN_FILE=${GITHUB_WORKSPACE}/packages/rust_transcription/cmake/linux-ci-toolchain.cmake" >> "$GITHUB_ENV"
 
       - name: Install system dependencies (Linux)
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.tauri_platform == 'linux'
         run: |
           ./.github/scripts/install-desktop-linux-deps.sh
 
@@ -414,8 +530,10 @@ jobs:
           TAURI_PLATFORM: ${{ matrix.tauri_platform }}
           MAUSVOICE_DESKTOP_PLATFORM: ${{ matrix.node_platform }}
           MAUSVOICE_REQUIRE_GPU_SIDECAR: ${{ matrix.require_gpu_sidecar && 'true' || 'false' }}
-          MACOSX_DEPLOYMENT_TARGET: "13.3"
-          CMAKE_OSX_DEPLOYMENT_TARGET: "13.3"
+          CMAKE_OSX_DEPLOYMENT_TARGET: ${{ env.MACOSX_DEPLOYMENT_TARGET }}
+          # AppImage packaging mounts a squashfs image, and the hosted Linux
+          # runners expose no FUSE, so the tool has to unpack itself instead.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
           # Dispatcher prereleases opt into the compile-time DevTools surface
@@ -430,6 +548,37 @@ jobs:
             pnpm run tauri build --ci ${{ matrix.args }} -- --locked
           fi
 
+      # A green build does not prove the packaged bytes are the architecture
+      # the row claims: a cross-compile that fell back to the host toolchain,
+      # or a stale cache entry, produces an x64 sidecar inside an ARM64
+      # installer. The PE machine field and the ELF e_machine are the only
+      # authoritative answer.
+      - name: Verify packaged binaries match the target architecture
+        if: matrix.binary_format != ''
+        shell: bash
+        env:
+          APP_BINARY: ${{ env.APP_BINARY }}
+        run: |
+          node scripts/ci/verify-binary-arch.mjs \
+            --format "${{ matrix.binary_format }}" \
+            --arch "${{ matrix.binary_arch }}" \
+            apps/desktop/src-tauri/binaries \
+            apps/desktop/src-tauri/resources \
+            "$APP_BINARY"
+
+      # ONNX Runtime 1.23.2 is built with a 13.4 minimum even though the app
+      # declares 13.4 only because of it; a future dependency bump that raises
+      # the floor again must fail here rather than at a user's first launch.
+      # The same pass proves the universal claim: both slices, every binary.
+      - name: Verify macOS deployment target and universal slices
+        if: matrix.tauri_platform == 'macos'
+        shell: bash
+        run: |
+          node scripts/ci/verify-macos-deployment-target.mjs \
+            --min-os "$MACOSX_DEPLOYMENT_TARGET" \
+            --require-archs arm64,x86_64 \
+            "${{ env.BUNDLE_DIR }}/macos"
+
       - name: Sign macOS DMG for manual updater
         # Tauri's updater only signs `.app.tar.gz` -> `.app.tar.gz.sig`. The
         # manual-installer fallback verifies the standalone DMG against a
@@ -441,7 +590,7 @@ jobs:
         # against $GITHUB_WORKSPACE (NOT the desktop package dir). The signer is
         # invoked through the locked Tauri CLI via `pnpm --filter desktop exec`
         # so the absolute DMG path works regardless of the working directory.
-        if: matrix.os == 'macos-15' && steps.signing.outputs.enabled == 'true'
+        if: matrix.tauri_platform == 'macos' && steps.signing.outputs.enabled == 'true'
         env:
           UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
@@ -472,9 +621,9 @@ jobs:
           #     directory with one .dmg    | 0, proceeds     | 0, proceeds
           #
           # The one row that moved is the row the guard exists for.
-          DMG=$(find "$GITHUB_WORKSPACE/${{ matrix.bundle_dir }}" -name '*.dmg' -print -quit) || true
+          DMG=$(find "${{ env.BUNDLE_DIR }}" -name '*.dmg' -print -quit) || true
           if [ -z "$DMG" ]; then
-            echo "::error::No macOS DMG found under ${{ matrix.bundle_dir }} to sign" >&2
+            echo "::error::No macOS DMG found under ${{ env.BUNDLE_DIR }} to sign" >&2
             exit 1
           fi
           echo "Signing $DMG with the updater private key"
@@ -490,19 +639,25 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: mausvoice-${{ matrix.tauri_platform }}
+          # One artifact per platform and architecture. The suffix keeps the
+          # two Windows and two Linux uploads from colliding, and names the
+          # architecture in the QA download.
+          name: mausvoice-${{ matrix.artifact_suffix }}
           path: |
-            ${{ matrix.bundle_dir }}/**/*.dmg
-            ${{ matrix.bundle_dir }}/**/*.app.tar.gz
-            ${{ matrix.bundle_dir }}/**/*.msi
-            ${{ matrix.bundle_dir }}/**/*.msi.zip
-            ${{ matrix.bundle_dir }}/**/*.nsis.zip
-            ${{ matrix.bundle_dir }}/**/*.exe
-            ${{ matrix.bundle_dir }}/**/*.deb
-            ${{ matrix.bundle_dir }}/**/*.AppImage
-            ${{ matrix.bundle_dir }}/**/*.AppImage.tar.gz
-            ${{ matrix.bundle_dir }}/**/*.sig
-          if-no-files-found: warn
+            ${{ env.BUNDLE_DIR }}/**/*.dmg
+            ${{ env.BUNDLE_DIR }}/**/*.app.tar.gz
+            ${{ env.BUNDLE_DIR }}/**/*.msi
+            ${{ env.BUNDLE_DIR }}/**/*.msi.zip
+            ${{ env.BUNDLE_DIR }}/**/*.nsis.zip
+            ${{ env.BUNDLE_DIR }}/**/*.exe
+            ${{ env.BUNDLE_DIR }}/**/*.deb
+            ${{ env.BUNDLE_DIR }}/**/*.rpm
+            ${{ env.BUNDLE_DIR }}/**/*.AppImage
+            ${{ env.BUNDLE_DIR }}/**/*.AppImage.tar.gz
+            ${{ env.BUNDLE_DIR }}/**/*.sig
+          # A matrix leg that produced no package is a failed leg. `warn`
+          # let an empty build upload nothing and leave the release green.
+          if-no-files-found: error
           retention-days: 7
 
   publish:
@@ -615,6 +770,15 @@ jobs:
             echo "output_path=dist/latest.json" >> "$GITHUB_OUTPUT"
           fi
           echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      # A matrix leg that produced no package used to leave the release green
+      # and publish an incomplete set. Runs after the eligibility gate so a
+      # missing signing secret is reported as itself, and before any manifest or
+      # release is written so an incomplete set never ships.
+      - name: Verify every required release artifact is present
+        env:
+          ARTIFACTS_DIR: dist
+        run: node scripts/ci/verify-release-artifacts.mjs
 
       # A nonempty public-key secret is not enough: it must be the public half
       # of the private key that signed every published updater bundle. Verify
@@ -749,6 +913,7 @@ jobs:
             dist/**/*.nsis.zip
             dist/**/*.exe
             dist/**/*.deb
+            dist/**/*.rpm
             dist/**/*.AppImage
             dist/**/*.AppImage.tar.gz
             dist/**/*.sig
