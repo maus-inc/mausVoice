@@ -303,7 +303,7 @@ export const ChangelogDialog = ({
       <DialogTitle>
         <FormattedMessage defaultMessage="What's new" />
       </DialogTitle>
-      <DialogContent dividers sx={{ minHeight: 280 }}>
+      <DialogContent dividers sx={{ minHeight: 0 }}>
         <ChangelogDialogBody
           status={status}
           entries={entries}

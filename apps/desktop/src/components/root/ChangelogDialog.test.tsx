@@ -113,6 +113,15 @@ const flush = async () => {
 };
 
 describe("ChangelogDialog", () => {
+  it("allows release history to shrink so dialog actions remain reachable", async () => {
+    renderDialog();
+    await flush();
+    const content = document.querySelector<HTMLElement>(
+      ".MuiDialogContent-root",
+    )!;
+    expect(getComputedStyle(content).minHeight).toBe("0px");
+  });
+
   it("handles an opener failure without navigating and allows retry", async () => {
     const startedAt = window.location.href;
     fetchChangelogMock.mockResolvedValueOnce([
