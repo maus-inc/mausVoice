@@ -53,7 +53,6 @@ const ReplacementFields = ({
   return (
     <Stack spacing={1.5}>
       <TextField
-        autoFocus
         fullWidth
         label={<FormattedMessage defaultMessage="Original term" />}
         placeholder={intl.formatMessage({ defaultMessage: "What you say" })}
@@ -151,6 +150,7 @@ const ReplacementModeToggle = ({
  */
 const ModeFields = ({
   isReplacement,
+  autoFocus,
   sourceValue,
   destinationValue,
   glossaryText,
@@ -159,6 +159,7 @@ const ModeFields = ({
   onGlossaryChange,
 }: {
   isReplacement: boolean;
+  autoFocus: boolean;
   sourceValue: string;
   destinationValue: string;
   glossaryText: string;
@@ -178,7 +179,7 @@ const ModeFields = ({
         />
       ) : (
         <TextField
-          autoFocus
+          autoFocus={autoFocus}
           fullWidth
           multiline
           minRows={3}
@@ -226,12 +227,16 @@ const useAddTermForm = ({
   "open" | "onClose" | "onAddGlossaryTerms" | "onAddReplacement"
 >) => {
   const [isReplacement, setIsReplacement] = useState(false);
+  const [modeChanged, setModeChanged] = useState(false);
   const [glossaryText, setGlossaryText] = useState("");
   const [sourceValue, setSourceValue] = useState("");
   const [destinationValue, setDestinationValue] = useState("");
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setModeChanged(false);
+      return;
+    }
     setIsReplacement(false);
     setGlossaryText("");
     setSourceValue("");
@@ -275,7 +280,11 @@ const useAddTermForm = ({
 
   return {
     isReplacement,
-    setIsReplacement,
+    setIsReplacement: (value: boolean) => {
+      setModeChanged(true);
+      setIsReplacement(value);
+    },
+    autoFocus: !modeChanged,
     glossaryText,
     setGlossaryText,
     sourceValue,
@@ -359,6 +368,7 @@ export const AddTermDialog = ({
 
         <ModeFields
           isReplacement={form.isReplacement}
+          autoFocus={form.autoFocus}
           sourceValue={form.sourceValue}
           destinationValue={form.destinationValue}
           glossaryText={form.glossaryText}

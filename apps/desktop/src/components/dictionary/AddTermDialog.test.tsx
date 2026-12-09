@@ -135,3 +135,61 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
     host.remove();
   }
 });
+
+it("keeps focus on the mode switch as fields change, then restores initial focus on reopening", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const renderDialog = (open: boolean) =>
+    root.render(
+      <AddTermDialog
+        open={open}
+        onClose={() => {}}
+        onAddGlossaryTerms={() => {}}
+        onAddReplacement={() => {}}
+      />,
+    );
+  try {
+    await act(async () => renderDialog(true));
+    let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    let glossary = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    expect(document.activeElement).toBe(glossary);
+    const toggle = dialog.querySelector<HTMLInputElement>('[role="switch"]')!;
+    act(() => {
+      toggle.focus();
+      toggle.click();
+    });
+    expect(document.activeElement).toBe(toggle);
+    const original = dialog.querySelector<HTMLInputElement>(
+      'input[placeholder="What you say"]',
+    )!;
+    setFieldValue(original, "draft");
+    act(() => {
+      toggle.focus();
+      toggle.click();
+    });
+    expect(document.activeElement).toBe(toggle);
+    act(() => toggle.click());
+    expect(document.activeElement).toBe(toggle);
+    expect(
+      dialog.querySelector<HTMLInputElement>(
+        'input[placeholder="What you say"]',
+      )?.value,
+    ).toBe("draft");
+    await act(async () => renderDialog(false));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    await act(async () => renderDialog(true));
+    dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    glossary = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    expect(document.activeElement).toBe(glossary);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
