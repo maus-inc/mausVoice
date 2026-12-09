@@ -320,13 +320,17 @@ function sharedWithSibling(text, note, siblings) {
  * something ("LGTM apart from the leak in `drag.rs`"), and discarding that would be the
  * false negative this whole file exists to prevent.
  *
- * The test is a closed allowlist: the body must *be* an approval-only phrase, not merely
- * pass a substance check. It used to be the other way round -- short, no path, no
- * severity word, no request word -- and each keyword added caught one example while
- * missing the next. "LGTM, but this can hang forever." names no severity word and asks
- * nothing, so it was discarded and a finding went unread. An allowlist cannot fail that
- * way: anything not on it is a finding and gets read. Wrong in that direction only costs
- * a reader one line.
+ * The test is a closed allowlist of phrases, plus an 80-character cap. It is *not* a
+ * substance check: there is no keyword scan and no clause structure to fail. It used to
+ * be one -- short, no path, no severity word, no request word -- and each keyword added
+ * caught one example while missing the next. "LGTM, but this can hang forever." names no
+ * severity word and asks nothing, so it was discarded and a finding went unread. An
+ * allowlist cannot fail that way: anything not on it is a finding and gets read. Wrong in
+ * that direction only costs a reader one line.
+ *
+ * The cap is the only length-influenced term, and it is a guard rather than the test: an
+ * approval-only phrase is short by nature, so a long body that merely opens with "LGTM"
+ * is carrying something.
  */
 function isBareApproval(review) {
   const state = String(review.state ?? "").toUpperCase();
@@ -758,9 +762,9 @@ function looksLikeStatusPost(body) {
   // positive over an approval is as corrosive as a false negative over a finding,
   // because both teach the reader to ignore the count.
   //
-  // The state alone is not enough: a review can approve *and* raise something. So the
-  // body has to be free of substance too -- short, and without the clause structure a
-  // finding has. `looksSubstantive` is the cheap test for that.
+  // The approval case is `isBareApproval`'s, not this function's: it is the one that can
+  // see `review.state`. This predicate only answers for the body, and a body is a status
+  // post on its content alone.
   return false;
 }
 

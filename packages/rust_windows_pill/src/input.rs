@@ -84,7 +84,12 @@ fn submit_entry_inner(
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
+    // No refresh here. The live regions are written by `publish_staged_regions`, and only
+    // for a frame that reached the screen, so they already describe what the user can see.
+    // Rebuilding them from the *current* layout before dispatch undid that: a frame that
+    // moved the selector below the pill and was then rejected by `UpdateLayeredWindow`
+    // still left the user looking at the selector above it, and a click on the arrow they
+    // could see missed because the regions had been replaced with the rejected layout.
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;

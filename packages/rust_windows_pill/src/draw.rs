@@ -665,11 +665,6 @@ fn tooltip_rendered_origin(pill: (f64, f64, f64, f64), blend: f64, tooltip_t: f6
 /// This is the dispatch-side entry: it edits the regions for the frame that is
 /// actually on the screen, so a click answering before the next paint still lands on
 /// the selector the user can see.
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
-    refresh_selector_regions(state, &mut regions);
-}
-
 /// The same refresh against the list being built for the frame in progress.
 fn stage_selector_click_regions(state: &PillState) {
     let mut regions = state.click_regions_staging.borrow_mut();

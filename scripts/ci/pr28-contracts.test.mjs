@@ -2500,6 +2500,26 @@ describe("PR28 ring-alpha render-loop policy", () => {
   });
 });
 
+describe("contour fidelity budget", () => {
+  it("measures the documented 2x size, not only the 1x one", () => {
+    // The contour docblock gives 0.114px at 240x64 as the 2x figure, and the ceiling is
+    // 0.12px. It is the tightest case on that list, so the fixture has to include it:
+    // while it was missing, the docblock cited a number no test measured.
+    const contour = read("packages/rust_pill_shared/src/contour.rs");
+    const fixture = contour.slice(contour.indexOf("fn a_rest_silhouette"));
+    assert.match(
+      fixture,
+      /\(240\.0,\s*64\.0\)/,
+      "the 2x size has to be a fidelity fixture, or the documented figure is unmeasured",
+    );
+    assert.match(
+      fixture,
+      /worst\s*<=\s*0\.12/,
+      "the ceiling the 2x case is measured against",
+    );
+  });
+});
+
 describe("PR28 fork-workflow secret isolation", () => {
   it("skips secret-backed jobs on fork pull requests via event fixtures", () => {
     const shouldRunProviderJob = (event) =>
@@ -3930,6 +3950,49 @@ describe("native gesture adapter contracts", () => {
       assert.notEqual(borrow, -1, `${name} must read the click regions`);
       assert.ok(refresh < borrow, `${name} must refresh before it reads`);
     }
+  });
+
+  it("hit-tests the Windows selector from the last accepted frame", () => {
+    // The live regions are written by `publish_staged_regions`, which runs only after a
+    // present the system accepted. Dispatch must not rebuild them first: a frame that
+    // moved the selector below the pill and was then rejected leaves the user looking at
+    // the selector above it, so regions rebuilt from the rejected layout miss the arrow
+    // that is on screen. GTK and macOS have no staging pass and refresh at dispatch by
+    // design -- this is Windows' contract only.
+    // `readRaw`, not `read`: the collapse step runs newlines together, and the comment
+    // strip below is line-relative -- on collapsed text it would delete the rest of the
+    // function and every assertion would pass over an empty string.
+    const windowsInput = readRaw("packages/rust_windows_pill/src/input.rs");
+    const click = windowsInput.slice(
+      windowsInput.indexOf("fn handle_click("),
+      windowsInput.indexOf(
+        "fn ",
+        windowsInput.indexOf("fn handle_click(") + 20,
+      ),
+    );
+    assert.ok(click.length > 0, "handle_click is not recognisable");
+    // Any refresh of the live list before dispatch undoes the accepted-frame guarantee,
+    // whatever it is named: the point is that dispatch reads the list, never rebuilds it.
+    // Comments are stripped first -- the rationale above says "refresh", and a guard that
+    // matched its own explanation would fail the moment the explanation was written.
+    const clickCode = click.replace(/\/\/[^\n]*/g, "");
+    assert.doesNotMatch(
+      clickCode,
+      /refresh|click_regions\.borrow_mut\(\)/,
+      "handle_click must read the published regions, not rebuild them",
+    );
+    assert.match(click, /state\.click_regions\.borrow\(\)/);
+    assert.doesNotMatch(
+      source.windowsDraw,
+      /fn refresh_selector_click_regions/,
+      "the wrapper had one caller, and that caller was the bug",
+    );
+    const presented = scope("windowsPill", "fn draw_and_present(");
+    assert.match(
+      presented,
+      /presented\s*==\s*Some\(true\)[\s\S]{0,120}publish_staged_regions/,
+      "regions are published only for an accepted frame, which is what makes dispatch safe",
+    );
   });
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
@@ -5499,7 +5562,24 @@ describe("selector transition visibility", () => {
       assert.match(state, /pub\(crate\) fn tooltip_opacity\(/);
       assert.match(draw, /let alpha = state\.tooltip_opacity\(\)/);
       assert.match(draw, /state\.tooltip_opacity\(\) </);
-      assert.match(input, /refresh_selector_click_regions\(state\)/);
+      // The hit path must apply that same opacity, wherever the backend keeps it. This
+      // used to be asserted as a `refresh_selector_click_regions` call in `input.rs`,
+      // which conflated two things: Windows reads the opacity from `pill.rs`, and it no
+      // longer refreshes at dispatch at all -- `publish_staged_regions` writes the live
+      // regions from the last accepted frame, so rebuilding them there would hit-test a
+      // layout the user cannot see.
+      // macOS keeps its tick in `app.rs`; the other two have a `pill.rs`.
+      const tick = read(
+        `packages/rust_${platform}_pill/src/${platform === "macos" ? "app" : "pill"}.rs`,
+      );
+      assert.match(
+        `${input}\n${tick}`,
+        /state\.tooltip_opacity\(\)|tooltip_opacity\(\)/,
+        `${platform}: the hit path does not share the selector's opacity`,
+      );
+      if (platform !== "windows") {
+        assert.match(input, /refresh_selector_click_regions\(state\)/);
+      }
     }
     assert.match(
       source.gtkInput,

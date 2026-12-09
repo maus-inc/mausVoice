@@ -514,7 +514,17 @@ mod tests {
     /// cost instead of fixing it -- over a pixel of flat facet on a 32px-tall pill.
     #[test]
     fn a_rest_silhouette_stays_within_a_tenth_of_a_pixel_of_the_capsule() {
-        for (w, h) in [(120.0, 32.0), (200.0, 100.0), (600.0, 400.0)] {
+        // 240x64 is the documented 2x size, and it is the tightest case against the
+        // ceiling: the same contour that lands at 0.057px at 1x lands at 0.114px here,
+        // just under the 0.12px bound. Leaving it out let the docblock cite a number no
+        // fixture measured, so a change that pushed it over -- or a sample count that was
+        // fine at 1x and not at 2x -- would have passed.
+        for (w, h) in [
+            (120.0, 32.0),
+            (200.0, 100.0),
+            (600.0, 400.0),
+            (240.0, 64.0),
+        ] {
             let radius = if h < w { h / 2.0 } else { w / 2.0 };
             let outline = contour(ContourShape::REST, 0.0, 0.0, w, h, radius);
             let points = outline.points();
