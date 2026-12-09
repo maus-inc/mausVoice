@@ -80,13 +80,31 @@ describe("sherpa-onnx-sys build verification contracts", () => {
       "sherpa-onnx-v1.13.5-osx-x64-static-lib.tar.bz2",
       "sherpa-onnx-v1.13.5-osx-arm64-static-lib.tar.bz2",
       "sherpa-onnx-v1.13.5-win-x64-static-MT-Release-lib.tar.bz2",
+      "sherpa-onnx-v1.13.5-win-arm64-static-MT-Release-lib.tar.bz2",
       "sherpa-onnx-v1.13.5-win-x64-shared-MT-Release-lib.tar.bz2",
+      "sherpa-onnx-v1.13.5-win-arm64-shared-MT-Release-lib.tar.bz2",
     ];
 
     for (const archive of requiredArchives) {
       assert.ok(
         buildRs.includes(archive),
         `Pinned digest table must include ${archive}`,
+      );
+    }
+  });
+
+  it("resolves a Windows ARM64 archive for both link modes", () => {
+    // A pinned digest that no match arm selects is dead weight: the ARM64
+    // build would still fail at `archive_name`, so the mapping and the digest
+    // have to land together.
+    for (const mode of ["Static", "Shared"]) {
+      assert.match(
+        buildRs,
+        new RegExp(
+          `\\(LinkMode::${mode}, "windows", "aarch64"\\) => \\{\\s*` +
+            `format!\\(\"sherpa-onnx-v\\{version\\}-win-arm64-${mode.toLowerCase()}-MT-Release-lib\\.tar\\.bz2\"\\)`,
+        ),
+        `archive_name must map ${mode} on Windows ARM64 to the win-arm64 archive`,
       );
     }
   });
