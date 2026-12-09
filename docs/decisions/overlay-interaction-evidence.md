@@ -721,8 +721,13 @@ than its Cancel button, received focus despite the button's autofocus. The share
 confirmation now honours requested Cancel autofocus after entry if the paper
 still owns focus, without changing an explicit focus choice. The browser check
 confirmed Cancel focus in both themes and sizes; component tests also cover a
-busy confirmation, a caller ref and a user-selected action. Other confirmation
-call sites were not individually checked in the browser.
+busy confirmation, a caller ref and a user-selected action. A separate Chromium
+preview check of the profile editor's discard confirmation also covered both
+schemes at 360 × 380 and 800 × 600: Cancel received focus, Escape retained a
+synthetic draft, and confirmed discard restored focus to the editor trigger.
+The dark short-window and light larger-window screenshots were inspected. This
+was a preview with synthetic data, not a native persistence check; other
+confirmation call sites remain to be individually checked in the browser.
 
 A 12.47-second earlier dark browser-preview GIF records initial focus, typing, the
 mode switch, confirmation, cancellation and discard. The validator passed its
