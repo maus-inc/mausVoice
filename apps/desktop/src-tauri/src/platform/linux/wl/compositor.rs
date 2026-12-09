@@ -141,7 +141,7 @@ pub fn sync_compositor_hotkeys(
     bindings: &[CompositorBinding],
 ) -> Result<(), String> {
     let script_path = trigger_script_path(app)?;
-    if !script_path.exists() {
+    if !bindings.is_empty() && !script_path.exists() {
         return Err("Trigger script not deployed yet".into());
     }
 

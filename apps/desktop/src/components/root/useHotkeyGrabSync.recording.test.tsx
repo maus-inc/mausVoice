@@ -7,7 +7,7 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string, args?: unknown) => Promise<void>>(),
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
@@ -35,8 +35,11 @@ const Harness = () => {
   return null;
 };
 
-type ListenerPayload = { combos: string[][] };
-type CompositorPayload = { bindings: { actionName: string; keys: string[] }[] };
+type ListenerPayload = { combos: string[][]; generation: number };
+type CompositorPayload = {
+  bindings: { actionName: string; keys: string[] }[];
+  generation: number;
+};
 
 const payloads = <T,>(command: string): T[] =>
   mocks.invoke.mock.calls
@@ -48,7 +51,13 @@ describe("recording-only hotkey cleanup during a refresh", () => {
   let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
-    mocks.invoke.mockReset().mockResolvedValue(undefined);
+    mocks.invoke
+      .mockReset()
+      .mockImplementation((command) =>
+        Promise.resolve(
+          command === "get_hotkey_sync_generation" ? 0 : undefined,
+        ),
+      );
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     host = document.createElement("div");
     document.body.append(host);
@@ -84,11 +93,17 @@ describe("recording-only hotkey cleanup during a refresh", () => {
         payloads<ListenerPayload>("sync_hotkey_combos")[0].combos,
       ).toContainEqual(["Escape"]);
       expect(
+        payloads<ListenerPayload>("sync_hotkey_combos")[0].generation,
+      ).toBe(0);
+      expect(
         payloads<CompositorPayload>("sync_compositor_hotkeys")[0].bindings,
       ).toContainEqual({
         actionName: "cancel-transcription",
         keys: ["Escape"],
       });
+      expect(
+        payloads<CompositorPayload>("sync_compositor_hotkeys")[0].generation,
+      ).toBe(0);
 
       await act(async () => {
         produceAppState((draft) => {
@@ -104,11 +119,17 @@ describe("recording-only hotkey cleanup during a refresh", () => {
         payloads<ListenerPayload>("sync_hotkey_combos")[1].combos,
       ).not.toContainEqual(["Escape"]);
       expect(
+        payloads<ListenerPayload>("sync_hotkey_combos")[1].generation,
+      ).toBe(0);
+      expect(
         payloads<CompositorPayload>("sync_compositor_hotkeys")[1].bindings,
       ).not.toContainEqual({
         actionName: "cancel-transcription",
         keys: ["Escape"],
       });
+      expect(
+        payloads<CompositorPayload>("sync_compositor_hotkeys")[1].generation,
+      ).toBe(0);
     },
   );
 });
