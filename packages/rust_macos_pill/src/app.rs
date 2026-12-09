@@ -1544,6 +1544,9 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
         unsafe {
             let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
         }
+        // Retire the reduced-motion selector jump only once the gate above has read it,
+        // so the frame it asked for is actually requested.
+        ctx.state.selector_placement.borrow().note_drawn();
     }
 }
 

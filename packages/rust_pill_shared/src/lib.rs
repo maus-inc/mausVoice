@@ -2783,6 +2783,14 @@ pub trait VisibleMotion {
     fn transcript_has_message(&self) -> bool;
     /// The selector's blend, which is its own spring.
     fn blend_velocity(&self) -> f64;
+
+    /// Whether a reduced-motion blend jump moved the selector since it was last drawn.
+    ///
+    /// Defaulted rather than required so a host that does not place a selector -- or a
+    /// test double that does not care -- compiles unchanged, and answers the safe way.
+    fn selector_jumped(&self) -> bool {
+        false
+    }
     /// A display seam still easing, or a boundary shape that differs from the one on
     /// screen or is still settling.
     fn shape_moving(&self) -> bool;
@@ -2877,6 +2885,12 @@ macro_rules! impl_visible_motion {
                 self.selector_placement.borrow().blend_velocity()
             }
 
+            fn selector_jumped(&self) -> bool {
+                // Reduced motion writes the blend without a spring, so the velocity above
+                // is zero and this is the only evidence the selector moved.
+                self.selector_placement.borrow().jumped()
+            }
+
             fn extra_motion(&self) -> bool {
                 // Sticky flags, not springs: a backend lists only the ones it has, and a
                 // backend with none compiles the empty disjunction down to `false`.
@@ -2918,6 +2932,7 @@ macro_rules! impl_visible_motion {
 /// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
 pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
     host.extra_motion()
+        || host.selector_jumped()
         || host.phase_busy()
         || host.assistant_busy()
         || host.gesture_busy()

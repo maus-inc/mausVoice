@@ -692,6 +692,9 @@ fn frame_tick(
     // forever. Issue #428 rules out the second one by name.
     if state_tick.needs_frame() {
         da.queue_draw();
+        // Retire the reduced-motion selector jump only once the gate above has read it,
+        // so the frame it asked for is actually requested.
+        state_tick.selector_placement.borrow().note_drawn();
     }
     ControlFlow::Continue
 }

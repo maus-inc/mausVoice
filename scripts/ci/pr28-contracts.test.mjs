@@ -2450,6 +2450,54 @@ describe("PR28 ring-alpha render-loop policy", () => {
       assert.match(src, /visible_motion_is_running\(/);
     }
   });
+
+  it("sees a reduced-motion selector jump that carries no velocity", () => {
+    // Under reduced motion `advance` writes the blend straight to its target and zeroes
+    // the velocity, so `blend_velocity` -- the gate's original evidence of travel -- is
+    // silent for a selector that just flipped sides. A work-area change could therefore
+    // move a visible selector and leave the pill drawing it on the old side until some
+    // unrelated event repainted. The term is a comparison against the last drawn blend,
+    // which has to exist and has to be consulted by the shared predicate.
+    const placement = read("packages/rust_pill_shared/src/placement.rs");
+    assert.match(placement, /last_blend:\s*Cell<f64>/);
+    assert.match(
+      placement,
+      /self\.blend\.get\(\)\s*!=\s*self\.last_blend\.get\(\)/,
+    );
+    assert.match(placement, /self\.last_blend\.set\(self\.blend\.get\(\)\)/);
+    assert.match(
+      source.sharedPill,
+      /host\.selector_jumped\(\)\s*\|\|/,
+      "the repaint predicate has to consult the reduced-motion jump",
+    );
+    // The jump must survive until the gate has read it. Retiring it inside `advance`,
+    // which runs before the gate, would clear the only reason to repaint.
+    const advanceBody = placement.slice(
+      placement.indexOf("pub fn advance"),
+      placement.indexOf("fn note_drawn") === -1
+        ? undefined
+        : placement.indexOf("fn note_drawn"),
+    );
+    assert.doesNotMatch(
+      advanceBody,
+      /note_drawn\(\)/,
+      "advance runs before the repaint gate, so it must not retire the jump",
+    );
+    // And each gated backend has to retire it after asking, or it repaints forever.
+    // Anchor on the guard itself: prose elsewhere mentions `needs_frame()` by name.
+    for (const [label, src] of [
+      ["gtkPill", source.gtkPill],
+      ["macApp", source.macApp],
+    ]) {
+      const guard = /if\s+[\w.]+\s*\.\s*needs_frame\(\)\s*\{/.exec(src);
+      assert.ok(guard, `${label}: the repaint guard is not recognisable`);
+      assert.match(
+        src.slice(guard.index, guard.index + 600),
+        /note_drawn\(\)/,
+        `${label}: must retire the jump once the frame is requested`,
+      );
+    }
+  });
 });
 
 describe("PR28 fork-workflow secret isolation", () => {
