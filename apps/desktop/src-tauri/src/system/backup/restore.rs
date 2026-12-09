@@ -36,7 +36,8 @@ pub async fn inspect_backup(
     }
     super::validate_password(password)?;
     let operation = operation_id(state);
-    let metadata = std::fs::metadata(archive)
+    let metadata = tokio::fs::metadata(archive)
+        .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
     let staging = StagingDir::create(app, "backup-inspect")?;
     let (_zip_path, manifest) =
@@ -291,7 +292,8 @@ pub async fn restore_backup(
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
     if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
-        let metadata = std::fs::metadata(&archive)
+        let metadata = tokio::fs::metadata(&archive)
+            .await
             .map_err(|error| io_context("Could not open the selected backup", error))?;
         let modified_ms = metadata
             .modified()

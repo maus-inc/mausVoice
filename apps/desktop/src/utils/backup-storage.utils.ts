@@ -153,7 +153,9 @@ const parseSnapshotObject = (
 ): Partial<StoredBrowserStateSnapshot> => {
   const parsed: unknown = JSON.parse(raw);
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("The browser-state recovery snapshot is not an object.");
+    throw new TypeError(
+      "The browser-state recovery snapshot is not an object.",
+    );
   }
   return parsed as Partial<StoredBrowserStateSnapshot>;
 };
@@ -166,12 +168,12 @@ const isSnapshotEntry = (entry: unknown): entry is [string, string] =>
 
 const parseSnapshotEntries = (value: unknown): Map<string, string> => {
   if (!Array.isArray(value)) {
-    throw new Error("The browser-state recovery snapshot has no entries.");
+    throw new TypeError("The browser-state recovery snapshot has no entries.");
   }
   const entries = new Map<string, string>();
   for (const entry of value) {
     if (!isSnapshotEntry(entry)) {
-      throw new Error("The browser-state recovery snapshot is malformed.");
+      throw new TypeError("The browser-state recovery snapshot is malformed.");
     }
     entries.set(entry[0], entry[1]);
   }
