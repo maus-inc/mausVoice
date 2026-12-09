@@ -1290,4 +1290,20 @@ describe("a spoken form that straddles a chunk seam", () => {
     );
     expect(output.text.endsWith("23 items for the licence.")).toBe(true);
   });
+
+  it("keeps the run out of the cut when a protected span sits past it", () => {
+    // The chunker walks the span list and stops at the first span that starts
+    // past the cut, so the runs have to be in the same start order as the
+    // protected spans or a later span hides them.
+    const unit = "alpha bravo charlie delta echo foxtrot golf hotel ";
+    const head = unit.repeat(300).slice(0, 14990).trimEnd();
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("missing profile");
+    const output = applyLocalStyle(
+      `${head} twenty three items. Read https://example.com/a-long-path for the rest.`,
+      profile,
+    );
+    expect(output.text).toContain("23 items.");
+    expect(output.text).not.toContain("20 three");
+  });
 });

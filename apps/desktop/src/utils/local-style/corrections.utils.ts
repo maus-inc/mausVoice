@@ -2006,6 +2006,31 @@ const questionOpenAfter = (chunk: string, open: boolean): boolean => {
 };
 
 /**
+ * The spans a chunk cut has to stay outside of.
+ *
+ * The backticks of an inline span are one: a cut between them leaves half of it
+ * in each chunk, where neither half is recognized as code and the rules rewrite
+ * what was dictated exactly. A run of spoken number words is another: cut in
+ * two, the half in the first chunk is written as a number and the half in the
+ * next stays words, and the joined pass cannot read the number back because the
+ * cardinal rules do not rejoin a written number.
+ *
+ * The chunker walks the list and stops at the first span that starts past the
+ * cut, so the runs join the protected spans in start order.
+ */
+const chunkSpans = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): ReadonlyArray<{ start: number; end: number }> => {
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  const runs = spokenNumberRuns(text).filter(
+    (run) => !overlapsProtectedSpan(run.start, run.end, spans),
+  );
+  if (runs.length === 0) return spans;
+  return [...spans, ...runs].sort((left, right) => left.start - right.start);
+};
+
+/**
  * Run every enabled correction over the whole dictation.
  *
  * Corrections run per chunk so a long dictation stays bounded, and the chunks
@@ -2020,16 +2045,7 @@ const correctChunks = (
   context: CorrectionContext,
 ): { text: string; ruleIds: string[] } => {
   const ruleIds: string[] = [];
-  // The cut has to stay outside a protected span. One that lands between the
-  // backticks of an inline span leaves half of it in each chunk, where neither
-  // half is recognized as code and the rules rewrite what was dictated exactly.
-  // A run of spoken number words is protected for the same reason: cut in two,
-  // the half in the first chunk is written as a number and the half in the next
-  // stays words, and the joined pass cannot read the number back.
-  const chunks = splitIntoChunks(raw, [
-    ...findProtectedSpans(raw, dictionaryTerms),
-    ...spokenNumberRuns(raw),
-  ]);
+  const chunks = splitIntoChunks(raw, chunkSpans(raw, dictionaryTerms));
   // A question opener can sit in an earlier chunk than the text that closes the
   // sentence, so the opener is carried forward. Only the last sentence can gain
   // a mark, and it needs to know that it opened as one.
