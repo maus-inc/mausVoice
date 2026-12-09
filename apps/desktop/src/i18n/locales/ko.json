@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "수신기 장치 ID: {deviceId}",
   "receiver_is_listening_for_remote_transcripts": "수신기가 원격 전사본을 수신 대기 중입니다",
   "receiver_port": "수신 포트",
+  "receiver_port_must_be_between_1_and_65535": "수신기 포트는 1에서 65535 사이여야 합니다.",
   "recent_transcriptions": "최근 전사",
   "recommended": "권장",
   "recommended_with_gpu_acceleration": "GPU 가속 권장",

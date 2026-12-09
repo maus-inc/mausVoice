@@ -483,6 +483,13 @@ Two quick receiver-switch activations in the component fixture started one
 receiver and no stop; this observation did not reproduce a receiver race. These
 checks use mocked transport rather than a physical remote device.
 
+The port field accepted 65536, saved it, then passed it to a native command whose
+port is a 16-bit integer. The component test reproduces the unwanted save; the
+field now rejects values above 65535, leaves the entered value intact and shows
+the translated range error. The boundary value 65535 still reaches the mocked
+save. A real bind, port conflict and recovery after a failed restart have not
+been exercised.
+
 A Chromium component fixture delayed the manual write and injected a failure.
 At 360 × 380 in both schemes, a second Enter did not start another write, Escape
 did not close the dialog, Save retained focus, and the disabled fields and busy

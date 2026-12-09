@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "接收设备 ID: {deviceId}",
   "receiver_is_listening_for_remote_transcripts": "接收器正在监听远程转录",
   "receiver_port": "接收端口",
+  "receiver_port_must_be_between_1_and_65535": "接收器端口必须介于 1 和 65535 之间。",
   "recent_transcriptions": "最近的转录",
   "recommended": "推荐",
   "recommended_with_gpu_acceleration": "推荐搭配 GPU 加速使用",

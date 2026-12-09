@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "Receiver device ID: {deviceId}",
   "receiver_is_listening_for_remote_transcripts": "Receiver is listening for remote transcripts",
   "receiver_port": "Receiver port",
+  "receiver_port_must_be_between_1_and_65535": "Receiver port must be between 1 and 65535.",
   "recent_transcriptions": "Recent transcriptions",
   "recommended": "Recommended",
   "recommended_with_gpu_acceleration": "Recommended with GPU acceleration",

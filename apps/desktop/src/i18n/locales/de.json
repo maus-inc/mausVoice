@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "Empfänger-Geräte-ID: {deviceId}",
   "receiver_is_listening_for_remote_transcripts": "Empfänger wartet auf entfernte Transkripte",
   "receiver_port": "Empfängerport",
+  "receiver_port_must_be_between_1_and_65535": "Der Empfängerport muss zwischen 1 und 65535 liegen.",
   "recent_transcriptions": "Neueste Transkriptionen",
   "recommended": "Empfohlen",
   "recommended_with_gpu_acceleration": "Empfohlen mit GPU-Beschleunigung",

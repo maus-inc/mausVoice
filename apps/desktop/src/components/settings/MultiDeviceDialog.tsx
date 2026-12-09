@@ -537,9 +537,16 @@ const useReceiverSettings = ({
     const nextValue = raw === "" ? null : Number(raw);
     if (
       raw !== "" &&
-      (nextValue == null || !Number.isInteger(nextValue) || nextValue <= 0)
+      (nextValue == null ||
+        !Number.isInteger(nextValue) ||
+        nextValue <= 0 ||
+        nextValue > 65535)
     ) {
-      showErrorSnackbar("Receiver port must be a positive integer.");
+      showErrorSnackbar(
+        intl.formatMessage({
+          defaultMessage: "Receiver port must be between 1 and 65535.",
+        }),
+      );
       return;
     }
     if (nextValue === (remoteReceiverPort ?? null)) {

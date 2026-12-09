@@ -8,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import { MultiDeviceDialog } from "./MultiDeviceDialog";
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -423,6 +423,74 @@ it("starts the receiver only once before busy state renders and permits retry", 
   } finally {
     start.mockReset();
     stop.mockReset();
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("rejects receiver ports outside the native transport range without saving", async () => {
+  const actions = await import("../../actions/user-settings.actions");
+  const savePort = vi
+    .spyOn(actions, "setRemoteReceiverPort")
+    .mockResolvedValue(undefined);
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.multiDeviceDialogOpen = true;
+    draft.remoteReceiverStatus = {
+      enabled: true,
+      deviceId: "receiver",
+      port: 3000,
+    } as NonNullable<typeof draft.remoteReceiverStatus>;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme}>
+            <MultiDeviceDialog />
+          </ThemeProvider>
+        </IntlProvider>,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>(
+      'input[placeholder="Auto"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    act(() => {
+      setter.call(input, "65536");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const apply = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Apply",
+    )!;
+    await act(async () => {
+      apply.click();
+      await Promise.resolve();
+    });
+    expect(savePort).not.toHaveBeenCalled();
+    expect(input.value).toBe("65536");
+    expect(getAppState().snackbarMessage).toBe(
+      "Receiver port must be between 1 and 65535.",
+    );
+    act(() => {
+      setter.call(input, "65535");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      apply.click();
+      await Promise.resolve();
+    });
+    expect(savePort).toHaveBeenCalledWith(65535);
+  } finally {
+    savePort.mockRestore();
     act(() => root.unmount());
     container.remove();
     setAppState(structuredClone(INITIAL_APP_STATE), true);

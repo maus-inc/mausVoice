@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "接收裝置 ID：{deviceId}",
   "receiver_is_listening_for_remote_transcripts": "接收器正在偵聽遠端文字稿",
   "receiver_port": "接收埠",
+  "receiver_port_must_be_between_1_and_65535": "接收器連接埠必須介於 1 和 65535 之間。",
   "recent_transcriptions": "最近的轉錄",
   "recommended": "建議",
   "recommended_with_gpu_acceleration": "推薦搭配 GPU 加速使用",

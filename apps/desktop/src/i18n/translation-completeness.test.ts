@@ -43,6 +43,7 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "receiver_port_must_be_between_1_and_65535",
   "tool_parameters",
   "more_information_about_item",
   "about_the_v1_path_setting",

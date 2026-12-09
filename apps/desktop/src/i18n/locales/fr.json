@@ -910,6 +910,7 @@
   "receiver_device_id_deviceid": "ID de l'appareil récepteur : {deviceId}",
   "receiver_is_listening_for_remote_transcripts": "Le récepteur écoute les transcriptions à distance",
   "receiver_port": "Port de réception",
+  "receiver_port_must_be_between_1_and_65535": "Le port du récepteur doit être compris entre 1 et 65535.",
   "recent_transcriptions": "Transcriptions récentes",
   "recommended": "Recommandé",
   "recommended_with_gpu_acceleration": "Recommandé avec accélération GPU",
