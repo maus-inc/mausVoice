@@ -377,7 +377,7 @@ const LocalProfileCard = ({
       title={<FormattedMessage defaultMessage="Style to tune" />}
       description={
         <FormattedMessage
-          defaultMessage="Applies to {name} wherever it is selected."
+          defaultMessage="Applies to {name} wherever you use it."
           values={{ name: selectedName }}
         />
       }
@@ -1789,7 +1789,7 @@ export const LocalStyleProfilesSettings = () => {
         destructive
         title={<FormattedMessage defaultMessage="Delete profile" />}
         content={
-          <FormattedMessage defaultMessage="This removes the profile from this computer and cannot be undone." />
+          <FormattedMessage defaultMessage="Deleting this profile removes it from this computer. This cannot be undone." />
         }
         confirmLabel={<FormattedMessage defaultMessage="Delete" />}
         onCancel={() => setDeleteConfirmOpen(false)}

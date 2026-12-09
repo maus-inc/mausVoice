@@ -256,7 +256,7 @@ describe("LocalStyleProfilesSettings", () => {
     // style the controls below edit, and the name field only exists for a
     // custom profile, so both prove the new one is selected.
     expect(container.textContent).toContain(
-      "Applies to My style wherever it is selected.",
+      "Applies to My style wherever you use it.",
     );
     expect(container.querySelector("input[maxlength]")).not.toBeNull();
   });
