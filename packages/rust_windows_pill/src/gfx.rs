@@ -1213,14 +1213,23 @@ impl Gfx {
         let format = self.text_format(size, bold, false);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            // A layout that cannot be created has no measurement to report, and the
-            // callers treat a zero-size measurement as "no text" already. Answering
-            // zero is the same skip the painters make, and it keeps this callable
-            // from the frame path without a panic.
+            // A layout that cannot be created has no measurement to report, and there is
+            // no honest zero to answer with: the callers do *not* read `(0.0, 0.0)` as
+            // "no text". They feed it straight into label layout and button widths, so a
+            // failed layout silently produces a frame with a collapsible label and
+            // buttons sized to nothing -- a wrong frame, not an empty one. The old
+            // comment claimed the callers skipped zero and that was simply untrue.
+            //
+            // So the failure is tallied, exactly as a skipped clip is. `end_frame` reads
+            // the tally and refuses to present an incomplete frame, which is the same
+            // treatment every other failed draw operation in this file gets, and the next
+            // frame tries again. The zero is still returned, because a measurement has to
+            // answer something and the caller is mid-layout by then.
             let Ok(layout) = self
                 .dw_factory
                 .CreateTextLayout(&wide, &format, 10000.0, 1000.0)
             else {
+                self.frame_incomplete.skip();
                 return (0.0, 0.0);
             };
             let mut metrics = DWRITE_TEXT_METRICS::default();

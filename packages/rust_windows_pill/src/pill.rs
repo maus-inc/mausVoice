@@ -523,12 +523,13 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
         // generic arm or the four-way cursor never shows over the one surface
         // that is a drag handle.
         Some(r) if matches!(r.action, ClickAction::Pill) => {
-            // "Can a press here start a drag?" -- asked of the same rule the press
-            // itself uses. The assistant panel draws a `Pill` region too, and a press
-            // on it is a click rather than a drag because `is_on_pill_at` refuses the
-            // body while the panel owns the window. Showing the move cursor there
-            // promised a drag the press would not perform.
-            if input::is_on_pill_at(state, raw_x, raw_y) {
+            // "Can a press here start a drag?" -- asked of the same *two* rules the press
+            // itself uses. `is_on_pill_at` answers whether the point is on the body; it
+            // does not answer whether the body may move. During a take or a pause the
+            // body is still a `Pill` region and `is_on_pill_at` still matches it, but
+            // `drag_available` is false, so the press becomes a click that stops or
+            // resumes the take. The cursor promised a drag and the press delivered none.
+            if input::is_on_pill_at(state, raw_x, raw_y) && drag_available(state) {
                 IDC_SIZEALL
             } else {
                 IDC_ARROW
@@ -539,7 +540,7 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
         // word for a surface you move, and without it the arm of the pill reads
         // as static chrome until the first click.
         None => {
-            if input::is_on_pill_at(state, raw_x, raw_y) {
+            if input::is_on_pill_at(state, raw_x, raw_y) && drag_available(state) {
                 IDC_SIZEALL
             } else {
                 IDC_ARROW
@@ -3892,6 +3893,17 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     let Some(rect) = visible_bounds(window) else {
         return BOOL(1);
     };
+    // An empty rectangle is not a window the pill can be against, and it has to be
+    // rejected *here* rather than by the caller. `rect_meets_probe` and `reaches_pill`
+    // both accept a zero-width rect that shares the pill's vertical extent -- a point on
+    // the right line satisfies both -- so the walk stopped on it and reported it as the
+    // boundary. The caller then rejected the zero width, and a valid window behind it was
+    // never looked at: the pill had no contact while sitting against a real window.
+    // `IsWindowVisible` and the cloak filter do not exclude it, and DWM will answer an
+    // extended frame bounds for a window collapsed to nothing.
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return BOOL(1);
+    }
     if !rect_meets_probe(rect, probe.probe) {
         return BOOL(1);
     }
