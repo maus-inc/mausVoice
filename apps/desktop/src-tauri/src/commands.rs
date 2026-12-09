@@ -5683,6 +5683,17 @@ pub fn set_pill_loading_indicator(app: AppHandle, style: String) -> Result<(), S
     Ok(())
 }
 
+/// Forwards the user's window-boundary preference to the native pill.
+///
+/// Off returns the pill to its pre-feature shape: the body stops squeezing and
+/// leaning, and nothing else changes. The value is a bool, so unlike the loading
+/// indicator there is no accept-list to validate.
+#[tauri::command]
+#[specta::specta]
+pub fn set_pill_boundary_deformation(app: AppHandle, enabled: bool) {
+    crate::platform::overlay::notify_pill_boundary_deformation(&app, enabled);
+}
+
 /// Accept-list for [`set_pill_loading_indicator`]. Kept separate so the policy is
 /// unit-testable without an `AppHandle`.
 fn validate_pill_loading_indicator(style: &str) -> Result<(), String> {

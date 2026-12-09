@@ -162,6 +162,14 @@ pub struct UserPreferences {
     /// A missing or unknown value reads as `verbatim`.
     #[serde(default = "default_pill_loading_indicator")]
     pub pill_loading_indicator: String,
+    /// Whether the native pill deforms against the window edges it meets.
+    ///
+    /// On by default and off-able from Settings. Off is the pill as it looked before
+    /// the feature existed: the body stops squeezing and leaning, and nothing else
+    /// changes -- dragging, the monitor-edge clamp and clicking are untouched, and the
+    /// separate monitor-seam squish still applies.
+    #[serde(default = "default_pill_boundary_deformation")]
+    pub pill_boundary_deformation: bool,
 }
 
 /// The accepted loading indicator values. Anything else is `verbatim`, the
@@ -188,6 +196,12 @@ pub fn normalize_pill_loading_indicator(value: &str) -> &'static str {
 
 fn default_pill_loading_indicator() -> String {
     "verbatim".to_string()
+}
+
+/// On: the feature is the shipped behaviour, so a payload that predates the
+/// preference, and every existing row, keeps it.
+fn default_pill_boundary_deformation() -> bool {
+    true
 }
 
 fn default_hallucination_filter_enabled() -> bool {
@@ -314,5 +328,40 @@ mod pill_loading_indicator_tests {
             assert_eq!(normalize_pill_loading_indicator(value), *value);
         }
         assert_eq!(PILL_LOADING_INDICATOR_VALUES.len(), 5);
+    }
+}
+
+#[cfg(test)]
+mod pill_boundary_deformation_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_preference_is_on_by_default() {
+        assert!(default_pill_boundary_deformation());
+    }
+
+    #[test]
+    fn a_payload_that_predates_the_preference_keeps_the_feature() {
+        // An older desktop, or a stored row written before the column existed, must
+        // not silently turn the feature off.
+        let payload = json!({
+            "userId": "user-1",
+            "transcriptionMode": "online",
+        });
+        let prefs: UserPreferences = serde_json::from_value(payload).unwrap();
+        assert!(prefs.pill_boundary_deformation);
+    }
+
+    #[test]
+    fn an_explicit_off_survives_deserialization() {
+        // The whole point of the toggle: false must not be read as "missing".
+        let payload = json!({
+            "userId": "user-1",
+            "transcriptionMode": "online",
+            "pillBoundaryDeformation": false,
+        });
+        let prefs: UserPreferences = serde_json::from_value(payload).unwrap();
+        assert!(!prefs.pill_boundary_deformation);
     }
 }

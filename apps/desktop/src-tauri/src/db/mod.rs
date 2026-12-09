@@ -23,6 +23,8 @@ pub const BACKFILL_RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/100_backfill_recording_duration.sql");
 pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
     include_str!("migrations/101_pill_loading_indicator.sql");
+pub const PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL: &str =
+    include_str!("migrations/102_pill_boundary_deformation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -724,6 +726,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 101,
             description: "add_pill_loading_indicator",
             sql: PILL_LOADING_INDICATOR_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 102,
+            description: "add_pill_boundary_deformation",
+            sql: PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]
