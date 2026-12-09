@@ -13319,6 +13319,12 @@ fn clip_accepts_block(recording: bool) -> bool {
     !recording
 }
 
+/// A clip closes the microphone only if it opened it and no recording took it
+/// over during the clip. A stream that was already warm stays open.
+fn clip_closes_warm(was_ready: bool, recording_seen: bool) -> bool {
+    !was_ready && !recording_seen
+}
+
 /// Opens the warm microphone for `duration`, collects the audio, and returns it
 /// resampled to 16 kHz. It closes the microphone again unless it was already
 /// held, so a one-off capture never leaves the mic running.
@@ -13358,8 +13364,13 @@ fn capture_clip(
     };
     let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
     let sink = Arc::clone(&collected);
+    let recording_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let recording_flag = Arc::clone(&recording_seen);
     warm.set_audio_tap(Some(Arc::new(
         move |block: &crate::platform::AudioTapBlock| {
+            if block.recording {
+                recording_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             // A recording that started during the clip owns the microphone. Drop
             // its blocks so the clip cannot retain dictation audio, while a clip
             // with no competing recording still collects normally.
@@ -13373,7 +13384,12 @@ fn capture_clip(
     )));
     std::thread::sleep(duration);
     warm.set_audio_tap(None);
-    if !was_ready {
+    // A recording that adopted the warm stream during the clip now holds it, so
+    // closing it here would cut that recording short.
+    if clip_closes_warm(
+        was_ready,
+        recording_seen.load(std::sync::atomic::Ordering::Relaxed),
+    ) {
         warm.warm_close();
     }
     let samples = collected
@@ -13580,7 +13596,17 @@ pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), 
 
 #[cfg(test)]
 mod clip_lease_tests {
-    use super::{clip_accepts_block, CAPTURE_LEASE};
+    use super::{clip_accepts_block, clip_closes_warm, CAPTURE_LEASE};
+
+    #[test]
+    fn a_clip_closes_only_the_microphone_it_opened() {
+        // The clip opened the stream and nothing took it over: close it.
+        assert!(clip_closes_warm(false, false));
+        // The stream was already warm before the clip: leave it open.
+        assert!(!clip_closes_warm(true, false));
+        // A recording adopted the stream during the clip: leave it for that recording.
+        assert!(!clip_closes_warm(false, true));
+    }
 
     #[test]
     fn a_clip_drops_audio_from_a_competing_recording() {
