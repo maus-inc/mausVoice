@@ -189,24 +189,30 @@ export const MicrophoneSelector = ({
               />
             </Stack>
           </MenuItem>
-          <Divider sx={{ my: 0.5 }} />
+          <Divider aria-hidden="true" sx={{ my: 0.5 }} />
           {options.map((option) => (
-            <MenuItem key={option.value} value={option.value}>
+            <MenuItem
+              key={option.value}
+              value={option.value}
+              sx={{ whiteSpace: "normal" }}
+            >
               <Stack
                 direction="row"
                 spacing={2}
                 sx={{
                   justifyContent: "space-between",
                   width: "100%",
+                  minWidth: 0,
                 }}
               >
                 <Box
                   sx={{
                     display: "flex",
                     flexDirection: "column",
+                    minWidth: 0,
                   }}
                 >
-                  <Typography>
+                  <Typography noWrap>
                     {option.unavailable ? (
                       <FormattedMessage
                         defaultMessage="{microphone} (unavailable)"

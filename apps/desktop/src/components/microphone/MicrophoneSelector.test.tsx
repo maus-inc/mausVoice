@@ -80,6 +80,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("exposes only named microphone choices, not the visual divider", async () => {
+  const longName = `Studio microphone ${"W".repeat(90)}`;
+  await render({
+    value: null,
+    microphones: [{ value: "mic-1", label: longName }],
+  });
+  const select = container.querySelector<HTMLElement>('[role="combobox"]')!;
+  act(() =>
+    select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  );
+  const visibleOptions = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="option"]:not([aria-hidden="true"])',
+    ),
+  ];
+  expect(visibleOptions.map((option) => option.textContent)).toEqual([
+    "AutomaticRecommended",
+    longName,
+  ]);
+});
+
 describe("microphone request ownership", () => {
   it("ignores an older success after a newer device-change load finishes", async () => {
     const first = pending();
