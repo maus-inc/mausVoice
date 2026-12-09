@@ -64,14 +64,15 @@ export const getTranscriptionAudioDisclosure = (
   const provider = getSelectedTranscriptionProvider(state);
   const providerName = readProviderName(provider);
   const selectedKeyId = state.settings.aiTranscription.selectedApiKeyId;
-  const transcriptionModel = selectedKeyId
-    ? (state.apiKeyById[selectedKeyId]?.transcriptionModel ?? null)
-    : null;
+  const selectedKey = selectedKeyId ? state.apiKeyById[selectedKeyId] : null;
+  const transcriptionModel = selectedKey?.transcriptionModel ?? null;
   return {
     kind: resolveTranscriptionSessionKind({
       mode,
       provider,
       transcriptionModel,
+      customStreamingConfig: selectedKey?.customStreamingConfig ?? null,
+      baseUrl: selectedKey?.baseUrl ?? null,
     }),
     providerName,
     provider: providerName === null ? null : provider,

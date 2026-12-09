@@ -37,6 +37,7 @@ import {
   normalizeLocalWhisperModel,
 } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
+import { toSpeechmaticsLanguageCode } from "../utils/speechmatics.utils";
 import { openaiCompatibleTranscribeAudio } from "../utils/openai-compatible-transcribe.utils";
 import {
   gateSilentSegments,
@@ -697,6 +698,144 @@ export class XaiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
       metadata: {
         inferenceDevice: "API • Grok",
         modelSize: "xAI Speech to Text",
+        transcriptionMode: "api",
+      },
+    };
+  }
+}
+
+const SPEECHMATICS_BATCH_JOBS_URL =
+  "https://eu1.asr.api.speechmatics.com/v2/jobs";
+const SPEECHMATICS_BATCH_POLL_MS = 2_000;
+const SPEECHMATICS_BATCH_TIMEOUT_MS = 120_000;
+const SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS = 200_000;
+
+type SpeechmaticsJobResponse = {
+  id?: unknown;
+  status?: unknown;
+  txt?: unknown;
+  job?: { status?: unknown };
+};
+
+export class SpeechmaticsTranscribeAudioRepo extends BaseTranscribeAudioRepo {
+  private readonly apiKey: string;
+
+  constructor(apiKey: string) {
+    super();
+    this.apiKey = apiKey;
+  }
+
+  protected async transcribeSegment(
+    input: TranscribeSegmentInput,
+  ): Promise<TranscribeAudioOutput> {
+    const wav = buildSpeechUploadWav(input.samples, input.sampleRate);
+    const form = new FormData();
+    form.append(
+      "data_file",
+      new Blob([wav], { type: "audio/wav" }),
+      "audio.wav",
+    );
+    form.append(
+      "config",
+      JSON.stringify({
+        type: "transcription",
+        transcription_config: {
+          language:
+            toSpeechmaticsLanguageCode(input.language || "en", {
+              allowAutomatic: true,
+            }) ?? "en",
+        },
+      }),
+    );
+
+    const request = withAbortSignal(secureFetch, input.signal);
+    const submitResponse = await request(SPEECHMATICS_BATCH_JOBS_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+      body: form,
+      signal: input.signal,
+    });
+    if (!submitResponse.ok) {
+      throw new Error(
+        `Speechmatics batch submission failed (${submitResponse.status})`,
+      );
+    }
+
+    const submitted = (await submitResponse.json()) as SpeechmaticsJobResponse;
+    if (submitted.status === "rejected") {
+      throw new Error("Speechmatics rejected the transcription job");
+    }
+    if (submitted.status === "done" && typeof submitted.txt === "string") {
+      return this.speechmaticsOutput(submitted.txt);
+    }
+    if (
+      typeof submitted.id !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(submitted.id)
+    ) {
+      throw new Error("Speechmatics returned an invalid batch job identifier");
+    }
+
+    const jobId = submitted.id;
+    const jobUrl = `${SPEECHMATICS_BATCH_JOBS_URL}/${encodeURIComponent(jobId)}`;
+    const deadline = Date.now() + SPEECHMATICS_BATCH_TIMEOUT_MS;
+    let status = typeof submitted.status === "string" ? submitted.status : "";
+    while (status !== "done") {
+      if (input.signal?.aborted) {
+        throw input.signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+      if (
+        status === "rejected" ||
+        status === "deleted" ||
+        status === "expired"
+      ) {
+        throw new Error(
+          "Speechmatics could not complete the transcription job",
+        );
+      }
+      if (Date.now() >= deadline) {
+        throw new Error("Speechmatics batch transcription timed out");
+      }
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, SPEECHMATICS_BATCH_POLL_MS),
+      );
+      const statusResponse = await request(jobUrl, {
+        headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+        signal: input.signal,
+      });
+      if (!statusResponse.ok) {
+        throw new Error(
+          `Speechmatics batch status request failed (${statusResponse.status})`,
+        );
+      }
+      const job = (await statusResponse.json()) as SpeechmaticsJobResponse;
+      status =
+        typeof job.status === "string"
+          ? job.status
+          : typeof job.job?.status === "string"
+            ? job.job.status
+            : "";
+    }
+
+    const transcriptResponse = await request(
+      `${jobUrl}/transcript?format=txt`,
+      {
+        headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+        signal: input.signal,
+      },
+    );
+    if (!transcriptResponse.ok) {
+      throw new Error(
+        `Speechmatics transcript download failed (${transcriptResponse.status})`,
+      );
+    }
+    return this.speechmaticsOutput(await transcriptResponse.text());
+  }
+
+  private speechmaticsOutput(text: string): TranscribeAudioOutput {
+    return {
+      text: text.slice(0, SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS),
+      metadata: {
+        inferenceDevice: "API • Speechmatics (Batch)",
         transcriptionMode: "api",
       },
     };

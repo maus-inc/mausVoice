@@ -3,6 +3,7 @@ import {
   convertFloat32ToBase64PCM16,
 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { getMyUserPreferences } from "../utils/user.utils";
 import { getLogger, redactQueryParamValues } from "../utils/log.utils";
 import {
@@ -569,42 +570,47 @@ export class ElevenLabsTranscriptionSession extends BaseApiTranscriptionSession 
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    try {
-      getLogger().verbose("[ElevenLabs] Starting streaming session...");
-      const keytermsEnabled =
-        getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ?? false;
-      let keyterms: string[] = [];
-      if (keytermsEnabled) {
-        const { terms: computedKeyterms, warning } = buildProviderVocabulary(
-          collectDictionaryEntries(getAppState()),
-          ELEVENLABS_REALTIME_KEYTERMS_BUDGET,
-          "ElevenLabs",
-        );
-        if (warning) {
-          getLogger().warning(warning);
+    await this.startRealtimeWithBatchFallback(
+      async () => {
+        getLogger().verbose("[ElevenLabs] Starting streaming session...");
+        const keytermsEnabled =
+          getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ??
+          false;
+        let keyterms: string[] = [];
+        if (keytermsEnabled) {
+          const { terms: computedKeyterms, warning } = buildProviderVocabulary(
+            collectDictionaryEntries(getAppState()),
+            ELEVENLABS_REALTIME_KEYTERMS_BUDGET,
+            "ElevenLabs",
+          );
+          if (warning) {
+            getLogger().warning(warning);
+          }
+          keyterms = computedKeyterms;
         }
-        keyterms = computedKeyterms;
-      }
-      this.streamSession = await startElevenLabsStreaming(
-        this.apiKey,
-        sampleRate,
-        keyterms,
-        this.interimCallback ?? undefined,
-        signal,
-      );
-      getLogger().verbose(
-        "[ElevenLabs] Streaming session started successfully",
-      );
-    } catch (error) {
-      getLogger().error("[ElevenLabs] Failed to start streaming:", error);
-      throw error;
-    }
+        this.streamSession = await startElevenLabsStreaming(
+          this.apiKey,
+          sampleRate,
+          keyterms,
+          this.interimCallback ?? undefined,
+          signal,
+        );
+        getLogger().verbose(
+          "[ElevenLabs] Streaming session started successfully",
+        );
+      },
+      sampleRate,
+      signal,
+      options,
+      "ElevenLabs Realtime could not start, so this recording used ElevenLabs batch transcription.",
+    );
   }
 }

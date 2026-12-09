@@ -1,4 +1,5 @@
 import type { ApiKeyProvider } from "@maus-inc/types";
+export { supportsBatchTranscription } from "./transcription-capabilities";
 import { Nullable } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppState } from "../store";
@@ -20,7 +21,11 @@ import {
   GEMINI_CUSTOM_VOCABULARY_BUDGET,
   VocabularyBudget,
 } from "../utils/prompt.utils";
-import { isGeminiTranscribeModel } from "@maus-inc/voice-ai";
+import {
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
+  GEMINI_TRANSCRIPTION_MODELS,
+  isGeminiTranscribeModel,
+} from "@maus-inc/voice-ai";
 import {
   ApiGenerativePrefs,
   GenerativePrefs,
@@ -76,6 +81,7 @@ import {
   OpenRouterModelProviderRepo,
   SpeachesModelProviderRepo,
   SonioxModelProviderRepo,
+  SpeechmaticsModelProviderRepo,
   XaiModelProviderRepo,
 } from "./model-provider.repo";
 import {
@@ -107,6 +113,7 @@ import {
   LocalTranscribeAudioRepo,
   OpenAICompatibleTranscribeAudioRepo,
   OpenAITranscribeAudioRepo,
+  SpeechmaticsTranscribeAudioRepo,
   OpenRouterTranscribeAudioRepo,
   SpeachesTranscribeAudioRepo,
   XaiTranscribeAudioRepo,
@@ -426,30 +433,12 @@ const buildOpenRouterTranscribeRepo = (
   );
 };
 
-const buildGroqFallbackTranscribeRepo = (
-  prefs: ApiTranscriptionPrefs,
-): { repo: BaseTranscribeAudioRepo; apiKeyId: string } => {
-  const state = getAppState();
-  const groqRecord = Object.values(state.apiKeyById).find(
-    (record) => record?.provider === "groq" && Boolean(record.keyFull),
-  );
-  if (!groqRecord?.keyFull) {
-    throw new Error(
-      `No transcription implementation for provider "${prefs.provider}" and no Groq API key is configured for fallback transcription.`,
-    );
-  }
-  prefs.warnings.push(
-    `No transcription implementation for provider "${prefs.provider}". Using the Groq repository as a fallback.`,
-  );
-  const repo = new GroqTranscribeAudioRepo(
-    groqRecord.keyFull,
-    groqRecord.transcriptionModel ?? null,
-  );
-  return { repo, apiKeyId: groqRecord.id };
-};
-
-export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
-  const prefs = getTranscriptionPrefs(getAppState());
+export const getTranscribeAudioRepo = (
+  prefsSnapshot?: ApiTranscriptionPrefs,
+): TranscribeAudioRepoOutput => {
+  const prefs = prefsSnapshot
+    ? { ...prefsSnapshot, warnings: [...prefsSnapshot.warnings] }
+    : getTranscriptionPrefs(getAppState());
 
   if (prefs.mode !== "api") {
     return {
@@ -463,12 +452,24 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
   let apiKeyId = prefs.apiKeyId;
 
   switch (prefs.provider) {
-    case "openai":
-      repo = new OpenAITranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-      );
+    case "openai": {
+      // GPT Live Transcribe is a Realtime-only model. If a live take fails and
+      // reaches batch recovery, stay with OpenAI but use its documented batch
+      // counterpart rather than issuing an invalid upload request for the live
+      // model. The selected API-key/provider is unchanged and the model choice
+      // is visible on the transcription warnings.
+      const batchModel =
+        prefs.transcriptionModel === "gpt-live-transcribe"
+          ? "gpt-4o-transcribe"
+          : prefs.transcriptionModel;
+      if (batchModel !== prefs.transcriptionModel) {
+        prefs.warnings.push(
+          "gpt-live-transcribe is Realtime-only; OpenAI batch recovery used gpt-4o-transcribe.",
+        );
+      }
+      repo = new OpenAITranscribeAudioRepo(prefs.apiKeyValue, batchModel);
       break;
+    }
     case "assemblyai":
       repo = new AssemblyAITranscribeAudioRepo(
         prefs.apiKeyValue,
@@ -506,9 +507,19 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
       // a user who picked one got an empty vocabulary and nothing said about it.
       // The warning is what makes the difference visible, and the action layer
       // already propagates `prefs.warnings` onto the history row.
+      const batchModel =
+        prefs.transcriptionModel === GEMINI_LIVE_TRANSCRIPTION_MODEL
+          ? (GEMINI_TRANSCRIPTION_MODELS.find(
+              (model) => model !== GEMINI_LIVE_TRANSCRIPTION_MODEL,
+            ) ?? GEMINI_TRANSCRIPTION_MODELS[0])
+          : prefs.transcriptionModel;
+      if (batchModel !== prefs.transcriptionModel) {
+        prefs.warnings.push(
+          `${GEMINI_LIVE_TRANSCRIPTION_MODEL} is Realtime-only; Gemini batch recovery used ${batchModel}.`,
+        );
+      }
       const honoursVocabulary =
-        !prefs.transcriptionModel ||
-        isGeminiTranscribeModel(prefs.transcriptionModel);
+        !batchModel || isGeminiTranscribeModel(batchModel);
       if (!honoursVocabulary) {
         prefs.warnings.push(
           `${prefs.transcriptionModel} does not accept dictionary terms, so the custom vocabulary was not sent with this dictation. Choose a dedicated transcribe model to have it applied.`,
@@ -516,7 +527,7 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
       }
       repo = new GeminiTranscribeAudioRepo(
         prefs.apiKeyValue,
-        prefs.transcriptionModel,
+        batchModel,
         honoursVocabulary
           ? providerVocabulary(
               GEMINI_CUSTOM_VOCABULARY_BUDGET,
@@ -530,6 +541,14 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
     case "openai-compatible":
       repo = buildOpenAICompatibleTranscribeRepo(prefs);
       break;
+    case "custom-websocket":
+      throw new Error(
+        "This custom provider is configured for live WebSocket transcription only and has no batch fallback endpoint.",
+      );
+    case "soniox":
+      throw new Error(
+        "Soniox is configured for live transcription and has no batch transcription route in mausVoice.",
+      );
     case "speaches":
       repo = buildSpeachesTranscribeRepo(prefs);
       break;
@@ -569,6 +588,9 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
     case "xai":
       repo = new XaiTranscribeAudioRepo(prefs.apiKeyValue);
       break;
+    case "speechmatics":
+      repo = new SpeechmaticsTranscribeAudioRepo(prefs.apiKeyValue);
+      break;
     case "groq":
       repo = new GroqTranscribeAudioRepo(
         prefs.apiKeyValue,
@@ -578,12 +600,10 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
     case "openrouter":
       repo = buildOpenRouterTranscribeRepo(prefs);
       break;
-    default: {
-      const fallback = buildGroqFallbackTranscribeRepo(prefs);
-      repo = fallback.repo;
-      apiKeyId = fallback.apiKeyId;
-      break;
-    }
+    default:
+      throw new Error(
+        `No batch transcription route is implemented for provider "${prefs.provider}".`,
+      );
   }
 
   return {
@@ -631,7 +651,13 @@ export const getModelProviderRepo = (
       return new GladiaModelProviderRepo();
     case "soniox":
       return new SonioxModelProviderRepo();
+    case "speechmatics":
+      return new SpeechmaticsModelProviderRepo();
     case "xai":
       return new XaiModelProviderRepo();
+    case "custom-websocket":
+      throw new Error(
+        "Custom WebSocket providers do not expose a model-list endpoint.",
+      );
   }
 };

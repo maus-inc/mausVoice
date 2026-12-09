@@ -26,6 +26,7 @@ type LocalApiKey = {
   azureRegion?: string | null;
   includeV1Path?: boolean | null;
   transcriptionPath?: string | null;
+  customStreamingConfig?: string | null;
 };
 
 const parseOpenRouterConfig = (
@@ -34,6 +35,17 @@ const parseOpenRouterConfig = (
   if (!configStr) return null;
   try {
     return JSON.parse(configStr) as OpenRouterConfig;
+  } catch {
+    return null;
+  }
+};
+
+const parseCustomStreamingConfig = (
+  config: string | null | undefined,
+): ApiKey["customStreamingConfig"] => {
+  if (!config) return null;
+  try {
+    return JSON.parse(config) as ApiKey["customStreamingConfig"];
   } catch {
     return null;
   }
@@ -51,6 +63,9 @@ const extractOptionalLocalApiKeyFields = (apiKey: LocalApiKey) => ({
   azureRegion: apiKey.azureRegion ?? null,
   includeV1Path: apiKey.includeV1Path ?? null,
   transcriptionPath: apiKey.transcriptionPath ?? null,
+  customStreamingConfig: parseCustomStreamingConfig(
+    apiKey.customStreamingConfig,
+  ),
 });
 
 const fromLocalApiKey = (apiKey: LocalApiKey): ApiKey => ({
@@ -70,6 +85,7 @@ export type CreateApiKeyPayload = {
   azureRegion?: string;
   includeV1Path?: boolean;
   transcriptionPath?: string;
+  customStreamingConfig?: ApiKey["customStreamingConfig"];
 };
 
 export type UpdateApiKeyPayload = {
@@ -84,6 +100,8 @@ export type UpdateApiKeyPayload = {
   includeV1Path?: boolean | null;
   transcriptionPath?: string | null;
   clearTranscriptionPath?: boolean | null;
+  customStreamingConfig?: ApiKey["customStreamingConfig"];
+  clearCustomStreamingConfig?: boolean | null;
 };
 
 export abstract class BaseApiKeyRepo extends BaseRepo {
@@ -111,7 +129,12 @@ export class LocalApiKeyRepo extends BaseApiKeyRepo {
   ): Promise<ApiKey> {
     return withLocalDataWrite(async () => {
       const created = await invoke<LocalApiKey>("api_key_create", {
-        apiKey: payload,
+        apiKey: {
+          ...payload,
+          customStreamingConfig: payload.customStreamingConfig
+            ? JSON.stringify(payload.customStreamingConfig)
+            : undefined,
+        },
       });
       return fromLocalApiKey(created);
     }, lease);
@@ -125,9 +148,21 @@ export class LocalApiKeyRepo extends BaseApiKeyRepo {
       const clearTranscriptionPath =
         payload.clearTranscriptionPath ??
         (payload.transcriptionPath === null ? true : undefined);
+      const clearCustomStreamingConfig =
+        payload.clearCustomStreamingConfig ??
+        (payload.customStreamingConfig === null ? true : undefined);
+      const { customStreamingConfig, ...payloadWithoutStreamingConfig } =
+        payload;
       const request = {
-        ...payload,
+        ...payloadWithoutStreamingConfig,
         clearTranscriptionPath,
+        ...(clearCustomStreamingConfig !== undefined
+          ? { clearCustomStreamingConfig }
+          : {}),
+        ...(customStreamingConfig !== undefined &&
+        customStreamingConfig !== null
+          ? { customStreamingConfig: JSON.stringify(customStreamingConfig) }
+          : {}),
         openRouterConfig:
           payload.openRouterConfig !== undefined
             ? payload.openRouterConfig

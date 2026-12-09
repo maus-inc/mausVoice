@@ -140,9 +140,11 @@ describe("OpenAI Realtime transcription session", () => {
     socket.readyState = MockWebSocket.OPEN;
     socket.onopen?.({} as Event);
     sendEvent(socket, { type: "session.created" });
-    const update = socket.sent
+    const updates = socket.sent
       .map((message) => JSON.parse(message))
-      .find((message) => message.type === "session.update");
+      .filter((message) => message.type === "session.update");
+    expect(updates).toHaveLength(1);
+    const update = updates[0];
     expect(update).toMatchObject({
       session: {
         type: "transcription",
@@ -160,6 +162,29 @@ describe("OpenAI Realtime transcription session", () => {
     );
     sendEvent(socket, { type: "session.updated" });
     await startup;
+  });
+
+  it("configures the session on open when the initial server event is missed", async () => {
+    const session = new OpenAIRealtimeTranscriptionSession(
+      "secret-api-key",
+      "gpt-live-transcribe",
+    );
+    const startup = session.onRecordingStart(24_000);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0];
+    if (!socket) throw new Error("Expected OpenAI Realtime WebSocket");
+
+    socket.readyState = MockWebSocket.OPEN;
+    socket.onopen?.({} as Event);
+    expect(
+      socket.sent
+        .map((message) => JSON.parse(message))
+        .filter((message) => message.type === "session.update"),
+    ).toHaveLength(1);
+    sendEvent(socket, { type: "session.updated" });
+
+    await expect(startup).resolves.toBeUndefined();
+    session.cleanup();
   });
 
   it("bounds queued socket audio and reports backpressure instead of growing memory", async () => {

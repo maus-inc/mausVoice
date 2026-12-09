@@ -3581,6 +3581,12 @@ export const DictationSideEffects = () => {
             transcriptPrefs.mode === "api"
               ? transcriptPrefs.transcriptionModel
               : null,
+          customStreamingConfig:
+            transcriptPrefs.mode === "api"
+              ? transcriptPrefs.customStreamingConfig
+              : null,
+          baseUrl:
+            transcriptPrefs.mode === "api" ? transcriptPrefs.baseUrl : null,
         });
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
@@ -3690,6 +3696,12 @@ export const DictationSideEffects = () => {
             transcriptPrefs.mode === "api"
               ? transcriptPrefs.transcriptionModel
               : null,
+          customStreamingConfig:
+            transcriptPrefs.mode === "api"
+              ? transcriptPrefs.customStreamingConfig
+              : null,
+          baseUrl:
+            transcriptPrefs.mode === "api" ? transcriptPrefs.baseUrl : null,
         });
         const cleanupStartedSession = () => {
           try {
@@ -3721,6 +3733,11 @@ export const DictationSideEffects = () => {
             operationId,
             session: startedSession,
             sampleRate,
+            recordingOptions: {
+              dictationLanguage: recordingLanguageRef.current,
+              transcriptionPrefsSnapshot:
+                transcriptPrefs.mode === "api" ? transcriptPrefs : undefined,
+            },
             controller,
             isCurrentStart,
             cleanupStartedSession,
@@ -3755,6 +3772,8 @@ export const DictationSideEffects = () => {
         // audio finally reaches the provider.
         await startedSession.onRecordingStart(sampleRate, undefined, {
           dictationLanguage: recordingLanguageRef.current,
+          transcriptionPrefsSnapshot:
+            transcriptPrefs.mode === "api" ? transcriptPrefs : undefined,
         });
 
         if (!isCurrentStart()) {

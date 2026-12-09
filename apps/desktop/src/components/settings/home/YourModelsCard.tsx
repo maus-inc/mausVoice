@@ -139,7 +139,10 @@ const apiSummaryOf = (
   return {
     model: name,
     location: locationWord(
-      getProviderLocation(key.provider, key.baseUrl),
+      getProviderLocation(
+        key.provider,
+        key.customStreamingConfig?.endpointUrl ?? key.baseUrl,
+      ),
       copy,
     ),
     tone: "active",

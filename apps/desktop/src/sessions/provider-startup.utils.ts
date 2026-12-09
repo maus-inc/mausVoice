@@ -1,4 +1,7 @@
-import type { TranscriptionSession } from "../types/transcription-session.types";
+import type {
+  RecordingSessionOptions,
+  TranscriptionSession,
+} from "../types/transcription-session.types";
 import { withTimeout } from "../utils/timeout.utils";
 
 export const LIVE_PROVIDER_STARTUP_TIMEOUT_MS = 15_000;
@@ -36,11 +39,13 @@ export const startLiveProviderSession = async ({
   session,
   sampleRate,
   controller,
+  options,
   timeoutMs = LIVE_PROVIDER_STARTUP_TIMEOUT_MS,
 }: {
   session: TranscriptionSession;
   sampleRate: number;
   controller: AbortController;
+  options?: RecordingSessionOptions;
   timeoutMs?: number;
 }): Promise<void> => {
   const { signal } = controller;
@@ -57,7 +62,12 @@ export const startLiveProviderSession = async ({
 
   try {
     await withTimeout(
-      Promise.race([session.onRecordingStart(sampleRate, signal), canceled]),
+      Promise.race([
+        options
+          ? session.onRecordingStart(sampleRate, signal, options)
+          : session.onRecordingStart(sampleRate, signal),
+        canceled,
+      ]),
       timeoutMs,
       "Live transcription provider startup",
       () =>

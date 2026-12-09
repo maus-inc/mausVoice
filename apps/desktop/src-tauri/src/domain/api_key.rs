@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+pub const MAX_CUSTOM_STREAMING_CONFIG_BYTES: usize = 64 * 1_024;
+
+pub fn validate_custom_streaming_config_size(config: Option<&str>) -> Result<(), String> {
+    if config.is_some_and(|value| value.len() > MAX_CUSTOM_STREAMING_CONFIG_BYTES) {
+        return Err("Custom streaming configuration must not exceed 64 KiB.".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ApiKeyCredentialStatus {
@@ -45,6 +54,8 @@ pub struct ApiKey {
     pub include_v1_path: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_streaming_config: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, specta::Type)]
@@ -62,6 +73,8 @@ pub struct ApiKeyCreateRequest {
     pub include_v1_path: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_streaming_config: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, specta::Type)]
@@ -88,6 +101,10 @@ pub struct ApiKeyUpdateRequest {
     pub transcription_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear_transcription_path: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_streaming_config: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clear_custom_streaming_config: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -118,6 +135,8 @@ pub struct ApiKeyView {
     pub include_v1_path: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_streaming_config: Option<String>,
 }
 
 impl From<ApiKey> for ApiKeyView {
@@ -138,7 +157,28 @@ impl From<ApiKey> for ApiKeyView {
             azure_region: api_key.azure_region,
             include_v1_path: api_key.include_v1_path,
             transcription_path: api_key.transcription_path,
+            custom_streaming_config: api_key.custom_streaming_config,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{validate_custom_streaming_config_size, MAX_CUSTOM_STREAMING_CONFIG_BYTES};
+
+    #[test]
+    fn custom_streaming_config_size_is_bounded_in_utf8_bytes() {
+        assert!(validate_custom_streaming_config_size(None).is_ok());
+        assert!(validate_custom_streaming_config_size(Some("{}")).is_ok());
+
+        let at_limit = "a".repeat(MAX_CUSTOM_STREAMING_CONFIG_BYTES);
+        assert!(validate_custom_streaming_config_size(Some(&at_limit)).is_ok());
+
+        let oversized = format!("{}é", "a".repeat(MAX_CUSTOM_STREAMING_CONFIG_BYTES - 1));
+        assert_eq!(
+            validate_custom_streaming_config_size(Some(&oversized)),
+            Err("Custom streaming configuration must not exceed 64 KiB.".to_string())
+        );
     }
 }
 

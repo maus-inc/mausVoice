@@ -15,6 +15,9 @@ import {
   GeminiLiveTranscriptionSession,
   OpenAIRealtimeTranscriptionSession,
   SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
   BatchTranscriptionSession,
 } from "../sessions";
 import manifest from "../i18n/manifest.json";
@@ -81,6 +84,9 @@ const LIVE_STREAMING_CLASSES = [
   OpenAIRealtimeTranscriptionSession,
   GeminiLiveTranscriptionSession,
   SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
 ];
 
 const buildsLiveStreamingSession = (provider: ApiKey["provider"]): boolean => {
@@ -157,12 +163,16 @@ describe("transcription audio disclosure", () => {
     expect(streaming).toEqual([
       "assemblyai",
       "azure",
+      "custom-websocket",
       "deepgram",
       "elevenlabs",
       "gemini",
       "gladia",
       "openai",
       "soniox",
+      "speaches",
+      "speechmatics",
+      "xai",
     ]);
   });
 

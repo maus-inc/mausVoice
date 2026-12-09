@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { connect, send, disconnect, addListener } = vi.hoisted(() => ({
+  connect: vi.fn(),
+  send: vi.fn(),
+  disconnect: vi.fn(),
+  addListener: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-websocket", () => ({
+  default: { connect },
+}));
+
+import { NativeWebSocketAdapter } from "./native-websocket-adapter";
+
+describe("NativeWebSocketAdapter", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal(
+      "CloseEvent",
+      class extends Event {
+        readonly code: number;
+        readonly reason: string;
+        readonly wasClean: boolean;
+
+        constructor(
+          type: string,
+          init: { code: number; reason: string; wasClean: boolean },
+        ) {
+          super(type);
+          this.code = init.code;
+          this.reason = init.reason;
+          this.wasClean = init.wasClean;
+        }
+      },
+    );
+    addListener.mockReturnValue(vi.fn());
+    send.mockResolvedValue(undefined);
+    disconnect.mockResolvedValue(undefined);
+    connect.mockResolvedValue({ addListener, send, disconnect });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("serializes binary sends and sends one close frame on shutdown", async () => {
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+    socket.send(new Uint8Array([1, 2, 3]));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith([1, 2, 3]));
+
+    socket.close();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    expect(send).toHaveBeenCalledWith({
+      type: "Close",
+      data: { code: 1000, reason: "Disconnected by client" },
+    });
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it("closes immediately when close is requested before connection resolves", async () => {
+    let resolveConnect!: (value: unknown) => void;
+    connect.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveConnect = resolve;
+      }),
+    );
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.close();
+    expect(socket.readyState).toBe(WebSocket.CLOSED);
+
+    const removeListener = vi.fn();
+    addListener.mockReturnValueOnce(removeListener);
+    resolveConnect({ addListener, send, disconnect });
+    await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
+    expect(removeListener).toHaveBeenCalledOnce();
+  });
+
+  it("disconnects a native socket when listener setup fails after connect", async () => {
+    addListener.mockImplementationOnce(() => {
+      throw new Error("listener setup failed");
+    });
+    disconnect.mockReturnValueOnce(new Promise(() => undefined));
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    const onerror = vi.fn();
+    const onclose = vi.fn();
+    socket.onerror = onerror;
+    socket.onclose = onclose;
+
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(onerror).toHaveBeenCalledOnce();
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(onclose.mock.calls[0]?.[0]).toMatchObject({
+      code: 1006,
+      reason: "WebSocket connection failed",
+    });
+  });
+
+  it("reports a close event when the native connection is rejected", async () => {
+    connect.mockRejectedValueOnce(new Error("connection refused"));
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    const onerror = vi.fn();
+    const onclose = vi.fn();
+    socket.onerror = onerror;
+    socket.onclose = onclose;
+
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    expect(onerror).toHaveBeenCalledOnce();
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(onclose.mock.calls[0]?.[0]).toMatchObject({
+      code: 1006,
+      reason: "WebSocket connection failed",
+    });
+  });
+
+  it("drains queued audio before sending the requested close frame", async () => {
+    const order: unknown[] = [];
+    let releaseAudio!: () => void;
+    const audioSend = new Promise<void>((resolve) => {
+      releaseAudio = resolve;
+    });
+    send.mockImplementation(async (message: unknown) => {
+      order.push(message);
+      if (Array.isArray(message)) await audioSend;
+    });
+
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+    socket.send(new Uint8Array([1, 2, 3]));
+    socket.close(1000, "Done");
+
+    await vi.waitFor(() => expect(order).toEqual([[1, 2, 3]]));
+    expect(disconnect).not.toHaveBeenCalled();
+    releaseAudio();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    expect(order).toEqual([
+      [1, 2, 3],
+      { type: "Close", data: { code: 1000, reason: "Done" } },
+    ]);
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+});

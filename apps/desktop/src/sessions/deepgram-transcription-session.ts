@@ -8,6 +8,7 @@ import {
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
@@ -242,17 +243,20 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    this.startupPromise = (async () => {
-      try {
+    this.startupPromise = this.startRealtimeWithBatchFallback(
+      async () => {
         const state = getAppState();
-        const deepgramLanguage = await loadMyEffectiveDictationLanguage(state);
+        const deepgramLanguage =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
         if (signal?.aborted) throw getStartupAbortReason(signal);
         const { terms: keyterms, warning } = buildProviderVocabulary(
           collectDictionaryEntries(state),
@@ -275,20 +279,22 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
         getLogger().verbose(
           "[Deepgram] Streaming session started successfully",
         );
-      } catch (error) {
-        getLogger().error("[Deepgram] Failed to start streaming:", error);
-        throw error;
-      }
-    })();
+      },
+      sampleRate,
+      signal,
+      options,
+      "Deepgram Realtime could not start, so this recording used Deepgram batch transcription.",
+    );
     await this.startupPromise;
   }
 
   async finalize(
     audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+    options?: RecordingSessionOptions,
   ) {
     if (this.startupPromise) {
       await this.startupPromise.catch(() => undefined);
     }
-    return super.finalize(audio);
+    return super.finalize(audio, options);
   }
 }

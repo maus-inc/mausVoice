@@ -21,6 +21,13 @@ import { GeminiLiveTranscriptionSession } from "./gemini-live-transcription-sess
 import { LocalTranscriptionSession } from "./local-transcription-session";
 import { OpenAIRealtimeTranscriptionSession } from "./openai-realtime-transcription-session";
 import { SonioxTranscriptionSession } from "./soniox-transcription-session";
+import { SpeechmaticsTranscriptionSession } from "./speechmatics-transcription-session";
+import { XaiTranscriptionSession } from "./xai-transcription-session";
+import { CustomWebSocketTranscriptionSession } from "./custom-websocket-transcription-session";
+import {
+  createSpeachesRealtimeConfig,
+  supportsSpeachesRealtime,
+} from "../utils/speaches-realtime.utils";
 
 export { AssemblyAITranscriptionSession } from "./assemblyai-transcription-session";
 export { AzureTranscriptionSession } from "./azure-transcription-session";
@@ -31,6 +38,9 @@ export { GladiaTranscriptionSession } from "./gladia-transcription-session";
 export { GeminiLiveTranscriptionSession } from "./gemini-live-transcription-session";
 export { OpenAIRealtimeTranscriptionSession } from "./openai-realtime-transcription-session";
 export { SonioxTranscriptionSession } from "./soniox-transcription-session";
+export { SpeechmaticsTranscriptionSession } from "./speechmatics-transcription-session";
+export { XaiTranscriptionSession } from "./xai-transcription-session";
+export { CustomWebSocketTranscriptionSession } from "./custom-websocket-transcription-session";
 
 /**
  * How a session handles the microphone audio, which is the fact the
@@ -47,7 +57,12 @@ export type TranscriptionSessionKind =
 
 type CloudTranscriptionPlan = {
   kind: "live-streaming" | "after-stop";
-  supportsSelection?: (model: string | null) => boolean;
+  supportsSelection?: (
+    prefs: Pick<
+      ApiTranscriptionPrefs,
+      "transcriptionModel" | "customStreamingConfig" | "baseUrl" | "apiKeyValue"
+    >,
+  ) => boolean;
   build: (prefs: ApiTranscriptionPrefs) => TranscriptionSession;
 };
 
@@ -91,11 +106,36 @@ const CLOUD_TRANSCRIPTION_PLANS: Readonly<
 > = {
   openai: {
     kind: "live-streaming",
-    supportsSelection: supportsOpenAIRealtimeTranscription,
+    supportsSelection: (prefs) =>
+      supportsOpenAIRealtimeTranscription(prefs.transcriptionModel),
     build: (prefs) =>
       new OpenAIRealtimeTranscriptionSession(
         prefs.apiKeyValue,
         prefs.transcriptionModel,
+      ),
+  },
+  "openai-compatible": {
+    kind: "live-streaming",
+    supportsSelection: (prefs) =>
+      prefs.customStreamingConfig?.protocol === "openai-realtime" &&
+      Boolean(prefs.customStreamingConfig.model.trim()),
+    build: (prefs) =>
+      new OpenAIRealtimeTranscriptionSession(
+        prefs.apiKeyValue,
+        prefs.customStreamingConfig?.protocol === "openai-realtime"
+          ? prefs.customStreamingConfig.model
+          : prefs.transcriptionModel,
+        prefs.customStreamingConfig?.protocol === "openai-realtime"
+          ? prefs.customStreamingConfig
+          : null,
+      ),
+  },
+  "custom-websocket": {
+    kind: "live-streaming",
+    build: (prefs) =>
+      new CustomWebSocketTranscriptionSession(
+        prefs.customStreamingConfig,
+        prefs.apiKeyValue,
       ),
   },
   assemblyai: {
@@ -128,12 +168,35 @@ const CLOUD_TRANSCRIPTION_PLANS: Readonly<
   },
   gemini: {
     kind: "live-streaming",
-    supportsSelection: supportsGeminiLiveTranscription,
+    supportsSelection: (prefs) =>
+      supportsGeminiLiveTranscription(prefs.transcriptionModel),
     build: (prefs) => new GeminiLiveTranscriptionSession(prefs.apiKeyValue),
   },
   soniox: {
     kind: "live-streaming",
     build: (prefs) => new SonioxTranscriptionSession(prefs.apiKeyValue),
+  },
+  speechmatics: {
+    kind: "live-streaming",
+    build: (prefs) => new SpeechmaticsTranscriptionSession(prefs.apiKeyValue),
+  },
+  speaches: {
+    kind: "live-streaming",
+    supportsSelection: (prefs) => supportsSpeachesRealtime(prefs.baseUrl),
+    build: (prefs) =>
+      new OpenAIRealtimeTranscriptionSession(
+        prefs.apiKeyValue,
+        prefs.transcriptionModel || createSpeachesRealtimeConfig({}).model,
+        createSpeachesRealtimeConfig({
+          baseUrl: prefs.baseUrl,
+          model: prefs.transcriptionModel,
+          apiKey: prefs.apiKeyValue,
+        }),
+      ),
+  },
+  xai: {
+    kind: "live-streaming",
+    build: (prefs) => new XaiTranscriptionSession(prefs.apiKeyValue),
   },
 };
 
@@ -144,10 +207,7 @@ export const createTranscriptionSession = (
   if (prefs.mode === "api") {
     const plan = CLOUD_TRANSCRIPTION_PLANS[prefs.provider];
     if (plan) {
-      if (
-        plan.supportsSelection &&
-        !plan.supportsSelection(prefs.transcriptionModel)
-      ) {
+      if (plan.supportsSelection && !plan.supportsSelection(prefs)) {
         return new BatchTranscriptionSession();
       }
       return plan.build(prefs);
@@ -173,6 +233,8 @@ export const resolveTranscriptionSessionKind = (args: {
   mode: "local" | "api";
   provider: ApiKeyProvider | null;
   transcriptionModel?: string | null;
+  customStreamingConfig?: ApiTranscriptionPrefs["customStreamingConfig"];
+  baseUrl?: string | null;
 }): TranscriptionSessionKind => {
   if (args.mode === "local") {
     return "local";
@@ -182,7 +244,12 @@ export const resolveTranscriptionSessionKind = (args: {
     : undefined;
   if (
     plan?.supportsSelection &&
-    !plan.supportsSelection(args.transcriptionModel ?? null)
+    !plan.supportsSelection({
+      transcriptionModel: args.transcriptionModel ?? null,
+      customStreamingConfig: args.customStreamingConfig ?? null,
+      baseUrl: args.baseUrl ?? null,
+      apiKeyValue: "",
+    })
   ) {
     return "after-stop";
   }

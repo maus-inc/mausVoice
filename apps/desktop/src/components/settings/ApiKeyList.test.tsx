@@ -105,6 +105,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../theme";
 import { ApiKeyList } from "./ApiKeyList";
+import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
 
 ensureUiHarness();
 
@@ -487,6 +488,139 @@ describe("ApiKeyList", () => {
     });
 
     expect(editTestButton()?.disabled).toBe(false);
+  });
+
+  it("blocks save and test for invalid JSON drafts without discarding them on other edits", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-websocket",
+      name: "Custom speech service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "custom-api-key",
+      customStreamingConfig: DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    expect(editButton).not.toBeNull();
+    await act(async () => editButton?.click());
+
+    const section = (title: string) =>
+      [
+        ...container.querySelectorAll<HTMLButtonElement>(
+          "button[aria-expanded]",
+        ),
+      ].find((button) => button.textContent?.includes(title));
+    await act(async () => section("4. Session initialization")?.click());
+
+    const field = (labelText: string) => {
+      const label = [
+        ...container.querySelectorAll<HTMLLabelElement>("label"),
+      ].find((candidate) => candidate.textContent?.includes(labelText));
+      return label ? document.getElementById(label.htmlFor) : null;
+    };
+    const setFieldValue = (
+      element: HTMLInputElement | HTMLTextAreaElement,
+      value: string,
+    ) => {
+      const prototype =
+        element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      act(() => {
+        Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(
+          element,
+          value,
+        );
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+
+    const payload = field("Initialization payload") as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    setFieldValue(payload, "{");
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    const action = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent?.trim() === label,
+      );
+    expect(action("Save")?.disabled).toBe(true);
+    expect(action("Test")?.disabled).toBe(true);
+
+    await act(async () => section("3. Model and audio")?.click());
+    const model = field("Model identifier") as HTMLInputElement;
+    expect(model).not.toBeNull();
+    setFieldValue(model, "custom-model");
+    expect(payload.value).toBe("{");
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+
+    setFieldValue(payload, "{}");
+    expect(container.textContent).not.toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    expect(action("Save")?.disabled).toBe(false);
+    expect(action("Test")?.disabled).toBe(false);
+  });
+
+  it("blocks the add form while a custom JSON draft is invalid", async () => {
+    seedApiKeys([]);
+    await renderList("transcription", null);
+    const addButton = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Add API key");
+    expect(addButton).toBeDefined();
+    await act(async () => addButton?.click());
+
+    const providerSelect =
+      container.querySelector<HTMLElement>("[role=combobox]");
+    expect(providerSelect).not.toBeNull();
+    await act(async () => {
+      providerSelect?.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true }),
+      );
+    });
+    const customOption = [
+      ...document.querySelectorAll<HTMLElement>("li[role=option]"),
+    ].find((option) => option.textContent?.includes("Custom WebSocket"));
+    expect(customOption).toBeDefined();
+    await act(async () => customOption?.click());
+
+    const section = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ].find((button) =>
+      button.textContent?.includes("4. Session initialization"),
+    );
+    expect(section).toBeDefined();
+    await act(async () => section?.click());
+    const payloadLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Initialization payload"));
+    const payload = document.getElementById(
+      payloadLabel?.htmlFor ?? "",
+    ) as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(payload, "{");
+      payload.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    expect(save?.disabled).toBe(true);
   });
 
   it("shows Azure keys missing both region and baseUrl in both lists so they can be repaired or deleted", async () => {

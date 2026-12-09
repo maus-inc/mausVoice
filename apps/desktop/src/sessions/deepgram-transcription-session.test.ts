@@ -114,25 +114,32 @@ describe("Deepgram provider startup cancellation", () => {
     expect(socket.close).toHaveBeenCalledOnce();
   });
 
-  it("rejects a socket that closes before the provider session is ready", async () => {
+  it("falls back when the socket closes before the provider session is ready", async () => {
     const session = new DeepgramTranscriptionSession("api-key");
-    const startup = session.onRecordingStart(16_000);
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: {
+        mode: "api",
+        provider: "deepgram",
+        apiKeyId: "deepgram-key",
+        apiKeyValue: "api-key",
+        transcriptionModel: null,
+        warnings: [],
+      },
+    });
     const socket = await waitForSocket();
 
     socket.readyState = MockWebSocket.CLOSED;
     socket.onclose?.({ code: 1006, reason: "connection lost" } as CloseEvent);
 
-    await expect(startup).rejects.toThrow(
-      "WebSocket closed before the connection opened",
-    );
+    await expect(startup).resolves.toBeUndefined();
+    expect(session.supportsStreaming()).toBe(false);
     await expect(
       session.finalize({ samples: new Float32Array(), sampleRate: 16_000 }),
     ).resolves.toMatchObject({
       rawTranscript: null,
-      warnings: [
-        expect.stringContaining("streaming session was not established"),
-      ],
+      warnings: [expect.stringContaining("Deepgram Realtime could not start")],
     });
+    session.cleanup();
   });
 
   it("closes an established provider socket when the session is cleaned up", async () => {

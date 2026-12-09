@@ -1,4 +1,4 @@
-import type { ApiKeyProvider } from "@maus-inc/types";
+import type { ApiKeyProvider, SavedStreamingConfig } from "@maus-inc/types";
 
 type BaseTranscriptionPrefs = {
   warnings: string[];
@@ -16,7 +16,9 @@ export type ApiTranscriptionPrefs = BaseTranscriptionPrefs & {
   provider: ApiKeyProvider;
   apiKeyId: string;
   apiKeyValue: string;
+  baseUrl?: string | null;
   transcriptionModel: string | null;
+  customStreamingConfig?: SavedStreamingConfig | null;
 };
 
 export type TranscriptionPrefs =

@@ -212,6 +212,18 @@
           "url": "https://api.soniox.com/**"
         },
         {
+          "url": "https://mp.speechmatics.com"
+        },
+        {
+          "url": "https://mp.speechmatics.com/**"
+        },
+        {
+          "url": "https://eu1.asr.api.speechmatics.com"
+        },
+        {
+          "url": "https://eu1.asr.api.speechmatics.com/**"
+        },
+        {
           "url": "https://*.stt.speech.microsoft.com"
         },
         {
@@ -230,6 +242,7 @@
           "url": "https://objects.githubusercontent.com/**"
         }
       ]
-    }
+    },
+    "websocket:default"
   ]
 }

@@ -44,7 +44,7 @@ vi.mock("@maus-inc/voice-ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@maus-inc/voice-ai")>();
   return {
     ...actual,
-    convertFloat32ToBase64PCM16: vi.fn(() => "encoded-pcm16"),
+    convertFloat32ToPCM16: vi.fn(() => new ArrayBuffer(4)),
   };
 });
 
@@ -113,7 +113,7 @@ describe("Soniox transcription session", () => {
     expect(socket.sent[0]).toBe(
       JSON.stringify({
         model: "stt-rt-v6",
-        audio_format: "s16le",
+        audio_format: "pcm_s16le",
         sample_rate: 48_000,
         num_channels: 1,
         language_hints: ["en"],
@@ -127,7 +127,9 @@ describe("Soniox transcription session", () => {
     const onSegment = vi.fn();
     session.setInterimResultCallback(onSegment);
     session.writeAudioChunk(new Float32Array(4_800));
-    expect(socket.sent).toContain("encoded-pcm16");
+    expect(socket.sent.some((frame) => frame instanceof ArrayBuffer)).toBe(
+      true,
+    );
 
     response(socket, {
       tokens: [
@@ -202,10 +204,21 @@ describe("Soniox transcription session", () => {
   it("does not expose the long-lived key when token creation fails", async () => {
     secureFetch.mockRejectedValueOnce(new Error("network echoed key"));
     const session = new SonioxTranscriptionSession("long-lived-soniox-key");
-    await expect(session.onRecordingStart(48_000)).rejects.toThrow(
-      "Soniox credential request could not be completed",
-    );
+    await expect(
+      session.onRecordingStart(48_000, undefined, {
+        transcriptionPrefsSnapshot: {
+          mode: "api",
+          provider: "soniox",
+          apiKeyId: "soniox-key",
+          apiKeyValue: "long-lived-soniox-key",
+          transcriptionModel: null,
+          warnings: [],
+        },
+      }),
+    ).rejects.toThrow("Soniox credential request could not be completed");
+    expect(session.supportsStreaming()).toBe(true);
     expect(sockets).toHaveLength(0);
+    session.cleanup();
   });
 
   it("bounds queued audio and reports overflow without throwing into capture", async () => {
@@ -223,7 +236,9 @@ describe("Soniox transcription session", () => {
       rawTranscript: null,
       warnings: [expect.stringContaining("audio buffer limit was exceeded")],
     });
-    expect(socket.sent).not.toContain("encoded-pcm16");
+    expect(socket.sent.some((frame) => frame instanceof ArrayBuffer)).toBe(
+      false,
+    );
   });
 
   it("fails closed on socket backpressure rather than growing queued audio", async () => {
@@ -240,6 +255,8 @@ describe("Soniox transcription session", () => {
     expect(result.warnings).toContainEqual(
       expect.stringContaining("Soniox could not send captured audio"),
     );
-    expect(socket.sent).not.toContain("encoded-pcm16");
+    expect(socket.sent.some((frame) => frame instanceof ArrayBuffer)).toBe(
+      false,
+    );
   });
 });

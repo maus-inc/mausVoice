@@ -21,6 +21,8 @@ export const FINALIZATION_BOUNDS = {
   openAiMs: 10_000,
   geminiMs: 10_000,
   sonioxMs: 10_000,
+  speechmaticsMs: 15_000,
+  xaiMs: 10_000,
 } as const;
 
 /** The longest provider bound, which the outer guard has to stay above. */
@@ -32,4 +34,6 @@ export const LONGEST_PROVIDER_FINALIZE_BOUND_MS = Math.max(
   FINALIZATION_BOUNDS.openAiMs,
   FINALIZATION_BOUNDS.geminiMs,
   FINALIZATION_BOUNDS.sonioxMs,
+  FINALIZATION_BOUNDS.speechmaticsMs,
+  FINALIZATION_BOUNDS.xaiMs,
 );

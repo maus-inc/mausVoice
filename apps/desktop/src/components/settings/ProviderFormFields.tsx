@@ -9,11 +9,13 @@ import {
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import type { ProviderFormConfig } from "./api-key-provider-config";
+import { CustomStreamingConfigEditor } from "./CustomStreamingConfigEditor";
 
 type ProviderFormFieldsProps = {
   config: ProviderFormConfig;
   values: Record<string, string>;
   onChange: (key: string, value: string) => void;
+  onInvalidJsonChange?: (invalid: boolean) => void;
   disabled: boolean;
   includeV1Path?: boolean;
   onIncludeV1PathChange?: (value: boolean) => void;
@@ -24,6 +26,7 @@ export const ProviderFormFields = ({
   config,
   values,
   onChange,
+  onInvalidJsonChange,
   disabled,
   includeV1Path,
   onIncludeV1PathChange,
@@ -31,30 +34,43 @@ export const ProviderFormFields = ({
 }: ProviderFormFieldsProps) => {
   return (
     <>
-      {config.fields.map((field) => (
-        <TextField
-          key={field.key}
-          label={field.label}
-          value={values[field.key] ?? ""}
-          onChange={(e) => onChange(field.key, e.target.value)}
-          placeholder={
-            isEditing && field.type === "password"
-              ? "Leave blank to keep current key"
-              : field.placeholder
-          }
-          size="small"
-          fullWidth
-          type={field.type ?? "text"}
-          disabled={disabled}
-          helperText={
-            isEditing && field.type === "password" ? (
-              <FormattedMessage defaultMessage="Leave blank to keep current key" />
-            ) : (
-              field.helperText
-            )
-          }
-        />
-      ))}
+      {config.fields.map((field) =>
+        field.key === "customStreamingConfig" &&
+        config.displayName === "Custom WebSocket" ? (
+          <CustomStreamingConfigEditor
+            key={field.key}
+            value={values[field.key] ?? ""}
+            onChange={(value) => onChange(field.key, value)}
+            onInvalidJsonChange={onInvalidJsonChange}
+            disabled={disabled}
+          />
+        ) : (
+          <TextField
+            key={field.key}
+            label={field.label}
+            value={values[field.key] ?? ""}
+            onChange={(e) => onChange(field.key, e.target.value)}
+            placeholder={
+              isEditing && field.type === "password"
+                ? "Leave blank to keep current key"
+                : field.placeholder
+            }
+            size="small"
+            fullWidth
+            type={field.type ?? "text"}
+            multiline={field.multiline}
+            minRows={field.multiline ? (field.minRows ?? 4) : undefined}
+            disabled={disabled}
+            helperText={
+              isEditing && field.type === "password" ? (
+                <FormattedMessage defaultMessage="Leave blank to keep current key" />
+              ) : (
+                field.helperText
+              )
+            }
+          />
+        ),
+      )}
       {config.showIncludeV1Path && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography variant="body2">

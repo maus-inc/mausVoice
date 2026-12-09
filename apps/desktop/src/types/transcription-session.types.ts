@@ -3,6 +3,7 @@ import type {
   TranscribeAudioMetadata,
 } from "./transcription-metadata.types";
 import type { StopRecordingResponse } from "./recording.types";
+import type { ApiTranscriptionPrefs } from "./transcription-prefs.types";
 
 export type { StopRecordingResponse } from "./recording.types";
 
@@ -28,6 +29,8 @@ export type InterimResultCallback = (segment: string) => void;
  */
 export type RecordingSessionOptions = {
   dictationLanguage?: string | null;
+  /** API selection captured at take start so a later fallback cannot switch providers. */
+  transcriptionPrefsSnapshot?: ApiTranscriptionPrefs;
 };
 
 export interface TranscriptionSession {

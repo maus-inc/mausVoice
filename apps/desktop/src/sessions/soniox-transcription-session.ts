@@ -1,10 +1,11 @@
-import { convertFloat32ToBase64PCM16 } from "@maus-inc/voice-ai";
+import { convertFloat32ToPCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
@@ -145,9 +146,9 @@ const createSonioxSession = async (args: {
       if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
         throw new Error("Soniox audio socket backpressure limit exceeded");
       }
-      // Soniox accepts standard base64 audio in a text frame. PCM16 is
+      // Soniox accepts raw PCM16 audio in binary frames. The samples are
       // little-endian; the sample rate remains the device rate in the config.
-      socket.send(convertFloat32ToBase64PCM16(chunk));
+      socket.send(convertFloat32ToPCM16(chunk));
     },
     onError: (error) => {
       sessionError = new Error("Soniox could not send captured audio", {
@@ -197,7 +198,7 @@ const createSonioxSession = async (args: {
         socket?.send(
           JSON.stringify({
             model: DEFAULT_MODEL,
-            audio_format: "s16le",
+            audio_format: "pcm_s16le",
             sample_rate: sampleRate,
             num_channels: 1,
             ...(language && language !== "auto"
@@ -307,7 +308,7 @@ export class SonioxTranscriptionSession extends BaseApiTranscriptionSession {
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   getMaximumRecordingDurationMs(): number {
@@ -317,26 +318,36 @@ export class SonioxTranscriptionSession extends BaseApiTranscriptionSession {
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    this.startupPromise = (async () => {
-      const state = getAppState();
-      const language = await loadMyEffectiveDictationLanguage(state);
-      if (signal?.aborted) throw getStartupAbortReason(signal);
-      this.streamSession = await createSonioxSession({
-        apiKey: this.apiKey,
-        sampleRate,
-        language,
-        onFinalTranscript: (text) => this.interimCallback?.(text),
-        signal,
-      });
-    })();
+    this.startupPromise = this.startRealtimeWithBatchFallback(
+      async () => {
+        const state = getAppState();
+        const language =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        this.streamSession = await createSonioxSession({
+          apiKey: this.apiKey,
+          sampleRate,
+          language,
+          onFinalTranscript: (text) => this.interimCallback?.(text),
+          signal,
+        });
+      },
+      sampleRate,
+      signal,
+      options,
+      "Soniox Realtime could not start, so this recording used Soniox batch transcription.",
+    );
     await this.startupPromise;
   }
 
   async finalize(
     audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+    options?: RecordingSessionOptions,
   ) {
     if (this.startupPromise) await this.startupPromise.catch(() => undefined);
-    return super.finalize(audio);
+    return super.finalize(audio, options);
   }
 }

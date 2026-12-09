@@ -42,6 +42,8 @@ type PretranscriptionOptions = {
   hallucinationFilterEnabled?: boolean;
   /** The language the recording was started in, not the one live now. */
   dictationLanguage?: string | null;
+  /** Pins fallback requests to the provider selected when this take began. */
+  transcriptionPrefsSnapshot?: RecordingSessionOptions["transcriptionPrefsSnapshot"];
   /** Which transcript field represents a span; mirrors the session's whole-recording path. */
   selectText: (result: TranscribeAudioResult) => string;
 };
@@ -57,6 +59,7 @@ export const createActionPretranscriber = (
     config,
     hallucinationFilterEnabled,
     dictationLanguage,
+    transcriptionPrefsSnapshot,
     selectText,
   }: PretranscriptionOptions,
 ): PauseChunkedPretranscriber =>
@@ -70,6 +73,7 @@ export const createActionPretranscriber = (
         // A detached take's spans are still being produced after the pill was
         // freed, so the language is the recording's, captured at its start.
         dictationLanguage: concreteLanguageOrUndefined(dictationLanguage),
+        transcriptionPrefsSnapshot,
         signal,
       });
       return {
@@ -110,6 +114,7 @@ const emptyResult = (): TranscriptionSessionResult => ({
  */
 export class BatchTranscriptionSession implements TranscriptionSession {
   private pretranscriber: PauseChunkedPretranscriber | null = null;
+  private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
   /** Per recording, not per session instance: `onRecordingStart` re-arms it. */
   private abortScope = new SessionAbortScope();
 
@@ -119,9 +124,11 @@ export class BatchTranscriptionSession implements TranscriptionSession {
     options?: RecordingSessionOptions,
   ): Promise<void> {
     this.resetForRecording();
+    this.transcriptionPrefsSnapshot = options?.transcriptionPrefsSnapshot;
     this.pretranscriber = createActionPretranscriber(sampleRate, {
       config: CLOUD_PRETRANSCRIPTION,
       dictationLanguage: options?.dictationLanguage,
+      transcriptionPrefsSnapshot: this.transcriptionPrefsSnapshot,
       selectText: (result) => result.rawTranscript,
     });
     return Promise.resolve();
@@ -164,6 +171,7 @@ export class BatchTranscriptionSession implements TranscriptionSession {
     this.abortScope.abort();
     this.pretranscriber?.dispose();
     this.pretranscriber = null;
+    this.transcriptionPrefsSnapshot = undefined;
   }
 
   supportsStreaming(): boolean {
@@ -224,6 +232,9 @@ export class BatchTranscriptionSession implements TranscriptionSession {
         dictationLanguage: concreteLanguageOrUndefined(
           options?.dictationLanguage,
         ),
+        transcriptionPrefsSnapshot:
+          options?.transcriptionPrefsSnapshot ??
+          this.transcriptionPrefsSnapshot,
         signal: this.abortScope.signal,
       });
 

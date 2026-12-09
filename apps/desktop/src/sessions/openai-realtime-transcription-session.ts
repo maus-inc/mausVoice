@@ -1,4 +1,5 @@
 import { convertFloat32ToBase64PCM16 } from "@maus-inc/voice-ai";
+import type { OpenAIRealtimeCompatibleConfig } from "@maus-inc/types";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
@@ -7,6 +8,7 @@ import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
 import type { StreamingResampler } from "../utils/gladia.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   createStartupSettler,
@@ -14,6 +16,11 @@ import {
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import { NativeWebSocketAdapter } from "./native-websocket-adapter";
+import {
+  buildOpenAIRealtimeConnectArgs,
+  type StreamingTemplateContext,
+} from "../utils/custom-streaming.utils";
 
 type OpenAIRealtimeSession = {
   finalize: () => Promise<FinalizationOutcome>;
@@ -126,25 +133,54 @@ const createOpenAIRealtimeSession = async (args: {
   language: string;
   onFinalTranscript: (text: string) => void;
   signal?: AbortSignal;
+  realtimeConfig?: OpenAIRealtimeCompatibleConfig;
 }): Promise<OpenAIRealtimeSession> => {
-  const { apiKey, model, sampleRate, language, onFinalTranscript, signal } =
-    args;
+  const {
+    apiKey,
+    model,
+    sampleRate,
+    language,
+    onFinalTranscript,
+    signal,
+    realtimeConfig,
+  } = args;
   const sessionStartedAt = performance.now();
   let setupCompletedAt: number | null = null;
   let firstAudioAt: number | null = null;
   let firstFinalTranscriptAt: number | null = null;
   let finalizationRequestedAt: number | null = null;
   let finalizationTimingLogged = false;
-  const credential = await getOpenAIClientSecret(
-    apiKey,
-    model,
-    language,
-    signal,
-  );
+  const sessionModel = realtimeConfig?.model ?? model;
+  const sessionLanguage = realtimeConfig?.language ?? language;
+  const credential = realtimeConfig
+    ? apiKey.trim()
+    : await getOpenAIClientSecret(
+        apiKey,
+        sessionModel,
+        sessionLanguage,
+        signal,
+      );
   if (signal?.aborted) throw getStartupAbortReason(signal);
+  const connectionContext: StreamingTemplateContext = {
+    model: sessionModel,
+    language: sessionLanguage,
+    sampleRate: AUDIO_SAMPLE_RATE,
+    encoding: "pcm_s16le",
+    prompt: realtimeConfig?.prompt ?? "",
+    keywords: realtimeConfig?.keywords ?? [],
+    sessionId: globalThis.crypto?.randomUUID?.() ?? String(Date.now()),
+  };
+  const customConnection = realtimeConfig
+    ? buildOpenAIRealtimeConnectArgs(
+        realtimeConfig,
+        credential,
+        connectionContext,
+      )
+    : null;
 
   let socket: WebSocket | null = null;
   let sessionReady = false;
+  let sessionUpdateSent = false;
   let finalized = false;
   let sessionError: Error | null = null;
   let resampler: StreamingResampler | null = null;
@@ -338,10 +374,16 @@ const createOpenAIRealtimeSession = async (args: {
 
     resampler = createStreamingResampler(sampleRate, AUDIO_SAMPLE_RATE);
     try {
-      socket = new WebSocket(REALTIME_TRANSCRIPTION_URL, [
-        "realtime",
-        `openai-insecure-api-key.${credential}`,
-      ]);
+      socket = customConnection
+        ? (new NativeWebSocketAdapter(
+            customConnection.url,
+            customConnection.headers,
+            realtimeConfig?.connectionTimeoutMs,
+          ) as unknown as WebSocket)
+        : new WebSocket(REALTIME_TRANSCRIPTION_URL, [
+            "realtime",
+            `openai-insecure-api-key.${credential}`,
+          ]);
     } catch {
       settler.rejectStartup(
         new Error("OpenAI Realtime WebSocket could not be created"),
@@ -350,32 +392,62 @@ const createOpenAIRealtimeSession = async (args: {
     }
 
     const activeSocket = socket;
+    const sendSessionUpdate = () => {
+      if (sessionUpdateSent) return;
+      const prompt = [
+        realtimeConfig?.prompt?.trim(),
+        realtimeConfig?.keywords?.length
+          ? `Keywords: ${realtimeConfig.keywords.join(", ")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const configuration = {
+        type: "session.update",
+        session: {
+          type: "transcription",
+          audio: {
+            input: {
+              format: { type: "audio/pcm", rate: AUDIO_SAMPLE_RATE },
+              transcription: {
+                model: sessionModel,
+                ...(sessionLanguage && sessionLanguage !== "auto"
+                  ? { language: sessionLanguage }
+                  : {}),
+                ...(prompt ? { prompt } : {}),
+              },
+              turn_detection: null,
+            },
+          },
+        },
+      };
+      activeSocket.send(JSON.stringify(configuration));
+      sessionUpdateSent = true;
+    };
     activeSocket.onopen = () => {
       if (signal?.aborted) {
         settler.rejectStartup(getStartupAbortReason(signal));
+        return;
+      }
+      try {
+        // Send on open instead of waiting for session.created: the native
+        // WebSocket bridge can deliver that first server event before JS adds
+        // its listener. Repeating the update on session.created is guarded.
+        sendSessionUpdate();
+      } catch (error) {
+        const setupError = new Error(
+          "OpenAI Realtime session configuration could not be sent",
+          { cause: error },
+        );
+        sessionError = setupError;
+        settler.rejectStartup(setupError);
       }
     };
     activeSocket.onmessage = (event) => {
       try {
         const data = JSON.parse(String(event.data)) as OpenAIRealtimeEvent;
         if (data.type === "session.created") {
-          const configuration = {
-            type: "session.update",
-            session: {
-              type: "transcription",
-              audio: {
-                input: {
-                  format: { type: "audio/pcm", rate: AUDIO_SAMPLE_RATE },
-                  transcription: {
-                    model,
-                    ...(language && language !== "auto" ? { language } : {}),
-                  },
-                  turn_detection: null,
-                },
-              },
-            },
-          };
-          activeSocket.send(JSON.stringify(configuration));
+          sendSessionUpdate();
           return;
         }
         if (data.type === "session.updated") {
@@ -519,45 +591,63 @@ const createOpenAIRealtimeSession = async (args: {
 export class OpenAIRealtimeTranscriptionSession extends BaseApiTranscriptionSession {
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly realtimeConfig: OpenAIRealtimeCompatibleConfig | null;
   private startupPromise: Promise<void> | null = null;
 
-  constructor(apiKey: string, model: string | null) {
+  constructor(
+    apiKey: string,
+    model: string | null,
+    realtimeConfig: OpenAIRealtimeCompatibleConfig | null = null,
+  ) {
+    const providerLabel = realtimeConfig ? "OpenAI-compatible" : "OpenAI";
     super({
-      providerLabel: "OpenAI",
-      inferenceDevice: "API • OpenAI Realtime (Streaming)",
+      providerLabel,
+      inferenceDevice: `API • ${providerLabel} Realtime (Streaming)`,
     });
     this.apiKey = apiKey;
-    this.model = model ?? "gpt-live-transcribe";
+    this.realtimeConfig = realtimeConfig;
+    this.model = model ?? realtimeConfig?.model ?? "gpt-live-transcribe";
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    this.startupPromise = (async () => {
-      const state = getAppState();
-      const language = await loadMyEffectiveDictationLanguage(state);
-      if (signal?.aborted) throw getStartupAbortReason(signal);
-      this.streamSession = await createOpenAIRealtimeSession({
-        apiKey: this.apiKey,
-        model: this.model,
-        sampleRate,
-        language,
-        onFinalTranscript: (text) => this.interimCallback?.(text),
-        signal,
-      });
-    })();
+    this.startupPromise = this.startRealtimeWithBatchFallback(
+      async () => {
+        const state = getAppState();
+        const language =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        this.streamSession = await createOpenAIRealtimeSession({
+          apiKey: this.apiKey,
+          model: this.model,
+          sampleRate,
+          language,
+          realtimeConfig: this.realtimeConfig ?? undefined,
+          onFinalTranscript: (text) => this.interimCallback?.(text),
+          signal,
+        });
+      },
+      sampleRate,
+      signal,
+      options,
+      `${this.providerLabel} Realtime could not start, so this recording used batch transcription.`,
+    );
     await this.startupPromise;
   }
 
   async finalize(
     audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+    options?: RecordingSessionOptions,
   ) {
     await this.startupPromise?.catch(() => undefined);
-    return super.finalize(audio);
+    return super.finalize(audio, options);
   }
 }

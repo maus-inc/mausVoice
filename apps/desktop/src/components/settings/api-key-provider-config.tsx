@@ -20,6 +20,9 @@ import {
 } from "@maus-inc/voice-ai";
 import { FormattedMessage } from "react-intl";
 import type { SettingsApiKey } from "../../state/settings.state";
+import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
+import { testCustomWebSocketConnection } from "../../utils/custom-streaming-test.utils";
+import { testOpenAIRealtimeConnection } from "../../utils/openai-realtime-test.utils";
 import {
   OLLAMA_DEFAULT_URL,
   ollamaTestIntegration,
@@ -41,6 +44,8 @@ export type ProviderFieldDescriptor = {
   placeholder: string;
   helperText?: ReactNode;
   type?: "password" | "text";
+  multiline?: boolean;
+  minRows?: number;
   required: boolean;
 };
 
@@ -100,7 +105,12 @@ function standardTestConfig(
  * Transcription settings page renders the provider list.
  */
 type DedicatedConfigProvider =
-  "azure" | "ollama" | "assemblyai" | "openai-compatible" | "speaches";
+  | "azure"
+  | "ollama"
+  | "assemblyai"
+  | "openai-compatible"
+  | "speaches"
+  | "custom-websocket";
 
 type StandardProvider = Exclude<ApiKeyProvider, DedicatedConfigProvider>;
 
@@ -144,6 +154,27 @@ const STANDARD_PROVIDERS: Record<
               single_use: true,
               max_session_duration_seconds: 60,
             }),
+          },
+        );
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
+  },
+  speechmatics: {
+    displayName: "Speechmatics",
+    testFn: async ({ apiKey, customFetch }) => {
+      try {
+        const response = await (customFetch ?? fetch)(
+          "https://mp.speechmatics.com/v1/jwts?type=rt",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey.trim()}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ttl: 60 }),
           },
         );
         return response.ok;
@@ -234,6 +265,27 @@ function getOpenAICompatibleConfig(
   if (context === "transcription") {
     fields = fields.concat([
       {
+        key: "customStreamingConfig",
+        label: (
+          <FormattedMessage defaultMessage="Realtime configuration (JSON, optional)" />
+        ),
+        placeholder: `{
+  "protocol": "openai-realtime",
+  "endpointUrl": "wss://your-server.example/v1/realtime?intent=transcription",
+  "model": "gpt-4o-transcribe",
+  "sampleRate": 24000,
+  "auth": { "type": "bearer" },
+  "connectionTimeoutMs": 10000
+}`,
+        helperText: (
+          <FormattedMessage defaultMessage="Optional OpenAI Realtime-compatible WebSocket settings. Leave empty to use the standard batch endpoint." />
+        ),
+        multiline: true,
+        minRows: 4,
+        required: false,
+      },
+
+      {
         key: "transcriptionModel",
         label: <FormattedMessage defaultMessage="Model" />,
         placeholder: "whisper-1",
@@ -258,14 +310,65 @@ function getOpenAICompatibleConfig(
     defaultBaseUrl: OPENAI_COMPATIBLE_DEFAULT_URL,
     showIncludeV1Path: true,
     fields,
-    testIntegration: (apiKey) =>
-      openaiCompatibleTestIntegration({
+    testIntegration: async (apiKey) => {
+      if (apiKey.customStreamingConfig?.protocol === "openai-realtime") {
+        const success = await testOpenAIRealtimeConnection(
+          apiKey.customStreamingConfig,
+          apiKey.keyFull ?? "",
+        );
+        if (!success) {
+          throw new Error(
+            "Realtime WebSocket test failed. Check the endpoint, authentication, and model.",
+          );
+        }
+        return true;
+      }
+      return openaiCompatibleTestIntegration({
         baseUrl: apiKey.baseUrl || OPENAI_COMPATIBLE_DEFAULT_URL,
         apiKey: apiKey.keyFull || undefined,
         customFetch: createOpenAICompatibleFetch(apiKey.id),
-      }),
+      });
+    },
   };
 }
+
+const CUSTOM_WEBSOCKET_CONFIG: ProviderFormConfig = {
+  displayName: "Custom WebSocket",
+  fields: [
+    OPTIONAL_API_KEY_FIELD,
+    {
+      key: "customStreamingConfig",
+      label: (
+        <FormattedMessage defaultMessage="Streaming configuration (JSON)" />
+      ),
+      placeholder: JSON.stringify(DEFAULT_CUSTOM_WEBSOCKET_CONFIG(), null, 2),
+      helperText: (
+        <FormattedMessage defaultMessage="Configure the endpoint, authentication, audio format, transcript mapping, and finalization as JSON. The API key stays in the encrypted key field." />
+      ),
+      multiline: true,
+      minRows: 10,
+      required: true,
+    },
+  ],
+  testIntegration: async (apiKey) => {
+    const config = apiKey.customStreamingConfig;
+    if (!config || config.protocol !== "custom-websocket") {
+      throw new Error(
+        "Save a valid custom WebSocket configuration before testing.",
+      );
+    }
+    const success = await testCustomWebSocketConnection(
+      config,
+      apiKey.keyFull ?? "",
+    );
+    if (!success) {
+      throw new Error(
+        "WebSocket test failed. Check the endpoint, authentication, setup message, and ready-event mapping.",
+      );
+    }
+    return true;
+  },
+};
 
 const SPEACHES_CONFIG: ProviderFormConfig = {
   displayName: "Speaches",
@@ -396,6 +499,7 @@ const ENDPOINT_PROVIDERS: ReadonlySet<ApiKeyProvider> = new Set([
   "ollama",
   "speaches",
   "openai-compatible",
+  "custom-websocket",
 ]);
 
 const LOOPBACK_HOST =
@@ -450,5 +554,6 @@ export function getProviderFormConfig(
   if (provider === "openai-compatible")
     return getOpenAICompatibleConfig(context);
   if (provider === "speaches") return SPEACHES_CONFIG;
+  if (provider === "custom-websocket") return CUSTOM_WEBSOCKET_CONFIG;
   return buildStandardConfig(provider);
 }

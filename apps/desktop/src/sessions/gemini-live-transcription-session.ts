@@ -10,6 +10,7 @@ import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
 import type { StreamingResampler } from "../utils/gladia.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   createStartupSettler,
@@ -403,7 +404,7 @@ export class GeminiLiveTranscriptionSession extends BaseApiTranscriptionSession 
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   getMaximumRecordingDurationMs(): number {
@@ -413,27 +414,37 @@ export class GeminiLiveTranscriptionSession extends BaseApiTranscriptionSession 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    this.startupPromise = (async () => {
-      const state = getAppState();
-      const language = await loadMyEffectiveDictationLanguage(state);
-      if (signal?.aborted) throw getStartupAbortReason(signal);
-      this.streamSession = await createGeminiLiveSession({
-        apiKey: this.apiKey,
-        sampleRate,
-        language,
-        vocabulary: [],
-        signal,
-        onFinalTranscript: (text) => this.interimCallback?.(text),
-      });
-    })();
+    this.startupPromise = this.startRealtimeWithBatchFallback(
+      async () => {
+        const state = getAppState();
+        const language =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        this.streamSession = await createGeminiLiveSession({
+          apiKey: this.apiKey,
+          sampleRate,
+          language,
+          vocabulary: [],
+          signal,
+          onFinalTranscript: (text) => this.interimCallback?.(text),
+        });
+      },
+      sampleRate,
+      signal,
+      options,
+      "Gemini Live could not start, so this recording used Gemini batch transcription.",
+    );
     await this.startupPromise;
   }
 
   async finalize(
     audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+    options?: RecordingSessionOptions,
   ) {
     await this.startupPromise?.catch(() => undefined);
-    return super.finalize(audio);
+    return super.finalize(audio, options);
   }
 }

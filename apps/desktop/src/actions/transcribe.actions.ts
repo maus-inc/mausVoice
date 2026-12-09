@@ -14,6 +14,7 @@ import {
 import type { GenerateTextOutput } from "../repos/generate-text.repo";
 import { TranscribeAudioOutput } from "../repos/transcribe-audio.repo";
 import type { AppState } from "../state/app.state";
+import type { ApiTranscriptionPrefs } from "../types/transcription-prefs.types";
 import { getAppState, produceAppState } from "../store";
 import { classifyPostProcessErrorCategory } from "./post-process-error-category";
 import { AudioSamples } from "../types/audio.types";
@@ -112,6 +113,8 @@ export type TranscribeAudioInput = {
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;
+  /** The take-start provider selection, used by fallback spans after the pill detaches. */
+  transcriptionPrefsSnapshot?: ApiTranscriptionPrefs;
   /** Cancels the provider request(s), e.g. when the dictation is cancelled. */
   signal?: AbortSignal;
 };
@@ -266,7 +269,7 @@ export const transcribeAudio = async (
     repo: transcribeRepo,
     apiKeyId: transcriptionApiKeyId,
     warnings: transcribeWarnings,
-  } = getTranscribeAudioRepo();
+  } = getTranscribeAudioRepo(input.transcriptionPrefsSnapshot);
   const warnings: string[] = [...transcribeWarnings];
 
   // Dispatch warnings (e.g. a stale provider selection) must not be lost when

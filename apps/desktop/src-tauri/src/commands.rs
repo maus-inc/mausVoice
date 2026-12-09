@@ -3284,6 +3284,9 @@ pub async fn api_key_create(
     api_key: ApiKeyCreateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        api_key.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let ApiKeyCreateRequest {
         id,
@@ -3294,6 +3297,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     } = api_key;
 
     let protected = protect_api_key(&key);
@@ -3315,6 +3319,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     };
 
     crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
@@ -3352,6 +3357,9 @@ pub async fn api_key_update(
     request: crate::domain::ApiKeyUpdateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        request.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {

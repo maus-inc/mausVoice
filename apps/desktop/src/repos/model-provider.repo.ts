@@ -694,6 +694,20 @@ export class SonioxModelProviderRepo extends BaseModelProviderRepo {
   }
 }
 
+export class SpeechmaticsModelProviderRepo extends BaseModelProviderRepo {
+  readonly supportsGenerativeTextModels = false;
+
+  readonly supportsTranscriptionModels = true;
+
+  getGenerativeTextModels(): Promise<string[]> {
+    return noModels();
+  }
+
+  getTranscriptionModels(): Promise<string[]> {
+    return noModels();
+  }
+}
+
 export class DeepgramModelProviderRepo extends BaseModelProviderRepo {
   readonly supportsGenerativeTextModels = false;
 

@@ -27,6 +27,9 @@ import {
   GeminiLiveTranscriptionSession,
   OpenAIRealtimeTranscriptionSession,
   SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
 } from "../../sessions";
 import { TRANSCRIPTION_CAPABLE_PROVIDERS } from "../../utils/user.utils";
 
@@ -45,6 +48,9 @@ const LIVE_STREAMING_CLASSES = [
   GeminiLiveTranscriptionSession,
   OpenAIRealtimeTranscriptionSession,
   SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
 ];
 
 const selectCloudProvider = (provider: ApiKey["provider"]) =>

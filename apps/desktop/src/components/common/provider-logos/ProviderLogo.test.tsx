@@ -357,10 +357,17 @@ describe("ProviderLogo", () => {
     const missing = API_KEY_PROVIDERS.filter(
       (provider) => !hasProviderLogo(provider),
     );
-    // These three have no verifiable artwork; the list is pinned so adding a
-    // provider without artwork is a deliberate edit to this test.
+    // These providers have no verifiable artwork; the list is pinned so adding
+    // a provider without artwork is a deliberate edit to this test.
     expect(missing.sort()).toEqual(
-      ["aldea", "openai-compatible", "speaches", "soniox"].sort(),
+      [
+        "aldea",
+        "custom-websocket",
+        "openai-compatible",
+        "speaches",
+        "soniox",
+        "speechmatics",
+      ].sort(),
     );
   });
 });

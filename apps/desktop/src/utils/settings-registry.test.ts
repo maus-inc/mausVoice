@@ -35,6 +35,8 @@ const TRANSCRIPTION_CAPABLE = new Set([
   "gladia",
   "speaches",
   "soniox",
+  "speechmatics",
+  "custom-websocket",
   "openai-compatible",
   "xai",
 ]);

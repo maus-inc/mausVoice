@@ -270,9 +270,8 @@ export const setUserPreferences = (
 };
 
 /**
- * Providers with an implemented batch transcription route — i.e. parity with
- * the `getTranscribeAudioRepo()` switch branches in `repos/index.ts` (mirrored
- * here to avoid a circular import). This is NOT the same as the
+ * Providers with an implemented batch or live transcription route. This is
+ * NOT the same as the
  * `supportsTranscriptionModels` capability flags: Azure is always available
  * in the transcription UI (special-cased by region in `ApiKeyList`), so the
  * `AzureModelProviderRepo.supportsTranscriptionModels` flag is `false` while
@@ -295,6 +294,8 @@ export const TRANSCRIPTION_CAPABLE_PROVIDERS: Set<ApiKeyProvider> = new Set([
   "xai",
   "openrouter",
   "soniox",
+  "speechmatics",
+  "custom-websocket",
 ]);
 
 /**
@@ -371,7 +372,9 @@ const canDispatchApiTranscriptionKey = (
   provider: ApiKeyProvider,
 ): boolean => {
   const keylessTranscriptionProvider =
-    provider === "speaches" || provider === "openai-compatible";
+    provider === "speaches" ||
+    provider === "openai-compatible" ||
+    provider === "custom-websocket";
   return (
     isApiKeyUsable(selectedApiKey) &&
     Boolean(selectedApiKey.keyFull || keylessTranscriptionProvider)
@@ -406,7 +409,9 @@ const resolveApiTranscriptionPrefs = (
       provider,
       apiKeyId: config.selectedApiKeyId!,
       apiKeyValue: selectedApiKey.keyFull ?? "",
+      baseUrl: selectedApiKey.baseUrl ?? null,
       transcriptionModel: selectedApiKey.transcriptionModel ?? null,
+      customStreamingConfig: selectedApiKey.customStreamingConfig ?? null,
       warnings,
     };
   }
