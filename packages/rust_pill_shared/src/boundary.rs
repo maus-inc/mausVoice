@@ -1511,6 +1511,23 @@ pub struct BoundaryRig {
     /// second half of what the renderer draws, and it has to be remembered here for
     /// the gate to see it move.
     painted: Cell<(BoundaryInfluence, (f64, f64))>,
+    /// Whether the whole window-boundary feature is switched on.
+    ///
+    /// The feature is on by default and the user can turn it off, at which point the
+    /// pill has to look exactly as it did before the feature existed. That is more
+    /// than "draw nothing": every channel has to read as an identity, or the body plan
+    /// would still be built from a deformed contour and the hit region, the click
+    /// dispatch and the platform re-home -- which all read the same plan -- would keep
+    /// a shape nothing painted.
+    ///
+    /// So the flag is applied at the three reads that carry the feature out of this
+    /// rig -- [`Self::influence`], [`Self::lean`] and the redraw gate through
+    /// [`Self::leaning`] -- and not at the measurement. Switching it off while the
+    /// pill is pressed into an edge leaves the springs where they are, so switching it
+    /// back on resumes the shape it already had rather than snapping from rest. The
+    /// monitor-crossing deformation is a different, older source and is untouched: it
+    /// lives in `CrossingDeform` and never passes through here.
+    enabled: Cell<bool>,
 }
 
 /// Whether two painted poses would look the same.
@@ -1554,6 +1571,9 @@ impl Default for BoundaryRig {
             // rest: nothing has been drawn yet, so the first frame must paint
             // whatever the shape is, including a plain rounded pill.
             painted: Cell::new((BoundaryInfluence::at_rest(), (0.0, 0.0))),
+            // On. A preference the desktop has not pushed yet leaves the feature at
+            // the state every existing user already has.
+            enabled: Cell::new(true),
         }
     }
 }
@@ -1565,6 +1585,20 @@ impl BoundaryRig {
     /// added to the rig cannot end up initialised twice, differently.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Switch the window-boundary feature on or off.
+    ///
+    /// See the `enabled` field for why this is applied at the reads rather than by
+    /// clearing the measurement. This is the only writer.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.set(enabled);
+    }
+
+    /// Whether the feature is on. Exposed so a renderer can skip work it would only
+    /// do to be gated, and so a test can assert the flag round-trips.
+    pub fn enabled(&self) -> bool {
+        self.enabled.get()
     }
 
     /// Whether the current shape differs from the last one handed to
@@ -1637,6 +1671,13 @@ impl BoundaryRig {
     /// which is about depth: a lean can settle while every depth is already still, and
     /// stopping the redraw there would freeze the shape mid-tilt.
     pub fn leaning(&self) -> bool {
+        // The springs keep running while the feature is off -- switching it back on
+        // must not restart from rest -- but nothing they do reaches the screen, so a
+        // lean must not keep asking for frames. Without this the pill would repaint
+        // at frame rate for a shape that is deliberately not drawn.
+        if !self.enabled.get() {
+            return false;
+        }
         self.lean_x_vel.get() != 0.0
             || self.lean_y_vel.get() != 0.0
             || self.lean_x.get() != self.lean_target.get().0
@@ -1655,6 +1696,9 @@ impl BoundaryRig {
     /// stiffness as the depths, so it recovers on its own and cannot lag the pointer:
     /// the window still tracks the hand 1:1, and only the shape tilts.
     pub fn lean(&self) -> (f64, f64) {
+        if !self.enabled.get() {
+            return (0.0, 0.0);
+        }
         (
             self.lean_x.get().clamp(-1.0, 1.0),
             self.lean_y.get().clamp(-1.0, 1.0),
@@ -1882,6 +1926,11 @@ impl BoundaryRig {
     /// Current paint state, suitable for the renderer whether or not a frame has
     /// been advanced since the last one.
     pub fn influence(&self) -> BoundaryInfluence {
+        // Off is the identity, not merely "undrawn": `body_plan_for` builds the body
+        // from this, and the hit region and the re-home both read that body.
+        if !self.enabled.get() {
+            return BoundaryInfluence::at_rest();
+        }
         let target = self.target.get();
         // Reduced motion paints the current measurement directly: the preference asks
         // for no transition, so there is no crossing to pass through.
@@ -5908,5 +5957,171 @@ mod trailing_overlap_tests {
                 symmetric(pill)
             );
         }
+    }
+}
+
+/// The feature is switchable off, and off has to mean the pill it was before.
+#[cfg(test)]
+mod feature_toggle_tests {
+    use super::*;
+
+    /// A contact that is visibly deforming, so "off" is a real change and not a
+    /// comparison between two idle states.
+    fn pressed() -> WindowContact {
+        WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+            toward_x: PRESS_RIGHT,
+            toward_y: 0,
+        }
+    }
+
+    /// Drive the rig until the depth has settled, so the springs are not mid-flight.
+    fn settled(rig: &mut BoundaryRig) {
+        for _ in 0..600 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+    }
+
+    #[test]
+    fn the_feature_is_on_before_anything_pushes_a_preference() {
+        // A desktop older than the preference, or one that never sends it, must get
+        // the feature rather than silently losing it.
+        assert!(BoundaryRig::new().enabled());
+        assert!(BoundaryRig::default().enabled());
+    }
+
+    #[test]
+    fn switching_the_feature_off_returns_the_rig_to_its_identity() {
+        let mut rig = BoundaryRig::new();
+        rig.set_target(pressed());
+        settled(&mut rig);
+        assert!(
+            rig.influence() != BoundaryInfluence::at_rest(),
+            "the rig has to deform first"
+        );
+        // The lean is measured from travel, and it springs back to zero when the travel
+        // stops -- so it is sampled twice and advanced once, not settled.
+        rig.note_travel(0.0, 0.0, 1.0 / 60.0);
+        rig.note_travel(480.0, 0.0, 1.0 / 60.0);
+        rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(rig.lean() != (0.0, 0.0), "the rig has to lean first");
+
+        rig.set_enabled(false);
+
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+        assert_eq!(rig.lean(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn switching_the_feature_back_on_resumes_the_shape_it_had() {
+        // The measurement is deliberately not cleared while the feature is off, so a
+        // user toggling it back on sees the contact they are still in, not a pill that
+        // has to be dragged into an edge again.
+        let mut rig = BoundaryRig::new();
+        rig.set_target(pressed());
+        settled(&mut rig);
+        let while_on = rig.influence();
+
+        rig.set_enabled(false);
+        settled(&mut rig); // springs keep running while the feature is hidden
+        rig.set_enabled(true);
+
+        assert_eq!(rig.influence(), while_on);
+    }
+
+    #[test]
+    fn a_hidden_lean_does_not_keep_asking_for_frames() {
+        // The pill repaints because `needs_frame` says so, and that reads `leaning`.
+        // A lean spring still running behind a disabled feature must not schedule
+        // frames for a tilt that is not drawn.
+        let mut rig = BoundaryRig::new();
+        rig.note_travel(300.0, 0.0, 1.0 / 60.0);
+        rig.advance(200.0, 1.0 / 60.0, false);
+        rig.set_enabled(false);
+        assert!(!rig.leaning());
+    }
+
+    #[test]
+    fn switching_off_restores_the_exact_body_the_feature_had_not_touched() {
+        // The end-to-end claim, not just the influence: the body rectangle, the painted
+        // outline and the hit region all come off the same plan, so "off" has to make
+        // that plan identical to the one a rig that never saw a contact builds.
+        let laid_out = (40.0, 40.0, 120.0, 32.0);
+        let plan_for = |rig: &BoundaryRig| {
+            let (lean_x, lean_y) = rig.lean();
+            let transform = pill_transform((1.0, 1.0), rig.influence()).with_lean(lean_x, lean_y);
+            body_plan_for(transform, laid_out, 0.0, 0.0, false).expect("a plan")
+        };
+
+        let untouched = plan_for(&BoundaryRig::new());
+
+        let mut pressed_rig = BoundaryRig::new();
+        pressed_rig.set_target(pressed());
+        settled(&mut pressed_rig);
+        let while_on = plan_for(&pressed_rig);
+        assert!(
+            while_on.body != untouched.body,
+            "the contact has to move the body, or this proves nothing"
+        );
+
+        pressed_rig.set_enabled(false);
+        let while_off = plan_for(&pressed_rig);
+        assert_eq!(
+            while_off.body, untouched.body,
+            "the body rect is not the base one"
+        );
+        assert_eq!(
+            while_off.outline.points(),
+            untouched.outline.points(),
+            "the painted silhouette is not the base one"
+        );
+    }
+
+    #[test]
+    fn the_toggle_leaves_the_monitor_crossing_alone() {
+        // The monitor seam predates this feature and is a different source. Off must
+        // not take it with it, or turning off window boundaries would also stop the
+        // pill responding to a display edge.
+        let mut crossing = crate::deform::CrossingDeform::default();
+        // Seed on one monitor, then cross onto the next so a pulse is live.
+        let frame = |cx: f64, now: f64| crate::deform::CrossingFrame {
+            // The monitor origin is what names the monitor, so crossing is a change
+            // here as well as in the pill centre.
+            monitor_x: if cx >= 1920.0 { 1920.0 } else { 0.0 },
+            monitor_y: 0.0,
+            monitor_width: 1920.0,
+            monitor_height: 1080.0,
+            pill_cx: cx,
+            pill_cy: 500.0,
+            now,
+            dt: 1.0 / 60.0,
+            stiffness: 170.0,
+            reduced_motion: false,
+        };
+        // The pulse fires on the frame the pill is seen over the *next* monitor, so
+        // the seed and the crossing have to be two different monitors.
+        crossing.advance(&frame(1900.0, 0.0));
+        // 100 px across the seam in one frame is the fling the deform tests use.
+        let out = crossing.advance(&frame(2000.0, 1.0 / 60.0));
+        assert!(
+            out.triggered,
+            "the seam has to fire for this to test anything"
+        );
+        let seam = crossing.scales();
+        assert!(
+            seam != (1.0, 1.0),
+            "the seam has to be deforming for this to test anything: {seam:?}"
+        );
+
+        let mut rig = BoundaryRig::new();
+        rig.set_target(pressed());
+        settled(&mut rig);
+        rig.set_enabled(false);
+
+        let painted = pill_transform(seam, rig.influence());
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+        // The window half is gone from the transform; the crossing half is still in it.
+        assert_eq!((painted.scale_x, painted.scale_y), (seam.0, seam.1));
     }
 }
