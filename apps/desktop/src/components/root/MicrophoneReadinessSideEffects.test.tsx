@@ -204,7 +204,6 @@ describe("MicrophoneReadinessSideEffects", () => {
     setState({
       userPrefs: {
         keepMicrophoneReady: false,
-        keepMicrophoneReady: false,
         voiceActivationEnabled: true,
         microphonePrerollSeconds: 0.5,
         microphoneLingerMs: 0,
