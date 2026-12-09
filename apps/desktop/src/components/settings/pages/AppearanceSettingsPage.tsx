@@ -27,6 +27,7 @@ import {
   getMyUserPreferences,
 } from "../../../utils/user.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
+import { PillEdgePicture } from "../PillEdgePicture";
 import { PillLocateModifierSetting } from "../PillLocateModifierSetting";
 import { PillLoadingIndicatorSetting } from "../PillLoadingIndicatorSetting";
 import { PillPlacementSetting } from "../PillPlacementSetting";
@@ -210,7 +211,10 @@ export default function AppearanceSettingsPage() {
             />
           }
           description={
-            <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
+            <>
+              <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
+              <PillEdgePicture />
+            </>
           }
           icon={<FoldHorizontal {...settingGlyphProps} />}
           checked={pillBoundaryDeformation}
