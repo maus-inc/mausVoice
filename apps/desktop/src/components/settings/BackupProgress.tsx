@@ -38,7 +38,13 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+      <Typography
+        variant="body2"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        sx={{ color: "text.secondary" }}
+      >
         <BackupStageLabel stage={state.stage} />
         {percent !== undefined ? ` ${percent}%` : null}
       </Typography>

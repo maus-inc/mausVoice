@@ -1,4 +1,4 @@
-import { Stack, Typography } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type {
@@ -108,12 +108,12 @@ export const BackupSummary = ({
         </Typography>
       )}
       {counts.missingRecordings > 0 ? (
-        <Typography variant="caption" color="warning.main">
+        <Alert severity="warning" variant="outlined" sx={{ py: 0.5 }}>
           <FormattedMessage
             defaultMessage="{count, plural, one {# recording was already missing when this backup was made.} other {# recordings were already missing when this backup was made.}}"
             values={{ count: counts.missingRecordings }}
           />
-        </Typography>
+        </Alert>
       ) : null}
     </Stack>
   );
