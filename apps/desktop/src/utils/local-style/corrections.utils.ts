@@ -33,6 +33,7 @@ import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { opensQuestionText, restorePunctuation } from "./punctuation.utils";
 import {
+  endsSentenceAt,
   escapeRegExp,
   isAbbreviationDot,
   isProtectedIndex,
@@ -1993,13 +1994,23 @@ const correctChunk = (
  * found here opens one. Every chunk after the first is cut at a boundary
  * `findChunkCut` approved, and an unpunctuated dictation has none, which is the
  * shape this carry exists for.
+ *
+ * The last terminator is read with `endsSentenceAt`, the predicate the sentence
+ * splitter uses, because the last mark in a chunk is often not one: a dot in a
+ * URL, a filename, a decimal or an abbreviation. Reading the raw mark dropped
+ * the carry at "can you check example.com and tell me ...", and the sentence
+ * ended with a stop where the speaker asked a question.
  */
-const questionOpenAfter = (chunk: string, open: boolean): boolean => {
-  const lastMark = Math.max(
-    chunk.lastIndexOf("."),
-    chunk.lastIndexOf("!"),
-    chunk.lastIndexOf("?"),
-  );
+const questionOpenAfter = (
+  chunk: string,
+  open: boolean,
+  protectedSpans: readonly ProtectedSpan[],
+): boolean => {
+  let lastMark = -1;
+  for (const match of chunk.matchAll(/[.!?]/gu)) {
+    const index = match.index ?? 0;
+    if (endsSentenceAt(chunk, index, protectedSpans)) lastMark = index;
+  }
   if (lastMark === -1) return open || opensQuestionText(chunk);
   const tail = chunk.slice(lastMark + 1);
   return tail.trim() ? opensQuestionText(tail) : false;
@@ -2081,7 +2092,11 @@ const correctChunks = (
       // The corrected chunk is the one to read: a boundary the pass inserted
       // ("... the summary. Then ...") closes the sentence even though the raw
       // dictation had no mark there.
-      opensQuestion = questionOpenAfter(corrected, carriedQuestion);
+      opensQuestion = questionOpenAfter(
+        corrected,
+        carriedQuestion,
+        findProtectedSpans(corrected, dictionaryTerms),
+      );
       ruleIds.push(...trace);
       // The chunker cuts on a space, so a chunk can open or close with the
       // separator that belongs between two words. Every rule trims its input, so

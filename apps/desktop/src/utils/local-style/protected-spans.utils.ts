@@ -282,8 +282,15 @@ const FILENAME_RE = new RegExp(
 );
 
 const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
-  { kind: "url", pattern: /\bhttps?:\/\/[^\s<>"'`]+/giu },
-  { kind: "url", pattern: /\bwww\.[^\s<>"'`]+/giu },
+  // An apostrophe is a legal URL character, so it continues the address when
+  // another one follows it. Excluded outright, it ended the span and left the
+  // rest of the path open to the spelling rules; allowed as a final character,
+  // it would swallow the quote that closes a pasted address in prose.
+  {
+    kind: "url",
+    pattern: /\bhttps?:\/\/(?:[^\s<>"'`]|'(?=[^\s<>"'`]))+/giu,
+  },
+  { kind: "url", pattern: /\bwww\.(?:[^\s<>"'`]|'(?=[^\s<>"'`]))+/giu },
   { kind: "email", find: emailSpans },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },

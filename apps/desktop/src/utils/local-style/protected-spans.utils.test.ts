@@ -162,6 +162,31 @@ describe("findProtectedSpans", () => {
     ).toContain("```\nte h\n```");
   });
 
+  it("keeps an apostrophe that continues an address inside its span", () => {
+    // An apostrophe is a legal URL character. Excluded outright it ended the
+    // span, and the spelling rules then rewrote the rest of the path.
+    const text = "see https://example.com/it's/recieve for the diff";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("https://example.com/it's/recieve");
+  });
+
+  it("still stops an address before the quote that closes it", () => {
+    // The quoted rule covers the phrase, quotes included, so a pasted address
+    // inside quotation marks stays one span and the closing quote is not
+    // swallowed into the address.
+    const text = 'paste "https://example.com/notes" here';
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain('"https://example.com/notes"');
+  });
+
   it("leaves a possessive apostrophe out of the quoted spans", () => {
     const text = "the users' files are ready";
 

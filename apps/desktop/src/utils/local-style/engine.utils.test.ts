@@ -717,6 +717,23 @@ describe("local style engine", () => {
     expect(output.endsWith("?")).toBe(true);
   });
 
+  it("keeps the question open across a URL at a chunk seam", () => {
+    // The dot in the address is not a sentence end. Read as one, it closed the
+    // question, and a dictation that asked something ended with a stop.
+    const input = `${"can you check example.com and tell me whether the release notes are short and clear ".repeat(300).trim()}`;
+    const output = run(input);
+    expect((output.match(/\?/gu) ?? []).length).toBe(1);
+    expect(output.endsWith("?")).toBe(true);
+  });
+
+  it("leaves an address with an apostrophe in its path alone", () => {
+    // The apostrophe ended the span, so the spelling rules rewrote a word
+    // inside the address and broke the link.
+    expect(run("see https://example.com/it's/recieve for the diff")).toBe(
+      "See https://example.com/it's/recieve for the diff.",
+    );
+  });
+
   it("keeps a space after a sentence at a chunk seam", () => {
     // Over the 15,000 character cap, so the seam falls inside a run of
     // sentences rather than after the last one.
