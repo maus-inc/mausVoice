@@ -263,6 +263,31 @@ describe("runStartupElevationPreflight", () => {
     expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
   });
 
+  it("continues unelevated when showing the window never settles", async () => {
+    // The launch is gated on this pre-flight, so a surface call that hangs must
+    // not hold it: it counts as not shown and the launch carries on.
+    prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
+      prefsWithAdmin(true),
+    );
+    requestAdminRelaunchMock.mockResolvedValueOnce("cancelled");
+    surfaceMainWindowMock.mockReturnValueOnce(new Promise<boolean>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const preflight = runStartupElevationPreflight({
+        isMainWindow: true,
+        platform: "windows",
+      });
+      await vi.advanceTimersByTimeAsync(16_000);
+      await preflight;
+
+      expect(getAppState().settings.elevationStartupPending).toBe(false);
+      expect(getAppState().settings.elevationDeclinedDialogOpen).toBe(false);
+      expect(loggerMock.warning).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not surface the window for a relaunch that is not declined", async () => {
     prefsRepoMock.getUserPreferences.mockResolvedValueOnce(
       prefsWithAdmin(true),

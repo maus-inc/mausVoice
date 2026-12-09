@@ -43,7 +43,18 @@ const openElevationDeclinedDialog = async (): Promise<void> => {
   // The prompt has to be seen. A launch that begins with the dashboard hidden,
   // an auto-launch or the start-minimized preference, would otherwise open this
   // dialog behind an invisible window while startup stays gated on it.
-  const surfaced = await surfaceMainWindow();
+  let surfaced = false;
+  try {
+    surfaced = await awaitWithTimeout(
+      surfaceMainWindow(),
+      ELEVATION_SURFACE_TIMEOUT_MS,
+      "Window surface",
+    );
+  } catch (error) {
+    getLogger().warning(
+      `Could not confirm the main window before the elevation decline dialog: ${error}`,
+    );
+  }
   // Surfacing is a round trip, so the startup watchdog can let this launch
   // continue while it is in flight. A dialog after that would ask about a
   // prompt this run has stopped waiting on, which is what `relaunchLapsed`
@@ -110,6 +121,10 @@ const PREFLIGHT_PREFS_TIMEOUT_MS = 15_000;
 // Generous: a UAC prompt can sit unread while the user is away. The watchdog
 // exists for a genuinely hung IPC, not for a slow human.
 const ELEVATION_RELAUNCH_WATCHDOG_MS = 5 * 60_000;
+// Showing the window is an IPC call on a launch that is still gated on this
+// pre-flight, so a call that never settles must not hold the gate: after this
+// it counts as not shown and the launch continues unelevated.
+const ELEVATION_SURFACE_TIMEOUT_MS = 15_000;
 
 const awaitWithTimeout = async <T>(
   promise: Promise<T>,
