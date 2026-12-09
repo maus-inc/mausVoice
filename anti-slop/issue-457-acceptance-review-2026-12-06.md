@@ -4,7 +4,7 @@ Date: 2026-12-06
 
 Branch: `arena/55f24d7d-mausvoice`
 
-Review basis: current worktree after applying commit `7196d9e` (#460) in an isolated integration worktree. The original Git index tree is unchanged; the integrated commit's content is in the worktree and is not yet part of branch history.
+Review basis: implementation commit `c57beac` on branch HEAD, following merge commit `fa582a7`; base tip `7196d9e` (#460) is already an ancestor. All implementation files and review notes are committed, and the worktree is clean. The preservation stash and refs remain intact.
 
 ## Architecture and provider disposition
 
@@ -62,7 +62,7 @@ The source of truth for protocol details, restrictions, audio formats, recovery,
 - `pnpm run test`: passed (5 Turbo tasks; 5,710 desktop tests reported by the cached task, including 54 configured skips). The separately rerun desktop unit suite above was uncached and passed.
 - `pnpm run lint`, `pnpm run check-types`, `pnpm run format:check`, `pnpm exec turbo run build --concurrency=1`, `pnpm run test:secret-scan`, `pnpm run test:qa-docs`, and `node --test scripts/ci/*.test.mjs`: passed. The CI Node suite passed 681 tests. The serial build reported 11 successful tasks; warnings about existing docs assets/external imports and the large desktop bundle remain.
 - Focused changed-area suite: 435 tests across 32 files passed. This includes provider sessions, dispatch, API-key persistence and the custom streaming editor. The localized-message regression also passed separately.
-- `cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml`: passed. A fresh `cargo clippy --locked` attempt could not start because the temporary vendored `pkg-config` executable at `/tmp/sandbox-vendor/system/tools/bin/pkg-config` is absent in this resumed sandbox. Earlier recorded Clippy passed with the vendored environment. No Rust source change was made after that historical pass.
+- `cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml`: passed. The first fresh Clippy attempt lacked the optional vendor `pkg-config` path; after pointing `PKG_CONFIG` at the sysroot's `pkgconf` and reusing `/tmp/cargo-target`, `cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings` passed (5m31s).
 - `pnpm run skills:verify`: failed on an ignored `__pycache__` in the vendored `ui-ux-pro-max` skill and a computed-hash mismatch; six project-owned skills are unrecorded but are non-fatal in normal mode. This is unrelated to the issue diff and was left untouched.
 - `pnpm gen:bindings`: attempted with the vendored Rust toolchain; Tauri's Linux resource check first required temporary empty CPU/GPU sidecar placeholders, then the generator failed while linking `libdesktop_lib.a` because the sandbox filesystem ran out of space. The placeholders were removed automatically, and no generated binding change resulted from the failed attempt.
 
@@ -84,4 +84,4 @@ The source of truth for protocol details, restrictions, audio formats, recovery,
 3. Verify the native Tauri shell, sidecar packaging/runtime, and actual microphone capture on a supported desktop host; Rust library tests used temporary sidecar path placeholders and do not substitute for this.
 4. Run an end-to-end dictation/finalization/post-processing/text-insertion path and provider-backed smoke tests where credentials/accounts are available.
 5. Measure streaming finalization latency against batch on controlled recordings and report per-provider results without extrapolating from mocks.
-6. Integrate `7196d9e` into branch history only after the existing user work is safely staged/reconciled; the current worktree contains its merged content, but HEAD remains unchanged to preserve the existing index.
+6. Base integration is complete: `7196d9e` is in the branch ancestry and the implementation is committed as `c57beac`.
