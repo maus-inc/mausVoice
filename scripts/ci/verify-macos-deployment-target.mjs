@@ -19,7 +19,6 @@
 //     --min-os 13.4 --require-archs arm64,x86_64 <path> [<path>...]
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { promises as fs } from "node:fs";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
 import { reportProblems, walkFiles } from "./path-walk.mjs";
@@ -244,7 +243,7 @@ const minOsProblems = (file, slices, minOs) =>
  * @param {string} file
  * @param {{minOs?: string, requireArchs?: string[]}} options
  */
-export async function inspectFile(file, options) {
+export function inspectFile(file, options) {
   let slices;
   try {
     slices = readMachOSlicesFromFile(file);
@@ -269,7 +268,7 @@ export async function verifyPaths(targets, options) {
       problems.push(`${entry.missing}: does not exist`);
       continue;
     }
-    const found = await inspectFile(entry.file, options);
+    const found = inspectFile(entry.file, options);
     if (!found) continue;
     inspected += 1;
     problems.push(...found);
