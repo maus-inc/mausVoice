@@ -70,6 +70,13 @@ describe("validateVoiceActivationPhrases", () => {
   });
 });
 
+describe("normalizePhrase parity with the Rust normalizer", () => {
+  it("folds a dotted capital I to a plain i, as the Rust side does", () => {
+    expect(normalizePhrase("\u0130stanbul")).toBe("istanbul");
+    expect(normalizePhrase("HEY \u0130")).toBe("hey i");
+  });
+});
+
 describe("validateVoiceActivationPhrases overlap", () => {
   it("rejects a phrase that contains the other as whole words", () => {
     expect(validateVoiceActivationPhrases("computer", "computer please")).toBe(

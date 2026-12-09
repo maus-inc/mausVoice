@@ -88,6 +88,9 @@ fn normalize_with_map(input: &str, token_index: usize) -> (String, Vec<usize>) {
     for character in composed.chars() {
         let character = match character {
             '\u{2018}' | '\u{2019}' | '\u{02BC}' | '\u{FF07}' => '\'',
+            // Map a dotted capital I before lowercasing: `to_lowercase` would
+            // expand it to `i` plus a combining dot, which no longer matches.
+            '\u{0130}' => 'i',
             other => other,
         };
         // Keep combining marks, as the renderer does. A Devanagari virama is not
@@ -485,6 +488,14 @@ mod tests {
         );
         let long = "a".repeat(super::MAX_PHRASE_CHARS + 1);
         assert_eq!(validate_phrases(&long, "stop"), Err(PhraseError::TooLong));
+    }
+
+    #[test]
+    fn normalization_matches_the_renderer_on_dotted_capital_i() {
+        // The renderer maps U+0130 to `i` before lowercasing, so a phrase with
+        // it still matches a plain `i` in a transcript. Rust must agree.
+        assert_eq!(normalize_phrase("\u{0130}stanbul"), "istanbul");
+        assert_eq!(normalize_phrase("HEY \u{0130}"), "hey i");
     }
 
     #[test]
