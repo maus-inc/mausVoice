@@ -191,10 +191,10 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   }),
 
   ...settingsForGroup("ai-models", "transcription", {
-    deepgram_api_key: ["deepgram", "streaming", "api key"],
-    // The provider names people type are aliases, not titles: the row is
-    // called "AI transcription", and someone looking for the place their
-    // AssemblyAI or ElevenLabs key lives searches for the provider.
+    // One row, titled by whichever provider is selected, and this key is its
+    // anchor. The standalone provider-key rows are gone: a key is created
+    // inside the task's own dialog, so this row is where both "which provider"
+    // and "which key" are answered, and every provider name is an alias.
     ai_transcription: [
       "stt",
       "speech to text",
@@ -211,6 +211,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "speaches",
       "xai",
       "grok",
+      "groq",
       // Transcription-capable providers that had no alias, so their key row
       // was reachable only if the person knew the row was called "AI
       // transcription". "OpenAI compatible" covers both the words and the
@@ -218,14 +219,24 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "aldea",
       "openai compatible",
       "openai-compatible",
-      // Deepgram's key has a row of its own (`deepgram_api_key`); the place you
-      // *choose* it is this one, and someone who has the key already is
-      // looking for the choice.
+      // Deepgram and the rest of the provider names are aliases because the
+      // row's title is a provider: someone looking for where their AssemblyAI
+      // key lives searches for AssemblyAI.
       "deepgram",
+      // People managing keys look for "api key"; the row is where keys are
+      // created and chosen, so it must be reachable that way too.
+      "api key",
+      "apikey",
+      "api-key",
+      // Combined provider-and-key searches: someone looking for "groq api key"
+      // or "deepgram api key" finds this row too, alongside the individual
+      // aliases above.
+      "groq api key",
+      "deepgram api key",
     ],
   }),
   ...settingsForGroup("ai-models", "post_processing", {
-    groq_api_key: ["groq", "llm", "api key"],
+    // Same shape as the transcription row above.
     ai_post_processing: [
       "polish",
       "cleanup",
@@ -242,9 +253,18 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       // xAI transcribes and post-processes; only the transcription row carried
       // the name, so this reversed the id-only case.
       "xai",
-      // Same pairing as Deepgram: a dedicated key row exists, and this is where
-      // the key is selected.
+      // Groq is one of the providers this row can name.
       "groq",
+      // People managing keys look for "api key"; the row is where keys are
+      // created and chosen, so it must be reachable that way too.
+      "api key",
+      "apikey",
+      "api-key",
+      // Combined provider-and-key searches: someone looking for "groq api key"
+      // or "deepgram api key" finds this row too, alongside the individual
+      // aliases above.
+      "groq api key",
+      "deepgram api key",
     ],
     fast_styling_for_short_dictations: [
       "short dictation",

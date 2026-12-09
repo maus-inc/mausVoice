@@ -1,27 +1,38 @@
 import { Brush, RefreshCw, Zap } from "lucide-react";
-import { ProviderLogo } from "../../common/provider-logos/ProviderLogo";
-import { Alert, Box, Chip, Stack } from "@mui/material";
-import type { ApiKey, StylingMode } from "@maus-inc/types";
+import { Alert, Chip, Stack } from "@mui/material";
+import type { ApiKey, ApiKeyProvider, StylingMode } from "@maus-inc/types";
+import type { ActionStatus } from "../../../types/state.types";
 import type { ChangeEvent } from "react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { produceAppState, useAppStore } from "../../../store";
-import type { ActionStatus } from "../../../types/state.types";
-import { getMyUserPreferences } from "../../../utils/user.utils";
+import {
+  getEffectivePostProcessingMode,
+  getEffectiveTranscriptionMode,
+  getGenerativePrefs,
+  getMyUserPreferences,
+  TRANSCRIPTION_CAPABLE_PROVIDERS,
+} from "../../../utils/user.utils";
 import {
   setFastStyleShortDictationsEnabled,
   setStylingMode,
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
-import { isPostProcessingOff } from "../../../utils/post-processing.utils";
 import {
-  apiKeyNeedsAttention,
   apiKeyNeedsReentry,
   countApiKeysNeedingAttention,
   isApiKeyUsable,
 } from "../../../utils/api-key.utils";
-import { findPersonalApiKey } from "../../../utils/personal-use.utils";
+import type { AppState } from "../../../state/app.state";
+import {
+  POST_PROCESSING_MODELS_REQUIRE_EXPLICIT,
+  resolveAiProviderSummary,
+  type AiProviderSummary,
+} from "../../../utils/ai-provider-summary.utils";
+import { getModelProviderRepo } from "../../../repos";
+import { AiProviderRow } from "../AiProviderRow";
+import { getProviderDisplayName } from "../api-key-provider-config";
 import { SegmentedControl } from "../../common/SegmentedControl";
 import {
   AssistantJobGlyph,
@@ -33,15 +44,7 @@ import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions
 import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
-import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
-import {
-  settingGlyphProps,
-  settingsRowLeadingSlotFloor,
-} from "../setting-row-chassis";
-import {
-  PersonalApiKeyDialog,
-  type PersonalApiKeyProvider,
-} from "../PersonalApiKeyDialog";
+import { settingGlyphProps } from "../setting-row-chassis";
 
 const openDialog = (
   key: "aiTranscriptionDialogOpen" | "aiPostProcessingDialogOpen",
@@ -49,52 +52,6 @@ const openDialog = (
   produceAppState((draft) => {
     draft.settings[key] = true;
   });
-};
-
-const ApiKeyStatusChip = ({
-  apiKey,
-  apiKeysStatus,
-}: {
-  apiKey: ApiKey | null;
-  apiKeysStatus: ActionStatus;
-}) => {
-  if (!apiKey) {
-    if (apiKeysStatus !== "success") {
-      return null;
-    }
-    return (
-      <Chip
-        size="small"
-        color="default"
-        label={<FormattedMessage defaultMessage="Not configured" />}
-      />
-    );
-  }
-  if (apiKeyNeedsReentry(apiKey)) {
-    return (
-      <Chip
-        size="small"
-        color="warning"
-        label={<FormattedMessage defaultMessage="Re-enter key" />}
-      />
-    );
-  }
-  if (apiKeyNeedsAttention(apiKey)) {
-    return (
-      <Chip
-        size="small"
-        color="warning"
-        label={<FormattedMessage defaultMessage="Needs attention" />}
-      />
-    );
-  }
-  return (
-    <Chip
-      size="small"
-      color="success"
-      label={<FormattedMessage defaultMessage="Configured" />}
-    />
-  );
 };
 
 type SelectedKeyAttentionState = "reentry" | "attention" | null;
@@ -136,14 +93,6 @@ const SelectedKeyAttentionChip = ({
   />
 );
 
-const renderPersonalKeyChip = (
-  apiKey: ApiKey | null,
-  apiKeysStatus: ActionStatus,
-) =>
-  apiKey || apiKeysStatus === "success" ? (
-    <ApiKeyStatusChip apiKey={apiKey} apiKeysStatus={apiKeysStatus} />
-  ) : undefined;
-
 const AiModelsAttentionBanner = ({
   attentionKeyCount,
   removedCloudModesCount,
@@ -173,35 +122,110 @@ const AiModelsAttentionBanner = ({
   );
 };
 
+/**
+ * The providers each task can actually run through, and whether it will run.
+ *
+ * These are the dispatcher's own tests, not a second list: `getTranscriptionPrefs`
+ * refuses a provider outside `TRANSCRIPTION_CAPABLE_PROVIDERS` and falls back to
+ * the local model, the post-processing repo builders only exist for the
+ * providers that serve generative text, and `willRun` asks those same
+ * resolvers whether they would actually return an API task. Asking the same
+ * question here is what stops the row from reporting a task as configured
+ * while the app runs it some other way, or does not run it at all.
+ */
+const canTranscribe = (provider: ApiKeyProvider): boolean =>
+  TRANSCRIPTION_CAPABLE_PROVIDERS.has(provider);
+
+// `getModelProviderRepo` has no case for a provider string a newer build wrote,
+// and returns undefined there rather than a repo. The resolver never asks about
+// such a provider (it reads as `unknown-provider` first), so this guard is the
+// second line: a predicate that throws must not take the whole page down.
+const canGenerateText = (provider: ApiKeyProvider): boolean =>
+  getModelProviderRepo(provider)?.supportsGenerativeTextModels === true;
+
+const summariseTranscription = (state: AppState): AiProviderSummary =>
+  resolveAiProviderSummary({
+    apiKeysStatus: state.settings.apiKeysStatus,
+    mode: getEffectiveTranscriptionMode(state),
+    selectedApiKeyId: state.settings.aiTranscription.selectedApiKeyId,
+    apiKeyById: state.apiKeyById,
+    providerNameOf: (provider) =>
+      getProviderDisplayName(provider, "transcription"),
+    supportsTask: canTranscribe,
+    task: "transcription",
+    willRun: () => true,
+  });
+
+const summarisePostProcessing = (state: AppState): AiProviderSummary => {
+  const generativePrefs = getGenerativePrefs(state);
+  // Ollama and OpenAI Compatible build no repo at all while
+  // `postProcessingModel` is unset, so a usable key still does nothing
+  // until a model is picked. `supportsTask` says the provider *can* do this
+  // task; `willRun` says whether it *will* with the current setup.
+  return resolveAiProviderSummary({
+    apiKeysStatus: state.settings.apiKeysStatus,
+    mode: getEffectivePostProcessingMode(state),
+    selectedApiKeyId: state.settings.aiPostProcessing.selectedApiKeyId,
+    apiKeyById: state.apiKeyById,
+    providerNameOf: (provider) =>
+      getProviderDisplayName(provider, "post-processing"),
+    supportsTask: canGenerateText,
+    task: "post-processing",
+    // Only Ollama and OpenAI Compatible build no repo at all while
+    // `postProcessingModel` is unset; every other provider has a default and
+    // runs without an explicit model. Marking them needs-setup would show a
+    // false "Model needed" while cleanup actually runs.
+    willRun: (provider) => {
+      if (generativePrefs.mode !== "api") return true;
+      return POST_PROCESSING_MODELS_REQUIRE_EXPLICIT.has(provider)
+        ? generativePrefs.postProcessingModel !== null
+        : true;
+    },
+  });
+};
+
 export default function AiModelsSettingsPage() {
   const intl = useIntl();
   const availability = useSettingsAvailability();
   const focusSetting = useSettingsFocus();
-  const [keyDialog, setKeyDialog] = useState<PersonalApiKeyProvider | null>(
-    null,
-  );
 
   // The generative-provider tip floats in the corner stack (TipToaster) while
   // this page is open, and its Add API key action completes the task in place:
-  // it reveals the Groq key row (the layout scrolls it into view and lights it
-  // up) and opens the key dialog, whose input takes focus once it has entered.
-  // The page owns the handler because it mutates this page's dialog state.
+  // it reveals the post-processing row (the layout scrolls it into view and
+  // lights it up) and opens the dialog that owns that choice, so the person
+  // picks a provider there rather than being handed one provider's key form.
+  const transcriptionSummary = useAppStore(summariseTranscription);
+  const postProcessingSummary = useAppStore(summarisePostProcessing);
+
+  // A credential-free mode (local/off) still needs to flag a selected key
+  // that requires repair: the row stays actionable even when transcription
+  // is local or post processing is off.
+  const transcriptionKeyAttention = useAppStore((state) => {
+    const { selectedApiKeyId } = state.settings.aiTranscription;
+    if (!selectedApiKeyId) return null;
+    const key = state.apiKeyById[selectedApiKeyId];
+    if (!key || isApiKeyUsable(key)) return null;
+    return apiKeyNeedsReentry(key) ? "needs-reentry" : "needs-attention";
+  });
+  const postProcessingKeyAttention = useAppStore((state) => {
+    const { selectedApiKeyId } = state.settings.aiPostProcessing;
+    if (!selectedApiKeyId) return null;
+    const key = state.apiKeyById[selectedApiKeyId];
+    if (!key || isApiKeyUsable(key)) return null;
+    return apiKeyNeedsReentry(key) ? "needs-reentry" : "needs-attention";
+  });
+
   useEffect(
     () =>
       setTipAction("generative-provider", () => {
-        focusSetting("groq_api_key");
-        setKeyDialog("groq");
+        focusSetting("ai_post_processing");
+        openDialog("aiPostProcessingDialogOpen");
       }),
     [focusSetting],
   );
 
   const [
-    apiKeysStatus,
-    deepgramKey,
-    groqKey,
     attentionKeyCount,
-    transcriptionAttentionState,
-    postProcessingAttentionState,
     agentAttentionState,
     removedCloudModesCount,
     stylingMode,
@@ -210,22 +234,7 @@ export default function AiModelsSettingsPage() {
   ] = useAppStore(
     (state) =>
       [
-        state.settings.apiKeysStatus,
-        findPersonalApiKey(state.settings.apiKeys, "deepgram"),
-        findPersonalApiKey(state.settings.apiKeys, "groq"),
         countApiKeysNeedingAttention(state.settings.apiKeys),
-        getSelectedKeyAttentionState(
-          state.apiKeyById,
-          state.settings.aiTranscription.mode,
-          state.settings.aiTranscription.selectedApiKeyId,
-          state.settings.apiKeysStatus,
-        ),
-        getSelectedKeyAttentionState(
-          state.apiKeyById,
-          state.settings.aiPostProcessing.mode,
-          state.settings.aiPostProcessing.selectedApiKeyId,
-          state.settings.apiKeysStatus,
-        ),
         getSelectedKeyAttentionState(
           state.apiKeyById,
           state.settings.agentMode.mode,
@@ -238,11 +247,6 @@ export default function AiModelsSettingsPage() {
         getMyUserPreferences(state)?.fastStyleShortDictationsEnabled ?? true,
       ] as const,
   );
-
-  // Sourced from the engine's own predicate rather than from the switch's
-  // stored preference: the notice describes what will run, and the preference
-  // only says what the user would like to run.
-  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
@@ -272,60 +276,26 @@ export default function AiModelsSettingsPage() {
         removedCloudModesCount={removedCloudModesCount}
       />
       <SettingGroup title={<FormattedMessage defaultMessage="Transcription" />}>
-        <SettingRow
-          settingKey="deepgram_api_key"
-          title={<FormattedMessage defaultMessage="Deepgram API key" />}
-          description={
-            <FormattedMessage defaultMessage="Your own Deepgram key, for fast streaming transcription." />
-          }
-          icon={
-            <ProviderLogo provider="deepgram" size={settingGlyphProps.size} />
-          }
-          control={renderPersonalKeyChip(deepgramKey, apiKeysStatus)}
-          onClick={() => setKeyDialog("deepgram")}
-        />
-        <SettingRow
+        <AiProviderRow
           settingKey="ai_transcription"
-          title={<FormattedMessage defaultMessage="AI transcription" />}
-          description={
-            <FormattedMessage defaultMessage="Where speech becomes text: on this computer, or through a provider." />
-          }
-          icon={<TranscriptionJobGlyph {...settingGlyphProps} />}
-          control={
-            transcriptionAttentionState ? (
-              <SelectedKeyAttentionChip state={transcriptionAttentionState} />
-            ) : undefined
-          }
+          task={intl.formatMessage({ defaultMessage: "AI transcription" })}
+          summary={transcriptionSummary}
+          fallbackGlyph={<TranscriptionJobGlyph {...settingGlyphProps} />}
           onClick={() => openDialog("aiTranscriptionDialogOpen")}
+          keyAttentionKind={transcriptionKeyAttention}
         />
       </SettingGroup>
 
       <SettingGroup
         title={<FormattedMessage defaultMessage="Post processing" />}
       >
-        <SettingRow
-          settingKey="groq_api_key"
-          title={<FormattedMessage defaultMessage="Groq API key" />}
-          description={
-            <FormattedMessage defaultMessage="Your own Groq key, for transcription and text generation." />
-          }
-          icon={<ProviderLogo provider="groq" size={settingGlyphProps.size} />}
-          control={renderPersonalKeyChip(groqKey, apiKeysStatus)}
-          onClick={() => setKeyDialog("groq")}
-        />
-        <SettingRow
+        <AiProviderRow
           settingKey="ai_post_processing"
-          title={<FormattedMessage defaultMessage="AI post processing" />}
-          description={
-            <FormattedMessage defaultMessage="Cleanup and rewriting applied to dictated text before it is inserted." />
-          }
-          icon={<PostProcessingJobGlyph {...settingGlyphProps} />}
-          control={
-            postProcessingAttentionState ? (
-              <SelectedKeyAttentionChip state={postProcessingAttentionState} />
-            ) : undefined
-          }
+          task={intl.formatMessage({ defaultMessage: "AI post processing" })}
+          summary={postProcessingSummary}
+          fallbackGlyph={<PostProcessingJobGlyph {...settingGlyphProps} />}
           onClick={() => openDialog("aiPostProcessingDialogOpen")}
+          keyAttentionKind={postProcessingKeyAttention}
         />
         {availability.fast_styling_for_short_dictations && (
           <SettingToggleRow
@@ -340,17 +310,6 @@ export default function AiModelsSettingsPage() {
             checked={fastStyleShortDictationsEnabled}
             onChange={handleToggleFastStyleShortDictations}
           />
-        )}
-        {postProcessingOff && (
-          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
-            {/* The row's leading lane, held open so the notice starts on the
-                same column as the titles it explains. */}
-            <Box
-              aria-hidden
-              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
-            />
-            <LocalStylingNotice />
-          </Box>
         )}
       </SettingGroup>
 
@@ -425,12 +384,6 @@ export default function AiModelsSettingsPage() {
           />
         )}
       </SettingGroup>
-
-      <PersonalApiKeyDialog
-        provider={keyDialog ?? "groq"}
-        open={keyDialog !== null}
-        onClose={() => setKeyDialog(null)}
-      />
     </>
   );
 }

@@ -9,22 +9,32 @@ cask "mausvoice-desktop" do
   homepage "https://maus-inc.github.io/mausVoice/"
 
   livecheck do
-    url "https://github.com/maus-inc/mausVoice/releases.atom"
-    regex(%r{releases/tag/mausVoice-v(\d+(?:\.\d+)+)}i)
+    url :url
+    regex(/^mausVoice-v(\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?)$/i)
+    strategy :github_latest do |json, regex|
+      match = json["tag_name"]&.match(regex)
+      next if match.nil?
+
+      match[1]
+    end
   end
 
   depends_on macos: ">= :ventura"
 
   app "mausVoice.app"
 
+  zap trash: [
+    "~/Library/Application Support/com.mausinc.desktop",
+    "~/Library/Caches/com.mausinc.desktop",
+    "~/Library/Logs/com.mausinc.desktop",
+    "~/Library/Preferences/com.mausinc.desktop.plist",
+    "~/Library/Saved Application State/com.mausinc.desktop.savedState",
+    "~/Library/WebKit/com.mausinc.desktop",
+  ]
+
   caveats <<~EOS
     mausVoice is not notarized and requires macOS 13.3 or later. On first launch,
     right-click the app in Applications and choose Open to bypass the Gatekeeper
     "unidentified developer" warning.
   EOS
-
-  zap trash: [
-    "~/Library/Application Support/com.mausinc.desktop",
-    "~/Library/Saved Application State/com.mausinc.desktop.savedState",
-  ]
 end
