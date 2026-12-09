@@ -2799,7 +2799,14 @@ fn edge_pressure(
     scale: f64,
     edges: rust_pill_shared::edge::EdgeMask,
 ) -> rust_pill_shared::boundary::EdgeContact {
-    let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+    // The gap is in root pixels, and deliberately not scaled. The drag map is handed
+    // physical bounds (`logical_rect_to_physical` on the work area) and applies
+    // `EDGE_REST_GAP` to them verbatim, so the resting line it settles on is
+    // `EDGE_REST_GAP` root pixels inside the edge at any scale. Multiplying by the
+    // scale here put the pressure line twice as far from the edge on a 2x display:
+    // the pill then reported half pressure while the pointer was still outside the
+    // rubber band, on a line the pill could never reach.
+    let gap = rust_pill_shared::edge::EDGE_REST_GAP;
     if !gap.is_finite() || gap <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     }
@@ -4599,7 +4606,8 @@ mod painted_deformation_tests {
         let scale = 1.0;
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let pill = (120.0, 32.0);
-        let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+        // Root pixels, unscaled -- the same line the drag map settles the window on.
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
         let (cx, _) = (work.0 + work.2 / 2.0, work.1 + work.3 / 2.0);
         let bottom_line = work.1 + work.3 - gap - pill.1 / 2.0;
         let floor = edge_pressure(
@@ -4657,6 +4665,55 @@ mod painted_deformation_tests {
         );
     }
 
+    /// The resting line is one gap from the edge in root pixels, at any scale.
+    ///
+    /// The drag map is handed physical bounds and applies `EDGE_REST_GAP` to them
+    /// verbatim, so the line it settles on is 12 root pixels inside the edge on a 1x
+    /// display and 12 root pixels inside it on a 2x display. The pressure gap used to
+    /// be multiplied by the scale as well, which put its line 24 root pixels out on a
+    /// 2x display: the pill reported a third of full pressure while sitting exactly
+    /// where the clamp had left it, and it could never reach the line that would
+    /// have cleared it.
+    #[test]
+    fn the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale() {
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+        for scale in [1.0, 2.0, 3.0] {
+            let pill = (120.0 * scale, 32.0 * scale);
+            // Exactly where the drag clamp parks the pill: its foot one root gap
+            // inside the floor.
+            let foot_line = work.1 + work.3 - gap;
+            let centre = (work.0 + work.2 / 2.0, foot_line - pill.1 / 2.0);
+            let at_rest = edge_pressure(
+                centre,
+                pill,
+                work,
+                scale,
+                rust_pill_shared::edge::EdgeMask::ALL,
+            );
+            assert_eq!(
+                at_rest,
+                rust_pill_shared::boundary::EdgeContact::NONE,
+                "at scale {scale} a pill on its resting line is not pressing: {at_rest:?}"
+            );
+
+            // And the press is still reachable: one gap deeper reads full, so this is
+            // not passing by making pressure impossible.
+            let deeper = (centre.0, centre.1 + gap);
+            let pressed = edge_pressure(
+                deeper,
+                pill,
+                work,
+                scale,
+                rust_pill_shared::edge::EdgeMask::ALL,
+            );
+            assert_eq!(
+                pressed.depth_max_y, 1.0,
+                "at scale {scale} one gap into the floor must read full: {pressed:?}"
+            );
+        }
+    }
+
     /// The X11 centre is measured in root pixels with the offset and the scale.
     ///
     /// The report's case: a nonzero content offset and a scale above one, where both
@@ -4669,7 +4726,11 @@ mod painted_deformation_tests {
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let footprint = (120.0, 32.0);
         let offset = (240.0, 484.0);
-        let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+        // The resting line is `EDGE_REST_GAP` root pixels inside the edge at any
+        // scale, because the drag map applies the gap to physical bounds. This fixture
+        // used to scale it too, which made it agree with the scaled pressure gap and
+        // hid the defect it was meant to catch.
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
         let pill = (footprint.0 * scale, footprint.1 * scale);
 
         // The request that puts the painted pill's foot on the floor's resting line.

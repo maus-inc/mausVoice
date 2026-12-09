@@ -2535,6 +2535,31 @@ describe("window press tie-break", () => {
   });
 });
 
+describe("X11 pressure scale", () => {
+  it("uses the drag map's root-pixel resting gap, not a scaled one", () => {
+    // The drag map is handed physical bounds and applies EDGE_REST_GAP to them
+    // verbatim, so the line it settles on is 12 root pixels inside the edge at any
+    // scale. Pressure has to use the same line: at 2x a scaled gap put the pressure
+    // line 24 root pixels out, so the pill reported half pressure while parked exactly
+    // where the clamp left it.
+    const pill = read("packages/rust_gtk_pill/src/pill.rs");
+    assert.doesNotMatch(
+      pill,
+      /EDGE_REST_GAP\s*\*\s*scale/,
+      "the resting gap is root pixels; scaling it moves the pressure line off the drag map's",
+    );
+    assert.match(
+      pill,
+      /let gap = rust_pill_shared::edge::EDGE_REST_GAP;/,
+      "the pressure gap is the shared constant, unscaled",
+    );
+    // And the drag map really is unscaled, which is what makes the above correct.
+    const edge = read("packages/rust_pill_shared/src/edge.rs");
+    assert.match(edge, /out = out\.max\(min \+ EDGE_REST_GAP\)/);
+    assert.match(edge, /out = out\.min\(max - EDGE_REST_GAP\)/);
+  });
+});
+
 describe("contour fidelity budget", () => {
   it("measures the documented 2x size, not only the 1x one", () => {
     // The contour docblock gives 0.114px at 240x64 as the 2x figure, and the ceiling is
