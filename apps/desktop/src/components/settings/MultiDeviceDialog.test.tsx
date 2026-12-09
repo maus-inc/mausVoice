@@ -576,6 +576,7 @@ it.each([
   "restored",
   "auto-port",
   "initial-save-failure",
+  "stop-failure",
   "save-failure",
   "listener-failure",
   "wrong-listener",
@@ -615,6 +616,8 @@ it.each([
       .mocked(receiver.stopRemoteReceiver)
       .mockImplementation(async () => {
         order.push("stop");
+        if (scenario === "stop-failure")
+          throw new Error("stop response failed");
         const status = { ...oldStatus, enabled: false, port: null };
         produceAppState((draft) => {
           draft.remoteReceiverStatus = status;
@@ -681,24 +684,27 @@ it.each([
           ? ["save:4321", "save:3000"]
           : scenario === "auto-port"
             ? ["save:4321", "stop", "start:4321", "save:null", "start:3000"]
-            : scenario === "clear"
-              ? ["save:4321", "stop", "start:4321"]
-              : scenario === "clear-during-rollback"
-                ? ["save:4321", "stop", "start:4321", "save:3000"]
-                : [
-                    "save:4321",
-                    "stop",
-                    "start:4321",
-                    "save:3000",
-                    "start:3000",
-                  ],
+            : scenario === "stop-failure"
+              ? ["save:4321", "stop", "save:3000", "start:3000"]
+              : scenario === "clear"
+                ? ["save:4321", "stop", "start:4321"]
+                : scenario === "clear-during-rollback"
+                  ? ["save:4321", "stop", "start:4321", "save:3000"]
+                  : [
+                      "save:4321",
+                      "stop",
+                      "start:4321",
+                      "save:3000",
+                      "start:3000",
+                    ],
       );
       expect(getAppState().snackbarMessage).toBe(
         scenario === "clear"
           ? "Error: bind failure"
           : scenario === "restored" ||
               scenario === "initial-save-failure" ||
-              scenario === "auto-port"
+              scenario === "auto-port" ||
+              scenario === "stop-failure"
             ? "Could not change the receiver port. Previous settings were restored."
             : "Could not restore the receiver or its saved port. Check its settings and try again.",
       );

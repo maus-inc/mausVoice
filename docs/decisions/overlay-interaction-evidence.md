@@ -502,8 +502,9 @@ write. It reports restoration only if the necessary recovery operations succeed;
 otherwise it tells the user to check the receiver and saved port. It
 does not start a replacement after local-data clear is requested. Component tests
 cover successful recovery including an auto-assigned old port, an initial save
-failure after a synthetic write, failed preference rollback, failed or wrong-port
-listener restoration, and a clear before or during rollback. They reproduce the
+failure after a synthetic write, a stop response failure with the old listener
+still active, failed preference rollback, failed or wrong-port listener restoration,
+and a clear before or during rollback. They reproduce the
 old missing recovery and use synthetic operations, not real sockets or durable
 writes. Native stop signals listener shutdown asynchronously, so a real bind
 conflict and recovery (including the old port being briefly unavailable) remain
