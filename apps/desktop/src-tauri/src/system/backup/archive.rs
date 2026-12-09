@@ -31,7 +31,7 @@ impl<R: Read> Read for CountingReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         if (self.cancelled)() {
             return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
+                std::io::ErrorKind::ConnectionAborted,
                 "backup cancelled",
             ));
         }
@@ -78,7 +78,7 @@ pub fn encrypt_file(
     };
     match std::io::copy(&mut reader, &mut writer) {
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionAborted => {
             return Err(cancelled_io_error());
         }
         Err(error) => {
@@ -128,13 +128,19 @@ pub fn decrypt_file(
         if cancelled() {
             return Err(cancelled_io_error());
         }
-        let read = reader
-            .read(&mut buffer)
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::Interrupted => cancelled_io_error(),
-                std::io::ErrorKind::InvalidData => BackupError::WrongPassword,
-                _ => io_context("Could not decrypt the backup payload", error),
-            })?;
+        let read = match reader.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionAborted => {
+                return Err(cancelled_io_error());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(BackupError::WrongPassword);
+            }
+            Err(error) => {
+                return Err(io_context("Could not decrypt the backup payload", error));
+            }
+        };
         if read == 0 {
             break;
         }
@@ -645,6 +651,23 @@ mod tests {
             &mut ignore_progress,
         );
         assert!(matches!(result, Err(BackupError::WrongPassword)));
+    }
+
+    #[test]
+    fn cancelling_during_encryption_returns_cancelled_instead_of_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        std::fs::write(&zip_path, vec![0u8; 1024 * 1024]).unwrap();
+        let archive = dir.path().join("profile.mvbackup");
+        let result = encrypt_file(
+            &zip_path,
+            &archive,
+            "correct horse battery",
+            1024 * 1024,
+            &|| true,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::Cancelled)));
     }
 
     #[test]

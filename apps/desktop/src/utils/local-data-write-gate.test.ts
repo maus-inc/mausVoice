@@ -365,6 +365,21 @@ describe("local data write gate", () => {
     );
   });
 
+  it("rejects a restore when the clear marker cannot be read", async () => {
+    const storage = createStorage();
+    vi.stubGlobal("window", {
+      localStorage: {
+        ...storage,
+        getItem: () => {
+          throw new Error("storage denied");
+        },
+      },
+    });
+    await expect(beginLocalDataRestore()).rejects.toThrow(
+      "Unable to confirm that no local-data clear is pending",
+    );
+  });
+
   it("restores the write block when a pending clear survives a WebView reload", async () => {
     storageEntries.set(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
     vi.resetModules();

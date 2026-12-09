@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   recoverPendingRestore: vi.fn(),
+  restoreBrowserSnapshot: vi.fn(),
+  clearBrowserSnapshot: vi.fn(),
+  hasPendingBrowserSnapshot: vi.fn(),
   logError: vi.fn(),
 }));
 
@@ -28,11 +31,18 @@ vi.mock("./local-data-write-gate", () => ({
   isMainLocalDataWindow: () => true,
 }));
 
+vi.mock("./backup-storage.utils", () => ({
+  restoreBrowserStateFromRecoverySnapshot: () => mocks.restoreBrowserSnapshot(),
+  clearBrowserStateRecoverySnapshot: () => mocks.clearBrowserSnapshot(),
+  hasPendingBrowserStateRecovery: () => mocks.hasPendingBrowserSnapshot(),
+}));
+
 import { recoverPendingRestoreAtStartup } from "./backup-events.utils";
 
 describe("backup restore startup recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.hasPendingBrowserSnapshot.mockReturnValue(false);
     vi.useFakeTimers();
   });
 
@@ -49,7 +59,46 @@ describe("backup restore startup recovery", () => {
     await recoverPendingRestoreAtStartup();
 
     expect(mocks.recoverPendingRestore).toHaveBeenCalledTimes(1);
+    expect(mocks.hasPendingBrowserSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.clearBrowserSnapshot).toHaveBeenCalledOnce();
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("restores a browser snapshot left by a failed rollback", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("none");
+    mocks.hasPendingBrowserSnapshot.mockReturnValue(true);
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("puts the previous browser state back before reloading a rolled-back restore", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("rolled-back");
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("drops the recovery snapshot when the restore completed", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("completed");
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.restoreBrowserSnapshot).not.toHaveBeenCalled();
+    expect(mocks.clearBrowserSnapshot).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("retries while the restore command is still running, then reloads", async () => {

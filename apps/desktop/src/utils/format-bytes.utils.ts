@@ -9,6 +9,11 @@ export const formatBytes = (bytes: number): string => {
     value /= 1024;
     unitIndex += 1;
   }
-  const digits = value >= 100 || unitIndex === 0 ? 0 : 1;
+  let digits = value >= 100 || unitIndex === 0 ? 0 : 1;
+  if (Number(value.toFixed(digits)) >= 1024 && unitIndex < UNITS.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+    digits = value >= 100 || unitIndex === 0 ? 0 : 1;
+  }
   return `${value.toFixed(digits)} ${UNITS[unitIndex]}`;
 };

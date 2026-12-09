@@ -364,10 +364,10 @@ pub async fn restore_backup(
                 return Err(error);
             }
             if !recovery_dir.join("profile.sqlite").is_file() {
-                // Keep writes blocked: a marker with no recovery snapshot means
-                // the live profile may be partly replaced and cannot be rolled
-                // back safely.
-                drop(gate);
+                // Keep writes blocked and leave completion pending: a marker
+                // with no recovery snapshot means the live profile may be
+                // partly replaced, and only a later recovery can reopen it.
+                gate.hold_for_frontend();
                 return Err(BackupError::Io(format!(
                     "{error} Automatic rollback also failed because the recovery snapshot is missing. Restart mausVoice to run recovery."
                 )));
@@ -380,7 +380,7 @@ pub async fn restore_backup(
                     "{error} Your previous profile was restored."
                 )))
             } else {
-                drop(gate);
+                gate.hold_for_frontend();
                 Err(BackupError::Io(format!(
                     "{error} Automatic rollback also failed. A recovery copy of the previous profile is in {}.",
                     recovery_dir.display()

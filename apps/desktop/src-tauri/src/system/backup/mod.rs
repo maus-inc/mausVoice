@@ -16,7 +16,7 @@ pub mod restore;
 pub use restore::recover_interrupted_restore;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -269,9 +269,13 @@ pub struct BackupProgressPayload {
     pub total_bytes: u64,
 }
 
+const OPERATION_IDLE: u8 = 0;
+const OPERATION_STARTING: u8 = 1;
+const OPERATION_RUNNING: u8 = 2;
+
 #[derive(Default)]
 pub struct BackupOperationState {
-    busy: AtomicBool,
+    phase: AtomicU8,
     cancelled: AtomicBool,
     operation: AtomicU64,
 }
@@ -287,18 +291,24 @@ impl BackupOperationState {
                 "A backup operation needs a name.".to_string(),
             ));
         }
-        self.busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        self.phase
+            .compare_exchange(
+                OPERATION_IDLE,
+                OPERATION_STARTING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
             .map_err(|_| {
                 BackupError::Busy("Another backup or restore is already running.".to_string())
             })?;
         self.cancelled.store(false, Ordering::Release);
         self.operation.fetch_add(1, Ordering::AcqRel);
+        self.phase.store(OPERATION_RUNNING, Ordering::Release);
         Ok(BackupOperationGuard { state: self })
     }
 
     pub fn cancel(&self) -> bool {
-        if !self.busy.load(Ordering::Acquire) {
+        if self.phase.load(Ordering::Acquire) != OPERATION_RUNNING {
             return false;
         }
         self.cancelled.store(true, Ordering::Release);
@@ -320,7 +330,7 @@ impl BackupOperationState {
 impl Drop for BackupOperationGuard<'_> {
     fn drop(&mut self) {
         self.state.cancelled.store(false, Ordering::Release);
-        self.state.busy.store(false, Ordering::Release);
+        self.state.phase.store(OPERATION_IDLE, Ordering::Release);
     }
 }
 
@@ -553,6 +563,17 @@ mod tests {
         let state = super::BackupOperationState::default();
         assert!(state.begin("").is_err());
         assert!(state.begin("inspect").is_ok());
+    }
+
+    #[test]
+    fn cancel_only_accepts_a_running_operation() {
+        let state = super::BackupOperationState::default();
+        assert!(!state.cancel());
+        let guard = state.begin("create").expect("operation starts");
+        assert!(state.cancel());
+        assert!(state.check_cancelled().is_err());
+        drop(guard);
+        assert!(!state.cancel());
     }
 
     #[test]

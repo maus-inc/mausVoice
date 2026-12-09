@@ -269,10 +269,15 @@ const assertCanBeginExclusiveOperation = (
       `Browser storage is unavailable, so local data cannot be ${pastTense} safely.`,
     );
   }
-  if (!markClearPending && readPendingLocalDataClearMarker() === true) {
-    throw new Error(
-      "Finish the pending local-data clear before restoring a backup.",
-    );
+  if (!markClearPending) {
+    const pendingClear = readPendingLocalDataClearMarker();
+    if (pendingClear !== false) {
+      throw new Error(
+        pendingClear === true
+          ? "Finish the pending local-data clear before restoring a backup."
+          : "Unable to confirm that no local-data clear is pending, so the backup was not restored.",
+      );
+    }
   }
   return storage;
 };

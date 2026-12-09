@@ -7,9 +7,13 @@ import {
 import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "./local-data-write-gate";
 import { PENDING_DELETE_STORAGE_KEY } from "./pending-transcription-delete";
 
+export const BROWSER_STATE_RECOVERY_STORAGE_KEY =
+  "mausvoice:browser-state-recovery";
+
 /**
  * Keys that are either transported separately (the persisted Zustand slice) or
- * must not travel at all (the clear latch, analytics queues).
+ * must not travel at all (the clear latch, the recovery snapshot, analytics
+ * queues).
  */
 const EXCLUDED_KEYS = new Set([
   LOCAL_STATE_STORAGE_KEY,
@@ -17,6 +21,7 @@ const EXCLUDED_KEYS = new Set([
   LEGACY_LOCAL_STATE_STORAGE_KEY,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
   PENDING_DELETE_STORAGE_KEY,
+  BROWSER_STATE_RECOVERY_STORAGE_KEY,
 ]);
 
 const isExcluded = (key: string): boolean =>
@@ -26,8 +31,10 @@ const isExcluded = (key: string): boolean =>
 export const readPersistedLocalState = (): string | null => {
   try {
     return localStorage.getItem(LOCAL_STATE_STORAGE_KEY);
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error("Unable to read the saved preferences for the backup.", {
+      cause: error,
+    });
   }
 };
 
@@ -45,8 +52,10 @@ export const readApplicationStorage = (): string | null => {
       if (value !== null) entries[key] = value;
     }
     return Object.keys(entries).length > 0 ? JSON.stringify(entries) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error("Unable to read the saved settings for the backup.", {
+      cause: error,
+    });
   }
 };
 
@@ -76,14 +85,20 @@ type BrowserStateSnapshot = {
   entries: Map<string, string>;
   clearLatch: string | null;
   pendingDeletes: string | null;
+  restoreOnStartup?: boolean;
 };
 
 const collectBrowserState = (): BrowserStateSnapshot => {
   const entries = new Map<string, string>();
   for (let index = 0; index < localStorage.length; index += 1) {
     const key = localStorage.key(index);
-    if (!key || (!isAppOwnedStorageKey(key) && key !== LOCAL_STATE_STORAGE_KEY))
+    if (
+      !key ||
+      (isExcluded(key) && key !== LOCAL_STATE_STORAGE_KEY) ||
+      (!isAppOwnedStorageKey(key) && key !== LOCAL_STATE_STORAGE_KEY)
+    ) {
       continue;
+    }
     const value = localStorage.getItem(key);
     if (value !== null) entries.set(key, value);
   }
@@ -97,7 +112,11 @@ const collectBrowserState = (): BrowserStateSnapshot => {
 const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
   for (let index = localStorage.length - 1; index >= 0; index -= 1) {
     const key = localStorage.key(index);
-    if (key && (isAppOwnedStorageKey(key) || key === LOCAL_STATE_STORAGE_KEY)) {
+    if (
+      key &&
+      key !== BROWSER_STATE_RECOVERY_STORAGE_KEY &&
+      (isAppOwnedStorageKey(key) || key === LOCAL_STATE_STORAGE_KEY)
+    ) {
       localStorage.removeItem(key);
     }
   }
@@ -112,6 +131,123 @@ const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
     localStorage.setItem(PENDING_DELETE_STORAGE_KEY, snapshot.pendingDeletes);
   }
 };
+
+type StoredBrowserStateSnapshot = {
+  entries: [string, string][];
+  clearLatch: string | null;
+  pendingDeletes: string | null;
+  restoreOnStartup: boolean;
+};
+
+const serializeBrowserState = (
+  snapshot: BrowserStateSnapshot,
+): StoredBrowserStateSnapshot => ({
+  entries: [...snapshot.entries],
+  clearLatch: snapshot.clearLatch,
+  pendingDeletes: snapshot.pendingDeletes,
+  restoreOnStartup: snapshot.restoreOnStartup === true,
+});
+
+const parseSnapshotObject = (
+  raw: string,
+): Partial<StoredBrowserStateSnapshot> => {
+  const parsed: unknown = JSON.parse(raw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The browser-state recovery snapshot is not an object.");
+  }
+  return parsed as Partial<StoredBrowserStateSnapshot>;
+};
+
+const isSnapshotEntry = (entry: unknown): entry is [string, string] =>
+  Array.isArray(entry) &&
+  entry.length === 2 &&
+  typeof entry[0] === "string" &&
+  typeof entry[1] === "string";
+
+const parseSnapshotEntries = (value: unknown): Map<string, string> => {
+  if (!Array.isArray(value)) {
+    throw new Error("The browser-state recovery snapshot has no entries.");
+  }
+  const entries = new Map<string, string>();
+  for (const entry of value) {
+    if (!isSnapshotEntry(entry)) {
+      throw new Error("The browser-state recovery snapshot is malformed.");
+    }
+    entries.set(entry[0], entry[1]);
+  }
+  return entries;
+};
+
+const optionalSnapshotString = (value: unknown): string | null =>
+  typeof value === "string" ? value : null;
+
+const parseBrowserState = (raw: string): BrowserStateSnapshot => {
+  const stored = parseSnapshotObject(raw);
+  return {
+    entries: parseSnapshotEntries(stored.entries),
+    clearLatch: optionalSnapshotString(stored.clearLatch),
+    pendingDeletes: optionalSnapshotString(stored.pendingDeletes),
+    restoreOnStartup: stored.restoreOnStartup === true,
+  };
+};
+
+const writeBrowserStateRecoverySnapshot = (
+  snapshot: BrowserStateSnapshot,
+): void => {
+  localStorage.setItem(
+    BROWSER_STATE_RECOVERY_STORAGE_KEY,
+    JSON.stringify(serializeBrowserState(snapshot)),
+  );
+};
+
+const readBrowserStateRecoverySnapshot = (): BrowserStateSnapshot | null => {
+  const raw = localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY);
+  return raw === null ? null : parseBrowserState(raw);
+};
+
+/** Put back the state captured before a restore replaced the browser profile. */
+export const restoreBrowserStateFromRecoverySnapshot = (): boolean => {
+  const snapshot = readBrowserStateRecoverySnapshot();
+  if (snapshot === null) return false;
+  restoreBrowserState(snapshot);
+  clearBrowserStateRecoverySnapshot();
+  return true;
+};
+
+export const clearBrowserStateRecoverySnapshot = (): void => {
+  localStorage.removeItem(BROWSER_STATE_RECOVERY_STORAGE_KEY);
+};
+
+/** Mark the snapshot for a restore on the next launch after a failed rollback. */
+export const markBrowserStateRecoveryPending = (): boolean => {
+  const snapshot = readBrowserStateRecoverySnapshot();
+  if (snapshot === null) return false;
+  writeBrowserStateRecoverySnapshot({
+    ...snapshot,
+    restoreOnStartup: true,
+  });
+  return true;
+};
+
+export const hasPendingBrowserStateRecovery = (): boolean =>
+  readBrowserStateRecoverySnapshot()?.restoreOnStartup === true;
+
+export class BrowserStateRollbackError extends Error {
+  constructor(applyError: unknown, rollbackError: unknown) {
+    super("The previous browser state could not be restored.", {
+      cause: rollbackError,
+    });
+    this.name = "BrowserStateRollbackError";
+    this.applyError = applyError;
+  }
+
+  readonly applyError: unknown;
+}
+
+export const isBrowserStateRollbackError = (
+  error: unknown,
+): error is BrowserStateRollbackError =>
+  error instanceof BrowserStateRollbackError;
 
 const clearBrowserState = (): void => {
   const stale: string[] = [];
@@ -173,13 +309,21 @@ export const applyRestoredBrowserState = (input: {
 }): (() => void) => {
   const entries = validateRestoredBrowserState(input);
   const previous = collectBrowserState();
-  const restorePrevious = () => restoreBrowserState(previous);
+  writeBrowserStateRecoverySnapshot(previous);
+  const restorePrevious = () => {
+    restoreBrowserState(previous);
+    clearBrowserStateRecoverySnapshot();
+  };
 
   try {
     clearBrowserState();
     writeBrowserState(input.localState, entries);
   } catch (error) {
-    restorePrevious();
+    try {
+      restorePrevious();
+    } catch (rollbackError) {
+      throw new BrowserStateRollbackError(error, rollbackError);
+    }
     throw error;
   }
   return restorePrevious;

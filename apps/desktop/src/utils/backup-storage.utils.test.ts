@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyRestoredBrowserState,
+  BROWSER_STATE_RECOVERY_STORAGE_KEY,
+  BrowserStateRollbackError,
+  clearBrowserStateRecoverySnapshot,
+  hasPendingBrowserStateRecovery,
+  isBrowserStateRollbackError,
+  markBrowserStateRecoveryPending,
   readApplicationStorage,
   readPersistedLocalState,
+  restoreBrowserStateFromRecoverySnapshot,
 } from "./backup-storage.utils";
 import { LOCAL_STATE_STORAGE_KEY } from "./local-storage.utils";
 import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "./local-data-write-gate";
@@ -11,6 +18,10 @@ import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "./local-data-write-gate";
 describe("backup browser storage", () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("reads the persisted store separately from the rest of the app state", () => {
@@ -86,6 +97,108 @@ describe("backup browser storage", () => {
       '{"state":{"old":true}}',
     );
     expect(localStorage.getItem("mui-mode")).toBe("dark");
+    expect(localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a durable previous-state snapshot until the restore commits", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem("mui-mode", "dark");
+
+    applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: JSON.stringify({ "mui-mode": "light" }),
+    });
+
+    expect(
+      localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY),
+    ).not.toBeNull();
+    expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"state":{"old":true}}',
+    );
+    expect(localStorage.getItem("mui-mode")).toBe("dark");
+    expect(localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY)).toBeNull();
+  });
+
+  it("marks a failed rollback for recovery on the next launch", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: null,
+    });
+
+    expect(hasPendingBrowserStateRecovery()).toBe(false);
+    expect(markBrowserStateRecoveryPending()).toBe(true);
+    expect(hasPendingBrowserStateRecovery()).toBe(true);
+    expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"state":{"old":true}}',
+    );
+  });
+
+  it("drops the recovery snapshot once the restored profile commits", () => {
+    applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: null,
+    });
+    clearBrowserStateRecoverySnapshot();
+    expect(localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY)).toBeNull();
+  });
+
+  it("reports when the previous browser state cannot be put back", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    const storage = localStorage;
+    let writes = 0;
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return storage.length;
+      },
+      key: (index: number) => storage.key(index),
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        writes += 1;
+        if (writes === 1) {
+          storage.setItem(key, value);
+          return;
+        }
+        throw new Error("storage denied");
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+      clear: () => storage.clear(),
+    });
+
+    try {
+      applyRestoredBrowserState({
+        localState: '{"state":{"new":true}}',
+        applicationStorage: null,
+      });
+      expect.unreachable("the apply should fail");
+    } catch (error) {
+      expect(isBrowserStateRollbackError(error)).toBe(true);
+      expect(error).toBeInstanceOf(BrowserStateRollbackError);
+    }
+    expect(
+      localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY),
+    ).not.toBeNull();
+  });
+
+  it("fails the backup read instead of dropping preferences silently", () => {
+    vi.stubGlobal("localStorage", {
+      length: 1,
+      key: (index: number) => (index === 0 ? "mausvoice:test" : null),
+      getItem: () => {
+        throw new Error("storage denied");
+      },
+      setItem: () => undefined,
+      removeItem: () => undefined,
+      clear: () => undefined,
+    });
+    expect(() => readPersistedLocalState()).toThrow(
+      "Unable to read the saved preferences",
+    );
+    expect(() => readApplicationStorage()).toThrow(
+      "Unable to read the saved settings",
+    );
   });
 
   it("clears a pending clear latch once the restored profile is in place", () => {

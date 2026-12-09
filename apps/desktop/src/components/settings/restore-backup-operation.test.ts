@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
     abortRestore: vi.fn(),
   },
   apply: vi.fn(),
+  clearSnapshot: vi.fn(),
+  markSnapshot: vi.fn(),
   begin: vi.fn(),
   stop: vi.fn(),
   invoke: vi.fn(),
@@ -18,9 +20,18 @@ vi.mock("../../repos", () => ({
   getBackupRepo: () => mocks.repo,
 }));
 
-vi.mock("../../utils/backup-storage.utils", () => ({
-  applyRestoredBrowserState: (...args: unknown[]) => mocks.apply(...args),
-}));
+vi.mock("../../utils/backup-storage.utils", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/backup-storage.utils")>();
+  return {
+    ...actual,
+    applyRestoredBrowserState: (...args: unknown[]) => mocks.apply(...args),
+    clearBrowserStateRecoverySnapshot: (...args: unknown[]) =>
+      mocks.clearSnapshot(...args),
+    markBrowserStateRecoveryPending: (...args: unknown[]) =>
+      mocks.markSnapshot(...args),
+  };
+});
 
 vi.mock("../../utils/local-data-write-gate", async (importOriginal) => ({
   ...(await importOriginal<
@@ -38,6 +49,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   invoke: (...args: unknown[]) => mocks.invoke(...args),
 }));
 
+import { BrowserStateRollbackError } from "../../utils/backup-storage.utils";
 import { restoreBackupProfile } from "./restore-backup-operation";
 
 const restored = {
@@ -73,6 +85,8 @@ describe("restoreBackupProfile", () => {
     mocks.repo.completeRestore.mockReset();
     mocks.repo.abortRestore.mockReset();
     mocks.apply.mockReset();
+    mocks.clearSnapshot.mockReset();
+    mocks.markSnapshot.mockReset();
     mocks.begin.mockReset();
     mocks.stop.mockReset();
     mocks.invoke.mockReset();
@@ -102,6 +116,7 @@ describe("restoreBackupProfile", () => {
     });
     expect(mocks.repo.markRestoreApplied).toHaveBeenCalledOnce();
     expect(mocks.repo.completeRestore).toHaveBeenCalledOnce();
+    expect(mocks.clearSnapshot).toHaveBeenCalledOnce();
     expect(rollback).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
   });
@@ -200,6 +215,27 @@ describe("restoreBackupProfile", () => {
       keepGateClosed: true,
     });
     expect(mocks.repo.abortRestore).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("reports a browser rollback failure instead of reloading a mixed profile", async () => {
+    mocks.repo.restore.mockResolvedValue(restored);
+    mocks.apply.mockImplementation(() => {
+      throw new BrowserStateRollbackError(
+        new Error("Could not apply the restored settings."),
+        new Error("Could not put the previous settings back."),
+      );
+    });
+
+    const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
+
+    expect(outcome).toEqual({
+      status: "failed",
+      reason: "browser-rollback-failed",
+      keepGateClosed: true,
+    });
+    expect(mocks.markSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.repo.abortRestore).toHaveBeenCalledOnce();
     expect(release).not.toHaveBeenCalled();
   });
 
