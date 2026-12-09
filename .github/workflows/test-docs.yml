@@ -16,6 +16,8 @@ on:
       - "scripts/ci/release-shell-contracts.test.mjs"
       - "scripts/ci/generate-release-body.mjs"
       - "scripts/ci/build-updater-manifest.mjs"
+      - "scripts/ci/path-walk.mjs"
+      - "scripts/ci/path-walk.test.mjs"
       - "scripts/ci/updater-manifest.test.mjs"
       - "scripts/ci/build-changelog.mjs"
       - "scripts/ci/build-changelog.test.mjs"

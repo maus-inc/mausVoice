@@ -21,9 +21,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
+import { walkDirectory } from "./path-walk.mjs";
+import { archFromAssetName } from "./release-artifacts.mjs";
+import { readReleaseNotes } from "./release-notes.mjs";
 
 export { isDirectInvocation };
-import { readReleaseNotes } from "./release-notes.mjs";
 
 // Tauri resolves an installer URL by `{os}-{arch}-{installer}` first and then
 // falls back to the bare `{os}-{arch}` key. The release job builds with
@@ -33,6 +35,14 @@ import { readReleaseNotes } from "./release-notes.mjs";
 // is signed explicitly by the release job; the others are signed by Tauri's
 // updater. Emitting the per-installer keys *and* a bare fallback makes the
 // manifest correct regardless of which key Tauri prefers for a given platform.
+//
+// `ARCH` is one of `x86_64`, `aarch64`, `i686` or `armv7` (the updater's own
+// vocabulary), not the bundler's. The bundler spells the same architecture
+// differently per format (`x64` for MSI and NSIS, `amd64` for DEB and
+// AppImage, `x86_64` for RPM), so every installer type carries the pattern
+// that reads its architecture out of the filename. An artifact whose
+// architecture cannot be read is an error rather than an entry under a guessed
+// key: a mislabelled bundle would hand a user the wrong binary.
 //
 // `.deb`/`.rpm` are intentionally NOT listed here: Tauri v2 does not produce
 // detached `.sig` files for them, so they must not appear as updater bundles
@@ -44,42 +54,78 @@ import { readReleaseNotes } from "./release-notes.mjs";
 // (for platforms that need one) the bare fallback key. `barePrecedence`
 // decides which installer wins the bare fallback when several are present
 // (lower number wins): MSI over NSIS, AppImage for Linux.
+
+const universalArchs = () => ["aarch64", "x86_64"];
+
+/**
+ * Reads the architecture of an updater bundle out of its filename.
+ *
+ * @throws when the name carries no architecture. Guessing would publish a
+ * bundle under a key that does not describe it.
+ */
+function archFromName(name) {
+  const arch = archFromAssetName(name);
+  if (!arch) {
+    throw new Error(
+      `Cannot determine the architecture of updater bundle "${name}".`,
+    );
+  }
+  return [arch];
+}
+
 const INSTALLER_TYPES = [
   {
     id: "mac-app",
+    os: "darwin",
     match: (name) => name.endsWith(".app.tar.gz"),
-    keys: () => ["darwin-aarch64", "darwin-x86_64"],
+    // Tauri names the macOS updater bundle after the product, with no
+    // architecture token, because the app is built as a universal binary.
+    archs: universalArchs,
+    suffix: null,
+    bare: true,
+    barePrecedence: 0,
   },
   {
     id: "mac-dmg",
+    os: "darwin",
     match: (name) => name.toLowerCase().endsWith(".dmg"),
-    keys: () => ["darwin-aarch64-dmg", "darwin-x86_64-dmg"],
+    archs: universalArchs,
+    suffix: "dmg",
+    // A DMG is a manual installer. The updater downloads and unpacks the
+    // `.app.tar.gz` bundle, so a DMG must never occupy the bare key.
+    bare: false,
   },
   {
     id: "win-msi",
+    os: "windows",
     match: (name) =>
       name.toLowerCase().endsWith(".msi") ||
       name.toLowerCase().endsWith(".msi.zip"),
-    keys: () => ["windows-x86_64-msi"],
-    bare: "windows-x86_64",
+    archs: (name) => archFromName(name),
+    suffix: "msi",
+    bare: true,
     barePrecedence: 0,
   },
   {
     id: "win-nsis",
+    os: "windows",
     match: (name) =>
       name.toLowerCase().endsWith(".exe") ||
       name.toLowerCase().endsWith(".nsis.zip"),
-    keys: () => ["windows-x86_64-nsis"],
-    bare: "windows-x86_64",
+    archs: (name) => archFromName(name),
+    suffix: "nsis",
+    bare: true,
     barePrecedence: 1,
   },
   {
     id: "lin-appimage",
+    os: "linux",
     match: (name) =>
       name.toLowerCase().endsWith(".appimage") ||
       name.toLowerCase().endsWith(".appimage.tar.gz"),
-    keys: () => ["linux-x86_64-appimage"],
-    bare: "linux-x86_64",
+    archs: (name) => archFromName(name),
+    suffix: "appimage",
+    bare: true,
     barePrecedence: 0,
   },
 ];
@@ -97,57 +143,43 @@ export function assetUrl(repository, tag, basename) {
   )}/${encodeURIComponent(basename)}`;
 }
 
-async function collectFiles(dir) {
-  const out = [];
-  const queue = [dir];
-  while (queue.length) {
-    const current = queue.pop();
-    // A directory that is gone is not an error: the artifact root itself may be
-    // absent, and a matrix job that produced nothing leaves nothing to walk. Any
-    // other failure means the bundles in there exist but cannot be read, and
-    // treating that as an empty directory would publish a manifest missing
-    // platforms rather than failing the release.
-    const entries = await fs
-      .readdir(current, { withFileTypes: true })
-      .catch((error) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        queue.push(full);
-      } else if (entry.isFile()) {
-        out.push(full);
-      }
+/**
+ * Groups one installer type's bundles by updater architecture and pairs each
+ * architecture with the signed bundle Tauri wrote a `.sig` beside.
+ *
+ * @throws when an architecture has several signed candidates (the choice would
+ * be arbitrary) or a bundle's architecture cannot be read.
+ */
+function signedBundlesByArch(type, bundles, signatures) {
+  const byArch = new Map();
+  for (const file of bundles) {
+    const name = path.basename(file);
+    if (!type.match(name)) continue;
+    for (const arch of type.archs(name)) {
+      const entries = byArch.get(arch) ?? [];
+      entries.push({ file, signed: signatures.has(`${file}.sig`) });
+      byArch.set(arch, entries);
     }
   }
-  return out;
-}
 
-/**
- * Pairs every updater bundle with the detached signature Tauri wrote beside
- * it and returns the `platforms` map for the manifest.
- *
- * @throws when a platform's bundle exists but its `.sig` is missing.
- */
-function selectSignedBundle(type, bundles, signatures) {
-  // The candidates for this type, partitioned once. The installer and the
-  // updater bundle share a prefix, so both a bare `.msi` and a `.msi.zip`
-  // match this type and only one of them is signed; picking the first match
-  // instead made the outcome depend on the order the directory walk happened
-  // to produce.
-  const candidates = bundles.filter((file) => type.match(path.basename(file)));
-  // Prefer a candidate that actually has a signature beside it.
-  const bundle = candidates.find((file) => signatures.has(`${file}.sig`));
-  if (bundle) return { bundle, unsigned: [] };
-  // No candidate at all means this platform simply produced nothing, which is
-  // normal for a matrix job that did not run. Only a candidate that exists
-  // without a signature is the error the manifest must refuse.
-  return {
-    bundle: undefined,
-    unsigned: candidates.map((file) => path.basename(file)),
-  };
+  const signed = new Map();
+  const unsigned = [];
+  for (const [arch, entries] of byArch) {
+    const candidates = entries.filter((entry) => entry.signed);
+    if (candidates.length === 0) {
+      unsigned.push(...entries.map((entry) => path.basename(entry.file)));
+      continue;
+    }
+    if (candidates.length > 1) {
+      throw new Error(
+        `Multiple signed ${type.id} bundles for ${arch}: ` +
+          `${candidates.map((entry) => path.basename(entry.file)).join(", ")}. ` +
+          "Refusing to choose which one the updater should download.",
+      );
+    }
+    signed.set(arch, candidates[0].file);
+  }
+  return { signed, unsigned };
 }
 
 function platformEntry(bundle, repository, tag) {
@@ -157,12 +189,12 @@ function platformEntry(bundle, repository, tag) {
   };
 }
 
-// Bare fallback candidates: bareKey -> { precedence, entry }. The lowest
-// precedence installer present wins (see INSTALLER_TYPES).
-function recordBareCandidate(bareCandidates, type, entry) {
-  const existing = bareCandidates[type.bare];
+// Bare fallback candidates: `${os}-${arch}` -> { precedence, entry }. The
+// lowest precedence installer present wins (see INSTALLER_TYPES).
+function recordBareCandidate(bareCandidates, key, type, entry) {
+  const existing = bareCandidates[key];
   if (!existing || type.barePrecedence < existing.precedence) {
-    bareCandidates[type.bare] = { precedence: type.barePrecedence, entry };
+    bareCandidates[key] = { precedence: type.barePrecedence, entry };
   }
 }
 
@@ -189,14 +221,15 @@ export function buildPlatforms(files, { repository, tag }) {
   const missing = [];
 
   for (const type of INSTALLER_TYPES) {
-    const { bundle, unsigned } = selectSignedBundle(type, bundles, signatures);
+    const { signed, unsigned } = signedBundlesByArch(type, bundles, signatures);
     missing.push(...unsigned);
-    if (!bundle) continue;
-    const entry = platformEntry(bundle, repository, tag);
-    for (const key of type.keys()) {
-      platforms[key] = { ...entry };
+    for (const [arch, bundle] of signed) {
+      const entry = platformEntry(bundle, repository, tag);
+      if (type.suffix) platforms[`${type.os}-${arch}-${type.suffix}`] = entry;
+      if (type.bare) {
+        recordBareCandidate(bareCandidates, `${type.os}-${arch}`, type, entry);
+      }
     }
-    if (type.bare) recordBareCandidate(bareCandidates, type, entry);
   }
 
   // Apply the bare fallbacks last so they never clobber a per-installer key.
@@ -237,7 +270,7 @@ async function main() {
     throw new Error("Refusing to build an updater manifest for a prerelease");
   }
 
-  const files = await collectFiles(artifactsRoot);
+  const files = await walkDirectory(artifactsRoot);
   const platforms = buildPlatforms(files, { repository, tag });
 
   if (Object.keys(platforms).length === 0) {

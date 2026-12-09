@@ -52,7 +52,7 @@
     "resources": ["resources/*", "binaries/onnxruntime/"],
     "macOS": {
       "hardenedRuntime": true,
-      "minimumSystemVersion": "13.3",
+      "minimumSystemVersion": "13.4",
       "entitlements": "macos/mausVoice.entitlements"
     },
     "windows": {

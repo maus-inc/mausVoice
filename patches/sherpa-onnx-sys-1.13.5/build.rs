@@ -47,6 +47,10 @@ const ARCHIVE_SHA256_DIGESTS: &[(&str, &str)] = &[
         "b7080b6f470bac96ef0afe56b25ae9b2f9f0ca82d10dad19bf3a2fc5ffd6cffc",
     ),
     (
+        "sherpa-onnx-v1.13.5-win-arm64-static-MT-Release-lib.tar.bz2",
+        "b1b90d5d0882a9bc0b4ae149bfb39530e3410330e6d47f7497e1eaa06467a285",
+    ),
+    (
         "sherpa-onnx-v1.13.5-linux-x64-shared-lib.tar.bz2",
         "dee76d27657cab8cb95a47322e88d93977d9a7e75f0a1abad032d8843e1542c9",
     ),
@@ -69,6 +73,10 @@ const ARCHIVE_SHA256_DIGESTS: &[(&str, &str)] = &[
     (
         "sherpa-onnx-v1.13.5-win-x64-shared-MT-Release-lib.tar.bz2",
         "e7092add4a05013043b5c7f0fa4ccd3de9cf2840a51b6501caf20c03086d2b97",
+    ),
+    (
+        "sherpa-onnx-v1.13.5-win-arm64-shared-MT-Release-lib.tar.bz2",
+        "118f61196c26e43cf802b135a2c6637cd520c38a52a8ecdb520718b20d449cac",
     ),
     (
         "sherpa-onnx-v1.13.5-android.tar.bz2",
@@ -390,6 +398,9 @@ fn archive_name(
         (LinkMode::Static, "windows", "x86_64") => {
             format!("sherpa-onnx-v{version}-win-x64-static-MT-Release-lib.tar.bz2")
         }
+        (LinkMode::Static, "windows", "aarch64") => {
+            format!("sherpa-onnx-v{version}-win-arm64-static-MT-Release-lib.tar.bz2")
+        }
         (LinkMode::Shared, "linux", "x86_64") => {
             format!("sherpa-onnx-v{version}-linux-x64-shared-lib.tar.bz2")
         }
@@ -404,6 +415,9 @@ fn archive_name(
         }
         (LinkMode::Shared, "windows", "x86_64") => {
             format!("sherpa-onnx-v{version}-win-x64-shared-MT-Release-lib.tar.bz2")
+        }
+        (LinkMode::Shared, "windows", "aarch64") => {
+            format!("sherpa-onnx-v{version}-win-arm64-shared-MT-Release-lib.tar.bz2")
         }
         // Android: one archive with all ABIs under jniLibs/{abi}/.
         (LinkMode::Shared, "android", "aarch64" | "arm" | "x86" | "x86_64") => {

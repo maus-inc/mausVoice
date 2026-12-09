@@ -302,6 +302,28 @@ describe("release workflow shell contracts", () => {
   // `on:` block. A red herring that looks like "one thing is broken" while actually
   // meaning "nothing was verified" is worse than a missing check. Wrapping it makes the
   // same mutation 1 named failure and 28 passes.
+  it("maps the Windows cargo cache to the resolved target directory", () => {
+    // `env.CARGO_TARGET_DIR` falls back to `target` when it does not resolve in
+    // the cache step, and the Windows leg writes to `D:\cargo`. A silent
+    // fallback there caches a directory nothing writes to, so every leg
+    // rebuilds. A step output is always available to a later step.
+    const build = read(".github/workflows/build-desktop.yml");
+    assert.ok(
+      build.includes("id: dirs"),
+      "the Windows directory step must publish its target dir as a step output",
+    );
+    assert.ok(
+      build.includes('"cargo_target=$root" >> $env:GITHUB_OUTPUT'),
+      "the Windows directory step must write cargo_target to GITHUB_OUTPUT",
+    );
+    assert.ok(
+      build.includes(
+        "apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && steps.dirs.outputs.cargo_target || 'target' }}",
+      ),
+      "the cargo cache must read the resolved target dir, not an env fallback",
+    );
+  });
+
   it("every trigger comment agrees with its own on: block", () => {
     for (const file of [
       "build-desktop",
@@ -2237,4 +2259,46 @@ describe("release workflow shell contracts", () => {
       });
     }
   }
+  it("pins the libclang wheel with hashes in every Windows leg", () => {
+    // The wheel's libclang.dll is loaded by a build process that holds the
+    // updater signing key, so a mirror serving different bytes for the same
+    // version would run with access to that key.
+    const installs = [
+      ".github/workflows/build-desktop.yml",
+      ".github/workflows/release.yml",
+      "personal-fork-ci/workflows/build-desktop.yml",
+    ];
+    for (const file of installs) {
+      const workflow = read(file);
+      assert.ok(
+        workflow.includes(
+          "--require-hashes --target $libclangRoot -r .github/requirements/libclang.txt",
+        ),
+        `${file} must install libclang through the hashed requirements file`,
+      );
+    }
+    const requirements = read(".github/requirements/libclang.txt");
+    assert.match(requirements, /^libclang==18\.1\.1 /m);
+    // One digest for each Windows wheel the runners can select: an ARM64
+    // Python picks win_arm64, an emulated x64 Python picks win_amd64.
+    const hashes = new Set(
+      requirements.match(/--hash=sha256:[0-9a-f]{64}/g) ?? [],
+    );
+    assert.equal(hashes.size, 2, "expected the arm64 and amd64 wheel hashes");
+  });
+
+  it("runs the unit suite when a guard's own template changes", () => {
+    // build-fork-sync and macos-deployment-target read
+    // personal-fork-ci/workflows/build-desktop.yml, so an edit to that file
+    // alone must not skip the job that runs them.
+    const workflow = read(".github/workflows/test-desktop-unit.yml");
+    const paths = workflow.slice(
+      workflow.indexOf("paths:"),
+      workflow.indexOf("permissions:"),
+    );
+    assert.ok(
+      paths.includes('"personal-fork-ci/**"'),
+      "test-desktop-unit.yml must run when the fork template changes",
+    );
+  });
 });
