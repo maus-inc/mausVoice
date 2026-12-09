@@ -4036,9 +4036,14 @@ mod painted_deformation_tests {
     fn record_the_lean() {
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
-        // Where the window's left edge sits. The pill is dragged across it, so the
-        // contact depth rises and falls as the travel carries it over the line.
-        const EDGE_X: f64 = 150.0;
+        // Where the window's left edge sits, in the same coordinates as the pill's
+        // leading edge. The contact is `(leading - EDGE_X) / 40`, so the useful line is
+        // one the pill's own leading edge can approach and cross from rest: the pill
+        // starts at x=40 and is `DICTATION_WINDOW_WIDTH` wide, so its leading edge starts
+        // at 240 and only ever grows as the drag carries it right. An earlier value of
+        // 150 was already 90px behind that start, which clamped the opening frame to
+        // full contact and left the sheet labelled "REST" showing a pressed pill.
+        const EDGE_X: f64 = 272.0;
         let mut frame = 0;
         // The origin the drag has reached. A held drag tracks the pointer 1:1, so the
         // origin IS the travel the lean is measured from.
@@ -4083,11 +4088,39 @@ mod painted_deformation_tests {
         // Rest, then a deliberate drag to the right, across the window's edge.
         hold(&state, 6, 0.0);
         // 8px a frame is 480px/s, which is inside the lean band and past the deadzone.
+        // 26 frames take the leading edge from 240 to 448. The line at 272 is crossed at
+        // frame 9 and the depth saturates at frame 14, so the approach is six frames of
+        // visible ramp rather than an instant step: the recording opens at rest, shows
+        // the edge arriving, and holds full contact -- which is what the sheet's
+        // captions say and what the dent needs in order to be visible at all.
         hold(&state, 26, 8.0);
         // A hold at the edge: the travel stops, so the lean decays while the dent stays.
         hold(&state, 8, 0.0);
         // Off the edge again.
         hold(&state, 20, 8.0);
+
+        // The timeline has to span the contact, not sit inside it. The depth is a pure
+        // function of the origin the drag reached, so it can be recomputed here rather
+        // than inferred from the painted rows -- and it must start at zero, or the sheet
+        // captions "REST" over a frame that is already pressed. This is the assertion
+        // that was missing: every other claim in this test was true of a recording that
+        // opened at full contact, so nothing caught it.
+        let depth_at = |origin: f64| {
+            (((origin + DICTATION_WINDOW_WIDTH as f64) - EDGE_X) / 40.0).clamp(0.0, 1.0)
+        };
+        let first = rows.first().expect("a first frame").0;
+        let last = rows.last().expect("a last frame").0;
+        assert_eq!(
+            depth_at(first),
+            0.0,
+            "the recording must open at rest, but frame 000 requested depth {}",
+            depth_at(first)
+        );
+        assert!(
+            depth_at(last) > 0.9,
+            "the recording must end in contact for the dent to show, ended at {}",
+            depth_at(last)
+        );
 
         // What the recording has to show: the shape tilts, which a squeeze cannot do.
         let skews: Vec<f64> = rows.iter().map(|(_, corners, _)| *corners).collect();
