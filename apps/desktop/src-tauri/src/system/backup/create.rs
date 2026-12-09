@@ -42,6 +42,8 @@ fn default_include_models() -> bool {
     true
 }
 
+type WrittenEntries = HashMap<String, (u64, String)>;
+
 struct PlannedEntry {
     entry_path: String,
     source: EntrySource,
@@ -212,7 +214,8 @@ pub async fn create_backup(
     .await
     .map_err(|error| BackupError::Io(format!("Backup task failed: {error}")))??;
 
-    let size_bytes = std::fs::metadata(&destination)
+    let size_bytes = tokio::fs::metadata(&destination)
+        .await
         .map_err(|error| io_context("Could not read the finished backup", error))?
         .len();
     Ok(BackupCreateResult {
@@ -238,7 +241,7 @@ pub(crate) fn normalize_destination(raw: &str) -> BackupResult<PathBuf> {
     let mut path = PathBuf::from(trimmed);
     let has_backup_extension = path
         .extension()
-        .and_then(|extension| extension.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|extension| extension.eq_ignore_ascii_case(BACKUP_EXTENSION));
     if !has_backup_extension {
         path.set_extension(BACKUP_EXTENSION);
@@ -457,33 +460,23 @@ fn validate_frontend_payload(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_archive(
+fn build_entries(
     app: &AppHandle,
-    staging: &Path,
     snapshot_path: &Path,
     frontend_state: Option<String>,
     application_storage: Option<String>,
-    credentials: PortableCredentials,
-    audio_rows: Vec<(String, String)>,
+    credentials: &PortableCredentials,
+    audio_rows: &[(String, String)],
     model_entries: Vec<PlannedEntry>,
-    mut counts: BackupCounts,
-    included: IncludedCategories,
-    schema_version: i64,
-    integrity: String,
-    destination: &Path,
-    password: &str,
-    state: &'static BackupOperationState,
-    operation: &str,
-) -> BackupResult<(Vec<String>, BackupCounts)> {
-    let mut warnings = Vec::new();
-    let mut entries: Vec<PlannedEntry> = Vec::new();
-
-    entries.push(PlannedEntry {
+    counts: &mut BackupCounts,
+    warnings: &mut Vec<String>,
+) -> BackupResult<(Vec<PlannedEntry>, Vec<MissingRecording>)> {
+    let mut entries = vec![PlannedEntry {
         entry_path: DATABASE_ENTRY.to_string(),
         source: EntrySource::File(snapshot_path.to_path_buf()),
         compress: true,
         recording_id: None,
-    });
+    }];
 
     if let Some(state_json) = frontend_state {
         entries.push(PlannedEntry {
@@ -502,7 +495,7 @@ fn write_archive(
         });
     }
 
-    let credentials_json = serde_json::to_vec(&credentials)
+    let credentials_json = serde_json::to_vec(credentials)
         .map_err(|error| BackupError::Io(format!("Could not serialize credentials: {error}")))?;
     if credentials_json.len() as u64 > super::MAX_FRONTEND_BYTES {
         return Err(BackupError::Unsupported(
@@ -516,23 +509,28 @@ fn write_archive(
         recording_id: None,
     });
 
-    let (recording_entries, missing) = collect_recordings(app, &audio_rows)?;
+    let (recording_entries, missing) = collect_recordings(app, audio_rows)?;
     entries.extend(recording_entries);
     counts.recordings = entries
         .iter()
         .filter(|entry| entry.entry_path.starts_with(RECORDINGS_PREFIX))
         .count() as i64;
     counts.missing_recordings = missing.len() as i64;
-
     entries.extend(collect_assets(app)?);
     entries.extend(model_entries);
-
     for issue in &credentials.unrecoverable {
         warnings.push(format!(
             "{} ({}): {}",
             issue.name, issue.provider, issue.reason
         ));
     }
+    Ok((entries, missing))
+}
+
+fn validate_entries(
+    app: &AppHandle,
+    entries: &[PlannedEntry],
+) -> BackupResult<(u64, cap_std::fs::Dir, StorageRepo)> {
     let managed_audio = audio_store::open_managed_audio_dir(app)
         .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
     let storage = StorageRepo::new(app)
@@ -542,7 +540,7 @@ fn write_archive(
             "This profile has more files than the backup format supports.".to_string(),
         ));
     }
-    for entry in &entries {
+    for entry in entries {
         if super::validate_entry_path(&entry.entry_path).is_err() {
             return Err(BackupError::Unsupported(format!(
                 "A file name in this profile cannot be included in a portable backup: {}",
@@ -551,18 +549,8 @@ fn write_archive(
         }
     }
     let mut total = 0u64;
-    for entry in &entries {
-        let size = match &entry.source {
-            EntrySource::File(path) => std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
-            EntrySource::ManagedAudio(name) => {
-                audio_store::managed_file_size(&managed_audio, name).unwrap_or(0)
-            }
-            EntrySource::ManagedStorage(relative) => relative
-                .to_str()
-                .and_then(|relative| storage.file_size(relative).ok())
-                .unwrap_or(0),
-            EntrySource::Bytes(bytes) => bytes.len() as u64,
-        };
+    for entry in entries {
+        let size = entry_size(entry, &managed_audio, &storage);
         if size > MAX_SINGLE_ENTRY_BYTES {
             return Err(BackupError::Unsupported(
                 "A file in this profile is larger than the backup format supports.".to_string(),
@@ -575,22 +563,38 @@ fn write_archive(
             "This profile is larger than the backup format supports. Leave out downloaded models and try again.".to_string(),
         ));
     }
+    Ok((total, managed_audio, storage))
+}
 
-    let zip_path = staging.join("payload.zip");
-    let zip_file = File::create(&zip_path)
-        .map_err(|error| io_context("Could not create the backup payload", error))?;
-    let mut zip = zip::ZipWriter::new(zip_file);
-    let mut emitter = ProgressEmitter {
-        app: app.clone(),
-        operation: operation.to_string(),
-        stage: "preparing".to_string(),
-        processed: 0,
-        total,
-    };
+fn entry_size(
+    entry: &PlannedEntry,
+    managed_audio: &cap_std::fs::Dir,
+    storage: &StorageRepo,
+) -> u64 {
+    match &entry.source {
+        EntrySource::File(path) => std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
+        EntrySource::ManagedAudio(name) => {
+            audio_store::managed_file_size(managed_audio, name).unwrap_or(0)
+        }
+        EntrySource::ManagedStorage(relative) => relative
+            .to_str()
+            .and_then(|relative| storage.file_size(relative).ok())
+            .unwrap_or(0),
+        EntrySource::Bytes(bytes) => bytes.len() as u64,
+    }
+}
 
-    let mut written: HashMap<String, (u64, String)> = HashMap::new();
+fn write_entries(
+    entries: &[PlannedEntry],
+    zip: &mut zip::ZipWriter<File>,
+    emitter: &mut ProgressEmitter,
+    managed_audio: &cap_std::fs::Dir,
+    storage: &StorageRepo,
+    state: &'static BackupOperationState,
+) -> BackupResult<(WrittenEntries, Vec<RecordingRecord>)> {
+    let mut written: WrittenEntries = HashMap::new();
     let mut recording_records: Vec<RecordingRecord> = Vec::new();
-    for entry in &entries {
+    for entry in entries {
         if state.check_cancelled().is_err() {
             return Err(BackupError::Cancelled);
         }
@@ -612,14 +616,14 @@ fn write_archive(
             EntrySource::File(path) => {
                 let base = emitter.processed;
                 let mut report = |processed: u64| emitter.report(base + processed);
-                super::archive::copy_into_zip(path, &mut zip, &cancelled, &mut report)?
+                super::archive::copy_into_zip(path, zip, &cancelled, &mut report)?
             }
             EntrySource::ManagedAudio(name) => {
-                let file = audio_store::open_managed_file_for_read(&managed_audio, name)
+                let file = audio_store::open_managed_file_for_read(managed_audio, name)
                     .map_err(|error| io_context("Could not read a managed recording", error))?;
                 let base = emitter.processed;
                 let mut report = |processed: u64| emitter.report(base + processed);
-                super::archive::copy_reader_into_zip(file, &mut zip, &cancelled, &mut report)?
+                super::archive::copy_reader_into_zip(file, zip, &cancelled, &mut report)?
             }
             EntrySource::ManagedStorage(relative) => {
                 let relative = relative.to_str().ok_or_else(|| {
@@ -632,7 +636,7 @@ fn write_archive(
                     .map_err(|error| io_context("Could not read a managed asset", error))?;
                 let base = emitter.processed;
                 let mut report = |processed: u64| emitter.report(base + processed);
-                super::archive::copy_reader_into_zip(file, &mut zip, &cancelled, &mut report)?
+                super::archive::copy_reader_into_zip(file, zip, &cancelled, &mut report)?
             }
             EntrySource::Bytes(bytes) => {
                 zip.write_all(bytes)
@@ -658,7 +662,21 @@ fn write_archive(
             });
         }
     }
+    Ok((written, recording_records))
+}
 
+#[allow(clippy::too_many_arguments)]
+fn build_manifest(
+    counts: &BackupCounts,
+    included: IncludedCategories,
+    schema_version: i64,
+    integrity: String,
+    written: &WrittenEntries,
+    recording_records: Vec<RecordingRecord>,
+    missing: Vec<MissingRecording>,
+    credential_issues: Vec<PortableCredentialIssue>,
+    total: u64,
+) -> BackupResult<Vec<u8>> {
     let manifest = BackupManifest {
         format: BACKUP_FORMAT.to_string(),
         format_version: BACKUP_FORMAT_VERSION,
@@ -666,7 +684,7 @@ fn write_archive(
         app_version: app_version(),
         source_platform: platform_name(),
         created_at: now_rfc3339(),
-        included: included.clone(),
+        included,
         counts: counts.clone(),
         database: DatabaseInfo {
             schema_version,
@@ -682,7 +700,7 @@ fn write_archive(
             .collect(),
         recordings: recording_records,
         missing_recordings: missing,
-        credential_issues: credentials.unrecoverable.clone(),
+        credential_issues,
     };
     let manifest_json = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| BackupError::Io(format!("Could not serialize the manifest: {error}")))?;
@@ -697,22 +715,24 @@ fn write_archive(
                 .to_string(),
         ));
     }
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .unix_permissions(0o600);
-    zip.start_file(MANIFEST_ENTRY, options)
-        .map_err(|error| io_context("Could not write the backup manifest", error))?;
-    zip.write_all(&manifest_json)
-        .map_err(|error| io_context("Could not write the backup manifest", error))?;
-    zip.finish()
-        .map_err(|error| io_context("Could not finish the backup payload", error))?;
+    Ok(manifest_json)
+}
 
+fn finalize_archive(
+    staging: &Path,
+    zip_path: &Path,
+    destination: &Path,
+    password: &str,
+    total: u64,
+    emitter: &mut ProgressEmitter,
+    state: &'static BackupOperationState,
+) -> BackupResult<()> {
     emitter.stage("encrypting");
     let temp_destination = temporary_destination(destination)?;
     let cancelled = || state.check_cancelled().is_err();
     let mut report = |processed: u64, _total: u64| emitter.report(processed);
     if let Err(error) = super::archive::encrypt_file(
-        &zip_path,
+        zip_path,
         &temp_destination,
         password,
         total,
@@ -722,7 +742,7 @@ fn write_archive(
         let _ = std::fs::remove_file(&temp_destination);
         return Err(error);
     }
-    let _ = std::fs::remove_file(&zip_path);
+    let _ = std::fs::remove_file(zip_path);
     let encrypted_size = std::fs::metadata(&temp_destination)
         .map(|metadata| metadata.len())
         .unwrap_or(u64::MAX);
@@ -762,10 +782,95 @@ fn write_archive(
         ));
     }
     let _ = std::fs::remove_file(&verify_path);
-
     emitter.stage("finalizing");
     replace_file(&temp_destination, destination)?;
     emitter.report(total);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_archive(
+    app: &AppHandle,
+    staging: &Path,
+    snapshot_path: &Path,
+    frontend_state: Option<String>,
+    application_storage: Option<String>,
+    credentials: PortableCredentials,
+    audio_rows: Vec<(String, String)>,
+    model_entries: Vec<PlannedEntry>,
+    mut counts: BackupCounts,
+    included: IncludedCategories,
+    schema_version: i64,
+    integrity: String,
+    destination: &Path,
+    password: &str,
+    state: &'static BackupOperationState,
+    operation: &str,
+) -> BackupResult<(Vec<String>, BackupCounts)> {
+    let mut warnings = Vec::new();
+    let (entries, missing) = build_entries(
+        app,
+        snapshot_path,
+        frontend_state,
+        application_storage,
+        &credentials,
+        &audio_rows,
+        model_entries,
+        &mut counts,
+        &mut warnings,
+    )?;
+    let (total, managed_audio, storage) = validate_entries(app, &entries)?;
+
+    let zip_path = staging.join("payload.zip");
+    let zip_file = File::create(&zip_path)
+        .map_err(|error| io_context("Could not create the backup payload", error))?;
+    let mut zip = zip::ZipWriter::new(zip_file);
+    let mut emitter = ProgressEmitter {
+        app: app.clone(),
+        operation: operation.to_string(),
+        stage: "preparing".to_string(),
+        processed: 0,
+        total,
+    };
+    let (written, recording_records) = write_entries(
+        &entries,
+        &mut zip,
+        &mut emitter,
+        &managed_audio,
+        &storage,
+        state,
+    )?;
+
+    let manifest_json = build_manifest(
+        &counts,
+        included,
+        schema_version,
+        integrity,
+        &written,
+        recording_records,
+        missing,
+        credentials.unrecoverable.clone(),
+        total,
+    )?;
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o600);
+    zip.start_file(MANIFEST_ENTRY, options)
+        .map_err(|error| io_context("Could not write the backup manifest", error))?;
+    zip.write_all(&manifest_json)
+        .map_err(|error| io_context("Could not write the backup manifest", error))?;
+    zip.finish()
+        .map_err(|error| io_context("Could not finish the backup payload", error))?;
+
+    finalize_archive(
+        staging,
+        &zip_path,
+        destination,
+        password,
+        total,
+        &mut emitter,
+        state,
+    )?;
     Ok((warnings, counts))
 }
 
@@ -808,7 +913,7 @@ fn collect_recordings(
                 expected_file: Some(
                     Path::new(audio_path)
                         .file_name()
-                        .and_then(|name| name.to_str())
+                        .and_then(std::ffi::OsStr::to_str)
                         .unwrap_or("recording.wav")
                         .to_string(),
                 ),
@@ -898,7 +1003,7 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
     })?;
     let name = destination
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("backup");
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

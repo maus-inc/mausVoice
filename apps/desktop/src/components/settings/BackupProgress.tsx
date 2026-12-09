@@ -8,26 +8,25 @@ export type BackupProgressState = {
   totalBytes: number;
 };
 
-const STAGE_LABELS = new Map<string, ReactElement>([
-  ["preparing", <FormattedMessage defaultMessage="Preparing the backup" />],
-  [
-    "database",
-    <FormattedMessage defaultMessage="Snapshotting history and preferences" />,
-  ],
-  ["recordings", <FormattedMessage defaultMessage="Collecting recordings" />],
-  ["assets", <FormattedMessage defaultMessage="Collecting managed files" />],
-  ["models", <FormattedMessage defaultMessage="Collecting local models" />],
-  ["credentials", <FormattedMessage defaultMessage="Protecting credentials" />],
-  ["encrypting", <FormattedMessage defaultMessage="Encrypting the archive" />],
-  ["verifying", <FormattedMessage defaultMessage="Verifying the archive" />],
-  ["finalizing", <FormattedMessage defaultMessage="Finishing the archive" />],
-  ["decrypting", <FormattedMessage defaultMessage="Decrypting the archive" />],
-  ["validating", <FormattedMessage defaultMessage="Checking the archive" />],
-  ["restoring", <FormattedMessage defaultMessage="Restoring the profile" />],
-]);
+const STAGE_LABELS: Record<string, ReactElement> = {
+  preparing: <FormattedMessage defaultMessage="Preparing the backup" />,
+  database: (
+    <FormattedMessage defaultMessage="Snapshotting history and preferences" />
+  ),
+  recordings: <FormattedMessage defaultMessage="Collecting recordings" />,
+  assets: <FormattedMessage defaultMessage="Collecting managed files" />,
+  models: <FormattedMessage defaultMessage="Collecting local models" />,
+  credentials: <FormattedMessage defaultMessage="Protecting credentials" />,
+  encrypting: <FormattedMessage defaultMessage="Encrypting the archive" />,
+  verifying: <FormattedMessage defaultMessage="Verifying the archive" />,
+  finalizing: <FormattedMessage defaultMessage="Finishing the archive" />,
+  decrypting: <FormattedMessage defaultMessage="Decrypting the archive" />,
+  validating: <FormattedMessage defaultMessage="Checking the archive" />,
+  restoring: <FormattedMessage defaultMessage="Restoring the profile" />,
+};
 
 const BackupStageLabel = ({ stage }: { stage: string }) =>
-  STAGE_LABELS.get(stage) ?? <FormattedMessage defaultMessage="Working" />;
+  STAGE_LABELS[stage] ?? <FormattedMessage defaultMessage="Working" />;
 
 export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
   const intl = useIntl();

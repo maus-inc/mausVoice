@@ -194,16 +194,18 @@ pub fn read_manifest(zip_path: &Path) -> BackupResult<BackupManifest> {
     Ok(manifest)
 }
 
-/// Verify every archive entry against the manifest and write the payload into
-/// `staging`. Nothing is written outside `staging`, and an entry that is not
-/// part of the v1 contract is rejected rather than ignored.
-pub fn extract_verified(
-    zip_path: &Path,
-    staging: &Path,
-    manifest: &BackupManifest,
-    cancelled: &dyn Fn() -> bool,
-    report: &mut dyn FnMut(u64, u64),
-) -> BackupResult<()> {
+type DeclaredEntries<'a> = std::collections::HashMap<&'a str, (&'a u64, &'a str)>;
+
+struct ExtractionState {
+    seen: HashSet<String>,
+    seen_folded: HashSet<String>,
+    extracted_total: u64,
+    processed: u64,
+    next_report: u64,
+    declared_total: u64,
+}
+
+fn declared_entries(manifest: &BackupManifest) -> BackupResult<(DeclaredEntries<'_>, u64)> {
     if manifest.entries.len() > MAX_ARCHIVE_ENTRIES {
         return Err(BackupError::Unsupported(
             "The archive contains too many files.".to_string(),
@@ -221,7 +223,7 @@ pub fn extract_verified(
             "The archive expands beyond the supported size limit.".to_string(),
         ));
     }
-    let declared: std::collections::HashMap<&str, (&u64, &str)> = manifest
+    let declared: DeclaredEntries = manifest
         .entries
         .iter()
         .map(|entry| (entry.path.as_str(), (&entry.size, entry.sha256.as_str())))
@@ -231,10 +233,13 @@ pub fn extract_verified(
             "The archive manifest lists the same file twice.".to_string(),
         ));
     }
+    Ok((declared, declared_total))
+}
 
+fn open_archive(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
     let file = File::open(zip_path)
         .map_err(|error| io_context("Could not open the decrypted archive", error))?;
-    let mut archive = ZipArchive::new(file).map_err(|_| {
+    let archive = ZipArchive::new(file).map_err(|_| {
         BackupError::Unsupported("The archive payload is not a valid ZIP file.".to_string())
     })?;
     if archive.len() > MAX_ARCHIVE_ENTRIES + 1 {
@@ -242,109 +247,181 @@ pub fn extract_verified(
             "The archive contains too many files.".to_string(),
         ));
     }
+    Ok(archive)
+}
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut seen_folded: HashSet<String> = HashSet::new();
-    let mut extracted_total: u64 = 0;
-    let mut processed: u64 = 0;
-    let mut next_report = PROGRESS_STEP_BYTES;
+fn record_entry_name(name: &str, state: &mut ExtractionState) -> BackupResult<()> {
+    if !state.seen.insert(name.to_string()) || !state.seen_folded.insert(name.to_lowercase()) {
+        return Err(BackupError::Unsupported(
+            "The archive contains the same file twice.".to_string(),
+        ));
+    }
+    Ok(())
+}
 
-    for index in 0..archive.len() {
+fn validate_entry_metadata<'a>(
+    entry: &zip::read::ZipFile<'_>,
+    name: &str,
+    declared: &DeclaredEntries<'a>,
+) -> BackupResult<(u64, &'a str)> {
+    let Some((declared_size, declared_hash)) = declared.get(name) else {
+        return Err(BackupError::Unsupported(format!(
+            "The archive contains an entry the manifest does not describe: {name}"
+        )));
+    };
+    if entry.size() > MAX_SINGLE_ENTRY_BYTES || entry.size() != **declared_size {
+        return Err(BackupError::Unsupported(format!(
+            "The archive entry {name} has an unexpected size."
+        )));
+    }
+    if entry
+        .unix_mode()
+        .is_some_and(|mode| mode & 0o170000 == 0o120000)
+    {
+        return Err(BackupError::Unsupported(format!(
+            "The archive entry {name} is a symbolic link."
+        )));
+    }
+    Ok((**declared_size, *declared_hash))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_entry_to_staging(
+    entry: &mut zip::read::ZipFile<'_>,
+    name: &str,
+    destination: &Path,
+    declared_size: u64,
+    declared_hash: &str,
+    state: &mut ExtractionState,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
+    }
+    let mut output = File::create(destination)
+        .map_err(|error| io_context("Could not write a restore staging file", error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut entry_processed = 0u64;
+    loop {
         if cancelled() {
             return Err(BackupError::Cancelled);
         }
-        let mut entry = archive
-            .by_index(index)
+        let read = entry
+            .read(&mut buffer)
             .map_err(|error| io_context("Could not read an archive entry", error))?;
-        let name = entry.name().to_string();
-        if name == MANIFEST_ENTRY {
-            continue;
+        if read == 0 {
+            break;
         }
-        let components = validate_entry_path(&name)?;
-        validate_contract_path(&components)?;
-        if !seen.insert(name.clone()) || !seen_folded.insert(name.to_lowercase()) {
-            return Err(BackupError::Unsupported(
-                "The archive contains the same file twice.".to_string(),
-            ));
-        }
-        let Some((declared_size, declared_hash)) = declared.get(name.as_str()) else {
+        entry_processed = entry_processed.saturating_add(read as u64);
+        if entry_processed > declared_size || entry_processed > MAX_SINGLE_ENTRY_BYTES {
             return Err(BackupError::Unsupported(format!(
-                "The archive contains an entry the manifest does not describe: {name}"
-            )));
-        };
-        if entry.size() > MAX_SINGLE_ENTRY_BYTES || entry.size() != **declared_size {
-            return Err(BackupError::Unsupported(format!(
-                "The archive entry {name} has an unexpected size."
+                "The archive entry {name} is larger than its manifest entry."
             )));
         }
-        if let Some(mode) = entry.unix_mode() {
-            if mode & 0o170000 == 0o120000 {
-                return Err(BackupError::Unsupported(format!(
-                    "The archive entry {name} is a symbolic link."
-                )));
-            }
-        }
-        extracted_total = extracted_total.saturating_add(entry.size());
-        if extracted_total > MAX_UNCOMPRESSED_BYTES {
-            return Err(BackupError::Unsupported(
-                "The archive expands beyond the supported size limit.".to_string(),
-            ));
-        }
-
-        let relative = components.join("/");
-        let destination = staging.join(&relative);
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
-        }
-        let mut output = File::create(&destination)
+        hasher.update(&buffer[..read]);
+        output
+            .write_all(&buffer[..read])
             .map_err(|error| io_context("Could not write a restore staging file", error))?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 256 * 1024];
-        let mut entry_processed = 0u64;
-        loop {
-            if cancelled() {
-                return Err(BackupError::Cancelled);
-            }
-            let read = entry
-                .read(&mut buffer)
-                .map_err(|error| io_context("Could not read an archive entry", error))?;
-            if read == 0 {
-                break;
-            }
-            entry_processed = entry_processed.saturating_add(read as u64);
-            if entry_processed > **declared_size || entry_processed > MAX_SINGLE_ENTRY_BYTES {
-                return Err(BackupError::Unsupported(format!(
-                    "The archive entry {name} is larger than its manifest entry."
-                )));
-            }
-            hasher.update(&buffer[..read]);
-            output
-                .write_all(&buffer[..read])
-                .map_err(|error| io_context("Could not write a restore staging file", error))?;
-            processed += read as u64;
-            if processed >= next_report {
-                report(processed, declared_total);
-                next_report = processed + PROGRESS_STEP_BYTES;
-            }
-        }
-        let actual_hash = format!("{:x}", hasher.finalize());
-        if actual_hash != *declared_hash {
-            return Err(BackupError::Unsupported(format!(
-                "The archive entry {name} failed its integrity check."
-            )));
+        state.processed += read as u64;
+        if state.processed >= state.next_report {
+            report(state.processed, state.declared_total);
+            state.next_report = state.processed + PROGRESS_STEP_BYTES;
         }
     }
+    let actual_hash = format!("{:x}", hasher.finalize());
+    if actual_hash != declared_hash {
+        return Err(BackupError::Unsupported(format!(
+            "The archive entry {name} failed its integrity check."
+        )));
+    }
+    Ok(())
+}
 
+fn extract_entry(
+    archive: &mut ZipArchive<File>,
+    index: usize,
+    staging: &Path,
+    declared: &DeclaredEntries<'_>,
+    state: &mut ExtractionState,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    if cancelled() {
+        return Err(BackupError::Cancelled);
+    }
+    let mut entry = archive
+        .by_index(index)
+        .map_err(|error| io_context("Could not read an archive entry", error))?;
+    let name = entry.name().to_string();
+    if name == MANIFEST_ENTRY {
+        return Ok(());
+    }
+    let components = validate_entry_path(&name)?;
+    validate_contract_path(&components)?;
+    record_entry_name(&name, state)?;
+    let (declared_size, declared_hash) = validate_entry_metadata(&entry, &name, declared)?;
+    state.extracted_total = state.extracted_total.saturating_add(entry.size());
+    if state.extracted_total > MAX_UNCOMPRESSED_BYTES {
+        return Err(BackupError::Unsupported(
+            "The archive expands beyond the supported size limit.".to_string(),
+        ));
+    }
+    let destination = staging.join(components.join("/"));
+    copy_entry_to_staging(
+        &mut entry,
+        &name,
+        &destination,
+        declared_size,
+        declared_hash,
+        state,
+        cancelled,
+        report,
+    )
+}
+
+/// Verify every archive entry against the manifest and write the payload into
+/// `staging`. Nothing is written outside `staging`, and an entry that is not
+/// part of the v1 contract is rejected rather than ignored.
+pub fn extract_verified(
+    zip_path: &Path,
+    staging: &Path,
+    manifest: &BackupManifest,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    let (declared, declared_total) = declared_entries(manifest)?;
+    let mut archive = open_archive(zip_path)?;
+    let mut state = ExtractionState {
+        seen: HashSet::new(),
+        seen_folded: HashSet::new(),
+        extracted_total: 0,
+        processed: 0,
+        next_report: PROGRESS_STEP_BYTES,
+        declared_total,
+    };
+    for index in 0..archive.len() {
+        extract_entry(
+            &mut archive,
+            index,
+            staging,
+            &declared,
+            &mut state,
+            cancelled,
+            report,
+        )?;
+    }
     for entry in &manifest.entries {
-        if !seen.contains(&entry.path) {
+        if !state.seen.contains(&entry.path) {
             return Err(BackupError::Unsupported(format!(
                 "The archive is missing the entry {}.",
                 entry.path
             )));
         }
     }
-    report(processed, declared_total);
+    report(state.processed, declared_total);
     Ok(())
 }
 

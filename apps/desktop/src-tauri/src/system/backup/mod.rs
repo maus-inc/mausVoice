@@ -480,7 +480,7 @@ pub fn is_safe_component(component: &str) -> bool {
         || component.len() > 255
         || component.ends_with('.')
         || component.ends_with(' ')
-        || component.chars().any(|ch| ch.is_control())
+        || component.chars().any(char::is_control)
     {
         return false;
     }

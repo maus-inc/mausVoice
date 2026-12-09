@@ -65,7 +65,7 @@ const parseObject = (raw: string): Record<string, string> => {
   const result: Record<string, string> = Object.create(null);
   for (const [key, value] of Object.entries(parsed)) {
     if (typeof value !== "string") {
-      throw new Error("The restored settings contain a non-text value.");
+      throw new TypeError("The restored settings contain a non-text value.");
     }
     result[key] = value;
   }

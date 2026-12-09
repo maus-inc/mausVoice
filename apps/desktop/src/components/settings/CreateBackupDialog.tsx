@@ -293,34 +293,50 @@ const CreateBackupBody = ({
   );
 };
 
+const dismissAction = (controller: CreateBackupController) => {
+  if (controller.result) {
+    return (
+      <Button onClick={controller.close}>
+        <FormattedMessage defaultMessage="Close" />
+      </Button>
+    );
+  }
+  if (controller.busy) return null;
+  return (
+    <Button onClick={controller.close}>
+      <FormattedMessage defaultMessage="Cancel" />
+    </Button>
+  );
+};
+
+const primaryAction = (controller: CreateBackupController) => {
+  if (controller.result) return null;
+  if (controller.busy) {
+    return (
+      <Button onClick={() => void controller.cancel()}>
+        <FormattedMessage defaultMessage="Cancel backup" />
+      </Button>
+    );
+  }
+  return (
+    <Button
+      variant="contained"
+      onClick={() => void controller.create()}
+      disabled={!controller.canCreate}
+    >
+      <FormattedMessage defaultMessage="Create backup" />
+    </Button>
+  );
+};
+
 const CreateBackupActions = ({
   controller,
 }: {
   controller: CreateBackupController;
 }) => (
   <DialogActions>
-    {controller.result ? (
-      <Button onClick={controller.close}>
-        <FormattedMessage defaultMessage="Close" />
-      </Button>
-    ) : controller.busy ? null : (
-      <Button onClick={controller.close}>
-        <FormattedMessage defaultMessage="Cancel" />
-      </Button>
-    )}
-    {controller.result ? null : controller.busy ? (
-      <Button onClick={() => void controller.cancel()}>
-        <FormattedMessage defaultMessage="Cancel backup" />
-      </Button>
-    ) : (
-      <Button
-        variant="contained"
-        onClick={() => void controller.create()}
-        disabled={!controller.canCreate}
-      >
-        <FormattedMessage defaultMessage="Create backup" />
-      </Button>
-    )}
+    {dismissAction(controller)}
+    {primaryAction(controller)}
   </DialogActions>
 );
 

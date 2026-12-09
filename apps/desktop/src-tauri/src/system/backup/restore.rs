@@ -359,7 +359,7 @@ pub async fn restore_backup(
             };
             if !marker_present {
                 gate.finish();
-                let _ = std::fs::remove_dir_all(&recovery_dir);
+                let _ = tokio::fs::remove_dir_all(&recovery_dir).await;
                 return Err(error);
             }
             if !recovery_dir.join("profile.sqlite").is_file() {
@@ -484,7 +484,7 @@ pub async fn complete_restore(app: &AppHandle) -> BackupResult<()> {
     local_data_write_gate::complete_local_data_restore()
         .await
         .map_err(|error| BackupError::Busy(error.to_string()))?;
-    let _ = std::fs::remove_dir_all(&recovery);
+    let _ = tokio::fs::remove_dir_all(&recovery).await;
     let _ = remove_restore_marker(app);
     Ok(())
 }
@@ -587,7 +587,7 @@ fn recovery_dir_from_marker(app: &AppHandle, marker: &RestoreMarker) -> BackupRe
     let recovery = PathBuf::from(&marker.recovery_dir);
     let valid_name = recovery
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|name| name.starts_with("backup-recovery-"));
     if recovery.parent() != Some(app_data.as_path()) || !valid_name {
         return Err(BackupError::Unsupported(
@@ -747,7 +747,8 @@ async fn perform_restore(
 
     remove_database_files(&db_path)?;
     let staged_db = payload.join(DATABASE_ENTRY);
-    std::fs::copy(&staged_db, &db_path)
+    tokio::fs::copy(&staged_db, &db_path)
+        .await
         .map_err(|error| io_context("Could not install the restored database", error))?;
     let new_pool = crate::db::open::open_app_database_strict(&db_path)
         .await
@@ -812,13 +813,17 @@ where
     if let Err(error) = result {
         // VACUUM INTO can leave a partial file behind. It is not a rollback
         // source, so remove it rather than letting a later error path pick it.
-        let _ = std::fs::remove_file(&destination);
+        let _ = tokio::fs::remove_file(&destination).await;
         return Err(BackupError::Io(format!(
             "Could not snapshot the current profile before restoring: {error}"
         )));
     }
-    File::open(&destination)
-        .and_then(|file| file.sync_all())
+    let snapshot = tokio::fs::File::open(&destination)
+        .await
+        .map_err(|error| io_context("Could not flush the recovery snapshot", error))?;
+    snapshot
+        .sync_all()
+        .await
         .map_err(|error| io_context("Could not flush the recovery snapshot", error))?;
     Ok(())
 }
@@ -903,8 +908,11 @@ where
             }
         }
         let staged = payload.join(&recording.entry);
-        let source = std::fs::File::open(&staged)
-            .map_err(|error| io_context("Could not read a staged recording", error))?;
+        let source = tokio::fs::File::open(&staged)
+            .await
+            .map_err(|error| io_context("Could not read a staged recording", error))?
+            .into_std()
+            .await;
         audio_store::write_managed_file(&audio_dir, std::ffi::OsStr::new(name), source)
             .map_err(|error| io_context("Could not restore a recording", error))?;
         if let Some(id) = &recording.transcription_id {
@@ -1195,7 +1203,7 @@ async fn rollback_restore(
     if remove_database_files(&db_path).is_err() {
         return false;
     }
-    if std::fs::copy(&snapshot, &db_path).is_err() {
+    if tokio::fs::copy(&snapshot, &db_path).await.is_err() {
         return false;
     }
     for name in ["transcription-audio", "storage", "transcription-models"] {
@@ -1209,7 +1217,7 @@ async fn rollback_restore(
             if remove_restore_marker(&app).is_err() {
                 return false;
             }
-            let _ = std::fs::remove_dir_all(&recovery_dir);
+            let _ = tokio::fs::remove_dir_all(&recovery_dir).await;
             true
         }
         Err(_) => false,
