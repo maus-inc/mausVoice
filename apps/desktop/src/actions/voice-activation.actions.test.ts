@@ -79,6 +79,7 @@ import {
   restartVoiceActivationIfEnabled,
   restoreVoiceActivation,
   setVoiceActivationEnabled,
+  setVoiceActivationPhrases,
   stopVoiceActivation,
 } from "./voice-activation.actions";
 
@@ -470,5 +471,29 @@ describe("overlapping restarts after a phrase or sensitivity edit", () => {
       2,
     );
     expect(commands.at(-1)).toBe("voice_activation_start");
+  });
+});
+
+describe("setVoiceActivationPhrases", () => {
+  it("rejects an overlapping pair while enabled and writes nothing", async () => {
+    mocks.state.userPrefs = enabledPrefs;
+    // The updater receives the live preferences; a rejected edit returns false
+    // from it and must leave them untouched.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await setVoiceActivationPhrases("computer", "computer please");
+
+    expect(prefs.voiceActivationStartPhrase).toBe("Hey Maus");
+    expect(prefs.voiceActivationStopPhrase).toBe("Stop listening");
+    expect(mocks.warning).toHaveBeenCalledWith(
+      expect.stringContaining("Voice activation phrase pair rejected"),
+    );
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
   });
 });

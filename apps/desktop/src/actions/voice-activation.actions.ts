@@ -207,6 +207,7 @@ export const setVoiceActivationPhrases = async (
   startPhrase: string,
   stopPhrase: string,
 ): Promise<void> => {
+  let rejected = false;
   await updateUserPreferences((preferences) => {
     const nextStart = startPhrase.trim() || null;
     const nextStop = stopPhrase.trim() || null;
@@ -219,13 +220,16 @@ export const setVoiceActivationPhrases = async (
         getLogger().warning(
           `Voice activation phrase pair rejected: ${validationError}`,
         );
+        // Nothing was written, so the running worker already has the phrases
+        // it should. Restarting it would only churn the sidecar.
+        rejected = true;
         return false;
       }
     }
     preferences.voiceActivationStartPhrase = nextStart;
     preferences.voiceActivationStopPhrase = nextStop;
   }, saveError());
-  await restartVoiceActivationIfEnabled();
+  if (!rejected) await restartVoiceActivationIfEnabled();
 };
 
 /**
