@@ -3549,7 +3549,14 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         // *before* this point, which is why the call now sits above the gate rather than
         // after it. `note_travel` does not set `origin` either; it measures lean from
         // `travel_from`.
-        state.boundary.borrow().note_measured_origin();
+        // Passed, not snapshotted: `pill_rect` is the rectangle this measurement was
+        // taken against, and it is the same value `note_origin` recorded above, so this
+        // is equivalent here -- but the signature is what keeps a caller that measures a
+        // different frame from stamping the wrong origin, as the macOS path did.
+        state
+            .boundary
+            .borrow()
+            .note_measured_origin(pill_rect.x, pill_rect.y);
         // The probe is the pill widened by the approach band, not the centre point
         // it used to pass -- see `window_probe`. A point only ever returns a window
         // the pill already sits inside, and the shared crate's approach response is

@@ -1710,8 +1710,17 @@ impl BoundaryRig {
     }
 
     /// Record where the pill was when the contact was measured.
-    pub fn note_measured_origin(&self) {
-        self.measured_at.set(self.origin.get());
+    ///
+    /// The origin is passed rather than read from `self.origin`, because those are two
+    /// different moments. `self.origin` is where the pill is on the frame that *calls*
+    /// this, and the walk it describes measured a rectangle computed from its own frame's
+    /// position. When the two differ -- the pill moved more than `REHOME_SLOP_PX` on the
+    /// frame the poll came due, which is exactly the frame the poll exists for -- the
+    /// contact was measured at the passed origin and stamped with the newer one. The
+    /// next frame then reported `stale_since_poll() == false` for a measurement that was
+    /// already a frame behind, and the re-home it should have forced never happened.
+    pub fn note_measured_origin(&self, origin_x: f64, origin_y: f64) {
+        self.measured_at.set((origin_x, origin_y));
     }
 
     /// Record where the pill was when this contact was measured.
@@ -4628,7 +4637,7 @@ mod tests {
             "a rig that has never measured must not claim a stale contact"
         );
         rig.note_origin(1000.0, 500.0);
-        rig.note_measured_origin();
+        rig.note_measured_origin(1000.0, 500.0);
         assert!(
             !rig.stale_since_poll(),
             "the frame the contact is measured on is not a move"
@@ -4645,9 +4654,35 @@ mod tests {
         );
         // And a nudge below the slop still is not one, in either direction.
         rig.note_origin(1698.0, 500.0);
-        rig.note_measured_origin();
+        rig.note_measured_origin(1698.0, 500.0);
         rig.note_origin(1700.0, 500.0);
         assert!(!rig.stale_since_poll());
+    }
+
+    /// The stamp names the frame the walk measured, not the frame that asked.
+    ///
+    /// `note_measured_origin` used to copy the live `origin`, so a caller that measured a
+    /// rectangle from its own frame and then stamped after moving the pill recorded a
+    /// position the contact was never taken against. The re-home test then saw no
+    /// difference -- on exactly the frame the poll exists for -- and the shape was
+    /// painted from a measurement a frame out of date.
+    #[test]
+    fn the_stamp_names_the_origin_the_contact_was_measured_at() {
+        let rig = BoundaryRig::default();
+        // The walk measured the pill at its old place...
+        rig.note_measured_origin(1000.0, 500.0);
+        // ...and by the time the frame ends the pill has moved far enough to matter.
+        rig.note_origin(1700.0, 500.0);
+        assert!(
+            rig.stale_since_poll(),
+            "a contact stamped at a place the pill has left must re-read"
+        );
+        // Stamping the live origin instead would have hidden that.
+        rig.note_measured_origin(1700.0, 500.0);
+        assert!(
+            !rig.stale_since_poll(),
+            "stamping where it actually was clears the move"
+        );
     }
 
     #[test]

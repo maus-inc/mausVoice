@@ -51,9 +51,9 @@ The distinction the model keeps is the one issue #428 draws. A **monitor** edge 
 
 A renderer asks one question per poll, not per frame: *what is at this probe, and how much has the pill crossed it?* `window_probe` widens the pill by the approach band on both axes, and the platform adapter returns the single nearest covering window as a `WindowCover`, or `None`. `window_contact` turns that into a `WindowContact`: a depth and a side per axis, where the depth is how far the pill has crossed the line and zero before it touches.
 
-The band is `WINDOW_BAND_FRACTION`, 5% of the window's shorter side, floored at `WINDOW_MIN_BAND` 24px so a small utility window still has a usable range. It is measured against the *window* rather than in the edge system's fixed pixels, because a window is usually much smaller than a display.
+The band is `WINDOW_BAND_FRACTION`, 5% of the window's shorter side, floored at `WINDOW_MIN_BAND` 24px so a small utility window still has a usable range, then capped at the pill's own extent on the measured axis so full engagement is reachable at all - a 120x32 pill gives a vertical band of 32px, not 50px. It is measured against the *window* rather than in the edge system's fixed pixels, because a window is usually much smaller than a display.
 
-A window that only reaches the probe is not a boundary. `reaches_pill` asks whether the window actually overlaps the pill, so a window sitting in one of the probe's corner squares - which are outside the pill on both axes - answers zero and the walk keeps looking at the windows behind it.
+A window that only reaches the probe is not a boundary. `reaches_pill` asks whether the window overlaps the pill on *either* axis, so a window sitting in one of the probe's corner squares - outside the pill on both axes - answers zero and the walk keeps looking at the windows behind it. A window that shares one axis is kept, and it is not a bug that it does: that is what an approach looks like from the side, and it is the window that will be pressed.
 
 ### Approach before contact
 
@@ -90,7 +90,7 @@ The screen edge is read every frame and never gated. It is local arithmetic with
 
 The fallback is a `NONE` contact, not an error: dragging, monitor-edge behaviour and every other animation carry on unchanged. Two backends take it for different reasons - Wayland has no such protocol, and the X11 walk reaches Xlib through `gdk_x11_display_get_xdisplay`, which does not exist on a Wayland session - so `window_introspection_available` checks the backend, and also rejects a scale that is not positive and finite, which would otherwise measure a contact against a degenerate probe.
 
-Nothing here reads a window's title, owner name or contents, and nothing captures the screen. Geometry and visibility are the whole input.
+Nothing here reads a window's title or contents, and nothing captures the screen. Geometry and visibility are the whole input, with one exception worth naming: the macOS query reads `kCGWindowOwnerName` to tell the Finder desktop's own window apart from an application's. It reads the owner *name*, never the window title, and it uses it only to exclude the desktop from consideration.
 
 ### Reduced motion
 

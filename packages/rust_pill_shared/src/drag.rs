@@ -771,6 +771,14 @@ impl DragController {
             // boundary, so it never crosses zero: zero is the drag map, and the
             // map is the constraint. On the left and top edges that means a
             // floor at zero; on the right and bottom, a ceiling.
+            //
+            // A zero target is the hand leaving, not a side of the map, and the
+            // residue is still added for the frames the spring takes to decay --
+            // so the window trails the pointer by a few pixels as it releases.
+            // That is the same give the press has on the way in, and removing it
+            // would snap the pill's position to the pointer the instant the hand
+            // left the edge, which reads as a jump after a deliberate push. It is
+            // deliberate here, not an oversight of `hold_outside_the_map`.
             let ex = hold_outside_the_map(self.edge_x, tx);
             let ey = hold_outside_the_map(self.edge_y, ty);
             let (x, y) = frame.bounds.clamp_point(mx + ex, my + ey);

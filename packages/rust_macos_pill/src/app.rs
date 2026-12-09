@@ -2354,10 +2354,9 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        // The origin this measurement belongs to: where the pill is on the frame the
-        // walk runs, recorded through `note_origin` below and pointed at here so the
-        // next frame's re-home test compares against the poll rather than the drag.
-        state.boundary.borrow().note_measured_origin();
+        // The origin this measurement belongs to, captured from the same rect the walk
+        // measures. Filled in by the block below, which has to compute that rect anyway.
+        let measured_at;
         let window_contact = unsafe {
             let frame = window_frame(window);
             // The painted pill, not the canvas, then flipped into the same
@@ -2390,13 +2389,20 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             // reduced-motion branch was fixed for. This is also why the walk is not
             // skipped under the preference: it is the measurement being kept, and
             // `calm()` is what decides how much of it becomes geometry.
-            rust_pill_shared::boundary::window_contact(
+            let contact = rust_pill_shared::boundary::window_contact(
                 pill_rect,
                 foreground_window_at(probe, pill_rect),
                 monitor,
-            )
+            );
+            // Recorded from the rect the walk actually measured against, not read from
+            // `origin` by the stamp below. A frame that moved the pill more than
+            // `REHOME_SLOP_PX` is exactly the frame the poll exists for, and it is also
+            // the frame those two values disagree on.
+            measured_at = (pill.x, pill.y);
+            contact
         };
         state.boundary_window.set(window_contact);
+        state.boundary.borrow().note_measured_origin(measured_at.0, measured_at.1);
     }
     // The origin every frame records, and the re-home test that reads it, come *after*
     // the poll gate rather than before it. The gate decides what this frame measures;
@@ -2873,6 +2879,15 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
         )
     };
 
+    // A press that was never offered a drag cannot acquire one by waiting. The guard
+    // above only refuses while the phase is *currently* blocking, so a press that opened
+    // during a take and had the take end under it would fall through to here, arm after
+    // the hold elapsed or the slop was crossed, and suppress the click the user made --
+    // the one gesture a body press is for when it began ClickOnly. The arm records what
+    // the press was offered, which is the question this asks.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
     if moved || elapsed >= LONG_PRESS_DURATION {
         arm_drag(state, window);
     }

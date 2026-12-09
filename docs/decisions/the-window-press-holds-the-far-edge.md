@@ -61,13 +61,23 @@ scaled would scale the already-correct rectangle. `paint_pill_attached` is there
 no-op, but it is narrower than it looks, and the distinction matters because "it does
 nothing" is how the seam transform would quietly get deleted.
 
-What it still applies is the **monitor seam** transform. When a seam is active it pushes
-`crossing_x` and `crossing_y` about the laid-out centre around its closure, and it returns
-early without pushing anything when neither is off 1.0. It omits the window contact
-entirely -- the dent is already inside `plan`'s rectangle, so re-applying it here would
-scale a shape that is finished. So the rule is: the *crossing* is pushed, the *contact* is
-not. A future renderer change that reads "attached is reduced to calling its closure" and
-removes the push would break every pill straddling two displays.
+What it still applies is a transform, and this paragraph used to say it applied only the
+**monitor seam**. That was wrong at this head, and wrong in the direction that gets code
+deleted: `outline_follows_body` maps the laid-out rectangle onto `frame.body` on *both*
+axes, and `frame.body` is the deformed one, so the attached outline is also translated and
+scaled onto the window dent.
+
+The two transforms answer different questions and both are needed. The seam push, applied
+about the laid-out centre, is what lets a pill straddling two displays carry its outline
+across the seam. The body mapping is what keeps the outline's centre and scale on the
+contour that was actually painted, rather than on the rectangle the layout asked for.
+Because `outline_follows_body` returns exactly `(1, 1, laid centre)` when the body equals
+the layout, an undeformed pill takes the early return and the closure runs untransformed --
+which is the sentence that used to be the whole story, and is now only the common case.
+
+A future renderer change that reads "attached is reduced to calling its closure" and
+removes either push would break something visible: the seam push, every pill straddling
+two displays; the body mapping, every pill pressed against a window.
 
 ## Consequences
 

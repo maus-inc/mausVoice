@@ -2638,7 +2638,11 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
             // This measurement belongs to where the pill is now, and the re-home
             // check is what compares that against where it later drifts to.
             state.boundary.borrow().note_origin(cx, cy);
-            state.boundary.borrow().note_measured_origin();
+            // The origin this contact was measured at, passed rather than snapshotted
+            // from the live one: same value here, because GTK records the origin on the
+            // same frame it measures, but the two are different questions and the
+            // signature is what stops the next caller assuming they coincide.
+            state.boundary.borrow().note_measured_origin(cx, cy);
         }
     }
     // The screen edge is read every frame, not on the poll. It is local arithmetic
@@ -3208,6 +3212,14 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
+    // A press that was never offered a drag cannot acquire one by waiting. The branch
+    // above refuses while the pill is *currently* undraggable, so a press that opened
+    // during a take and had the take end under it would fall through to here and arm
+    // once the hold elapsed, suppressing the click it was always going to be. The arm
+    // records what the press was offered, which is the question this asks.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
     if elapsed >= LONG_PRESS_DURATION {

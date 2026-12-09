@@ -2056,6 +2056,21 @@ pub enum PressArm {
     NotOnBody,
 }
 
+/// Whether a held press may still turn into a drag.
+///
+/// The complement of [`refuses_the_click`], and deliberately not `== Eligible`: a press
+/// that was not on the body can never become a drag either, and `NotOnBody` should answer
+/// false here for the same reason it answers false there. Spelled as its own predicate
+/// because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
+/// equivalent -- were each asking "is a drag available *now*" instead, which is a
+/// different question. A press that opened during a take is `ClickOnly`, and if the take
+/// ends under the still hand the phase is Idle by the next tick, so "available now" says
+/// yes and the hold arms a drag over a press that was always going to be a click. The
+/// click is then suppressed and the pill moves instead.
+pub fn may_still_arm_a_drag(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
 /// Whether a press that the tick can no longer drag is a gesture to cancel.
 ///
 /// The tick that finds the pill undraggable used to cancel unconditionally, which
@@ -3385,6 +3400,30 @@ mod tests {
     /// desktop and stopped the take. The press was never a candidate for a drag --
     /// nothing was refused, because nothing was offered -- so the tick must leave the
     /// click alone. An *eligible* press that loses the offer is still cancelled, which
+    /// A press that was never offered a drag cannot acquire one by waiting.
+    ///
+    /// The two platform ticks asked "is a drag available *now*" when deciding whether to
+    /// arm. That is a different question from "was this press offered a drag", and the
+    /// gap between them is a take ending under a still hand: the press opened during the
+    /// take as `ClickOnly`, the phase returns to Idle, and "available now" answers yes.
+    #[test]
+    fn a_click_only_press_never_arms_a_drag() {
+        assert!(!may_still_arm_a_drag(PressArm::ClickOnly));
+        assert!(may_still_arm_a_drag(PressArm::Eligible));
+        // A press that was not on the body is not a drag candidate either, whatever the
+        // pill can do now.
+        assert!(!may_still_arm_a_drag(PressArm::NotOnBody));
+        // The pair has to agree, or a tick and a release could disagree about the same
+        // gesture: what may arm is what is refused when it cannot, and nothing else.
+        for arm in [PressArm::Eligible, PressArm::ClickOnly, PressArm::NotOnBody] {
+            assert_ne!(
+                may_still_arm_a_drag(arm),
+                refuses_the_click(arm),
+                "arming and click-refusal are complements for {arm:?}"
+            );
+        }
+    }
+
     /// is the behaviour the tick gained that walk.
     #[test]
     fn a_press_that_could_never_drag_is_not_a_cancelled_gesture() {

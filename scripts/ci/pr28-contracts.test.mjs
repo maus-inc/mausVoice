@@ -5075,9 +5075,14 @@ describe("native gesture adapter contracts", () => {
         /stale_since_poll\(\)/,
         `${name} no longer asks whether the cached contact went stale`,
       );
+      // The stamp names an origin rather than copying the live one. It used to copy,
+      // which meant a caller that measured a rectangle from its own frame and stamped
+      // after moving the pill recorded a place the contact was never taken against --
+      // and macOS did exactly that. The argument is what makes the two moments
+      // distinguishable, so the assertion is on the call shape.
       assert.match(
         text,
-        /note_measured_origin\(\)/,
+        /note_measured_origin\([^)]/,
         `${name} no longer seeds the origin the contact was measured at`,
       );
       // And it has to record the origin that copy reads. `note_measured_origin`
