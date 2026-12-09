@@ -3,4 +3,8 @@
     <color name="mv_background">#F5F2ED</color>
     <color name="mv_launcher_background">#1A1712</color>
     <color name="mv_splash">#141416</color>
+    <color name="mv_pill_ink">#99000000</color>
+    <color name="mv_pill_text">#F5F2ED</color>
+    <color name="mv_pill_border">#4DFFFFFF</color>
+    <color name="mv_pill_error">#FFB4A8</color>
 </resources>

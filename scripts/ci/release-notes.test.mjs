@@ -28,8 +28,8 @@ describe("one release-notes source", () => {
     it(`shares ${name} across the release body, changelog and updater`, (t) => {
       const cwd = mkdtempSync(join(tmpdir(), "release-notes-"));
       t.after(() => rmSync(cwd, { recursive: true, force: true }));
-      writeFileSync(join(cwd, "app.msi"), "fixture bundle");
-      writeFileSync(join(cwd, "app.msi.sig"), "fixture signature");
+      writeFileSync(join(cwd, "app_x64.msi"), "fixture bundle");
+      writeFileSync(join(cwd, "app_x64.msi.sig"), "fixture signature");
       writeFileSync(join(cwd, "mausvoice.apk"), "fixture apk");
       const notesFile = join(cwd, "notes.md");
       const manifestFile = join(cwd, beta ? "latest-beta.json" : "latest.json");
@@ -61,7 +61,7 @@ describe("one release-notes source", () => {
       assert.ok(body.includes(normalized));
       assert.ok(body.includes("| Android |"));
       assert.ok(body.includes("mausvoice.apk"));
-      assert.ok(!body.includes("app.msi.sig"));
+      assert.ok(!body.includes("app_x64.msi.sig"));
       assert.ok(!normalized.includes("## Downloads"));
       if (notes) assert.equal(normalized, notes.replace(/\r\n?/g, "\n").trim());
     });

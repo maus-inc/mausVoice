@@ -61,6 +61,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvSecondaryButton
 import com.mausvoice.mobile.ui.components.MvTextButton
+import com.mausvoice.mobile.ui.components.rememberResumeTick
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
@@ -74,16 +75,18 @@ fun OnboardingScreen(
     val context = LocalContext.current
     var step by remember { mutableIntStateOf(0) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
-    var microphoneGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
+    val resumeTick = rememberResumeTick()
+    var permissionTick by remember { mutableIntStateOf(0) }
+    val microphoneGranted = remember(resumeTick, permissionTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+    val accessibilityGranted = remember(resumeTick, permissionTick) {
+        viewModel.accessibilityEnabled()
     }
     val microphoneRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> microphoneGranted = granted }
-    val accessibilityGranted = viewModel.accessibilityEnabled()
+    ) { permissionTick += 1 }
 
     Column(
         modifier = Modifier

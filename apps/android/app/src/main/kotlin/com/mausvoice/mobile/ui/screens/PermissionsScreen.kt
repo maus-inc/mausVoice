@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,9 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mausvoice.mobile.ui.components.MvAccessibilityDisclosureDialog
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
@@ -40,6 +36,7 @@ import com.mausvoice.mobile.ui.components.MvScreen
 import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvSettingsRow
 import com.mausvoice.mobile.ui.components.MvStatusPill
+import com.mausvoice.mobile.ui.components.rememberResumeTick
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
@@ -48,23 +45,15 @@ import com.mausvoice.mobile.ui.viewmodel.AppViewModel
 fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val colors = mvColors()
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var refresh by remember { mutableIntStateOf(0) }
+    val resumeTick = rememberResumeTick()
+    var permissionTick by remember { mutableIntStateOf(0) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh += 1
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val microphone = remember(refresh) {
+    val microphone = remember(resumeTick, permissionTick) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
     }
-    val notifications = remember(refresh) {
+    val notifications = remember(resumeTick, permissionTick) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
             true
         } else {
@@ -72,15 +61,15 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 PackageManager.PERMISSION_GRANTED
         }
     }
-    val accessibility = remember(refresh) { viewModel.accessibilityEnabled() }
-    val battery = remember(refresh) { viewModel.ignoringBatteryOptimizations() }
+    val accessibility = remember(resumeTick, permissionTick) { viewModel.accessibilityEnabled() }
+    val battery = remember(resumeTick, permissionTick) { viewModel.ignoringBatteryOptimizations() }
 
     val microphoneRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { refresh += 1 }
+    ) { permissionTick += 1 }
     val notificationRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { refresh += 1 }
+    ) { permissionTick += 1 }
 
     MvScreen(
         title = "Permissions",

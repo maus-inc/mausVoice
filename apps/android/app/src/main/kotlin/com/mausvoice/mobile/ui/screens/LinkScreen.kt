@@ -550,17 +550,19 @@ private fun RemoteControlPanel(
 @Composable
 private fun DetailRow(label: String, value: String) {
     val colors = mvColors()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(end = MvSpacing.sm),
+        )
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,
             color = colors.textPrimary,
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            modifier = Modifier.padding(start = MvSpacing.sm),
+            modifier = Modifier.weight(1f),
         )
     }
 }

@@ -1,13 +1,18 @@
 package com.mausvoice.mobile.service
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -40,13 +45,24 @@ class MausVoiceAccessibilityService : AccessibilityService() {
     private var targetIdentity: TargetIdentity? = null
     private var frozenTarget: AccessibilityNodeInfo? = null
     private var frozenIdentity: TargetIdentity? = null
+    private var lastBounds: Rect? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var imeHideScheduled = false
+    private val hideForIme = Runnable {
+        imeHideScheduled = false
+        if (!isImeVisible() && !isActiveState(DictationBus.state.value.state)) {
+            overlay.hide()
+            clearTarget()
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         serviceInfo = serviceInfo?.apply {
             eventTypes = AccessibilityEvent.TYPE_VIEW_FOCUSED or
                 AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED
             flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
@@ -58,11 +74,17 @@ class MausVoiceAccessibilityService : AccessibilityService() {
             DictationBus.state.collect { snapshot ->
                 overlay.setState(snapshot.state)
                 when (snapshot.state) {
-                    is DictationState.Recording -> if (frozenTarget == null) freezeTarget()
+                    is DictationState.Recording -> {
+                        if (frozenTarget == null) freezeTarget()
+                        showRecording()
+                    }
                     is DictationState.Done,
                     is DictationState.Cancelled,
                     is DictationState.Error,
-                    -> clearFrozen()
+                    -> {
+                        clearFrozen()
+                        refreshFocus()
+                    }
                     else -> Unit
                 }
             }
@@ -76,6 +98,7 @@ class MausVoiceAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             -> refreshFocus()
         }
     }
@@ -90,6 +113,7 @@ class MausVoiceAccessibilityService : AccessibilityService() {
         DictationBus.deliverTranscript = null
         container().linkManager.remoteTextSink = null
         scope.cancel()
+        handler.removeCallbacks(hideForIme)
         if (::overlay.isInitialized) overlay.destroy()
         clearTarget()
         clearFrozen()
@@ -97,14 +121,10 @@ class MausVoiceAccessibilityService : AccessibilityService() {
     }
 
     private fun refreshFocus() {
-        val recording = DictationBus.state.value.state is DictationState.Recording
-        if (recording) {
-            val held = frozenTarget
-            if (held != null && held.refresh()) {
-                val bounds = Rect().also { held.getBoundsInScreen(it) }
-                overlay.show(bounds, compact = false)
-                return
-            }
+        val state = DictationBus.state.value.state
+        if (isActiveState(state)) {
+            showRecording()
+            return
         }
         val prefs = container().preferences.overlay()
         if (!prefs.enabled) {
@@ -112,15 +132,22 @@ class MausVoiceAccessibilityService : AccessibilityService() {
             clearTarget()
             return
         }
-        if (prefs.hideWhenKeyboardClosed && !isImeVisible()) {
-            overlay.hide()
-            clearTarget()
-            return
+        val imeVisible = isImeVisible()
+        if (prefs.hideWhenKeyboardClosed && !imeVisible) {
+            if (!imeHideScheduled) {
+                imeHideScheduled = true
+                handler.postDelayed(hideForIme, IME_SETTLE_MS)
+            }
+        } else {
+            handler.removeCallbacks(hideForIme)
+            imeHideScheduled = false
         }
         val node = focusedNode()
         if (node == null) {
-            overlay.hide()
-            clearTarget()
+            if (!imeVisible) {
+                overlay.hide()
+                clearTarget()
+            }
             return
         }
         val eligibility = FieldEligibility.evaluate(signals(node))
@@ -131,7 +158,24 @@ class MausVoiceAccessibilityService : AccessibilityService() {
         }
         rememberTarget(node)
         val bounds = Rect().also { node.getBoundsInScreen(it) }
+        lastBounds = bounds
         overlay.show(bounds, compact = eligibility.compact)
+    }
+
+    private fun isActiveState(state: DictationState): Boolean =
+        state is DictationState.Recording ||
+            state is DictationState.Transcribing ||
+            state is DictationState.PostProcessing ||
+            state is DictationState.Inserting
+
+    private fun showRecording() {
+        val held = frozenTarget
+        val bounds = if (held != null && held.refresh()) {
+            Rect().also { held.getBoundsInScreen(it) }
+        } else {
+            lastBounds
+        }
+        overlay.show(bounds, compact = false)
     }
 
     private fun insertText(text: String): Boolean {
@@ -185,6 +229,16 @@ class MausVoiceAccessibilityService : AccessibilityService() {
             else -> Unit
         }
         freezeTarget()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            val started = runCatching { DictationService.start(this) }
+            if (started.isSuccess) return
+        }
+        openMainActivity()
+    }
+
+    private fun openMainActivity() {
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -223,6 +277,7 @@ class MausVoiceAccessibilityService : AccessibilityService() {
         val node = targetNode ?: focusedNode() ?: return
         if (FieldEligibility.evaluate(signals(node)) !is Eligibility.Eligible) return
         frozenIdentity = identityOf(node)
+        lastBounds = Rect().also { node.getBoundsInScreen(it) }
         @Suppress("DEPRECATION")
         frozenTarget = AccessibilityNodeInfo.obtain(node)
     }
@@ -272,6 +327,10 @@ class MausVoiceAccessibilityService : AccessibilityService() {
         isSearchField = node.viewIdResourceName?.contains("search", ignoreCase = true) == true,
         ownPackageName = packageName,
     )
+
+    private companion object {
+        const val IME_SETTLE_MS = 180L
+    }
 
     private data class TargetIdentity(
         val packageName: String,

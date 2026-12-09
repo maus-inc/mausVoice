@@ -32,6 +32,7 @@ import com.mausvoice.mobile.core.LinkErrorCode
 import com.mausvoice.mobile.core.SpokenCommands
 import com.mausvoice.mobile.dictation.DictationBus
 import com.mausvoice.mobile.dictation.DictationSnapshot
+import com.mausvoice.mobile.dictation.ProviderCatalog
 import com.mausvoice.mobile.dictation.TranscriptionRequest
 import com.mausvoice.mobile.dictation.TranscriptionResult
 import com.mausvoice.mobile.dictation.WavRecorder
@@ -155,7 +156,12 @@ class DictationService : Service() {
             language = prefs.language,
             prompt = dictionaryPrompt(),
         )
-        val transcription = container().provider.transcribe(request, prefs.baseUrl, apiKey)
+        val adapter = ProviderCatalog.transcriptionFor(prefs.providerId)
+        if (adapter == null) {
+            fail("This provider is not available on Android.", LinkErrorCode.INVALID_REQUEST)
+            return
+        }
+        val transcription = adapter.transcribe(request, prefs.baseUrl, apiKey)
         if (transcription is TranscriptionResult.Failure) {
             fail(transcription.message, mapCode(transcription.code))
             return
@@ -163,16 +169,21 @@ class DictationService : Service() {
         var text = (transcription as TranscriptionResult.Success).text
         var notice: String? = null
         if (prefs.postProcessingEnabled && prefs.stylePrompt.isNotBlank()) {
-            val processed = container().provider.process(
-                transcript = text,
-                stylePrompt = prefs.stylePrompt,
-                model = prefs.postProcessingModel,
-                baseUrl = prefs.baseUrl,
-                apiKey = apiKey,
-            )
-            when (processed) {
-                is TranscriptionResult.Success -> text = processed.text
-                is TranscriptionResult.Failure -> notice = "Style pass failed. Inserted the raw transcript."
+            val processor = ProviderCatalog.postProcessorFor(prefs.providerId)
+            if (processor == null) {
+                notice = "Style rewrite is not available for this provider. Inserted the raw transcript."
+            } else {
+                val processed = processor.process(
+                    transcript = text,
+                    stylePrompt = prefs.stylePrompt,
+                    model = prefs.postProcessingModel,
+                    baseUrl = prefs.baseUrl,
+                    apiKey = apiKey,
+                )
+                when (processed) {
+                    is TranscriptionResult.Success -> text = processed.text
+                    is TranscriptionResult.Failure -> notice = "Style pass failed. Inserted the raw transcript."
+                }
             }
         }
         text = SpokenCommands.apply(text)
@@ -316,7 +327,7 @@ class DictationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.mv_glyph)
             .setContentTitle(getString(R.string.notification_recording_title))
             .setContentText(getString(R.string.notification_recording_text))
             .setContentIntent(open)
@@ -363,7 +374,7 @@ class DictationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, REVIEW_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.mv_glyph)
             .setContentTitle("Transcript ready")
             .setContentText("Open mausVoice to review and insert it.")
             .setContentIntent(open)

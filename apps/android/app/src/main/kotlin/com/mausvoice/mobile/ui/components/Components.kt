@@ -579,7 +579,7 @@ fun MvTextField(
         label = { Text(label, style = MaterialTheme.typography.bodySmall) },
         leadingIcon = leadingIcon,
         placeholder = placeholder?.let {
-            { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textDisabled) }
+            { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary) }
         },
         singleLine = singleLine,
         minLines = minLines,
@@ -840,7 +840,7 @@ fun MvSegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.level1 else Color.Transparent)
+                    .background(if (selected) colors.raised else Color.Transparent)
                     .clickable(role = Role.Tab, onClick = { onSelect(index) })
                     .defaultMinSize(minHeight = 40.dp)
                     .padding(horizontal = MvSpacing.sm, vertical = MvSpacing.sm),

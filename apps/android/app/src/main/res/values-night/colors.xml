@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="mv_background">#0C0C0D</color>
-    <color name="mv_launcher_background">#1A1712</color>
-    <color name="mv_splash">#141416</color>
 </resources>

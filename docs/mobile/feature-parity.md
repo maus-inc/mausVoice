@@ -7,10 +7,13 @@ The desktop source is the `arena/0.1.6-consolidation` tree. The Android source i
 | Feature | Desktop source | Disposition | Android implementation | Sync group | Test evidence | Limitation |
 |---|---|---|---|---|---|---|
 | Push-to-talk dictation and recording lifecycle | `apps/desktop/src/actions/transcribe.actions.ts`, `apps/desktop/src-tauri/src/system/audio*`, `packages/rust_transcription` | ADAPT | `service/DictationService.kt`, `dictation/WavRecorder.kt`, `core/DictationStateMachine.kt` | none | `DictationStateMachineTest` | Android uses a foreground service and a visible activity start, not a desktop hotkey. |
-| OpenAI-compatible batch transcription | `packages/voice-ai/src/providers`, `apps/desktop/src/repos/transcribe-audio.repo.ts` | PORT | `dictation/TranscriptionProvider.kt` | none | `:app:testDebugUnitTest` | Only providers that expose `POST /audio/transcriptions` with a Bearer key are selectable. |
-| Groq and other OpenAI-compatible endpoints | `packages/voice-ai/src/providers` | PORT | `ProviderScreen.kt` presets and `OpenAiCompatibleProvider` | `providers` | `:app:testDebugUnitTest` | A preset appears only when the endpoint accepts the OpenAI multipart shape. |
-| Azure OpenAI transcription | `packages/voice-ai/src/providers/azure*` | DEFERRED | none | `providers` | not run | Azure uses an `api-key` header and deployment paths. Missing work: an Azure adapter. |
-| Deepgram, AssemblyAI, ElevenLabs, Gladia | `packages/voice-ai/src/providers` | DEFERRED | none | `providers` | not run | Each has a different streaming or batch contract. Missing work: per-provider adapters and protocol tests. |
+| OpenAI-compatible batch transcription | `packages/voice-ai/src/openai-compatible-transcribe.utils.ts`, `apps/desktop/src/repos/transcribe-audio.repo.ts` | PORT | `dictation/TranscriptionProvider.kt` | none | `ProviderAdaptersTest` | Only providers that expose `POST /audio/transcriptions` with a Bearer key are selectable. |
+| Groq and other OpenAI-compatible endpoints | `packages/voice-ai/src/groq.utils.ts` | PORT | `ProviderScreen.kt` presets and `OpenAiCompatibleProvider` | `providers` | `:app:testDebugUnitTest` | A preset appears only when the endpoint accepts the OpenAI multipart shape. |
+| Azure Speech batch transcription | `packages/voice-ai/src/azure.utils.ts`, `azure.connection.utils.ts` | PORT | `dictation/ProviderAdapters.kt` `AzureSpeechProvider` | none | `ProviderAdaptersTest` | Batch only. The model field carries the recognition language. |
+| Azure OpenAI transcription and rewrite | `packages/voice-ai/src/azure-openai.utils.ts` | DEFERRED | none | `providers` | not run | Azure OpenAI needs deployment paths and an `api-key` header. Missing work: a deployment-aware adapter. |
+| Deepgram, AssemblyAI and ElevenLabs batch transcription | `packages/voice-ai/src/deepgram.utils.ts`, `assemblyai.utils.ts`, `elevenlabs.utils.ts` | ADAPT | `dictation/ProviderAdapters.kt` | none | `ProviderAdaptersTest` | Batch only. Live partials, diarization controls and provider-specific retry headers are not ported. |
+| Gemini batch transcription | `packages/voice-ai/src/gemini.utils.ts` | ADAPT | `dictation/ProviderAdapters.kt` `GeminiProvider` | none | `ProviderAdaptersTest` | Inline audio is capped at 10 MB, about two minutes of speech. |
+| Gladia live transcription | `packages/voice-ai/src/gladia.utils.ts` | DEFERRED | none | none | not run | Gladia's live websocket path is not implemented. Missing work: a streaming session and reconnect handling. |
 | Local Whisper, Parakeet, Canary, SenseVoice | `packages/rust_transcription`, `apps/desktop/src/actions/settings-local-transcription.actions.ts` | DEFERRED | none | none | not run | The sidecar cannot run as-is on Android. Missing work: NDK/JNI engine, model download, checksums and device benchmarks. |
 | Streaming partial transcripts | `apps/desktop/src/sessions`, `packages/voice-ai` | DEFERRED | batch only | none | not run | The adapter waits for the final response. Missing work: a streaming path and interim-text UI. |
 | Post-processing with a style prompt | `apps/desktop/src/actions/transcribe.actions.ts`, `packages/voice-ai` | PORT | `OpenAiCompatibleProvider.process`, `DictationService.transcribe` | `preferences`, `styles` | `:app:testDebugUnitTest` | A failed style pass inserts the raw transcript and shows a notice. |
@@ -41,10 +44,10 @@ The desktop source is the `arena/0.1.6-consolidation` tree. The Android source i
 
 ## Summary
 
-- PORT: 9 rows.
-- ADAPT: 12 rows.
+- PORT: 10 rows.
+- ADAPT: 13 rows.
 - DESKTOP_ONLY: 3 rows.
 - EXCLUDED: 1 row.
-- DEFERRED: 8 rows.
+- DEFERRED: 9 rows.
 
 The deferred rows name the missing work and the reason. Dictionary and replacement records sync in both directions at the record and table layers. Every other group is deferred, and the phone UI only offers the two implemented groups. The largest remaining data gaps are desktop projection and change capture for the other groups, remote application control, and real-device overlay, keyboard and LAN verification.

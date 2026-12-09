@@ -1,6 +1,7 @@
 import {
   BellRing,
   FileText,
+  Minimize2,
   Power,
   ShieldCheck,
   Stethoscope,
@@ -15,6 +16,7 @@ import {
   setAlwaysRequestAdminOnStartup,
   setIgnoreUpdateDialog,
 } from "../../../actions/user.actions";
+import { setStartMinimized } from "../../../actions/user-settings.actions";
 import { produceAppState, useAppStore } from "../../../store";
 import { getPlatform } from "../../../utils/platform.utils";
 import { getLogger } from "../../../utils/log.utils";
@@ -41,9 +43,19 @@ export default function SystemSettingsPage() {
     state.settings.autoLaunchEnabled,
     state.settings.autoLaunchStatus,
   ]);
-  const [ignoreUpdateDialog, alwaysRequestAdmin] = useAppStore((state) => [
+  const [
+    ignoreUpdateDialog,
+    alwaysRequestAdmin,
+    startMinimized,
+    menuBarIconHidden,
+  ] = useAppStore((state) => [
     getMyUserPreferences(state)?.ignoreUpdateDialog ?? false,
     state.userPrefs?.alwaysRequestAdminOnStartup ?? false,
+    getMyUserPreferences(state)?.startMinimized ?? false,
+    // The tray icon is the only way back in, so the startup decision shows
+    // the dashboard instead when it is hidden. The row says so rather than
+    // letting the person believe the setting took effect.
+    getMyUserPreferences(state)?.menuBarIconHidden ?? false,
   ]);
 
   const [setupConfirmOpen, setSetupConfirmOpen] = useState(false);
@@ -130,6 +142,15 @@ export default function SystemSettingsPage() {
     );
   };
 
+  const handleToggleStartMinimized = (event: ChangeEvent<HTMLInputElement>) => {
+    // `logOnRejection`, not a bare `void`: the write shows its own error
+    // snackbar and then rethrows, so the rejection has to be handled here.
+    logOnRejection(
+      setStartMinimized(event.target.checked),
+      "settings page: setStartMinimized",
+    );
+  };
+
   const handleToggleAlwaysRequestAdmin = (
     event: ChangeEvent<HTMLInputElement>,
   ) => {
@@ -154,6 +175,21 @@ export default function SystemSettingsPage() {
           checked={autoLaunchEnabled}
           disabled={autoLaunchStatus === "loading"}
           onChange={handleToggleAutoLaunch}
+        />
+        <SettingToggleRow
+          settingKey="start_minimized"
+          title={<FormattedMessage defaultMessage="Start minimized" />}
+          description={
+            menuBarIconHidden ? (
+              <FormattedMessage defaultMessage="Show the menu bar icon in Appearance first. While it is hidden, mausVoice opens the dashboard so the app stays reachable." />
+            ) : (
+              <FormattedMessage defaultMessage="Start mausVoice with the dashboard hidden. Open it from the tray menu when needed." />
+            )
+          }
+          icon={<Minimize2 {...settingGlyphProps} />}
+          checked={startMinimized}
+          onChange={handleToggleStartMinimized}
+          disabled={menuBarIconHidden}
         />
         {availability.always_run_as_administrator && (
           <SettingToggleRow

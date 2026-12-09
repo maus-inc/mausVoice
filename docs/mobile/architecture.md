@@ -41,7 +41,7 @@ The service requests audio focus with `AudioFocusRequest`, registers `ACTION_AUD
 
 ### D5. Provider adapters over desktop SDK reuse
 
-Android talks HTTP directly through OkHttp. Pulling a Node SDK or the Rust sidecar into the app is not possible. `OpenAiCompatibleProvider` implements the OpenAI multipart transcription route and the chat-completions route. A provider is listed as selectable only when that adapter fits.
+Android talks HTTP directly through OkHttp. Pulling a Node SDK or the Rust sidecar into the app is not possible. `OpenAiCompatibleProvider` implements the OpenAI multipart transcription route and the chat-completions route. `ProviderAdapters.kt` adds the Azure Speech, Deepgram, AssemblyAI, ElevenLabs and Gemini batch routes. Gladia live transcription and Azure OpenAI deployments remain deferred. A provider is listed as selectable only when its adapter exists.
 
 ### D6. Protected credential storage
 

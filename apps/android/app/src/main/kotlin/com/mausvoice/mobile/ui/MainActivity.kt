@@ -9,10 +9,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.mausvoice.mobile.container
 import com.mausvoice.mobile.service.DictationService
 import com.mausvoice.mobile.ui.theme.MausVoiceTheme
@@ -42,7 +45,14 @@ class MainActivity : ComponentActivity() {
         container().linkManager.start()
         requestNotificationPermissionIfNeeded()
         setContent {
-            MausVoiceTheme {
+            val dark = isSystemInDarkTheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MausVoiceTheme(darkTheme = dark) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MausVoiceApp(
                         onStartDictation = ::startDictation,

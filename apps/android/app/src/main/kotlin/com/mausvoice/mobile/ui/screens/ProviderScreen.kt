@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.mausvoice.mobile.dictation.ProviderCatalog
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
@@ -34,20 +35,9 @@ import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-private data class ProviderPreset(
-    val id: String,
-    val label: String,
-    val baseUrl: String,
-    val transcriptionModel: String,
-    val chatModel: String,
-)
-
-private val providerPresets = listOf(
-    ProviderPreset("openai", "OpenAI", "https://api.openai.com/v1", "whisper-1", "gpt-4o-mini"),
-    ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1", "whisper-large-v3-turbo", "llama-3.3-70b-versatile"),
-    ProviderPreset("custom", "Compatible", "", "", ""),
-)
+private val providerPresets = ProviderCatalog.specs
 
 @Composable
 fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
@@ -60,15 +50,18 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     var stylePrompt by remember { mutableStateOf(initial.stylePrompt) }
     var language by remember { mutableStateOf(initial.language) }
     var postProcessing by remember { mutableStateOf(initial.postProcessingEnabled) }
+    val rewriteAvailable = ProviderCatalog.specFor(providerId)?.supportsRewrite == true
     var incognito by remember { mutableStateOf(initial.incognito) }
     var review by remember { mutableStateOf(initial.reviewBeforeInsert) }
     var apiKey by remember { mutableStateOf(viewModel.apiKey(providerId)) }
     var showKey by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(providerId) {
         apiKey = viewModel.apiKey(providerId)
         saved = false
+        saveError = null
     }
 
     MvScreen(
@@ -90,16 +83,15 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                         selected = providerId == preset.id,
                         onClick = {
                             providerId = preset.id
-                            if (preset.baseUrl.isNotBlank()) {
-                                baseUrl = preset.baseUrl
-                                model = preset.transcriptionModel
-                                postModel = preset.chatModel
-                            }
+                            baseUrl = preset.baseUrl
+                            model = preset.transcriptionModel
+                            postModel = preset.chatModel
+                            if (!preset.supportsRewrite) postProcessing = false
                         },
                         label = { Text(preset.label) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.level2,
-                            selectedLabelColor = colors.textPrimary,
+                            selectedContainerColor = colors.textPrimary,
+                            selectedLabelColor = colors.level0,
                             labelColor = colors.textSecondary,
                         ),
                     )
@@ -130,6 +122,10 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     onClick = { showKey = !showKey },
                 )
                 MvInlineNote("Keys stay in Android Keystore on this phone and are never synced to the desktop.")
+                MvInlineNote(
+                    "OpenAI, Groq and compatible endpoints support the style rewrite. " +
+                        "Azure, Deepgram, AssemblyAI, ElevenLabs and Gemini transcribe without it.",
+                )
             }
         }
 
@@ -139,8 +135,8 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 MvTextField(
                     value = model,
                     onValueChange = { model = it },
-                    label = "Transcription model",
-                    placeholder = "whisper-1",
+                    label = if (providerId == "azure") "Recognition language" else "Transcription model",
+                    placeholder = if (providerId == "azure") "en-US" else "whisper-1",
                 )
                 MvTextField(
                     value = language,
@@ -152,11 +148,16 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             MvDivider()
             MvToggleRow(
                 title = "Rewrite with a style",
-                subtitle = "Send the transcript through the chat model with your style prompt",
-                checked = postProcessing,
+                subtitle = if (rewriteAvailable) {
+                    "Send the transcript through the chat model with your style prompt"
+                } else {
+                    "Not available for this provider. The raw transcript is inserted."
+                },
+                checked = postProcessing && rewriteAvailable,
                 onCheckedChange = { postProcessing = it },
+                enabled = rewriteAvailable,
             )
-            if (postProcessing) {
+            if (postProcessing && rewriteAvailable) {
                 Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
                     MvTextField(
                         value = postModel,
@@ -198,24 +199,42 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         if (saved) {
             MvInlineNote("Provider settings saved.")
         }
+        saveError?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.destructive,
+            )
+        }
         MvPrimaryButton(
             text = "Save provider settings",
             onClick = {
-                viewModel.saveApiKey(providerId, apiKey)
-                viewModel.saveDictation(
-                    viewModel.dictationPrefs.copy(
-                        providerId = providerId,
-                        baseUrl = baseUrl.trim(),
-                        transcriptionModel = model.trim(),
-                        postProcessingEnabled = postProcessing,
-                        postProcessingModel = postModel.trim(),
-                        stylePrompt = stylePrompt,
-                        language = language.trim(),
-                        incognito = incognito,
-                        reviewBeforeInsert = review,
-                    ),
-                )
-                saved = true
+                val url = baseUrl.trim()
+                saveError = when {
+                    url.toHttpUrlOrNull() == null ->
+                        "Enter a provider URL that starts with http:// or https://."
+                    model.isBlank() -> "Enter a transcription model."
+                    else -> null
+                }
+                if (saveError == null) {
+                    viewModel.saveApiKey(providerId, apiKey)
+                    viewModel.saveDictation(
+                        viewModel.dictationPrefs.copy(
+                            providerId = providerId,
+                            baseUrl = url,
+                            transcriptionModel = model.trim(),
+                            postProcessingEnabled = postProcessing && rewriteAvailable,
+                            postProcessingModel = postModel.trim(),
+                            stylePrompt = stylePrompt,
+                            language = language.trim(),
+                            incognito = incognito,
+                            reviewBeforeInsert = review,
+                        ),
+                    )
+                    saved = true
+                } else {
+                    saved = false
+                }
             },
         )
     }

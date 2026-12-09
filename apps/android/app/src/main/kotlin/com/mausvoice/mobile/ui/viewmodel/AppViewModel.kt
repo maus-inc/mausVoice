@@ -18,6 +18,7 @@ import com.mausvoice.mobile.data.RemoteControlPreferences
 import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.dictation.ChatTurn
 import com.mausvoice.mobile.dictation.DictationBus
+import com.mausvoice.mobile.dictation.ProviderCatalog
 import com.mausvoice.mobile.dictation.TranscriptionResult
 import com.mausvoice.mobile.link.LinkStatus
 import kotlinx.coroutines.Dispatchers
@@ -238,8 +239,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val prefs = container.preferences.dictation()
             val key = container.credentials.providerApiKey(prefs.providerId).orEmpty()
             val turns = chatMessages.takeLast(20).map { ChatTurn(it.role, it.text) }
-            val result = withContext(Dispatchers.IO) {
-                container.provider.chat(turns, prefs.postProcessingModel, prefs.baseUrl, key)
+            val chatProvider = ProviderCatalog.chatFor(prefs.providerId)
+            val result = if (chatProvider == null) {
+                TranscriptionResult.Failure(
+                    code = "invalid_request",
+                    message = "Chat is not available for this provider.",
+                    retryable = false,
+                )
+            } else {
+                withContext(Dispatchers.IO) {
+                    chatProvider.chat(turns, prefs.postProcessingModel, prefs.baseUrl, key)
+                }
             }
             when (result) {
                 is TranscriptionResult.Success -> {

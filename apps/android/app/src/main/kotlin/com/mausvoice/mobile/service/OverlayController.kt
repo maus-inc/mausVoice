@@ -7,14 +7,15 @@ import android.os.Build
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityWindowInfo
 import com.mausvoice.mobile.core.DictationState
 import com.mausvoice.mobile.data.OverlayPreferences
 
 /**
- * Owns the accessibility overlay window. It prefers the focused field's bounds
- * so the control sits beside the field and above the keyboard, and falls back
- * to the bottom-right corner when no bounds are available. A user drag becomes
- * the remembered position, so the control never fights a deliberate placement.
+ * Owns the accessibility overlay window. The pill sits in the band between the
+ * upper third of the display and the top edge of the keyboard. A drag moves it
+ * inside that band and the position is remembered. It never covers the
+ * keyboard, and it is never clamped to a keyboard that is still animating in.
  */
 class OverlayController(
     private val service: AccessibilityService,
@@ -52,15 +53,16 @@ class OverlayController(
         control.showIdleDot = prefs.idleDotEnabled
 
         val screen = screenBounds()
-        val size = (control.sizeDp * service.resources.displayMetrics.density).toInt()
+        val width = control.preferredWidth()
+        val height = control.preferredHeight()
         val target = if (customPosition) {
-            clamp(customX, customY, size, screen)
+            clamp(customX, customY, width, height, screen)
         } else {
-            positionFor(bounds, size, screen)
+            positionFor(bounds, width, height, screen)
         }
         val layoutParams = params ?: WindowManager.LayoutParams(
-            size,
-            size,
+            width,
+            height,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -69,8 +71,8 @@ class OverlayController(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
         }
-        layoutParams.width = size
-        layoutParams.height = size
+        layoutParams.width = width
+        layoutParams.height = height
         layoutParams.x = target.first
         layoutParams.y = target.second
         if (params == null) {
@@ -105,12 +107,14 @@ class OverlayController(
 
     private fun moveTo(rawX: Float, rawY: Float) {
         val control = view ?: return
-        val size = (control.sizeDp * service.resources.displayMetrics.density).toInt()
+        val width = control.preferredWidth()
+        val height = control.preferredHeight()
         val screen = screenBounds()
         val target = clamp(
-            (rawX - size / 2f).toInt(),
-            (rawY - size / 2f).toInt(),
-            size,
+            (rawX - width / 2f).toInt(),
+            (rawY - height / 2f).toInt(),
+            width,
+            height,
             screen,
         )
         params?.let {
@@ -122,12 +126,14 @@ class OverlayController(
 
     private fun commitPosition(rawX: Float, rawY: Float) {
         val control = view ?: return
-        val size = (control.sizeDp * service.resources.displayMetrics.density).toInt()
+        val width = control.preferredWidth()
+        val height = control.preferredHeight()
         val screen = screenBounds()
         val target = clamp(
-            (rawX - size / 2f).toInt(),
-            (rawY - size / 2f).toInt(),
-            size,
+            (rawX - width / 2f).toInt(),
+            (rawY - height / 2f).toInt(),
+            width,
+            height,
             screen,
         )
         customPosition = true
@@ -140,25 +146,46 @@ class OverlayController(
             .apply()
     }
 
-    private fun positionFor(bounds: Rect?, size: Int, screen: Rect): Pair<Int, Int> {
-        val margin = (8 * service.resources.displayMetrics.density).toInt()
-        if (bounds == null) {
-            return clamp(screen.right - size - margin, (screen.height() * 0.62f).toInt(), size, screen)
-        }
-        var y = bounds.bottom + margin
-        if (y + size > screen.bottom - margin * 4) {
-            y = bounds.top - size - margin
-        }
-        var x = bounds.right - size
-        if (x < screen.left + margin) x = screen.left + margin
-        return clamp(x, y, size, screen)
+    private fun positionFor(bounds: Rect?, width: Int, height: Int, screen: Rect): Pair<Int, Int> {
+        val margin = (10 * service.resources.displayMetrics.density).toInt()
+        val band = band(width, height, screen)
+        val x = ((screen.width() - width) / 2).coerceIn(screen.left + margin, screen.right - width - margin)
+        // Anchor just above the keyboard, not under the field. The field can
+        // sit anywhere, and a pill below it would land on the keys.
+        return x to band.second
     }
 
-    private fun clamp(x: Int, y: Int, size: Int, screen: Rect): Pair<Int, Int> {
-        val margin = (4 * service.resources.displayMetrics.density).toInt()
-        val maxX = (screen.right - size - margin).coerceAtLeast(screen.left + margin)
-        val maxY = (screen.bottom - size - margin).coerceAtLeast(screen.top + margin)
-        return x.coerceIn(screen.left + margin, maxX) to y.coerceIn(screen.top + margin, maxY)
+    private fun clamp(x: Int, y: Int, width: Int, height: Int, screen: Rect): Pair<Int, Int> {
+        val margin = (6 * service.resources.displayMetrics.density).toInt()
+        val band = band(width, height, screen)
+        val maxX = (screen.right - width - margin).coerceAtLeast(screen.left + margin)
+        return x.coerceIn(screen.left + margin, maxX) to y.coerceIn(band.first, band.second)
+    }
+
+    /**
+     * The allowed vertical band. The top is the upper third of the display, so
+     * the pill cannot float over the status area. The bottom is the top of the
+     * keyboard minus the pill height, so it cannot cover a single key.
+     */
+    private fun band(width: Int, height: Int, screen: Rect): Pair<Int, Int> {
+        val margin = (6 * service.resources.displayMetrics.density).toInt()
+        val keyboardTop = keyboardTop() ?: screen.bottom
+        val top = maxOf(screen.top + margin, (screen.height() * 0.33f).toInt())
+        val bottom = (keyboardTop - height - margin).coerceAtMost(screen.bottom - height - margin)
+        return if (bottom >= top) top to bottom else top to top
+    }
+
+    private fun keyboardTop(): Int? {
+        val bounds = Rect()
+        return runCatching {
+            service.windows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                .mapNotNull { window ->
+                    window.getBoundsInScreen(bounds)
+                    bounds.top.takeIf { it in 0 until screenBounds().bottom }
+                }
+                .minOrNull()
+        }.getOrNull()
     }
 
     private fun screenBounds(): Rect {

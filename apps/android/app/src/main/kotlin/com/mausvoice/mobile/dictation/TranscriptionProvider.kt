@@ -67,13 +67,7 @@ class OpenAiCompatibleProvider(
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext TranscriptionResult.Failure(
-                code = "missing_credential",
-                message = "Add an API key for this provider in Settings.",
-                retryable = false,
-            )
-        }
+        if (apiKey.isBlank()) return@withContext missingCredential()
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("model", request.model)
@@ -89,14 +83,14 @@ class OpenAiCompatibleProvider(
             }
             .build()
         val httpRequest = Request.Builder()
-            .url("${baseUrl.trimEnd('/')}/audio/transcriptions")
+            .url(providerEndpoint(baseUrl, "audio/transcriptions") ?: return@withContext invalidBaseUrl())
             .header("Authorization", "Bearer $apiKey")
             .post(body)
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
                 val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) return@use failure(response.code, text)
+                if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val transcript = parsed["text"]?.jsonPrimitive?.content
                     ?: return@use TranscriptionResult.Failure(
@@ -106,13 +100,7 @@ class OpenAiCompatibleProvider(
                     )
                 TranscriptionResult.Success(transcript.trim())
             }
-        }.getOrElse { error ->
-            TranscriptionResult.Failure(
-                code = "network_error",
-                message = error.message ?: "Could not reach the provider.",
-                retryable = true,
-            )
-        }
+        }.getOrElse { error -> networkFailure(error) }
     }
 
     override suspend fun process(
@@ -122,13 +110,7 @@ class OpenAiCompatibleProvider(
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext TranscriptionResult.Failure(
-                code = "missing_credential",
-                message = "Add an API key for this provider in Settings.",
-                retryable = false,
-            )
-        }
+        if (apiKey.isBlank()) return@withContext missingCredential()
         val payload = JsonObject(
             mapOf(
                 "model" to str(model),
@@ -153,14 +135,14 @@ class OpenAiCompatibleProvider(
             ),
         )
         val httpRequest = Request.Builder()
-            .url("${baseUrl.trimEnd('/')}/chat/completions")
+            .url(providerEndpoint(baseUrl, "chat/completions") ?: return@withContext invalidBaseUrl())
             .header("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
                 val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) return@use failure(response.code, text)
+                if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val content = parsed["choices"]?.jsonArray?.firstOrNull()
                     ?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
@@ -171,13 +153,7 @@ class OpenAiCompatibleProvider(
                     )
                 TranscriptionResult.Success(content.trim())
             }
-        }.getOrElse { error ->
-            TranscriptionResult.Failure(
-                code = "network_error",
-                message = error.message ?: "Could not reach the provider.",
-                retryable = true,
-            )
-        }
+        }.getOrElse { error -> networkFailure(error) }
     }
 
     suspend fun chat(
@@ -186,13 +162,7 @@ class OpenAiCompatibleProvider(
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext TranscriptionResult.Failure(
-                code = "missing_credential",
-                message = "Add an API key for this provider in Settings.",
-                retryable = false,
-            )
-        }
+        if (apiKey.isBlank()) return@withContext missingCredential()
         val payload = JsonObject(
             mapOf(
                 "model" to str(model),
@@ -209,14 +179,14 @@ class OpenAiCompatibleProvider(
             ),
         )
         val httpRequest = Request.Builder()
-            .url("${baseUrl.trimEnd('/')}/chat/completions")
+            .url(providerEndpoint(baseUrl, "chat/completions") ?: return@withContext invalidBaseUrl())
             .header("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
                 val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) return@use failure(response.code, text)
+                if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val content = parsed["choices"]?.jsonArray?.firstOrNull()
                     ?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
@@ -227,27 +197,7 @@ class OpenAiCompatibleProvider(
                     )
                 TranscriptionResult.Success(content.trim())
             }
-        }.getOrElse { error ->
-            TranscriptionResult.Failure(
-                code = "network_error",
-                message = error.message ?: "Could not reach the provider.",
-                retryable = true,
-            )
-        }
-    }
-
-    private fun failure(status: Int, body: String): TranscriptionResult.Failure {
-        val code = when (status) {
-            401, 403 -> "unauthorized"
-            429 -> "rate_limited"
-            in 500..599 -> "provider_unavailable"
-            else -> "invalid_request"
-        }
-        return TranscriptionResult.Failure(
-            code = code,
-            message = "Provider request failed (HTTP $status). ${body.take(180)}".trim(),
-            retryable = status == 429 || status >= 500,
-        )
+        }.getOrElse { error -> networkFailure(error) }
     }
 
     companion object {

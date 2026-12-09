@@ -67,6 +67,7 @@ import com.mausvoice.mobile.ui.components.MvStat
 import com.mausvoice.mobile.ui.components.MvStatusPill
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvWaveform
+import com.mausvoice.mobile.ui.components.rememberResumeTick
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
@@ -97,11 +98,12 @@ fun HomeScreen(
         snapshot.state is DictationState.PostProcessing ||
         snapshot.state is DictationState.Inserting
 
-    val microphoneGranted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.RECORD_AUDIO,
-    ) == PackageManager.PERMISSION_GRANTED
-    val accessibilityGranted = viewModel.accessibilityEnabled()
+    val resumeTick = rememberResumeTick()
+    val microphoneGranted = remember(resumeTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+    val accessibilityGranted = remember(resumeTick) { viewModel.accessibilityEnabled() }
     val providerReady = viewModel.apiKey(viewModel.dictationPrefs.providerId).isNotBlank()
     val readyCount = listOf(microphoneGranted, accessibilityGranted, providerReady).count { it }
     val connection = link.connection
