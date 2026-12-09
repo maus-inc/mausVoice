@@ -547,9 +547,9 @@ no horizontal overflow, and keyboard activation of Close returned focus. At
 fails with the old minimum and checks the shrinkable style; it is not a browser
 geometry test. The before captures apply the old minimum to the same component;
 the after captures use the new style. Both themes were inspected at 360 × 380:
-[light before](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-before-light-360x380.png),
-[light after](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-after-light-360x380.png),
-[dark before](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-before-dark-360x380.png),
-[dark after](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-after-dark-360x380.png).
+[light before](https://github.com/maus-inc/mausVoice/raw/eebb2a124a50a350b55f0e8eee085b9aa0d54c06/docs/assets/437/changelog-before-light-360x380.png),
+[light after](https://github.com/maus-inc/mausVoice/raw/eebb2a124a50a350b55f0e8eee085b9aa0d54c06/docs/assets/437/changelog-after-light-360x380.png),
+[dark before](https://github.com/maus-inc/mausVoice/raw/eebb2a124a50a350b55f0e8eee085b9aa0d54c06/docs/assets/437/changelog-before-dark-360x380.png),
+[dark after](https://github.com/maus-inc/mausVoice/raw/eebb2a124a50a350b55f0e8eee085b9aa0d54c06/docs/assets/437/changelog-after-dark-360x380.png).
 The fixture did not contact GitHub or open the external release link; native
 Tauri behavior remains unverified.
