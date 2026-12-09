@@ -200,6 +200,7 @@ const handleRestoreFailure = async (
 export const restoreBackupProfile = async (
   archive: string,
   password: string,
+  expected?: { sizeBytes: number; modifiedMs: number },
 ): Promise<RestoreBackupOutcome> => {
   const state: RestoreProgress = {
     restoredNative: false,
@@ -213,7 +214,7 @@ export const restoreBackupProfile = async (
   try {
     release = await beginLocalDataRestore();
     await stopSubsystems(state);
-    const result = await getBackupRepo().restore(archive, password);
+    const result = await getBackupRepo().restore(archive, password, expected);
     state.restoredNative = true;
     rollbackBrowser = applyBrowserState(result);
     state.browserApplied = true;
@@ -234,6 +235,13 @@ export const restoreBackupProfile = async (
     keepGateClosed = outcome.keepGateClosed;
     return outcome;
   } finally {
-    if (!keepGateClosed) release?.();
+    if (!keepGateClosed) {
+      release?.();
+      if (state.subsystemsStopped) {
+        // The clear listeners stopped the session and audio subscriptions.
+        // Reload so they rebuild against the profile that is still live.
+        reloadWindow();
+      }
+    }
   }
 };

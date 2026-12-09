@@ -516,7 +516,7 @@ fn build_entries(
         .filter(|entry| entry.entry_path.starts_with(RECORDINGS_PREFIX))
         .count() as i64;
     counts.missing_recordings = missing.len() as i64;
-    entries.extend(collect_assets(app)?);
+    entries.extend(collect_assets(app, warnings)?);
     entries.extend(model_entries);
     for issue in &credentials.unrecoverable {
         warnings.push(format!(
@@ -540,10 +540,17 @@ fn validate_entries(
             "This profile has more files than the backup format supports.".to_string(),
         ));
     }
+    let mut seen_folded = HashSet::new();
     for entry in entries {
         if super::validate_entry_path(&entry.entry_path).is_err() {
             return Err(BackupError::Unsupported(format!(
                 "A file name in this profile cannot be included in a portable backup: {}",
+                entry.entry_path
+            )));
+        }
+        if !seen_folded.insert(entry.entry_path.to_lowercase()) {
+            return Err(BackupError::Unsupported(format!(
+                "Two files in this profile differ only by letter case and cannot be restored on every platform: {}",
                 entry.entry_path
             )));
         }
@@ -932,19 +939,22 @@ fn collect_recordings(
     Ok((entries, missing))
 }
 
-fn collect_assets(app: &AppHandle) -> BackupResult<Vec<PlannedEntry>> {
+fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<Vec<PlannedEntry>> {
     let repo = StorageRepo::new(app)
         .map_err(|error| io_context("Could not open the managed assets folder", error))?;
     let files = repo
         .list_files()
         .map_err(|error| io_context("Could not list the managed assets", error))?;
     let mut entries = Vec::new();
+    let mut skipped = 0usize;
     for relative in files {
         let Some(relative_str) = relative.to_str() else {
+            skipped += 1;
             continue;
         };
         let normalized = relative_str.replace('\\', "/");
         if !normalized.split('/').all(super::is_safe_component) {
+            skipped += 1;
             continue;
         }
         let entry_path = format!("{ASSETS_PREFIX}{normalized}");
@@ -954,6 +964,11 @@ fn collect_assets(app: &AppHandle) -> BackupResult<Vec<PlannedEntry>> {
             compress: true,
             recording_id: None,
         });
+    }
+    if skipped > 0 {
+        warnings.push(format!(
+            "{skipped} managed asset(s) were left out because their names cannot be included in a portable backup."
+        ));
     }
     Ok(entries)
 }

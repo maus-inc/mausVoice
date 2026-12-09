@@ -116,9 +116,9 @@ async backupPickArchive() : Promise<string | null> {
 async backupPickDestination() : Promise<string | null> {
     return await TAURI_INVOKE("backup_pick_destination");
 },
-async backupRestore(archive: string, password: string) : Promise<Result<BackupRestoreResult, string>> {
+async backupRestore(archive: string, password: string, expectedArchiveSize: number | null, expectedArchiveModifiedMs: number | null) : Promise<Result<BackupRestoreResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("backup_restore", { archive, password }) };
+    return { status: "ok", data: await TAURI_INVOKE("backup_restore", { archive, password, expectedArchiveSize, expectedArchiveModifiedMs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1491,7 +1491,7 @@ export type AudioClip = "start_recording_clip" | "stop_recording_clip" | "alert_
 export type BackupCountsView = { transcriptions: number; recordings: number; missingRecordings: number; dictionaryTerms: number; tones: number; apiKeys: number; conversations: number; chatMessages: number; pairedDevices: number; appTargets: number; hotkeys: number; dailyActivityDays: number }
 export type BackupCreateResult = { path: string; sizeBytes: number; counts: BackupCountsView; included: BackupIncludedView; warnings: string[] }
 export type BackupIncludedView = { database: boolean; frontend: boolean; recordings: boolean; assets: boolean; models: boolean; credentials: boolean }
-export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; databaseSchemaSupported: boolean; compatibilityWarnings: string[]; credentialIssues: string[] }
+export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; databaseSchemaSupported: boolean; archiveSizeBytes: number; archiveModifiedMs: number; compatibilityWarnings: string[]; credentialIssues: string[] }
 export type BackupRestoreResult = { counts: BackupCountsView; credentialsRestored: number; credentialIssues: string[]; orphanRecordings: number; frontendIncluded: boolean; frontendState: string | null; applicationStorage: string | null }
 /**
  * One stage of a capture start, as the UI reads it.

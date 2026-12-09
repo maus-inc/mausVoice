@@ -117,6 +117,8 @@ const preview = {
   },
   databaseSchemaVersion: 101,
   databaseSchemaSupported: true,
+  archiveSizeBytes: 4096,
+  archiveModifiedMs: 1_700_000_000_000,
   compatibilityWarnings: [],
   credentialIssues: [],
 };

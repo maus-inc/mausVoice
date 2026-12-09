@@ -36,13 +36,18 @@ pub async fn inspect_backup(
     }
     super::validate_password(password)?;
     let operation = operation_id(state);
+    let metadata = std::fs::metadata(archive)
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
     let staging = StagingDir::create(app, "backup-inspect")?;
     let (_zip_path, manifest) =
         decrypt_archive(app, &staging, archive, password, state, &operation)?;
-    preview_from_manifest(&manifest)
+    preview_from_manifest(&manifest, &metadata)
 }
 
-fn preview_from_manifest(manifest: &BackupManifest) -> BackupResult<BackupPreview> {
+fn preview_from_manifest(
+    manifest: &BackupManifest,
+    metadata: &std::fs::Metadata,
+) -> BackupResult<BackupPreview> {
     let mut warnings = Vec::new();
     let has_entry = |path: &str| manifest.entries.iter().any(|entry| entry.path == path);
     if !manifest.included.database || !has_entry(DATABASE_ENTRY) {
@@ -102,6 +107,13 @@ fn preview_from_manifest(manifest: &BackupManifest) -> BackupResult<BackupPrevie
         counts: BackupCountsView::from(&manifest.counts),
         database_schema_version: manifest.database.schema_version,
         database_schema_supported: manifest.database.schema_version <= latest_schema,
+        archive_size_bytes: metadata.len(),
+        archive_modified_ms: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0),
         compatibility_warnings: warnings,
         credential_issues: issues,
     })
@@ -274,8 +286,30 @@ pub async fn restore_backup(
     state: &'static BackupOperationState,
     archive: String,
     password: String,
+    expected_archive_size: Option<u64>,
+    expected_archive_modified_ms: Option<u64>,
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
+    if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
+        let metadata = std::fs::metadata(&archive)
+            .map_err(|error| io_context("Could not open the selected backup", error))?;
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let modified_mismatch = match (expected_archive_modified_ms, modified_ms) {
+            (Some(expected), actual) if expected != 0 && actual != 0 => expected != actual,
+            _ => false,
+        };
+        if expected_archive_size.is_some_and(|size| size != metadata.len()) || modified_mismatch {
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
+    }
     if password.is_empty() {
         return Err(BackupError::InvalidInput(
             "Enter the password for this backup.".to_string(),
@@ -317,6 +351,23 @@ pub async fn restore_backup(
     let gate = local_data_write_gate::begin_local_data_restore()
         .await
         .map_err(|error| BackupError::Busy(error.to_string()))?;
+
+    // A clear writes its durable marker only while it holds the write gate, so
+    // this check is authoritative. Do not reopen writes when it is pending.
+    match crate::system::local_data_clear_marker::is_pending(&app) {
+        Ok(false) => {}
+        Ok(true) => {
+            return Err(BackupError::Busy(
+                "Finish the pending local-data clear before restoring a backup.".to_string(),
+            ));
+        }
+        Err(error) => {
+            return Err(io_context(
+                "Could not inspect the pending local-data clear",
+                error,
+            ));
+        }
+    }
 
     if let Err(error) = state.check_cancelled() {
         gate.finish();
@@ -680,7 +731,8 @@ fn recover_prepared_restore(app_data: &Path, db_path: &Path, recovery: &Path) ->
     std::fs::copy(&snapshot, db_path)
         .map_err(|error| io_context("Could not put back the previous database", error))?;
     for name in ["transcription-audio", "storage", "transcription-models"] {
-        if !rollback_dir(&recovery.join(name), &app_data.join(name)) {
+        let absent_marker = recovery.join(format!(".absent-{name}"));
+        if !rollback_dir(&recovery.join(name), &app_data.join(name), &absent_marker) {
             return Err(BackupError::Io(format!(
                 "Could not put back the previous {name} folder."
             )));
@@ -734,15 +786,21 @@ async fn perform_restore(
         move_if_exists(
             &app_data.join("transcription-audio"),
             &recovery_dir.join("transcription-audio"),
+            &recovery_dir.join(".absent-transcription-audio"),
         )?;
     }
     if manifest.included.assets {
-        move_if_exists(&app_data.join("storage"), &recovery_dir.join("storage"))?;
+        move_if_exists(
+            &app_data.join("storage"),
+            &recovery_dir.join("storage"),
+            &recovery_dir.join(".absent-storage"),
+        )?;
     }
     if manifest.included.models {
         move_if_exists(
             &app_data.join("transcription-models"),
             &recovery_dir.join("transcription-models"),
+            &recovery_dir.join(".absent-transcription-models"),
         )?;
     }
 
@@ -778,13 +836,20 @@ async fn perform_restore(
     if manifest.included.models {
         restore_models(&app, &payload, &manifest, state)?;
     }
-    let credentials_restored = restore_credentials(new_pool.clone(), &credentials, state).await?;
+    let (credentials_restored, credential_restore_issues) =
+        restore_credentials(new_pool.clone(), &credentials, state).await?;
+    state.check_cancelled()?;
 
     let mut issues: Vec<String> = credentials
         .unrecoverable
         .iter()
         .map(|issue| format!("{} ({}): {}", issue.name, issue.provider, issue.reason))
         .collect();
+    for message in credential_restore_issues {
+        if !issues.contains(&message) {
+            issues.push(message);
+        }
+    }
     for issue in &manifest.credential_issues {
         let message = format!("{} ({}): {}", issue.name, issue.provider, issue.reason);
         if !issues.contains(&message) {
@@ -819,7 +884,9 @@ where
             "Could not snapshot the current profile before restoring: {error}"
         )));
     }
-    let snapshot = tokio::fs::File::open(&destination)
+    let snapshot = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&destination)
         .await
         .map_err(|error| io_context("Could not flush the recovery snapshot", error))?;
     snapshot
@@ -829,15 +896,25 @@ where
     Ok(())
 }
 
-fn move_if_exists(source: &Path, destination: &Path) -> BackupResult<()> {
+fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> BackupResult<()> {
     match std::fs::symlink_metadata(source) {
-        Ok(_) => std::fs::rename(source, destination).map_err(|error| {
-            io_context(
-                "Could not move the current profile aside for a recovery snapshot",
-                error,
-            )
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => {
+            let _ = std::fs::remove_file(absent_marker);
+            std::fs::rename(source, destination).map_err(|error| {
+                io_context(
+                    "Could not move the current profile aside for a recovery snapshot",
+                    error,
+                )
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::write(absent_marker, b"1").map_err(|error| {
+                io_context(
+                    "Could not record that a profile folder did not exist",
+                    error,
+                )
+            })
+        }
         Err(error) => Err(io_context("Could not inspect the current profile", error)),
     }
 }
@@ -1050,11 +1127,12 @@ async fn restore_credentials(
     pool: SqlitePool,
     credentials: &PortableCredentials,
     state: &'static BackupOperationState,
-) -> BackupResult<i64>
+) -> BackupResult<(i64, Vec<String>)>
 where
     for<'e> &'e SqlitePool: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let mut restored = 0i64;
+    let mut issues = Vec::new();
     let mut seen = HashSet::new();
     for credential in &credentials.credentials {
         state.check_cancelled()?;
@@ -1067,7 +1145,6 @@ where
         if credential.id.is_empty()
             || credential.id.len() > 255
             || credential.id.chars().any(char::is_control)
-            || credential.name.len() > 512
             || credential.name.chars().any(char::is_control)
             || provider.is_empty()
             || provider.len() > 128
@@ -1083,9 +1160,11 @@ where
             .map(str::trim)
             .filter(|url| !url.is_empty());
         if base_url.is_some_and(|url| url.len() > 2048 || url.chars().any(char::is_control)) {
-            return Err(BackupError::Unsupported(
-                "A stored key in this backup has an invalid endpoint.".to_string(),
+            issues.push(format!(
+                "{} ({}): The stored endpoint is not valid. Re-enter this key after restoring.",
+                credential.name, provider
             ));
+            continue;
         }
         let azure_region = credential
             .azure_region
@@ -1095,9 +1174,11 @@ where
         if azure_region
             .is_some_and(|region| region.len() > 128 || region.chars().any(char::is_control))
         {
-            return Err(BackupError::Unsupported(
-                "A stored key in this backup has an invalid Azure region.".to_string(),
+            issues.push(format!(
+                "{} ({}): The stored Azure region is not valid. Re-enter this key after restoring.",
+                credential.name, provider
             ));
+            continue;
         }
         let empty_key_allowed = credential.secret.is_empty() && provider_allows_empty_key(provider);
         if credential.secret.is_empty() && !empty_key_allowed {
@@ -1114,9 +1195,11 @@ where
             ));
         }
         if !credential_metadata_is_valid(provider, base_url, azure_region) {
-            return Err(BackupError::Unsupported(
-                "A stored key in this backup has an invalid endpoint.".to_string(),
+            issues.push(format!(
+                "{} ({}): The stored endpoint is not valid. Re-enter this key after restoring.",
+                credential.name, provider
             ));
+            continue;
         }
         let updated = if empty_key_allowed {
             sqlx::query(
@@ -1162,7 +1245,7 @@ where
         }
         restored += 1;
     }
-    Ok(restored)
+    Ok((restored, issues))
 }
 
 fn read_frontend_payload(payload: &Path, entry: &str) -> BackupResult<Option<String>> {
@@ -1208,7 +1291,12 @@ async fn rollback_restore(
         return false;
     }
     for name in ["transcription-audio", "storage", "transcription-models"] {
-        if !rollback_dir(&recovery_dir.join(name), &app_data.join(name)) {
+        let absent_marker = recovery_dir.join(format!(".absent-{name}"));
+        if !rollback_dir(
+            &recovery_dir.join(name),
+            &app_data.join(name),
+            &absent_marker,
+        ) {
             return false;
         }
     }
@@ -1228,12 +1316,23 @@ async fn rollback_restore(
 /// Put a profile folder back only when the recovery copy exists. A failed
 /// restore may stop before it moves a folder aside, and deleting the live
 /// folder in that case would destroy data the rollback was meant to protect.
-fn rollback_dir(recovery: &Path, current: &Path) -> bool {
+/// A folder that did not exist before the restore is removed instead, because
+/// everything in it came from the archive.
+fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
     if !recovery.exists() {
-        return true;
+        if !absent_marker.exists() {
+            return true;
+        }
+        let removed = !current.exists() || std::fs::remove_dir_all(current).is_ok();
+        let cleared = std::fs::remove_file(absent_marker).is_ok();
+        return removed && cleared;
     }
     let _ = std::fs::remove_dir_all(current);
-    restore_dir(recovery, current).is_ok()
+    if restore_dir(recovery, current).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(absent_marker);
+    true
 }
 
 fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
@@ -1268,7 +1367,11 @@ mod tests {
         std::fs::create_dir_all(&current).unwrap();
         std::fs::write(current.join("new.txt"), b"new").unwrap();
 
-        assert!(rollback_dir(&recovery, &current));
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
         assert_eq!(std::fs::read(current.join("old.txt")).unwrap(), b"old");
         assert!(!current.join("new.txt").exists());
         assert!(!recovery.exists());
@@ -1318,7 +1421,26 @@ mod tests {
         std::fs::create_dir_all(&current).unwrap();
         std::fs::write(current.join("live.txt"), b"live").unwrap();
 
-        assert!(rollback_dir(&recovery, &current));
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
         assert_eq!(std::fs::read(current.join("live.txt")).unwrap(), b"live");
+    }
+
+    #[test]
+    fn rollback_removes_a_folder_that_did_not_exist_before_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        let marker = dir.path().join(".absent-current");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("imported.txt"), b"imported").unwrap();
+        std::fs::write(&marker, b"1").unwrap();
+
+        assert!(rollback_dir(&recovery, &current, &marker));
+        assert!(!current.exists());
+        assert!(!marker.exists());
     }
 }

@@ -179,14 +179,26 @@ const useRestoreBackupDialog = (open: boolean) => {
   };
 
   const restore = async () => {
-    if (!canRestore || busyRef.current || archive === null) return;
+    if (
+      !canRestore ||
+      busyRef.current ||
+      archive === null ||
+      preview === null
+    ) {
+      return;
+    }
     busyRef.current = true;
     setRestoring(true);
     setErrorMessage(null);
     setCancelled(false);
     setProgress({ stage: "restoring", processedBytes: 0, totalBytes: 0 });
     try {
-      applyOutcome(await restoreBackupProfile(archive, password));
+      applyOutcome(
+        await restoreBackupProfile(archive, password, {
+          sizeBytes: preview.archiveSizeBytes,
+          modifiedMs: preview.archiveModifiedMs,
+        }),
+      );
     } catch (error) {
       getLogger().error("Failed to restore a backup", error);
       setErrorMessage(backupErrorMessage(error));

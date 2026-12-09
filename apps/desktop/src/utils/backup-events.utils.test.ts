@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   clearBrowserSnapshot: vi.fn(),
   hasPendingBrowserSnapshot: vi.fn(),
   logError: vi.fn(),
+  showToast: vi.fn(),
 }));
 
 vi.mock("../repos", () => ({
@@ -25,6 +26,19 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("./log.utils", () => ({
   getLogger: () => ({ error: mocks.logError }),
+}));
+
+vi.mock("../actions/toast.actions", () => ({
+  showToast: async (...args: unknown[]) => {
+    mocks.showToast(...args);
+  },
+}));
+
+vi.mock("../i18n/intl", () => ({
+  getIntl: () => ({
+    formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
+      defaultMessage,
+  }),
 }));
 
 vi.mock("./local-data-write-gate", () => ({
@@ -101,6 +115,19 @@ describe("backup restore startup recovery", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it("stops retrying and asks for a restart on a non-busy failure", async () => {
+    vi.stubGlobal("window", { location: { reload: vi.fn() } });
+    mocks.recoverPendingRestore.mockRejectedValue(
+      new Error("The recovery snapshot cannot be used."),
+    );
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.recoverPendingRestore).toHaveBeenCalledTimes(1);
+    expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(mocks.logError).toHaveBeenCalledOnce();
+  });
+
   it("retries while the restore command is still running, then reloads", async () => {
     const reload = vi.fn();
     vi.stubGlobal("window", { location: { reload } });
@@ -115,5 +142,6 @@ describe("backup restore startup recovery", () => {
     expect(mocks.recoverPendingRestore).toHaveBeenCalledTimes(2);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(mocks.logError).not.toHaveBeenCalled();
+    expect(mocks.showToast).not.toHaveBeenCalled();
   });
 });

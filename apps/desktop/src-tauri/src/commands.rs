@@ -3904,6 +3904,8 @@ pub async fn backup_restore(
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     archive: String,
     password: String,
+    expected_archive_size: Option<u64>,
+    expected_archive_modified_ms: Option<u64>,
 ) -> Result<crate::system::backup::BackupRestoreResult, String> {
     if recorder.is_recording() {
         return Err("Stop the current recording before restoring a backup.".to_string());
@@ -3917,6 +3919,8 @@ pub async fn backup_restore(
             &crate::system::backup::BACKUP_OPERATION,
             archive,
             password,
+            expected_archive_size,
+            expected_archive_modified_ms,
         )
         .await
         .map_err(|error| error.to_string())

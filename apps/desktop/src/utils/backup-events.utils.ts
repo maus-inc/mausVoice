@@ -1,4 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
+import { showToast } from "../actions/toast.actions";
+import { getIntl } from "../i18n/intl";
 import { getBackupRepo } from "../repos";
 import { BACKUP_RESTORED_EVENT } from "../repos/backup.repo";
 import {
@@ -24,24 +26,50 @@ export const installBackupRestoredListener = (): void => {
 };
 
 const RECOVERY_RETRY_DELAYS_MS = [0, 500, 1500, 3000, 5000] as const;
+const RECOVERY_RETRY_INTERVAL_MS = 30_000;
+
+const recoveryRetryDelay = (attempt: number): number =>
+  RECOVERY_RETRY_DELAYS_MS[attempt] ?? RECOVERY_RETRY_INTERVAL_MS;
+
+const BUSY_MARKERS = ["already running", "operation is running", "busy"];
+
+const isBusyError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  return BUSY_MARKERS.some((marker) => lower.includes(marker));
+};
+
+const showRestartRequired = (): void => {
+  void showToast({
+    message: getIntl().formatMessage({
+      defaultMessage:
+        "mausVoice could not finish an interrupted restore. Restart mausVoice to reopen local writes.",
+    }),
+    toastType: "error",
+  }).catch((error) => {
+    getLogger().error("Failed to show the restore recovery message", error);
+  });
+};
 
 const recoverWithRetries = async (): Promise<string | null> => {
-  let lastError: unknown;
-  for (const delay of RECOVERY_RETRY_DELAYS_MS) {
+  for (let attempt = 0; ; attempt += 1) {
+    const delay = recoveryRetryDelay(attempt);
     if (delay > 0) {
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
     try {
       return await getBackupRepo().recoverPendingRestore();
     } catch (error) {
-      lastError = error;
+      if (!isBusyError(error)) {
+        getLogger().error(
+          "Failed to recover an interrupted backup restore",
+          error,
+        );
+        showRestartRequired();
+        return null;
+      }
     }
   }
-  getLogger().error(
-    "Failed to recover an interrupted backup restore",
-    lastError,
-  );
-  return null;
 };
 
 const finishBrowserState = (outcome: string): boolean => {

@@ -202,6 +202,14 @@ pub fn inspect_api_key_credential(
     base_url: Option<&str>,
     azure_region: Option<&str>,
 ) -> CredentialInspection {
+    let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
+    if trimmed_base_url.is_some() && !is_valid_http_endpoint(trimmed_base_url) {
+        return CredentialInspection {
+            key_full: None,
+            status: ApiKeyCredentialStatus::InvalidFormat,
+            issue: Some(ApiKeyCredentialIssue::MissingEndpoint),
+        };
+    }
     if salt_b64.trim().is_empty() && ciphertext_b64.trim().is_empty() {
         return if provider_allows_empty_key(provider) {
             validate_provider_structure(provider, String::new(), base_url, azure_region)

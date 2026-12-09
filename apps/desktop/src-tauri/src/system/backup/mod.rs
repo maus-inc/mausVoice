@@ -234,6 +234,8 @@ pub struct BackupPreview {
     pub counts: BackupCountsView,
     pub database_schema_version: i64,
     pub database_schema_supported: bool,
+    pub archive_size_bytes: u64,
+    pub archive_modified_ms: u64,
     pub compatibility_warnings: Vec<String>,
     pub credential_issues: Vec<String>,
 }
