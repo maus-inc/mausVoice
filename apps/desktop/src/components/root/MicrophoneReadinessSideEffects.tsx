@@ -770,6 +770,7 @@ function useMicrophoneInputs() {
 
   return {
     enabled,
+    voiceActivationEnabled,
     prefsLoaded,
     prerollSeconds,
     lingerMs,
@@ -863,6 +864,7 @@ function usePreferencesFocusRefresh() {
 export const MicrophoneReadinessSideEffects = () => {
   const {
     enabled,
+    voiceActivationEnabled,
     prefsLoaded,
     prerollSeconds,
     lingerMs,
@@ -1005,7 +1007,7 @@ export const MicrophoneReadinessSideEffects = () => {
   // captured the old sample rate at start, so it must restart against the new
   // stream. Skip while recording and restart once the take ends.
   useVoiceActivationDeviceRebind(
-    enabled,
+    voiceActivationEnabled,
     prefsLoaded,
     preferredMicrophone,
     isRecording,

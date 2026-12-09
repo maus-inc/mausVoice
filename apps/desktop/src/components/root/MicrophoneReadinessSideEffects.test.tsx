@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => {
     emit: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     listen: vi.fn(() => Promise.resolve(() => undefined)),
     refreshCurrentUser: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    restartVoiceActivation: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     clearListeners: new Set<() => void>(),
   };
 });
@@ -99,6 +100,9 @@ vi.mock("@maus-inc/desktop-utils", () => ({
 }));
 vi.mock("../../actions/user-activity.actions", () => ({
   refreshCurrentUser: mocks.refreshCurrentUser,
+}));
+vi.mock("../../actions/voice-activation.actions", () => ({
+  restartVoiceActivationIfEnabled: mocks.restartVoiceActivation,
 }));
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.showSnackbar,
@@ -200,6 +204,7 @@ describe("MicrophoneReadinessSideEffects", () => {
     setState({
       userPrefs: {
         keepMicrophoneReady: false,
+        keepMicrophoneReady: false,
         voiceActivationEnabled: true,
         microphonePrerollSeconds: 0.5,
         microphoneLingerMs: 0,
@@ -255,6 +260,86 @@ describe("MicrophoneReadinessSideEffects", () => {
     expect(mocks.warmMicrophone.mock.calls[1][2]).toBe(
       "MacBook Pro Microphone",
     );
+  });
+
+  it("restarts the voice worker when the microphone changes while it is on", async () => {
+    // The worker captured the old device's sample rate at start, so a device
+    // change must restart it against the newly held stream.
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        preferredMicrophone: "Shure MV7",
+      },
+    });
+    await render();
+    expect(mocks.restartVoiceActivation).not.toHaveBeenCalled();
+
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        preferredMicrophone: "MacBook Pro Microphone",
+      },
+    });
+    await render();
+
+    expect(mocks.restartVoiceActivation).toHaveBeenCalledTimes(1);
+  });
+
+  it("defers the voice worker restart until the recording that holds the device ends", async () => {
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        preferredMicrophone: "Shure MV7",
+      },
+      activeRecordingMode: "dictation",
+    });
+    await render();
+
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        preferredMicrophone: "MacBook Pro Microphone",
+      },
+      activeRecordingMode: "dictation",
+    });
+    await render();
+    expect(mocks.restartVoiceActivation).not.toHaveBeenCalled();
+
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        preferredMicrophone: "MacBook Pro Microphone",
+      },
+      activeRecordingMode: null,
+    });
+    await render();
+
+    expect(mocks.restartVoiceActivation).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restart the voice worker for a keep-ready change alone", async () => {
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: true,
+        preferredMicrophone: "Shure MV7",
+      },
+    });
+    await render();
+
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: true,
+        preferredMicrophone: "MacBook Pro Microphone",
+      },
+    });
+    await render();
+
+    expect(mocks.restartVoiceActivation).not.toHaveBeenCalled();
   });
 
   it("opens with the configured pre-roll", async () => {
