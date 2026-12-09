@@ -134,6 +134,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         history = container.history.all()
     }
 
+    fun restoreHistoryEntry(entry: TranscriptEntry) {
+        container.history.add(entry)
+        history = container.history.all()
+    }
+
     fun clearHistory() {
         container.history.clear()
         history = container.history.all()

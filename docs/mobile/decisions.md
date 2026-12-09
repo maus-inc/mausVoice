@@ -57,3 +57,11 @@ Each entry records a decision, the evidence, the alternatives, the impact and ho
 - Alternatives: trust the desktop's claimed capabilities, or gate every incoming action behind the pairing alone.
 - Impact: a paired but compromised desktop cannot insert text or change settings until the user opts in. Sync follows the existing sync switch.
 - Reversal: remove `RemoteControlPolicy` only if the protocol grows a signed desktop-capability grant that the phone can verify.
+
+## 2026-12-09: Android visual system follows the desktop brand
+
+- Decision: Compose uses warm cream and onyx onyx surfaces, Satoshi for product text, and TAN Paradiso for the wordmark, onboarding headlines and screen titles. Spacing, radius and control sizing come from the shared `MvSpacing`, `MvShapes` and component tokens rather than Compose defaults.
+- Evidence: the desktop design uses the same palette, hairlines and display face. The Android screenshots at `artifacts/android-redesign` show both themes, and the onboarding pager, permission rows, Link panel and Settings controls read as one system.
+- Alternatives: Material 3 dynamic colour, a separate Android-only type scale, or a WebView shell. Dynamic colour would break brand contrast and the desktop match.
+- Impact: the Android app ships a display face it previously did not bundle. TAN Paradiso is WOFF2 in the shared package, so the Android resource is a TTF conversion of the same Regular style.
+- Reversal: switch `MvTypography` back to Satoshi and delete the TTF. The layouts do not depend on the display face.

@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mausvoice.mobile.BuildConfig
+import com.mausvoice.mobile.ui.components.MvBrandMark
 import com.mausvoice.mobile.ui.components.MvCard
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
@@ -40,6 +42,7 @@ import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvSettingsRow
 import com.mausvoice.mobile.ui.components.MvSliderRow
 import com.mausvoice.mobile.ui.components.MvToggleRow
+import com.mausvoice.mobile.ui.providerLabel
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
@@ -55,12 +58,40 @@ fun SettingsScreen(
     val overlay = viewModel.overlayPrefs
 
     MvScreen(title = "Settings", subtitle = "Dictation, desktop and privacy") {
+        MvCard {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                MvBrandMark(size = 52.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "mausVoice",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Version ${BuildConfig.VERSION_NAME}. Your keyboard stays yours.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             MvSectionLabel("Dictation")
             MvGroup {
                 MvSettingsRow(
                     title = "Provider and model",
-                    subtitle = "${dictation.providerId} · ${dictation.transcriptionModel}",
+                    subtitle = if (dictation.providerId.isBlank()) {
+                        "Choose a provider"
+                    } else {
+                        "${providerLabel(dictation.providerId)} · ${dictation.transcriptionModel}"
+                    },
                     icon = Icons.Outlined.Mic,
                     onClick = { onNavigate("provider") },
                 )
@@ -107,13 +138,14 @@ fun SettingsScreen(
                 MvDivider()
                 MvSliderRow(
                     title = "Size",
-                    valueText = "${overlay.sizeDp} dp",
+                    valueText = overlay.sizeDp.toString(),
                     value = overlay.sizeDp.toFloat(),
                     onValueChange = {
                         viewModel.saveOverlay(overlay.copy(sizeDp = it.toInt()))
                     },
                     valueRange = 44f..72f,
                     steps = 6,
+                    enabled = overlay.enabled,
                 )
                 MvDivider()
                 MvSliderRow(
@@ -124,6 +156,7 @@ fun SettingsScreen(
                         viewModel.saveOverlay(overlay.copy(opacity = it))
                     },
                     valueRange = 0.4f..1f,
+                    enabled = overlay.enabled,
                 )
                 MvDivider()
                 MvToggleRow(
@@ -219,22 +252,6 @@ fun SettingsScreen(
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                "mausVoice for Android",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary,
-            )
-            Text(
-                "Version 0.1.0. Your keyboard stays yours.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textDisabled,
-            )
-        }
     }
 
     if (showClearHistory) {

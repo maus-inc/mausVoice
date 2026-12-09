@@ -159,7 +159,12 @@ async function boot(args) {
       "-no-audio",
       "-no-boot-anim",
     ],
-    { cwd: repoRoot, detached: true, stdio: "ignore" },
+    {
+      cwd: repoRoot,
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, ANDROID_I_WANT_MY_TCG: "yes" },
+    },
   );
   child.unref();
   const serial = "emulator-5554";
@@ -227,6 +232,22 @@ function prepareDevice(serial) {
     "animator_duration_scale",
     "0",
   ]);
+  adbTarget(serial, [
+    "shell",
+    "settings",
+    "put",
+    "global",
+    "hide_error_dialogs",
+    "0",
+  ], { allowFailure: true });
+  adbTarget(serial, [
+    "shell",
+    "settings",
+    "put",
+    "secure",
+    "anr_show_background",
+    "0",
+  ], { allowFailure: true });
 }
 
 function install(serial) {
@@ -307,9 +328,35 @@ function launchPreview(serial, screen, theme) {
   return true;
 }
 
+function dumpUi(serial) {
+  return adbTarget(
+    serial,
+    ["exec-out", "uiautomator", "dump", "/dev/tty"],
+    { allowFailure: true, timeout: 60_000 },
+  ).stdout || "";
+}
+
+function dismissAnrIfVisible(serial) {
+  const focus = adbTarget(serial, ["shell", "dumpsys", "window"], {
+    allowFailure: true,
+  }).stdout;
+  if (!focus.includes("Application Not Responding")) return false;
+  const xml = dumpUi(serial);
+  const wait = xml.match(/text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  if (!wait) return false;
+  const x = Math.round((Number(wait[1]) + Number(wait[3])) / 2);
+  const y = Math.round((Number(wait[2]) + Number(wait[4])) / 2);
+  adbTarget(serial, ["shell", "input", "tap", String(x), String(y)], {
+    allowFailure: true,
+  });
+  console.log("Dismissed an Android ANR dialog.");
+  return true;
+}
+
 function waitForPreviewFocus(serial) {
   let focus = "";
-  for (let attempt = 0; attempt < 45; attempt += 1) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    dismissAnrIfVisible(serial);
     focus = adbTarget(serial, ["shell", "dumpsys", "window"], {
       allowFailure: true,
     }).stdout;
@@ -341,7 +388,21 @@ function captureScreen(serial, theme, screen, dir) {
     return `${label}: device is not awake`;
   if (!waitForPreviewFocus(serial))
     return `${label}: preview activity did not become focused`;
-  sleepSync(10_000);
+  let settled = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    sleepSync(attempt === 0 ? 12_000 : 6_000);
+    dismissAnrIfVisible(serial);
+    const xml = dumpUi(serial);
+    if (xml.includes("Application Not Responding")) continue;
+    const labels = [...xml.matchAll(/text="([^"]+)"/g)]
+      .map((match) => match[1].trim())
+      .filter((text) => text && !/^\d{1,2}:\d{2}$/.test(text));
+    if (labels.length >= 3) {
+      settled = true;
+      break;
+    }
+  }
+  if (!settled) return `${label}: preview never left the splash screen`;
   const png = screenshotPng(serial);
   if (!png) return `${label}: screenshot was empty or captured the splash`;
   writeFileSync(join(dir, `${screen}.png`), png);

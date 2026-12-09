@@ -8,7 +8,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -49,8 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -61,65 +64,77 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mausvoice.mobile.R
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import kotlin.math.PI
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MvScaffold(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     val colors = mvColors()
     Scaffold(
         containerColor = colors.level0,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(
+                        start = if (onBack != null) MvSpacing.xs else MvSpacing.lg,
+                        end = MvSpacing.sm,
+                        top = MvSpacing.sm,
+                        bottom = MvSpacing.sm,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = colors.textPrimary,
                         )
-                        if (subtitle != null) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                                maxLines = 2,
-                            )
-                        }
                     }
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "Back",
-                                tint = colors.textPrimary,
-                            )
-                        }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                        )
                     }
-                },
-                actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.level0),
-            )
+                }
+                actions()
+            }
         },
+        snackbarHost = snackbarHost,
     ) { padding ->
         content(padding)
     }
@@ -145,6 +160,136 @@ fun MvScreen(
         ) {
             content()
             Spacer(modifier = Modifier.height(MvSpacing.sm))
+        }
+    }
+}
+
+@Composable
+fun MvBrandMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(size * 0.24f)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .border(1.dp, mvColors().hairline, shape),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.mv_logo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+fun MvBrandLockup(modifier: Modifier = Modifier, markSize: androidx.compose.ui.unit.Dp = 34.dp) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+    ) {
+        MvBrandMark(markSize)
+        Text(
+            text = "mausVoice",
+            style = MaterialTheme.typography.headlineMedium,
+            color = mvColors().textPrimary,
+        )
+    }
+}
+
+@Composable
+fun MvSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = mvColors()
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = MvSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textSecondary,
+        )
+        if (actionLabel != null && onAction != null) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textPrimary,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button, onClick = onAction)
+                    .padding(horizontal = MvSpacing.xs, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun MvStat(value: String, label: String, modifier: Modifier = Modifier) {
+    val colors = mvColors()
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            color = colors.textPrimary,
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun MvFilterPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = mvColors()
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = if (selected) colors.textPrimary else Color.Transparent,
+            contentColor = if (selected) colors.level0 else colors.textSecondary,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, if (selected) Color.Transparent else colors.hairline),
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 36.dp)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -223,12 +368,14 @@ fun MvSettingsRow(
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (destructive) colors.destructive else colors.textSecondary,
-                modifier = Modifier.size(22.dp),
-            )
+            Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (destructive) colors.destructive else colors.textSecondary,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -283,12 +430,14 @@ fun MvToggleRow(
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(22.dp),
-            )
+            Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -327,16 +476,61 @@ fun MvPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    MvButtonBase(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        disabledContainerColor = mvColors().level2,
+        disabledContentColor = mvColors().textDisabled,
+    )
+}
+
+@Composable
+fun MvSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    MvButtonBase(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        containerColor = mvColors().level1,
+        contentColor = mvColors().textPrimary,
+        disabledContainerColor = mvColors().level1,
+        disabledContentColor = mvColors().textDisabled,
+        border = BorderStroke(1.dp, mvColors().hairline),
+    )
+}
+
+@Composable
+private fun MvButtonBase(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    disabledContainerColor: Color,
+    disabledContentColor: Color,
+    border: BorderStroke? = null,
+) {
     Button(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(52.dp),
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
+        border = border,
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = mvColors().level2,
-            disabledContentColor = mvColors().textDisabled,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = disabledContainerColor,
+            disabledContentColor = disabledContentColor,
         ),
     ) {
         Text(text = text, style = MaterialTheme.typography.labelLarge)
@@ -344,12 +538,21 @@ fun MvPrimaryButton(
 }
 
 @Composable
-fun MvTextButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+fun MvTextButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    color: Color? = null,
+) {
     TextButton(onClick = onClick, enabled = enabled) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) mvColors().textPrimary else mvColors().textDisabled,
+            color = when {
+                !enabled -> mvColors().textDisabled
+                color != null -> color
+                else -> mvColors().textPrimary
+            },
         )
     }
 }
@@ -366,6 +569,7 @@ fun MvTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     enabled: Boolean = true,
     keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+    leadingIcon: @Composable (() -> Unit)? = null,
 ) {
     val colors = mvColors()
     OutlinedTextField(
@@ -373,6 +577,7 @@ fun MvTextField(
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         label = { Text(label, style = MaterialTheme.typography.bodySmall) },
+        leadingIcon = leadingIcon,
         placeholder = placeholder?.let {
             { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textDisabled) }
         },
@@ -402,9 +607,10 @@ fun MvTextField(
 }
 
 @Composable
-fun MvStatusPill(text: String, active: Boolean) {
+fun MvStatusPill(text: String, active: Boolean, modifier: Modifier = Modifier) {
     val colors = mvColors()
     Surface(
+        modifier = modifier,
         color = colors.level2,
         shape = CircleShape,
     ) {
@@ -543,6 +749,7 @@ fun MvInlineNote(text: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MvSliderRow(
     title: String,
@@ -553,6 +760,7 @@ fun MvSliderRow(
     modifier: Modifier = Modifier,
     steps: Int = 0,
     icon: ImageVector? = null,
+    enabled: Boolean = true,
 ) {
     val colors = mvColors()
     Column(
@@ -591,12 +799,21 @@ fun MvSliderRow(
             onValueChange = onValueChange,
             valueRange = valueRange,
             steps = steps,
+            enabled = enabled,
             modifier = Modifier.padding(start = if (icon != null) 34.dp else 0.dp),
             colors = SliderDefaults.colors(
                 thumbColor = colors.textPrimary,
                 activeTrackColor = colors.accent,
                 inactiveTrackColor = colors.level3,
             ),
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(colors.textPrimary),
+                )
+            },
         )
     }
 }

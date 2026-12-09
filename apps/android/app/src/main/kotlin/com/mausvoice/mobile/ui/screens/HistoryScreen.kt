@@ -7,20 +7,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,15 +34,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvEmptyState
+import com.mausvoice.mobile.ui.components.MvFilterPill
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScaffold
 import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvTextField
+import com.mausvoice.mobile.ui.providerLabel
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,21 +54,35 @@ import java.time.format.DateTimeFormatter
 
 private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val dateFormatter = DateTimeFormatter.ofPattern("MMM d")
+private val filters = listOf("All", "Today", "This week")
 
 @Composable
 fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
-    val colors = mvColors()
     val clipboard = LocalClipboardManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    val entries = viewModel.history.filter {
-        query.isBlank() || it.text.contains(query, ignoreCase = true)
+    var filter by remember { mutableStateOf(0) }
+    val allEntries = viewModel.history
+    val now = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    val filtered = allEntries.filter { entry ->
+        val date = Instant.ofEpochMilli(entry.createdAtEpochMs).atZone(zone).toLocalDate()
+        val matchesTime = when (filter) {
+            1 -> date == now
+            2 -> !date.isBefore(now.minusDays(6))
+            else -> true
+        }
+        matchesTime && (query.isBlank() || entry.text.contains(query, ignoreCase = true))
     }
-    val grouped = entries.groupBy { dateLabel(it.createdAtEpochMs) }
+    val grouped = filtered.groupBy { dateLabel(it.createdAtEpochMs) }
+    val totalWords = allEntries.sumOf { wordCount(it.text) }
 
     MvScaffold(
         title = "History",
-        subtitle = "${viewModel.historyCount()} transcripts on this phone",
+        subtitle = "${allEntries.size} transcripts · ${formatCount(totalWords)} words",
         onBack = onBack,
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -76,16 +100,42 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                     onValueChange = { query = it },
                     label = "Search transcripts",
                     placeholder = "Search the words you said",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = mvColors().textSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
                 )
             }
-            if (entries.isEmpty()) {
+            item(key = "filters") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = MvSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+                ) {
+                    filters.forEachIndexed { index, label ->
+                        MvFilterPill(
+                            text = label,
+                            selected = filter == index,
+                            onClick = { filter = index },
+                        )
+                    }
+                }
+            }
+            if (filtered.isEmpty()) {
                 item(key = "empty") {
                     MvEmptyState(
-                        title = if (query.isBlank()) "No transcripts yet" else "No matches",
-                        body = if (query.isBlank()) {
+                        title = if (query.isBlank() && filter == 0) {
+                            "No transcripts yet"
+                        } else {
+                            "No matches"
+                        },
+                        body = if (query.isBlank() && filter == 0) {
                             "Dictate once and the transcript appears here. Incognito takes are never stored."
                         } else {
-                            "Try a different word or clear the search."
+                            "Try another filter or word, or clear the search."
                         },
                         icon = Icons.Outlined.History,
                     )
@@ -100,11 +150,25 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                             dayEntries.forEachIndexed { index, entry ->
                                 if (index > 0) MvDivider()
                                 HistoryRow(
-                                    text = entry.text,
-                                    time = timeLabel(entry.createdAtEpochMs),
-                                    source = "${entry.providerId} · ${entry.model}",
-                                    onCopy = { clipboard.setText(AnnotatedString(entry.text)) },
-                                    onDelete = { viewModel.deleteHistoryEntry(entry.id) },
+                                    entry = entry,
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(entry.text))
+                                        scope.launch { snackbar.showSnackbar("Copied transcript") }
+                                    },
+                                    onDelete = {
+                                        viewModel.deleteHistoryEntry(entry.id)
+                                        scope.launch {
+                                            val result = snackbar.showSnackbar(
+                                                message = "Transcript deleted",
+                                                actionLabel = "Undo",
+                                                withDismissAction = true,
+                                                duration = SnackbarDuration.Long,
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                viewModel.restoreHistoryEntry(entry)
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -117,9 +181,7 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
 
 @Composable
 private fun HistoryRow(
-    text: String,
-    time: String,
-    source: String,
+    entry: TranscriptEntry,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -136,14 +198,14 @@ private fun HistoryRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = text,
+                text = entry.text,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.textPrimary,
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "$time · $source",
+                text = "${timeLabel(entry.createdAtEpochMs)} · ${wordCount(entry.text)} words · ${providerLabel(entry.providerId)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
                 maxLines = 1,
@@ -168,6 +230,12 @@ private fun HistoryRow(
         }
     }
 }
+
+private fun wordCount(text: String): Int =
+    text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+
+private fun formatCount(value: Int): String =
+    if (value >= 1000) "%.1fk".format(value / 1000f) else value.toString()
 
 private fun dateLabel(epochMs: Long): String {
     val zone = ZoneId.systemDefault()

@@ -2,4 +2,5 @@
 <resources>
     <color name="mv_background">#F5F2ED</color>
     <color name="mv_launcher_background">#1A1712</color>
+    <color name="mv_splash">#141416</color>
 </resources>

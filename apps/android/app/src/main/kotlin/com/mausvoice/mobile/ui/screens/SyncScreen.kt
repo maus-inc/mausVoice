@@ -146,8 +146,8 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             onClick = { viewModel.syncNow() },
         )
 
-        MvInlineNote("Dictionary and replacements work in both directions. Chat is opt-in and reaches the desktop sync store, but desktop chat does not open it yet. Profile, providers, styles, history, usage, targets and agent records stay on the desktop.")
-        MvInlineNote("A phone and desktop can both edit the same record. The newer edit wins by stored timestamp and device id, and a deletion wins an exact tie. Every record carries an origin id and sequence, so replaying a batch is a no-op.")
+        MvInlineNote("Dictionary and replacements sync both ways. Chat sync is opt-in and one-way for now. Profile, providers, styles, history, usage and agent records stay on the desktop.")
+        MvInlineNote("If the phone and the desktop edit the same record, the newest edit wins and a deletion breaks a tie. Replaying a sync does not duplicate records.")
     }
 }
 

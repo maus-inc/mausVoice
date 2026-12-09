@@ -6,18 +6,20 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -40,9 +41,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.mausvoice.mobile.core.DictationStateName
-import com.mausvoice.mobile.data.PairedDesktop
-import com.mausvoice.mobile.link.DiscoveredHost
 import com.mausvoice.mobile.link.LinkConnection
+import com.mausvoice.mobile.link.LinkStatus
+import com.mausvoice.mobile.ui.components.MvBrandMark
 import com.mausvoice.mobile.ui.components.MvCard
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
@@ -70,13 +71,14 @@ private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NE
 private const val API_LOCAL_NETWORK = 37
 
 @Composable
-fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
+fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
     val colors = mvColors()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val status by viewModel.linkStatus.collectAsStateWithLifecycle()
     val hosts by viewModel.discoveryHosts.collectAsStateWithLifecycle()
     val pairing = status.pairing
+    val connected = status.connection is LinkConnection.Connected
 
     var host by remember(pairing?.host) { mutableStateOf(pairing?.host ?: "") }
     var port by remember(pairing?.port) { mutableStateOf((pairing?.port ?: 8765).toString()) }
@@ -107,68 +109,31 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Desktop link",
-        subtitle = "Pair once, then sync over the local network",
+        subtitle = "Pair once, then stay in sync on your network",
         onBack = onBack,
     ) {
-        MvCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = pairing?.deviceName ?: "No desktop paired",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
+        if (pairing != null) {
+            PairedDesktopPanel(
+                connected = connected,
+                connection = status.connection,
+                pairingName = pairing.deviceName,
+                host = "${pairing.host}:${pairing.port}",
+                lastSeen = pairing.lastSeenAt?.let(::formatInstant) ?: "Not yet this session",
+                scopes = pairing.scopes,
+                fingerprint = pairing.tlsFingerprintSha256,
+                onCopyFingerprint = {
+                    clipboard.setText(
+                        AnnotatedString(pairing.tlsFingerprintSha256.chunked(2).joinToString(":")),
                     )
-                    Text(
-                        text = when (val connection = status.connection) {
-                            is LinkConnection.Connected -> "Connected"
-                            is LinkConnection.Connecting -> "Connecting"
-                            is LinkConnection.Failed -> connection.message
-                            is LinkConnection.Disconnected -> "Not connected"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                MvStatusPill(
-                    text = if (status.connection is LinkConnection.Connected) "Live" else "Offline",
-                    active = status.connection is LinkConnection.Connected,
-                )
-            }
-            if (pairing != null) {
-                Column(
-                    modifier = Modifier.padding(top = MvSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    DetailRow("Host", "${pairing.host}:${pairing.port}")
-                    DetailRow("Certificate", formatFingerprint(pairing.tlsFingerprintSha256))
-                    DetailRow("Paired", formatInstant(pairing.pairedAt))
-                    pairing.lastSeenAt?.let { DetailRow("Last seen", formatInstant(it)) }
-                    DetailRow("Scopes", pairing.scopes.joinToString(", ").ifBlank { "none" })
-                }
-                Row(
-                    modifier = Modifier.padding(top = MvSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                ) {
-                    MvTextButton(
-                        text = "Copy fingerprint",
-                        onClick = {
-                            clipboard.setText(
-                                AnnotatedString(
-                                    pairing.tlsFingerprintSha256.chunked(2).joinToString(":"),
-                                ),
-                            )
-                        },
-                    )
-                    MvTextButton(text = "Sync now", onClick = { viewModel.syncNow() })
-                }
+                },
+                onSync = { viewModel.syncNow() },
+            )
+
+            MvSectionLabel("This desktop can")
+            MvGroup {
                 MvToggleRow(
-                    title = "Desktop can send text to this phone",
-                    subtitle = "Desktop-to-phone: insert a transcript into the focused field.",
+                    title = "Send text to this phone",
+                    subtitle = "The desktop can insert a transcript into the field you are editing.",
                     checked = viewModel.remoteControlPrefs.allowTextDelivery,
                     onCheckedChange = {
                         viewModel.saveRemoteControl(
@@ -176,9 +141,10 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                         )
                     },
                 )
+                MvDivider()
                 MvToggleRow(
-                    title = "Desktop can change this phone's settings",
-                    subtitle = "Desktop-to-phone: language, style and overlay preferences.",
+                    title = "Change phone settings",
+                    subtitle = "Language, style and overlay preferences.",
                     checked = viewModel.remoteControlPrefs.allowSettings,
                     onCheckedChange = {
                         viewModel.saveRemoteControl(
@@ -186,60 +152,31 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                         )
                     },
                 )
-                MvSectionLabel("Control the desktop")
-                Text(
-                    text = "Phone-to-desktop. These actions need the desktop's dictation.control and settings scopes. The desktop confirms every state change before this screen shows it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-                val remote = status.remoteDictation
-                val remoteActive = remote.state == DictationStateName.RECORDING ||
-                    remote.state == DictationStateName.TRANSCRIBING ||
-                    remote.state == DictationStateName.POST_PROCESSING ||
-                    remote.state == DictationStateName.INSERTING
-                val remoteBusy = remoteActive || remote.state == DictationStateName.PENDING
-                DetailRow("Desktop state", remoteStateLabel(remote.state))
-                remote.finalText?.takeIf { it.isNotBlank() }?.let {
-                    MvInlineNote("Desktop transcript: $it")
-                }
-                remote.error?.let { MvInlineNote(it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                    MvTextButton(
-                        text = "Start dictation",
-                        enabled = status.connection is LinkConnection.Connected && !remoteBusy,
-                        onClick = { viewModel.startDesktopDictation() },
-                    )
-                    MvTextButton(
-                        text = "Stop",
-                        enabled = status.connection is LinkConnection.Connected && remoteActive,
-                        onClick = { viewModel.cancelDesktopDictation() },
-                    )
-                    MvTextButton(
-                        text = "Read settings",
-                        enabled = status.connection is LinkConnection.Connected &&
-                            !status.remoteSettingsPending,
-                        onClick = { viewModel.requestDesktopSettings() },
-                    )
-                }
-                val desktopIncognito = status.remoteSettings["dictation.incognito"] == "true"
-                MvToggleRow(
-                    title = "Desktop incognito",
-                    subtitle = "Changes the paired desktop setting. Read it first.",
-                    checked = desktopIncognito,
-                    enabled = status.connection is LinkConnection.Connected &&
-                        !status.remoteSettingsPending,
-                    onCheckedChange = { checked ->
-                        viewModel.updateDesktopSettings(
-                            mapOf("dictation.incognito" to JsonPrimitive(checked)),
-                        )
-                    },
-                )
-                status.remoteSettingsError?.let { MvInlineNote(it) }
-                MvTextButton(text = "Forget this pairing", onClick = { showRevoke = true })
             }
-        }
 
-        if (pairing == null) {
+            MvSectionLabel("Control the desktop")
+            RemoteControlPanel(viewModel = viewModel, status = status, connected = connected)
+        } else {
+            PairingIntro()
+            PairingCodePanel(
+                code = pairingCode,
+                onCodeChange = { pairingCode = it },
+                busy = viewModel.pairingBusy,
+                error = viewModel.pairingError,
+                fingerprint = viewModel.pairingFingerprint,
+                onScan = {
+                    scanner.launch(
+                        ScanOptions().apply {
+                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            setPrompt("Scan the mausVoice pairing code")
+                            setBeepEnabled(false)
+                            setOrientationLocked(false)
+                        },
+                    )
+                },
+                onPairCode = { viewModel.pairWithQr(pairingCode.trim()) },
+            )
+
             if (hosts.isNotEmpty()) {
                 MvSectionLabel("Found on this network")
                 MvGroup {
@@ -258,7 +195,7 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 }
             }
 
-            MvSectionLabel("Pair with a PIN")
+            MvSectionLabel("Enter a PIN instead")
             MvGroup {
                 Column(
                     modifier = Modifier.padding(MvSpacing.lg),
@@ -287,122 +224,83 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     )
                     if (viewModel.pairingFingerprint != null) {
                         MvInlineNote(
-                            "Certificate ${viewModel.pairingFingerprint}. Compare it with the fingerprint on the desktop Link screen. If they differ, forget the pairing.",
+                            "Certificate ${viewModel.pairingFingerprint}. Compare it with the desktop's Link screen. If they differ, do not pair.",
                         )
                     }
                     if (viewModel.pairingError != null) {
                         MvInlineNote(viewModel.pairingError ?: "")
                     }
                     MvPrimaryButton(
-                        text = if (viewModel.pairingBusy) "Pairing…" else "Pair",
+                        text = if (viewModel.pairingBusy) "Pairing" else "Pair with PIN",
                         enabled = !viewModel.pairingBusy &&
                             host.isNotBlank() &&
                             pin.length == 6 &&
                             port.toIntOrNull() != null,
-                        onClick = {
-                            viewModel.pair(host.trim(), port.toIntOrNull() ?: 0, pin)
-                        },
-                    )
-                }
-            }
-
-            MvSectionLabel("Pair with a QR code")
-            MvGroup {
-                Column(
-                    modifier = Modifier.padding(MvSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
-                ) {
-                    Text(
-                        "Scan the code shown by the desktop, or paste the code text if the camera is unavailable.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MvPrimaryButton(
-                            text = "Scan QR code",
-                            modifier = Modifier.weight(1f),
-                            enabled = !viewModel.pairingBusy,
-                            onClick = {
-                                scanner.launch(
-                                    ScanOptions().apply {
-                                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                        setPrompt("Scan the mausVoice pairing code")
-                                        setBeepEnabled(false)
-                                        setOrientationLocked(false)
-                                    },
-                                )
-                            },
-                        )
-                        IconButton(onClick = {
-                            scanner.launch(
-                                ScanOptions().apply {
-                                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    setPrompt("Scan the mausVoice pairing code")
-                                    setBeepEnabled(false)
-                                },
-                            )
-                        }) {
-                            Icon(
-                                imageVector = Icons.Outlined.QrCodeScanner,
-                                contentDescription = "Scan pairing QR code",
-                                tint = colors.textSecondary,
-                            )
-                        }
-                    }
-                    MvTextField(
-                        value = pairingCode,
-                        onValueChange = { pairingCode = it },
-                        label = "Pairing code",
-                        placeholder = "mausvoice://pair?host=…",
-                        singleLine = false,
-                        minLines = 2,
-                    )
-                    MvTextButton(
-                        text = "Pair with code",
-                        enabled = pairingCode.startsWith("mausvoice://pair"),
-                        onClick = { viewModel.pairWithQr(pairingCode.trim()) },
+                        onClick = { viewModel.pair(host.trim(), port.toIntOrNull() ?: 0, pin) },
                     )
                 }
             }
         }
 
         if (Build.VERSION.SDK_INT >= API_LOCAL_NETWORK) {
-            MvInlineNote("Android 17 requires local network access for direct LAN discovery and pairing. mausVoice asks only when you open this screen, and the permission is not used for any other feature.")
+            MvInlineNote("Android 17 asks for local network access only on this screen, for discovery and pairing.")
         }
 
         MvSectionLabel("Security")
-        MvCard {
-            MvInlineNote("Pairing derives a proof from the PIN, so the PIN never crosses the network. The desktop certificate is pinned after pairing, and every later session must present the same fingerprint.")
-            MvInlineNote("The desktop can ask this phone to start dictating. Android requires the phone to be visible for a microphone foreground service, so mausVoice posts a notification and starts only when you tap it.")
-            MvInlineNote("Forgetting a pairing deletes the credential on this phone. It does not revoke the phone on the desktop. Open the desktop's Link settings to revoke this device there.")
+        MvGroup {
+            Column(
+                modifier = Modifier.padding(MvSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+            ) {
+                MvInlineNote("The PIN never crosses the network. The desktop certificate is pinned, and every later session must present the same fingerprint.")
+                MvInlineNote("The desktop can ask this phone to start dictating. Android requires a visible microphone session, so mausVoice posts a notification and starts only when you tap it.")
+                if (pairing != null) {
+                    MvInlineNote("Forgetting this pairing deletes the credential here. Revoke the phone on the desktop as well.")
+                }
+            }
+        }
+
+        if (pairing != null) {
+            MvSectionLabel("This pairing")
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    Text(
+                        text = "Forget this pairing deletes the credential from this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    MvTextButton(
+                        text = "Forget this pairing",
+                        color = colors.destructive,
+                        onClick = { showRevoke = true },
+                    )
+                }
+            }
         }
 
         if (status.lastError != null) {
             MvInlineNote(status.lastError ?: "")
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-        ) {
-            MvTextButton(text = "Open network settings", onClick = {
+        MvTextButton(
+            text = "Open Wi-Fi settings",
+            onClick = {
                 context.startActivity(
                     android.content.Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-            })
-        }
+            },
+        )
     }
 
     if (showRevoke) {
         AlertDialog(
             onDismissRequest = { showRevoke = false },
             title = { Text("Forget this pairing?") },
-            text = { Text("This deletes the credential from this phone. It does not revoke the phone on the desktop. To do that, open the desktop's Link settings and revoke this device there.") },
+            text = { Text("This deletes the credential from this phone. It does not revoke the phone on the desktop. Open the desktop's Link settings to revoke this device there.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.unpair()
@@ -422,6 +320,234 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 }
 
 @Composable
+private fun PairedDesktopPanel(
+    connected: Boolean,
+    connection: LinkConnection,
+    pairingName: String,
+    host: String,
+    lastSeen: String,
+    scopes: Set<String>,
+    fingerprint: String,
+    onCopyFingerprint: () -> Unit,
+    onSync: () -> Unit,
+) {
+    val colors = mvColors()
+    MvCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(MvSpacing.lg)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MvBrandMark(size = 44.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = pairingName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = when (connection) {
+                        is LinkConnection.Connected -> "Connected on your network"
+                        is LinkConnection.Connecting -> "Connecting"
+                        is LinkConnection.Failed -> connection.message
+                        is LinkConnection.Disconnected -> "Offline"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+            MvStatusPill(text = if (connected) "Live" else "Offline", active = connected)
+        }
+        Spacer(modifier = Modifier.size(MvSpacing.md))
+        DetailRow("Address", host)
+        DetailRow("Last seen", lastSeen)
+        DetailRow("Allowed", scopeLabels(scopes))
+        Row(
+            modifier = Modifier.padding(top = MvSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MvTextButton(text = "Sync now", onClick = onSync, enabled = connected)
+            MvTextButton(text = "Copy certificate", onClick = onCopyFingerprint)
+        }
+        Text(
+            text = "Certificate ${fingerprint.take(24)}...",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textDisabled,
+            modifier = Modifier.padding(top = MvSpacing.xs),
+        )
+    }
+}
+
+@Composable
+private fun PairingIntro() {
+    val colors = mvColors()
+    MvCard {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MvBrandMark(size = 52.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Bring your desktop with you",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Open Link settings on the desktop, then scan the code it shows.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.size(MvSpacing.md))
+        StepLine("1", "Open Link on your desktop")
+        StepLine("2", "Scan the code shown there")
+        StepLine("3", "Compare the certificate, then approve")
+    }
+}
+
+@Composable
+private fun StepLine(number: String, label: String) {
+    val colors = mvColors()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            color = colors.level2,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.size(24.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = number,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                )
+            }
+        }
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
+    }
+}
+
+@Composable
+private fun PairingCodePanel(
+    code: String,
+    onCodeChange: (String) -> Unit,
+    busy: Boolean,
+    error: String?,
+    fingerprint: String?,
+    onScan: () -> Unit,
+    onPairCode: () -> Unit,
+) {
+    val colors = mvColors()
+    MvSectionLabel("Scan the code")
+    MvGroup {
+        Column(
+            modifier = Modifier.padding(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(26.dp),
+                )
+                Text(
+                    text = "Point the camera at the pairing code on your desktop.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            MvPrimaryButton(text = "Scan QR code", enabled = !busy, onClick = onScan)
+            MvTextField(
+                value = code,
+                onValueChange = onCodeChange,
+                label = "Or paste the code",
+                placeholder = "mausvoice://pair?host=...",
+                singleLine = false,
+                minLines = 2,
+            )
+            MvTextButton(
+                text = "Pair with pasted code",
+                enabled = code.startsWith("mausvoice://pair") && !busy,
+                onClick = onPairCode,
+            )
+            if (fingerprint != null) {
+                MvInlineNote("Desktop certificate $fingerprint. Compare it before you approve.")
+            }
+            if (error != null) {
+                MvInlineNote(error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteControlPanel(
+    viewModel: AppViewModel,
+    status: LinkStatus,
+    connected: Boolean,
+) {
+    val colors = mvColors()
+    val remote = status.remoteDictation
+    val remoteActive = remote.state == DictationStateName.RECORDING ||
+        remote.state == DictationStateName.TRANSCRIBING ||
+        remote.state == DictationStateName.POST_PROCESSING ||
+        remote.state == DictationStateName.INSERTING
+    val remoteBusy = remoteActive || remote.state == DictationStateName.PENDING
+    val desktopIncognito = status.remoteSettings["dictation.incognito"] == "true"
+    MvGroup {
+        Column(
+            modifier = Modifier.padding(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        ) {
+            DetailRow("Desktop state", remoteStateLabel(remote.state))
+            remote.finalText?.takeIf { it.isNotBlank() }?.let {
+                MvInlineNote("Desktop transcript: $it")
+            }
+            remote.error?.let { MvInlineNote(it) }
+            if (remoteActive) {
+                MvPrimaryButton(text = "Stop desktop dictation", onClick = {
+                    viewModel.cancelDesktopDictation()
+                })
+            } else {
+                MvPrimaryButton(
+                    text = "Start desktop dictation",
+                    enabled = connected && !remoteBusy,
+                    onClick = { viewModel.startDesktopDictation() },
+                )
+            }
+            MvTextButton(
+                text = "Refresh desktop state",
+                enabled = connected && !status.remoteSettingsPending,
+                onClick = { viewModel.requestDesktopSettings() },
+            )
+            MvToggleRow(
+                title = "Desktop incognito",
+                subtitle = "Changes the paired desktop setting. Refresh the state first.",
+                checked = desktopIncognito,
+                enabled = connected && !status.remoteSettingsPending,
+                onCheckedChange = { checked ->
+                    viewModel.updateDesktopSettings(
+                        mapOf("dictation.incognito" to JsonPrimitive(checked)),
+                    )
+                },
+            )
+            status.remoteSettingsError?.let { MvInlineNote(it) }
+        }
+    }
+}
+
+@Composable
 private fun DetailRow(label: String, value: String) {
     val colors = mvColors()
     Row(
@@ -434,12 +560,22 @@ private fun DetailRow(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             color = colors.textPrimary,
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.padding(start = MvSpacing.sm),
         )
     }
 }
 
-private fun formatFingerprint(fingerprint: String): String =
-    fingerprint.uppercase().chunked(4).joinToString(" ")
+private fun scopeLabels(scopes: Set<String>): String {
+    val labels = scopes.mapNotNull {
+        when (it) {
+            "dictation.control" -> "dictation"
+            "settings.read" -> "read settings"
+            "settings.write" -> "change settings"
+            else -> null
+        }
+    }
+    return labels.joinToString(", ").ifBlank { "none" }
+}
 
 private fun remoteStateLabel(state: DictationStateName): String = when (state) {
     DictationStateName.PENDING -> "Starting"

@@ -3,6 +3,7 @@ package com.mausvoice.mobile.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,24 +21,29 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,21 +52,28 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mausvoice.mobile.core.DictationState
+import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.dictation.DictationBus
 import com.mausvoice.mobile.dictation.DictationSnapshot
-import com.mausvoice.mobile.service.DictationService
 import com.mausvoice.mobile.link.LinkConnection
+import com.mausvoice.mobile.service.DictationService
+import com.mausvoice.mobile.ui.components.MvBrandLockup
+import com.mausvoice.mobile.ui.components.MvBrandMark
 import com.mausvoice.mobile.ui.components.MvCard
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
-import com.mausvoice.mobile.ui.components.MvScaffold
-import com.mausvoice.mobile.ui.components.MvSectionLabel
-import com.mausvoice.mobile.ui.components.MvSettingsRow
+import com.mausvoice.mobile.ui.components.MvSectionHeader
+import com.mausvoice.mobile.ui.components.MvStat
 import com.mausvoice.mobile.ui.components.MvStatusPill
 import com.mausvoice.mobile.ui.components.MvTextButton
+import com.mausvoice.mobile.ui.components.MvWaveform
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Composable
 fun HomeScreen(
@@ -75,6 +88,8 @@ fun HomeScreen(
     val colors = mvColors()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val snapshot by viewModel.dictation.collectAsStateWithLifecycle()
     val link by viewModel.linkStatus.collectAsStateWithLifecycle()
     val recording = snapshot.state is DictationState.Recording
@@ -88,10 +103,20 @@ fun HomeScreen(
     ) == PackageManager.PERMISSION_GRANTED
     val accessibilityGranted = viewModel.accessibilityEnabled()
     val providerReady = viewModel.apiKey(viewModel.dictationPrefs.providerId).isNotBlank()
+    val readyCount = listOf(microphoneGranted, accessibilityGranted, providerReady).count { it }
+    val connection = link.connection
+    val linkLabel = when (connection) {
+        is LinkConnection.Connected -> "Linked"
+        is LinkConnection.Connecting -> "Linking"
+        is LinkConnection.Failed -> "Offline"
+        is LinkConnection.Disconnected -> "Not linked"
+    }
+    val connected = connection is LinkConnection.Connected
+    val recent = viewModel.history.take(2)
 
-    MvScaffold(
-        title = "mausVoice",
-        subtitle = "Your desktop voice, on your phone.",
+    Scaffold(
+        containerColor = colors.level0,
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -99,7 +124,7 @@ fun HomeScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MvSpacing.lg)
-                .padding(bottom = MvSpacing.xl),
+                .padding(top = MvSpacing.xs, bottom = MvSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(MvSpacing.lg),
         ) {
             Row(
@@ -107,38 +132,31 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                MvBrandLockup()
                 MvStatusPill(
-                    text = when (val connection = link.connection) {
-                        is LinkConnection.Connected -> "Desktop linked"
-                        is LinkConnection.Connecting -> "Connecting"
-                        is LinkConnection.Failed -> "Desktop offline"
-                        is LinkConnection.Disconnected -> "Desktop not linked"
-                    },
-                    active = link.connection is LinkConnection.Connected,
-                )
-                Text(
-                    text = viewModel.deviceName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    modifier = Modifier.weight(1f).padding(start = MvSpacing.sm),
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = linkLabel,
+                    active = connected,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Desktop link, $linkLabel" }
+                        .clickable(role = Role.Button, onClick = onOpenLink),
                 )
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
+                    .clip(MaterialTheme.shapes.extraLarge)
                     .background(colors.level1)
-                    .padding(vertical = MvSpacing.xl, horizontal = MvSpacing.lg),
+                    .border(1.dp, colors.hairline, MaterialTheme.shapes.extraLarge)
+                    .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.xl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
             ) {
                 Text(
                     text = statusTitle(snapshot.state),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.displayMedium,
                     color = colors.textPrimary,
                     textAlign = TextAlign.Center,
                 )
@@ -148,36 +166,59 @@ fun HomeScreen(
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(modifier = Modifier.height(MvSpacing.sm))
                 Box(
                     modifier = Modifier
-                        .size(104.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .clickable(
-                            role = Role.Button,
-                            enabled = !busy,
-                            onClick = {
-                                if (recording) onStopDictation() else onStartDictation()
-                            },
-                        ),
+                        .padding(top = MvSpacing.sm)
+                        .size(148.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (recording) Icons.Outlined.Stop else Icons.Outlined.Mic,
-                        contentDescription = if (recording) {
-                            "Stop dictation"
-                        } else {
-                            "Start dictation"
-                        },
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp),
+                    if (recording) {
+                        Box(
+                            modifier = Modifier
+                                .size(148.dp)
+                                .border(1.dp, colors.accent, CircleShape),
+                        )
+                    }
+                    MvBrandMark(
+                        size = 112.dp,
+                        modifier = Modifier
+                            .semantics {
+                                contentDescription = when {
+                                    recording -> "Stop dictation"
+                                    busy -> "Working"
+                                    else -> "Start dictation"
+                                }
+                            }
+                            .clickable(
+                                role = Role.Button,
+                                enabled = !busy,
+                                onClick = {
+                                    if (recording) onStopDictation() else onStartDictation()
+                                },
+                            ),
                     )
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(132.dp),
+                            color = colors.accent,
+                            trackColor = colors.level3,
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
                 Text(
-                    text = if (recording) "Tap to stop" else "Tap to dictate",
+                    text = when {
+                        recording -> "Tap to stop"
+                        busy -> "Working"
+                        else -> "Tap to dictate"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.textSecondary,
+                )
+                MvWaveform(
+                    active = recording,
+                    modifier = Modifier.height(32.dp),
+                    bars = 28,
                 )
                 if (snapshot.errorMessage != null) {
                     MvInlineNote(snapshot.errorMessage ?: "")
@@ -186,22 +227,21 @@ fun HomeScreen(
                 }
             }
 
-            val transcript = snapshot.finalText
-                ?: viewModel.history.firstOrNull()?.text
             if (snapshot.awaitingReview && snapshot.finalText != null) {
                 val pending = snapshot.finalText ?: ""
                 MvCard {
                     Text(
                         text = "Review before insert",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = colors.textPrimary,
                     )
+                    Spacer(modifier = Modifier.height(MvSpacing.sm))
                     Text(
                         text = pending,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.textPrimary,
                     )
-                    Spacer(modifier = Modifier.height(MvSpacing.sm))
+                    Spacer(modifier = Modifier.height(MvSpacing.md))
                     MvPrimaryButton(
                         text = "Insert into the field",
                         onClick = {
@@ -249,195 +289,251 @@ fun HomeScreen(
                     }
                 }
             }
-            if (transcript != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+
+            StatsStrip(entries = viewModel.history)
+
+            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+                MvSectionHeader(
+                    title = "Recent",
+                    actionLabel = if (viewModel.history.isEmpty()) null else "View all",
+                    onAction = onOpenHistory,
+                )
+                if (recent.isEmpty()) {
+                    MvCard {
+                        Text(
+                            text = "Nothing here yet",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "Your first transcript lands here. Incognito takes stay out of history.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                } else {
+                    MvCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                        recent.forEachIndexed { index, entry ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = MvSpacing.lg)
+                                        .height(1.dp)
+                                        .background(colors.hairline),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button, onClick = onOpenHistory)
+                                    .padding(start = MvSpacing.lg, end = MvSpacing.xs, top = 14.dp, bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = entry.text,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${relativeDay(entry.createdAtEpochMs)} · ${wordCount(entry.text)} words",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable(role = Role.Button) {
+                                            clipboard.setText(AnnotatedString(entry.text))
+                                            scope.launch { snackbar.showSnackbar("Copied transcript") }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = "Copy transcript",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (readyCount < 3) {
+                SetupCard(
+                    readyCount = readyCount,
+                    microphoneGranted = microphoneGranted,
+                    accessibilityGranted = accessibilityGranted,
+                    providerReady = providerReady,
+                    onFinish = onOpenPermissions,
+                    onOpenSettings = onOpenSettings,
+                )
+            }
+
+            if (!connected) {
+                MvCard {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MvSectionLabel("Last transcript")
-                        Row(
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(role = Role.Button) {
-                                    clipboard.setText(AnnotatedString(transcript))
-                                }
-                                .padding(horizontal = MvSpacing.sm, vertical = MvSpacing.xs),
-                            horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp),
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Use it with your desktop",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.textPrimary,
                             )
                             Text(
-                                "Copy",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Pair once and this phone follows the same dictionary and styles.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
                         }
                     }
-                    MvCard {
-                        Text(
-                            text = transcript,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textPrimary,
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(MvSpacing.sm))
+                    MvTextButton(text = "Open desktop link", onClick = onOpenLink)
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                MvSectionLabel("Setup")
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                    SetupRow(
-                        title = "Microphone",
-                        body = if (microphoneGranted) {
-                            "Ready. Recording runs in a visible foreground service."
-                        } else {
-                            "mausVoice needs the microphone only while you record."
-                        },
-                        ready = microphoneGranted,
-                        action = if (microphoneGranted) null else "Open permissions",
-                        onAction = onOpenPermissions,
-                    )
-                    SetupRow(
-                        title = "Floating control",
-                        body = if (accessibilityGranted) {
-                            "Active above supported text fields. Your keyboard is untouched."
-                        } else {
-                            "Turn on the mausVoice field helper so the control can appear."
-                        },
-                        ready = accessibilityGranted,
-                        action = if (accessibilityGranted) null else "Open permissions",
-                        onAction = onOpenPermissions,
-                    )
-                    SetupRow(
-                        title = "Provider",
-                        body = if (providerReady) {
-                            "${viewModel.dictationPrefs.providerId} is configured."
-                        } else {
-                            "Add an API key so dictation can transcribe."
-                        },
-                        ready = providerReady,
-                        action = if (providerReady) null else "Open settings",
-                        onAction = onOpenSettings,
-                    )
-                }
-            }
-
-            MvCard {
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xs)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Keyboard,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            "Your keyboard stays yours",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                        )
-                    }
-                    Text(
-                        "mausVoice never becomes or replaces your keyboard. The floating control sits beside the field you are editing, and you can drag it anywhere.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                MvSectionLabel("Go to")
-                Column {
-                    MvSettingsRow(
-                        title = "History",
-                        subtitle = "${viewModel.historyCount()} transcripts stored on this phone",
-                        icon = Icons.Outlined.History,
-                        onClick = onOpenHistory,
-                    )
-                    MvSettingsRow(
-                        title = "Desktop link",
-                        subtitle = "Pair, sync and remote control",
-                        icon = Icons.Outlined.Link,
-                        onClick = onOpenLink,
-                    )
-                    MvSettingsRow(
-                        title = "Settings",
-                        subtitle = "Providers, styles and privacy",
-                        icon = Icons.Outlined.Settings,
-                        onClick = onOpenSettings,
-                    )
-                }
-            }
-
-            if (!microphoneGranted || !accessibilityGranted) {
-                MvPrimaryButton(
-                    text = "Finish setup",
-                    onClick = onOpenPermissions,
-                )
-            }
+            Text(
+                text = "Your keyboard stays yours.",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textDisabled,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
 
 @Composable
-private fun SetupRow(
-    title: String,
-    body: String,
-    ready: Boolean,
-    action: String?,
-    onAction: () -> Unit,
+private fun StatsStrip(entries: List<TranscriptEntry>) {
+    val colors = mvColors()
+    val today = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    val todayCount = entries.count {
+        Instant.ofEpochMilli(it.createdAtEpochMs).atZone(zone).toLocalDate() == today
+    }
+    val words = entries.sumOf { wordCount(it.text) }
+    val streak = dayStreak(entries, today, zone)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.level1,
+        shape = MaterialTheme.shapes.large,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.hairline),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MvStat(value = todayCount.toString(), label = "Today", modifier = Modifier.weight(1f))
+            StatDivider()
+            MvStat(value = formatCount(words), label = "Words", modifier = Modifier.weight(1f))
+            StatDivider()
+            MvStat(value = streak.toString(), label = "Day streak", modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun StatDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = MvSpacing.xs)
+            .size(width = 1.dp, height = 30.dp)
+            .background(mvColors().hairline),
+    )
+}
+
+@Composable
+private fun SetupCard(
+    readyCount: Int,
+    microphoneGranted: Boolean,
+    accessibilityGranted: Boolean,
+    providerReady: Boolean,
+    onFinish: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val colors = mvColors()
+    MvCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Finish setup",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "$readyCount of 3",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        Spacer(modifier = Modifier.height(MvSpacing.sm))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(3) { index ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(if (index < readyCount) colors.textPrimary else colors.level3),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(MvSpacing.md))
+        SetupLine("Microphone", microphoneGranted)
+        SetupLine("Floating control", accessibilityGranted)
+        SetupLine("Provider key", providerReady)
+        Spacer(modifier = Modifier.height(MvSpacing.sm))
+        if (!microphoneGranted || !accessibilityGranted) {
+            MvPrimaryButton(text = "Open permissions", onClick = onFinish)
+        } else {
+            MvPrimaryButton(text = "Add a provider key", onClick = onOpenSettings)
+        }
+    }
+}
+
+@Composable
+private fun SetupLine(label: String, ready: Boolean) {
+    val colors = mvColors()
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(colors.level1)
-            .padding(MvSpacing.lg),
-        horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
-        verticalAlignment = Alignment.Top,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = if (ready) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
             contentDescription = null,
             tint = if (ready) colors.textPrimary else colors.textDisabled,
-            modifier = Modifier.size(20.dp).padding(top = 2.dp),
+            modifier = Modifier.size(17.dp),
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-            if (action != null) {
-                Text(
-                    text = action,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textPrimary,
-                    modifier = Modifier
-                        .padding(top = MvSpacing.xs)
-                        .clip(MaterialTheme.shapes.extraSmall)
-                        .clickable(role = Role.Button, onClick = onAction)
-                        .padding(vertical = 2.dp),
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (ready) colors.textPrimary else colors.textSecondary,
+            fontWeight = if (ready) FontWeight.Medium else FontWeight.Normal,
+        )
     }
 }
 
@@ -453,12 +549,46 @@ private fun statusTitle(state: DictationState): String = when (state) {
 }
 
 private fun statusBody(state: DictationState): String = when (state) {
-    is DictationState.Idle -> "Tap the microphone, speak, then tap to stop."
-    is DictationState.Recording -> "Speak naturally. Tap the stop button when you are finished."
+    is DictationState.Idle -> "Speak naturally. mausVoice writes it where you were typing."
+    is DictationState.Recording -> "Speak naturally. Tap when you are finished."
     is DictationState.Transcribing -> "Sending the take to your configured provider."
     is DictationState.PostProcessing -> "Rewriting the transcript with your style prompt."
     is DictationState.Inserting -> "Placing the text in the field you were editing."
-    is DictationState.Done -> "The transcript is in your history and, when a field was active, inserted."
-    is DictationState.Cancelled -> "Nothing was inserted. Your recording was discarded."
-    is DictationState.Error -> "The last take did not complete. Check the provider and permissions."
+    is DictationState.Done -> "Saved to history and inserted when a field was active."
+    is DictationState.Cancelled -> "Nothing was inserted. The recording was discarded."
+    is DictationState.Error -> "The last take did not finish. Check the provider and permissions."
+}
+
+private fun wordCount(text: String): Int =
+    text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+
+private fun formatCount(value: Int): String =
+    if (value >= 1000) "%.1fk".format(value / 1000f) else value.toString()
+
+private fun relativeDay(epochMs: Long): String {
+    val zone = ZoneId.systemDefault()
+    val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+    return when (date) {
+        LocalDate.now(zone) -> "Today"
+        LocalDate.now(zone).minusDays(1) -> "Yesterday"
+        else -> "${date.month.name.lowercase().replaceFirstChar(Char::uppercase)} ${date.dayOfMonth}"
+    }
+}
+
+private fun dayStreak(
+    entries: List<TranscriptEntry>,
+    today: LocalDate,
+    zone: ZoneId,
+): Int {
+    val days = entries.map {
+        Instant.ofEpochMilli(it.createdAtEpochMs).atZone(zone).toLocalDate()
+    }.toSet()
+    if (days.isEmpty()) return 0
+    var cursor = if (today in days) today else today.minusDays(1)
+    var streak = 0
+    while (cursor in days) {
+        streak += 1
+        cursor = cursor.minusDays(1)
+    }
+    return streak
 }

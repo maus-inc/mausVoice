@@ -3,7 +3,12 @@ package com.mausvoice.mobile.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -42,12 +47,14 @@ private data class TopDestination(
     val route: String,
     val label: String,
     val icon: ImageVector,
+    val selectedIcon: ImageVector,
 )
 
 private val topDestinations = listOf(
-    TopDestination("home", "Dictate", Icons.Outlined.Mic),
-    TopDestination("history", "History", Icons.Outlined.History),
-    TopDestination("settings", "Settings", Icons.Outlined.Settings),
+    TopDestination("home", "Voice", Icons.Outlined.Mic, Icons.Filled.Mic),
+    TopDestination("history", "History", Icons.Outlined.History, Icons.Filled.History),
+    TopDestination("link", "Desktop", Icons.Outlined.Link, Icons.Filled.Link),
+    TopDestination("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
 )
 
 @Composable
@@ -103,7 +110,7 @@ fun MausVoiceApp(
                 HistoryScreen(viewModel = viewModel)
             }
             composable("link") {
-                LinkScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                LinkScreen(viewModel = viewModel, onBack = null)
             }
             composable("sync") {
                 SyncScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
@@ -155,7 +162,7 @@ private fun MvBottomBar(
                     onClick = { onSelect(destination.route) },
                     icon = {
                         Icon(
-                            imageVector = destination.icon,
+                            imageVector = if (selected) destination.selectedIcon else destination.icon,
                             contentDescription = destination.label,
                         )
                     },
@@ -163,7 +170,7 @@ private fun MvBottomBar(
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.textPrimary,
                         selectedTextColor = colors.textPrimary,
-                        indicatorColor = colors.level1,
+                        indicatorColor = colors.level2,
                         unselectedIconColor = colors.textSecondary,
                         unselectedTextColor = colors.textSecondary,
                     ),

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Accessibility
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -51,8 +55,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.mausvoice.mobile.ui.components.MvAccessibilityDisclosureDialog
+import com.mausvoice.mobile.ui.components.MvBrandLockup
+import com.mausvoice.mobile.ui.components.MvBrandMark
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
+import com.mausvoice.mobile.ui.components.MvSecondaryButton
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
@@ -92,11 +99,7 @@ fun OnboardingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "mausVoice",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                )
+                MvBrandLockup(markSize = 30.dp)
                 StepProgress(step = step)
             }
             Crossfade(
@@ -107,7 +110,7 @@ fun OnboardingScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xl)) {
                     Text(
                         text = titleFor(current),
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.displayMedium,
                         color = colors.textPrimary,
                     )
                     Text(
@@ -116,12 +119,40 @@ fun OnboardingScreen(
                         color = colors.textSecondary,
                     )
                     when (current) {
-                        0 -> KeyboardDiagram()
+                        0 -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                            KeyboardDiagram()
+                            MvGroup {
+                                OnboardingFact(
+                                    icon = Icons.Outlined.Keyboard,
+                                    title = "Works with your keyboard",
+                                    body = "Gboard, Samsung Keyboard, SwiftKey and others.",
+                                )
+                                OnboardingFact(
+                                    icon = Icons.Outlined.Lock,
+                                    title = "Nothing runs in the background",
+                                    body = "A take starts only when you tap, and incognito stays out of history.",
+                                )
+                            }
+                        }
                         1 -> PermissionsPanel(
                             microphoneGranted = microphoneGranted,
                             accessibilityGranted = accessibilityGranted,
                         )
-                        else -> DesktopDiagram(deviceName = viewModel.deviceName)
+                        else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                            DesktopDiagram()
+                            MvGroup {
+                                OnboardingFact(
+                                    icon = Icons.Outlined.Mic,
+                                    title = "Dictate from either device",
+                                    body = "The desktop can ask this phone to listen, and this phone can start desktop dictation.",
+                                )
+                                OnboardingFact(
+                                    icon = Icons.Outlined.History,
+                                    title = "One shared history",
+                                    body = "Transcripts, dictionary and styles stay together on both devices.",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -130,13 +161,13 @@ fun OnboardingScreen(
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             if (step == 1) {
                 if (!microphoneGranted) {
-                    MvTextButton(
+                    MvSecondaryButton(
                         text = "Allow microphone",
                         onClick = { microphoneRequest.launch(Manifest.permission.RECORD_AUDIO) },
                     )
                 }
                 if (!accessibilityGranted) {
-                    MvTextButton(
+                    MvSecondaryButton(
                         text = "Open accessibility settings",
                         onClick = { showAccessibilityDisclosure = true },
                     )
@@ -153,14 +184,25 @@ fun OnboardingScreen(
                     }
                 },
             )
-            if (step < 2) {
-                MvTextButton(
-                    text = "Set up later",
-                    onClick = {
-                        viewModel.completeOnboarding()
-                        onFinished()
-                    },
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (step > 0) {
+                    MvTextButton(text = "Back", onClick = { step -= 1 })
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+                if (step < 2) {
+                    MvTextButton(
+                        text = "Set up later",
+                        onClick = {
+                            viewModel.completeOnboarding()
+                            onFinished()
+                        },
+                    )
+                }
             }
         }
     }
@@ -201,7 +243,7 @@ private fun KeyboardDiagram() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = colors.level1,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, colors.hairline),
     ) {
         Column(
@@ -238,20 +280,7 @@ private fun KeyboardDiagram() {
                         )
                     }
                 }
-                Surface(
-                    modifier = Modifier.size(44.dp),
-                    color = colors.textPrimary,
-                    shape = CircleShape,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Mic,
-                            contentDescription = null,
-                            tint = colors.onAccent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+                MvBrandMark(size = 44.dp)
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(2) { row ->
@@ -283,6 +312,40 @@ private fun KeyboardDiagram() {
 }
 
 @Composable
+private fun OnboardingFact(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    body: String,
+) {
+    val colors = mvColors()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = MvSpacing.lg, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PermissionsPanel(microphoneGranted: Boolean, accessibilityGranted: Boolean) {
     MvGroup {
         PermissionLine(
@@ -301,12 +364,12 @@ private fun PermissionsPanel(microphoneGranted: Boolean, accessibilityGranted: B
 }
 
 @Composable
-private fun DesktopDiagram(deviceName: String) {
+private fun DesktopDiagram() {
     val colors = mvColors()
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = colors.level1,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, colors.hairline),
     ) {
         Column(
@@ -328,12 +391,10 @@ private fun DesktopDiagram(deviceName: String) {
                 DeviceMark(icon = Icons.Outlined.DesktopWindows, label = "Desktop")
             }
             Text(
-                text = "Device name: $deviceName",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
+                text = "Pair now, or later from the Desktop tab.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textPrimary,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "Pinned certificate, per-device credential, local network only.",

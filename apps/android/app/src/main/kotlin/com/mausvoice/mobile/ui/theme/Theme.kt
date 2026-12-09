@@ -85,27 +85,45 @@ private val Satoshi = FontFamily(
     Font(R.font.satoshi_medium, FontWeight.Medium),
 )
 
+private val Paradiso = FontFamily(
+    Font(R.font.tan_paradiso_regular, FontWeight.Normal),
+)
+
 private val MvTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = Satoshi,
-        fontWeight = FontWeight.Medium,
-        fontSize = 32.sp,
+        fontFamily = Paradiso,
+        fontWeight = FontWeight.Normal,
+        fontSize = 42.sp,
+        lineHeight = 44.sp,
+        letterSpacing = (-0.6).sp,
+    ),
+    displayMedium = TextStyle(
+        fontFamily = Paradiso,
+        fontWeight = FontWeight.Normal,
+        fontSize = 34.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.4).sp,
-        fontFeatureSettings = "tnum",
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = Paradiso,
+        fontWeight = FontWeight.Normal,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.3).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = Satoshi,
-        fontWeight = FontWeight.Medium,
-        fontSize = 24.sp,
+        fontFamily = Paradiso,
+        fontWeight = FontWeight.Normal,
+        fontSize = 26.sp,
         lineHeight = 30.sp,
         letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = Satoshi,
         fontWeight = FontWeight.Medium,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.1).sp,
     ),
     titleMedium = TextStyle(
         fontFamily = Satoshi,
@@ -141,9 +159,9 @@ private val MvTypography = Typography(
     labelMedium = TextStyle(
         fontFamily = Satoshi,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.6.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = Satoshi,
@@ -155,11 +173,11 @@ private val MvTypography = Typography(
 )
 
 private val MvShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
 )
 
 @Composable

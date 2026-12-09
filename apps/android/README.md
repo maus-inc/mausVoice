@@ -30,6 +30,20 @@ The JVM tests cover the protocol codec, canonical JSON, HMAC pairing proofs, syn
 
 Instrumentation and real-device tests are not run in this environment. They remain a named release limitation.
 
+## Visual verification
+
+`scripts/android/visual-harness.mjs` boots the emulator, installs the debug APK and captures the Compose preview screens in both themes. The preview activity is debug-only and renders the real screens with seeded data.
+
+```bash
+node scripts/android/visual-harness.mjs setup
+node scripts/android/visual-harness.mjs install --serial emulator-5554
+node scripts/android/visual-harness.mjs capture --serial emulator-5554 \
+  --screens home,history,settings,link,chat,sync,onboarding --themes light,dark \
+  --out artifacts/android-redesign
+```
+
+The captures land under `artifacts/android-redesign/<theme>/<screen>.png` and are not committed. The onboarding permission and desktop steps are captured with `adb` after advancing the pager.
+
 ## Release signing
 
 The release build reads `MAUSVOICE_ANDROID_SIGNING_PROPERTIES`, a Java properties file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. The release workflow writes this file from Actions secrets. Never commit the keystore or the properties file. Without signing properties the build produces `app-release-unsigned.apk`; the workflow keeps that file out of the public release.
@@ -38,9 +52,10 @@ Version metadata comes from `-PmausvoiceVersionName` and `-PmausvoiceVersionCode
 
 ## What is not in this build
 
-- The desktop Link v2 host.
-- End-to-end phone-to-desktop delivery and remote desktop dictation.
 - On-device transcription models.
 - Streaming interim transcripts.
+- Desktop table projection and change capture for sync groups other than dictionary and replacements.
+- Agent control, history browsing and allowlisted desktop actions over Link.
+- A physical-device proof of keyboard layering, instrumentation tests and a signed public release.
 
 See `docs/mobile/feature-parity.md` for the full matrix.

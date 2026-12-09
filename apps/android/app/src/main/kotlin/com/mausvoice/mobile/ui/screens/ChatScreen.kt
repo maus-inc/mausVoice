@@ -58,7 +58,7 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScaffold(
         title = "Chat",
-        subtitle = "Uses the provider and rewrite model from Settings",
+        subtitle = "Replies use the provider and model from Settings",
         onBack = onBack,
         actions = {
             TextButton(onClick = { viewModel.clearChat() }) {
@@ -77,7 +77,7 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     item {
                         MvEmptyState(
                             title = "A quiet chat",
-                            body = "Ask for a rewrite, a summary or a draft. Messages are stored as durable records and sync as chat history when the desktop link is on.",
+                            body = "Ask for a rewrite, a summary or a draft. Messages stay on this phone and sync with your desktop when the link is on.",
                         )
                     }
                 }
