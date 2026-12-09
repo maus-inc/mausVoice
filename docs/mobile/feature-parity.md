@@ -48,6 +48,6 @@ The desktop source is the `arena/0.1.6-consolidation` tree. The Android source i
 - ADAPT: 13 rows.
 - DESKTOP_ONLY: 3 rows.
 - EXCLUDED: 1 row.
-- DEFERRED: 9 rows.
+- DEFERRED: 8 rows.
 
 The deferred rows name the missing work and the reason. Dictionary and replacement records sync in both directions at the record and table layers. Every other group is deferred, and the phone UI only offers the two implemented groups. The largest remaining data gaps are desktop projection and change capture for the other groups, remote application control, and real-device overlay, keyboard and LAN verification.
