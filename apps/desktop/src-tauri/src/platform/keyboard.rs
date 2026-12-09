@@ -392,23 +392,8 @@ fn with_lifecycle_lock<R>(transition: impl FnOnce() -> R) -> R {
     transition()
 }
 
-fn start_listener_for_generation(
-    generation: u64,
-    start: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+pub fn start_key_listener(app: &AppHandle) -> Result<(), String> {
     with_lifecycle_lock(|| {
-        // A clear stops the listener under this same lock after closing the
-        // native gate. A start queued before the clear must check again here,
-        // or it could restart the listener after teardown has already stopped it.
-        if !crate::db::local_data_write_gate::is_write_generation_current(generation) {
-            return Err("Local data is being cleared".to_string());
-        }
-        start()
-    })
-}
-
-pub fn start_key_listener(app: &AppHandle, generation: u64) -> Result<(), String> {
-    start_listener_for_generation(generation, || {
         stop_listener_locked();
 
         {
@@ -1656,59 +1641,6 @@ mod lifecycle_tests {
 
     fn serialise_stores() -> MutexGuard<'static, ()> {
         lock(&STORE_TEST_LOCK)
-    }
-
-    #[tokio::test]
-    async fn queued_listener_start_cannot_cross_a_local_data_clear() {
-        use crate::db::local_data_write_gate::{
-            begin_local_data_clear, complete_local_data_clear, current_write_generation, TEST_LOCK,
-        };
-        use std::sync::atomic::AtomicBool;
-        use std::sync::{mpsc, Arc};
-        use std::time::Duration;
-
-        let _test_guard = TEST_LOCK.lock().await;
-        let generation = current_write_generation().expect("write gate starts open");
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let blocker = std::thread::spawn(move || {
-            super::with_lifecycle_lock(|| {
-                let _ = entered_tx.send(());
-                let _ = release_rx.recv_timeout(Duration::from_secs(10));
-            });
-        });
-        entered_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("lifecycle lock is held");
-
-        let ran = Arc::new(AtomicBool::new(false));
-        let started = Arc::clone(&ran);
-        let (queued_tx, queued_rx) = mpsc::channel();
-        let queued = std::thread::spawn(move || {
-            let _ = queued_tx.send(());
-            super::start_listener_for_generation(generation, || {
-                started.store(true, Ordering::SeqCst);
-                Ok(())
-            })
-        });
-        queued_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("old start is queued");
-        let clear = begin_local_data_clear().await.expect("begin clear");
-        release_tx.send(()).expect("release lifecycle lock");
-        blocker.join().expect("blocker exits");
-        let result = queued.join().expect("start worker exits");
-        clear.mark_ready_for_frontend_completion();
-        drop(clear);
-        complete_local_data_clear()
-            .await
-            .expect("reopen write gate");
-
-        assert!(
-            result.is_err(),
-            "a start captured before clear must be rejected"
-        );
-        assert!(!ran.load(Ordering::SeqCst), "stale start must not run");
     }
 
     /// The two locks must be taken in ONE order, and it is `combo_store` first.

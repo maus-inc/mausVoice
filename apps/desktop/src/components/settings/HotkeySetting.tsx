@@ -1,6 +1,5 @@
 import { Ban, Plus, RotateCcw, X } from "lucide-react";
 import {
-  Alert,
   Box,
   Button,
   IconButton,
@@ -9,13 +8,9 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../store";
-import { loadHotkeys } from "../../actions/hotkey.actions";
-import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
-import { ShortcutLoadStatus } from "../common/ShortcutLoadStatus";
-import type { AppState } from "../../state/app.state";
 import { getDefaultHotkeyCombosForAction } from "../../utils/keyboard.utils";
 import { createId } from "../../utils/id.utils";
 import { logOnRejection } from "../../utils/promise.utils";
@@ -32,8 +27,6 @@ export type HotkeySettingProps = {
   buttonSize?: "small" | "medium";
   enabled?: boolean;
   onEnabledChange?: (enabled: boolean) => void;
-  /** For surfaces without their own shortcut-load gate. */
-  requireLoaded?: boolean;
 };
 
 const areCombosEqual = (a: string[], b: string[]) =>
@@ -427,52 +420,6 @@ const addBindingLabel = (
     <FormattedMessage defaultMessage="Add another" />
   );
 
-const ShortcutSettingStatus = ({
-  shortcutsReady,
-  hotkeysStatus,
-  activationFailed,
-  isActivating,
-  retryActivation,
-}: {
-  shortcutsReady: boolean;
-  hotkeysStatus: AppState["settings"]["hotkeysStatus"];
-  activationFailed: boolean;
-  isActivating: boolean;
-  retryActivation: () => Promise<void>;
-}) => {
-  if (!shortcutsReady) return <ShortcutLoadStatus status={hotkeysStatus} />;
-  if (!activationFailed) return null;
-  return (
-    <Alert
-      severity="warning"
-      sx={{ flexBasis: "100%", flexWrap: "wrap" }}
-      action={
-        <Button
-          size="small"
-          sx={shortcutRetryButtonSx}
-          disabled={isActivating}
-          onClick={() => void retryActivation()}
-        >
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      }
-    >
-      <FormattedMessage defaultMessage="Could not activate the current hotkey. Please try again." />
-    </Alert>
-  );
-};
-
-const useShortcutReadiness = (requireLoaded: boolean) => {
-  const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
-  useEffect(() => {
-    if (requireLoaded && hotkeysStatus === "idle") void loadHotkeys();
-  }, [requireLoaded, hotkeysStatus]);
-  return {
-    hotkeysStatus,
-    shortcutsReady: !requireLoaded || hotkeysStatus === "success",
-  };
-};
-
 export const HotkeySetting = ({
   title,
   description,
@@ -480,10 +427,8 @@ export const HotkeySetting = ({
   buttonSize = "small",
   enabled,
   onEnabledChange,
-  requireLoaded = false,
 }: HotkeySettingProps) => {
   const titleId = useId();
-  const { hotkeysStatus, shortcutsReady } = useShortcutReadiness(requireLoaded);
   const hasEnabledToggle = enabled !== undefined;
   const isEnabled = enabled ?? true;
   const hotkeys = useAppStore((state) =>
@@ -496,13 +441,7 @@ export const HotkeySetting = ({
   );
   const defaultCombos = getDefaultHotkeyCombosForAction(actionName);
   const conflictLabels = useHotkeyConflictLabels(actionName);
-  const {
-    saveKey,
-    deleteHotkey,
-    activationFailed,
-    isActivating,
-    retryActivation,
-  } = useHotkeyPersistence(actionName);
+  const { saveKey, deleteHotkey } = useHotkeyPersistence(actionName);
   const {
     primaryHotkey,
     additionalHotkeys,
@@ -725,7 +664,6 @@ export const HotkeySetting = ({
             <Switch
               size="small"
               checked={isEnabled}
-              disabled={!shortcutsReady}
               onChange={handleToggle}
               slotProps={{
                 input: {
@@ -739,14 +677,7 @@ export const HotkeySetting = ({
           {description}
         </Typography>
       </Stack>
-      <ShortcutSettingStatus
-        shortcutsReady={shortcutsReady}
-        hotkeysStatus={hotkeysStatus}
-        activationFailed={activationFailed}
-        isActivating={isActivating}
-        retryActivation={retryActivation}
-      />
-      {isEnabled && shortcutsReady && (
+      {isEnabled && (
         <>
           <HotkeyControls
             titleId={titleId}

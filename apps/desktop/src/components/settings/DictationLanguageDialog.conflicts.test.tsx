@@ -44,7 +44,6 @@ const renderDialog = () => {
 it("labels the primary row and the additional group", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   const { text, cleanup } = renderDialog();
   try {
@@ -65,7 +64,6 @@ it("labels the primary row and the additional group", () => {
 it("names the counterpart when a language hotkey overlaps the primary key", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {
@@ -95,7 +93,6 @@ it("names the counterpart when a language hotkey overlaps the primary key", () =
 it("names a second dictate binding the save keeps", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {
@@ -130,7 +127,6 @@ it("names a second dictate binding the save keeps", () => {
 it("names a kept binding when a cleared dictate row sorts before it", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     // The cleared row has the lower id, so the save rewrites it and keeps the
@@ -164,7 +160,6 @@ it("names a kept binding when a cleared dictate row sorts before it", () => {
 it("names the kept second binding on the primary row too", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {
@@ -192,7 +187,6 @@ it("names the kept second binding on the primary row too", () => {
 it("does not warn about the primary binding the save replaces", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {
@@ -220,7 +214,6 @@ it("does not warn about the primary binding the save replaces", () => {
 it("stops naming a language once its row is removed from the draft", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {
@@ -255,7 +248,6 @@ it("stops naming a language once its row is removed from the draft", () => {
 it("does not name a row's own action when its edit overlaps the binding it replaces", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
-  state.settings.hotkeysStatus = "success";
   setAppState(state, true);
   produceAppState((draft) => {
     draft.hotkeyById["primary"] = {

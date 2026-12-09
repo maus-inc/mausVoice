@@ -116,7 +116,6 @@ export const upsertHotkey = (draft: AppState, hotkey: Hotkey): void => {
   if (!draft.settings.hotkeyIds.includes(hotkey.id)) {
     draft.settings.hotkeyIds.push(hotkey.id);
   }
-  // An optimistic edit does not establish that the whole list was loaded.
 };
 
 export const registerApiKeys = (draft: AppState, apiKeys: ApiKey[]): void => {

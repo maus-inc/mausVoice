@@ -1,4 +1,5 @@
 import { latestVisibleTranscription } from "../../utils/latest-visible-transcription";
+import { useHotkeyGrabSync } from "./useHotkeyGrabSync";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
@@ -120,7 +121,6 @@ import {
   surfaceMainWindow,
   surfaceMainWindowDetached,
 } from "../../utils/window.utils";
-import { useHotkeyGrabSync } from "./useHotkeyGrabSync";
 
 type StreamRet = Nullable<[Nullable<Member>, Nullable<User>]>;
 

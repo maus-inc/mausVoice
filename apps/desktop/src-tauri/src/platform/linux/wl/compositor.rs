@@ -136,21 +136,14 @@ fn detect_compositor() -> Compositor {
     Compositor::Unknown(std::env::var(XDG_CURRENT_DESKTOP).unwrap_or_default())
 }
 
-fn ensure_trigger_script(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
-    // Clearing bindings does not execute the script, so it can still remove old
-    // compositor shortcuts if script deployment failed or it was removed.
-    if !bindings.is_empty() && !script_path.exists() {
-        return Err("Trigger script not deployed yet".into());
-    }
-    Ok(())
-}
-
 pub fn sync_compositor_hotkeys(
     app: &tauri::AppHandle,
     bindings: &[CompositorBinding],
 ) -> Result<(), String> {
     let script_path = trigger_script_path(app)?;
-    ensure_trigger_script(&script_path, bindings)?;
+    if !script_path.exists() {
+        return Err("Trigger script not deployed yet".into());
+    }
 
     let compositor = detect_compositor();
     match compositor {
@@ -943,23 +936,5 @@ mod classify_key_tests {
         assert_eq!(classify_key("o"), None);
         assert_eq!(classify_key("ordinary"), None);
         assert_eq!(classify_key("ose"), None);
-    }
-}
-
-#[cfg(test)]
-mod teardown_tests {
-    use super::{ensure_trigger_script, CompositorBinding};
-    use std::path::Path;
-
-    #[test]
-    fn empty_teardown_does_not_require_a_deployed_trigger_script() {
-        let missing = Path::new("");
-        assert!(!missing.exists());
-        let binding = CompositorBinding {
-            action_name: "dictate".into(),
-            keys: vec!["KeyA".into()],
-        };
-        assert!(ensure_trigger_script(missing, &[]).is_ok());
-        assert!(ensure_trigger_script(missing, &[binding]).is_err());
     }
 }

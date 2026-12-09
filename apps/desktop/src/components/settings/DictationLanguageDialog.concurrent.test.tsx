@@ -4,10 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ save: vi.fn() }));
-vi.mock("./save-dictation-language-settings", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("./save-dictation-language-settings")
-  >()),
+vi.mock("./save-dictation-language-settings", () => ({
   saveDictationLanguageSettings: mocks.save,
 }));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "macos" }));
@@ -37,7 +34,6 @@ it("blocks duplicate saves, edits and dismissal while pending and permits retry"
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
-    draft.settings.hotkeysStatus = "success";
   });
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -94,7 +90,6 @@ it("keeps distinct shortcuts for duplicate language rows in its save draft", asy
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
-    draft.settings.hotkeysStatus = "success";
     draft.hotkeyById.a = {
       id: "a",
       actionName: "additional-language:fr",

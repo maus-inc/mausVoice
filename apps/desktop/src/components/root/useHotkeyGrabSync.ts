@@ -1,123 +1,68 @@
 import { useEffect } from "react";
+import { syncLoadedHotkeys } from "../../actions/hotkey.actions";
+import type { AppState } from "../../state/app.state";
 import { getAppState, useAppStore } from "../../store";
-import { recoverHotkeysAfterFailedRefresh } from "../../utils/hotkey-refresh-recovery";
+import { getEffectiveStylingMode } from "../../utils/feature.utils";
+import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
 import {
-  canContinueLoadedHotkeys,
-  canRemoveRecordingGrabs,
-  canRestoreRecordingGrabs,
-  canSyncLoadedHotkeys,
-} from "../../utils/hotkey-sync-readiness";
-import {
-  captureHotkeyGrabIdentity,
-  hotkeyGrabFingerprint,
-  reportAutomaticHotkeySyncFailure,
-} from "../../utils/hotkey-sync-reporting";
-import { hasPendingOptimisticHotkeyWrites } from "../../utils/hotkey-write-queue";
-import {
-  removeRecordingGrabsFromNative,
-  restoreRecordingGrabsFromNative,
-  syncHotkeyCombosToNative,
-} from "../../utils/keyboard.utils";
-import { getLocalDataClearGeneration } from "../../utils/local-data-write-gate";
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
+} from "../../utils/local-data-write-gate";
+import { getIsDictationUnlocked } from "../../utils/user.utils";
+
+const hotkeyGrabFingerprint = (state: AppState): string => {
+  const hotkeyKey = Object.values(state.hotkeyById)
+    .map((hotkey) => `${hotkey.actionName}:${hotkey.keys.join("+")}`)
+    .sort((a, b) => a.localeCompare(b))
+    .join(",");
+  return [
+    state.hotkeyStrategy ?? "",
+    state.activeRecordingMode ?? "",
+    getIsDictationUnlocked(state) ? "1" : "0",
+    getEffectiveStylingMode(state),
+    hotkeyKey,
+  ].join("|");
+};
 
 export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
   useEffect(() => {
     if (!isMainWindow) return;
-
-    let active = true;
-    const push = (recoverFailedRead = true) => {
-      const generation = getLocalDataClearGeneration();
-      const shouldSync = () => active && canSyncLoadedHotkeys(generation);
-      const canContinueLoaded = () =>
-        active && canContinueLoadedHotkeys(generation);
-      if (shouldSync()) {
-        const sameSnapshot = captureHotkeyGrabIdentity();
-        const isCurrent = () => shouldSync() && sameSnapshot();
-        void syncHotkeyCombosToNative(shouldSync, canContinueLoaded).catch(
-          (error: unknown) => {
-            if (isCurrent())
-              reportAutomaticHotkeySyncFailure(generation, error);
-          },
-        );
-      } else {
-        // A strategy or a durable edit can arrive after the read failed. The
-        // original recovery could not activate that later settled snapshot.
-        if (
-          recoverFailedRead &&
-          getAppState().settings.hotkeysStatus === "error"
-        ) {
-          recoverHotkeysAfterFailedRefresh(generation);
-        }
-        const mayUsePendingCandidate = () =>
-          getAppState().settings.hotkeysStatus === "success" &&
-          hasPendingOptimisticHotkeyWrites();
-        const shouldRestore = () =>
-          active &&
-          canRestoreRecordingGrabs(generation) &&
-          (getAppState().settings.hotkeysStatus !== "success" ||
-            mayUsePendingCandidate());
-        if (shouldRestore()) {
-          void restoreRecordingGrabsFromNative(
-            shouldRestore,
-            mayUsePendingCandidate,
-          ).catch((error: unknown) => {
-            if (shouldRestore())
-              console.warn(
-                "[AppSideEffects] recording grab restore failed",
-                error,
-              );
-          });
-        }
+    const push = () => {
+      const state = getAppState();
+      if (
+        state.settings.hotkeysHaveLoaded &&
+        !isLocalDataClearRequested() &&
+        state.hotkeyStrategy
+      ) {
+        syncHotkeyCombosToNative().catch((error: unknown) => {
+          console.warn("[AppSideEffects] hotkey sync failed", error);
+        });
       }
     };
 
     push();
     let lastFingerprint = hotkeyGrabFingerprint(getAppState());
-    const unsubscribe = useAppStore.subscribe((state, previous) => {
-      const next = hotkeyGrabFingerprint(state);
-      if (next === lastFingerprint) return;
-      lastFingerprint = next;
-      if (
-        previous.activeRecordingMode !== null &&
-        state.activeRecordingMode === null
-      ) {
-        const generation = getLocalDataClearGeneration();
-        const shouldRemove = () =>
-          active && canRemoveRecordingGrabs(generation);
-        if (shouldRemove()) {
-          void removeRecordingGrabsFromNative(shouldRemove).catch(
-            (error: unknown) => {
-              if (shouldRemove())
-                console.warn(
-                  "[AppSideEffects] recording grab cleanup failed",
-                  error,
-                );
-            },
-          );
-        }
-      }
-      // A successful repository read schedules its own guarded native sync so
-      // callers outside this subscriber retain activation-failure reporting.
-      // Do not enqueue a second identical push for that same publication.
+    return useAppStore.subscribe((state, previous) => {
       const publishedByLoad =
         previous.settings.hotkeysStatus === "loading" &&
         previous.settings.hotkeysRequestId !== null &&
         state.settings.hotkeysStatus === "success" &&
         state.settings.hotkeysRequestId === null;
-      if (!publishedByLoad) {
-        // The failing load schedules its own recovery after publishing error.
-        // Other changes while failed need a fresh attempt from the subscriber.
-        const failedByLoad =
-          previous.settings.hotkeysStatus === "loading" &&
-          previous.settings.hotkeysRequestId !== null &&
-          state.settings.hotkeysStatus === "error" &&
-          state.settings.hotkeysRequestId === null;
-        push(!failedByLoad);
+      const next = hotkeyGrabFingerprint(state);
+      if (next === lastFingerprint) return;
+      lastFingerprint = next;
+      // The loader queues its own sync for a published snapshot. If the
+      // strategy arrives later, report failure just as the loader would.
+      if (publishedByLoad) return;
+      if (
+        !previous.hotkeyStrategy &&
+        state.hotkeyStrategy &&
+        state.settings.hotkeysStatus === "success"
+      ) {
+        syncLoadedHotkeys(getLocalDataClearGeneration());
+      } else {
+        push();
       }
     });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
   }, [isMainWindow]);
 };

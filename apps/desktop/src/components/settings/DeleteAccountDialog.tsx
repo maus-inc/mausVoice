@@ -11,7 +11,6 @@ import { useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showSnackbar } from "../../actions/app.actions";
 import { resetAutoLearnSessionState } from "../../actions/edit-watch.actions";
-import { loadHotkeys } from "../../actions/hotkey.actions";
 import { getAuthRepo } from "../../repos";
 import { produceAppState, useAppStore } from "../../store";
 import {
@@ -21,7 +20,6 @@ import {
 import {
   beginLocalDataClear,
   hasPendingLocalDataClear,
-  isLocalDataClearRequested,
 } from "../../utils/local-data-write-gate";
 import { resetPendingTranscriptionDeletes } from "../../utils/pending-transcription-delete";
 import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
@@ -111,23 +109,12 @@ export const DeleteAccountDialog = () => {
     if (accountDeletedRef.current) return;
     // If deletion failed, reopen only a clear marker created by this attempt.
     try {
-      const hadClearLease = releaseClearRef.current !== null;
       if (!clearMarkerWasPreexistingRef.current) {
         removeLocalDataClearPendingMarker();
       }
       releaseClearRef.current?.();
       releaseClearRef.current = null;
       clearMarkerWasPreexistingRef.current = false;
-      if (hadClearLease && !isLocalDataClearRequested()) {
-        // The cancelled clear invalidated any pending activation. Reload the
-        // intact database so its saved shortcuts can activate in a fresh epoch.
-        void loadHotkeys({ notifyOnError: false }).catch((error: unknown) => {
-          console.error(
-            "Failed to restore shortcuts after cancelled clear",
-            error,
-          );
-        });
-      }
     } catch (cleanupError) {
       // Keep writes blocked if the durable marker cannot be removed.
       console.error(

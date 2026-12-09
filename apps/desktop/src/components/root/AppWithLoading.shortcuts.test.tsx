@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Hotkey } from "@maus-inc/types";
-import { act, useEffect } from "react";
+import { act, StrictMode, useEffect, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -13,6 +13,7 @@ import { expectShortcutRetryTouchTarget } from "../../../test/helpers/shortcut-r
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
+import { upsertHotkey } from "../../utils/app.utils";
 import {
   beginLocalDataClear,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
@@ -24,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn<() => Promise<void>>(),
   error: vi.fn(),
   routerMounted: vi.fn(),
+  firstRouterCommit: vi.fn(),
+  routerLayout: vi.fn(),
   routerUnmounted: vi.fn(),
   dictationMounted: vi.fn(),
   dictationUnmounted: vi.fn(),
@@ -90,6 +93,14 @@ import { AppWithLoading } from "./AppWithLoading";
 ensureUiHarness();
 
 function TestRouter() {
+  useLayoutEffect(() => {
+    mocks.firstRouterCommit(
+      [...document.querySelectorAll("[aria-label]")].map((element) =>
+        element.getAttribute("aria-label"),
+      ),
+    );
+    mocks.routerLayout();
+  }, []);
   useEffect(() => {
     mocks.routerMounted();
     return () => mocks.routerUnmounted();
@@ -136,6 +147,7 @@ describe("startup shortcut readiness", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.list.mockReset();
+    mocks.routerLayout.mockReset();
     mocks.sync.mockReset().mockResolvedValue(undefined);
     mocks.isMainWindow.mockReturnValue(true);
     setMatchMedia(false);
@@ -203,6 +215,112 @@ describe("startup shortcut readiness", () => {
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
     expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Fn"]')).toBeNull();
+  });
+
+  it("commits the saved shortcut on the first dashboard commit, not a stale store value", async () => {
+    const read = deferred<Hotkey[]>();
+    mocks.list.mockReturnValue(read.promise);
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyById.primary = { ...saved, keys: ["KeyX"] };
+        draft.settings.hotkeyIds = [saved.id];
+      });
+    });
+    setReady(true, false);
+    await render();
+    expect(mocks.firstRouterCommit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      read.resolve([saved]);
+      await flush();
+    });
+    expect(mocks.firstRouterCommit).toHaveBeenCalledOnce();
+    const labels = mocks.firstRouterCommit.mock.calls[0][0] as string[];
+    expect(labels).toContain("Z");
+    expect(labels).not.toContain("X");
+    expect(labels).not.toContain("Fn");
+  });
+
+  it("does not treat an optimistic row as a complete startup snapshot", async () => {
+    const read = deferred<Hotkey[]>();
+    mocks.list.mockReturnValueOnce(read.promise);
+    produceAppState((draft) =>
+      upsertHotkey(draft, { ...saved, keys: ["KeyX"] }),
+    );
+    setReady(true, false);
+    await render();
+    expect(mocks.list).toHaveBeenCalledOnce();
+    expect(mocks.routerMounted).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="X"]')).toBeNull();
+
+    await act(async () => {
+      read.resolve([saved]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="X"]')).toBeNull();
+  });
+
+  it("shows the platform default when a complete list is genuinely empty", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+    setReady(true, false);
+    await render();
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+    expect(host.querySelector('[aria-label="Fn"]')).not.toBeNull();
+  });
+
+  it("starts only one read under StrictMode", async () => {
+    const read = deferred<Hotkey[]>();
+    mocks.list.mockReturnValue(read.promise);
+    setReady(true, false);
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <IntlProvider locale="en" messages={en}>
+            <AppWithLoading />
+          </IntlProvider>
+        </StrictMode>,
+      );
+      await flush();
+    });
+    expect(mocks.list).toHaveBeenCalledOnce();
+    expect(mocks.firstRouterCommit).not.toHaveBeenCalled();
+    await act(async () => {
+      read.resolve([saved]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+  });
+
+  it("restarts an invalidated initial read and ignores its late completion", async () => {
+    const oldRead = deferred<Hotkey[]>();
+    const newRead = deferred<Hotkey[]>();
+    mocks.list
+      .mockReturnValueOnce(oldRead.promise)
+      .mockReturnValueOnce(newRead.promise);
+    setReady(true, false);
+    await render();
+    expect(mocks.list).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "idle";
+        draft.settings.hotkeysRequestId = null;
+      });
+      await flush();
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      newRead.resolve([saved]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+    await act(async () => {
+      oldRead.resolve([{ ...saved, keys: ["KeyX"] }]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="X"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
   });
 
   it("keeps waiting when shortcuts finish before user initialization, not for native sync or raster prewarming", async () => {
@@ -320,6 +438,28 @@ describe("startup shortcut readiness", () => {
     expect(host.textContent).not.toContain("Could not load shortcuts");
   });
 
+  it("offers retry after a stalled read and ignores its late result", async () => {
+    vi.useFakeTimers();
+    const hung = deferred<Hotkey[]>();
+    mocks.list.mockReturnValueOnce(hung.promise).mockResolvedValueOnce([saved]);
+    setReady(true, false);
+    await render();
+    expect(mocks.routerMounted).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(host.textContent).toContain("Could not load shortcuts");
+    click("Try again");
+    await act(flush);
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+    await act(async () => {
+      hung.resolve([{ ...saved, keys: ["KeyX"] }]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="X"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+  });
+
   it("offers an accessible retry after a load failure", async () => {
     const retry = deferred<Hotkey[]>();
     mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
@@ -367,7 +507,29 @@ describe("startup shortcut readiness", () => {
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
   });
 
-  it("keeps the router and navigation alive during a later refresh, without showing stale keys", async () => {
+  it("keeps the router and dictation owner mounted if a refresh starts in the first commit", async () => {
+    const refresh = deferred<Hotkey[]>();
+    mocks.list
+      .mockResolvedValueOnce([saved])
+      .mockReturnValueOnce(refresh.promise);
+    mocks.routerLayout.mockImplementationOnce(() => void loadHotkeys());
+    setReady(true, false);
+    await render();
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+    expect(mocks.routerUnmounted).not.toHaveBeenCalled();
+    expect(mocks.dictationMounted).toHaveBeenCalledOnce();
+    expect(mocks.dictationUnmounted).not.toHaveBeenCalled();
+    await act(async () => {
+      refresh.resolve([{ ...saved, keys: ["KeyY"] }]);
+      await flush();
+    });
+    expect(host.querySelector('[aria-label="Y"]')).not.toBeNull();
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+    expect(mocks.dictationMounted).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the router and navigation alive during a later refresh", async () => {
     const refresh = deferred<Hotkey[]>();
     mocks.list
       .mockResolvedValueOnce([saved])
@@ -380,8 +542,7 @@ describe("startup shortcut readiness", () => {
       void loadHotkeys();
       await flush();
     });
-    expect(host.querySelector('[aria-label="Z"]')).toBeNull();
-    expect(host.textContent).toContain("Loading shortcuts");
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
     click("Settings");
     expect(host.textContent).toContain("Settings route");
     expect(mocks.routerUnmounted).not.toHaveBeenCalled();
@@ -395,7 +556,7 @@ describe("startup shortcut readiness", () => {
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
   });
 
-  it("keeps the dashboard mounted when a later shortcut refresh fails and retries in place", async () => {
+  it("keeps the dashboard mounted when a later shortcut refresh fails", async () => {
     mocks.list
       .mockResolvedValueOnce([saved])
       .mockRejectedValueOnce(new Error("database unavailable"))
@@ -407,14 +568,29 @@ describe("startup shortcut readiness", () => {
       await loadHotkeys();
       await flush();
     });
-    expect(host.textContent).toContain("Could not load shortcuts");
-    expect(host.querySelector('[aria-label="Z"]')).toBeNull();
+    expect(host.textContent).not.toContain("Could not load shortcuts");
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
     expect(mocks.routerUnmounted).not.toHaveBeenCalled();
-    expectShortcutRetryTouchTarget(control("Try again"));
-    click("Try again");
-    await act(flush);
+    await act(async () => {
+      await loadHotkeys();
+      await flush();
+    });
     expect(host.querySelector('[aria-label="Y"]')).not.toBeNull();
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
+  });
+
+  it("shows an edited shortcut immediately after startup", async () => {
+    mocks.list.mockResolvedValueOnce([saved]);
+    setReady(true, false);
+    await render();
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyById.primary = { ...saved, keys: ["KeyY"] };
+      });
+    });
+    expect(host.querySelector('[aria-label="Y"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Z"]')).toBeNull();
   });
 
   it("does not hold the separate composer window behind a delayed shortcut read", async () => {

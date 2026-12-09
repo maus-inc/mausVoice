@@ -44,7 +44,7 @@ it("holds a local-data write lease across the entire shortcut save", async () =>
       finish = () => resolve();
     });
   });
-  mocks.sync.mockResolvedValue(true);
+  mocks.sync.mockResolvedValue(undefined);
   const saving = saveDictationLanguageSettings(
     [{ language: "en", hotkeyKeys: ["A"] }],
     "en",

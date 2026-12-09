@@ -1,7 +1,12 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { loadHotkeys } from "../../actions/hotkey.actions";
-import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
+
+const shortcutRetryButtonSx = {
+  whiteSpace: "nowrap",
+  flexShrink: 0,
+  "@media (any-pointer: coarse)": { minHeight: 48 },
+} as const;
 
 export const StartupError = ({
   reason,

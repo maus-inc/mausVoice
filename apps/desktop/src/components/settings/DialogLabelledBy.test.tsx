@@ -72,9 +72,6 @@ let root: ReturnType<typeof createRoot> | null = null;
 
 beforeEach(() => {
   resetState();
-  produceAppState((draft) => {
-    draft.settings.hotkeysStatus = "success";
-  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);

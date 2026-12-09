@@ -26,7 +26,6 @@ import {
 import { getEffectivePlan } from "../../utils/member.utils";
 import { getIsOnboarded, getMyUser } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
-import { ShortcutLoadStatus } from "../common/ShortcutLoadStatus";
 import { AIAgentModeConfiguration } from "../settings/AIAgentModeConfiguration";
 import { HotkeySetting } from "../settings/HotkeySetting";
 
@@ -184,7 +183,6 @@ const HotkeyPage = () => {
             <FormattedMessage defaultMessage="Press this shortcut to start and stop Agent Mode anywhere on your computer." />
           }
           actionName={AGENT_DICTATE_HOTKEY}
-          requireLoaded
           buttonSize="medium"
         />
       </Box>
@@ -195,7 +193,6 @@ const HotkeyPage = () => {
 const TryItPage = () => {
   const intl = useIntl();
   const [value, setValue] = useState("");
-  const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
   const combos = useAppStore((state) =>
     getHotkeyCombosForAction(state, AGENT_DICTATE_HOTKEY),
   );
@@ -241,22 +238,18 @@ const TryItPage = () => {
         <FormattedMessage defaultMessage="Test out Agent Mode right now" />
       }
     >
-      {hotkeysStatus === "success" ? (
-        <Typography
-          variant="body2"
-          component="div"
-          sx={{
-            color: "text.secondary",
-          }}
-        >
-          <FormattedMessage
-            defaultMessage="Press {hotkeys} and say something like 'Write an email to Bob about his shoes'."
-            values={{ hotkeys }}
-          />
-        </Typography>
-      ) : (
-        <ShortcutLoadStatus status={hotkeysStatus} />
-      )}
+      <Typography
+        variant="body2"
+        component="div"
+        sx={{
+          color: "text.secondary",
+        }}
+      >
+        <FormattedMessage
+          defaultMessage="Press {hotkeys} and say something like 'Write an email to Bob about his shoes'."
+          values={{ hotkeys }}
+        />
+      </Typography>
       <TextField
         autoFocus
         multiline

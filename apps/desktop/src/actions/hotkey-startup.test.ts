@@ -9,6 +9,7 @@ import {
 } from "../store";
 import { upsertHotkey } from "../utils/app.utils";
 import { enqueueHotkeyWrite } from "../utils/hotkey-write-queue";
+import { applyReplacedStyleHotkeys } from "../utils/style-hotkey";
 import {
   beginLocalDataClear,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
@@ -16,7 +17,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn<() => Promise<Hotkey[]>>(),
-  sync: vi.fn<(shouldSync?: () => boolean) => Promise<boolean>>(),
+  sync: vi.fn<() => Promise<void>>(),
   error: vi.fn(),
   isMainWindow: vi.fn(() => true),
   formatMessage: vi.fn(
@@ -65,7 +66,7 @@ const flush = async () => {
 describe("shortcut load readiness", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.sync.mockResolvedValue(true);
+    mocks.sync.mockResolvedValue(undefined);
     mocks.isMainWindow.mockReturnValue(true);
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     produceAppState((draft) => {
@@ -85,7 +86,7 @@ describe("shortcut load readiness", () => {
     });
     mocks.list.mockResolvedValue([binding(["KeyZ"])]);
 
-    await expect(loadHotkeys()).resolves.toBe(true);
+    await loadHotkeys();
 
     expect(getAppState().hotkeyById).toEqual({ primary: binding(["KeyZ"]) });
     expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
@@ -109,6 +110,23 @@ describe("shortcut load readiness", () => {
 
     expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
     expect(getAppState().settings.hotkeysStatus).toBe("success");
+  });
+
+  it("keeps a newer failure authoritative when an older read completes", async () => {
+    const oldRead = deferred<Hotkey[]>();
+    mocks.list
+      .mockReturnValueOnce(oldRead.promise)
+      .mockRejectedValueOnce(new Error("database unavailable"));
+
+    const older = loadHotkeys();
+    await flush();
+    await loadHotkeys();
+    oldRead.resolve([binding(["KeyO"])]);
+    await older;
+
+    expect(getAppState().settings.hotkeysStatus).toBe("error");
+    expect(getAppState().hotkeyById.primary).toBeUndefined();
+    expect(mocks.sync).not.toHaveBeenCalled();
   });
 
   it("waits for a concurrent optimistic edit and rereads instead of publishing an older snapshot", async () => {
@@ -135,6 +153,31 @@ describe("shortcut load readiness", () => {
     expect(mocks.list).toHaveBeenCalledTimes(2);
     expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
     expect(getAppState().settings.hotkeysStatus).toBe("success");
+  });
+
+  it("rereads a held snapshot after an unqueued style replacement publishes", async () => {
+    const original: Hotkey = {
+      id: "style",
+      actionName: "switch-to-style:test",
+      keys: ["KeyA"],
+    };
+    const edited = { ...original, keys: ["KeyZ"] };
+    const oldRead = deferred<Hotkey[]>();
+    produceAppState((draft) => upsertHotkey(draft, original));
+    mocks.list.mockReturnValueOnce(oldRead.promise).mockResolvedValue([edited]);
+
+    const loading = loadHotkeys();
+    await flush();
+    expect(mocks.list).toHaveBeenCalledOnce();
+    // The style editor publishes after its repo call, outside the write queue.
+    produceAppState((draft) =>
+      applyReplacedStyleHotkeys(draft, "switch-to-style:", [edited]),
+    );
+    oldRead.resolve([original]);
+
+    await expect(loading).resolves.toBe(true);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(getAppState().hotkeyById.style.keys).toEqual(["KeyZ"]);
   });
 
   it("publishes a resolved read atomically before a later microtask edits it", async () => {
@@ -201,42 +244,6 @@ describe("shortcut load readiness", () => {
     }
   });
 
-  it("discards a pre-migration read that finishes after its request is invalidated", async () => {
-    const oldRead = deferred<Hotkey[]>();
-    mocks.list.mockReturnValueOnce(oldRead.promise);
-    const loading = loadHotkeys();
-    await flush();
-    expect(mocks.list).toHaveBeenCalledOnce();
-    produceAppState((draft) => {
-      draft.voquillMigration.retrying = true;
-      draft.settings.hotkeysStatus = "error";
-      draft.settings.hotkeysLoadedGeneration = null;
-      draft.settings.hotkeysRequestId = null;
-    });
-    oldRead.resolve([binding(["KeyO"])]);
-    await expect(loading).resolves.toBe(false);
-    expect(getAppState().hotkeyById.primary).toBeUndefined();
-    expect(mocks.sync).not.toHaveBeenCalled();
-  });
-
-  it("does not read a shortcut snapshot while a database migration is replacing its source", async () => {
-    produceAppState((draft) => {
-      draft.voquillMigration.retrying = true;
-      draft.settings.hotkeysStatus = "error";
-      draft.settings.hotkeysLoadedGeneration = null;
-    });
-    expect(await loadHotkeys()).toBe(false);
-    expect(mocks.list).not.toHaveBeenCalled();
-    expect(getAppState().settings.hotkeysStatus).toBe("error");
-
-    produceAppState((draft) => {
-      draft.voquillMigration.retrying = false;
-    });
-    mocks.list.mockResolvedValueOnce([binding(["KeyN"])]);
-    expect(await loadHotkeys()).toBe(true);
-    expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
-  });
-
   it("times out a hung read, permits retry, and ignores the late result", async () => {
     vi.useFakeTimers();
     const hung = deferred<Hotkey[]>();
@@ -267,34 +274,9 @@ describe("shortcut load readiness", () => {
     expect(mocks.error).toHaveBeenCalledWith(
       "translated:Failed to load hotkeys. Please try again.",
     );
-    await loadHotkeys();
+    await expect(loadHotkeys()).resolves.toBe(true);
     expect(getAppState().settings.hotkeysStatus).toBe("success");
     expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyR"]);
-  });
-
-  it("rechecks readiness and the clear generation when a loaded sync actually runs", async () => {
-    mocks.list.mockResolvedValue([binding(["KeyN"])]);
-    await loadHotkeys();
-    await flush();
-    const shouldSync = mocks.sync.mock.calls[0]?.[0];
-    expect(shouldSync?.()).toBe(true);
-    produceAppState((draft) => {
-      draft.settings.hotkeysStatus = "loading";
-    });
-    expect(shouldSync?.()).toBe(false);
-    produceAppState((draft) => {
-      draft.settings.hotkeysStatus = "success";
-    });
-    expect(shouldSync?.()).toBe(true);
-
-    const releaseClear = await beginLocalDataClear();
-    try {
-      expect(shouldSync?.()).toBe(false);
-    } finally {
-      localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
-      releaseClear();
-    }
-    expect(shouldSync?.()).toBe(false);
   });
 
   it("does not push the native grab from a secondary window or before the strategy is known", async () => {
@@ -329,10 +311,34 @@ describe("shortcut load readiness", () => {
     );
   });
 
+  it("does not request native sync if a clear starts during publication", async () => {
+    mocks.list.mockResolvedValue([binding(["KeyN"])]);
+    let clearing: Promise<() => void> | undefined;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (
+        state.settings.hotkeysStatus === "success" &&
+        previous.settings.hotkeysStatus === "loading"
+      ) {
+        clearing = beginLocalDataClear();
+      }
+    });
+
+    try {
+      await expect(loadHotkeys()).resolves.toBe(false);
+      expect(clearing).toBeDefined();
+      expect(mocks.sync).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      const release = await clearing;
+      localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      release?.();
+    }
+  });
+
   it("does not remain silently idle if a data clear blocks the read", async () => {
     const releaseClear = await beginLocalDataClear();
     try {
-      await expect(loadHotkeys()).resolves.toBe(false);
+      await loadHotkeys();
       expect(mocks.list).not.toHaveBeenCalled();
       expect(getAppState().settings.hotkeysStatus).toBe("error");
     } finally {

@@ -101,9 +101,9 @@ export type SettingsState = {
   apiKeysStatus: ActionStatus;
   hotkeyIds: string[];
   hotkeysStatus: ActionStatus;
+  /** A complete snapshot has loaded in this renderer, including an empty one. */
+  hotkeysHaveLoaded: boolean;
   hotkeysRequestId: string | null;
-  /** Clear generation of the last complete repository snapshot. */
-  hotkeysLoadedGeneration: number | null;
   autoLaunchEnabled: boolean;
   autoLaunchStatus: ActionStatus;
   openRouterModels: OpenRouterModel[];
@@ -206,8 +206,8 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   apiKeysStatus: "idle",
   hotkeyIds: [],
   hotkeysStatus: "idle",
+  hotkeysHaveLoaded: false,
   hotkeysRequestId: null,
-  hotkeysLoadedGeneration: null,
   autoLaunchEnabled: false,
   autoLaunchStatus: "idle",
   openRouterModels: [],

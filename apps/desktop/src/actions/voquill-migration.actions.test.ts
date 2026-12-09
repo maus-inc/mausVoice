@@ -12,8 +12,6 @@ const {
   loadTonesMock,
   loadAppTargetsMock,
   notifyDailyActivityChangedMock,
-  recoverHotkeysMock,
-  invalidateRecordingGrabsMock,
   clearGenerationRef,
   clearRequestedRef,
 } = vi.hoisted(() => ({
@@ -27,8 +25,6 @@ const {
   loadTonesMock: vi.fn(),
   loadAppTargetsMock: vi.fn(),
   notifyDailyActivityChangedMock: vi.fn(),
-  recoverHotkeysMock: vi.fn(),
-  invalidateRecordingGrabsMock: vi.fn(),
   clearGenerationRef: { current: 0 },
   clearRequestedRef: { current: false },
 }));
@@ -36,13 +32,6 @@ const {
 vi.mock("../utils/daily-activity.events", () => ({
   notifyDailyActivityChanged: (...args: unknown[]) =>
     notifyDailyActivityChangedMock(...args),
-}));
-vi.mock("../utils/hotkey-refresh-recovery", () => ({
-  recoverHotkeysAfterFailedRefresh: recoverHotkeysMock,
-}));
-vi.mock("../utils/keyboard.utils", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../utils/keyboard.utils")>()),
-  invalidateRetainedRecordingGrabs: invalidateRecordingGrabsMock,
 }));
 
 vi.mock("../utils/local-data-write-gate", async (importOriginal) => {
@@ -156,8 +145,6 @@ describe("voquill-migration.actions", () => {
     loadTonesMock.mockReset().mockResolvedValue(undefined);
     loadAppTargetsMock.mockReset().mockResolvedValue(undefined);
     notifyDailyActivityChangedMock.mockReset();
-    recoverHotkeysMock.mockReset();
-    invalidateRecordingGrabsMock.mockReset();
   });
 
   it("loads and stores the migration report", async () => {
@@ -213,91 +200,6 @@ describe("voquill-migration.actions", () => {
     expect(loadTonesMock).toHaveBeenCalledTimes(1);
     expect(loadAppTargetsMock).toHaveBeenCalledTimes(1);
     expect(notifyDailyActivityChangedMock).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["promoted", "failed"] as const)(
-    "invalidates an old shortcut snapshot if a database retry %s",
-    async (outcome) => {
-      setAppState((state) => ({
-        ...state,
-        settings: {
-          ...state.settings,
-          hotkeysStatus: "success",
-          hotkeysLoadedGeneration: 0,
-          hotkeysRequestId: "old-read",
-        },
-        voquillMigration: {
-          ...state.voquillMigration,
-          report: makeReport({ status: "failed", databasePhase: "failed" }),
-        },
-      }));
-      let resolve!: (report: VoquillMigrationReport) => void;
-      let reject!: (error: Error) => void;
-      retryMigrationMock.mockReturnValueOnce(
-        new Promise<VoquillMigrationReport>((yes, no) => {
-          resolve = yes;
-          reject = no;
-        }),
-      );
-      const retry = runVoquillMigrationRetry();
-      try {
-        expect(invalidateRecordingGrabsMock).toHaveBeenCalledOnce();
-        expect(getAppState().settings.hotkeysLoadedGeneration).toBeNull();
-        expect(getAppState().settings.hotkeysStatus).toBe("error");
-        expect(getAppState().settings.hotkeysRequestId).toBeNull();
-        // An older read can finish during migration; it must not reauthorize
-        // fallback after the database may have changed.
-        setAppState((state) => ({
-          ...state,
-          settings: {
-            ...state.settings,
-            hotkeysStatus: "success",
-            hotkeysLoadedGeneration: 0,
-          },
-        }));
-        if (outcome === "promoted") {
-          let generationAtReload: number | null | undefined;
-          loadHotkeysMock.mockImplementationOnce(async () => {
-            generationAtReload = getAppState().settings.hotkeysLoadedGeneration;
-            return false;
-          });
-          resolve(
-            makeReport({ status: "completed", databasePhase: "migrated" }),
-          );
-          await retry;
-          expect(loadHotkeysMock).toHaveBeenCalledOnce();
-          expect(generationAtReload).toBeNull();
-        } else {
-          reject(new Error("migration failed"));
-          await expect(retry).rejects.toThrow("migration failed");
-        }
-        expect(getAppState().settings.hotkeysLoadedGeneration).toBeNull();
-        expect(getAppState().settings.hotkeysStatus).toBe("error");
-      } finally {
-        resolve(makeReport({ status: "failed", databasePhase: "failed" }));
-        await Promise.allSettled([retry]);
-      }
-    },
-  );
-
-  it("retains shortcut provenance for an asset-only retry and resumes recovery", async () => {
-    setAppState((state) => ({
-      ...state,
-      settings: { ...state.settings, hotkeysLoadedGeneration: 0 },
-      voquillMigration: {
-        ...state.voquillMigration,
-        report: makeReport({ status: "partial", databasePhase: "migrated" }),
-      },
-    }));
-    retryMigrationMock.mockResolvedValueOnce(
-      makeReport({ status: "completed", databasePhase: "migrated" }),
-    );
-    await runVoquillMigrationRetry();
-    expect(getAppState().settings.hotkeysLoadedGeneration).toBe(0);
-    expect(invalidateRecordingGrabsMock).not.toHaveBeenCalled();
-    expect(recoverHotkeysMock).toHaveBeenCalledOnce();
-    expect(recoverHotkeysMock).toHaveBeenCalledWith(0);
-    expect(loadHotkeysMock).not.toHaveBeenCalled();
   });
 
   it("does not reload profile data when retry remains failed", async () => {

@@ -196,7 +196,6 @@ export const AIAgentModeDialog = () => {
                 <FormattedMessage defaultMessage="Press this key combination to start assistant mode." />
               }
               actionName={AGENT_DICTATE_HOTKEY}
-              requireLoaded
             />
 
             <Divider flexItem />

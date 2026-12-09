@@ -32,10 +32,7 @@ import {
   enqueueHotkeyWrite,
   markOptimisticHotkeyWrite,
 } from "../../utils/hotkey-write-queue";
-import {
-  DictationHotkeyActivationError,
-  saveDictationLanguageSettings,
-} from "./save-dictation-language-settings";
+import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
 
 const oldPrimary = {
   id: "primary",
@@ -67,7 +64,7 @@ beforeEach(() => {
   });
   mocks.list.mockResolvedValue([oldPrimary, secondDictation, oldAdditional]);
   mocks.replaceGroup.mockResolvedValue(undefined);
-  mocks.sync.mockResolvedValue(true);
+  mocks.sync.mockResolvedValue(undefined);
 });
 
 it("asserts the group the dialog opened with, not a reread taken at save", async () => {
@@ -111,11 +108,6 @@ it("writes the primary and the language rows in one group replacement", async ()
     ),
   );
   expect(mocks.sync).toHaveBeenCalledTimes(1);
-  expect(mocks.sync).toHaveBeenCalledWith(
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
 });
 
 it("keeps a second dictation shortcut the language dialog never displayed", async () => {
@@ -154,28 +146,6 @@ it("publishes and synchronizes nothing when the group replacement fails", async 
   expect(mocks.sync).not.toHaveBeenCalled();
 });
 
-it("reports the committed shortcut group when native activation fails", async () => {
-  const nativeError = new Error("activation failed");
-  mocks.sync.mockRejectedValueOnce(nativeError);
-  let failure: unknown;
-  try {
-    await saveDictationLanguageSettings(rows, "en");
-  } catch (error) {
-    failure = error;
-  }
-
-  expect(failure).toBeInstanceOf(DictationHotkeyActivationError);
-  const activationError = failure as DictationHotkeyActivationError;
-  expect(activationError.cause).toBe(nativeError);
-  const [primary, additional] = mocks.replaceGroup.mock.calls[0];
-  expect(activationError.committedHotkeys).toEqual(
-    [primary, ...additional].sort((left, right) =>
-      left.id.localeCompare(right.id),
-    ),
-  );
-  expect(getAppState().hotkeyById.primary.keys).toEqual(["C"]);
-});
-
 it("retries tone loading after the preferred language was already saved", async () => {
   mocks.tones.mockRejectedValueOnce(new Error("tones unavailable"));
   await expect(saveDictationLanguageSettings(rows, "fr", "fr")).rejects.toThrow(
@@ -202,103 +172,13 @@ it("does not overwrite a newer optimistic shortcut while a language save is pend
   );
   const saving = saveDictationLanguageSettings(rows, "en");
   await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  markOptimisticHotkeyWrite("primary");
+  markOptimisticHotkeyWrite("dictate");
   produceAppState((draft) => {
     draft.hotkeyById.primary.keys = ["Z"];
   });
   finish();
   await saving;
   expect(getAppState().hotkeyById.primary.keys).toEqual(["Z"]);
-});
-
-it.each(["primary", "second"] as const)(
-  "preserves a newer optimistic edit to %s regardless of store order",
-  async (editedId) => {
-    // The save owns the lowest-id row, but the store can list the other row
-    // first. Both rows survive the group replacement and may be edited later.
-    produceAppState((draft) => {
-      draft.hotkeyById = {
-        second: draft.hotkeyById.second,
-        primary: draft.hotkeyById.primary,
-        extra: draft.hotkeyById.extra,
-      };
-    });
-    let finish!: () => void;
-    mocks.replaceGroup.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const saving = saveDictationLanguageSettings(rows, "en");
-    await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-    markOptimisticHotkeyWrite(editedId);
-    produceAppState((draft) => {
-      draft.hotkeyById[editedId].keys = ["Z"];
-    });
-    finish();
-    await saving;
-    expect(getAppState().hotkeyById[editedId].keys).toEqual(["Z"]);
-  },
-);
-
-it.each(["primary", "second"] as const)(
-  "does not resurrect a later deletion of the %s dictate row",
-  async (deletedId) => {
-    const persisted = new Map<string, Hotkey>();
-    let finish!: () => void;
-    mocks.replaceGroup.mockImplementationOnce(
-      (primary: Hotkey, additional: Hotkey[]) =>
-        new Promise<void>((resolve) => {
-          finish = () => {
-            for (const item of [primary, ...additional])
-              persisted.set(item.id, item);
-            resolve();
-          };
-        }),
-    );
-    const saving = saveDictationLanguageSettings(rows, "en");
-    await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-    markOptimisticHotkeyWrite(deletedId);
-    produceAppState((draft) => {
-      Reflect.deleteProperty(draft.hotkeyById, deletedId);
-      draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
-        (id) => id !== deletedId,
-      );
-    });
-    const deleting = enqueueHotkeyWrite(async () => {
-      persisted.delete(deletedId);
-    });
-    finish();
-    await Promise.all([saving, deleting]);
-    expect(getAppState().hotkeyById[deletedId]).toBeUndefined();
-    expect(getAppState().settings.hotkeyIds).not.toContain(deletedId);
-    expect(persisted.has(deletedId)).toBe(false);
-  },
-);
-
-it("publishes the later language save while retaining an edit to a different dictate row", async () => {
-  let finish!: () => void;
-  mocks.replaceGroup.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const first = saveDictationLanguageSettings(rows, "en");
-  await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  const second = saveDictationLanguageSettings(
-    [{ language: "en", hotkeyKeys: ["X"] }],
-    "en",
-  );
-  markOptimisticHotkeyWrite("second");
-  produceAppState((draft) => {
-    draft.hotkeyById.second.keys = ["Z"];
-  });
-  finish();
-  await Promise.all([first, second]);
-  expect(getAppState().hotkeyById.primary.keys).toEqual(["X"]);
-  expect(getAppState().hotkeyById.second.keys).toEqual(["Z"]);
 });
 
 it("publishes the later of two queued language saves", async () => {
@@ -338,7 +218,7 @@ it("keeps an optimistic edit to a language the dialog also saves", async () => {
     "en",
   );
   await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  markOptimisticHotkeyWrite(oldAdditional.id);
+  markOptimisticHotkeyWrite(oldAdditional.actionName);
   produceAppState((draft) => {
     draft.hotkeyById.extra.keys = ["Z"];
   });
@@ -362,7 +242,7 @@ it("preserves a newer optimistic additional shortcut while publishing the saved 
   );
   const saving = saveDictationLanguageSettings(rows, "en");
   await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  markOptimisticHotkeyWrite(oldAdditional.id);
+  markOptimisticHotkeyWrite(oldAdditional.actionName);
   produceAppState((draft) => {
     draft.hotkeyById.extra.keys = ["Z"];
   });
@@ -384,7 +264,7 @@ it("keeps a newer optimistic deletion out of the saved group", async () => {
   );
   const saving = saveDictationLanguageSettings(rows, "en");
   await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  markOptimisticHotkeyWrite(oldAdditional.id);
+  markOptimisticHotkeyWrite(oldAdditional.actionName);
   produceAppState((draft) => {
     Reflect.deleteProperty(draft.hotkeyById, "extra");
     draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
@@ -421,7 +301,7 @@ it("preserves a concurrent deletion when the saved language remains in the group
     "en",
   );
   await vi.waitFor(() => expect(mocks.replaceGroup).toHaveBeenCalled());
-  markOptimisticHotkeyWrite(oldAdditional.id);
+  markOptimisticHotkeyWrite(oldAdditional.actionName);
   produceAppState((draft) => {
     Reflect.deleteProperty(draft.hotkeyById, oldAdditional.id);
     draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(

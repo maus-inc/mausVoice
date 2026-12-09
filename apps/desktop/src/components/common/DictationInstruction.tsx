@@ -7,7 +7,6 @@ import {
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
 import { HotkeyBadge } from "./HotkeyBadge";
-import { ShortcutLoadStatus } from "./ShortcutLoadStatus";
 
 const openShortcuts = () =>
   produceAppState((draft) => {
@@ -19,16 +18,10 @@ export const DictationInstruction = ({
 }: {
   use3dKeycaps?: boolean;
 }) => {
-  const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
   const firstCombo = useAppStore((state) => {
-    if (state.settings.hotkeysStatus !== "success") return null;
     const combos = getHotkeyCombosForAction(state, DICTATE_HOTKEY);
     return combos.length > 0 ? combos[0] : null;
   });
-
-  if (hotkeysStatus !== "success") {
-    return <ShortcutLoadStatus status={hotkeysStatus} />;
-  }
 
   if (!firstCombo) {
     return null;

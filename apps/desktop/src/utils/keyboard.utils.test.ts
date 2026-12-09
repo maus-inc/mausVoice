@@ -108,57 +108,6 @@ describe("syncHotkeyCombosToNative", () => {
     expect(calls[1][1].combos).toContainEqual(["ControlLeft", "KeyP"]);
   });
 
-  it("rechecks an automatic sync after earlier native work drains", async () => {
-    const first = defer();
-    invokeMock.mockImplementationOnce(() => first.promise);
-    const older = syncHotkeyCombosToNative();
-    await Promise.resolve();
-    expect(syncCalls()).toHaveLength(1);
-
-    let ready = true;
-    const queued = syncHotkeyCombosToNative(() => ready);
-    ready = false;
-    first.resolve();
-    expect(await older).toBe(true);
-    expect(await queued).toBe(false);
-    expect(syncCalls()).toHaveLength(1);
-
-    setHotkeyCombo(["ControlLeft", "KeyP"]);
-    ready = true;
-    await syncHotkeyCombosToNative(() => ready);
-    expect(syncCalls()).toHaveLength(2);
-    expect(syncCalls()[1][1].combos).toContainEqual(["ControlLeft", "KeyP"]);
-  });
-
-  it("does not send a compositor binding if readiness is lost after the first native call", async () => {
-    const first = defer();
-    invokeMock.mockImplementationOnce(() => first.promise);
-    setAppState({ hotkeyStrategy: "bridge" });
-    let ready = true;
-
-    const syncing = syncHotkeyCombosToNative(() => ready);
-    await Promise.resolve();
-    expect(syncCalls()).toHaveLength(1);
-    ready = false;
-    first.resolve();
-    expect(await syncing).toBe(false);
-
-    expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
-      "sync_hotkey_combos",
-    ]);
-  });
-
-  it("reports a snapshot-guard exception as a rejection without breaking the queue", async () => {
-    const failing = syncHotkeyCombosToNative(
-      () => {
-        throw new Error("guard failed");
-      },
-      () => false,
-    );
-    await expect(failing).rejects.toThrow("guard failed");
-    await expect(syncHotkeyCombosToNative()).resolves.toBe(true);
-  });
-
   it("keeps the queue alive when a sync's native invoke fails", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let failedFirstSync = false;

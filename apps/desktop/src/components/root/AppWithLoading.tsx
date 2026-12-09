@@ -68,7 +68,7 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
       // interrupt transcript review with an unrelated retry notification.
       void loadHotkeys({ notifyOnError: !isComposerWindow });
     }
-  }, [elevationReady, isComposerWindow]);
+  }, [elevationReady, isComposerWindow, hotkeysStatus]);
 
   useEffect(() => {
     if (initializedForApp && hotkeysStatus === "success") {

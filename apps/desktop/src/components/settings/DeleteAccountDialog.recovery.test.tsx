@@ -7,19 +7,13 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "../../utils/local-data-write-gate";
 
-const {
-  deleteMyAccountMock,
-  signOutMock,
-  invokeMock,
-  showSnackbarMock,
-  loadHotkeysMock,
-} = vi.hoisted(() => ({
-  deleteMyAccountMock: vi.fn<() => Promise<void>>(),
-  signOutMock: vi.fn<() => Promise<void>>(),
-  invokeMock: vi.fn(),
-  showSnackbarMock: vi.fn(),
-  loadHotkeysMock: vi.fn<() => Promise<boolean>>(),
-}));
+const { deleteMyAccountMock, signOutMock, invokeMock, showSnackbarMock } =
+  vi.hoisted(() => ({
+    deleteMyAccountMock: vi.fn<() => Promise<void>>(),
+    signOutMock: vi.fn<() => Promise<void>>(),
+    invokeMock: vi.fn(),
+    showSnackbarMock: vi.fn(),
+  }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
@@ -36,9 +30,6 @@ vi.mock("../../repos", () => ({
 }));
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: showSnackbarMock,
-}));
-vi.mock("../../actions/hotkey.actions", () => ({
-  loadHotkeys: loadHotkeysMock,
 }));
 vi.mock("../../actions/edit-watch.actions", () => ({
   resetAutoLearnSessionState: vi.fn(),
@@ -108,7 +99,6 @@ describe("DeleteAccountDialog local-clear recovery", () => {
     deleteMyAccountMock.mockRejectedValue(new Error("delete failed"));
     signOutMock.mockResolvedValue(undefined);
     invokeMock.mockResolvedValue(undefined);
-    loadHotkeysMock.mockResolvedValue(true);
 
     const state = structuredClone(INITIAL_APP_STATE);
     state.auth = {
@@ -150,7 +140,6 @@ describe("DeleteAccountDialog local-clear recovery", () => {
     ).toBe("1");
     expect(beginLocalDataWrite()).toBeNull();
     expect(showSnackbarMock).toHaveBeenCalledOnce();
-    expect(loadHotkeysMock).not.toHaveBeenCalled();
   });
 
   it("removes the marker created by an account-deletion attempt that fails", async () => {
@@ -165,8 +154,5 @@ describe("DeleteAccountDialog local-clear recovery", () => {
     const releaseWrite = beginLocalDataWrite();
     expect(releaseWrite).not.toBeNull();
     releaseWrite?.();
-    // A clear invalidates in-flight shortcut activations even if account
-    // deletion fails. Re-read the still-existing data under a fresh generation.
-    expect(loadHotkeysMock).toHaveBeenCalledOnce();
   });
 });
