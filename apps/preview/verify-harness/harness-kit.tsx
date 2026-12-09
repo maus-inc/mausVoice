@@ -16,13 +16,7 @@ import { IntlProvider } from "react-intl";
 import { THEME_PROVIDER_CONFIG, theme } from "@desktop/theme";
 import en from "@desktop/i18n/locales/en.json";
 import type { AppState } from "@desktop/state/app.state";
-import { installFakeTauri } from "./fake-tauri";
-
-/**
- * The shape the OS plugin reads off `window` before it will answer, taken from
- * the plugin's own global declaration so the stand-in cannot drift from it.
- */
-type OsPluginInternals = NonNullable<Window["__TAURI_OS_PLUGIN_INTERNALS__"]>;
+import { installNativeBridge } from "../src/lib/native-bridge";
 
 /**
  * What the settings surface asks the native side for. It reads the platform
@@ -42,17 +36,7 @@ const ANSWERS: Record<string, unknown> = {
  * never resolves until it gets one.
  */
 export const installSettingsBridge = (): void => {
-  const internals = {
-    platform: "macos",
-    os_type: "macos",
-    family: "unix",
-    eol: "\n",
-    version: "14.0.0",
-    arch: "aarch64",
-    exe_extension: "",
-  } satisfies OsPluginInternals;
-  window.__TAURI_OS_PLUGIN_INTERNALS__ = internals;
-  installFakeTauri((cmd) => ANSWERS[cmd.split("|").pop() ?? ""] ?? null);
+  installNativeBridge((cmd) => ANSWERS[cmd.split("|").pop() ?? ""] ?? null);
 };
 
 /** The color scheme a capture asks for, from `?theme=`. */
