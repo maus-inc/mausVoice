@@ -2707,7 +2707,18 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
     // the poll due every frame, and each one stamps the origin the last reset
     // landed on -- a walk of the window stack per frame, for a shape the drag is
     // already animating.
-    if !drag && state.boundary.borrow().stale_since_poll() {
+    //
+    // The release settle is excluded for the same reason the drag is. After a fling,
+    // `tick_drag_frame` keeps moving the pill while `dragging` is already false, so a
+    // test on `dragging` alone let a settle travel past the slop and reset the boundary
+    // pose mid-ease -- and `reset` invalidates the poll, so the next frame ran a window
+    // walk to measure a place the pill was about to leave. Every further settle frame
+    // that travelled could repeat it. Nothing about a drop the renderer is animating is
+    // a move nobody asked for.
+    if !drag
+        && !state.drag_motion.borrow().is_settling()
+        && state.boundary.borrow().stale_since_poll()
+    {
         state.boundary.borrow_mut().reset();
         state.boundary.borrow_mut().invalidate();
     }

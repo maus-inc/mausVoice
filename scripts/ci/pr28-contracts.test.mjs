@@ -2247,10 +2247,21 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // reset fired on every frame of a drag along an edge, along with the immediate
     // re-query it forces -- the deformation never survived being dragged.
     const frame = scope("gtkPill", "fn tick_crossing_frame(");
+    assert.match(frame, /!drag/, "the re-home reset does not exclude a drag");
+    // And the release settle, for the same reason. `tick_drag_frame` keeps moving the
+    // pill after `dragging` is already false, so a guard on `dragging` alone let a fling
+    // reset the boundary pose mid-ease and force a window walk to measure a place the
+    // pill was about to leave. Both exclusions are the same rule: nothing the renderer is
+    // animating is a move nobody asked for.
     assert.match(
       frame,
-      /if !drag && state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
-      "the re-home reset does not exclude a drag",
+      /!state\.drag_motion\.borrow\(\)\.is_settling\(\)/,
+      "the re-home reset does not exclude the release settle",
+    );
+    assert.match(
+      frame,
+      /stale_since_poll\(\)/,
+      "the re-home reset no longer asks whether the contact went stale",
     );
     // And the caller has to tell it, or the flag is always false and the guard
     // silently does nothing.
@@ -5099,11 +5110,14 @@ describe("native gesture adapter contracts", () => {
       // The drag exclusion, for the reason GTK's own comment gives: the pointer's
       // request *is* the pill's new origin, so every drag frame crosses the re-home
       // slop, and the reset would fire on all of them.
+      // GTK passes the answer in as a local `drag`; macOS and Windows read the state
+      // directly. GTK also excludes the release settle between the two, because its
+      // settle keeps moving the pill after `dragging` is already false -- so the
+      // assertion allows the extra term rather than pinning the exact expression, which
+      // is what made it fail for a change that strengthened the guard.
       assert.match(
         text,
-        // GTK passes the answer in as a local `drag`; macOS and Windows read the
-        // state directly. Both spellings are the same exclusion.
-        /!(?:drag|state\.dragging\.get\(\))\s*&&\s*state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
+        /!(?:drag|state\.dragging\.get\(\))[\s\S]{0,200}?state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
         `${name} re-homes during a drag, which would reset the contact every frame`,
       );
       // And the stale contact is dropped with it, or the next frame paints the old
