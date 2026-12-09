@@ -177,6 +177,13 @@ export const setLocalStyleProfiles = (
       return tone === undefined || isLocalProfileTone(tone);
     }),
   );
+  // What this edit clears, so a save that never lands can put it back. The
+  // profile is still there when the write fails, and the app it was assigned to
+  // would otherwise keep the fallback style with nothing on screen to explain it.
+  const clearedTargets = Object.values(getAppState().appTargetById ?? {})
+    .filter((target) => target.toneId != null && gone.has(target.toneId))
+    .map((target) => ({ id: target.id, toneId: target.toneId as string }));
+
   produceAppState((draft) => {
     draft.settings.localStyleProfiles = next;
     applyLocalProfileTones(draft);
@@ -193,19 +200,35 @@ export const setLocalStyleProfiles = (
     );
     preferences.localStyleProfiles = JSON.stringify(next);
     clearRemovedToneIds(preferences, gone);
-  }).then(async () => {
-    if (gone.size === 0) return;
-    // The helper shows its own error, and this line records which styles are
-    // still assigned so a report can name them. The profile is already gone, so
-    // the person cannot retry the same deletion; choosing a style on that
-    // target again is the recovery, and the in-memory pointer is already null.
-    const cleared = await clearDeletedToneAssignments(gone);
-    if (!cleared) {
-      console.error(
-        `Deleted local styles still assigned to an app target: ${[...gone].join(", ")}`,
-      );
-    }
-  });
+  })
+    .catch((error: unknown) => {
+      // Only a pointer that is still empty is restored, so an assignment the
+      // person made while the save was failing wins over this rollback.
+      if (clearedTargets.length > 0) {
+        produceAppState((draft) => {
+          for (const cleared of clearedTargets) {
+            const target = draft.appTargetById?.[cleared.id];
+            if (target !== undefined && target.toneId == null) {
+              target.toneId = cleared.toneId;
+            }
+          }
+        });
+      }
+      throw error;
+    })
+    .then(async () => {
+      if (gone.size === 0) return;
+      // The helper shows its own error, and this line records which styles are
+      // still assigned so a report can name them. The profile is already gone, so
+      // the person cannot retry the same deletion; choosing a style on that
+      // target again is the recovery, and the in-memory pointer is already null.
+      const cleared = await clearDeletedToneAssignments(gone);
+      if (!cleared) {
+        console.error(
+          `Deleted local styles still assigned to an app target: ${[...gone].join(", ")}`,
+        );
+      }
+    });
 };
 
 /**

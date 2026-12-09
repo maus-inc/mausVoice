@@ -1,6 +1,7 @@
 import {
   isSpokenNumberWord,
   normalizeSpokenForms,
+  spokenNumberRuns,
 } from "../inverse-text-normalization.utils";
 import {
   CONTRACTION_RES,
@@ -43,7 +44,7 @@ import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
   overlapsProtectedSpan,
-  spanOverlapping,
+  overlapsProtectedSpanOfKind,
 } from "./protected-spans.utils";
 
 type PatternRule = {
@@ -73,10 +74,7 @@ const overlapsKind = (
   end: number,
   spans: readonly ProtectedSpan[],
   kinds: ReadonlySet<ProtectedSpanKind>,
-): boolean => {
-  const span = spanOverlapping(start, end, spans);
-  return span !== null && span.kinds.some((kind) => kinds.has(kind));
-};
+): boolean => overlapsProtectedSpanOfKind(start, end, kinds, spans);
 
 const collectPatternEdits = (
   text: string,
@@ -2025,7 +2023,13 @@ const correctChunks = (
   // The cut has to stay outside a protected span. One that lands between the
   // backticks of an inline span leaves half of it in each chunk, where neither
   // half is recognized as code and the rules rewrite what was dictated exactly.
-  const chunks = splitIntoChunks(raw, findProtectedSpans(raw, dictionaryTerms));
+  // A run of spoken number words is protected for the same reason: cut in two,
+  // the half in the first chunk is written as a number and the half in the next
+  // stays words, and the joined pass cannot read the number back.
+  const chunks = splitIntoChunks(raw, [
+    ...findProtectedSpans(raw, dictionaryTerms),
+    ...spokenNumberRuns(raw),
+  ]);
   // A question opener can sit in an earlier chunk than the text that closes the
   // sentence, so the opener is carried forward. Only the last sentence can gain
   // a mark, and it needs to know that it opened as one.

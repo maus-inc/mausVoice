@@ -53,6 +53,20 @@ describe("the notes style carries a token it cannot size", () => {
   });
 });
 
+describe("the notes style keeps a sentence around an oversized token", () => {
+  it("renders one note when the link sits in the middle of the sentence", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyle(`See ${url} for details.`, "notes");
+
+    // The token cannot be cut, so it used to be emitted as its own verbatim note
+    // and the sentence around it came out as two more lines.
+    expect(output.split("\n")).toHaveLength(1);
+    // The notes renderer drops the closing period from a note, as it does for
+    // every note, so the sentence is asserted in its rendered form.
+    expect(output).toBe(`- See ${url} for details`);
+  });
+});
+
 describe("the prompt style leaves a filler to the fillers setting", () => {
   it("keeps a leading so when the correction pass has already decided", () => {
     // The prepared path is the one the local engine calls, and the correction
@@ -1145,6 +1159,17 @@ describe("dictionary casing stops at a protected span", () => {
     expect(applyDictionaryCasing("open myapp settings", ["MyApp"])).toBe(
       "open MyApp settings",
     );
+  });
+
+  it("keeps the path of an address that is itself a term", () => {
+    // Both terms match the same text. The address is longer, so the word inside
+    // it must not recase the path it already settled.
+    expect(
+      applyDictionaryCasing("see https://example.com/Reports now", [
+        "https://example.com/Reports",
+        "REPORTS",
+      ]),
+    ).toBe("see https://example.com/Reports now");
   });
 
   it("still recases a term that looks like an identifier", () => {

@@ -42,27 +42,15 @@ export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
  * would hide it just as well.
  */
 export const applyLocalProfileTones = (draft: AppState): void => {
-  const removed: string[] = [];
   for (const [id, tone] of Object.entries(draft.toneById)) {
     if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX) && isLocalProfileTone(tone)) {
       delete draft.toneById[id];
-      removed.push(id);
     }
   }
-  // A target still naming a style that no longer exists renders no style and
-  // keeps the dictation raw. Clearing the pointer here covers every way a
-  // profile disappears, including a preference sync that never passes through
-  // the delete action.
-  if (removed.length > 0) {
-    const gone = new Set(removed);
-    for (const target of Object.values(draft.appTargetById ?? {})) {
-      if (target.toneId != null && gone.has(target.toneId)) {
-        target.toneId = null;
-      }
-    }
-  }
+  const present = new Set<string>();
   draft.settings.localStyleProfiles.custom.forEach((definition, index) => {
     const id = localProfileToneId(definition.id);
+    present.add(id);
     // A missing tone is a profile that has never been synthesized, so it is
     // created. Only an entry that exists and is not one of ours is a cloud tone
     // holding the same id, and that one stays as the user made it.
@@ -70,4 +58,19 @@ export const applyLocalProfileTones = (draft: AppState): void => {
     if (existing !== undefined && existing.localProfileId === undefined) return;
     draft.toneById[id] = localProfileToTone(definition, index);
   });
+  // A target still naming a style that no longer exists renders no style and
+  // keeps the dictation raw. Clearing the pointer here covers every way a
+  // profile disappears, including a preference sync that never passes through
+  // the delete action. The test is the id after reconciliation, not the one the
+  // sweep removed: a rename rewrites the tone under the same id, and clearing
+  // the assignment for that rewrite dropped the app's style on every edit.
+  for (const target of Object.values(draft.appTargetById ?? {})) {
+    if (
+      target.toneId != null &&
+      target.toneId.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
+      !present.has(target.toneId)
+    ) {
+      target.toneId = null;
+    }
+  }
 };

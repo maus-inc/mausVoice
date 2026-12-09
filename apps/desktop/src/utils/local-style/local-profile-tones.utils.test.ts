@@ -48,6 +48,31 @@ describe("applyLocalProfileTones", () => {
     expect(draft.appTargetById["target-1"]?.toneId).toBeNull();
   });
 
+  it("keeps an assignment while the profile is renamed in place", () => {
+    // A rename deletes the tone and writes it again under the same id, so a
+    // lookup taken between those steps saw the id as gone.
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:notes",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+    applyLocalProfileTones(draft);
+
+    draft.settings.localStyleProfiles.custom = [profile("notes", "Notes 2")];
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:notes");
+    expect(draft.toneById["local:notes"]?.name).toBe("Notes 2");
+  });
+
   it("drops the tone of a profile that was deleted", () => {
     const draft = draftWith({}, [profile("notes", "Notes")]);
     applyLocalProfileTones(draft);

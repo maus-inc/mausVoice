@@ -1048,20 +1048,26 @@ const useLocalProfileWrites = ({
   customDefinition,
   hasProfile,
   intl,
+  onProfilePending,
   selectedToneId,
   setSelectedToneId,
 }: {
   customDefinition: LocalStyleProfileDefinition | undefined;
   hasProfile: boolean;
   intl: ReturnType<typeof useIntl>;
+  onProfilePending: (profileId: string | null) => void;
   selectedToneId: string;
   setSelectedToneId: (toneId: string) => void;
 }) => {
-  const saveProfiles = useCallback((update: LocalStyleProfilesUpdate): void => {
-    setLocalStyleProfiles(update).catch((error: unknown) => {
-      getLogger().error("Failed to save local style profiles", error);
-    });
-  }, []);
+  const saveProfiles = useCallback(
+    (update: LocalStyleProfilesUpdate, onFailure?: () => void): void => {
+      setLocalStyleProfiles(update).catch((error: unknown) => {
+        getLogger().error("Failed to save local style profiles", error);
+        onFailure?.();
+      });
+    },
+    [],
+  );
 
   const saveOverrides = useCallback(
     (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
@@ -1091,9 +1097,17 @@ const useLocalProfileWrites = ({
   const createProfile = useCallback(() => {
     const id = createId();
     const baseName = intl.formatMessage({ defaultMessage: "My style" });
-    saveProfiles((current) => withNewProfile(current, id, baseName));
+    // The write is queued behind whatever is already saving, so an older
+    // preferences response can hand back a config without this profile for a
+    // moment. Recording the id keeps the editor on it until the write lands or
+    // fails, rather than selecting Polished and never selecting it again.
+    onProfilePending(id);
+    saveProfiles(
+      (current) => withNewProfile(current, id, baseName),
+      () => onProfilePending(null),
+    );
     setSelectedToneId(localProfileToneId(id));
-  }, [intl, saveProfiles, setSelectedToneId]);
+  }, [intl, onProfilePending, saveProfiles, setSelectedToneId]);
 
   const resetSection = useCallback(
     (section: LocalSection) => {
@@ -1184,6 +1198,10 @@ const useLocalProfileWrites = ({
 
 const useLocalProfileEditor = () => {
   const intl = useIntl();
+  const pendingProfileId = useRef<string | null>(null);
+  const onProfilePending = useCallback((profileId: string | null) => {
+    pendingProfileId.current = profileId;
+  }, []);
   const config = useAppStore((state) => state.settings.localStyleProfiles);
   const toneById = useAppStore((state) => state.toneById);
   const [selectedToneId, setSelectedToneId] =
@@ -1247,14 +1265,21 @@ const useLocalProfileEditor = () => {
     customDefinition,
     hasProfile: Boolean(profile),
     intl,
+    onProfilePending,
     selectedToneId,
     setSelectedToneId,
   });
 
   useEffect(() => {
-    if (customProfileId && !customDefinition) {
-      setSelectedToneId(POLISHED_TONE_ID);
+    if (!customProfileId) return;
+    if (customDefinition) {
+      pendingProfileId.current = null;
+      return;
     }
+    // Nothing to fall back to while the profile this editor created is still
+    // being written. A deletion never sets the marker, so it resets at once.
+    if (pendingProfileId.current === customProfileId) return;
+    setSelectedToneId(POLISHED_TONE_ID);
   }, [customDefinition, customProfileId]);
 
   return {

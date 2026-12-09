@@ -1275,4 +1275,19 @@ describe("a spoken form that straddles a chunk seam", () => {
     );
     expect(output.text.endsWith("$5 for the licence.")).toBe(true);
   });
+
+  it("is not split by a cut that would land inside a number run", () => {
+    // "twenty" alone in the first chunk is written as 20, "three" alone in the
+    // second stays a word, and the joined pass cannot read the number back. The
+    // cut now steps around the run, so the second chunk holds all of it.
+    const unit = "alpha bravo charlie delta echo foxtrot golf hotel ";
+    const head = unit.repeat(300).slice(0, 14990).trimEnd();
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("missing profile");
+    const output = applyLocalStyle(
+      `${head} twenty three items for the licence.`,
+      profile,
+    );
+    expect(output.text.endsWith("23 items for the licence.")).toBe(true);
+  });
 });

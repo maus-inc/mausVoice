@@ -47,6 +47,32 @@ const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
 const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
 
 /**
+ * The character at `index` with the width it occupies. `charAt` returns one
+ * UTF-16 unit, so a letter outside the basic plane reads as half a surrogate
+ * and `\p{L}` rejects it. An address written in such a script would then be
+ * left unprotected and the correction rules could rewrite it.
+ */
+const pointAt = (
+  text: string,
+  index: number,
+): { char: string; width: number } => {
+  const code = text.codePointAt(index) ?? 0;
+  return { char: String.fromCodePoint(code), width: code > 0xffff ? 2 : 1 };
+};
+
+/** The character that ends at `index`, with the index it starts at. */
+const pointBefore = (
+  text: string,
+  index: number,
+): { char: string; start: number } => {
+  const low = text.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    return { char: text.slice(index - 2, index), start: index - 2 };
+  }
+  return { char: text.charAt(index - 1), start: index - 1 };
+};
+
+/**
  * Where the domain that starts at `from` ends, or null when it is not one. A
  * domain needs at least two labels, and it ends on the last character that is
  * not a hyphen, because the address has to end on a word character.
@@ -57,8 +83,10 @@ const domainEnd = (text: string, from: number): number | null => {
   let lastEnd = -1;
   for (;;) {
     let raw = cursor;
-    while (raw < text.length && EMAIL_DOMAIN_CHAR.test(text.charAt(raw))) {
-      raw += 1;
+    while (raw < text.length) {
+      const point = pointAt(text, raw);
+      if (!EMAIL_DOMAIN_CHAR.test(point.char)) break;
+      raw += point.width;
     }
     // An empty label ends the domain, so a trailing dot is not part of it.
     if (raw === cursor) break;
@@ -86,13 +114,17 @@ const emailSpans = (
   const spans: Array<{ start: number; end: number }> = [];
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     let start = at;
-    while (start > 0 && EMAIL_LOCAL_CHAR.test(text.charAt(start - 1))) {
-      start -= 1;
+    while (start > 0) {
+      const point = pointBefore(text, start);
+      if (!EMAIL_LOCAL_CHAR.test(point.char)) break;
+      start = point.start;
     }
     // A local part opens on a word character, so a leading dot or sign is not
     // part of the address.
-    while (start < at && !EMAIL_LOCAL_START.test(text.charAt(start))) {
-      start += 1;
+    while (start < at) {
+      const point = pointAt(text, start);
+      if (EMAIL_LOCAL_START.test(point.char)) break;
+      start += point.width;
     }
     const end = domainEnd(text, at + 1);
     if (start < at && end !== null) spans.push({ start, end });
@@ -409,31 +441,43 @@ export const findProtectedSpans = (
   return mergeSpans(spans);
 };
 
+/** Index of the first span that ends after `start`, or `spans.length`. */
+const firstSpanEndingAfter = (
+  start: number,
+  spans: readonly ProtectedSpan[],
+): number => {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (spans[middle].end > start) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+};
+
 /**
- * The protected span that touches `[start, end)`, or null when none does. The
- * spans are sorted and merged, so at most one can overlap and a binary search
- * finds it. Scanning from the front cost a full pass per match, which is
- * quadratic on a chunk that is mostly numbers or paths.
+ * Whether any span that touches `[start, end)` matches `predicate`. The spans
+ * are sorted and merged, so the first candidate is a binary search away and the
+ * walk stops at the first span that starts at or after `end`. A range can cover
+ * more than one span, so every candidate is visited rather than only the last.
  */
-export const spanOverlapping = (
+const anySpanOverlapping = (
   start: number,
   end: number,
   spans: readonly ProtectedSpan[],
-): ProtectedSpan | null => {
-  let low = 0;
-  let high = spans.length - 1;
-  let candidate: ProtectedSpan | null = null;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const span = spans[middle];
-    if (span.start < end) {
-      candidate = span;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
+  predicate: (span: ProtectedSpan) => boolean,
+): boolean => {
+  for (
+    let index = firstSpanEndingAfter(start, spans);
+    index < spans.length;
+    index += 1
+  ) {
+    const span = spans[index];
+    if (span.start >= end) return false;
+    if (predicate(span)) return true;
   }
-  return candidate && candidate.end > start ? candidate : null;
+  return false;
 };
 
 /**
@@ -444,4 +488,15 @@ export const overlapsProtectedSpan = (
   start: number,
   end: number,
   spans: readonly ProtectedSpan[],
-): boolean => spanOverlapping(start, end, spans) !== null;
+): boolean => anySpanOverlapping(start, end, spans, () => true);
+
+/** Whether a span that touches `[start, end)` holds one of `kinds`. */
+export const overlapsProtectedSpanOfKind = (
+  start: number,
+  end: number,
+  kinds: ReadonlySet<ProtectedSpanKind>,
+  spans: readonly ProtectedSpan[],
+): boolean =>
+  anySpanOverlapping(start, end, spans, (span) =>
+    span.kinds.some((kind) => kinds.has(kind)),
+  );

@@ -552,6 +552,34 @@ const isNumberToken = (word: string): boolean => {
 /** "and" joins a scale to its remainder, and is never a run on its own. */
 const isJoiningToken = (word: string): boolean => word.toLowerCase() === "and";
 
+/**
+ * Ranges of adjacent spoken number words, which the cardinal rules read as one
+ * number. A chunk boundary inside a run splits it: "twenty" becomes "20" in one
+ * chunk and "three" stays a word in the next, and no later pass can join them
+ * because a number already written is not read again.
+ */
+export const spokenNumberRuns = (
+  text: string,
+): Array<{ start: number; end: number }> => {
+  const runs: Array<{ start: number; end: number }> = [];
+  let open: { start: number; end: number } | null = null;
+  for (const match of text.matchAll(/\S+/g)) {
+    const word = match[0];
+    const start = match.index ?? 0;
+    const end = start + word.length;
+    if (isNumberToken(word)) {
+      if (open === null) open = { start, end };
+      else open.end = end;
+      continue;
+    }
+    if (open !== null && isJoiningToken(word)) continue;
+    if (open !== null) runs.push(open);
+    open = null;
+  }
+  if (open !== null) runs.push(open);
+  return runs;
+};
+
 const formatCardinal = (value: number): string =>
   value.toString().replace(/\d+/g, (run) => {
     let grouped = "";

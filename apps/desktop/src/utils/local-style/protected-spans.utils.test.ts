@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { findProtectedSpans } from "./protected-spans.utils";
+import {
+  findProtectedSpans,
+  overlapsProtectedSpanOfKind,
+} from "./protected-spans.utils";
 
 const spanAt = (text: string, start: number, end: number, terms: string[]) =>
   findProtectedSpans(text, terms).find(
@@ -88,6 +91,52 @@ describe("findProtectedSpans", () => {
     const spans = findProtectedSpans("mail me@localhost now", []);
 
     expect(spans.some((span) => span.kinds.includes("email"))).toBe(false);
+  });
+
+  it("protects an address written with letters outside the basic plane", () => {
+    // One UTF-16 unit is half a surrogate, and \p{L} rejects it, so a scan on
+    // charAt left the address open to the correction rules.
+    const text = "write to \u{1D51E}\u{1D520}@example.com today";
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "\u{1D51E}\u{1D520}@example.com",
+    );
+  });
+
+  it("reports a kind from any span a range covers", () => {
+    const text = 'keep "red" 2';
+    const spans = findProtectedSpans(text, []);
+    const start = text.indexOf('"');
+    // The range spans the quotation and the number, so the quotation decides it
+    // even though the number is the nearer span.
+    const coversAll = { start, end: text.length };
+
+    expect(
+      overlapsProtectedSpanOfKind(
+        coversAll.start,
+        coversAll.end,
+        new Set(["quoted"]),
+        spans,
+      ),
+    ).toBe(true);
+    expect(
+      overlapsProtectedSpanOfKind(
+        coversAll.start,
+        coversAll.end,
+        new Set(["number"]),
+        spans,
+      ),
+    ).toBe(true);
+    expect(
+      overlapsProtectedSpanOfKind(
+        text.indexOf("2"),
+        text.length,
+        new Set(["quoted"]),
+        spans,
+      ),
+    ).toBe(false);
   });
 
   it("gives a plain match its single kind", () => {

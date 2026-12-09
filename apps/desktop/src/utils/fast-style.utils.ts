@@ -1691,6 +1691,105 @@ const applyStyleToChunk = (
   }
 };
 
+/** Private-use characters that mark where an oversized token is parked. */
+const OVERSIZED_OPEN = "\uE000";
+const OVERSIZED_CLOSE = "\uE001";
+
+type MaskedText = {
+  text: string;
+  spans: Array<{ start: number; end: number }>;
+  tokens: string[];
+};
+
+/**
+ * Parks every protected token too long to sit inside one chunk.
+ *
+ * Such a token cannot be cut, so the chunker emits it whole and a note built
+ * around it loses the sentence that introduced and continued it. Parked behind a
+ * short marker, the sentence chunks normally, and the token goes back into the
+ * rendered note afterwards.
+ */
+const maskOversizedSpans = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): MaskedText | null => {
+  const oversized = spans.filter(
+    (span) => span.end - span.start > MAX_INPUT_CHARS,
+  );
+  if (oversized.length === 0) return null;
+
+  const tokens = oversized.map((span) => text.slice(span.start, span.end));
+  const markers = tokens.map((_, index) => `${OVERSIZED_OPEN}${index}`);
+
+  let masked = "";
+  let cursor = 0;
+  const markerSpans: Array<{ start: number; end: number }> = [];
+  oversized.forEach((span, index) => {
+    masked += text.slice(cursor, span.start);
+    markerSpans.push({
+      start: masked.length,
+      end: masked.length + markers[index].length + OVERSIZED_CLOSE.length,
+    });
+    masked += `${markers[index]}${OVERSIZED_CLOSE}`;
+    cursor = span.end;
+  });
+  masked += text.slice(cursor);
+
+  const shrinks = oversized.map(
+    (span, index) =>
+      span.end - span.start - markers[index].length - OVERSIZED_CLOSE.length,
+  );
+  const moved = spans.map((span) => {
+    const parked = oversized.findIndex(
+      (candidate) =>
+        candidate.start === span.start && candidate.end === span.end,
+    );
+    if (parked !== -1) return { ...markerSpans[parked] };
+    let shift = 0;
+    for (let index = 0; index < oversized.length; index += 1) {
+      if (oversized[index].end > span.start) break;
+      shift += shrinks[index];
+    }
+    return { start: span.start - shift, end: span.end - shift };
+  });
+
+  return { text: masked, spans: moved, tokens };
+};
+
+/**
+ * Puts every parked token back. A marker the notes pass rewrote would leave a
+ * private-use fragment in the output, so the caller checks for one and falls
+ * back rather than shipping it.
+ */
+const restoreOversizedTokens = (
+  text: string,
+  tokens: readonly string[],
+): string => {
+  let out = text;
+  tokens.forEach((token, index) => {
+    out = out.split(`${OVERSIZED_OPEN}${index}${OVERSIZED_CLOSE}`).join(token);
+  });
+  return out;
+};
+
+/** The notes pass over a set of chunks, in order. */
+const notesFromChunks = (chunks: readonly Chunk[], prepared: boolean): string =>
+  renderNotes(
+    chunks.reduce<NoteBuckets>(
+      (into, chunk) =>
+        mergeNoteBuckets(
+          into,
+          // A token over the cap has nowhere to be classified without being
+          // resized, so it is carried through untouched instead of throwing and
+          // losing the formatting for the whole dictation.
+          chunk.indivisible
+            ? { notes: [{ text: chunk.text, verbatim: true }], actions: [] }
+            : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
+        ),
+      { notes: [], actions: [] },
+    ),
+  );
+
 /**
  * Applies one tone to every chunk of a dictation. Shared by the cleaning path
  * (`applyFastStyle`) and the formatting-only path (`applyFastStyleFormatting`)
@@ -1708,24 +1807,27 @@ const applyToneAcrossChunks = (
   const spans = [...findProtectedSpans(raw), ...extraSpans].sort(
     (left, right) => left.start - right.start,
   );
-  const chunks = splitIntoChunks(raw, spans);
 
   if (toneId === NOTES_TONE_ID) {
-    const buckets = chunks.reduce<NoteBuckets>(
-      (into, chunk) =>
-        mergeNoteBuckets(
-          into,
-          // A token over the cap has nowhere to be classified without being
-          // resized, so it is carried through untouched instead of throwing and
-          // losing the formatting for the whole dictation.
-          chunk.indivisible
-            ? { notes: [{ text: chunk.text, verbatim: true }], actions: [] }
-            : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
-        ),
-      { notes: [], actions: [] },
+    const masked = maskOversizedSpans(raw, spans);
+    if (masked === null)
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+    const restored = restoreOversizedTokens(
+      notesFromChunks(splitIntoChunks(masked.text, masked.spans), prepared),
+      masked.tokens,
     );
-    return renderNotes(buckets);
+    // A marker the notes pass rewrote would leave a private-use fragment in the
+    // output, so the unparked layout is the fallback rather than a broken line.
+    if (
+      restored.includes(OVERSIZED_OPEN) ||
+      restored.includes(OVERSIZED_CLOSE)
+    ) {
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+    }
+    return restored;
   }
+
+  const chunks = splitIntoChunks(raw, spans);
 
   const lastIndex = chunks.length - 1;
   return chunks
@@ -1890,11 +1992,23 @@ export const applyDictionaryCasing = (
       "giu",
     );
   const rewrite = (prose: string): string => {
+    // Each replacement is the term itself, so every match keeps its length and
+    // the ranges stay valid for the whole sweep.
+    const claimed: Array<{ start: number; end: number }> = [];
     let out = prose;
     for (const term of candidates) {
-      out = out.replace(termPattern(term), (match) =>
-        match === term ? match : term,
-      );
+      out = out.replace(termPattern(term), (match, offset: number) => {
+        const start = offset;
+        const end = offset + match.length;
+        // Longest first, so a match that sits inside one already rewritten is a
+        // word from a longer term. Recasing it here was how the path inside a
+        // dictionary address was rewritten by the word it contains.
+        if (claimed.some((range) => range.start <= start && end <= range.end)) {
+          return match;
+        }
+        claimed.push({ start, end });
+        return match === term ? match : term;
+      });
     }
     return out;
   };

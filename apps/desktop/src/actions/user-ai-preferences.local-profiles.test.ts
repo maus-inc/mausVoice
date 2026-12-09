@@ -75,6 +75,36 @@ it("clears the selected style when its local profile is deleted", async () => {
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBeNull();
 });
 
+it("puts back an app assignment when the delete never saves", async () => {
+  const id = localProfileToneId(profile.id);
+  const state = getAppState();
+  setAppState(
+    {
+      ...state,
+      appTargetById: {
+        "target-1": {
+          id: "target-1",
+          name: "Notes",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          toneId: id,
+          iconPath: null,
+          pasteKeybind: null,
+          insertionMethod: null,
+          typingSpeedMs: null,
+        },
+      },
+    },
+    true,
+  );
+  mocks.save.mockRejectedValue(new Error("offline"));
+
+  await expect(
+    setLocalStyleProfiles({ builtIn: {}, custom: [] }),
+  ).rejects.toThrow("offline");
+
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
 it("keeps a cloud style that holds the id of a deleted profile", async () => {
   const id = localProfileToneId(profile.id);
   const cloudTone: Tone = {
