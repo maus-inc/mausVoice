@@ -179,4 +179,26 @@ describe("local style invariants", () => {
     console.log(`five minute dictation: ${Math.round(elapsed)}ms`);
     expect(elapsed).toBeLessThan(2000);
   });
+
+  it("stays inside a bounded heap and time budget across chunks", () => {
+    // Long enough to cross the chunk cut four times, which is the path that
+    // builds a span list and a chunk array per cut.
+    const sentence =
+      "so i think we should move the review to friday and then let me know if that works for you ";
+    const long = sentence.repeat(650);
+    applyLocalStyleToTone(long, POLISHED_TONE_ID, undefined);
+    const heapBefore = process.memoryUsage().heapUsed;
+    const started = performance.now();
+    const styled = applyLocalStyleToTone(long, POLISHED_TONE_ID, undefined);
+    const elapsed = performance.now() - started;
+    const growth = process.memoryUsage().heapUsed - heapBefore;
+    console.log(
+      `chunked dictation: ${Math.round(elapsed)}ms, heap growth ${Math.round(growth / 1048576)}MB`,
+    );
+    expect(styled?.text.length ?? 0).toBeGreaterThan(long.length / 2);
+    // The run holds about 0.2 MB of text, so 64 MB is the ceiling a runaway
+    // allocation trips and a slow machine stays well under.
+    expect(elapsed).toBeLessThan(5000);
+    expect(growth).toBeLessThan(64 * 1048576);
+  });
 });
