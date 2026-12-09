@@ -251,6 +251,21 @@ describe("i18n catalogs", () => {
     },
   );
 
+  it.each(manifest.supportedLocales)(
+    "provides distinct password visibility labels in %s",
+    (locale) => {
+      const locales = loadLocales();
+      const messages = messagesFor(locales, locale);
+      for (const key of ["show_password", "show_confirmation_password"]) {
+        expect(messages[key]?.trim(), `${locale}:${key}`).toBeTruthy();
+        if (locale !== "en") expect(messages[key]).not.toBe(locales.en[key]);
+      }
+      expect(messages.show_password).not.toBe(
+        messages.show_confirmation_password,
+      );
+    },
+  );
+
   it("uses the translated tip prefix in onboarding announcements", () => {
     const locales = loadLocales();
     for (const locale of manifest.supportedLocales as string[]) {
