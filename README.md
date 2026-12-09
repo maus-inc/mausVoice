@@ -92,7 +92,17 @@
   </a>
 </p>
 
-Download links open the releases page, where you'll find the latest `.exe` (Windows), `.dmg` (macOS), and `.AppImage`/`.deb` (Linux) for your platform.
+Download links open the releases page. Every release publishes a package set for each platform and processor architecture:
+
+| Platform            | Processor               | Packages                    |
+| ------------------- | ----------------------- | --------------------------- |
+| macOS 13.4 or newer | Apple Silicon and Intel | Universal `.dmg`            |
+| Windows             | x64                     | `.exe` installer, `.msi`    |
+| Windows             | ARM64                   | `.exe` installer, `.msi`    |
+| Linux               | x64                     | `.deb`, `.rpm`, `.AppImage` |
+| Linux               | ARM64                   | `.deb`, `.rpm`, `.AppImage` |
+
+The architecture is part of each filename, so check it before installing. The [system requirements](https://maus-inc.github.io/mausVoice/docs/getting-started/system-requirements/) page explains which package to pick.
 
 <br>
 
