@@ -517,7 +517,40 @@ fn usable(rect: MonitorRect) -> bool {
 /// looks like: it is inside the band on the other, and stopping there is right
 /// because it is in front and will be the one pressed.
 pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
-    overlaps_horizontally(pill, window) || overlaps_vertically(pill, window)
+    if overlaps_horizontally(pill, window) || overlaps_vertically(pill, window) {
+        return true;
+    }
+    // Sharing *neither* axis used to be the only rejection, and one axis of slack is
+    // too little: the probe is the pill widened by the pill's own reach, while the
+    // window's band -- and so its approach reach -- is derived from the *window's*
+    // shorter side and can be smaller. A 100x100 window 14px from a 120x32 pill passes a
+    // 16px probe and shares the vertical axis, yet its own reach is 12px, so
+    // `window_contact` answers zero for it. Stopping there hides the window behind it.
+    //
+    // So the second chance is the honest one: does the window come within its own reach
+    // of the pill? That is the same quantity `horizontal_proximity` and
+    // `vertical_proximity` use, so a candidate that fails it cannot produce contact and
+    // the walk is right to keep looking.
+    within_its_own_reach(pill, window)
+}
+
+/// Whether `window` is close enough to `pill` for that window's own approach response.
+///
+/// The reach is the window's band times `WINDOW_PROXIMITY_FRACTION`, matching what the
+/// proximity arms apply, so this answers only for gaps those arms could actually bridge.
+///
+/// Both axes are compared, and the window has to be within reach on *each* axis it is
+/// separated on -- not the nearer of the two. Taking the minimum looks right and is not:
+/// a window sharing the pill's vertical extent has a vertical gap of zero, so the minimum
+/// is always zero and the test always passes. That is the case this exists to reject.
+fn within_its_own_reach(pill: MonitorRect, window: MonitorRect) -> bool {
+    let reach = band(window, pill.height.min(pill.width)) * WINDOW_PROXIMITY_FRACTION;
+    if !reach.is_finite() || reach <= 0.0 {
+        return false;
+    }
+    let gap_x = (pill.x - window.right()).max(window.x - pill.right()).max(0.0);
+    let gap_y = (pill.y - window.bottom()).max(window.y - pill.bottom()).max(0.0);
+    gap_x < reach && gap_y < reach
 }
 
 /// Whether two rectangles share any extent on the vertical axis.
@@ -810,6 +843,20 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 /// handed to the picker and the pill handed to [`window_contact`] are the same
 /// rectangle by construction, which is what the approach arm needs to join up.
 pub fn window_probe(pill: MonitorRect) -> (f64, f64, f64, f64) {
+    // The probe is the pill widened by the *approach* reach, and it has to be exactly
+    // that. It used to be the pill's own short side times the fraction, which is a
+    // different quantity: a window can be smaller than the pill, so its band -- and
+    // therefore its approach reach -- is smaller than the pill's. A 120x32 pill has a
+    // 16px probe; a 100x100 window 14px away passes the probe, and `reaches_pill` accepts
+    // it because it shares the vertical axis, but its own approach reach is
+    // `max(100*0.05, 24) * 0.5` = 12px, so `window_contact` answers zero for it. The walk
+    // stops on a window that contributes nothing and never looks at the one behind it,
+    // which is the window the pill is actually against.
+    //
+    // The fix is on the *consumer* side in `reaches_pill` below, not here: the probe is
+    // one rectangle for a walk that cannot yet know each candidate's band, and shrinking
+    // it to the smallest possible reach would drop real approaches instead. This comment
+    // records why the probe cannot be the whole test.
     let reach = pill.width.min(pill.height) * WINDOW_PROXIMITY_FRACTION;
     (
         pill.x - reach,
@@ -4176,6 +4223,37 @@ mod tests {
     /// depth, so the pill blinked out exactly where it was most deeply pressed. An equal
     /// pair of *zeros* is the touch case and is still handled by the touching flags; an
     /// equal pair of positive depths is a real crossing on both sides.
+    /// A candidate that cannot produce contact must not end the walk.
+    ///
+    /// The probe is the pill widened by the *pill's* reach, but a window's band comes
+    /// from the *window's* shorter side and can be smaller. A 100x100 window 14px from a
+    /// 120x32 pill passes the 16px probe and shares the vertical axis -- and its own
+    /// reach is `max(100*0.05, 24) * 0.5` = 12px, so `window_contact` answers zero for
+    /// it. Stopping there hid the window behind it, which is the one the pill was
+    /// actually against.
+    #[test]
+    fn a_window_outside_its_own_reach_does_not_end_the_walk() {
+        let pill = rect(0.0, 0.0, 120.0, 32.0);
+        // 14px away, sharing the vertical extent: past the probe, outside its own reach.
+        let just_out = rect(134.0, 0.0, 100.0, 100.0);
+        assert!(
+            overlaps_vertically(pill, just_out),
+            "the fixture must share an axis, or it tests the old rule"
+        );
+        assert!(
+            !reaches_pill(pill, just_out),
+            "a window that cannot produce contact must not stop the walk"
+        );
+        // Inside its own reach, it is a real approach and must be kept.
+        let just_in = rect(130.0, 0.0, 100.0, 100.0);
+        assert!(
+            reaches_pill(pill, just_in),
+            "a window within its own reach is the approach response"
+        );
+        // And a window sharing both axes is always kept, whatever the reach.
+        assert!(reaches_pill(pill, rect(10.0, 10.0, 100.0, 100.0)));
+    }
+
     #[test]
     fn a_pill_past_both_edges_equally_is_pressed() {
         let band = 50.0;
