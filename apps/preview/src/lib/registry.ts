@@ -1711,6 +1711,45 @@ export const REGISTRY: RegistryEntry[] = [
       },
     ],
   },
+  {
+    id: "local-style",
+    name: "LocalStyleProfilesSettings",
+    category: "layout",
+    status: "reused",
+    sources: [`${D}components/settings/LocalStyleProfilesSettings.tsx`],
+    usedIn: [
+      `${D}components/settings/AIPostProcessingConfiguration.tsx (Local mode)`,
+    ],
+    demo: "local-style",
+    spec: [
+      {
+        key: "panel-breakpoint",
+        label: "Two-column breakpoint (docs)",
+        type: "number",
+        default: 820,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/LocalStyleProfilesSettings.tsx`,
+        },
+        mapsTo: `${D}components/settings/LocalStyleProfilesSettings.tsx → @container local-style-panel (min-width: 820px) switches the grid from one column to the control column plus the pinned preview — patch-only`,
+        patch: `"@container local-style-panel (min-width: 820px)": { gridTemplateColumns: "minmax(0, 1fr) 300px" },`,
+      },
+      {
+        key: "preview-column",
+        label: "Preview column (docs)",
+        type: "number",
+        default: 300,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/LocalStyleProfilesSettings.tsx`,
+        },
+        mapsTo: `${D}components/settings/LocalStyleProfilesSettings.tsx → the second track is a fixed 300px so the live preview keeps one measure while the controls take the rest — patch-only`,
+        patch: `gridTemplateColumns: "minmax(0, 1fr) 300px",`,
+      },
+    ],
+  },
 
   {
     id: "titlebar",
