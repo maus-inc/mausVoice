@@ -74,11 +74,58 @@ pub(crate) struct ClickRegion {
     pub(crate) w: f64,
     pub(crate) h: f64,
     pub(crate) action: ClickAction,
+    /// The painted silhouette, when this region is the pill body.
+    ///
+    /// The body's rectangle is the bounding box of the *deformed* contour, so on a
+    /// pressed frame it covers transparent corners the capsule never fills. That box is
+    /// still a superset of what was painted, so the rect stays as the cheap reject --
+    /// failing it still means "not the body" -- and the outline answers the question the
+    /// rectangle cannot.
+    /// Every other region is a real rectangle a control is drawn in, so it carries
+    /// `None` and is tested exactly as before.
+    pub(crate) shape: Option<rust_pill_shared::contour::Contour>,
 }
 
 impl ClickRegion {
+    /// A rectangular region: every control the pill draws.
+    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: None,
+        }
+    }
+
+    /// The pill body, tested against the silhouette that was actually painted.
+    pub(crate) fn body(
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        action: ClickAction,
+        shape: rust_pill_shared::contour::Contour,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: Some(shape),
+        }
+    }
+
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+        if !(px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h) {
+            return false;
+        }
+        match &self.shape {
+            Some(shape) => shape.contains(px, py),
+            None => true,
+        }
     }
 }
 

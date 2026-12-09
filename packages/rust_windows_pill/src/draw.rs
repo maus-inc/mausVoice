@@ -292,14 +292,25 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // the interior is laid out against: those are the content rect, which a press
     // shrinks, so using them made a press narrow the clickable pill on the side the
     // pointer is on.
+    // ...and the rectangle is not the whole answer. It is the bounding box of the
+    // *deformed* silhouette: a full press moves it to `(44.49, 38.4, 115.51, 35.2)` from
+    // `(40, 40, 120, 32)`, turning the rounded, transparent corners of a capsule into
+    // clickable ones and withdrawing them again as the depth eases. A click there
+    // dispatched a pill action on pixels nothing painted. The outline is what was drawn,
+    // so it is what answers; the rect above stays as the cheap reject in front of it --
+    // a box around a shape contains the shape, so it never refuses a real click.
     let (body_x, body_y, body_w, body_h) = paint.body();
-    state.click_regions_staging.borrow_mut().push(ClickRegion {
-        x: body_x,
-        y: body_y,
-        w: body_w,
-        h: body_h,
-        action: ClickAction::Pill,
-    });
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::body(
+            body_x,
+            body_y,
+            body_w,
+            body_h,
+            ClickAction::Pill,
+            plan.outline.clone(),
+        ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -702,20 +713,20 @@ fn refresh_selector_regions(state: &PillState, regions: &mut Vec<ClickRegion>) {
     regions.splice(
         0..0,
         [
-            ClickRegion {
+            ClickRegion::rect(
                 x,
                 y,
-                w: width / 2.0,
-                h: TOOLTIP_HEIGHT,
-                action: ClickAction::StyleBackward,
-            },
-            ClickRegion {
-                x: x + width / 2.0,
+                width / 2.0,
+                TOOLTIP_HEIGHT,
+                ClickAction::StyleBackward,
+            ),
+            ClickRegion::rect(
+                x + width / 2.0,
                 y,
-                w: width / 2.0,
-                h: TOOLTIP_HEIGHT,
-                action: ClickAction::StyleForward,
-            },
+                width / 2.0,
+                TOOLTIP_HEIGHT,
+                ClickAction::StyleForward,
+            ),
         ],
     );
 }
@@ -965,13 +976,10 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (sx, sy, sw, sh) = rust_pill_shared::scaled_click_rect(
             rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,
         );
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: sx,
-            y: sy,
-            w: sw,
-            h: sh,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(sx, sy, sw, sh, action));
     }
 
     gfx.restore();
@@ -1374,13 +1382,16 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             ButtonIcon::OpenInNew,
             open_hovered,
         );
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: open_x,
-            y: open_y,
-            w: HEADER_BUTTON_SIZE,
-            h: HEADER_BUTTON_SIZE,
-            action: ClickAction::OpenInNew,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                open_x,
+                open_y,
+                HEADER_BUTTON_SIZE,
+                HEADER_BUTTON_SIZE,
+                ClickAction::OpenInNew,
+            ));
 
         // Review buttons sit between the text and the input bar, outside the
         // scroll area so they cannot be scrolled out of reach.
@@ -1438,22 +1449,28 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             let input_w = panel_w - PANEL_CONTENT_SIDE_INSET * 2.0 - send_btn_size - 8.0;
 
             // Click region for cursor (IDC_IBEAM) and focus
-            state.click_regions_staging.borrow_mut().push(ClickRegion {
-                x: input_x,
-                y: input_y + 1.0,
-                w: input_w,
-                h: PANEL_INPUT_HEIGHT - 1.0,
-                action: ClickAction::InputField,
-            });
+            state
+                .click_regions_staging
+                .borrow_mut()
+                .push(ClickRegion::rect(
+                    input_x,
+                    input_y + 1.0,
+                    input_w,
+                    PANEL_INPUT_HEIGHT - 1.0,
+                    ClickAction::InputField,
+                ));
 
             if has_text {
-                state.click_regions_staging.borrow_mut().push(ClickRegion {
-                    x: send_x,
-                    y: send_y,
-                    w: send_btn_size,
-                    h: send_btn_size,
-                    action: ClickAction::SendButton,
-                });
+                state
+                    .click_regions_staging
+                    .borrow_mut()
+                    .push(ClickRegion::rect(
+                        send_x,
+                        send_y,
+                        send_btn_size,
+                        send_btn_size,
+                        ClickAction::SendButton,
+                    ));
             }
         }
     }
@@ -1477,13 +1494,16 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         ButtonIcon::Close,
         close_hovered,
     );
-    state.click_regions_staging.borrow_mut().push(ClickRegion {
-        x: close_x,
-        y: close_y,
-        w: HEADER_BUTTON_SIZE,
-        h: HEADER_BUTTON_SIZE,
-        action: ClickAction::AssistantClose,
-    });
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            close_x,
+            close_y,
+            HEADER_BUTTON_SIZE,
+            HEADER_BUTTON_SIZE,
+            ClickAction::AssistantClose,
+        ));
 }
 
 fn draw_compact_content(
@@ -1861,13 +1881,16 @@ fn draw_permission_card(
             1 => ClickAction::PermissionAllow(perm.id.clone()),
             _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
         };
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2053,13 +2076,16 @@ fn draw_review_actions(
             [1.0, 1.0, 1.0, text_a * alpha],
         );
 
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2213,13 +2239,16 @@ fn draw_keyboard_button(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     gfx.restore();
 
     if kb_t > 0.5 {
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: KB_BUTTON_SIZE,
-            h: KB_BUTTON_SIZE,
-            action: ClickAction::KeyboardButton,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                KB_BUTTON_SIZE,
+                KB_BUTTON_SIZE,
+                ClickAction::KeyboardButton,
+            ));
     }
 }
 
@@ -2387,20 +2416,26 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: pause_x,
-            y: pause_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: pause_action,
-        });
-        state.click_regions_staging.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: ClickAction::CancelDictation,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                pause_x,
+                pause_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                pause_action,
+            ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                ClickAction::CancelDictation,
+            ));
     }
 }
 

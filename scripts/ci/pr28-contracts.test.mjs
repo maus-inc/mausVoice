@@ -2535,6 +2535,54 @@ describe("window press tie-break", () => {
   });
 });
 
+describe("pill body hit region", () => {
+  it("tests the painted silhouette, not the deformed bounding box", () => {
+    // `bounds_rect()` is the axis-aligned box around the *deformed* contour, so it is a
+    // superset of the silhouette: on a 120x32 pill a full press on x moves it to
+    // `(44.49, 38.4, 115.51, 35.2)` from `(40, 40, 120, 32)`, turning rounded
+    // unreachable corners into clickable ones and withdrawing them again as the depth
+    // eases. A rectangular hit region built from it dispatches clicks on pixels nothing
+    // painted, so the body region carries the outline and the rectangle is only a
+    // cheap superset reject.
+    const contour = read("packages/rust_pill_shared/src/contour.rs");
+    assert.match(
+      contour,
+      /pub fn contains\(&self, x: f64, y: f64\) -> bool/,
+      "the contour has to be able to answer for a point itself",
+    );
+    for (const [label, file] of [
+      ["gtk", "packages/rust_gtk_pill/src/state.rs"],
+      ["macos", "packages/rust_macos_pill/src/state.rs"],
+      ["windows", "packages/rust_windows_pill/src/state.rs"],
+    ]) {
+      const state = read(file);
+      assert.match(
+        state,
+        /shape: Option<rust_pill_shared::contour::Contour>/,
+        `${label}: the region has to carry the painted shape`,
+      );
+      assert.match(
+        state,
+        /Some\(shape\) => shape\.contains\(px, py\)/,
+        `${label}: a region with a shape must ask it, not just its rectangle`,
+      );
+    }
+    // And each backend registers the body with the outline it just painted.
+    for (const [label, file] of [
+      ["gtk", "packages/rust_gtk_pill/src/draw.rs"],
+      ["macos", "packages/rust_macos_pill/src/draw.rs"],
+      ["windows", "packages/rust_windows_pill/src/draw.rs"],
+    ]) {
+      const draw = read(file);
+      assert.match(
+        draw,
+        /ClickRegion::body\([\s\S]{0,200}plan\.outline\.clone\(\)/,
+        `${label}: the body region is registered without the silhouette it painted`,
+      );
+    }
+  });
+});
+
 describe("X11 pressure scale", () => {
   it("uses the drag map's root-pixel resting gap, not a scaled one", () => {
     // The drag map is handed physical bounds and applies EDGE_REST_GAP to them
@@ -5331,7 +5379,7 @@ describe("native gesture adapter contracts", () => {
       );
       assert.match(
         body,
-        /ClickRegion \{\s*x: body_x,\s*y: body_y,\s*w: body_w,\s*h: body_h,/,
+        /ClickRegion::body\(\s*body_x,\s*body_y,\s*body_w,\s*body_h,/,
         `${platform}: the click region is built from the content rect`,
       );
     }

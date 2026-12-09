@@ -41,6 +41,16 @@ pub(crate) struct ClickRegion {
     pub(crate) w: f64,
     pub(crate) h: f64,
     pub(crate) action: ClickAction,
+    /// The painted silhouette, when this region is the pill body.
+    ///
+    /// The body's rectangle is the bounding box of the *deformed* contour, so on a
+    /// pressed frame it covers transparent corners the capsule never fills. That box is
+    /// still a superset of what was painted, so the rect stays as the cheap reject --
+    /// failing it still means "not the body" -- and the outline answers the question the
+    /// rectangle cannot.
+    /// Every other region is a real rectangle the controls are drawn in, so it carries
+    /// `None` and is tested exactly as before.
+    pub(crate) shape: Option<rust_pill_shared::contour::Contour>,
 }
 
 /// Axis-aligned rect containment. Hover pads the pill rect before testing it
@@ -66,8 +76,45 @@ pub(crate) fn rect_contains_padded(
 }
 
 impl ClickRegion {
+    /// A rectangular region: every control the pill draws.
+    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: None,
+        }
+    }
+
+    /// The pill body, tested against the silhouette that was actually painted.
+    pub(crate) fn body(
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        action: ClickAction,
+        shape: rust_pill_shared::contour::Contour,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: Some(shape),
+        }
+    }
+
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        rect_contains(px, py, self.x, self.y, self.w, self.h)
+        if !rect_contains(px, py, self.x, self.y, self.w, self.h) {
+            return false;
+        }
+        match &self.shape {
+            Some(shape) => shape.contains(px, py),
+            None => true,
+        }
     }
 }
 
@@ -590,6 +637,48 @@ mod tests {
                 ),
             );
         }
+    }
+
+    #[test]
+    fn a_body_click_asks_the_silhouette_about_the_corner_of_its_box() {
+        // The body region is registered with the rectangle `paint.body()` reports and
+        // the outline that was painted. Under a press the rectangle is the box around
+        // the *deformed* contour, and a capsule leaves its corners empty -- so a click
+        // there used to dispatch on a pixel the user can see through.
+        let (x, y, w, h) = (40.0f64, 40.0f64, 120.0f64, 32.0f64);
+        let pressed = rust_pill_shared::contour::contour(
+            rust_pill_shared::contour::ContourShape {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: -1,
+                toward_y: 0,
+                lean_x: 0.0,
+                lean_y: 0.0,
+            },
+            x,
+            y,
+            w,
+            h,
+            rust_pill_shared::pill_radius(w, h, 0.0),
+        );
+        let (bx, by, bw, bh) = pressed.bounds_rect();
+        let body = ClickRegion::body(bx, by, bw, bh, ClickAction::Pill, pressed);
+
+        // Well inside what was painted: the centre of the pill still dispatches.
+        assert!(body.contains(x + w / 2.0, y + h / 2.0));
+        // The top-left corner of the registered rectangle is inside the rectangle and
+        // outside the capsule. Nothing is painted there, so nothing may dispatch.
+        assert!(
+            rect_contains(bx + 0.5, by + 0.5, bx, by, bw, bh),
+            "the probe has to be inside the rectangle, or it tests the wrong guard"
+        );
+        assert!(
+            !body.contains(bx + 0.5, by + 0.5),
+            "a transparent corner of the body rectangle dispatched a click"
+        );
+        // A plain control region carries no shape and keeps its old answer exactly.
+        let control = ClickRegion::rect(bx, by, bw, bh, ClickAction::Pill);
+        assert!(control.contains(bx + 0.5, by + 0.5));
     }
 }
 

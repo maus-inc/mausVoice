@@ -137,6 +137,53 @@ impl Contour {
         }
     }
 
+    /// Whether a point lies inside the silhouette.
+    ///
+    /// The hit region cannot be the bounding rectangle. A press deforms the contour, and
+    /// `bounds_rect` is the *axis-aligned box around the deformed shape*, so it is a
+    /// superset of what was painted and the error is always in one direction: the box
+    /// dispatches clicks on transparent area. On a 120x32 pill at rest the box and the
+    /// silhouette agree within a pixel; under a full press it moves to
+    /// `(44.49, 38.4, 115.51, 35.2)`, and the corners of that box -- which a capsule
+    /// never fills -- become clickable. The box also slides and resizes every frame as
+    /// the depth eases, so the area a click is tested against is not the area the user
+    /// is looking at.
+    ///
+    /// It does not lose painted pixels: an axis-aligned box of a shape contains that
+    /// shape, so no point of the silhouette falls outside its own bounds. The defect is
+    /// clickable transparency, not a dead strip.
+    ///
+    /// So the question has to be asked of the shape. Ray casting: an odd number of edges
+    /// crossed by a ray from the point counts as inside, which needs no winding rule and
+    /// no allocation -- 256 samples a frame, on the path that is asserted not to
+    /// allocate.
+    ///
+    /// The boundary is undefined for a point exactly on an edge, and is not worth
+    /// pinning: the pill is a rounded silhouette and the question there is a subpixel
+    /// one. Points at rest inside the capsule are well inside it, and the strip this
+    /// exists to reject is well outside.
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let points = self.points();
+        if points.len() < 3 {
+            return false;
+        }
+        let mut inside = false;
+        self.for_each_segment(|start, end| {
+            // Only edges that straddle the ray's height can cross it, with the half-open
+            // test that counts a vertex once rather than twice.
+            if (start.1 > y) != (end.1 > y) {
+                let t = (y - start.1) / (end.1 - start.1);
+                if x < start.0 + t * (end.0 - start.0) {
+                    inside = !inside;
+                }
+            }
+        });
+        inside
+    }
+
     /// The same silhouette pulled `inset` toward its centre.
     ///
     /// The renderers draw the border and the contact ring *inside* the body, so they
@@ -942,5 +989,66 @@ mod tests {
         assert!((min_y - 0.0).abs() < 1e-9, "top {min_y}");
         assert!((max_x - 32.0).abs() < 1e-9, "right {max_x}");
         assert!((max_y - 32.0).abs() < 1e-9, "bottom {max_y}");
+    }
+    /// The hit region has to be the shape, not the box the shape fits in.
+    ///
+    /// Measured on a 120x32 pill laid out at `(40, 40)`: at rest the box is exactly
+    /// `(40, 40, 120, 32)`; a full press on x moves it to
+    /// `(44.49, 38.4, 115.51, 35.2)` and one on y to `(34, 40, 132, 30.8)`. The box
+    /// therefore gains 2px of height and 6px of width of area the capsule never fills,
+    /// and its corners go from rounded and unreachable to clickable -- sampling the
+    /// press-x box against the silhouette finds 870 points inside one and outside the
+    /// other. It loses nothing: a box around a shape contains the shape.
+    #[test]
+    fn a_point_in_the_box_but_outside_the_silhouette_is_not_inside_the_pill() {
+        let (x, y, w, h) = (40.0, 40.0, 120.0, 32.0);
+        let radius = crate::pill_radius(w, h, 0.0);
+        let pressed = contour(
+            ContourShape {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: 1,
+                toward_y: 0,
+                lean_x: 0.0,
+                lean_y: 0.0,
+            },
+            x,
+            y,
+            w,
+            h,
+            radius,
+        );
+        let (bx, by, _, _) = pressed.bounds_rect();
+
+        // The centre is inside whatever the shape is doing.
+        assert!(pressed.contains(x + w / 2.0, y + h / 2.0));
+
+        // The top-left corner of the bounding box is inside the box and outside the
+        // pill: nothing is painted there, and it must not dispatch.
+        assert!(
+            !pressed.contains(bx + 0.5, by + 0.5),
+            "a corner of the bounds box is not part of the silhouette"
+        );
+        assert!(
+            by < y,
+            "the press has to have grown the box upwards, or this proves nothing: {by} vs {y}"
+        );
+
+        // And a point just inside the painted left cap is inside, so the answer is not
+        // simply "no" everywhere near the edge.
+        assert!(pressed.contains(x + radius * 0.5, y + h / 2.0));
+    }
+
+    /// At rest the silhouette fills its box closely enough that the two answers agree
+    /// everywhere it matters, which is what keeps an idle pill's hit region unchanged.
+    #[test]
+    fn a_resting_pill_contains_the_points_its_box_contains() {
+        let (x, y, w, h) = (0.0, 0.0, 120.0, 32.0);
+        let radius = crate::pill_radius(w, h, 0.0);
+        let rest = contour(ContourShape::REST, x, y, w, h, radius);
+        assert!(rest.contains(w / 2.0, h / 2.0));
+        assert!(rest.contains(w / 2.0, 0.5), "the top edge is painted");
+        assert!(!rest.contains(-1.0, h / 2.0), "left of the pill is not");
+        assert!(!rest.contains(w + 1.0, h / 2.0), "right of the pill is not");
     }
 }
