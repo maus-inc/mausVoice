@@ -114,7 +114,7 @@ describe("Mach-O empty fat header", () => {
     header.writeUInt32BE(0xcafebabe, 0);
     header.writeUInt32BE(0, 4);
     const file = fixture("empty-fat", header);
-    const problems = await inspectFile(file, { minOs: "13.4" });
+    const problems = inspectFile(file, { minOs: "13.4" });
     assert.match(problems[0], /fat header declares no slices/);
   });
 });
