@@ -9,6 +9,31 @@ import { theme } from "./theme";
 ensureUiHarness();
 
 describe("switch theme", () => {
+  it("draws a keyboard focus outline around the track", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(ThemeProvider, { theme }, createElement(Switch)),
+        ),
+      );
+      const base = container.querySelector<HTMLElement>(
+        ".MuiSwitch-switchBase",
+      )!;
+      const track = container.querySelector<HTMLElement>(".MuiSwitch-track")!;
+      const input = container.querySelector<HTMLInputElement>("input")!;
+      base.classList.add("Mui-focusVisible");
+      expect(getComputedStyle(track).outline).toContain("2px solid");
+      expect(getComputedStyle(track).outlineOffset).toBe("2px");
+      expect(getComputedStyle(input).outline).toBe("none");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
   it("gives the checked thumb a contrasting color to its track", () => {
     const container = document.createElement("div");
     document.body.append(container);

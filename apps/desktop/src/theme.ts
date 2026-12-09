@@ -531,6 +531,15 @@ export const theme = createTheme({
           "& .MuiSwitch-switchBase": {
             transition: `transform 160ms ${theme.transitions.easing.easeOut}`,
           },
+          // The input's focus outline is clipped inside the moving thumb. Put
+          // the keyboard indicator around the stationary track instead.
+          "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
+            outline: `2px solid ${theme.vars.palette.text.primary}`,
+            outlineOffset: 2,
+          },
+          "& .MuiSwitch-switchBase.Mui-focusVisible .MuiSwitch-input": {
+            outline: "none",
+          },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native
           // `disabled` leaves the tab order and takes the explanation of *why*
