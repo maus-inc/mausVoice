@@ -65,11 +65,8 @@ export const applyLocalProfileTones = (draft: AppState): void => {
   // sweep removed: a rename rewrites the tone under the same id, and clearing
   // the assignment for that rewrite dropped the app's style on every edit.
   for (const target of Object.values(draft.appTargetById ?? {})) {
-    if (
-      target.toneId != null &&
-      target.toneId.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
-      !present.has(target.toneId)
-    ) {
+    const toneId = target.toneId;
+    if (toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) && !present.has(toneId)) {
       target.toneId = null;
     }
   }

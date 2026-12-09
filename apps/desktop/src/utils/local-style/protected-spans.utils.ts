@@ -65,7 +65,7 @@ const pointBefore = (
   text: string,
   index: number,
 ): { char: string; start: number } => {
-  const low = text.charCodeAt(index - 1);
+  const low = text.codePointAt(index - 1) ?? 0;
   if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
     return { char: text.slice(index - 2, index), start: index - 2 };
   }
