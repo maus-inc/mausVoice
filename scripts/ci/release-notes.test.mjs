@@ -28,8 +28,8 @@ describe("one release-notes source", () => {
     it(`shares ${name} across the release body, changelog and updater`, (t) => {
       const cwd = mkdtempSync(join(tmpdir(), "release-notes-"));
       t.after(() => rmSync(cwd, { recursive: true, force: true }));
-      writeFileSync(join(cwd, "app.msi"), "fixture bundle");
-      writeFileSync(join(cwd, "app.msi.sig"), "fixture signature");
+      writeFileSync(join(cwd, "app_x64.msi"), "fixture bundle");
+      writeFileSync(join(cwd, "app_x64.msi.sig"), "fixture signature");
       const notesFile = join(cwd, "notes.md");
       const manifestFile = join(cwd, beta ? "latest-beta.json" : "latest.json");
       const changelogFile = join(cwd, "changelog.json");
