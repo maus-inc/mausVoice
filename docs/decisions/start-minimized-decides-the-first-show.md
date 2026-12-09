@@ -46,8 +46,9 @@ A launch with the preference off still shows the dashboard, but through
 `surface_main_window` rather than the window manager's own first show. That call
 now reports whether the window reached the screen, and a failure falls back to a
 direct `show()`, so the dashboard still appears unless both attempts fail. Only
-then is it left hidden with the tray as the sole entry point, and both failures
-are logged.
+then is it left hidden, reachable through the tray while the menu bar icon is
+visible and through a second launch, which surfaces it in the single-instance
+handler. Both failures are logged.
 
 The window is no longer mapped before `setup_app` runs, which is what removes
 the flash. Anything that assumed the window was visible at that point has to
