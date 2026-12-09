@@ -897,8 +897,8 @@ async setPhase(phase: string) : Promise<Result<null, string>> {
  * leaning, and nothing else changes. The value is a bool, so unlike the loading
  * indicator there is no accept-list to validate.
  */
-async setPillBoundaryDeformation(enabled: boolean) : Promise<null> {
-    return await TAURI_INVOKE("set_pill_boundary_deformation", { enabled });
+async setPillBoundaryDeformation(enabled: boolean) : Promise<void> {
+    await TAURI_INVOKE("set_pill_boundary_deformation", { enabled });
 },
 async setPillPlacement(placement: string) : Promise<Result<null, string>> {
     try {
@@ -1759,7 +1759,16 @@ microphoneLingerMs?: number;
  * bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
  * A missing or unknown value reads as `verbatim`.
  */
-pillLoadingIndicator?: string }
+pillLoadingIndicator?: string; 
+/**
+ * Whether the native pill deforms against the window edges it meets.
+ * 
+ * On by default and off-able from Settings. Off is the pill as it looked before
+ * the feature existed: the body stops squeezing and leaning, and nothing else
+ * changes -- dragging, the monitor-edge clamp and clicking are untouched, and the
+ * separate monitor-seam squish still applies.
+ */
+pillBoundaryDeformation?: boolean }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
