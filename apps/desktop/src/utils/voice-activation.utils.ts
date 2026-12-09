@@ -1,3 +1,4 @@
+import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
@@ -338,4 +339,33 @@ export const derivePhraseFromTranscripts = (transcripts: string[]): string => {
     if (!best || entry.count > best.count) best = entry;
   }
   return best?.text ?? "";
+};
+
+// Trims the wake and stop phrases from a finished voice-activated take. A
+// local transcript was sealed out of the audio before recognition, so its stop
+// phrase is not stripped again; only a cloud or streaming transcript, which
+// heard the phrase live, takes the text fallback.
+export const trimVoiceActivatedResult = (
+  result: TranscriptionSessionResult | undefined,
+  phrases: VoiceActivationPhrases | null,
+  stopCommandAccepted: boolean,
+  nativeTrimmedWake: boolean,
+): TranscriptionSessionResult | undefined => {
+  const transcript = result?.rawTranscript;
+  if (!transcript || !phrases) return result;
+  // Native capture drops the wake phrase audio before any provider sees it, so
+  // the transcript no longer contains the start phrase, and trimming it again
+  // would cut a dictated repeat. The stop phrase is different: a local
+  // transcription already sealed it out of the audio, but a cloud or streaming
+  // provider received it live, so its text fallback applies only when the
+  // transcript was not produced from the sealed local audio.
+  const nativeSealed = result?.metadata?.transcriptionMode === "local";
+  const trimmed = trimVoiceActivationPhrases(
+    transcript,
+    nativeTrimmedWake ? "" : phrases.startPhrase,
+    stopCommandAccepted && !nativeSealed ? phrases.stopPhrase : "",
+  ).text;
+  return trimmed === transcript
+    ? result
+    : { ...result, rawTranscript: trimmed };
 };

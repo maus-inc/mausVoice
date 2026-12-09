@@ -14,6 +14,7 @@ import {
   replaceVoiceActivationSampleInList,
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
+  trimVoiceActivatedResult,
   trimVoiceActivationPhrases,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
@@ -380,5 +381,39 @@ describe("derivePhraseFromTranscripts", () => {
     expect(derivePhraseFromTranscripts(["hey maus", "stop now"])).toBe(
       "hey maus",
     );
+  });
+});
+
+describe("trimVoiceActivatedResult", () => {
+  const phrases = { startPhrase: "Hey Maus", stopPhrase: "Stop listening" };
+  const result = (
+    transcriptionMode: "local" | "cloud",
+    rawTranscript: string,
+  ) =>
+    ({
+      rawTranscript,
+      warnings: [],
+      metadata: { transcriptionMode },
+    }) as never;
+
+  it("keeps a stop phrase in a local transcript, which was sealed out of the audio", () => {
+    // The user said the stop phrase as their own words in a sentence; the
+    // local session already removed the command audio, so it stays.
+    const local = result("local", "I'll stop listening. Stop listening");
+    expect(trimVoiceActivatedResult(local, phrases, true, false)).toBe(local);
+  });
+
+  it("trims a trailing stop phrase from a cloud transcript that heard it live", () => {
+    const cloud = result("cloud", "Send the report. Stop listening");
+    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false);
+    expect(trimmed).not.toBe(cloud);
+    expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
+      "Send the report",
+    );
+  });
+
+  it("leaves the transcript alone when the stop command was not accepted", () => {
+    const cloud = result("cloud", "Send the report. Stop listening");
+    expect(trimVoiceActivatedResult(cloud, phrases, false, false)).toBe(cloud);
   });
 });

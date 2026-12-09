@@ -220,7 +220,7 @@ import { withTimeout } from "../../utils/timeout.utils";
 import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
-  trimVoiceActivationPhrases,
+  trimVoiceActivatedResult,
   type VoiceActivationPhrases,
 } from "../../utils/voice-activation.utils";
 import {
@@ -553,31 +553,6 @@ const logFinalizedTranscript = (
   getLogger().verbose(
     `Transcription result: rawTranscript=${transcriptSummary}, toneId=${toneId ?? "none"}, app=${appName ?? "unknown"}`,
   );
-};
-
-const trimVoiceActivatedResult = (
-  result: TranscriptionSessionResult | undefined,
-  phrases: VoiceActivationPhrases | null,
-  stopCommandAccepted: boolean,
-  nativeTrimmedWake: boolean,
-): TranscriptionSessionResult | undefined => {
-  const transcript = result?.rawTranscript;
-  if (!transcript || !phrases) return result;
-  // Native capture drops the wake phrase audio before any provider sees it, so
-  // the transcript no longer contains the start phrase, and trimming it again
-  // would cut a dictated repeat. The stop phrase is different: a local
-  // transcription already sealed it out of the audio, but a cloud or streaming
-  // provider received it live, so its text fallback applies only when the
-  // transcript was not produced from the sealed local audio.
-  const nativeSealed = result?.metadata?.transcriptionMode === "local";
-  const trimmed = trimVoiceActivationPhrases(
-    transcript,
-    nativeTrimmedWake ? "" : phrases.startPhrase,
-    stopCommandAccepted && !nativeSealed ? phrases.stopPhrase : "",
-  ).text;
-  return trimmed === transcript
-    ? result
-    : { ...result, rawTranscript: trimmed };
 };
 
 type DictationToastOptions = {
