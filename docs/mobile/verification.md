@@ -30,8 +30,8 @@ The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoic
 
 | Check | Reason |
 | --- | --- |
-| Install and launch on a phone | No Android device or emulator in this environment. |
-| Accessibility overlay on a phone | Needs a device with TalkBack and a third-party keyboard. |
+| Install and launch on a physical phone | No physical Android device is attached. The debug APK installed and launched on the API 35 emulator. |
+| Accessibility overlay above a third-party keyboard | Needs a physical device with a third-party keyboard. The emulator has no keyboard stack to layer over. |
 | Pairing and sync against a running desktop | Needs a desktop build and two devices on one LAN. |
 | Release workflow | The workflow only runs on `refs/heads/main` and needs signing secrets. |
 | `pnpm gen:bindings` | The generator binary needs `libunistring.so.2`, which the sandbox sysroot does not carry. The committed `bindings.ts` already contains the Link commands. |
@@ -52,3 +52,34 @@ Ran at `b45fef6c` on Linux x86-64. The desktop Link store now projects `dictiona
 The Link tests cover dictionary and replacement projection, term tombstones, rejection of invalid term payloads, a stale push that must not overwrite the newer projection, desktop capture, backfill, deletion tombstones, and capture before Link has an identity.
 
 Not run in this slice: Android unit tests, an install on a phone, and an end-to-end sync between the desktop host and a device.
+
+## 2026-12-09: Android visual redesign
+
+Ran on Linux x86-64 against code head `92dc829` (this record lands in the following docs-only commit). The base stayed at `7196d9e22c9c7d011f2f823a972d68ffe6a4971e`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.3s |
+| Root lint | `pnpm run lint` | 4 tasks passed, desktop UI lint ok |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Desktop tests | `pnpm run test` | 5568 passed, 54 skipped, one `PreviewApp.test.tsx` timeout under full-suite load. The file passed alone in 8.3s |
+| Package tests | same run | voice-ai 555, agent 24, mobile-link 19, preview 27 passed |
+| Android unit tests | `./gradlew --no-daemon :app:testDebugUnitTest` | 53 tests, 0 failures, 0 errors, 0 skipped in 14 XML files |
+| Android lint | `./gradlew --no-daemon :app:lintDebug` | 0 errors, 44 warnings, 1 information |
+| Android APK | `./gradlew --no-daemon :app:assembleDebug` | 21 MB, SHA-256 `c307e8f94af633b687e840192bb99e019a76cf2dadc940a17757164ca9d8fe3c` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, label `mausVoice`, no input method component |
+| Emulator install and launch | `visual-harness.mjs install --serial emulator-5554` | Installed and opened on the API 35 emulator |
+| Accessibility tree | `uiautomator dump` on Home | `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` are present |
+| Visual captures | `visual-harness.mjs capture --themes light,dark` | 22 screenshots, 11 screens in both themes, 4.0 MB under the ignored `artifacts/android-redesign` |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline and live phases passed |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 682 passed |
+| Changed-code audit | `pnpm run fallow:audit --base 7196d9e22c9c` | Exit 0. One inherited `DictationSideEffects` complexity warning got worse and remains non-blocking |
+
+The visual harness opened every screen in light and dark. Review confirmed the TAN Paradiso titles, Satoshi body text, warm cream and onyx panels, hairline borders, pill filters, 48dp section actions and a Desktop destination in the bottom bar. The Light and dark Home, History, Settings, Link, Chat, Sync, Provider, Permissions and three onboarding steps were inspected. The History filters keep their 36dp visual while the wrapper supplies a 48dp touch target. Settings shows the version once, in the profile card. The Home status pill and Start dictation control expose their accessibility descriptions in the emulator tree.
+
+The 22 captures are ignored build artifacts. Nine representative frames were pinned at commit `92dc829` for the pull request and removed from the tree in the following commit.
+
+Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and one other keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. The release workflow and keystore secrets remain unverified here.
