@@ -609,3 +609,18 @@ Chromium fixture at 360 × 380, Tab focused the region and PageDown moved its
 scroll position from 0 to 208px in both schemes; Escape closed the dialog and
 returned focus. The component test failed before the focus target was added.
 Native screen-reader and Tauri interactions remain unverified.
+
+## Settings action containment in a short window
+
+A Chromium browser-preview pass at 360 × 380 measured the dialog paper and
+footer-button rectangles in both color schemes. Microphone, Audio, Multiple
+languages, Text insertion, Assistant mode, Hotkey shortcuts, Style hotkeys,
+Name, Clear local data, Delete account, Diagnostics and Multi-device kept their
+footer buttons inside their papers. AI transcription and AI post processing
+also kept Done inside the paper; Escape closed each and returned focus to its
+trigger in both schemes. The initial name-based probe missed those two triggers:
+in the preview their accessible text starts with the current value, followed by
+an explanation naming the task. A second probe selected their stable setting
+IDs instead. All measurements cover the initial preview states only, not every
+loading, error, translation or nested-dialog state, and do not establish native
+Tauri behavior or successful persistence.
