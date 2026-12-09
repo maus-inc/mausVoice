@@ -1,0 +1,12 @@
+.va-win { position: absolute; inset: 0; }
+.va-card { height: 100%; box-sizing: border-box; padding: 18px 22px; display: flex; flex-direction: column; gap: 6px; }
+.va-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.va-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid rgba(127,127,127,.18); }
+.va-row > :first-child { flex: 1 1 auto; min-width: 0; }
+.va-row > .ss-toggle, .va-row > .ss-check { flex: none; }
+.va-label { font-size: 13px; font-weight: 500; }
+.va-sub { display: block; font-size: 12px; opacity: .6; margin-top: 3px; }
+.va-callout { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: rgba(220,38,38,.08); color: #b42318; font-size: 12px; line-height: 1.45; }
+.va-callout > span:last-child { min-width: 0; flex: 1 1 auto; }
+.va-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+.va-done { font-size: 12px; font-weight: 500; padding: 6px 14px; border-radius: 7px; background: rgba(127,127,127,.14); }
