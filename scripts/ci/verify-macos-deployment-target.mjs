@@ -57,39 +57,28 @@ const ARCH_NAMES = new Map([
 const formatVersion = (value) =>
   `${value >>> 16}.${(value >>> 8) & 0xff}.${value & 0xff}`;
 
-const readSliceHeaders = (read, offset) => {
-  const header = read(offset, 32);
-  const littleEndianMagic =
-    header.length >= 4 ? header.readUInt32LE(0) : undefined;
-  const bigEndianMagic =
-    header.length >= 4 ? header.readUInt32BE(0) : undefined;
-  const is64 =
-    littleEndianMagic === MH_MAGIC_64 ||
-    littleEndianMagic === MH_CIGAM_64 ||
-    bigEndianMagic === MH_MAGIC_64 ||
-    bigEndianMagic === MH_CIGAM_64;
-  const isMachO = is64
-    ? true
-    : littleEndianMagic === MH_MAGIC ||
-      littleEndianMagic === MH_CIGAM ||
-      bigEndianMagic === MH_MAGIC ||
-      bigEndianMagic === MH_CIGAM;
-  const headerSize = is64 ? 32 : 28;
-  if (!isMachO || header.length < headerSize) return null;
+const MH_MAGIC_64_SET = new Set([MH_MAGIC_64, MH_CIGAM_64]);
+const MH_MAGIC_SET = new Set([MH_MAGIC, MH_MAGIC_64, MH_CIGAM, MH_CIGAM_64]);
 
-  const cpuType = header.readInt32LE(4);
-  const commandCount = header.readUInt32LE(16);
-  const commandBytes = Math.min(header.readUInt32LE(20), MAX_COMMAND_BYTES);
-  const window = read(offset, headerSize + commandBytes);
+const magicsOf = (header) =>
+  header.length < 4 ? [] : [header.readUInt32LE(0), header.readUInt32BE(0)];
 
-  let cursor = headerSize;
+const classifyHeader = (header) => {
+  const magics = magicsOf(header);
+  const is64 = magics.some((magic) => MH_MAGIC_64_SET.has(magic));
+  const isMachO = is64 || magics.some((magic) => MH_MAGIC_SET.has(magic));
+  return { is64, isMachO, headerSize: is64 ? 32 : 28 };
+};
+
+const deploymentVersion = (window, headerSize, commandCount) => {
   let minOs = null;
   let platform = null;
+  let cursor = headerSize;
   for (let index = 0; index < commandCount; index += 1) {
     if (cursor + 8 > window.length) break;
     const command = window.readUInt32LE(cursor);
-    const commandSize = window.readUInt32LE(cursor + 4);
-    if (commandSize === 0) break;
+    const size = window.readUInt32LE(cursor + 4);
+    if (size === 0) break;
     if (command === LC_BUILD_VERSION && minOs === null) {
       platform = window.readUInt32LE(cursor + 8);
       minOs = formatVersion(window.readUInt32LE(cursor + 12));
@@ -98,8 +87,24 @@ const readSliceHeaders = (read, offset) => {
       platform = PLATFORM_MACOS;
       minOs = formatVersion(window.readUInt32LE(cursor + 8));
     }
-    cursor += commandSize;
+    cursor += size;
   }
+  return { minOs, platform };
+};
+
+const readSliceHeaders = (read, offset) => {
+  const header = read(offset, 32);
+  const { is64, isMachO, headerSize } = classifyHeader(header);
+  if (!isMachO || header.length < headerSize) return null;
+
+  const commandCount = header.readUInt32LE(16);
+  const commandBytes = Math.min(header.readUInt32LE(20), MAX_COMMAND_BYTES);
+  const { minOs, platform } = deploymentVersion(
+    read(offset, headerSize + commandBytes),
+    headerSize,
+    commandCount,
+  );
+  const cpuType = header.readInt32LE(4);
   return {
     arch: ARCH_NAMES.get(cpuType) ?? `cpu-0x${cpuType.toString(16)}`,
     minOs,
@@ -109,28 +114,36 @@ const readSliceHeaders = (read, offset) => {
 };
 
 /** An unreadable slice, reported rather than skipped. */
-const UNREADABLE_SLICE = { arch: "unknown", minOs: null, platform: null, bits: null };
+const unreadableSlice = () => ({
+  arch: "unknown",
+  minOs: null,
+  platform: null,
+  bits: null,
+});
+
+const readFatSlices = (read, magic) => {
+  const entrySize = magic === FAT_MAGIC ? 20 : 32;
+  const count = read(0, 8).readUInt32BE(4);
+  const table = read(0, 8 + count * entrySize);
+  const slices = [];
+  for (let index = 0; index < count; index += 1) {
+    const entry = 8 + index * entrySize;
+    if (table.length < entry + 12) break;
+    const offset =
+      magic === FAT_MAGIC
+        ? table.readUInt32BE(entry + 8)
+        : Number(table.readBigUInt64BE(entry + 8));
+    slices.push(readSliceHeaders(read, offset) ?? unreadableSlice());
+  }
+  return slices;
+};
 
 const parseMachO = (read) => {
   const head = read(0, 8);
   if (head.length < 8) return null;
   const magic = head.readUInt32BE(0);
-  if (magic === FAT_MAGIC || magic === FAT_MAGIC_64) {
-    const entrySize = magic === FAT_MAGIC ? 20 : 32;
-    const count = head.readUInt32BE(4);
-    const table = read(0, 8 + count * entrySize);
-    const slices = [];
-    for (let index = 0; index < count; index += 1) {
-      const entry = 8 + index * entrySize;
-      if (table.length < entry + 12) break;
-      const offset =
-        magic === FAT_MAGIC
-          ? table.readUInt32BE(entry + 8)
-          : Number(table.readBigUInt64BE(entry + 8));
-      slices.push(readSliceHeaders(read, offset) ?? UNREADABLE_SLICE);
-    }
-    return slices;
-  }
+  if (magic === FAT_MAGIC || magic === FAT_MAGIC_64)
+    return readFatSlices(read, magic);
   const slice = readSliceHeaders(read, 0);
   return slice ? [slice] : null;
 };
