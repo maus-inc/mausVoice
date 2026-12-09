@@ -144,10 +144,10 @@ export default function AppearanceSettingsPage() {
           <SettingRow
             settingKey="show_pill_position_with_modifier_double_tap"
             title={
-              <FormattedMessage defaultMessage="Show pill position with modifier double-tap" />
+              <FormattedMessage defaultMessage="Point out the pill with a double-tap" />
             }
             description={
-              <FormattedMessage defaultMessage="Double-tap the chosen key to briefly highlight the current position of the mausVoice pill." />
+              <FormattedMessage defaultMessage="Double-tap the key you pick here and the pill flashes its position on screen." />
             }
             icon={<Locate {...settingGlyphProps} />}
             control={
