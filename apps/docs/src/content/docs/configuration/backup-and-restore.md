@@ -75,6 +75,6 @@ Downloaded models can be several gigabytes, so leave them out when you need a sm
 
 ## Related pages
 
-- [Clear local data](/configuration/clear-local-data/)
-- [Data locations](/reference/data-locations/)
-- [API key encryption](/privacy-security/api-key-encryption/)
+- [Clear local data](./clear-local-data/)
+- [Data locations](../reference/data-locations/)
+- [API key encryption](../privacy-security/api-key-encryption/)
