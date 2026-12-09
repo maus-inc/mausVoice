@@ -41,7 +41,10 @@ export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
  * would delete the user's own style, and writing a profile over the same id
  * would hide it just as well.
  */
-export const applyLocalProfileTones = (draft: AppState): void => {
+export const applyLocalProfileTones = (
+  draft: AppState,
+  { clearAssignments = true }: { clearAssignments?: boolean } = {},
+): void => {
   for (const [id, tone] of Object.entries(draft.toneById)) {
     if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX) && isLocalProfileTone(tone)) {
       delete draft.toneById[id];
@@ -59,14 +62,30 @@ export const applyLocalProfileTones = (draft: AppState): void => {
     draft.toneById[id] = localProfileToTone(definition, index);
   });
   // A target still naming a style that no longer exists renders no style and
-  // keeps the dictation raw. Clearing the pointer here covers every way a
-  // profile disappears, including a preference sync that never passes through
-  // the delete action. The test is the id after reconciliation, not the one the
-  // sweep removed: a rename rewrites the tone under the same id, and clearing
-  // the assignment for that rewrite dropped the app's style on every edit.
+  // keeps the dictation raw. The test is the id after reconciliation, not the
+  // one the sweep removed: a rename rewrites the tone under the same id, and
+  // clearing the assignment for that rewrite dropped the app's style on every
+  // edit.
+  //
+  // A cloud tone id is an unrestricted string, so one can start with the local
+  // prefix and be none of ours. `present` holds only the profiles, so the
+  // prefix alone cleared that target and the app lost a style that still
+  // exists. The tone left in the registry after the sweep is what tells a
+  // dropped profile from a cloud style that happens to share the prefix.
+  //
+  // The delete path passes `clearAssignments: false` and clears the stored row
+  // after the preference write commits, through the app-target queue. A clear
+  // taken from the optimistic projection could be copied into the stored row by
+  // an unrelated write, and a failed save then left the app without the style
+  // the profile still holds.
+  if (!clearAssignments) return;
   for (const target of Object.values(draft.appTargetById ?? {})) {
     const toneId = target.toneId;
-    if (toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) && !present.has(toneId)) {
+    if (
+      toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
+      !present.has(toneId) &&
+      draft.toneById[toneId] === undefined
+    ) {
       target.toneId = null;
     }
   }

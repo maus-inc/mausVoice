@@ -75,12 +75,17 @@ it("clears the selected style when its local profile is deleted", async () => {
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBeNull();
 });
 
-it("puts back an app assignment when the delete never saves", async () => {
+it("keeps an app assignment while the delete is in flight and the save fails", async () => {
   const id = localProfileToneId(profile.id);
-  const state = getAppState();
+  // The stored record still holds the profile, as the database does until the
+  // delete commits, so a reconcile cannot read it as already removed.
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
   setAppState(
     {
-      ...state,
+      ...getAppState(),
       appTargetById: {
         "target-1": {
           id: "target-1",
@@ -96,12 +101,28 @@ it("puts back an app assignment when the delete never saves", async () => {
     },
     true,
   );
-  mocks.save.mockRejectedValue(new Error("offline"));
+  let failSave: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<UserPreferences>((_resolve, reject) => {
+        failSave = () => reject(new Error("offline"));
+      }),
+  );
 
-  await expect(
-    setLocalStyleProfiles({ builtIn: {}, custom: [] }),
-  ).rejects.toThrow("offline");
+  const deleting = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
 
+  // Nothing is cleared while the write is in flight: an unrelated app-target
+  // write would copy the empty value into the row before the delete lands.
+  expect(mocks.clearAssignments).not.toHaveBeenCalled();
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+
+  failSave();
+  await expect(deleting).rejects.toThrow("offline");
+
+  // The profile is still there, so the assignment it holds must be too, and the
+  // row is never asked to clear it.
+  expect(mocks.clearAssignments).not.toHaveBeenCalled();
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 

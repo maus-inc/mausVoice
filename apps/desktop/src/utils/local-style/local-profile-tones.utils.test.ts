@@ -103,6 +103,41 @@ describe("applyLocalProfileTones", () => {
     expect(draft.toneById["local:cloud"]?.name).toBe("Cloud tone");
   });
 
+  it("keeps a target on a cloud tone whose id starts with the local prefix", () => {
+    // The sweep holds only the profiles, so an id it does not list is not proof
+    // that the style is gone. A target on a cloud style that shares the prefix
+    // lost its assignment on every profile edit.
+    const draft = draftWith(
+      {
+        "local:cloud": {
+          id: "local:cloud",
+          name: "Cloud tone",
+          promptTemplate: "Write like a pirate.",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 1,
+        },
+      },
+      [profile("notes", "Notes")],
+    );
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:cloud",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:cloud");
+  });
+
   it("does not overwrite a cloud tone that holds a profile's id", () => {
     const draft = draftWith(
       {
