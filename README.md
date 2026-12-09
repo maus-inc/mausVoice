@@ -92,7 +92,7 @@
   </a>
 </p>
 
-Download links open the releases page. Every release publishes one package per platform and processor architecture:
+Download links open the releases page. Every release publishes a package set for each platform and processor architecture:
 
 | Platform            | Processor               | Packages                    |
 | ------------------- | ----------------------- | --------------------------- |

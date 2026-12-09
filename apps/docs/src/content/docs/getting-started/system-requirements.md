@@ -9,7 +9,7 @@ mausVoice is built as a Tauri desktop application and ships separate packages fo
 
 ## Supported targets
 
-Each release builds one artifact per platform and processor architecture. Pick the artifact that matches the machine you are installing on. An ARM64 package does not run on an x64 machine and an x64 package does not run on an ARM64 machine.
+Each release builds a package set for every platform and processor architecture listed below. Pick the set that matches the machine you are installing on. An ARM64 package does not run on an x64 machine. An x64 package can start under emulation on Windows on ARM, but the local transcription sidecar is a native binary, so the ARM64 package is the supported choice there.
 
 | Platform | Processor | Packages |
 | --- | --- | --- |

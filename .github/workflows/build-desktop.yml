@@ -133,6 +133,7 @@ jobs:
 
       - name: Resolve build directories (Windows)
         if: matrix.tauri_platform == 'windows'
+        id: dirs
         shell: pwsh
         run: |
           $root = if (Test-Path 'D:\') { 'D:\cargo' } else { Join-Path $env:RUNNER_TEMP 'cargo' }
@@ -140,6 +141,7 @@ jobs:
           "CARGO_TARGET_DIR=$root" >> $env:GITHUB_ENV
           "BUNDLE_DIR=$root\release\bundle" >> $env:GITHUB_ENV
           "APP_BINARY=$root\release\mausVoice.exe" >> $env:GITHUB_ENV
+          "cargo_target=$root" >> $env:GITHUB_OUTPUT
 
       - name: Resolve build directories (Unix)
         if: matrix.tauri_platform != 'windows'
@@ -160,7 +162,7 @@ jobs:
         uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
         with:
           workspaces: |
-            apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && env.CARGO_TARGET_DIR || 'target' }}
+            apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && steps.dirs.outputs.cargo_target || 'target' }}
           key: ${{ matrix.os }}-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
 
       - name: Clear Node modules (Windows)

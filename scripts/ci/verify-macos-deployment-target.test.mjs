@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
   readMachOSlices,
+  readMachOSlicesFromFile,
   verifyPaths,
 } from "./verify-macos-deployment-target.mjs";
 
@@ -92,6 +102,36 @@ describe("Mach-O minimum OS reader", () => {
   it("returns null for a file that is not Mach-O", () => {
     assert.equal(readMachOSlices(Buffer.from("not a binary at all")), null);
     assert.equal(readMachOSlices(Buffer.alloc(4)), null);
+  });
+});
+
+describe("Mach-O file reader", () => {
+  it("reads only the header window of a large binary", () => {
+    // Release bundles hold binaries in the hundreds of megabytes. Reading one
+    // whole to parse a few kilobytes of load commands spikes memory, so the
+    // reader seeks to the slice headers instead. A sparse file keeps the test
+    // itself from allocating the size it measures.
+    const header = thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.4" });
+    const file = fixture("sparse.dylib", Buffer.alloc(0));
+    const descriptor = openSync(file, "w");
+    try {
+      writeSync(descriptor, header);
+    } finally {
+      closeSync(descriptor);
+    }
+    truncateSync(file, 64 * 1024 * 1024);
+
+    const before = process.memoryUsage().rss;
+    const slices = readMachOSlicesFromFile(file);
+    const read = process.memoryUsage().rss - before;
+
+    assert.deepEqual(slices, [
+      { arch: "arm64", minOs: "13.4.0", platform: 1, bits: 64 },
+    ]);
+    assert.ok(
+      read < 24 * 1024 * 1024,
+      `reading a 64 MB binary to parse its header grew RSS by ${Math.round(read / 1024 / 1024)} MB`,
+    );
   });
 });
 

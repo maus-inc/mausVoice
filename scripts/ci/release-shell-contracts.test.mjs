@@ -302,6 +302,28 @@ describe("release workflow shell contracts", () => {
   // `on:` block. A red herring that looks like "one thing is broken" while actually
   // meaning "nothing was verified" is worse than a missing check. Wrapping it makes the
   // same mutation 1 named failure and 28 passes.
+  it("maps the Windows cargo cache to the resolved target directory", () => {
+    // `env.CARGO_TARGET_DIR` falls back to `target` when it does not resolve in
+    // the cache step, and the Windows leg writes to `D:\cargo`. A silent
+    // fallback there caches a directory nothing writes to, so every leg
+    // rebuilds. A step output is always available to a later step.
+    const build = read(".github/workflows/build-desktop.yml");
+    assert.ok(
+      build.includes("id: dirs"),
+      "the Windows directory step must publish its target dir as a step output",
+    );
+    assert.ok(
+      build.includes('"cargo_target=$root" >> $env:GITHUB_OUTPUT'),
+      "the Windows directory step must write cargo_target to GITHUB_OUTPUT",
+    );
+    assert.ok(
+      build.includes(
+        "apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && steps.dirs.outputs.cargo_target || 'target' }}",
+      ),
+      "the cargo cache must read the resolved target dir, not an env fallback",
+    );
+  });
+
   it("every trigger comment agrees with its own on: block", () => {
     for (const file of [
       "build-desktop",

@@ -18,6 +18,7 @@
 //   node scripts/ci/verify-macos-deployment-target.mjs \
 //     --min-os 13.4 --require-archs arm64,x86_64 <path> [<path>...]
 
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { promises as fs } from "node:fs";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
@@ -29,6 +30,7 @@ const FAT_MAGIC = 0xcafebabe;
 const FAT_MAGIC_64 = 0xcafebabf;
 const MH_MAGIC = 0xfeedface;
 const MH_MAGIC_64 = 0xfeedfacf;
+const MH_CIGAM = 0xcefaedfe;
 const MH_CIGAM_64 = 0xcffaedfe;
 const LC_VERSION_MIN_MACOSX = 0x24;
 const LC_BUILD_VERSION = 0x32;
@@ -37,6 +39,11 @@ const LC_BUILD_VERSION = 0x32;
 // images belong in a macOS bundle, and an iOS slice records a minos that says
 // nothing about the macOS floor.
 const PLATFORM_MACOS = 1;
+
+// Load commands for a dylib with many dependencies run to tens of kilobytes.
+// Reading a fixed window per slice keeps a bundle of hundreds of megabytes from
+// being pulled into memory just to read a header.
+const MAX_COMMAND_BYTES = 1024 * 1024;
 
 const CPU_ARCH_ABI64 = 0x01000000;
 const CPU_TYPE_X86_64 = CPU_ARCH_ABI64 | 7;
@@ -50,29 +57,46 @@ const ARCH_NAMES = new Map([
 const formatVersion = (value) =>
   `${value >>> 16}.${(value >>> 8) & 0xff}.${value & 0xff}`;
 
-const readSliceHeaders = (buffer, offset) => {
-  const littleEndianMagic = buffer.readUInt32LE(offset);
-  const bigEndianMagic = buffer.readUInt32BE(offset);
+const readSliceHeaders = (read, offset) => {
+  const header = read(offset, 32);
+  const littleEndianMagic =
+    header.length >= 4 ? header.readUInt32LE(0) : undefined;
+  const bigEndianMagic =
+    header.length >= 4 ? header.readUInt32BE(0) : undefined;
   const is64 =
     littleEndianMagic === MH_MAGIC_64 ||
+    littleEndianMagic === MH_CIGAM_64 ||
     bigEndianMagic === MH_MAGIC_64 ||
-    littleEndianMagic === MH_CIGAM_64;
-  const cpuType = buffer.readInt32LE(offset + 4);
-  const commandCount = buffer.readUInt32LE(offset + 16);
-  let cursor = offset + (is64 ? 32 : 28);
+    bigEndianMagic === MH_CIGAM_64;
+  const isMachO = is64
+    ? true
+    : littleEndianMagic === MH_MAGIC ||
+      littleEndianMagic === MH_CIGAM ||
+      bigEndianMagic === MH_MAGIC ||
+      bigEndianMagic === MH_CIGAM;
+  const headerSize = is64 ? 32 : 28;
+  if (!isMachO || header.length < headerSize) return null;
+
+  const cpuType = header.readInt32LE(4);
+  const commandCount = header.readUInt32LE(16);
+  const commandBytes = Math.min(header.readUInt32LE(20), MAX_COMMAND_BYTES);
+  const window = read(offset, headerSize + commandBytes);
+
+  let cursor = headerSize;
   let minOs = null;
   let platform = null;
   for (let index = 0; index < commandCount; index += 1) {
-    const command = buffer.readUInt32LE(cursor);
-    const commandSize = buffer.readUInt32LE(cursor + 4);
+    if (cursor + 8 > window.length) break;
+    const command = window.readUInt32LE(cursor);
+    const commandSize = window.readUInt32LE(cursor + 4);
     if (commandSize === 0) break;
     if (command === LC_BUILD_VERSION && minOs === null) {
-      platform = buffer.readUInt32LE(cursor + 8);
-      minOs = formatVersion(buffer.readUInt32LE(cursor + 12));
+      platform = window.readUInt32LE(cursor + 8);
+      minOs = formatVersion(window.readUInt32LE(cursor + 12));
     } else if (command === LC_VERSION_MIN_MACOSX && minOs === null) {
       // The older command only ever describes a macOS image.
       platform = PLATFORM_MACOS;
-      minOs = formatVersion(buffer.readUInt32LE(cursor + 8));
+      minOs = formatVersion(window.readUInt32LE(cursor + 8));
     }
     cursor += commandSize;
   }
@@ -84,43 +108,69 @@ const readSliceHeaders = (buffer, offset) => {
   };
 };
 
+/** An unreadable slice, reported rather than skipped. */
+const UNREADABLE_SLICE = { arch: "unknown", minOs: null, platform: null, bits: null };
+
+const parseMachO = (read) => {
+  const head = read(0, 8);
+  if (head.length < 8) return null;
+  const magic = head.readUInt32BE(0);
+  if (magic === FAT_MAGIC || magic === FAT_MAGIC_64) {
+    const entrySize = magic === FAT_MAGIC ? 20 : 32;
+    const count = head.readUInt32BE(4);
+    const table = read(0, 8 + count * entrySize);
+    const slices = [];
+    for (let index = 0; index < count; index += 1) {
+      const entry = 8 + index * entrySize;
+      if (table.length < entry + 12) break;
+      const offset =
+        magic === FAT_MAGIC
+          ? table.readUInt32BE(entry + 8)
+          : Number(table.readBigUInt64BE(entry + 8));
+      slices.push(readSliceHeaders(read, offset) ?? UNREADABLE_SLICE);
+    }
+    return slices;
+  }
+  const slice = readSliceHeaders(read, 0);
+  return slice ? [slice] : null;
+};
+
 /**
  * Reads the architecture and minimum macOS version of every slice in a
- * Mach-O file.
+ * Mach-O buffer.
  *
  * Returns null when the buffer is not Mach-O (an icon, a text file, a script).
  */
 export function readMachOSlices(buffer) {
-  if (buffer.length < 8) return null;
-  const magic = buffer.readUInt32BE(0);
-  if (magic === FAT_MAGIC || magic === FAT_MAGIC_64) {
-    const count = buffer.readUInt32BE(4);
-    const entrySize = magic === FAT_MAGIC ? 20 : 32;
-    const slices = [];
-    for (let index = 0; index < count; index += 1) {
-      const entry = 8 + index * entrySize;
-      const offset =
-        magic === FAT_MAGIC
-          ? buffer.readUInt32BE(entry + 8)
-          : Number(buffer.readBigUInt64BE(entry + 8));
-      slices.push(readSliceHeaders(buffer, offset));
-    }
-    return slices;
+  return parseMachO((offset, length) =>
+    buffer.subarray(offset, Math.min(offset + length, buffer.length)),
+  );
+}
+
+/**
+ * Same as {@link readMachOSlices}, but reads only the header windows it needs
+ * from disk. A macOS bundle holds binaries in the hundreds of megabytes, and
+ * reading them whole to parse a few kilobytes of load commands is avoidable
+ * I/O and memory.
+ */
+export function readMachOSlicesFromFile(file) {
+  const descriptor = openSync(file, "r");
+  try {
+    const size = fstatSync(descriptor).size;
+    return parseMachO((offset, length) => {
+      const wanted = Math.min(
+        length,
+        MAX_COMMAND_BYTES + 32,
+        Math.max(size - offset, 0),
+      );
+      if (wanted <= 0) return Buffer.alloc(0);
+      const window = Buffer.alloc(wanted);
+      const bytes = readSync(descriptor, window, 0, wanted, offset);
+      return window.subarray(0, bytes);
+    });
+  } finally {
+    closeSync(descriptor);
   }
-  const littleEndianMagic = buffer.readUInt32LE(0);
-  if (
-    littleEndianMagic === MH_MAGIC_64 ||
-    littleEndianMagic === MH_CIGAM_64 ||
-    magic === MH_MAGIC_64
-  ) {
-    return [readSliceHeaders(buffer, 0)];
-  }
-  // A 32-bit image is still an image. Reporting it as a resource would let a
-  // binary that cannot load on any supported macOS pass unexamined.
-  if (magic === MH_MAGIC || littleEndianMagic === MH_MAGIC) {
-    return [readSliceHeaders(buffer, 0)];
-  }
-  return null;
 }
 
 const compareVersions = (left, right) => {
@@ -150,6 +200,8 @@ const archProblems = (file, archs, requireArchs) =>
  */
 const minOsProblems = (file, slices, minOs) =>
   slices.flatMap((slice) => {
+    if (slice.bits === null)
+      return [`${file}: a slice header cannot be read, so its floor is unknown`];
     if (slice.bits !== 64)
       return [
         `${file}: ${slice.arch} slice is a 32-bit image, which cannot load on macOS ${minOs}`,
@@ -180,13 +232,12 @@ const minOsProblems = (file, slices, minOs) =>
  * @param {{minOs?: string, requireArchs?: string[]}} options
  */
 export async function inspectFile(file, options) {
-  let buffer;
+  let slices;
   try {
-    buffer = await fs.readFile(file);
+    slices = readMachOSlicesFromFile(file);
   } catch (error) {
     return [`${file}: cannot read (${error.code ?? error.message})`];
   }
-  const slices = readMachOSlices(buffer);
   if (!slices) return null;
 
   const archs = new Set(slices.map((slice) => slice.arch));
