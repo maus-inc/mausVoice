@@ -11,6 +11,7 @@ static LOCAL_DATA_REMOTE_OPERATION_NOTIFY: LazyLock<Notify> = LazyLock::new(Noti
 static LOCAL_DATA_CLEAR_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_CLEAR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_CLEAR_READY: AtomicBool = AtomicBool::new(false);
+static LOCAL_DATA_RESTORE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) type LocalDataWriteGuard = MutexGuard<'static, ()>;
@@ -247,6 +248,87 @@ pub(crate) async fn complete_local_data_clear_with(
     Ok(())
 }
 
+/// Exclusive lease for a destructive profile replacement (restore).
+///
+/// It uses the same write mutex, generation token and clear-in-progress flag as
+/// `begin_local_data_clear`, so it serializes with every existing writer and
+/// with the clear operation instead of adding a second locking mechanism.
+pub(crate) struct LocalDataRestoreGuard {
+    lock: Option<LocalDataWriteGuard>,
+    held_for_frontend: bool,
+}
+
+pub(crate) async fn begin_local_data_restore() -> Result<LocalDataRestoreGuard, Error> {
+    LOCAL_DATA_CLEAR_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| gate_error())?;
+    LOCAL_DATA_REMOTE_OPERATION_NOTIFY.notify_waiters();
+
+    let mut guard = LocalDataRestoreGuard {
+        lock: None,
+        held_for_frontend: false,
+    };
+    guard.lock = Some(LOCAL_DATA_WRITE_LOCK.lock().await);
+    let remote_send_guard = LOCAL_DATA_REMOTE_SEND_LOCK.lock().await;
+    LOCAL_DATA_CLEAR_IN_PROGRESS.store(true, Ordering::Release);
+    LOCAL_DATA_WRITE_GENERATION.fetch_add(1, Ordering::AcqRel);
+    LOCAL_DATA_CLEAR_READY.store(false, Ordering::Release);
+    drop(remote_send_guard);
+    wait_for_remote_operations_to_finish().await;
+    Ok(guard)
+}
+
+impl LocalDataRestoreGuard {
+    /// Leave the gate closed after a successful native replacement. The
+    /// frontend applies the restored local state and then calls
+    /// `complete_local_data_restore`, which reopens writes.
+    pub(crate) fn hold_for_frontend(mut self) {
+        LOCAL_DATA_RESTORE_PENDING.store(true, Ordering::Release);
+        self.lock.take();
+        self.held_for_frontend = true;
+    }
+
+    /// Reopen writes after a failed restore was rolled back.
+    pub(crate) fn finish(mut self) {
+        LOCAL_DATA_RESTORE_PENDING.store(false, Ordering::Release);
+        LOCAL_DATA_CLEAR_IN_PROGRESS.store(false, Ordering::Release);
+        LOCAL_DATA_CLEAR_ACTIVE.store(false, Ordering::Release);
+        self.lock.take();
+        self.held_for_frontend = true;
+    }
+}
+
+impl Drop for LocalDataRestoreGuard {
+    fn drop(&mut self) {
+        self.lock.take();
+        if !self.held_for_frontend {
+            // An unexpected exit leaves writes blocked, which is the safe
+            // failure mode: a half-applied profile must not be written over.
+            LOCAL_DATA_CLEAR_ACTIVE.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Whether a native restore has replaced the profile and is waiting for the
+/// frontend to apply the restored browser state. The restore marker is the
+/// durable source of truth, so this answers the in-memory half of the question.
+pub(crate) fn is_local_data_restore_pending() -> bool {
+    LOCAL_DATA_RESTORE_PENDING.load(Ordering::Acquire)
+}
+
+/// Reopen writes after the frontend persisted the restored local state.
+pub(crate) async fn complete_local_data_restore() -> Result<(), Error> {
+    let _guard = LOCAL_DATA_WRITE_LOCK.lock().await;
+    if !LOCAL_DATA_RESTORE_PENDING.swap(false, Ordering::AcqRel) {
+        return Err(Error::Protocol(
+            "No restored profile is waiting to be completed".to_string(),
+        ));
+    }
+    LOCAL_DATA_CLEAR_IN_PROGRESS.store(false, Ordering::Release);
+    LOCAL_DATA_CLEAR_ACTIVE.store(false, Ordering::Release);
+    Ok(())
+}
+
 pub(crate) struct LocalDataRemoteOperationGuard {
     generation: u64,
 }
@@ -343,12 +425,72 @@ pub(crate) static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new((
 #[cfg(test)]
 mod tests {
     use super::{
-        begin_local_data_clear, begin_local_data_remote_operation, complete_local_data_clear,
-        complete_local_data_clear_with, current_write_generation, is_write_generation_current,
-        lock_local_data_write, lock_startup_database_migration, TEST_LOCK,
+        begin_local_data_clear, begin_local_data_remote_operation, begin_local_data_restore,
+        complete_local_data_clear, complete_local_data_clear_with, complete_local_data_restore,
+        current_write_generation, is_write_generation_current, lock_local_data_write,
+        lock_startup_database_migration, TEST_LOCK,
     };
     use std::time::Duration;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn restore_guard_reopens_writes_after_a_rolled_back_restore() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+
+        let guard = begin_local_data_restore()
+            .await
+            .expect("restore starts while writes are open");
+        assert!(lock_local_data_write(Some(generation)).await.is_err());
+        guard.finish();
+
+        let next_generation = current_write_generation().expect("rollback reopens writes");
+        assert_ne!(generation, next_generation);
+        assert!(lock_local_data_write(Some(next_generation)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn restore_guard_holds_writes_until_frontend_completion() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+
+        let guard = begin_local_data_restore()
+            .await
+            .expect("restore starts while writes are open");
+        guard.hold_for_frontend();
+        assert!(current_write_generation().is_none());
+        assert!(lock_local_data_write(None).await.is_err());
+
+        complete_local_data_restore()
+            .await
+            .expect("frontend completion reopens writes");
+        let next_generation = current_write_generation().expect("writes are reopened");
+        assert_ne!(generation, next_generation);
+        assert!(lock_local_data_write(Some(next_generation)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn restore_guard_drop_keeps_writes_blocked_until_a_retry() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+
+        let guard = begin_local_data_restore()
+            .await
+            .expect("restore starts while writes are open");
+        drop(guard);
+        assert!(current_write_generation().is_none());
+        assert!(lock_local_data_write(Some(generation)).await.is_err());
+
+        let retry = begin_local_data_clear()
+            .await
+            .expect("a failed restore can be retried through the clear flow");
+        retry.mark_ready_for_frontend_completion();
+        drop(retry);
+        complete_local_data_clear()
+            .await
+            .expect("a successful retry reopens writes");
+        assert!(current_write_generation().is_some());
+    }
 
     #[tokio::test]
     async fn startup_clear_recovery_migration_lease_does_not_reopen_writes() {

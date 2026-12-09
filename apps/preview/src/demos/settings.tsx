@@ -4,6 +4,8 @@ import {
   CloudUpload,
   Eraser,
   Globe,
+  HardDriveDownload,
+  HardDriveUpload,
   Hourglass,
   Mic,
   Trash2,
@@ -124,6 +126,26 @@ export const SettingsRowDemo = () => {
                     <Chip size="small" label="Groq" />
                   </Stack>
                 }
+              />
+            </SettingGroup>
+          </Box>
+        </State>
+        <State label="portable profile rows share the same glyph lane" wide>
+          <Box sx={{ width: "100%", maxWidth: 620 }}>
+            <SettingGroup title="Backup and restore">
+              <SettingRow
+                settingKey="preview_create_backup"
+                title="Create a backup"
+                description="Save your history, recordings, preferences, dictionary, writing styles and stored API keys as one encrypted file."
+                icon={<HardDriveDownload {...settingGlyphProps} />}
+                onClick={() => undefined}
+              />
+              <SettingRow
+                settingKey="preview_restore_backup"
+                title="Restore from a backup"
+                description="Replace this computer's profile with one from an encrypted backup file."
+                icon={<HardDriveUpload {...settingGlyphProps} />}
+                onClick={() => undefined}
               />
             </SettingGroup>
           </Box>

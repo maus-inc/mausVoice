@@ -1,0 +1,594 @@
+//! Portable, encrypted profile backup and restore.
+//!
+//! The archive is a ZIP payload (manifest, SQLite snapshot, frontend state,
+//! recordings, managed assets, optional models, portable credentials) wrapped
+//! in an age passphrase-encrypted stream. age protects the whole payload,
+//! including entry names and the manifest, and supplies scrypt password
+//! derivation rather than a home-grown KDF.
+//!
+//! The format is deliberately independent of Rust structs, Tauri paths and the
+//! desktop filesystem layout so a future Android build can read the same file.
+
+pub mod archive;
+pub mod create;
+pub mod restore;
+
+pub use restore::recover_interrupted_restore;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const BACKUP_FORMAT: &str = "mausvoice-backup";
+pub const BACKUP_FORMAT_VERSION: u32 = 1;
+pub const BACKUP_MIN_RESTORE_VERSION: u32 = 1;
+pub const BACKUP_EXTENSION: &str = "mvbackup";
+
+pub const MANIFEST_ENTRY: &str = "manifest.json";
+pub const DATABASE_ENTRY: &str = "database/profile.sqlite";
+pub const FRONTEND_STATE_ENTRY: &str = "frontend/local-state.json";
+pub const FRONTEND_STORAGE_ENTRY: &str = "frontend/application-storage.json";
+pub const CREDENTIALS_ENTRY: &str = "credentials/portable-credentials.json";
+pub const RECORDINGS_PREFIX: &str = "media/recordings/";
+pub const ASSETS_PREFIX: &str = "assets/storage/";
+pub const MODELS_PREFIX: &str = "models/";
+
+pub const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_FRONTEND_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+pub const MAX_UNCOMPRESSED_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+pub const MAX_ARCHIVE_BYTES: u64 = MAX_UNCOMPRESSED_BYTES + 512 * 1024 * 1024;
+pub const MAX_SINGLE_ENTRY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const MIN_PASSWORD_CHARS: usize = 8;
+pub const MAX_PASSWORD_CHARS: usize = 1024;
+
+pub const EVT_BACKUP_PROGRESS: &str = "backup-progress";
+pub const EVT_BACKUP_RESTORED: &str = "backup-restored";
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackupError {
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("{0}")]
+    Io(String),
+    #[error("The password is incorrect, or the archive is damaged.")]
+    WrongPassword,
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("The backup was cancelled.")]
+    Cancelled,
+    #[error("{0}")]
+    Busy(String),
+}
+
+impl From<std::io::Error> for BackupError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
+pub type BackupResult<T> = Result<T, BackupError>;
+
+pub fn io_context(context: &str, error: impl std::fmt::Display) -> BackupError {
+    BackupError::Io(format!("{context}: {error}"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct IncludedCategories {
+    pub database: bool,
+    pub frontend: bool,
+    pub recordings: bool,
+    pub assets: bool,
+    pub models: bool,
+    pub credentials: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BackupCounts {
+    pub transcriptions: i64,
+    pub recordings: i64,
+    pub missing_recordings: i64,
+    pub dictionary_terms: i64,
+    pub tones: i64,
+    pub api_keys: i64,
+    pub conversations: i64,
+    pub chat_messages: i64,
+    pub paired_devices: i64,
+    pub app_targets: i64,
+    pub hotkeys: i64,
+    pub daily_activity_days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatabaseInfo {
+    pub schema_version: i64,
+    pub integrity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntryRecord {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordingRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcription_id: Option<String>,
+    pub entry: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingRecording {
+    pub transcription_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableCredential {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub secret: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub azure_region: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableCredentialIssue {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableCredentials {
+    pub version: u32,
+    pub credentials: Vec<PortableCredential>,
+    pub unrecoverable: Vec<PortableCredentialIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupManifest {
+    pub format: String,
+    pub format_version: u32,
+    pub min_restore_version: u32,
+    pub app_version: String,
+    pub source_platform: String,
+    pub created_at: String,
+    pub included: IncludedCategories,
+    pub counts: BackupCounts,
+    pub database: DatabaseInfo,
+    pub entries: Vec<EntryRecord>,
+    pub recordings: Vec<RecordingRecord>,
+    pub missing_recordings: Vec<MissingRecording>,
+    #[serde(default)]
+    pub credential_issues: Vec<PortableCredentialIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupIncludedView {
+    pub database: bool,
+    pub frontend: bool,
+    pub recordings: bool,
+    pub assets: bool,
+    pub models: bool,
+    pub credentials: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCountsView {
+    pub transcriptions: i64,
+    pub recordings: i64,
+    pub missing_recordings: i64,
+    pub dictionary_terms: i64,
+    pub tones: i64,
+    pub api_keys: i64,
+    pub conversations: i64,
+    pub chat_messages: i64,
+    pub paired_devices: i64,
+    pub app_targets: i64,
+    pub hotkeys: i64,
+    pub daily_activity_days: i64,
+}
+
+impl From<&BackupCounts> for BackupCountsView {
+    fn from(counts: &BackupCounts) -> Self {
+        Self {
+            transcriptions: counts.transcriptions,
+            recordings: counts.recordings,
+            missing_recordings: counts.missing_recordings,
+            dictionary_terms: counts.dictionary_terms,
+            tones: counts.tones,
+            api_keys: counts.api_keys,
+            conversations: counts.conversations,
+            chat_messages: counts.chat_messages,
+            paired_devices: counts.paired_devices,
+            app_targets: counts.app_targets,
+            hotkeys: counts.hotkeys,
+            daily_activity_days: counts.daily_activity_days,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPreview {
+    pub format_version: u32,
+    pub app_version: String,
+    pub source_platform: String,
+    pub created_at: String,
+    pub included: BackupIncludedView,
+    pub counts: BackupCountsView,
+    pub database_schema_version: i64,
+    pub compatibility_warnings: Vec<String>,
+    pub credential_issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCreateResult {
+    pub path: String,
+    pub size_bytes: u64,
+    pub counts: BackupCountsView,
+    pub included: BackupIncludedView,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreResult {
+    pub counts: BackupCountsView,
+    pub credentials_restored: i64,
+    pub credential_issues: Vec<String>,
+    pub orphan_recordings: i64,
+    pub frontend_included: bool,
+    pub frontend_state: Option<String>,
+    pub application_storage: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupProgressPayload {
+    pub operation: String,
+    pub stage: String,
+    pub processed_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Default)]
+pub struct BackupOperationState {
+    busy: AtomicBool,
+    cancelled: AtomicBool,
+    operation: AtomicU64,
+}
+
+pub struct BackupOperationGuard<'a> {
+    state: &'a BackupOperationState,
+}
+
+impl BackupOperationState {
+    pub fn begin(&self, operation: &str) -> BackupResult<BackupOperationGuard<'_>> {
+        if operation.is_empty() {
+            return Err(BackupError::InvalidInput(
+                "A backup operation needs a name.".to_string(),
+            ));
+        }
+        self.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| {
+                BackupError::Busy("Another backup or restore is already running.".to_string())
+            })?;
+        self.cancelled.store(false, Ordering::Release);
+        self.operation.fetch_add(1, Ordering::AcqRel);
+        Ok(BackupOperationGuard { state: self })
+    }
+
+    pub fn cancel(&self) -> bool {
+        if !self.busy.load(Ordering::Acquire) {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    pub fn check_cancelled(&self) -> BackupResult<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(BackupError::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn id(&self) -> u64 {
+        self.operation.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for BackupOperationGuard<'_> {
+    fn drop(&mut self) {
+        self.state.cancelled.store(false, Ordering::Release);
+        self.state.busy.store(false, Ordering::Release);
+    }
+}
+
+pub fn emit_progress(
+    app: &AppHandle,
+    operation: &str,
+    stage: &str,
+    processed_bytes: u64,
+    total_bytes: u64,
+) {
+    let _ = app.emit(
+        EVT_BACKUP_PROGRESS,
+        BackupProgressPayload {
+            operation: operation.to_string(),
+            stage: stage.to_string(),
+            processed_bytes,
+            total_bytes,
+        },
+    );
+}
+
+/// One process-wide lease. A second backup, restore or inspect cannot start
+/// while another holds it, and a cancel request reaches the running operation.
+pub static BACKUP_OPERATION: std::sync::LazyLock<BackupOperationState> =
+    std::sync::LazyLock::new(BackupOperationState::default);
+
+pub fn operation_id(state: &BackupOperationState) -> String {
+    state.id().to_string()
+}
+
+pub fn validate_password(password: &str) -> BackupResult<()> {
+    let length = password.chars().count();
+    if length < MIN_PASSWORD_CHARS {
+        return Err(BackupError::InvalidInput(format!(
+            "Use a backup password of at least {MIN_PASSWORD_CHARS} characters."
+        )));
+    }
+    if length > MAX_PASSWORD_CHARS {
+        return Err(BackupError::InvalidInput(format!(
+            "Use a backup password of at most {MAX_PASSWORD_CHARS} characters."
+        )));
+    }
+    Ok(())
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+pub fn platform_name() -> String {
+    std::env::consts::OS.to_string()
+}
+
+pub fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+pub fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// A staging directory under app data, created with owner-only permissions and
+/// removed on drop. It holds decrypted plaintext, so it must never live in a
+/// shared temporary directory.
+pub struct StagingDir {
+    path: PathBuf,
+}
+
+impl StagingDir {
+    pub fn create(app: &AppHandle, prefix: &str) -> BackupResult<Self> {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+        std::fs::create_dir_all(&app_data)
+            .map_err(|error| io_context("Could not create the app data directory", error))?;
+        remove_stale_staging(&app_data, prefix);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let path = app_data.join(format!("{prefix}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&path)
+            .map_err(|error| io_context("Could not create a private staging directory", error))?;
+        restrict_to_owner(&path)?;
+        Ok(Self { path })
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// A crash can leave a decrypted payload behind. Backup operations are
+/// serialized, so any directory with these prefixes is stale.
+pub fn cleanup_stale_staging(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(app_data) = app.path().app_data_dir() else {
+        return;
+    };
+    remove_stale_staging(&app_data, "backup-staging");
+    remove_stale_staging(&app_data, "backup-inspect");
+    remove_stale_staging(&app_data, "backup-restore");
+}
+
+fn remove_stale_staging(app_data: &std::path::Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(app_data) else {
+        return;
+    };
+    let marker = format!("{prefix}-");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with(&marker) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn restrict_to_owner(path: &std::path::Path) -> BackupResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(path)
+        .map_err(|error| io_context("Could not read staging permissions", error))?
+        .permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(path, permissions)
+        .map_err(|error| io_context("Could not protect the staging directory", error))
+}
+
+#[cfg(not(unix))]
+fn restrict_to_owner(_path: &std::path::Path) -> BackupResult<()> {
+    Ok(())
+}
+
+/// Whether a path component is safe to materialise on any supported platform.
+pub fn is_safe_component(component: &str) -> bool {
+    if component.is_empty()
+        || component == "."
+        || component == ".."
+        || component.contains('/')
+        || component.contains('\\')
+        || component.contains('\0')
+        || component.contains(':')
+        || component.len() > 255
+        || component.ends_with('.')
+        || component.ends_with(' ')
+        || component.chars().any(|ch| ch.is_control())
+    {
+        return false;
+    }
+    // Windows resolves these names to devices in every directory. A backup
+    // written on another platform must not create a path Windows cannot open.
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    !reserved
+}
+
+/// The frontend payloads are opaque JSON to Rust, but both sides rely on their
+/// shape: the store is an object and application storage is an object of text.
+/// Returns the reason a payload cannot be carried, or `None` when it is valid.
+pub fn frontend_payload_problem(entry: &str, raw: &str) -> Option<String> {
+    let parsed: serde_json::Value = match serde_json::from_str(raw) {
+        Ok(parsed) => parsed,
+        Err(_) => return Some("The settings are not valid JSON.".to_string()),
+    };
+    let object = match parsed.as_object() {
+        Some(object) => object,
+        None => return Some("The settings are not an object.".to_string()),
+    };
+    if entry == FRONTEND_STORAGE_ENTRY && object.values().any(|value| !value.is_string()) {
+        return Some("The settings contain a non-text value.".to_string());
+    }
+    None
+}
+
+/// Validate an archive-relative entry path and return its components.
+pub fn validate_entry_path(path: &str) -> BackupResult<Vec<&str>> {
+    if path.is_empty() || path.len() > 4096 {
+        return Err(BackupError::Unsupported(
+            "The archive contains an entry with an invalid path.".to_string(),
+        ));
+    }
+    if path.starts_with('/') || path.starts_with('\\') || path.contains('\\') {
+        return Err(BackupError::Unsupported(
+            "The archive contains an absolute or backslash-separated path.".to_string(),
+        ));
+    }
+    let components: Vec<&str> = path.split('/').collect();
+    for component in &components {
+        if !is_safe_component(component) {
+            return Err(BackupError::Unsupported(
+                "The archive contains a path that could escape the restore staging area."
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(components)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        frontend_payload_problem, validate_entry_path, validate_password, FRONTEND_STATE_ENTRY,
+        FRONTEND_STORAGE_ENTRY, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
+    };
+
+    #[test]
+    fn an_empty_operation_name_does_not_hold_the_lease() {
+        let state = super::BackupOperationState::default();
+        assert!(state.begin("").is_err());
+        assert!(state.begin("inspect").is_ok());
+    }
+
+    #[test]
+    fn backup_passwords_are_bounded_at_both_ends() {
+        assert!(validate_password(&"a".repeat(MIN_PASSWORD_CHARS - 1)).is_err());
+        assert!(validate_password(&"a".repeat(MIN_PASSWORD_CHARS)).is_ok());
+        assert!(validate_password(&"a".repeat(MAX_PASSWORD_CHARS)).is_ok());
+        assert!(validate_password(&"a".repeat(MAX_PASSWORD_CHARS + 1)).is_err());
+        assert!(validate_password(&"a".repeat(1025)).is_err());
+    }
+
+    #[test]
+    fn frontend_state_must_be_a_json_object() {
+        assert!(frontend_payload_problem(FRONTEND_STATE_ENTRY, r#"{"theme":"dark"}"#).is_none());
+        assert!(frontend_payload_problem(FRONTEND_STATE_ENTRY, "[]").is_some());
+        assert!(frontend_payload_problem(FRONTEND_STATE_ENTRY, "null").is_some());
+        assert!(frontend_payload_problem(FRONTEND_STATE_ENTRY, "not json").is_some());
+    }
+
+    #[test]
+    fn application_storage_must_map_keys_to_strings() {
+        assert!(frontend_payload_problem(
+            FRONTEND_STORAGE_ENTRY,
+            r#"{"mausvoice:onboarded-at":"2026-01-01"}"#
+        )
+        .is_none());
+        assert!(frontend_payload_problem(FRONTEND_STORAGE_ENTRY, r#"{"key":1}"#).is_some());
+        assert!(frontend_payload_problem(FRONTEND_STORAGE_ENTRY, r#"{"key":null}"#).is_some());
+        assert!(frontend_payload_problem(FRONTEND_STORAGE_ENTRY, r#"[]"#).is_some());
+    }
+
+    #[test]
+    fn entry_paths_reject_absolute_traversal_and_backslashes() {
+        assert!(validate_entry_path("media/recordings/one.wav").is_ok());
+        assert!(validate_entry_path("../outside").is_err());
+        assert!(validate_entry_path("media/../../outside").is_err());
+        assert!(validate_entry_path("/absolute").is_err());
+        assert!(validate_entry_path("media\\windows").is_err());
+    }
+}

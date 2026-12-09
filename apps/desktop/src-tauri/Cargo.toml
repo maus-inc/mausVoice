@@ -70,11 +70,15 @@ image = { version = "0.25.2", default-features = false, features = ["jpeg"] }
 rand = "0.8"
 sha2 = "0.10"
 chacha20poly1305 = "0.10"
+# Passphrase-based, streaming archive encryption for the portable `.mvbackup`
+# format. age is an audited file-encryption format with scrypt password
+# derivation, so the backup never depends on a home-grown crypto protocol.
+age = "0.11"
 url = "2"
 jsonwebtoken = "9"
 dotenvy = "0.15"
 chrono = "0.4"
-tokio = { version = "1", features = ["time", "net", "io-util", "sync", "macros", "fs"] }
+tokio = { version = "1", features = ["time", "net", "io-util", "sync", "macros", "fs", "rt"] }
 hostname = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 regex = "1"
@@ -88,6 +92,7 @@ cap-std = "=4.0.3"
 cap-fs-ext = { version = "=4.0.3", default-features = false }
 
 [dev-dependencies]
+tempfile = "3"
 # `tauri::test` -- and so `tauri::test::mock_app` -- is `#[cfg(any(test, feature = "test"))]`
 # at tauri-2.10.3/src/lib.rs:1100, so it is not reachable from a crate that merely depends on
 # tauri. Declared HERE rather than on the `[dependencies]` entry above, because that entry

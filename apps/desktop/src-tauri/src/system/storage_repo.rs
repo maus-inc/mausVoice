@@ -2,7 +2,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose, Engine as _};
-use cap_std::fs::Dir;
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
 use tauri::AppHandle;
 
 use crate::system::{audio_store, paths::STORAGE_DIR_NAME};
@@ -82,6 +83,48 @@ impl StorageRepo {
         self.base_dir.write(target_path, data)
     }
 
+    /// Copies a file into the storage capability without holding it in memory.
+    pub fn copy_file_in(&self, relative_path: &str, source: &mut std::fs::File) -> io::Result<()> {
+        let target_path = self.resolve_relative_path(relative_path)?;
+        if let Some(parent) = target_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                self.base_dir.create_dir_all(parent)?;
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).follow(FollowSymlinks::No);
+        let target = self.base_dir.open_with(target_path, &options)?;
+        let mut target = audio_store::into_proved_std_file(target, false, "write")?;
+        target.set_len(0)?;
+        io::copy(source, &mut target)?;
+        Ok(())
+    }
+
+    /// List every regular file below the storage capability as a relative path.
+    ///
+    /// Backup must not follow links out of the managed root, so the walk reads
+    /// each node's type from the capability and refuses links instead of
+    /// resolving a path.
+    pub fn list_files(&self) -> io::Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        list_files_in(&self.base_dir, Path::new(""), &mut files)?;
+        files.sort();
+        Ok(files)
+    }
+
+    /// Open one stored file for reading without following a link.
+    pub fn open_file_for_read(&self, relative_path: &str) -> io::Result<std::fs::File> {
+        let target_path = self.resolve_relative_path(relative_path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        let file = self.base_dir.open_with(target_path, &options)?;
+        audio_store::into_proved_std_file(file, false, "read")
+    }
+
+    pub fn file_size(&self, relative_path: &str) -> io::Result<u64> {
+        Ok(self.open_file_for_read(relative_path)?.metadata()?.len())
+    }
+
     /// Reads stored bytes and returns a data URL for the local file.
     pub fn get_download_url(&self, relative_path: &str) -> io::Result<String> {
         let target_path = self.resolve_relative_path(relative_path)?;
@@ -89,6 +132,31 @@ impl StorageRepo {
         let encoded = general_purpose::STANDARD.encode(&bytes);
         Ok(format!("data:application/octet-stream;base64,{encoded}"))
     }
+}
+
+fn list_files_in(dir: &Dir, prefix: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in dir.entries()? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let name = entry.file_name();
+        let relative = prefix.join(&name);
+        if file_type.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "Refusing to back up a linked managed storage node: {}",
+                    relative.display()
+                ),
+            ));
+        }
+        if file_type.is_dir() {
+            let child = dir.open_dir(&name)?;
+            list_files_in(&child, &relative, files)?;
+        } else if file_type.is_file() {
+            files.push(relative);
+        }
+    }
+    Ok(())
 }
 
 fn clear_storage_data_at(app_data: &Dir) -> io::Result<()> {
@@ -200,6 +268,20 @@ mod tests {
             .get_download_url("user/app-icons/editor.png")
             .expect("download should succeed");
         assert_eq!(url, "data:application/octet-stream;base64,AQID");
+    }
+
+    #[test]
+    fn copies_a_file_below_the_storage_capability() {
+        let (root, repo) = test_repo();
+        let source_path = root.0.join("source.bin");
+        fs::write(&source_path, b"restored").expect("failed to write source fixture");
+        let mut source = fs::File::open(&source_path).expect("failed to open source fixture");
+
+        repo.copy_file_in("nested/copied.bin", &mut source)
+            .expect("copy should succeed");
+
+        let copied = root.0.join(STORAGE_DIR_NAME).join("nested/copied.bin");
+        assert_eq!(fs::read(copied).expect("copied file"), b"restored");
     }
 
     #[test]

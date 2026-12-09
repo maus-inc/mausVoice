@@ -5,6 +5,8 @@ import { AppKeybindingsDialog } from "../settings/AppKeybindingsDialog";
 import { AudioDialog } from "../settings/AudioDialog";
 import { ChangePasswordDialog } from "../settings/ChangePasswordDialog";
 import { ClearLocalDataDialog } from "../settings/ClearLocalDataDialog";
+import { CreateBackupDialog } from "../settings/CreateBackupDialog";
+import { RestoreBackupDialog } from "../settings/RestoreBackupDialog";
 import { DeleteAccountDialog } from "../settings/DeleteAccountDialog";
 import { DictationLanguageDialog } from "../settings/DictationLanguageDialog";
 import { StyleHotkeysDialog } from "../settings/StyleHotkeysDialog";
@@ -29,6 +31,8 @@ export const RootDialogs = () => {
       <AudioDialog />
       <ShortcutsDialog />
       <ClearLocalDataDialog />
+      <CreateBackupDialog />
+      <RestoreBackupDialog />
       <DeleteAccountDialog />
       <ChangePasswordDialog />
       <MultiDeviceDialog />

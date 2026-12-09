@@ -24,6 +24,10 @@ import { createEffectiveAuth } from "./utils/auth.utils";
 import { applyDomMutationGuards } from "./utils/dom-guard.utils";
 import { installThemeSchemeGuard } from "./utils/theme-transition.utils";
 import { flushPendingTranscriptionDeletes } from "./utils/pending-transcription-delete";
+import {
+  installBackupRestoredListener,
+  recoverPendingRestoreAtStartup,
+} from "./utils/backup-events.utils";
 import { getIsEmulators } from "./utils/env.utils";
 import {
   isLocalDataClearRequested,
@@ -45,6 +49,8 @@ applyDomMutationGuards();
 
 // Snap every scheme change that is not an explicit, animated user choice.
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
+installBackupRestoredListener();
+void recoverPendingRestoreAtStartup();
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {

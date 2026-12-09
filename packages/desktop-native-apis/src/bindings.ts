@@ -59,6 +59,71 @@ async appTargetUpsert(args: AppTargetUpsertArgs) : Promise<Result<AppTarget, str
     else return { status: "error", error: e  as any };
 }
 },
+async backupAbortRestore() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_abort_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCancel() : Promise<boolean> {
+    return await TAURI_INVOKE("backup_cancel");
+},
+async backupRecoverRestore() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_recover_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCompleteRestore() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_complete_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCreate(request: CreateBackupRequest) : Promise<Result<BackupCreateResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_create", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupMarkRestoreApplied() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_mark_restore_applied") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupInspect(archive: string, password: string) : Promise<Result<BackupPreview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_inspect", { archive, password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupPickArchive() : Promise<string | null> {
+    return await TAURI_INVOKE("backup_pick_archive");
+},
+async backupPickDestination() : Promise<string | null> {
+    return await TAURI_INVOKE("backup_pick_destination");
+},
+async backupRestore(archive: string, password: string) : Promise<Result<BackupRestoreResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_restore", { archive, password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async cancelPrivateHttpRequest(requestId: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_private_http_request", { requestId }) };
@@ -1423,6 +1488,11 @@ export type AppProcessMatch = { pid: number; exePath: string | null; appName: st
 export type AppTarget = { id: string; name: string; createdAt: string; toneId: string | null; iconPath: string | null; pasteKeybind?: string | null; insertionMethod?: string | null; typingSpeedMs?: number | null }
 export type AppTargetUpsertArgs = { id: string; name: string; toneId?: string | null; iconPath?: string | null; pasteKeybind?: string | null; insertionMethod?: string | null; typingSpeedMs?: number | null }
 export type AudioClip = "start_recording_clip" | "stop_recording_clip" | "alert_macos_clip" | "alert_windows_10_clip" | "alert_windows_11_clip"
+export type BackupCountsView = { transcriptions: number; recordings: number; missingRecordings: number; dictionaryTerms: number; tones: number; apiKeys: number; conversations: number; chatMessages: number; pairedDevices: number; appTargets: number; hotkeys: number; dailyActivityDays: number }
+export type BackupCreateResult = { path: string; sizeBytes: number; counts: BackupCountsView; included: BackupIncludedView; warnings: string[] }
+export type BackupIncludedView = { database: boolean; frontend: boolean; recordings: boolean; assets: boolean; models: boolean; credentials: boolean }
+export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; compatibilityWarnings: string[]; credentialIssues: string[] }
+export type BackupRestoreResult = { counts: BackupCountsView; credentialsRestored: number; credentialIssues: string[]; orphanRecordings: number; frontendIncluded: boolean; frontendState: string | null; applicationStorage: string | null }
 /**
  * One stage of a capture start, as the UI reads it.
  */
@@ -1437,6 +1507,7 @@ export type ChannelUpdateMetadata = { rid: number; currentVersion: string; versi
 export type ChatMessage = { id: string; conversationId: string; role: string; content: string; createdAt: number; metadata: string | null }
 export type CompositorBinding = { actionName: string; keys: string[] }
 export type Conversation = { id: string; title: string; createdAt: number; updatedAt: number }
+export type CreateBackupRequest = { destination: string; password: string; includeModels?: boolean; frontendState: string | null; applicationStorage: string | null }
 export type CreateFloatingWindowArgs = { url: string; 
 /**
  * When set, load a local app route instead of an external URL. This is

@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  applyRestoredBrowserState,
+  readApplicationStorage,
+  readPersistedLocalState,
+} from "./backup-storage.utils";
+import { LOCAL_STATE_STORAGE_KEY } from "./local-storage.utils";
+import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "./local-data-write-gate";
+
+describe("backup browser storage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("reads the persisted store separately from the rest of the app state", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"theme":"dark"}}');
+    localStorage.setItem("mui-mode", "dark");
+    localStorage.setItem("maus-settings-last-page", "privacy-data");
+    localStorage.setItem("tool_always_allow:shell", "1");
+
+    expect(readPersistedLocalState()).toBe('{"state":{"theme":"dark"}}');
+    const storage = readApplicationStorage();
+    expect(storage).not.toBeNull();
+    const parsed: unknown = JSON.parse(storage ?? "{}");
+    expect(parsed).toEqual({
+      "mui-mode": "dark",
+      "maus-settings-last-page": "privacy-data",
+      "tool_always_allow:shell": "1",
+    });
+  });
+
+  it("leaves the store, the clear latch and analytics out of the portable copy", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, "{}");
+    localStorage.setItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+    localStorage.setItem("mp_session", "analytics");
+    localStorage.setItem("__mpq_1", "queue");
+    localStorage.setItem("mausvoice.pending-transcription-deletes", "[]");
+
+    expect(readApplicationStorage()).toBeNull();
+  });
+
+  it("applies the restored store and named preferences", () => {
+    applyRestoredBrowserState({
+      localState: '{"state":{"onboarded":true}}',
+      applicationStorage: JSON.stringify({
+        "mui-mode": "light",
+        "maus-settings-last-page": "system",
+      }),
+    });
+
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"state":{"onboarded":true}}',
+    );
+    expect(localStorage.getItem("mui-mode")).toBe("light");
+    expect(localStorage.getItem("maus-settings-last-page")).toBe("system");
+  });
+
+  it("removes app-owned settings the backup does not carry", () => {
+    localStorage.setItem("mui-mode", "dark");
+    localStorage.setItem("tool_always_allow:shell", "1");
+    localStorage.setItem("mp_session", "analytics");
+
+    applyRestoredBrowserState({
+      localState: '{"state":{"onboarded":true}}',
+      applicationStorage: JSON.stringify({ "mui-mode": "light" }),
+    });
+
+    expect(localStorage.getItem("mui-mode")).toBe("light");
+    expect(localStorage.getItem("tool_always_allow:shell")).toBeNull();
+    expect(localStorage.getItem("mp_session")).toBe("analytics");
+  });
+
+  it("puts the previous state back when the native commit is rolled back", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem("mui-mode", "dark");
+
+    const rollback = applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: JSON.stringify({ "mui-mode": "light" }),
+    });
+
+    rollback();
+
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"state":{"old":true}}',
+    );
+    expect(localStorage.getItem("mui-mode")).toBe("dark");
+  });
+
+  it("clears a pending clear latch once the restored profile is in place", () => {
+    localStorage.setItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+
+    applyRestoredBrowserState({ localState: null, applicationStorage: null });
+
+    expect(
+      localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBeNull();
+  });
+
+  it("clears the previous profile's pending delete queue", () => {
+    localStorage.setItem(
+      "mausvoice.pending-transcription-deletes",
+      JSON.stringify(["old-id"]),
+    );
+
+    applyRestoredBrowserState({ localState: null, applicationStorage: null });
+
+    expect(
+      localStorage.getItem("mausvoice.pending-transcription-deletes"),
+    ).toBeNull();
+  });
+
+  it("removes the previous store when the backup has none", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"stale":true}}');
+
+    applyRestoredBrowserState({ localState: null, applicationStorage: null });
+
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBeNull();
+  });
+
+  it("refuses a key the app does not own", () => {
+    expect(() =>
+      applyRestoredBrowserState({
+        localState: null,
+        applicationStorage: JSON.stringify({ "attacker-key": "value" }),
+      }),
+    ).toThrow();
+    expect(localStorage.getItem("attacker-key")).toBeNull();
+  });
+
+  it("refuses a prototype key in the restored settings", () => {
+    expect(() =>
+      applyRestoredBrowserState({
+        localState: null,
+        applicationStorage: '{"__proto__":"value"}',
+      }),
+    ).toThrow();
+    expect(localStorage.getItem("__proto__")).toBeNull();
+  });
+
+  it("refuses a non-text preference value", () => {
+    expect(() =>
+      applyRestoredBrowserState({
+        localState: null,
+        applicationStorage: JSON.stringify({ "mui-mode": 1 }),
+      }),
+    ).toThrow();
+  });
+
+  it("refuses an invalid store payload before writing anything", () => {
+    expect(() =>
+      applyRestoredBrowserState({
+        localState: "not json",
+        applicationStorage: null,
+      }),
+    ).toThrow();
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBeNull();
+  });
+});

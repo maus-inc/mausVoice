@@ -1,0 +1,683 @@
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+use age::secrecy::SecretString;
+use sha2::{Digest, Sha256};
+use zip::ZipArchive;
+
+use super::{
+    io_context, validate_entry_path, BackupError, BackupManifest, BackupResult, ASSETS_PREFIX,
+    CREDENTIALS_ENTRY, DATABASE_ENTRY, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
+    MANIFEST_ENTRY, MAX_ARCHIVE_ENTRIES, MAX_MANIFEST_BYTES, MAX_SINGLE_ENTRY_BYTES,
+    MAX_UNCOMPRESSED_BYTES, MODELS_PREFIX, RECORDINGS_PREFIX,
+};
+
+/// Progress is reported in coarse steps so a multi-gigabyte model backup does
+/// not flood the event channel.
+const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
+
+struct CountingReader<'a, R> {
+    inner: R,
+    processed: u64,
+    total: u64,
+    next_report: u64,
+    cancelled: &'a dyn Fn() -> bool,
+    report: &'a mut dyn FnMut(u64, u64),
+}
+
+impl<R: Read> Read for CountingReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if (self.cancelled)() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "backup cancelled",
+            ));
+        }
+        let read = self.inner.read(buffer)?;
+        self.processed += read as u64;
+        if self.processed >= self.next_report {
+            (self.report)(self.processed, self.total);
+            self.next_report = self.processed + PROGRESS_STEP_BYTES;
+        }
+        Ok(read)
+    }
+}
+
+fn cancelled_io_error() -> BackupError {
+    BackupError::Cancelled
+}
+
+/// Encrypt `input` into `output` with an age passphrase recipient. The age
+/// header carries a fresh random salt; every archive therefore uses a distinct
+/// scrypt key even when the user reuses a password.
+pub fn encrypt_file(
+    input: &Path,
+    output: &Path,
+    password: &str,
+    total: u64,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    let mut source = File::open(input)
+        .map_err(|error| io_context("Could not open the archive payload", error))?;
+    let destination = File::create(output)
+        .map_err(|error| io_context("Could not create the backup file", error))?;
+    let encryptor = age::Encryptor::with_user_passphrase(SecretString::from(password.to_owned()));
+    let mut writer = encryptor
+        .wrap_output(destination)
+        .map_err(|error| io_context("Could not start encrypting the backup", error))?;
+    let mut reader = CountingReader {
+        inner: &mut source,
+        processed: 0,
+        total,
+        next_report: PROGRESS_STEP_BYTES,
+        cancelled,
+        report,
+    };
+    match std::io::copy(&mut reader, &mut writer) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            return Err(cancelled_io_error());
+        }
+        Err(error) => {
+            return Err(io_context("Could not encrypt the backup payload", error));
+        }
+    }
+    writer
+        .finish()
+        .map_err(|error| io_context("Could not finish the encrypted backup", error))?;
+    Ok(())
+}
+
+/// Decrypt an age archive into a plaintext ZIP staging file.
+pub fn decrypt_file(
+    input: &Path,
+    output: &Path,
+    password: &str,
+    total: u64,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    let source =
+        File::open(input).map_err(|error| io_context("Could not open the backup file", error))?;
+    let decryptor = age::Decryptor::new(std::io::BufReader::new(source)).map_err(|_| {
+        BackupError::Unsupported("This file is not a mausVoice backup archive.".to_string())
+    })?;
+    let mut identity = age::scrypt::Identity::new(SecretString::from(password.to_owned()));
+    // age sizes scrypt for about one second on the writer's machine, so a fast
+    // machine can legitimately write a high factor. Cap at 2^20 (about 1 GiB)
+    // so a crafted archive cannot demand tens of GiB before the password check.
+    identity.set_max_work_factor(20);
+    let mut plaintext = decryptor
+        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .map_err(|_| BackupError::WrongPassword)?;
+    let mut destination = File::create(output)
+        .map_err(|error| io_context("Could not create the decrypted staging file", error))?;
+    let mut reader = CountingReader {
+        inner: &mut plaintext,
+        processed: 0,
+        total,
+        next_report: PROGRESS_STEP_BYTES,
+        cancelled,
+        report,
+    };
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        if cancelled() {
+            return Err(cancelled_io_error());
+        }
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::Interrupted => cancelled_io_error(),
+                std::io::ErrorKind::InvalidData => BackupError::WrongPassword,
+                _ => io_context("Could not decrypt the backup payload", error),
+            })?;
+        if read == 0 {
+            break;
+        }
+        destination
+            .write_all(&buffer[..read])
+            .map_err(|error| io_context("Could not write the decrypted staging file", error))?;
+    }
+    destination
+        .flush()
+        .map_err(|error| io_context("Could not flush the decrypted staging file", error))?;
+    Ok(())
+}
+
+pub fn read_manifest(zip_path: &Path) -> BackupResult<BackupManifest> {
+    let file = File::open(zip_path)
+        .map_err(|error| io_context("Could not open the decrypted archive", error))?;
+    let mut archive = ZipArchive::new(file).map_err(|_| {
+        BackupError::Unsupported("The archive payload is not a valid ZIP file.".to_string())
+    })?;
+    let entry = archive
+        .by_name(MANIFEST_ENTRY)
+        .map_err(|_| BackupError::Unsupported("The archive has no manifest.".to_string()))?;
+    if entry.size() > MAX_MANIFEST_BYTES {
+        return Err(BackupError::Unsupported(
+            "The archive manifest is too large.".to_string(),
+        ));
+    }
+    let mut raw = Vec::with_capacity(entry.size() as usize);
+    entry
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|error| io_context("Could not read the archive manifest", error))?;
+    if raw.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(BackupError::Unsupported(
+            "The archive manifest is too large.".to_string(),
+        ));
+    }
+    let manifest: BackupManifest = serde_json::from_slice(&raw).map_err(|_| {
+        BackupError::Unsupported("The archive manifest is not valid JSON.".to_string())
+    })?;
+    if manifest.format != super::BACKUP_FORMAT {
+        return Err(BackupError::Unsupported(
+            "The archive was not produced by mausVoice.".to_string(),
+        ));
+    }
+    if manifest.format_version > super::BACKUP_FORMAT_VERSION {
+        return Err(BackupError::Unsupported(format!(
+            "This backup uses format version {}, which this version of mausVoice cannot restore. Update the app and try again.",
+            manifest.format_version
+        )));
+    }
+    if manifest.min_restore_version > super::BACKUP_FORMAT_VERSION {
+        return Err(BackupError::Unsupported(
+            "This backup requires a newer version of mausVoice to restore.".to_string(),
+        ));
+    }
+    Ok(manifest)
+}
+
+/// Verify every archive entry against the manifest and write the payload into
+/// `staging`. Nothing is written outside `staging`, and an entry that is not
+/// part of the v1 contract is rejected rather than ignored.
+pub fn extract_verified(
+    zip_path: &Path,
+    staging: &Path,
+    manifest: &BackupManifest,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64, u64),
+) -> BackupResult<()> {
+    if manifest.entries.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(BackupError::Unsupported(
+            "The archive contains too many files.".to_string(),
+        ));
+    }
+    let declared_total = manifest
+        .entries
+        .iter()
+        .try_fold(0u64, |total, entry| total.checked_add(entry.size))
+        .ok_or_else(|| {
+            BackupError::Unsupported("The archive declares an invalid total size.".to_string())
+        })?;
+    if declared_total > MAX_UNCOMPRESSED_BYTES {
+        return Err(BackupError::Unsupported(
+            "The archive expands beyond the supported size limit.".to_string(),
+        ));
+    }
+    let declared: std::collections::HashMap<&str, (&u64, &str)> = manifest
+        .entries
+        .iter()
+        .map(|entry| (entry.path.as_str(), (&entry.size, entry.sha256.as_str())))
+        .collect();
+    if declared.len() != manifest.entries.len() {
+        return Err(BackupError::Unsupported(
+            "The archive manifest lists the same file twice.".to_string(),
+        ));
+    }
+
+    let file = File::open(zip_path)
+        .map_err(|error| io_context("Could not open the decrypted archive", error))?;
+    let mut archive = ZipArchive::new(file).map_err(|_| {
+        BackupError::Unsupported("The archive payload is not a valid ZIP file.".to_string())
+    })?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES + 1 {
+        return Err(BackupError::Unsupported(
+            "The archive contains too many files.".to_string(),
+        ));
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen_folded: HashSet<String> = HashSet::new();
+    let mut extracted_total: u64 = 0;
+    let mut processed: u64 = 0;
+    let mut next_report = PROGRESS_STEP_BYTES;
+
+    for index in 0..archive.len() {
+        if cancelled() {
+            return Err(BackupError::Cancelled);
+        }
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| io_context("Could not read an archive entry", error))?;
+        let name = entry.name().to_string();
+        if name == MANIFEST_ENTRY {
+            continue;
+        }
+        let components = validate_entry_path(&name)?;
+        validate_contract_path(&components)?;
+        if !seen.insert(name.clone()) || !seen_folded.insert(name.to_lowercase()) {
+            return Err(BackupError::Unsupported(
+                "The archive contains the same file twice.".to_string(),
+            ));
+        }
+        let Some((declared_size, declared_hash)) = declared.get(name.as_str()) else {
+            return Err(BackupError::Unsupported(format!(
+                "The archive contains an entry the manifest does not describe: {name}"
+            )));
+        };
+        if entry.size() > MAX_SINGLE_ENTRY_BYTES || entry.size() != **declared_size {
+            return Err(BackupError::Unsupported(format!(
+                "The archive entry {name} has an unexpected size."
+            )));
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if mode & 0o170000 == 0o120000 {
+                return Err(BackupError::Unsupported(format!(
+                    "The archive entry {name} is a symbolic link."
+                )));
+            }
+        }
+        extracted_total = extracted_total.saturating_add(entry.size());
+        if extracted_total > MAX_UNCOMPRESSED_BYTES {
+            return Err(BackupError::Unsupported(
+                "The archive expands beyond the supported size limit.".to_string(),
+            ));
+        }
+
+        let relative = components.join("/");
+        let destination = staging.join(&relative);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
+        }
+        let mut output = File::create(&destination)
+            .map_err(|error| io_context("Could not write a restore staging file", error))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut entry_processed = 0u64;
+        loop {
+            if cancelled() {
+                return Err(BackupError::Cancelled);
+            }
+            let read = entry
+                .read(&mut buffer)
+                .map_err(|error| io_context("Could not read an archive entry", error))?;
+            if read == 0 {
+                break;
+            }
+            entry_processed = entry_processed.saturating_add(read as u64);
+            if entry_processed > **declared_size || entry_processed > MAX_SINGLE_ENTRY_BYTES {
+                return Err(BackupError::Unsupported(format!(
+                    "The archive entry {name} is larger than its manifest entry."
+                )));
+            }
+            hasher.update(&buffer[..read]);
+            output
+                .write_all(&buffer[..read])
+                .map_err(|error| io_context("Could not write a restore staging file", error))?;
+            processed += read as u64;
+            if processed >= next_report {
+                report(processed, declared_total);
+                next_report = processed + PROGRESS_STEP_BYTES;
+            }
+        }
+        let actual_hash = format!("{:x}", hasher.finalize());
+        if actual_hash != *declared_hash {
+            return Err(BackupError::Unsupported(format!(
+                "The archive entry {name} failed its integrity check."
+            )));
+        }
+    }
+
+    for entry in &manifest.entries {
+        if !seen.contains(&entry.path) {
+            return Err(BackupError::Unsupported(format!(
+                "The archive is missing the entry {}.",
+                entry.path
+            )));
+        }
+    }
+    report(processed, declared_total);
+    Ok(())
+}
+
+fn validate_contract_path(components: &[&str]) -> BackupResult<()> {
+    let path = components.join("/");
+    if path == DATABASE_ENTRY
+        || path == FRONTEND_STATE_ENTRY
+        || path == FRONTEND_STORAGE_ENTRY
+        || path == CREDENTIALS_ENTRY
+    {
+        return Ok(());
+    }
+    if let Some(name) = path.strip_prefix(RECORDINGS_PREFIX) {
+        if components.len() == 3 && super::is_safe_component(name) {
+            return Ok(());
+        }
+    }
+    if let Some(name) = path.strip_prefix(MODELS_PREFIX) {
+        if components.len() == 2 && super::is_safe_component(name) {
+            return Ok(());
+        }
+    }
+    if path.starts_with(ASSETS_PREFIX) && components.len() >= 3 {
+        return Ok(());
+    }
+    Err(BackupError::Unsupported(format!(
+        "The archive contains an entry outside the supported format: {path}"
+    )))
+}
+
+pub fn read_staged_text(
+    staging: &Path,
+    entry: &str,
+    max_bytes: u64,
+) -> BackupResult<Option<String>> {
+    let path = staging.join(entry);
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.len() > max_bytes => Err(BackupError::Unsupported(format!(
+            "The archive entry {entry} is larger than the supported limit."
+        ))),
+        Ok(_) => std::fs::read_to_string(&path)
+            .map(Some)
+            .map_err(|error| io_context("Could not read a restored file", error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_context("Could not read a restored file", error)),
+    }
+}
+
+/// Copy one source file into an open ZIP entry while hashing the bytes that
+/// were actually written.
+pub fn copy_into_zip<W: Write>(
+    source: &Path,
+    writer: &mut W,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64),
+) -> BackupResult<(u64, String)> {
+    let file = File::open(source)
+        .map_err(|error| io_context("Could not read a file for backup", error))?;
+    copy_reader_into_zip(file, writer, cancelled, report)
+}
+
+/// Copy from an already opened, no-follow file handle into an open ZIP entry.
+pub fn copy_reader_into_zip<R: Read, W: Write>(
+    mut file: R,
+    writer: &mut W,
+    cancelled: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(u64),
+) -> BackupResult<(u64, String)> {
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        if cancelled() {
+            return Err(BackupError::Cancelled);
+        }
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| io_context("Could not read a file for backup", error))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|error| io_context("Could not write a backup entry", error))?;
+        size += read as u64;
+        if size > super::MAX_SINGLE_ENTRY_BYTES {
+            return Err(BackupError::Unsupported(
+                "A file in this profile is larger than the backup format supports.".to_string(),
+            ));
+        }
+        report(size);
+    }
+    Ok((size, format!("{:x}", hasher.finalize())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::backup::{
+        BackupCounts, BackupManifest, DatabaseInfo, EntryRecord, IncludedCategories,
+    };
+
+    fn manifest_for(entries: &[(&str, &[u8])]) -> BackupManifest {
+        BackupManifest {
+            format: crate::system::backup::BACKUP_FORMAT.to_string(),
+            format_version: crate::system::backup::BACKUP_FORMAT_VERSION,
+            min_restore_version: crate::system::backup::BACKUP_MIN_RESTORE_VERSION,
+            app_version: "0.1.6".to_string(),
+            source_platform: "linux".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            included: IncludedCategories {
+                database: true,
+                frontend: true,
+                recordings: true,
+                assets: true,
+                models: false,
+                credentials: true,
+            },
+            counts: BackupCounts::default(),
+            database: DatabaseInfo {
+                schema_version: 1,
+                integrity: "ok".to_string(),
+            },
+            entries: entries
+                .iter()
+                .map(|(path, bytes)| EntryRecord {
+                    path: path.to_string(),
+                    size: bytes.len() as u64,
+                    sha256: crate::system::backup::sha256_hex(bytes),
+                })
+                .collect(),
+            recordings: Vec::new(),
+            missing_recordings: Vec::new(),
+            credential_issues: Vec::new(),
+        }
+    }
+
+    fn write_fixture_zip(path: &Path, entries: &[(&str, &[u8])]) -> BackupManifest {
+        let manifest = manifest_for(entries);
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.start_file(MANIFEST_ENTRY, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        zip.finish().unwrap();
+        manifest
+    }
+
+    fn no_cancel() -> bool {
+        false
+    }
+
+    fn ignore_progress(_: u64, _: u64) {}
+
+    #[test]
+    fn encrypted_archive_round_trips_and_rejects_a_wrong_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let manifest = write_fixture_zip(
+            &zip_path,
+            &[
+                (DATABASE_ENTRY, b"sqlite-bytes"),
+                (FRONTEND_STATE_ENTRY, b"{\"state\":{}}"),
+            ],
+        );
+        let archive = dir.path().join("profile.mvbackup");
+        let size = std::fs::metadata(&zip_path).unwrap().len();
+        encrypt_file(
+            &zip_path,
+            &archive,
+            "correct horse battery",
+            size,
+            &no_cancel,
+            &mut ignore_progress,
+        )
+        .unwrap();
+
+        let decrypted = dir.path().join("decrypted.zip");
+        decrypt_file(
+            &archive,
+            &decrypted,
+            "correct horse battery",
+            size,
+            &no_cancel,
+            &mut ignore_progress,
+        )
+        .unwrap();
+        let read = read_manifest(&decrypted).unwrap();
+        assert_eq!(read.entries.len(), 2);
+
+        let staging = dir.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        extract_verified(
+            &decrypted,
+            &staging,
+            &read,
+            &no_cancel,
+            &mut ignore_progress,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(staging.join(DATABASE_ENTRY)).unwrap(),
+            b"sqlite-bytes"
+        );
+        assert_eq!(read.entries.len(), manifest.entries.len());
+
+        let wrong = dir.path().join("wrong.zip");
+        let result = decrypt_file(
+            &archive,
+            &wrong,
+            "not the password",
+            size,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::WrongPassword)));
+    }
+
+    #[test]
+    fn rejects_paths_that_could_escape_the_staging_area() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let manifest = write_fixture_zip(&zip_path, &[("../escape.txt", b"nope")]);
+        let staging = dir.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        let result = extract_verified(
+            &zip_path,
+            &staging,
+            &manifest,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+        assert!(!dir.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn rejects_entries_outside_the_v1_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let manifest = write_fixture_zip(&zip_path, &[("secrets/passwords.txt", b"nope")]);
+        let staging = dir.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        let result = extract_verified(
+            &zip_path,
+            &staging,
+            &manifest,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+    }
+
+    #[test]
+    fn rejects_a_tampered_entry_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let mut manifest = write_fixture_zip(&zip_path, &[(DATABASE_ENTRY, b"original")]);
+        manifest.entries[0].sha256 = "0".repeat(64);
+        let staging = dir.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        let result = extract_verified(
+            &zip_path,
+            &staging,
+            &manifest,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+    }
+
+    #[test]
+    fn rejects_a_symlink_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let manifest = manifest_for(&[("media/recordings/evil.wav", b"target")]);
+        let file = File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_symlink("media/recordings/evil.wav", "target", options)
+            .unwrap();
+        zip.start_file(MANIFEST_ENTRY, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        zip.finish().unwrap();
+        let staging = dir.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        let result = extract_verified(
+            &zip_path,
+            &staging,
+            &manifest,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+    }
+
+    #[test]
+    fn rejects_a_future_format_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let mut manifest = manifest_for(&[]);
+        manifest.format_version = crate::system::backup::BACKUP_FORMAT_VERSION + 1;
+        let file = File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file(MANIFEST_ENTRY, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        zip.finish().unwrap();
+        assert!(matches!(
+            read_manifest(&zip_path),
+            Err(BackupError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn safe_components_reject_traversal_and_windows_device_names() {
+        assert!(crate::system::backup::is_safe_component("recording.wav"));
+        assert!(!crate::system::backup::is_safe_component(".."));
+        assert!(!crate::system::backup::is_safe_component("a/b"));
+        assert!(!crate::system::backup::is_safe_component("a\\b"));
+        assert!(!crate::system::backup::is_safe_component("CON"));
+        assert!(!crate::system::backup::is_safe_component("name:stream"));
+        assert!(crate::system::backup::validate_entry_path("media/recordings/a.wav").is_ok());
+        assert!(crate::system::backup::validate_entry_path("/etc/passwd").is_err());
+    }
+}

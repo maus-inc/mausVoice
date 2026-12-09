@@ -70,6 +70,8 @@ export type SettingsState = {
   audioDialogOpen: boolean;
   shortcutsDialogOpen: boolean;
   clearLocalDataDialogOpen: boolean;
+  createBackupDialogOpen: boolean;
+  restoreBackupDialogOpen: boolean;
   profileDialogOpen: boolean;
   aiTranscriptionDialogOpen: boolean;
   aiPostProcessingDialogOpen: boolean;
@@ -156,6 +158,8 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   audioDialogOpen: false,
   shortcutsDialogOpen: false,
   clearLocalDataDialogOpen: false,
+  createBackupDialogOpen: false,
+  restoreBackupDialogOpen: false,
   profileDialogOpen: false,
   aiTranscriptionDialogOpen: false,
   aiPostProcessingDialogOpen: false,

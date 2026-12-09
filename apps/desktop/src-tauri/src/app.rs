@@ -533,6 +533,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     log::info!("Starting application setup...");
+    crate::system::backup::cleanup_stale_staging(app.handle());
+    if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
+        log::error!("Could not recover an interrupted profile restore: {error}");
+        return Err(error.into());
+    }
 
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
@@ -1043,6 +1048,16 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::tone_get,
             crate::commands::tone_delete,
             crate::commands::clear_local_data,
+            crate::commands::backup_pick_destination,
+            crate::commands::backup_pick_archive,
+            crate::commands::backup_create,
+            crate::commands::backup_inspect,
+            crate::commands::backup_restore,
+            crate::commands::backup_abort_restore,
+            crate::commands::backup_recover_restore,
+            crate::commands::backup_mark_restore_applied,
+            crate::commands::backup_complete_restore,
+            crate::commands::backup_cancel,
             crate::commands::complete_local_data_clear,
             crate::commands::set_phase,
             crate::commands::set_pill_visibility,

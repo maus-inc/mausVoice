@@ -130,7 +130,7 @@ const APP_DATA_STORAGE_KEY_SET = new Set<string>(APP_DATA_STORAGE_KEYS);
  * mode and its predecessor are bare `mui-mode` and `mode`, which no namespace
  * can cover without matching keys that are not ours.
  */
-const isAppOwnedStorageKey = (key: string): boolean =>
+export const isAppOwnedStorageKey = (key: string): boolean =>
   APP_DATA_STORAGE_KEY_SET.has(key) ||
   APP_DATA_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix));
 

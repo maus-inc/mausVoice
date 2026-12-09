@@ -254,6 +254,23 @@ pub fn inspect_api_key_credential(
     validate_provider_structure(provider, plaintext, base_url, azure_region)
 }
 
+/// Returns whether the provider metadata in a restored credential is usable.
+/// The secret is validated separately, so an archive cannot smuggle an endpoint
+/// past the same rules the settings form applies.
+pub fn credential_metadata_is_valid(
+    provider: &str,
+    base_url: Option<&str>,
+    azure_region: Option<&str>,
+) -> bool {
+    let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
+    if trimmed_base_url.is_some() && !is_valid_http_endpoint(trimmed_base_url) {
+        return false;
+    }
+    validate_provider_structure(provider, String::new(), base_url, azure_region)
+        .issue
+        .is_none()
+}
+
 fn validate_provider_structure(
     provider: &str,
     key: String,
@@ -366,6 +383,35 @@ mod tests {
         let revealed =
             reveal_api_key(&protected.salt_b64, &protected.ciphertext_b64).expect("reveal");
         assert_eq!(revealed, "gsk_super_secret_value");
+    }
+
+    #[test]
+    fn accepts_a_valid_compatible_endpoint() {
+        assert!(credential_metadata_is_valid(
+            "openai-compatible",
+            Some("https://api.example.com/v1"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn rejects_a_restored_endpoint_with_a_non_http_scheme() {
+        assert!(!credential_metadata_is_valid(
+            "openai-compatible",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+        assert!(!credential_metadata_is_valid(
+            "openai",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn rejects_azure_without_a_region_or_endpoint() {
+        assert!(!credential_metadata_is_valid("azure", None, None));
+        assert!(credential_metadata_is_valid("azure", None, Some("eastus")));
     }
 
     #[test]

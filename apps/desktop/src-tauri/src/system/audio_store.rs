@@ -150,7 +150,7 @@ pub(crate) fn is_windows_reparse_point(_file: &std::fs::File) -> io::Result<bool
 /// prevent. `directory` selects which node type counts as a match; `operation`
 /// names what the caller is doing so the two rejections stay distinguishable in
 /// a log without being written out three times.
-fn into_proved_std_file(
+pub(crate) fn into_proved_std_file(
     handle: cap_std::fs::File,
     directory: bool,
     operation: &str,
@@ -468,6 +468,62 @@ pub(crate) fn delete_audio_file_named(
     file_name: &std::ffi::OsStr,
 ) -> io::Result<()> {
     audio_dir.remove_file(Path::new(file_name))
+}
+
+/// List the regular files directly inside a held managed directory.
+///
+/// Backup enumeration must not follow a link or a Windows reparse point out of
+/// the managed root, so it asks the capability for each node's type instead of
+/// resolving a path and trusting it.
+pub(crate) fn list_regular_files(dir: &Dir) -> io::Result<Vec<std::ffi::OsString>> {
+    let mut names = Vec::new();
+    for entry in dir.entries()? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_file() && !file_type.is_symlink() {
+            names.push(entry.file_name());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Open a named regular file below a held managed directory without following
+/// links. The name is one component chosen by the caller from
+/// [`list_regular_files`], never a persisted absolute path.
+pub(crate) fn open_managed_file_for_read(
+    dir: &Dir,
+    name: &std::ffi::OsStr,
+) -> io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = dir.open_with(name, &options)?;
+    into_proved_std_file(file, false, "read")
+}
+
+pub(crate) fn managed_file_size(dir: &Dir, name: &std::ffi::OsStr) -> io::Result<u64> {
+    Ok(open_managed_file_for_read(dir, name)?.metadata()?.len())
+}
+
+/// Write a restored file into a held managed directory without following a
+/// link. Existing files are truncated only after the opened handle is proved to
+/// be a regular file.
+pub(crate) fn write_managed_file(
+    dir: &Dir,
+    name: &std::ffi::OsStr,
+    mut source: impl std::io::Read,
+) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create(true)
+        .follow(FollowSymlinks::No);
+    let file = dir.open_with(name, &options)?;
+    let mut file = into_proved_std_file(file, false, "write")?;
+    file.set_len(0)?;
+    std::io::copy(&mut source, &mut file)?;
+    Ok(())
 }
 
 /// Open the snapshot named by `transcription_id` from a held managed
