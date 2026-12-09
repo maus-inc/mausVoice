@@ -493,13 +493,21 @@ the translated range error. The boundary value 65535 still reaches the mocked
 save. A real bind, port conflict and recovery after a failed restart have not
 been exercised.
 
-A separate mocked failure probe found an unresolved recovery risk: applying a
-new port calls save, stop and then start in that order. When the start rejects,
-the error is shown, but no compensating save or restart is attempted. The probe
-observed that sequence and the error; it did not bind a real socket. Recovery
-requires handling both the prior listener and the persisted preference, including
-failures during recovery, and is not established by the range or duplicate-write
-fixes above.
+A mocked failure probe found that applying a new port saved, stopped and then
+started in that order, with no compensation when the new listener failed. The
+failure path now attempts to restore the previous preference and, if a restart
+was attempted, the prior listener. A failed initial preference write is also
+followed by a compensating write, because a failed response can follow a durable
+write. It reports restoration only if the necessary recovery operations succeed;
+otherwise it tells the user to check the receiver and saved port. It
+does not start a replacement after local-data clear is requested. Component tests
+cover successful recovery including an auto-assigned old port, an initial save
+failure after a synthetic write, failed preference rollback, failed or wrong-port
+listener restoration, and a clear before or during rollback. They reproduce the
+old missing recovery and use synthetic operations, not real sockets or durable
+writes. Native stop signals listener shutdown asynchronously, so a real bind
+conflict and recovery (including the old port being briefly unavailable) remain
+unverified; the error path explicitly reports unsuccessful restoration.
 
 A Chromium component fixture delayed the manual write and injected a failure.
 At 360 × 380 in both schemes, a second Enter did not start another write, Escape

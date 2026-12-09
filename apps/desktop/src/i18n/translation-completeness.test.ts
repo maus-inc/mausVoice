@@ -43,6 +43,8 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "could_not_change_the_receiver_port_previous_settings_were_re",
+  "could_not_restore_the_receiver_or_its_saved_port_check_its_s",
   "receiver_port_must_be_between_1_and_65535",
   "tool_parameters",
   "more_information_about_item",

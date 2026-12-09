@@ -551,17 +551,19 @@ it("does not apply the receiver port twice before rendering busy", async () => {
     });
     expect(savePort).toHaveBeenCalledTimes(1);
     expect(apply.disabled).toBe(true);
+    savePort.mockResolvedValueOnce(undefined);
     await act(async () => {
       fail(new Error("save failed"));
       await Promise.resolve();
     });
     expect(apply.disabled).toBe(false);
+    expect(savePort).toHaveBeenNthCalledWith(2, null);
     savePort.mockResolvedValueOnce(undefined);
     await act(async () => {
       apply.click();
       await Promise.resolve();
     });
-    expect(savePort).toHaveBeenCalledTimes(2);
+    expect(savePort).toHaveBeenCalledTimes(3);
   } finally {
     savePort.mockRestore();
     act(() => root.unmount());
@@ -569,3 +571,151 @@ it("does not apply the receiver port twice before rendering busy", async () => {
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   }
 });
+
+it.each([
+  "restored",
+  "auto-port",
+  "initial-save-failure",
+  "save-failure",
+  "listener-failure",
+  "wrong-listener",
+  "clear",
+  "clear-during-rollback",
+] as const)(
+  "handles receiver restart failure and %s recovery",
+  async (scenario) => {
+    const settings = await import("../../actions/user-settings.actions");
+    const receiver = await import("../../actions/remote-receiver.actions");
+    const gate = await import("../../utils/local-data-write-gate");
+    let clearing = false;
+    const clear = vi
+      .spyOn(gate, "isLocalDataClearRequested")
+      .mockImplementation(() => clearing);
+    const oldStatus = {
+      enabled: true,
+      deviceId: "receiver",
+      port: 3000,
+    } as NonNullable<typeof INITIAL_APP_STATE.remoteReceiverStatus>;
+    const order: string[] = [];
+    const save = vi
+      .spyOn(settings, "setRemoteReceiverPort")
+      .mockImplementation(async (port) => {
+        order.push(`save:${port}`);
+        if (scenario === "save-failure" && port === 3000)
+          throw new Error("rollback save failed");
+        if (scenario === "clear-during-rollback" && port === 3000)
+          clearing = true;
+        produceAppState((draft) => {
+          if (draft.userPrefs) draft.userPrefs.remoteReceiverPort = port;
+        });
+        if (scenario === "initial-save-failure" && port === 4321)
+          throw new Error("save failed after write");
+      });
+    const stop = vi
+      .mocked(receiver.stopRemoteReceiver)
+      .mockImplementation(async () => {
+        order.push("stop");
+        const status = { ...oldStatus, enabled: false, port: null };
+        produceAppState((draft) => {
+          draft.remoteReceiverStatus = status;
+        });
+        return status;
+      });
+    const start = vi
+      .mocked(receiver.startRemoteReceiver)
+      .mockImplementation(async (port) => {
+        order.push(`start:${port}`);
+        if (port === 4321) {
+          if (scenario === "clear") clearing = true;
+          throw new Error("bind failure");
+        }
+        if (scenario === "listener-failure") throw new Error("restore failed");
+        if (scenario === "wrong-listener") return { ...oldStatus, port: 4321 };
+        produceAppState((draft) => {
+          draft.remoteReceiverStatus = oldStatus;
+        });
+        return oldStatus;
+      });
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.multiDeviceDialogOpen = true;
+      draft.remoteReceiverStatus = oldStatus;
+      draft.userPrefs = {
+        remoteReceiverPort: scenario === "auto-port" ? null : 3000,
+      } as NonNullable<typeof draft.userPrefs>;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <ThemeProvider theme={theme}>
+              <MultiDeviceDialog />
+            </ThemeProvider>
+          </IntlProvider>,
+        ),
+      );
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const input = dialog.querySelector<HTMLInputElement>(
+        'input[placeholder="Auto"]',
+      )!;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      act(() => {
+        setter.call(input, "4321");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const apply = [...dialog.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Apply",
+      )!;
+      await act(async () => {
+        apply.click();
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(order).toEqual(
+        scenario === "initial-save-failure"
+          ? ["save:4321", "save:3000"]
+          : scenario === "auto-port"
+            ? ["save:4321", "stop", "start:4321", "save:null", "start:3000"]
+            : scenario === "clear"
+              ? ["save:4321", "stop", "start:4321"]
+              : scenario === "clear-during-rollback"
+                ? ["save:4321", "stop", "start:4321", "save:3000"]
+                : [
+                    "save:4321",
+                    "stop",
+                    "start:4321",
+                    "save:3000",
+                    "start:3000",
+                  ],
+      );
+      expect(getAppState().snackbarMessage).toBe(
+        scenario === "clear"
+          ? "Error: bind failure"
+          : scenario === "restored" ||
+              scenario === "initial-save-failure" ||
+              scenario === "auto-port"
+            ? "Could not change the receiver port. Previous settings were restored."
+            : "Could not restore the receiver or its saved port. Check its settings and try again.",
+      );
+      if (scenario === "restored") {
+        expect(
+          document.querySelector<HTMLInputElement>('input[placeholder="Auto"]')
+            ?.value,
+        ).toBe("4321");
+      }
+    } finally {
+      clear.mockRestore();
+      save.mockRestore();
+      stop.mockReset();
+      start.mockReset();
+      act(() => root.unmount());
+      container.remove();
+      setAppState(structuredClone(INITIAL_APP_STATE), true);
+    }
+  },
+);

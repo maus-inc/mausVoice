@@ -20,7 +20,7 @@ import type {
   RemoteReceiverStatus,
 } from "@maus-inc/types";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { sendRemoteTestOutput } from "../../actions/remote-output.actions";
 import {
@@ -48,6 +48,7 @@ import {
 } from "../../utils/device.utils";
 import { produceAppState, useAppStore } from "../../store";
 import { logOnRejection } from "../../utils/promise.utils";
+import { isLocalDataClearRequested } from "../../utils/local-data-write-gate";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { SettingSection } from "../common/SettingSection";
 
@@ -488,6 +489,61 @@ type ReceiverSettings = {
   handleCopyInvite: () => Promise<void>;
 };
 
+const restoreReceiverSettings = async (
+  previousPreference: number | null,
+  previousPort: number | null,
+  restartAttempted: boolean,
+): Promise<boolean> => {
+  let preferenceRestored = false;
+  try {
+    await setRemoteReceiverPort(previousPreference);
+    preferenceRestored = true;
+  } catch {
+    // Attempt to restore the listener even if persisting the old port failed.
+  }
+  if (isLocalDataClearRequested()) return false;
+  if (!restartAttempted) return preferenceRestored;
+  try {
+    const status = await startRemoteReceiver(previousPort);
+    return (
+      preferenceRestored &&
+      status.enabled &&
+      (previousPort == null || status.port === previousPort)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const reportReceiverPortFailure = async (
+  error: unknown,
+  restartAttempted: boolean,
+  previousPreference: number | null,
+  previousPort: number | null,
+  intl: IntlShape,
+): Promise<void> => {
+  if (isLocalDataClearRequested()) {
+    showErrorSnackbar(error);
+    return;
+  }
+  const restored = await restoreReceiverSettings(
+    previousPreference,
+    previousPort,
+    restartAttempted,
+  );
+  showErrorSnackbar(
+    restored
+      ? intl.formatMessage({
+          defaultMessage:
+            "Could not change the receiver port. Previous settings were restored.",
+        })
+      : intl.formatMessage({
+          defaultMessage:
+            "Could not restore the receiver or its saved port. Check its settings and try again.",
+        }),
+  );
+};
+
 const useReceiverSettings = ({
   open,
   receiverStatus,
@@ -562,10 +618,12 @@ const useReceiverSettings = ({
 
     receiverBusyRef.current = true;
     setReceiverBusy(true);
+    let restartAttempted = false;
     try {
       await setRemoteReceiverPort(nextValue);
       setReceiverPortDraft(nextValue == null ? "" : String(nextValue));
       if (receiverStatus?.enabled) {
+        restartAttempted = true;
         await stopRemoteReceiver();
         await startRemoteReceiver(nextValue);
         showSnackbar("Receiver port updated and receiver restarted.", {
@@ -575,7 +633,14 @@ const useReceiverSettings = ({
         showSnackbar("Receiver port saved.", { mode: "success" });
       }
     } catch (error) {
-      showErrorSnackbar(error);
+      await reportReceiverPortFailure(
+        error,
+        restartAttempted,
+        remoteReceiverPort,
+        receiverStatus?.port ?? remoteReceiverPort,
+        intl,
+      );
+      setReceiverPortDraft(raw);
     } finally {
       receiverBusyRef.current = false;
       setReceiverBusy(false);
