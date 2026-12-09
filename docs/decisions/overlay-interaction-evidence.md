@@ -660,9 +660,15 @@ changing the choice back require navigating to the switch again. Both mode
 changes now retain focus on the switch; Tab proceeds to the active field. A
 component regression test failed before this change and verifies both
 directions, draft retention, and focus on the glossary field after reopening
-in the jsdom harness. In Chromium, the dialog paper, rather than the glossary
-field, had initial focus on open and reopen; this observation is not evidence
-that the field is initially focused in the real app.
+in the jsdom harness. Before the follow-up focus fix, Chromium placed initial
+focus on the dialog paper rather than the glossary field on open and reopen.
+After the entry transition, the dialog now focuses the field if the paper still
+owns focus, without overriding a control the user has already chosen. A test
+covers both cases and fails when that fallback is removed. Chromium confirmed
+initial and reopened field focus, Shift+Tab to the switch, switch focus on both
+mode changes, and Escape focus restoration in both schemes at 360 × 380 and
+800 × 600. The short window scrolls to the focused field, leaving the opening
+explanation above the visible area. Native Tauri has not been checked.
 
 After preserving switch focus, the input's focus outline was clipped inside the
 moving switch thumb. The theme now places a 2px focus-visible outline, offset by
@@ -683,3 +689,19 @@ after the track outline; they are browser-preview captures, not native Tauri:
 
 No screen reader, Windows high-contrast mode, native window, physical audio
 output, or durable settings write was exercised in this pass.
+
+## Receiver restart: native review gap
+
+The component tests use a mocked receiver and do not establish that the old
+native listener has released its socket before a restart or rollback. A source
+review found that `remote_receiver_stop` returns after signalling shutdown and
+clearing the status; the spawned accept loop owns the listener and exits
+asynchronously. If starting the requested port fails before that loop drops the
+old listener, the immediate attempt to restore the previous port can itself
+fail to bind. This is a potential timing-dependent failure, not a reproduced
+native result. Verify it with the real listener and a forced bind failure, and
+ensure stop/restart synchronization before treating rollback as verified.
+
+Native Tauri verification is blocked in this environment by the vendor
+integrity failures described above; the browser preview and tests with the
+unverified extracted sysroot are not substitutes for that verification.

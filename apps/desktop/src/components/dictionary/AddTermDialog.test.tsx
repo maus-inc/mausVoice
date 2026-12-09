@@ -193,3 +193,45 @@ it("keeps focus on the mode switch as fields change, then restores initial focus
     host.remove();
   }
 });
+
+it("moves focus from the dialog paper to the term field after entry without stealing an explicit choice", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const renderDialog = (open: boolean) =>
+    root.render(
+      <AddTermDialog
+        open={open}
+        onClose={() => {}}
+        onAddGlossaryTerms={() => {}}
+        onAddReplacement={() => {}}
+      />,
+    );
+  try {
+    await act(async () => renderDialog(true));
+    let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() => dialog.focus());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(
+      dialog.querySelector("textarea:not([aria-hidden])"),
+    );
+
+    await act(async () => renderDialog(false));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    await act(async () => renderDialog(true));
+    dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const toggle = dialog.querySelector<HTMLInputElement>('[role="switch"]')!;
+    act(() => toggle.focus());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(toggle);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

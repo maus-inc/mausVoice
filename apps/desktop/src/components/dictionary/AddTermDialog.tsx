@@ -11,7 +11,14 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   DialogTitleWithClose,
@@ -151,6 +158,7 @@ const ReplacementModeToggle = ({
 const ModeFields = ({
   isReplacement,
   autoFocusGlossary,
+  glossaryInputRef,
   sourceValue,
   destinationValue,
   glossaryText,
@@ -160,6 +168,7 @@ const ModeFields = ({
 }: {
   isReplacement: boolean;
   autoFocusGlossary: boolean;
+  glossaryInputRef: React.RefObject<HTMLTextAreaElement | null>;
   sourceValue: string;
   destinationValue: string;
   glossaryText: string;
@@ -180,6 +189,7 @@ const ModeFields = ({
       ) : (
         <TextField
           autoFocus={autoFocusGlossary}
+          inputRef={glossaryInputRef}
           fullWidth
           multiline
           minRows={3}
@@ -330,6 +340,8 @@ export const AddTermDialog = ({
   const titleId = useDialogTitleId();
   const replacementId = useId();
   const replacementHintId = useId();
+  const paperRef = useRef<HTMLDivElement>(null);
+  const glossaryInputRef = useRef<HTMLTextAreaElement>(null);
   const form = useAddTermForm({
     open,
     onClose,
@@ -344,6 +356,18 @@ export const AddTermDialog = ({
       maxWidth="xs"
       fullWidth
       aria-labelledby={titleId}
+      slotProps={{
+        paper: { ref: paperRef },
+        transition: {
+          onEntered: () => {
+            // The focus trap can win over autoFocus while the dialog opens.
+            // Never override a control the user has already focused.
+            if (document.activeElement === paperRef.current) {
+              glossaryInputRef.current?.focus();
+            }
+          },
+        },
+      }}
     >
       <DialogTitleWithClose onClose={onClose} titleId={titleId}>
         <FormattedMessage defaultMessage="Add term" />
@@ -371,6 +395,7 @@ export const AddTermDialog = ({
         <ModeFields
           isReplacement={form.isReplacement}
           autoFocusGlossary={form.autoFocusGlossary}
+          glossaryInputRef={glossaryInputRef}
           sourceValue={form.sourceValue}
           destinationValue={form.destinationValue}
           glossaryText={form.glossaryText}
