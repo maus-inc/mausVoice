@@ -629,6 +629,27 @@ describe("browser preview transport", () => {
     ).toEqual([]);
   });
 
+  it("stores the transcription model in the same create operation", async () => {
+    const created = await invokePreviewCommand<Record<string, unknown>>(
+      "api_key_create",
+      {
+        apiKey: {
+          id: "model-key",
+          name: "Model key",
+          provider: "assemblyai",
+          key: "fixture",
+          transcriptionModel: "custom-model",
+        },
+      },
+    );
+    expect(created.transcriptionModel).toBe("custom-model");
+    const keys =
+      await invokePreviewCommand<Record<string, unknown>[]>("api_key_list");
+    expect(keys.find((key) => key.id === "model-key")?.transcriptionModel).toBe(
+      "custom-model",
+    );
+  });
+
   it("never retains a key pasted into the mock API-key form", async () => {
     await invokePreviewCommand("api_key_create", {
       apiKey: {

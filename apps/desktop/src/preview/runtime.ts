@@ -857,7 +857,7 @@ class PreviewRuntime {
           keyFull: null,
           credentialStatus: "usable",
           credentialIssue: null,
-          transcriptionModel: null,
+          transcriptionModel: rawInput.transcriptionModel ?? null,
           postProcessingModel: null,
           openRouterConfig: null,
         };

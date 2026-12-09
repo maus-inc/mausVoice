@@ -510,6 +510,14 @@ The regression cases fail without the guards and pass with them; existing
 rejection tests also retry successfully. These mocked writes do not establish
 live provider or native persistence behavior.
 
+A separate partial-write path was found by tracing the create flow: a key was
+inserted before its optional transcription model was updated. If the second
+write failed, the form stayed open and a retry generated a second key. Creation
+now sends the model with the insert instead. The component regression fails on
+the old two-write implementation; the preview transport regression also failed
+before it preserved the model. Neither test establishes native restart
+persistence or a live provider connection.
+
 ## Conditional system dialogs
 
 A Chromium component fixture opened the actual Changelog, Update, Elevation

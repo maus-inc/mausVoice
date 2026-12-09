@@ -1320,13 +1320,10 @@ export const ApiKeyList = ({
         key,
         baseUrl,
         azureRegion,
+        transcriptionModel,
         includeV1Path,
         transcriptionPath,
       });
-
-      if (transcriptionModel) {
-        await updateApiKey({ id: created.id, transcriptionModel });
-      }
 
       onChange(created.id);
       if (shouldRestoreFocus()) pendingFocus.current = { kind: "add" };

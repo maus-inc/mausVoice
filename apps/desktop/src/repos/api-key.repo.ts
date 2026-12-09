@@ -66,6 +66,7 @@ export type CreateApiKeyPayload = {
   name: string;
   provider: ApiKeyProvider;
   key: string;
+  transcriptionModel?: string;
   baseUrl?: string;
   azureRegion?: string;
   includeV1Path?: boolean;

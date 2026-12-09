@@ -200,6 +200,60 @@ describe("ApiKeyList", () => {
     await flush();
   };
 
+  it("creates a transcription key and its model in one write", async () => {
+    seedApiKeys([groqKey]);
+    await renderList("transcription");
+    const button = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (el) => el.textContent?.trim() === text,
+      )!;
+    await act(async () => button("Add another key").click());
+    const provider = container.querySelector<HTMLElement>('[role="combobox"]')!;
+    await act(async () =>
+      provider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+    );
+    const option = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((el) => el.textContent?.includes("AssemblyAI"))!;
+    await act(async () => option.click());
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    const fill = (input: HTMLInputElement, value: string) => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    await act(async () => {
+      fill(
+        container.querySelector<HTMLInputElement>(
+          'input[placeholder="e.g., My API Key"]',
+        )!,
+        "Fixture key",
+      );
+      fill(
+        container.querySelector<HTMLInputElement>('input[type="password"]')!,
+        "fixture",
+      );
+      fill(
+        container.querySelector<HTMLInputElement>(
+          'input[placeholder="universal-3-5-pro"]',
+        )!,
+        "custom-model",
+      );
+    });
+    await act(async () => button("Save").click());
+    await flush();
+    expect(mocks.createApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "assemblyai",
+        transcriptionModel: "custom-model",
+      }),
+    );
+    expect(mocks.updateApiKey).not.toHaveBeenCalled();
+    expect(mocks.onChange).toHaveBeenCalledWith("new-key");
+  });
+
   it.each(["add", "edit"] as const)(
     "prevents duplicate %s saves before rerender",
     async (mode) => {
