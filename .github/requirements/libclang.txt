@@ -1,0 +1,6 @@
+# Pinned with hashes because the Windows legs load this wheel's libclang.dll
+# into a build process that holds the updater signing key. An index or mirror
+# that served different bytes for the same version would run there.
+libclang==18.1.1 \
+    --hash=sha256:3f0e1f49f04d3cd198985fea0511576b0aee16f9ff0e0f0cad7f9c57ec3c20e8 \
+    --hash=sha256:4dd2d3b82fab35e2bf9ca717d7b63ac990a3519c7e312f19fa8e86dcc712f7fb
