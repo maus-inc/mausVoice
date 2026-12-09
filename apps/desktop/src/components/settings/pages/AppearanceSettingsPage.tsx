@@ -210,7 +210,7 @@ export default function AppearanceSettingsPage() {
           settingKey="show_menu_bar_icon"
           title={<FormattedMessage defaultMessage="Show menu bar icon" />}
           description={
-            <FormattedMessage defaultMessage="Keeps the mausVoice icon in the menu bar. Leave another way to open the app before hiding it." />
+            <FormattedMessage defaultMessage="Keeps the icon in your menu bar. Leave another way to open the app first." />
           }
           icon={<PanelTop {...settingGlyphProps} />}
           checked={!menuBarIconHidden}

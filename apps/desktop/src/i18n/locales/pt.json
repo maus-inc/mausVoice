@@ -600,7 +600,7 @@
   "join_the_beta_channel": "Aderir ao canal Beta?",
   "keep_the_microphone_ready": "Manter o microfone pronto",
   "keeps_the_audio_of_a_failed_transcription_so_you_can_replay": "Guarda o áudio de uma transcrição falhada para que possa reproduzi-lo a partir do Histórico. As gravações em incógnito nunca são guardadas.",
-  "keeps_the_mausvoice_icon_in_the_menu_bar_leave_another_way_t": "Mantém o ícone do mausVoice na barra de menus. Deixe outra forma de abrir a aplicação antes de o ocultar.",
+  "keeps_the_icon_in_your_menu_bar_leave_another_way_to_open_th": "Keeps the icon in your menu bar. Leave another way to open the app first.",
   "keeps_the_microphone_open_for_a_few_seconds_after_each_recor": "Mantém o microfone aberto alguns segundos após cada gravação, para que um segundo ditado comece de imediato. O sistema mostra o indicador de microfone em uso durante esse tempo.",
   "kept_existing_profile": "Perfil existente mantido",
   "kept_of_total_characters_kept": "{kept} de {total} caracteres mantidos.",
