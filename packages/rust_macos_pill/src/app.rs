@@ -2405,7 +2405,10 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             contact
         };
         state.boundary_window.set(window_contact);
-        state.boundary.borrow().note_measured_origin(measured_at.0, measured_at.1);
+        state
+            .boundary
+            .borrow()
+            .note_measured_origin(measured_at.0, measured_at.1);
     }
     // The origin every frame records, and the re-home test that reads it, come *after*
     // the poll gate rather than before it. The gate decides what this frame measures;

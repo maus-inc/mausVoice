@@ -517,21 +517,27 @@ fn usable(rect: MonitorRect) -> bool {
 /// looks like: it is inside the band on the other, and stopping there is right
 /// because it is in front and will be the one pressed.
 pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
-    if overlaps_horizontally(pill, window) || overlaps_vertically(pill, window) {
+    let shares_x = overlaps_horizontally(pill, window);
+    let shares_y = overlaps_vertically(pill, window);
+    if shares_x && shares_y {
         return true;
     }
-    // Sharing *neither* axis used to be the only rejection, and one axis of slack is
-    // too little: the probe is the pill widened by the pill's own reach, while the
-    // window's band -- and so its approach reach -- is derived from the *window's*
-    // shorter side and can be smaller. A 100x100 window 14px from a 120x32 pill passes a
-    // 16px probe and shares the vertical axis, yet its own reach is 12px, so
-    // `window_contact` answers zero for it. Stopping there hides the window behind it.
+    // Sharing *neither* axis used to be the only rejection, and sharing one axis used to
+    // be enough. One axis of slack is too little: the probe is the pill widened by the
+    // pill's own reach, while the window's band -- and so its approach reach -- comes
+    // from the *window's* shorter side and can be smaller. A 100x100 window 14px from a
+    // 120x32 pill passes a 16px probe and shares the vertical axis, yet its own reach is
+    // 12px, so `window_contact` answers zero for it. Stopping there hides the window
+    // behind it, which is the one the pill was actually against.
     //
-    // So the second chance is the honest one: does the window come within its own reach
-    // of the pill? That is the same quantity `horizontal_proximity` and
-    // `vertical_proximity` use, so a candidate that fails it cannot produce contact and
-    // the walk is right to keep looking.
-    within_its_own_reach(pill, window)
+    // So a candidate that shares an axis has to also be close enough on it. The reach is
+    // the same quantity `horizontal_proximity` and `vertical_proximity` apply, so a pair
+    // that fails this cannot produce contact and the walk is right to keep looking.
+    //
+    // An axis that *is* shared contributes a gap of zero and passes, which is why every
+    // axis is compared rather than the nearer of the two: the window only has to be
+    // close on the axis it is separated on.
+    (shares_x || shares_y) && within_its_own_reach(pill, window)
 }
 
 /// Whether `window` is close enough to `pill` for that window's own approach response.
@@ -548,8 +554,12 @@ fn within_its_own_reach(pill: MonitorRect, window: MonitorRect) -> bool {
     if !reach.is_finite() || reach <= 0.0 {
         return false;
     }
-    let gap_x = (pill.x - window.right()).max(window.x - pill.right()).max(0.0);
-    let gap_y = (pill.y - window.bottom()).max(window.y - pill.bottom()).max(0.0);
+    let gap_x = (pill.x - window.right())
+        .max(window.x - pill.right())
+        .max(0.0);
+    let gap_y = (pill.y - window.bottom())
+        .max(window.y - pill.bottom())
+        .max(0.0);
     gap_x < reach && gap_y < reach
 }
 

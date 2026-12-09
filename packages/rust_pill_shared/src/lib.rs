@@ -2058,9 +2058,10 @@ pub enum PressArm {
 
 /// Whether a held press may still turn into a drag.
 ///
-/// The complement of [`refuses_the_click`], and deliberately not `== Eligible`: a press
-/// that was not on the body can never become a drag either, and `NotOnBody` should answer
-/// false here for the same reason it answers false there. Spelled as its own predicate
+/// Answers the same way as [`refuses_the_click`] for every arm, and deliberately not
+/// merely `== Eligible` in spirit: a press that was not on the body can never become a
+/// drag either, and `NotOnBody` should answer false here for the same reason it answers
+/// false there. Spelled as its own predicate
 /// because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
 /// equivalent -- were each asking "is a drag available *now*" instead, which is a
 /// different question. A press that opened during a take is `ClickOnly`, and if the take
@@ -3428,13 +3429,17 @@ mod tests {
         // A press that was not on the body is not a drag candidate either, whatever the
         // pill can do now.
         assert!(!may_still_arm_a_drag(PressArm::NotOnBody));
-        // The pair has to agree, or a tick and a release could disagree about the same
-        // gesture: what may arm is what is refused when it cannot, and nothing else.
+        // The two predicates have to answer the same way for every arm, because a tick
+        // and a release decide about one gesture from two sides: a press may still arm a
+        // drag exactly when ending that press is a refusal rather than a click. They are
+        // *not* complements -- both are true for `Eligible` -- and an earlier version of
+        // this test asserted they were, which failed the moment it ran. The real claim is
+        // coincidence, over the whole enum, so a new variant that breaks it fails here.
         for arm in [PressArm::Eligible, PressArm::ClickOnly, PressArm::NotOnBody] {
-            assert_ne!(
+            assert_eq!(
                 may_still_arm_a_drag(arm),
                 refuses_the_click(arm),
-                "arming and click-refusal are complements for {arm:?}"
+                "arming and click-refusal must agree for {arm:?}"
             );
         }
     }

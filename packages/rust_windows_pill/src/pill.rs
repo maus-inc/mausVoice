@@ -326,7 +326,10 @@ fn retry_pending_surface(state: &PillState) {
     };
     // The shared state spends the request, hands the size to a standing loss, and
     // mirrors the scale in one step, so the three cannot drift apart.
-    state.surface.borrow_mut().resize_applied((width, height), scale);
+    state
+        .surface
+        .borrow_mut()
+        .resize_applied((width, height), scale);
     rebase_grab_for_scale(state, scale);
     state.content_scale.set(scale);
     state.dirty.set(true);

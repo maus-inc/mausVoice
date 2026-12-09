@@ -2784,7 +2784,7 @@ fn screen_edge_contact(
     else {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     };
-    edge_pressure(centre, pill, work, scale, state.parked_edge_mask.get())
+    edge_pressure(centre, pill, work, state.parked_edge_mask.get())
 }
 
 /// The pressure arithmetic, split from the window plumbing so it can be tested.
@@ -2796,10 +2796,17 @@ fn edge_pressure(
     centre: (f64, f64),
     pill: (f64, f64),
     work: (f64, f64, f64, f64),
-    scale: f64,
     edges: rust_pill_shared::edge::EdgeMask,
 ) -> rust_pill_shared::boundary::EdgeContact {
-    // The gap is in root pixels, and deliberately not scaled. The drag map is handed
+    // There is no scale parameter, and that is the point. The gap is in root pixels,
+    // deliberately not scaled: the drag map is handed physical bounds
+    // (`logical_rect_to_physical` on the work area) and applies `EDGE_REST_GAP` to them
+    // verbatim, so the resting line it settles on is `EDGE_REST_GAP` root pixels inside
+    // the edge at any scale. Multiplying by the scale here put the pressure line twice
+    // as far from the edge on a 2x display: the pill then reported half pressure while
+    // the pointer was still outside the rubber band, on a line the pill could never
+    // reach. The parameter is gone rather than ignored, so a future caller cannot
+    // reintroduce that by passing what it has to hand. The drag map is handed
     // physical bounds (`logical_rect_to_physical` on the work area) and applies
     // `EDGE_REST_GAP` to them verbatim, so the resting line it settles on is
     // `EDGE_REST_GAP` root pixels inside the edge at any scale. Multiplying by the
@@ -4603,7 +4610,6 @@ mod painted_deformation_tests {
     /// vertical one.
     #[test]
     fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it() {
-        let scale = 1.0;
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let pill = (120.0, 32.0);
         // Root pixels, unscaled -- the same line the drag map settles the window on.
@@ -4614,7 +4620,6 @@ mod painted_deformation_tests {
             (cx, bottom_line + gap),
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(floor.depth_max_y, 1.0, "the floor must press: {floor:?}");
@@ -4625,7 +4630,6 @@ mod painted_deformation_tests {
             (cx, top_line - gap),
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(ceiling.depth_min_y, 1.0, "the ceiling must press");
@@ -4637,7 +4641,6 @@ mod painted_deformation_tests {
             (left_line - gap, 400.0),
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(left.depth_min_x, 1.0, "the left wall must press: {left:?}");
@@ -4648,7 +4651,6 @@ mod painted_deformation_tests {
             (cx, bottom_line),
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(resting, rust_pill_shared::boundary::EdgeContact::NONE);
@@ -4658,7 +4660,6 @@ mod painted_deformation_tests {
                 (cx, 400.0),
                 pill,
                 (0.0, 0.0, 1920.0, 0.0),
-                scale,
                 rust_pill_shared::edge::EdgeMask::ALL
             ),
             rust_pill_shared::boundary::EdgeContact::NONE
@@ -4684,13 +4685,7 @@ mod painted_deformation_tests {
             // inside the floor.
             let foot_line = work.1 + work.3 - gap;
             let centre = (work.0 + work.2 / 2.0, foot_line - pill.1 / 2.0);
-            let at_rest = edge_pressure(
-                centre,
-                pill,
-                work,
-                scale,
-                rust_pill_shared::edge::EdgeMask::ALL,
-            );
+            let at_rest = edge_pressure(centre, pill, work, rust_pill_shared::edge::EdgeMask::ALL);
             assert_eq!(
                 at_rest,
                 rust_pill_shared::boundary::EdgeContact::NONE,
@@ -4700,13 +4695,7 @@ mod painted_deformation_tests {
             // And the press is still reachable: one gap deeper reads full, so this is
             // not passing by making pressure impossible.
             let deeper = (centre.0, centre.1 + gap);
-            let pressed = edge_pressure(
-                deeper,
-                pill,
-                work,
-                scale,
-                rust_pill_shared::edge::EdgeMask::ALL,
-            );
+            let pressed = edge_pressure(deeper, pill, work, rust_pill_shared::edge::EdgeMask::ALL);
             assert_eq!(
                 pressed.depth_max_y, 1.0,
                 "at scale {scale} one gap into the floor must read full: {pressed:?}"
@@ -4750,13 +4739,7 @@ mod painted_deformation_tests {
             "the centre must land on the resting line: {} vs {centre_y}",
             centre.1
         );
-        let at_rest = edge_pressure(
-            centre,
-            size,
-            work,
-            scale,
-            rust_pill_shared::edge::EdgeMask::ALL,
-        );
+        let at_rest = edge_pressure(centre, size, work, rust_pill_shared::edge::EdgeMask::ALL);
         assert_eq!(
             at_rest,
             rust_pill_shared::boundary::EdgeContact::NONE,
@@ -4774,7 +4757,6 @@ mod painted_deformation_tests {
                 .0,
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(
@@ -4786,7 +4768,6 @@ mod painted_deformation_tests {
             from_origin,
             pill,
             work,
-            scale,
             rust_pill_shared::edge::EdgeMask::ALL,
         );
         assert_eq!(
