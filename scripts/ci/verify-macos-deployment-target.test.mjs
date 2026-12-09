@@ -143,11 +143,13 @@ describe("Mach-O truncated input", () => {
         buffer: thinMachO({ cpu: CPU_TYPE_ARM64, minOs: "13.4" }),
       },
     ]);
-    // The table names one entry that the truncated buffer cannot hold, so the
-    // slice is reported as unreadable rather than skipped.
+    // The table names two entries and the buffer holds one, so the missing
+    // entry is reported rather than dropped. A dropped entry would leave the
+    // file counted as inspected with nothing to check.
     const slices = readMachOSlices(fat.subarray(0, 8 + 20));
-    assert.equal(slices.length, 1);
+    assert.equal(slices.length, 2);
     assert.equal(slices[0].bits, null);
+    assert.match(slices[1].reason, /truncated, 1 of 2 entries/);
   });
 });
 

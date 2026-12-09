@@ -246,7 +246,7 @@ jobs:
           # reproduces it, while the x64 leg parses the same header fine. Pin
           # the parser bindgen was written against instead.
           $libclangRoot = Join-Path $env:RUNNER_TEMP 'libclang-18'
-          python -m pip install --quiet --no-deps --disable-pip-version-check --target $libclangRoot libclang==18.1.1
+          python -m pip install --quiet --no-deps --disable-pip-version-check --require-hashes --target $libclangRoot -r .github/requirements/libclang.txt
           $libclang = Get-ChildItem -Path $libclangRoot -Filter libclang.dll -Recurse -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if (-not $libclang) { throw 'The libclang wheel did not contain libclang.dll' }

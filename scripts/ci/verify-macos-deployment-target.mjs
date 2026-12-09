@@ -142,6 +142,14 @@ const readFatSlices = (read, magic) => {
         : Number(table.readBigUInt64BE(entry + 8));
     slices.push(readSliceHeaders(read, offset) ?? unreadableSlice());
   }
+  // A truncated table breaks the loop early. Returning what it managed to read
+  // would count the file as inspected with slices missing from the check.
+  if (slices.length < count)
+    slices.push(
+      unreadableSlice(
+        `the fat table is truncated, ${slices.length} of ${count} entries are present`,
+      ),
+    );
   return slices;
 };
 

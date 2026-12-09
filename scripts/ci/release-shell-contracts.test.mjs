@@ -2259,4 +2259,46 @@ describe("release workflow shell contracts", () => {
       });
     }
   }
+  it("pins the libclang wheel with hashes in every Windows leg", () => {
+    // The wheel's libclang.dll is loaded by a build process that holds the
+    // updater signing key, so a mirror serving different bytes for the same
+    // version would run with access to that key.
+    const installs = [
+      ".github/workflows/build-desktop.yml",
+      ".github/workflows/release.yml",
+      "personal-fork-ci/workflows/build-desktop.yml",
+    ];
+    for (const file of installs) {
+      const workflow = read(file);
+      assert.ok(
+        workflow.includes(
+          "--require-hashes --target $libclangRoot -r .github/requirements/libclang.txt",
+        ),
+        `${file} must install libclang through the hashed requirements file`,
+      );
+    }
+    const requirements = read(".github/requirements/libclang.txt");
+    assert.match(requirements, /^libclang==18\.1\.1 /m);
+    // One digest for each Windows wheel the runners can select: an ARM64
+    // Python picks win_arm64, an emulated x64 Python picks win_amd64.
+    const hashes = new Set(
+      requirements.match(/--hash=sha256:[0-9a-f]{64}/g) ?? [],
+    );
+    assert.equal(hashes.size, 2, "expected the arm64 and amd64 wheel hashes");
+  });
+
+  it("runs the unit suite when a guard's own template changes", () => {
+    // build-fork-sync and macos-deployment-target read
+    // personal-fork-ci/workflows/build-desktop.yml, so an edit to that file
+    // alone must not skip the job that runs them.
+    const workflow = read(".github/workflows/test-desktop-unit.yml");
+    const paths = workflow.slice(
+      workflow.indexOf("paths:"),
+      workflow.indexOf("permissions:"),
+    );
+    assert.ok(
+      paths.includes('"personal-fork-ci/**"'),
+      "test-desktop-unit.yml must run when the fork template changes",
+    );
+  });
 });

@@ -93,6 +93,9 @@ on:
       - "docs/qa/warm-microphone-edge-cases.md"
       - "docs/qa/warm-microphone-measurements.md"
       - ".github/workflows/**"
+      # The fork-sync and Mach-O guards read this template, so an edit to it
+      # alone must run them.
+      - "personal-fork-ci/**"
 permissions: {}
 
 # trigger-manual: false
