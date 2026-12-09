@@ -40,9 +40,13 @@ function capsule({ lean = 0 } = {}) {
       const r = Math.min(h / 2, 8);
       if (dx < r && dy < r && (r - dx) ** 2 + (r - dy) ** 2 > r * r) continue;
       const at = ((y0 + y) * CAPTURE_WIDTH + (x0 + x + shift)) * 4;
-      bytes[at] = 200;
-      bytes[at + 1] = 200;
-      bytes[at + 2] = 220;
+      // Premultiplied, as Cairo's ARGB32 actually stores it, so the composite is
+      // exercised against the bytes a real capture produces rather than straight
+      // alpha. Memory order is B, G, R: blue 220*235/255 = 203, green and red
+      // 200*235/255 = 184.
+      bytes[at] = 203;
+      bytes[at + 1] = 184;
+      bytes[at + 2] = 184;
       bytes[at + 3] = 235;
     }
   }
@@ -80,11 +84,14 @@ describe("compositing", () => {
 
   it("converts BGRA to RGBA where the pill paints", () => {
     const rows = composite(readFrame(capsule()));
-    // The capsule's middle row is y=27+15, near x=100. The alpha is 235, not opaque,
-    // so the plate shows through: 220*235/255 + 20*20/255 = 204.
+    // The capsule's middle row is y=27+15, near x=100. The alpha is 235 and the stored
+    // colour is already premultiplied, so the plate shows through once:
+    // R = 184 + 20*(1 - 235/255) = 186, B = 203 + 20*0.078 = 205.
+    // The old expectation of 204/186/186 read straight-alpha bytes and then multiplied
+    // by alpha again, which is the double-multiply this test now guards against.
     assert.deepEqual(
       [...rows[27 + 15].slice(100 * 4, 100 * 4 + 3)],
-      [204, 186, 186],
+      [186, 186, 205],
     );
   });
 

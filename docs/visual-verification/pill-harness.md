@@ -248,7 +248,8 @@ differ, and a reviewer should know them before reading a frame:
   with no gate to notice. To reproduce:
 
   ```
-  PILL_CAPTURE_DIR=$PWD/target/lean cargo test --locked -p rust_gtk_pill record_the_lean
+  PILL_CAPTURE_DIR=$PWD/target/lean \
+    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_lean
   node scripts/verify/pill-capture-sheet.mjs target/lean \
     docs/visual-verification/pill-sheets/lean.json \
     docs/assets/pill-window-boundary-deformation.png

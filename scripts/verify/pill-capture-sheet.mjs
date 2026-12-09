@@ -64,14 +64,21 @@ export function composite(frame, background = [20, 20, 24, 255]) {
       const at = (y * width + x) * 4;
       const out = x * 4;
       // BGRA in memory, little-endian, which is how Cairo hands it back on x86.
+      //
+      // `CAIRO_FORMAT_ARGB32` stores colour *premultiplied* by alpha, so these channels
+      // are already `colour * a`. The composite over an opaque plate is therefore
+      // `dst = src + background * (1 - a)`: multiplying by `a` a second time darkened
+      // every semi-transparent pixel, and the capsule's 235-alpha edge came out at 204
+      // where it should be 222. The fixture asserted the double-multiplied number, so
+      // the test agreed with the bug.
       const b = bytes[at];
       const g = bytes[at + 1];
       const r = bytes[at + 2];
       const a = bytes[at + 3];
-      const f = a / 255;
-      row[out] = Math.round(r * f + background[0] * (1 - f));
-      row[out + 1] = Math.round(g * f + background[1] * (1 - f));
-      row[out + 2] = Math.round(b * f + background[2] * (1 - f));
+      const rest = 1 - a / 255;
+      row[out] = Math.round(r + background[0] * rest);
+      row[out + 1] = Math.round(g + background[1] * rest);
+      row[out + 2] = Math.round(b + background[2] * rest);
       row[out + 3] = 255;
     }
     rows.push(row);

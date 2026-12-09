@@ -622,6 +622,14 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
         (0.0, PRESS_RIGHT, true)
     } else if touching_right {
         (0.0, PRESS_LEFT, true)
+    } else if past_left_edge > 0.0 {
+        // Both crossings are equal and positive: the pill is past both edges at the same
+        // distance, which is a real press on both sides rather than a touch. The arms
+        // above cannot order it, and falling through to the no-press arm reported
+        // nothing while the pill was pressed 80 px into a 40 px window -- full depth
+        // arrived one pixel later, in either direction. Positive is the discriminator:
+        // an equal *zero* pair is the touch case the flags above already handled.
+        (normalised(past_left_edge, band), PRESS_RIGHT, touching_left)
     } else {
         (0.0, 0, false)
     };
@@ -748,6 +756,10 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
         (0.0, PRESS_BOTTOM, true)
     } else if touching_bottom {
         (0.0, PRESS_TOP, true)
+    } else if past_top_edge > 0.0 {
+        // Equal and positive: a real press on both sides, broken the same way as the
+        // horizontal axis rather than reported as no contact.
+        (normalised(past_top_edge, band), PRESS_BOTTOM, touching_top)
     } else {
         (0.0, 0, false)
     };
@@ -4145,6 +4157,39 @@ mod tests {
         // A window the pill sits inside reaches it on both axes.
         let enclosing = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
         assert!(reaches_pill(pill, enclosing));
+    }
+
+    /// A pill past both edges at the same distance is pressed, not at rest.
+    ///
+    /// The strict comparisons above this cannot order an exact tie, so both axes fell
+    /// through to the no-press arm: a 120 px pill over a 40 px window sat 80 px past
+    /// each edge and reported depth 0.0. Moving it one pixel either way restored full
+    /// depth, so the pill blinked out exactly where it was most deeply pressed. An equal
+    /// pair of *zeros* is the touch case and is still handled by the touching flags; an
+    /// equal pair of positive depths is a real crossing on both sides.
+    #[test]
+    fn a_pill_past_both_edges_equally_is_pressed() {
+        let band = 50.0;
+        // 120 px wide pill, 40 px wide window, centred: 80 px past each edge.
+        let window = rect(140.0, 0.0, 40.0, 600.0);
+        let pill = MonitorRect::without_id(100.0, 100.0, 120.0, 32.0);
+        let (depth, side) = horizontal_depth(pill, window, band);
+        assert!(
+            depth > 0.0,
+            "a tie at 80 px past both edges must press, got depth {depth}"
+        );
+        assert_eq!(side, PRESS_RIGHT, "the tie breaks toward the leading edge");
+        // One pixel either side of the tie must not change the answer's magnitude much:
+        // this is the discontinuity the tie test is really about.
+        let left = MonitorRect::without_id(99.0, 100.0, 120.0, 32.0);
+        let right = MonitorRect::without_id(101.0, 100.0, 120.0, 32.0);
+        for near in [left, right] {
+            let (d, _) = horizontal_depth(near, window, band);
+            assert!(
+                (d - depth).abs() < 0.1,
+                "one pixel from the tie changed depth from {depth} to {d}"
+            );
+        }
     }
 
     #[test]

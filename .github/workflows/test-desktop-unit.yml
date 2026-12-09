@@ -349,6 +349,14 @@ jobs:
         # this runner, so it covers the parsing and the classification against
         # fixtures; the live count is run by hand.
         run: node --test scripts/ci/review-coverage.test.mjs
+      - name: Test the pill capture-sheet converter
+        # `pill-capture-sheet.mjs` turns a recorded frame directory into the
+        # committed contact sheets, and its own header says a renderer change must
+        # not leave a sheet stale unnoticed. Nothing ran that suite: the file had
+        # nineteen tests and no caller, so a broken sheet -- or a stale one -- was
+        # exactly as invisible as the CI gap that let one ship. It is a plain
+        # `node --test` over fixtures with no workspace dependency.
+        run: node --test scripts/verify/pill-capture-sheet.test.mjs
       - name: Test workspace hygiene guards
         # This suite reads the repository rather than a build output. It rejects
         # captured transcripts, stale DeepSource exclusions, and a JavaScript

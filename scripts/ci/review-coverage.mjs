@@ -318,12 +318,15 @@ function sharedWithSibling(text, note, siblings) {
  * answer, so counting one as an unaddressed review body fails the gate over a clean
  * approval. The state alone cannot decide it: a review may approve *and* raise
  * something ("LGTM apart from the leak in `drag.rs`"), and discarding that would be the
- * false negative this whole file exists to prevent. So the body has to be short *and*
- * fail the substance test as well.
+ * false negative this whole file exists to prevent.
  *
- * Deliberately conservative: an approval whose body is long, or that points at a file,
- * or that contains a clause, is treated as substantive and stays in the report. Wrong
- * in that direction only costs a reader one line.
+ * The test is a closed allowlist: the body must *be* an approval-only phrase, not merely
+ * pass a substance check. It used to be the other way round -- short, no path, no
+ * severity word, no request word -- and each keyword added caught one example while
+ * missing the next. "LGTM, but this can hang forever." names no severity word and asks
+ * nothing, so it was discarded and a finding went unread. An allowlist cannot fail that
+ * way: anything not on it is a finding and gets read. Wrong in that direction only costs
+ * a reader one line.
  */
 function isBareApproval(review) {
   const state = String(review.state ?? "").toUpperCase();
@@ -894,14 +897,33 @@ function printReport(repo, pr, me, comments, reviews, report) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const repo = execFileSync(
-    "gh",
-    ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-    { encoding: "utf8" },
-  ).trim();
-  const me = execFileSync("gh", ["api", "user", "-q", ".login"], {
-    encoding: "utf8",
-  }).trim();
+  // Both reads can fail the way `ghJson` documents: no authentication, no network, or
+  // a directory that is not a repository. Left uncaught they surfaced as a stack trace
+  // and exit 1, which this tool reserves for "findings are open" -- the one signal a
+  // reader must be able to trust. Exit 2 is the documented unreadable case.
+  const readGh = (args) => {
+    try {
+      const out = execFileSync("gh", args, {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return out.trim();
+    } catch (error) {
+      console.error(
+        `review-coverage: could not read ${args.join(" ")}: ${error.message}`,
+      );
+      process.exit(2);
+    }
+  };
+  const repo = readGh([
+    "repo",
+    "view",
+    "--json",
+    "nameWithOwner",
+    "-q",
+    ".nameWithOwner",
+  ]);
+  const me = readGh(["api", "user", "-q", ".login"]);
   const comments = ghCollection(`repos/${repo}/pulls/${options.pr}/comments`);
   const reviews = ghCollection(`repos/${repo}/pulls/${options.pr}/reviews`);
   // The surface that was missing. Inline threads are `pulls/<n>/comments`; findings
@@ -933,4 +955,5 @@ function main() {
 // turns the CLI back into a no-op with the same exit-0 consequence as the Windows bug it
 // replaced. Both sides go through `realpathSync` so a symlinked checkout or a symlinked
 // tool directory behaves like the real one.
-if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) main();
+if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
+  main();

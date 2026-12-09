@@ -324,9 +324,9 @@ fn retry_pending_surface(state: &PillState) {
     let Some(scale) = applied else {
         return;
     };
-    // The shared state spends the request and mirrors the scale in one step, so the
-    // two cannot drift the way they did when the clear and the set were separate.
-    state.surface.borrow_mut().resize_applied(scale);
+    // The shared state spends the request, hands the size to a standing loss, and
+    // mirrors the scale in one step, so the three cannot drift apart.
+    state.surface.borrow_mut().resize_applied((width, height), scale);
     rebase_grab_for_scale(state, scale);
     state.content_scale.set(scale);
     state.dirty.set(true);
@@ -434,11 +434,12 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // Mirrored from the target rather than assumed, so a resize that was
             // refused leaves the state describing the surface that still exists.
             if let Some(scale) = applied {
-                // The shared state spends the request and ends any loss the earlier
-                // frame recorded: the target it was waiting to rebuild has just been
-                // resized, so leaving the loss standing would have the next tick
-                // rebuild at the lost size and replace this target.
-                state.surface.borrow_mut().resize_applied(scale);
+                // The shared state spends the request and keeps any loss the earlier
+                // frame recorded, because a resize swaps the DIB and never touches the
+                // render target: only a rebuild retires a loss. It records this size
+                // for that rebuild, so the fresh target is made at the size the window
+                // has rather than the one it had when the target was lost.
+                state.surface.borrow_mut().resize_applied((w, h), scale);
                 rebase_grab_for_scale(state, scale);
                 state.content_scale.set(scale);
                 // The window and its surface are the new size but the presented

@@ -94,14 +94,29 @@ impl SurfaceRecovery {
 
     /// A resize was applied.
     ///
-    /// The request is spent, and so is any loss of the target it applied to: the size
-    /// the earlier frame reported lost has now been dealt with, so leaving the loss
-    /// standing would have the next tick rebuild at the size recorded when the target
-    /// was lost and replace the resized one.
-    pub fn resize_applied(&mut self, scale: f64) {
+    /// A resize says nothing about the render target. `Gfx::resize` swaps the DIB and
+    /// the device context it is selected into; it never touches `self.rt`. For a
+    /// `CreateDCRenderTarget` Microsoft requires the target and its device-dependent
+    /// resources to be recreated once `EndDraw` has returned `D2DERR_RECREATE_TARGET`,
+    /// and `BindDC` is documented as binding a DC, not as repairing a lost target -- so
+    /// there is no state in which a successful bitmap resize has made a lost target
+    /// good. Clearing the loss here marked a target live that was not.
+    ///
+    /// The loss therefore stands, and the size goes into the request instead. That is
+    /// the part a bare `return` would get wrong: leaving `lost` at the size recorded
+    /// when the target failed would rebuild a fresh target for a window that has since
+    /// changed size, on every tick, until something else corrected it. Writing the new
+    /// size into `lost` keeps both facts -- the target is still lost, and it is owed at
+    /// the size the resize just proved the window has.
+    pub fn resize_applied(&mut self, size: (i32, i32), scale: f64) {
         self.pending = None;
-        self.lost = None;
-        self.has_target = true;
+        if self.lost.is_some() {
+            // The rebuild has not happened, so the size the resize applied is the size
+            // the rebuild must take. `rebuild_size` prefers `pending`, which is now
+            // `None`, so this is the value it will answer.
+            self.lost = Some(size);
+        }
+        self.has_target = self.lost.is_none();
         self.adopt_scale(scale);
     }
 
@@ -164,25 +179,58 @@ impl SurfaceRecovery {
 mod tests {
     use super::*;
 
-    /// The reported sequence: a failed rebuild, then a successful resize of the parked
-    /// target, then the next tick.
+    /// A failed rebuild, then a successful resize of the parked surface, then the next
+    /// tick.
     ///
-    /// Before the fix the resize did not clear the loss, so the next tick rebuilt at the
-    /// lost size and replaced the target the resize had just made good.
+    /// The resize must not end the loss. It swaps the bitmap and the device context,
+    /// never the render target, and Microsoft requires the target to be recreated after
+    /// `D2DERR_RECREATE_TARGET` -- `BindDC` binds a DC rather than repairing a lost
+    /// target, so a successful bitmap resize is no evidence that the target came back.
+    ///
+    /// This test asserted the opposite for a while. The reasoning was that the resize
+    /// had dealt with the size the target was lost at, so the loss was spent; that was
+    /// true of the *size* and false of the *target*, and the size is what the second
+    /// assertion below now pins.
     #[test]
-    fn a_resize_of_the_parked_target_ends_the_loss() {
+    fn a_resize_does_not_end_a_loss_it_never_repaired() {
         let mut surface = SurfaceRecovery::default();
         surface.target_lost((600, 300));
         surface.rebuild_failed();
         assert_eq!(surface.step(), RecoveryStep::Rebuild((600, 300)));
 
-        surface.resize_applied(1.5);
+        surface.resize_applied((800, 400), 1.5);
         assert_eq!(
             surface.step(),
-            RecoveryStep::Present,
-            "the loss outlived the resize that dealt with it"
+            RecoveryStep::Rebuild((800, 400)),
+            "the loss stands, and the rebuild is owed at the size the window now has"
         );
         assert_eq!(surface.scale(), 1.5);
+    }
+
+    /// A resize with no loss standing is just a request being spent.
+    #[test]
+    fn a_resize_without_a_loss_leaves_the_target_live() {
+        let mut surface = SurfaceRecovery::default();
+        surface.resize_refused((800, 400));
+        assert_eq!(surface.step(), RecoveryStep::Resize((800, 400)));
+
+        surface.resize_applied((800, 400), 2.0);
+        assert_eq!(surface.step(), RecoveryStep::Present);
+        assert_eq!(surface.pending(), None);
+        assert_eq!(surface.scale(), 2.0);
+    }
+
+    /// A rebuild at the size the resize recorded makes the target good.
+    #[test]
+    fn a_rebuild_after_a_resize_ends_the_loss_at_the_new_size() {
+        let mut surface = SurfaceRecovery::default();
+        surface.target_lost((600, 300));
+        surface.rebuild_failed();
+        surface.resize_applied((800, 400), 1.5);
+        assert_eq!(surface.step(), RecoveryStep::Rebuild((800, 400)));
+
+        surface.rebuild_succeeded((800, 400), 1.5);
+        assert_eq!(surface.step(), RecoveryStep::Present);
     }
 
     /// A rebuild that took the pending size retires it.
@@ -255,7 +303,7 @@ mod tests {
     #[test]
     fn an_impossible_scale_is_not_adopted() {
         let mut surface = SurfaceRecovery::default();
-        surface.resize_applied(0.0);
+        surface.resize_applied((800, 400), 0.0);
         assert_eq!(surface.scale(), 1.0);
         surface.rebuild_succeeded((800, 400), f64::NAN);
         assert_eq!(surface.scale(), 1.0);
