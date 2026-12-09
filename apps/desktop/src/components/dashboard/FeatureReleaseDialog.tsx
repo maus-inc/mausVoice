@@ -10,7 +10,14 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { ChangeEvent, Fragment, useEffect, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showConfetti } from "../../actions/app.actions";
 import { markFeatureSeen } from "../../actions/user.actions";
@@ -135,10 +142,12 @@ const IntroPage = () => {
 const ReleasePageLayout = ({
   title,
   subtitle,
+  subtitleId,
   children,
 }: {
   title: React.ReactNode;
   subtitle: React.ReactNode;
+  subtitleId?: string;
   children?: React.ReactNode;
 }) => {
   return (
@@ -164,6 +173,7 @@ const ReleasePageLayout = ({
           {title}
         </Typography>
         <Typography
+          id={subtitleId}
           variant="body2"
           sx={{
             color: "text.secondary",
@@ -201,6 +211,7 @@ const HotkeyPage = () => {
 
 const TryItPage = () => {
   const intl = useIntl();
+  const subtitleId = useId();
   const [value, setValue] = useState("");
   const combos = useAppStore((state) =>
     getHotkeyCombosForAction(state, AGENT_DICTATE_HOTKEY),
@@ -243,6 +254,7 @@ const TryItPage = () => {
   return (
     <ReleasePageLayout
       title={<FormattedMessage defaultMessage="Give It a Try!" />}
+      subtitleId={subtitleId}
       subtitle={
         <FormattedMessage defaultMessage="Test out Agent Mode right now" />
       }
@@ -264,6 +276,7 @@ const TryItPage = () => {
         multiline
         minRows={4}
         fullWidth
+        slotProps={{ htmlInput: { "aria-labelledby": subtitleId } }}
         placeholder={intl.formatMessage({
           defaultMessage:
             'Try saying "Write an email to Bob about his shoes" or "Make this more casual"',

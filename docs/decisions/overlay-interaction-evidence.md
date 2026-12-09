@@ -571,8 +571,14 @@ A separate Chromium fixture supplied an eligible existing user to the actual
 feature-release gate. In both schemes at 360 × 380 and 800 × 600, keyboard
 activation of Next traversed the three non-community pages; each paper stayed
 within the viewport without horizontal paper overflow. Escape did not dismiss
-the wizard. The community-only processor page, hotkey capture, dictation, final
-Got it action and durable feature-seen state were not exercised.
+the wizard. A subsequent fixture inspection found that the practice textarea
+had only a placeholder, which disappears when filled. It now references the
+visible instruction as its accessible name. A regression test failed before the
+association and passes with typed text. In both schemes at those same sizes,
+Chromium reached the named textarea, entered synthetic text, and the Got it
+button closed the fixture dialog. This confirms only the preview session state;
+the community-only processor page, hotkey capture, dictation and durable
+feature-seen state remain unverified.
 
 ## Changelog short-window action
 

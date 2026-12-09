@@ -56,4 +56,52 @@ describe("FeatureReleaseDialog", () => {
       container.remove();
     }
   });
+  it("keeps the practice field visibly named after text is entered", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(FeatureReleaseDialog),
+          ),
+        ),
+      );
+      for (
+        let i = 0;
+        i < 3 && !document.querySelector("textarea:not([aria-hidden])");
+        i++
+      ) {
+        const next = [...document.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Next",
+        );
+        expect(next).toBeDefined();
+        act(() => next!.click());
+      }
+      const field = document.querySelector<HTMLTextAreaElement>(
+        "textarea:not([aria-hidden])",
+      )!;
+      expect(field).toBeTruthy();
+      const label = document.getElementById(
+        field.getAttribute("aria-labelledby") ?? "",
+      );
+      expect(label?.textContent).toBe("Test out Agent Mode right now");
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      act(() => {
+        setter.call(field, "Synthetic practice text");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(field.value).toBe("Synthetic practice text");
+      expect(label?.textContent).toBe("Test out Agent Mode right now");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
