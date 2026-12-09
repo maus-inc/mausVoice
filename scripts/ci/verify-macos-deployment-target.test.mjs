@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  inspectFile,
   readMachOSlices,
   readMachOSlicesFromFile,
   verifyPaths,
@@ -102,6 +103,19 @@ describe("Mach-O minimum OS reader", () => {
   it("returns null for a file that is not Mach-O", () => {
     assert.equal(readMachOSlices(Buffer.from("not a binary at all")), null);
     assert.equal(readMachOSlices(Buffer.alloc(4)), null);
+  });
+});
+
+describe("Mach-O empty fat header", () => {
+  it("rejects a fat image that declares no slices", async () => {
+    // Without a slice there is nothing to check, so counting the file as
+    // inspected would report success for an unverified binary.
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(0xcafebabe, 0);
+    header.writeUInt32BE(0, 4);
+    const file = fixture("empty-fat", header);
+    const problems = await inspectFile(file, { minOs: "13.4" });
+    assert.match(problems[0], /fat header declares no slices/);
   });
 });
 

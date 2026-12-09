@@ -175,6 +175,10 @@ describe("updater manifest builder", () => {
       join(scriptDir, "direct-invocation.mjs"),
     );
     copyFileSync(join(here, "path-walk.mjs"), join(scriptDir, "path-walk.mjs"));
+    copyFileSync(
+      join(here, "release-artifacts.mjs"),
+      join(scriptDir, "release-artifacts.mjs"),
+    );
 
     const artifacts = fullySignedArtifacts();
     const manifest = buildManifest(artifacts, {}, spacedScript);

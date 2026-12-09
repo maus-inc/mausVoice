@@ -30,12 +30,38 @@ export const archRank = (arch) => {
 export const archLabel = (arch) =>
   ARCH_LABELS.get(arch) ?? "Unknown architecture";
 
+// Every format the bundler emits puts the architecture in a fixed position
+// right before the extension. Matching there keeps a prerelease version such
+// as `0.1.7-arm64.1` from being read as the architecture.
+const ARCH_TOKENS = "x64|arm64|amd64|aarch64|x86|i386|i686|armhf";
+
+const SUFFIX_ARCH_PATTERNS = [
+  new RegExp(`_(${ARCH_TOKENS})\\.deb$`),
+  new RegExp(`_(${ARCH_TOKENS})\\.appimage(?:\\.tar\\.gz)?$`),
+  new RegExp(`_(${ARCH_TOKENS})-setup\\.(?:exe|exe\\.zip|nsis\\.zip)$`),
+  new RegExp(
+    `_(${ARCH_TOKENS})(?:_[a-z]{2,3}(?:-[a-z]{2,4})?)?\\.msi(?:\\.zip)?$`,
+  ),
+];
+
+const ARCH_SPELLINGS = new Map([
+  ["x64", "x86_64"],
+  ["x86_64", "x86_64"],
+  ["amd64", "x86_64"],
+  ["arm64", "aarch64"],
+  ["aarch64", "aarch64"],
+  ["x86", "i686"],
+  ["i386", "i686"],
+  ["i686", "i686"],
+  ["armhf", "armv7"],
+]);
+
 /**
  * Reads the processor architecture a release asset was built for.
  *
  * Returns null when the filename carries no architecture the bundler emits.
  */
-function archOf(fileName) {
+export function archFromAssetName(fileName) {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".dmg") || lower.endsWith(".app.tar.gz")) {
     // The macOS build is universal, so its assets name no architecture.
@@ -45,28 +71,17 @@ function archOf(fileName) {
     const match = /\.(x86_64|aarch64|i686|armv7hl)\.rpm$/.exec(lower);
     return match ? match[1].replace("armv7hl", "armv7") : null;
   }
-  const match = /[_-](x64|arm64|x86|amd64|aarch64|i386|i686|armhf)[._-]/.exec(
-    lower,
-  );
-  if (!match) return null;
-  return (
-    {
-      x64: "x86_64",
-      amd64: "x86_64",
-      arm64: "aarch64",
-      aarch64: "aarch64",
-      x86: "i686",
-      i386: "i686",
-      i686: "i686",
-      armhf: "armv7",
-    }[match[1]] ?? null
-  );
+  for (const pattern of SUFFIX_ARCH_PATTERNS) {
+    const match = pattern.exec(lower);
+    if (match) return ARCH_SPELLINGS.get(match[1]) ?? null;
+  }
+  return null;
 }
 
 /** Classifies a downloadable release asset, or returns null for noise. */
 export function classify(fileName) {
   const lower = fileName.toLowerCase();
-  const arch = archOf(fileName);
+  const arch = archFromAssetName(fileName);
   // Detached minisign signatures are never downloadable installers, so skip
   // them so a `mausVoice_x.x.x_x64-setup.exe.sig` isn't offered as a Windows
   // installer download.

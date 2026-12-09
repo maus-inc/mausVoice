@@ -22,6 +22,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
 import { walkDirectory } from "./path-walk.mjs";
+import { archFromAssetName } from "./release-artifacts.mjs";
 import { readReleaseNotes } from "./release-notes.mjs";
 
 export { isDirectInvocation };
@@ -54,40 +55,19 @@ export { isDirectInvocation };
 // decides which installer wins the bare fallback when several are present
 // (lower number wins): MSI over NSIS, AppImage for Linux.
 
-/** Maps a bundler architecture token to the updater's `ARCH` vocabulary. */
-const UPDATER_ARCH = new Map([
-  ["x64", "x86_64"],
-  ["x86_64", "x86_64"],
-  ["amd64", "x86_64"],
-  ["arm64", "aarch64"],
-  ["aarch64", "aarch64"],
-  ["x86", "i686"],
-  ["i386", "i686"],
-  ["i686", "i686"],
-  ["armhf", "armv7"],
-  ["armv7", "armv7"],
-]);
-
 const universalArchs = () => ["aarch64", "x86_64"];
 
 /**
- * Reads one bundler architecture token out of a filename.
+ * Reads the architecture of an updater bundle out of its filename.
  *
- * @throws when the token is absent or unknown. Guessing would publish a bundle
- * under a key that does not describe it.
+ * @throws when the name carries no architecture. Guessing would publish a
+ * bundle under a key that does not describe it.
  */
-function archFromName(name, pattern) {
-  const match = pattern.exec(name);
-  if (!match) {
-    throw new Error(
-      `Cannot determine the architecture of updater bundle "${name}". ` +
-        `Expected it to contain one of: ${[...UPDATER_ARCH.keys()].join(", ")}.`,
-    );
-  }
-  const arch = UPDATER_ARCH.get(match[1].toLowerCase());
+function archFromName(name) {
+  const arch = archFromAssetName(name);
   if (!arch) {
     throw new Error(
-      `Unknown architecture token "${match[1]}" in updater bundle "${name}".`,
+      `Cannot determine the architecture of updater bundle "${name}".`,
     );
   }
   return [arch];
@@ -121,7 +101,7 @@ const INSTALLER_TYPES = [
     match: (name) =>
       name.toLowerCase().endsWith(".msi") ||
       name.toLowerCase().endsWith(".msi.zip"),
-    archs: (name) => archFromName(name, /_(x64|arm64|x86)[_.-]/i),
+    archs: (name) => archFromName(name),
     suffix: "msi",
     bare: true,
     barePrecedence: 0,
@@ -132,7 +112,7 @@ const INSTALLER_TYPES = [
     match: (name) =>
       name.toLowerCase().endsWith(".exe") ||
       name.toLowerCase().endsWith(".nsis.zip"),
-    archs: (name) => archFromName(name, /_(x64|arm64|x86)[_.-]/i),
+    archs: (name) => archFromName(name),
     suffix: "nsis",
     bare: true,
     barePrecedence: 1,
@@ -143,8 +123,7 @@ const INSTALLER_TYPES = [
     match: (name) =>
       name.toLowerCase().endsWith(".appimage") ||
       name.toLowerCase().endsWith(".appimage.tar.gz"),
-    archs: (name) =>
-      archFromName(name, /_(amd64|aarch64|arm64|armhf|i386|i686)\.appimage/i),
+    archs: (name) => archFromName(name),
     suffix: "appimage",
     bare: true,
     barePrecedence: 0,

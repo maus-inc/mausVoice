@@ -25,6 +25,21 @@ const fullMatrix = [
   "mausVoice_0.1.6_aarch64.AppImage",
 ].map(entry);
 
+/**
+ * The globs in release.yml's publication list.
+ *
+ * The block scalar ends at the first line indented less than its own content,
+ * so a glob that appears in a later step cannot satisfy the check.
+ */
+function publishGlobs(workflow) {
+  const block = /^(\s+)files: \|\n((?:\1\s+.*\n|\s*\n)*)/m.exec(workflow);
+  if (!block) return [];
+  return block[2]
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 describe("required release artifact guard", () => {
   it("passes the complete matrix", () => {
     assert.deepEqual(findMissingArtifacts(fullMatrix), []);
@@ -70,13 +85,8 @@ describe("required release artifact guard", () => {
       new URL("../../.github/workflows/release.yml", import.meta.url),
       "utf8",
     );
-    // The block scalar ends at the first line indented less than its own
-    // content, so a glob that appears in a later step cannot satisfy the check.
-    const publishBlock = /^(\s+)files: \|\n((?:\1\s+.*\n|\s*\n)*)/m.exec(
-      workflow,
-    );
-    assert.ok(publishBlock, "release.yml has no files: list to publish");
-    const globs = publishBlock[2];
+    const lines = publishGlobs(workflow);
+    assert.ok(lines.length > 0, "release.yml has no files: list to publish");
 
     const globsFor = {
       dmg: "dist/**/*.dmg",
@@ -88,11 +98,56 @@ describe("required release artifact guard", () => {
       appimage: "dist/**/*.AppImage",
     };
     for (const kind of new Set(REQUIRED_TARGETS.flatMap((t) => t.kinds))) {
+      // Exact membership: `dist/**/*.AppImage.tar.gz` contains the AppImage
+      // glob as a substring, so a removed glob would still pass a substring
+      // test.
       assert.ok(
-        globs.includes(globsFor[kind]),
+        lines.includes(globsFor[kind]),
         `release.yml builds ${kind} artifacts but does not publish ${globsFor[kind]}`,
       );
     }
+  });
+
+  it("fails when a required publication glob is removed", () => {
+    const workflow = readFileSync(
+      new URL("../../.github/workflows/release.yml", import.meta.url),
+      "utf8",
+    );
+    for (const glob of ["dist/**/*.AppImage", "dist/**/*.msi"]) {
+      const mutated = workflow
+        .split("\n")
+        .filter((line) => line.trim() !== glob)
+        .join("\n");
+      assert.ok(
+        !publishGlobs(mutated).includes(glob),
+        `removing ${glob} must leave the guard without it`,
+      );
+    }
+  });
+
+  it("reads the architecture from the suffix, not a prerelease version", () => {
+    // `0.1.7-arm64.1` carries an architecture-looking token inside the version,
+    // so a loose substring match labels the x64 package ARM64 and blocks the
+    // release as missing.
+    assert.equal(classify("mausVoice_0.1.7-arm64.1_amd64.deb").arch, "x86_64");
+    assert.equal(classify("mausVoice_0.1.7-arm64.1_arm64.deb").arch, "aarch64");
+    assert.equal(
+      classify("mausVoice_0.1.7-arm64.1_x64-setup.exe").arch,
+      "x86_64",
+    );
+    assert.equal(
+      classify("mausVoice_0.1.7-arm64.1_x64_en-US.msi").arch,
+      "x86_64",
+    );
+    assert.deepEqual(
+      findMissingArtifacts(
+        fullMatrix.map((entry) => ({
+          ...entry,
+          basename: entry.basename.replace("0.1.6", "0.1.7-arm64.1"),
+        })),
+      ),
+      [],
+    );
   });
 
   it("requires a package for every architecture the matrix declares", () => {

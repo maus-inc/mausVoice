@@ -115,16 +115,21 @@ const readSliceHeaders = (read, offset) => {
 };
 
 /** An unreadable slice, reported rather than skipped. */
-const unreadableSlice = () => ({
+const unreadableSlice = (reason = "a slice header cannot be read") => ({
   arch: "unknown",
   minOs: null,
   platform: null,
   bits: null,
+  reason,
 });
 
 const readFatSlices = (read, magic) => {
   const entrySize = magic === FAT_MAGIC ? 20 : 32;
   const count = read(0, 8).readUInt32BE(4);
+  // A fat header with no entries would otherwise pass as an inspected file
+  // with nothing to check.
+  if (count === 0)
+    return [unreadableSlice("the fat header declares no slices")];
   const table = read(0, 8 + count * entrySize);
   const slices = [];
   for (let index = 0; index < count; index += 1) {
@@ -217,7 +222,7 @@ const minOsProblems = (file, slices, minOs) =>
   slices.flatMap((slice) => {
     if (slice.bits === null)
       return [
-        `${file}: a slice header cannot be read, so its floor is unknown`,
+        `${file}: ${slice.reason ?? "a slice header cannot be read"}, so its floor is unknown`,
       ];
     if (slice.bits !== 64)
       return [

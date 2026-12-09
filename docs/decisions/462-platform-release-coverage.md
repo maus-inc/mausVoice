@@ -50,9 +50,17 @@ the `files:` block and fails on any missing kind, and
 
 The bundler spells one architecture three ways (`x64` for MSI and NSIS,
 `amd64` for DEB and AppImage, `x86_64` for RPM). `scripts/ci/release-artifacts.mjs`
-holds one table that reads all three and maps them to the updater vocabulary,
-and the release body, the missing-artifact guard and the updater manifest all
-read it. A new format is added there once.
+holds one table, `archFromAssetName`, that reads the token from the suffix each
+format writes and maps it to the updater vocabulary. The release body, the
+missing-artifact guard and the updater manifest all read it, so a spelling is
+added once and a version such as `0.1.7-arm64.1` cannot be read as the
+architecture.
+
+A new format still needs two edits. Add its suffix to `archFromAssetName`, and
+add an entry to `INSTALLER_TYPES` in `scripts/ci/build-updater-manifest.mjs`,
+which decides what the updater publishes and which key each installer takes.
+DEB and RPM stay out of that registry on purpose, because Tauri v2 emits no
+detached signature for them.
 
 ## Why the Windows ARM64 leg overrides three toolchain defaults
 
