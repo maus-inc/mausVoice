@@ -493,6 +493,14 @@ the translated range error. The boundary value 65535 still reaches the mocked
 save. A real bind, port conflict and recovery after a failed restart have not
 been exercised.
 
+A separate mocked failure probe found an unresolved recovery risk: applying a
+new port calls save, stop and then start in that order. When the start rejects,
+the error is shown, but no compensating save or restart is attempted. The probe
+observed that sequence and the error; it did not bind a real socket. Recovery
+requires handling both the prior listener and the persisted preference, including
+failures during recovery, and is not established by the range or duplicate-write
+fixes above.
+
 A Chromium component fixture delayed the manual write and injected a failure.
 At 360 × 380 in both schemes, a second Enter did not start another write, Escape
 did not close the dialog, Save retained focus, and the disabled fields and busy
