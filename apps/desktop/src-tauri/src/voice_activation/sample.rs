@@ -5,6 +5,9 @@
 //! machine, and a malformed stored list degrades to empty rather than failing
 //! the settings load.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +29,67 @@ pub enum SampleKind {
 /// Parses the descriptor list stored in the preferences column.
 pub fn parse_samples(raw: &str) -> Vec<VoiceActivationSample> {
     serde_json::from_str(raw).unwrap_or_default()
+}
+
+/// Deletes WAV files in `dir` that no descriptor in `raw` references.
+///
+/// A crash between writing a clip and saving its descriptor leaves audio on
+/// disk that the user cannot see or delete, so startup sweeps it. The sweep
+/// is skipped when `raw` is not valid JSON: deleting against an unreadable list
+/// would remove clips the user still has descriptors for. Only `<safe id>.wav`
+/// names are touched, so unrelated files in the directory survive.
+pub fn sweep_orphaned_samples(dir: &Path, raw: &str) -> Result<usize, String> {
+    let Some(referenced) = referenced_ids(raw) else {
+        return Ok(0);
+    };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(format!("failed to read the samples directory: {error}")),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("failed to read a sample entry: {error}"))?
+            .path();
+        let Some(id) = orphan_candidate_id(&path) else {
+            continue;
+        };
+        if referenced.contains(id.as_str()) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("failed to delete an orphaned sample: {error}")),
+        }
+    }
+    Ok(removed)
+}
+
+/// The ids named by a stored descriptor list, or `None` when the list is not
+/// valid JSON. An empty stored string names no ids.
+fn referenced_ids(raw: &str) -> Option<HashSet<String>> {
+    if raw.trim().is_empty() {
+        return Some(HashSet::new());
+    }
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let items = value.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| item.get("id")?.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The id of a `<safe id>.wav` file, or `None` for anything else.
+fn orphan_candidate_id(path: &Path) -> Option<String> {
+    if path.extension()? != "wav" {
+        return None;
+    }
+    let id = path.file_stem()?.to_str()?;
+    is_safe_id(id).then(|| id.to_owned())
 }
 
 /// Encodes mono f32 samples as a 16-bit PCM WAV so the clip can be replayed.
@@ -63,7 +127,10 @@ pub fn is_safe_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_wav, is_safe_id, parse_samples, SampleKind, VoiceActivationSample};
+    use super::{
+        encode_wav, is_safe_id, parse_samples, sweep_orphaned_samples, SampleKind,
+        VoiceActivationSample,
+    };
 
     #[test]
     fn parses_the_stored_descriptor_list() {
@@ -108,5 +175,51 @@ mod tests {
         assert!(!is_safe_id("a/b"));
         assert!(!is_safe_id(""));
         assert!(!is_safe_id("a.wav"));
+    }
+
+    fn temp_samples_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("voice-sample-sweep-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn sweep_deletes_only_wavs_no_descriptor_names() {
+        let dir = temp_samples_dir("orphans");
+        std::fs::write(dir.join("kept.wav"), b"a").unwrap();
+        std::fs::write(dir.join("orphan.wav"), b"b").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"c").unwrap();
+        let raw = r#"[{"id":"kept","kind":"start","durationMs":900,"createdAt":1}]"#;
+        assert_eq!(sweep_orphaned_samples(&dir, raw).unwrap(), 1);
+        assert!(dir.join("kept.wav").exists());
+        assert!(!dir.join("orphan.wav").exists());
+        assert!(dir.join("notes.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_skips_an_unreadable_descriptor_list() {
+        let dir = temp_samples_dir("unreadable");
+        std::fs::write(dir.join("clip.wav"), b"a").unwrap();
+        assert_eq!(sweep_orphaned_samples(&dir, "{not json").unwrap(), 0);
+        assert!(dir.join("clip.wav").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_removes_every_clip_when_no_descriptor_is_stored() {
+        let dir = temp_samples_dir("empty");
+        std::fs::write(dir.join("stale.wav"), b"a").unwrap();
+        assert_eq!(sweep_orphaned_samples(&dir, "").unwrap(), 1);
+        assert_eq!(sweep_orphaned_samples(&dir, "[]").unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_of_a_missing_directory_is_a_no_op() {
+        let dir = std::env::temp_dir().join("voice-sample-sweep-missing-dir-never-created");
+        assert_eq!(sweep_orphaned_samples(&dir, "[]").unwrap(), 0);
     }
 }
