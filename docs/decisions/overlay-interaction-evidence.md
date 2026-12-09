@@ -523,7 +523,7 @@ focus. The permissions fixture showed a denied microphone and authorized
 accessibility state. Escape did not close it, consistent with its blocking
 permission gate. These checks did not install an update, open external links,
 request permissions or exercise Windows elevation. Loading, successful release
-history, retries and other updater/permission states were not visually checked.
+history and other updater/permission states were not visually checked in that first pass.
 
 A separate Chromium fixture supplied an eligible existing user to the actual
 feature-release gate. In both schemes at 360 × 380 and 800 × 600, keyboard
@@ -531,3 +531,25 @@ activation of Next traversed the three non-community pages; each paper stayed
 within the viewport without horizontal paper overflow. Escape did not dismiss
 the wizard. The community-only processor page, hotkey capture, dictation, final
 Got it action and durable feature-seen state were not exercised.
+
+## Changelog short-window action
+
+A subsequent Chromium fixture drove an HTTP 503 response, keyboard Retry,
+loading skeleton and a synthetic successful release with a long unbroken note.
+In both schemes, the 360 × 380 fullscreen dialog's Close button previously
+extended from y=361 to y=403, below the 380px viewport. At 800 × 300 its bottom
+was y=435, below the paper's y=268 bottom. The fixed 280px content minimum
+prevented the flex item from shrinking and pushed the actions out of view.
+Removing that minimum lets the content scroll while keeping the action visible.
+After the change the button ended at y=363 and y=251 respectively; content had
+no horizontal overflow, and keyboard activation of Close returned focus. At
+800 × 600 the content and action geometry was unchanged. A component test
+fails with the old minimum and checks the shrinkable style; it is not a browser
+geometry test. The before captures apply the old minimum to the same component;
+the after captures use the new style. Both themes were inspected at 360 × 380:
+[light before](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-before-light-360x380.png),
+[light after](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-after-light-360x380.png),
+[dark before](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-before-dark-360x380.png),
+[dark after](https://github.com/maus-inc/mausVoice/raw/eebb2a1/docs/assets/437/changelog-after-dark-360x380.png).
+The fixture did not contact GitHub or open the external release link; native
+Tauri behavior remains unverified.
