@@ -991,3 +991,19 @@ preview default, matching the existing null/default implementation. These are
 preview interactions, not native persistence or typing verification. The
 focused unit test failed when the spacing was removed and passed when restored;
 the browser rectangle check is the evidence for actual bubble clearance. The [preview GIF](https://github.com/maus-inc/mausVoice/raw/693967a5f703257868c2b26f1fc255b01dbc47d4/docs/assets/437-typing-interaction/typing-speed.gif) shows selecting simulated typing, turning off the default switch and using End to show the bubble at 40ms. The capture passed caption OCR and four click-position checks; sampled frames, caption strip and named stills were inspected.
+
+## Default typing-speed value bubble
+
+A follow-up Chromium preview check found the default simulated-typing slider had
+its own value bubble covering the heading at 1ms. The slider row now reserves
+32px above the track. With `mui-mode` initialized and the resulting scheme
+verified, bubble and heading rectangles overlapped before and were disjoint after
+in light and dark at 360 × 380 and 800 × 600. The short and wide screenshots were
+inspected. A focused component test checks the spacing and fails when it is
+removed. These checks do not establish native typing or durable settings. The
+[before and after screenshots](../assets/437-default-typing/) show both sizes
+and schemes; the before frames remove the added padding on the same preview,
+not an issue-base build. The [preview GIF](../assets/437-default-typing/default-typing.gif)
+shows selecting simulated typing and activating the slider. Its click-position,
+caption OCR, motion and smoothness checks passed; sampled frames and the subtitle
+strip were inspected.

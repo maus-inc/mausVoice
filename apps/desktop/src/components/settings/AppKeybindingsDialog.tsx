@@ -156,6 +156,8 @@ export const AppKeybindingsDialog = () => {
               spacing={2}
               sx={{
                 alignItems: "center",
+                // Keep the active value bubble clear of the heading above.
+                pt: 4,
               }}
             >
               <ElasticSlider

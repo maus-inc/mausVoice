@@ -138,11 +138,16 @@ it("names default and per-app insertion controls, including the typing branches"
         } as NonNullable<typeof state.userPrefs>,
       }),
     );
+    const defaultSlider = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Default simulated typing speed"]',
+    )!;
+    expect(defaultSlider).not.toBeNull();
+    // Reserve room for the value bubble below the visible heading.
     expect(
-      dialog.querySelector(
-        'input[aria-label="Default simulated typing speed"]',
-      ),
-    ).not.toBeNull();
+      getComputedStyle(
+        defaultSlider.closest(".MuiSlider-root")!.parentElement!.parentElement!,
+      ).paddingTop,
+    ).toBe("32px");
   } finally {
     act(() => root.unmount());
     host.remove();
