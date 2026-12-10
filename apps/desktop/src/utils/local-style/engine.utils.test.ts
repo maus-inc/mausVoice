@@ -1394,6 +1394,22 @@ describe("a spoken form that straddles a chunk seam", () => {
     expect(output.text.endsWith("23 items for the licence.")).toBe(true);
   });
 
+  it("keeps a comma-separated quantity whole across the cut", () => {
+    // The cardinal reader strips the comma, so the run has to be protected the
+    // same way the parser reads it. Cut between "hundred," and "twenty" and the
+    // two chunks write "100, 20 items" with no pass able to rejoin them.
+    const unit = "alpha bravo charlie delta echo foxtrot golf hotel ";
+    const head = unit.repeat(300).slice(0, 14980).trimEnd();
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("missing profile");
+    const output = applyLocalStyle(
+      `${head} one hundred, twenty items for the licence.`,
+      profile,
+    );
+    expect(output.text.endsWith("120 items for the licence.")).toBe(true);
+    expect(output.text).not.toContain("100, 20");
+  });
+
   it("keeps the run out of the cut when a protected span sits past it", () => {
     // The chunker walks the span list and stops at the first span that starts
     // past the cut, so the runs have to be in the same start order as the

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isSpokenNumberWord,
   normalizeSpokenForms,
+  spokenNumberRuns,
 } from "./inverse-text-normalization.utils";
 
 describe("normalizeSpokenForms", () => {
@@ -308,5 +309,31 @@ describe("normalizeSpokenForms", () => {
     expect(
       normalizeSpokenForms("we have twenty five units in the warehouse"),
     ).toBe("we have 25 units in the warehouse");
+  });
+});
+
+describe("spokenNumberRuns", () => {
+  it("keeps a comma-separated quantity in one run", () => {
+    // The cardinal reader strips the comma and writes 120, so a cut between
+    // "hundred," and "twenty" would leave 100 in one chunk and 20 in the next.
+    const text = "one hundred, twenty items";
+    expect(spokenNumberRuns(text)).toEqual([{ start: 0, end: 19 }]);
+  });
+
+  it("ends the run at a sentence boundary", () => {
+    const text = "twenty. Twenty five";
+    expect(spokenNumberRuns(text)).toEqual([
+      { start: 0, end: 6 },
+      { start: 8, end: 19 },
+    ]);
+  });
+
+  it("does not join a plain number pair with no scale word", () => {
+    // The parser reads "and" as a join only after a scale word, so "twenty and
+    // three" is never one number and a cut between them corrupts nothing.
+    expect(spokenNumberRuns("twenty and three")).toEqual([
+      { start: 0, end: 6 },
+      { start: 11, end: 16 },
+    ]);
   });
 });

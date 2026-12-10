@@ -552,31 +552,51 @@ const isNumberToken = (word: string): boolean => {
 /** "and" joins a scale to its remainder, and is never a run on its own. */
 const isJoiningToken = (word: string): boolean => word.toLowerCase() === "and";
 
+/** A whitespace or non-whitespace segment with its offset in the text. */
+type OffsetSegment = Segment & { start: number };
+
+const offsetSegments = (text: string): OffsetSegment[] =>
+  [...text.matchAll(/\S+|\s+/g)].map((match) => ({
+    text: match[0],
+    isSpace: /^\s+$/.test(match[0]),
+    start: match.index ?? 0,
+  }));
+
 /**
  * Ranges of adjacent spoken number words, which the cardinal rules read as one
  * number. A chunk boundary inside a run splits it: "twenty" becomes "20" in one
  * chunk and "three" stays a word in the next, and no later pass can join them
  * because a number already written is not read again.
+ *
+ * The run is read with `collectNumberRun`, the same reader the cardinal rules
+ * use, so a separator the parser accepts is a separator the chunker protects.
+ * Read with a plain number-word test instead, "one hundred, twenty items" ended
+ * its run at "hundred," and a cut there wrote "100, 20 items".
  */
 export const spokenNumberRuns = (
   text: string,
 ): Array<{ start: number; end: number }> => {
+  const segments = offsetSegments(text);
   const runs: Array<{ start: number; end: number }> = [];
-  let open: { start: number; end: number } | null = null;
-  for (const match of text.matchAll(/\S+/g)) {
-    const word = match[0];
-    const start = match.index ?? 0;
-    const end = start + word.length;
-    if (isNumberToken(word)) {
-      if (open === null) open = { start, end };
-      else open.end = end;
+  let index = 0;
+  while (index < segments.length) {
+    if (segments[index].isSpace) {
+      index += 1;
       continue;
     }
-    if (open !== null && isJoiningToken(word)) continue;
-    if (open !== null) runs.push(open);
-    open = null;
+    const run = collectNumberRun(segments, index);
+    if (run.words.length === 0) {
+      index += 1;
+      continue;
+    }
+    const first = segments[index];
+    const last = segments[run.lastTokenIndex];
+    runs.push({
+      start: first.start,
+      end: last.start + numberTokenText(last.text).length,
+    });
+    index = run.lastTokenIndex + 1;
   }
-  if (open !== null) runs.push(open);
   return runs;
 };
 
