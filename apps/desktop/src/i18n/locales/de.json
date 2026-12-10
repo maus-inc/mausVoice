@@ -1236,7 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "Die Online-Stilantwort war unbrauchbar. Das Originaltranskript ist in dieser Sitzung verfügbar, wurde aber nicht im Verlauf gespeichert.",
   "the_original_transcript_was_saved_because_the_online_styling": "Das Originaltranskript wurde gespeichert, da die Online-Stilantwort unbrauchbar war.",
   "the_post_processing_provider_returned_an_error": "der Nachbearbeitungsanbieter einen Fehler zurückgegeben hat",
-  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
+  "the_preview_stops_at_limit_characters": "Die Vorschau endet bei {limit} Zeichen.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "Der Prompt läuft bei jedem Nachbearbeitungsdurchlauf als Stil-Anweisung, mit Ihrer Kategorie, Länge und Ihrem Beispiel als ergänzende Vorgabe. Halten Sie ihn unter einem Absatz, damit er günstig und vorhersehbar bleibt.",
   "the_provider_could_not_be_reached": "der Anbieter nicht erreichbar war",
   "the_provider_rate_limit_was_reached": "das Ratenlimit des Anbieters erreicht wurde",

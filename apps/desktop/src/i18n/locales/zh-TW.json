@@ -1236,7 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "線上潤飾回覆無法使用。原始轉錄文字可在本工作階段中查看，但未儲存至歷史記錄。",
   "the_original_transcript_was_saved_because_the_online_styling": "線上潤飾回覆無法使用，因此已儲存原始轉錄文字。",
   "the_post_processing_provider_returned_an_error": "後處理供應商傳回錯誤",
-  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
+  "the_preview_stops_at_limit_characters": "預覽最多顯示 {limit} 個字元。",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "此提示詞會在每次後處理時作為樣式指令執行，並附加您的類別、長度和範例作為指引。請控制在一段以內，以保持成本低且行為可預期。",
   "the_provider_could_not_be_reached": "無法連線至供應商",
   "the_provider_rate_limit_was_reached": "已達到供應商的速率限制",

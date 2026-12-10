@@ -1236,7 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "La respuesta de estilo en línea no se pudo usar. La transcripción original está disponible en esta sesión, pero no se guardó en el Historial.",
   "the_original_transcript_was_saved_because_the_online_styling": "La transcripción original se guardó porque no se pudo usar la respuesta de estilo en línea.",
   "the_post_processing_provider_returned_an_error": "el proveedor de posprocesamiento devolvió un error",
-  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
+  "the_preview_stops_at_limit_characters": "La vista previa se detiene en {limit} caracteres.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "El prompt se usa como instrucción de estilo en cada pasada de posprocesamiento, con tu categoría, longitud y ejemplo añadidos como orientación. Que no supere un párrafo para que siga siendo económico y predecible.",
   "the_provider_could_not_be_reached": "no se pudo contactar con el proveedor",
   "the_provider_rate_limit_was_reached": "se alcanzó el límite de solicitudes del proveedor",

@@ -1236,7 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "La risposta di formattazione online non era utilizzabile. La trascrizione originale è disponibile in questa sessione, ma non è stata salvata nella Cronologia.",
   "the_original_transcript_was_saved_because_the_online_styling": "La trascrizione originale è stata salvata perché la risposta di formattazione online non era utilizzabile.",
   "the_post_processing_provider_returned_an_error": "il provider di post-elaborazione ha restituito un errore",
-  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
+  "the_preview_stops_at_limit_characters": "L’anteprima si ferma a {limit} caratteri.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "Il prompt viene eseguito come istruzione di stile a ogni passaggio di post-elaborazione, con categoria, lunghezza ed esempio aggiunti come guida. Tienilo sotto un paragrafo per mantenerlo economico e prevedibile.",
   "the_provider_could_not_be_reached": "non è stato possibile raggiungere il provider",
   "the_provider_rate_limit_was_reached": "è stato raggiunto il limite di richieste del provider",
