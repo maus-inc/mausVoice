@@ -236,18 +236,29 @@ type Chunk = {
  * cut moves to the start of the span, or past its end when the span opened at or
  * before the chunk start, which is the only case where a span can be longer than
  * the window.
+ *
+ * Spans arrive sorted by start. Overlapping spans are read as the one interval
+ * they cover, because a cut moved to the start of the later span would otherwise
+ * land inside the earlier one and split it anyway.
  */
 const keepCutOutsideSpans = (
   cut: number,
   start: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
 ): number => {
-  // Spans arrive sorted by start, because `findProtectedSpans` merges them in
-  // order, so the first one at or past the cut ends the search.
-  for (const span of spans) {
-    if (span.start >= cut) break;
-    if (span.end <= cut) continue;
-    return span.start > start ? span.start : Math.max(span.end, cut);
+  let index = 0;
+  while (index < spans.length) {
+    const span = spans[index];
+    let end = span.end;
+    let next = index + 1;
+    while (next < spans.length && spans[next].start < end) {
+      end = Math.max(end, spans[next].end);
+      next += 1;
+    }
+    if (span.start < cut && cut < end) {
+      return span.start > start ? span.start : Math.max(end, cut);
+    }
+    index = next;
   }
   return cut;
 };

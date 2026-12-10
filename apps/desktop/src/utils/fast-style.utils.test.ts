@@ -1231,6 +1231,29 @@ describe("a chunk boundary carries the kind of cut that made it", () => {
   });
 });
 
+describe("a chunk cut stays outside overlapping protected spans", () => {
+  // A cut moved to the start of the later span used to land inside the earlier
+  // one, so the term the earlier span protects was split at the seam anyway.
+  it("reads two overlapping spans as the one interval they cover", () => {
+    const text = "a".repeat(FAST_STYLE_MAX_INPUT_CHARS + 200);
+    const spans = [
+      { start: 14000, end: 14900 },
+      { start: 14800, end: 15200 },
+    ];
+
+    const chunks = splitIntoChunks(text, spans);
+
+    let boundary = 0;
+    for (const chunk of chunks) {
+      boundary += chunk.text.length;
+      expect(
+        spans.some((span) => span.start < boundary && boundary < span.end),
+      ).toBe(false);
+    }
+    expect(chunks[0].text.length).toBe(14000);
+  });
+});
+
 describe("an oversized link keeps the mark that follows it", () => {
   it("does not put a space in front of the closing mark", () => {
     const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
