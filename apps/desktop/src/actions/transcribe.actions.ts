@@ -1366,11 +1366,16 @@ const applyPostProcessing = async (
     state,
     input.dictationLanguage,
   );
-  const tone = getToneById(state, toneId);
+  // The keyboard read above awaits, and the person can switch the mode to Off
+  // while it runs. Deciding the route from the state captured before that
+  // await would send the transcript to a provider after an explicit Off, so the
+  // route and everything it feeds read the settings as they are now.
+  const current = getAppState();
+  const tone = getToneById(current, toneId);
   const routed = applyPreProviderRoute(
     tone,
     { rawTranscript, toneId, dictationLanguage, onPolishStart },
-    state,
+    current,
     metadata,
     warnings,
   );
@@ -1384,7 +1389,7 @@ const applyPostProcessing = async (
   if (!gen.repo) {
     return applyNoProviderFallback(
       { rawTranscript, toneId, dictationLanguage, onPolishStart },
-      state,
+      current,
       metadata,
       warnings,
     );
@@ -1392,14 +1397,14 @@ const applyPostProcessing = async (
   onPolishStart?.();
   const shortInput = applyShortInputRoute(
     { rawTranscript, toneId, dictationLanguage },
-    state,
+    current,
     metadata,
     warnings,
   );
   if (shortInput !== null) return shortInput;
 
   return await runPostProcessingRequest({
-    state,
+    state: current,
     rawTranscript,
     toneId,
     toneName: tone?.name ?? null,

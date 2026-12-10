@@ -146,6 +146,28 @@ describe("findProtectedSpans", () => {
     expect(spans[0].kinds).toEqual(["file-path"]);
   });
 
+  it("carries an escaped quote inside the passage", () => {
+    const text = 'he said "call me \\"tomorrow\\" at noon" and left';
+    const spans = findProtectedSpans(text, []).map((span) =>
+      text.slice(span.start, span.end),
+    );
+
+    // The escaped quote used to end the span, which left "tomorrow" open to
+    // the spelling rules.
+    expect(spans).toContain('"call me \\"tomorrow\\" at noon"');
+    expect(spans).not.toContain('"call me \\"');
+  });
+
+  it("carries an escaped quote inside a single-quoted phrase", () => {
+    const text = "he called it 'the \\'big\\' one' and left";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("'the \\'big\\' one'");
+  });
+
   it("protects a single-quoted phrase", () => {
     const text = "he called it 'the big one' and left";
 

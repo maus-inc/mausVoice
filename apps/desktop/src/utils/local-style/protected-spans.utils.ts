@@ -172,12 +172,14 @@ const singleQuotedSpans = (
       if (opensPhrase(text, index)) open = index;
       continue;
     }
-    // A quote with a letter or digit after it is an apostrophe inside the
-    // phrase, as in "don't", so the phrase carries on.
-    if (LETTER_OR_DIGIT.test(next) === false) {
-      if (closesPhrase(next)) spans.push({ start: open, end: index + 1 });
-      open = -1;
+    // A quote behind a backslash is escaped and belongs to the passage, and a
+    // quote with a letter or digit after it is an apostrophe inside the
+    // phrase, as in "don't", so either way the phrase carries on.
+    if (text.charAt(index - 1) === "\\" || LETTER_OR_DIGIT.test(next)) {
+      continue;
     }
+    if (closesPhrase(next)) spans.push({ start: open, end: index + 1 });
+    open = -1;
   }
   return spans;
 };
@@ -296,8 +298,11 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
   // No length cap. A quoted passage longer than the cap was left to the
   // spelling and grammar rules, which rewrote words the speaker quoted. The
-  // dictation itself is bounded, so the quote cannot run away.
-  { kind: "quoted", pattern: /"[^"\n]+"/gu },
+  // dictation itself is bounded, so the quote cannot run away. An escaped
+  // quote is part of the passage rather than its end, so the words after it
+  // stay protected; a stray backslash before the closing quote widens the span
+  // instead, and leaving quoted words alone is the lesser failure.
+  { kind: "quoted", pattern: /"(?:[^"\\\n]|\\.)+"/gu },
   // The opening mark is excluded from the body too, so a run of opening marks
   // does not give the engine a start whose scan runs to the end of the text.
   { kind: "quoted", pattern: /“[^“”\n]+”/gu },
@@ -361,6 +366,29 @@ const TRAILING_PUNCTUATION = ".,;:!?";
 const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
   new Set<ProtectedSpanKind>(["url", "file-path"]);
 
+const DICTIONARY_TERM_PATTERNS = new Map<string, RegExp>();
+const DICTIONARY_TERM_PATTERN_CAP = 4000;
+
+/**
+ * One compiled pattern per term, because a rule that touches protected text
+ * asked for the whole vocabulary and compiling it again each time cost more
+ * than the scan itself. `matchAll` clones the pattern, so a cached instance
+ * never carries a `lastIndex` between calls.
+ */
+const dictionaryTermPattern = (term: string): RegExp => {
+  const cached = DICTIONARY_TERM_PATTERNS.get(term);
+  if (cached) return cached;
+  if (DICTIONARY_TERM_PATTERNS.size >= DICTIONARY_TERM_PATTERN_CAP) {
+    DICTIONARY_TERM_PATTERNS.clear();
+  }
+  const pattern = new RegExp(
+    String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`,
+    "giu",
+  );
+  DICTIONARY_TERM_PATTERNS.set(term, pattern);
+  return pattern;
+};
+
 const dictionaryTermSpans = (
   text: string,
   terms: readonly string[],
@@ -368,10 +396,7 @@ const dictionaryTermSpans = (
   const spans: ProtectedSpan[] = [];
   for (const term of terms) {
     if (term.length < 2) continue;
-    const pattern = new RegExp(
-      String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`,
-      "giu",
-    );
+    const pattern = dictionaryTermPattern(term);
     for (const match of text.matchAll(pattern)) {
       if (match.index === undefined) continue;
       spans.push({

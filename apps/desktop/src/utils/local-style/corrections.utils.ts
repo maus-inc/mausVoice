@@ -77,9 +77,26 @@ const overlapsKind = (
   kinds: ReadonlySet<ProtectedSpanKind>,
 ): boolean => overlapsProtectedSpanOfKind(start, end, kinds, spans);
 
+/**
+ * Protected spans, computed at most once and only when a rule has an edit to
+ * test against them. A rule that finds nothing cannot overlap a span, and most
+ * rules find nothing in a given dictation, so an eager pass rebuilt the spans
+ * for every rule in the list.
+ */
+const lazyProtectedSpans = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): (() => readonly ProtectedSpan[]) => {
+  let spans: ProtectedSpan[] | undefined;
+  return () => {
+    spans ??= findProtectedSpans(text, dictionaryTerms);
+    return spans;
+  };
+};
+
 const collectPatternEdits = (
   text: string,
-  spans: readonly ProtectedSpan[],
+  spans: () => readonly ProtectedSpan[],
   rule: PatternRule,
 ): LocalEdit[] => {
   const edits: LocalEdit[] = [];
@@ -91,7 +108,7 @@ const collectPatternEdits = (
       ? rule.extendStart(text, match.index)
       : match.index;
     const end = match.index + match[0].length;
-    if (!rule.allowProtected && overlapsProtectedSpan(start, end, spans)) {
+    if (!rule.allowProtected && overlapsProtectedSpan(start, end, spans())) {
       continue;
     }
     const replacement = rule.replacement(match);
@@ -123,7 +140,7 @@ const applyRule = (
 ): string => {
   const result = applyLocalEdits(
     text,
-    collectPatternEdits(text, findProtectedSpans(text, dictionaryTerms), rule),
+    collectPatternEdits(text, lazyProtectedSpans(text, dictionaryTerms), rule),
     floor ?? localStyleConfidenceFloor(strictness, rule.category),
   );
   if (trace && result.applied.length > 0) trace.push(rule.ruleId);
@@ -453,13 +470,13 @@ const runSelfCorrectionRules = (
   let out = text;
   const floor = localStyleConfidenceFloor(strictness, "self-correction");
   for (const rule of SELF_CORRECTION_RULES) {
-    const spans = findProtectedSpans(out, dictionaryTerms);
+    const spans = lazyProtectedSpans(out, dictionaryTerms);
     const edits = collectPatternEdits(out, spans, rule).filter(
       (edit) =>
         !overlapsKind(
           edit.start,
           edit.end,
-          spans,
+          spans(),
           SELF_CORRECTION_PROTECTED_KINDS,
         ),
     );

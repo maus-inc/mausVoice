@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { setAppState } from "../store";
+import { produceAppState, setAppState } from "../store";
 import { getDefaultSystemTones, VERBATIM_TONE_ID } from "../utils/tone.utils";
 import { KEYBOARD_LAYOUT_LANGUAGE } from "../utils/language.utils";
 import { LOCAL_USER_ID } from "../utils/user.utils";
@@ -104,6 +104,53 @@ describe("local-only post-processing", () => {
     expect(result.metadata.postProcessMode).toBe("local");
     expect(result.transcript).not.toBe(LONG_DICTATION);
     expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("honours Off switched while the keyboard read is pending", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.userById[LOCAL_USER_ID] = {
+        id: LOCAL_USER_ID,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        name: "Tester",
+        onboarded: true,
+        playInteractionChime: true,
+        hasFinishedTutorial: true,
+        wordsThisMonth: 0,
+        wordsTotal: 0,
+        stylingMode: "manual",
+        selectedToneId: "default",
+        activeToneIds: ["default"],
+        preferredLanguage: KEYBOARD_LAYOUT_LANGUAGE,
+      };
+    });
+    let releaseKeyboard: (value: string) => void = () => {};
+    invokeMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseKeyboard = resolve;
+        }),
+    );
+
+    const pending = postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+    });
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalled());
+
+    // The take started in API mode, so the route is decided after the keyboard
+    // read resolves. Off arriving in that window must still win.
+    produceAppState((draft) => {
+      draft.settings.aiPostProcessing.mode = "none";
+    });
+    releaseKeyboard("en");
+    const result = await pending;
+
+    // Off runs the on-device engine and never builds a provider client.
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.metadata.postProcessMode).toBe("fast");
   });
 
   it("styles a long dictation without calling the provider", async () => {
