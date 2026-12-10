@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -35,9 +35,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -67,6 +71,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -83,6 +89,7 @@ import kotlin.math.sin
 fun MvScaffold(
     title: String,
     subtitle: String? = null,
+    eyebrow: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
@@ -91,16 +98,16 @@ fun MvScaffold(
     val colors = mvColors()
     Scaffold(
         containerColor = colors.level0,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
                     .padding(
-                        start = if (onBack != null) MvSpacing.xs else MvSpacing.lg,
-                        end = MvSpacing.sm,
-                        top = MvSpacing.sm,
-                        bottom = MvSpacing.sm,
+                        start = if (onBack != null) MvSpacing.xs else MvSpacing.gutter,
+                        end = MvSpacing.gutter,
+                        top = MvSpacing.md,
+                        bottom = MvSpacing.md,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
@@ -115,9 +122,17 @@ fun MvScaffold(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    if (eyebrow != null) {
+                        Text(
+                            text = eyebrow.uppercase(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -144,19 +159,26 @@ fun MvScaffold(
 fun MvScreen(
     title: String,
     subtitle: String? = null,
+    eyebrow: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    MvScaffold(title = title, subtitle = subtitle, onBack = onBack, actions = actions) { padding ->
+    MvScaffold(
+        title = title,
+        subtitle = subtitle,
+        eyebrow = eyebrow,
+        onBack = onBack,
+        actions = actions,
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = MvSpacing.lg)
-                .padding(top = MvSpacing.xs, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.xl),
+                .padding(horizontal = MvSpacing.gutter)
+                .padding(top = MvSpacing.xs, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.section),
         ) {
             content()
             Spacer(modifier = Modifier.height(MvSpacing.sm))
@@ -183,7 +205,7 @@ fun MvBrandMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
 }
 
 @Composable
-fun MvBrandLockup(modifier: Modifier = Modifier, markSize: androidx.compose.ui.unit.Dp = 34.dp) {
+fun MvBrandLockup(modifier: Modifier = Modifier, markSize: androidx.compose.ui.unit.Dp = 30.dp) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -212,7 +234,7 @@ fun MvSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = title,
+            text = title.uppercase(),
             style = MaterialTheme.typography.labelMedium,
             color = colors.textSecondary,
         )
@@ -240,16 +262,15 @@ fun MvStat(value: String, label: String, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 24.sp,
                 fontFeatureSettings = "tnum",
             ),
             color = colors.textPrimary,
             maxLines = 1,
         )
         Text(
-            text = label,
+            text = label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
             maxLines = 1,
@@ -333,9 +354,13 @@ fun MvDivider() {
 }
 
 @Composable
-fun MvSectionLabel(text: String, modifier: Modifier = Modifier) {
+fun MvSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    uppercase: Boolean = true,
+) {
     Text(
-        text = text,
+        text = if (uppercase) text.uppercase() else text,
         style = MaterialTheme.typography.labelMedium,
         color = mvColors().textSecondary,
         modifier = modifier.padding(horizontal = MvSpacing.xs),
@@ -355,7 +380,7 @@ fun MvSettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 60.dp)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -363,7 +388,7 @@ fun MvSettingsRow(
                     Modifier
                 },
             )
-            .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
+            .padding(horizontal = MvSpacing.lg, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
     ) {
@@ -418,14 +443,14 @@ fun MvToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 64.dp)
             .toggleable(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm),
+            .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
     ) {
@@ -541,10 +566,11 @@ private fun MvButtonBase(
 fun MvTextButton(
     text: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     color: Color? = null,
 ) {
-    TextButton(onClick = onClick, enabled = enabled) {
+    TextButton(onClick = onClick, modifier = modifier, enabled = enabled) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
@@ -570,8 +596,10 @@ fun MvTextField(
     enabled: Boolean = true,
     keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
     leadingIcon: @Composable (() -> Unit)? = null,
+    containerColor: Color? = null,
 ) {
     val colors = mvColors()
+    val fieldContainer = containerColor ?: colors.level1
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -591,9 +619,9 @@ fun MvTextField(
             keyboardType = keyboardType,
         ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.level1,
-            unfocusedContainerColor = colors.level1,
-            disabledContainerColor = colors.level1,
+            focusedContainerColor = fieldContainer,
+            unfocusedContainerColor = fieldContainer,
+            disabledContainerColor = fieldContainer,
             focusedBorderColor = colors.textPrimary,
             unfocusedBorderColor = colors.hairline,
             disabledBorderColor = colors.hairline,
@@ -628,7 +656,7 @@ fun MvStatusPill(text: String, active: Boolean, modifier: Modifier = Modifier) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
+                color = if (active) colors.textPrimary else colors.textSecondary,
             )
         }
     }
@@ -687,6 +715,82 @@ fun MvDetailRow(label: String, value: String) {
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1.1f),
         )
+    }
+}
+
+@Composable
+fun MvEyebrow(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        color = mvColors().textSecondary,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun MvRecordButton(
+    recording: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = mvColors()
+    val pulseScale = if (recording) {
+        val pulse = rememberInfiniteTransition(label = "record-pulse")
+        val scale by pulse.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1100, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "record-pulse-scale",
+        )
+        scale
+    } else {
+        1f
+    }
+    Box(
+        modifier = modifier.size(112.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .scale(pulseScale)
+                .border(1.dp, colors.hairline, CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(colors.textPrimary)
+                .clickable(enabled = !busy, role = Role.Button, onClick = onClick)
+                .semantics {
+                    contentDescription = when {
+                        recording -> "Stop dictation"
+                        busy -> "Working"
+                        else -> "Start dictation"
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(34.dp),
+                    color = colors.level0,
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
+                    contentDescription = null,
+                    tint = colors.level0,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+        }
     }
 }
 
@@ -901,7 +1005,7 @@ private fun MvWaveformCanvas(
     bars: Int,
     modifier: Modifier,
 ) {
-    Canvas(modifier = modifier.fillMaxWidth().height(44.dp)) {
+    Canvas(modifier = modifier.fillMaxWidth()) {
         val gap = 3.dp.toPx()
         val barWidth = 2.5f.dp.toPx()
         val slot = barWidth + gap

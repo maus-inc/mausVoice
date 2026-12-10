@@ -10,9 +10,11 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,10 +37,10 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,9 +61,9 @@ import androidx.core.content.ContextCompat
 import com.mausvoice.mobile.ui.components.MvAccessibilityDisclosureDialog
 import com.mausvoice.mobile.ui.components.MvBrandLockup
 import com.mausvoice.mobile.ui.components.MvBrandMark
+import com.mausvoice.mobile.ui.components.MvEyebrow
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
-import com.mausvoice.mobile.ui.components.MvSecondaryButton
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.rememberResumeTick
 import com.mausvoice.mobile.ui.theme.MvSpacing
@@ -94,23 +98,38 @@ fun OnboardingScreen(
             .background(colors.level0)
             .safeDrawingPadding()
             .padding(horizontal = MvSpacing.xl, vertical = MvSpacing.xl),
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xl)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MvBrandLockup(markSize = 28.dp)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                MvBrandLockup(markSize = 30.dp)
                 StepProgress(step = step)
+                Text(
+                    text = "${step + 1} of 3",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
             }
-            Crossfade(
-                targetState = step,
-                animationSpec = tween(durationMillis = 180),
-                label = "onboarding-step",
-            ) { current ->
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xl)) {
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = MvSpacing.xl),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            item {
+                Crossfade(
+                    targetState = step,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "onboarding-step",
+                ) { current ->
+                    Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.lg)) {
+                    MvEyebrow(eyebrowFor(current))
                     Text(
                         text = titleFor(current),
                         style = MaterialTheme.typography.displayMedium,
@@ -140,6 +159,10 @@ fun OnboardingScreen(
                         1 -> PermissionsPanel(
                             microphoneGranted = microphoneGranted,
                             accessibilityGranted = accessibilityGranted,
+                            onRequestMicrophone = {
+                                microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onOpenAccessibility = { showAccessibilityDisclosure = true },
                         )
                         else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
                             DesktopDiagram()
@@ -160,22 +183,12 @@ fun OnboardingScreen(
                 }
             }
         }
+    }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            if (step == 1) {
-                if (!microphoneGranted) {
-                    MvSecondaryButton(
-                        text = "Allow microphone",
-                        onClick = { microphoneRequest.launch(Manifest.permission.RECORD_AUDIO) },
-                    )
-                }
-                if (!accessibilityGranted) {
-                    MvSecondaryButton(
-                        text = "Open accessibility settings",
-                        onClick = { showAccessibilityDisclosure = true },
-                    )
-                }
-            }
+        Column(
+            modifier = Modifier.padding(top = MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        ) {
             MvPrimaryButton(
                 text = if (step == 2) "Start using mausVoice" else "Continue",
                 onClick = {
@@ -283,7 +296,17 @@ private fun KeyboardDiagram() {
                         )
                     }
                 }
-                MvBrandMark(size = 44.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    MvBrandMark(size = 40.dp)
+                    Text(
+                        text = "Control",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(2) { row ->
@@ -349,19 +372,26 @@ private fun OnboardingFact(
 }
 
 @Composable
-private fun PermissionsPanel(microphoneGranted: Boolean, accessibilityGranted: Boolean) {
+private fun PermissionsPanel(
+    microphoneGranted: Boolean,
+    accessibilityGranted: Boolean,
+    onRequestMicrophone: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+) {
     MvGroup {
         PermissionLine(
             title = "Microphone",
             body = "Only while you record",
             granted = microphoneGranted,
             icon = Icons.Outlined.Mic,
+            onClick = onRequestMicrophone,
         )
         PermissionLine(
             title = "Accessibility service",
             body = "Only for the floating control and insertion",
             granted = accessibilityGranted,
             icon = Icons.Outlined.Accessibility,
+            onClick = onOpenAccessibility,
         )
     }
 }
@@ -438,11 +468,14 @@ private fun PermissionLine(
     granted: Boolean,
     body: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
 ) {
     val colors = mvColors()
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable(enabled = !granted, role = Role.Button, onClick = onClick)
             .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
@@ -466,17 +499,27 @@ private fun PermissionLine(
                 color = colors.textSecondary,
             )
         }
-        Icon(
-            imageVector = if (granted) {
-                Icons.Outlined.CheckCircle
-            } else {
-                Icons.Outlined.RadioButtonUnchecked
-            },
-            contentDescription = if (granted) "Allowed" else "Not allowed",
-            tint = if (granted) colors.textPrimary else colors.textDisabled,
-            modifier = Modifier.size(20.dp),
-        )
+        if (granted) {
+            Icon(
+                imageVector = Icons.Outlined.CheckCircle,
+                contentDescription = "Allowed",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            Text(
+                text = "Required",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
     }
+}
+
+private fun eyebrowFor(step: Int): String = when (step) {
+    0 -> "Welcome"
+    1 -> "Permissions"
+    else -> "Desktop"
 }
 
 private fun titleFor(step: Int): String = when (step) {

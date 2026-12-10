@@ -1,6 +1,7 @@
 package com.mausvoice.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,7 +64,7 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(0) }
+    var filter by remember { mutableIntStateOf(0) }
     val allEntries = viewModel.history
     val now = LocalDate.now()
     val zone = ZoneId.systemDefault()
@@ -80,52 +82,48 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
 
     MvScaffold(
         title = "History",
+        eyebrow = "Library",
         subtitle = "${allEntries.size} transcripts · ${formatCount(totalWords)} words",
         onBack = onBack,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(
-                start = MvSpacing.lg,
-                end = MvSpacing.lg,
-                top = MvSpacing.xs,
-                bottom = 40.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-        ) {
-            item(key = "search") {
-                MvTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = "Search transcripts",
-                    placeholder = "Search the words you said",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            tint = mvColors().textSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                )
-            }
-            item(key = "filters") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = MvSpacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-                ) {
-                    filters.forEachIndexed { index, label ->
-                        MvFilterPill(
-                            text = label,
-                            selected = filter == index,
-                            onClick = { filter = index },
-                        )
-                    }
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            MvTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = "Search transcripts",
+                placeholder = "Search the words you said",
+                modifier = Modifier.padding(start = MvSpacing.lg, end = MvSpacing.lg, top = MvSpacing.xs),
+                containerColor = mvColors().level0,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = mvColors().textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MvSpacing.lg)
+                    .padding(top = MvSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+            ) {
+                filters.forEachIndexed { index, label ->
+                    MvFilterPill(
+                        text = label,
+                        selected = filter == index,
+                        onClick = { filter = index },
+                    )
                 }
             }
             if (filtered.isEmpty()) {
-                item(key = "empty") {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     MvEmptyState(
                         title = if (query.isBlank() && filter == 0) {
                             "No transcripts yet"
@@ -141,35 +139,46 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                     )
                 }
             } else {
-                grouped.forEach { (label, dayEntries) ->
-                    item(key = "header-$label") {
-                        MvSectionLabel(label, modifier = Modifier.padding(top = MvSpacing.md))
-                    }
-                    item(key = "group-$label") {
-                        MvGroup {
-                            dayEntries.forEachIndexed { index, entry ->
-                                if (index > 0) MvDivider()
-                                HistoryRow(
-                                    entry = entry,
-                                    onCopy = {
-                                        clipboard.setText(AnnotatedString(entry.text))
-                                        scope.launch { snackbar.showSnackbar("Copied transcript") }
-                                    },
-                                    onDelete = {
-                                        viewModel.deleteHistoryEntry(entry.id)
-                                        scope.launch {
-                                            val result = snackbar.showSnackbar(
-                                                message = "Transcript deleted",
-                                                actionLabel = "Undo",
-                                                withDismissAction = true,
-                                                duration = SnackbarDuration.Long,
-                                            )
-                                            if (result == SnackbarResult.ActionPerformed) {
-                                                viewModel.restoreHistoryEntry(entry)
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = MvSpacing.lg,
+                        end = MvSpacing.lg,
+                        top = MvSpacing.md,
+                        bottom = 40.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    grouped.forEach { (label, dayEntries) ->
+                        item(key = "header-$label") {
+                            MvSectionLabel(label, modifier = Modifier.padding(top = MvSpacing.md), uppercase = false)
+                        }
+                        item(key = "group-$label") {
+                            MvGroup {
+                                dayEntries.forEachIndexed { index, entry ->
+                                    if (index > 0) MvDivider()
+                                    HistoryRow(
+                                        entry = entry,
+                                        onCopy = {
+                                            clipboard.setText(AnnotatedString(entry.text))
+                                            scope.launch { snackbar.showSnackbar("Copied transcript") }
+                                        },
+                                        onDelete = {
+                                            viewModel.deleteHistoryEntry(entry.id)
+                                            scope.launch {
+                                                val result = snackbar.showSnackbar(
+                                                    message = "Transcript deleted",
+                                                    actionLabel = "Undo",
+                                                    withDismissAction = true,
+                                                    duration = SnackbarDuration.Long,
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    viewModel.restoreHistoryEntry(entry)
+                                                }
                                             }
-                                        }
-                                    },
-                                )
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

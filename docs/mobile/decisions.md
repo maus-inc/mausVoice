@@ -65,3 +65,11 @@ Each entry records a decision, the evidence, the alternatives, the impact and ho
 - Alternatives: Material 3 dynamic colour, a separate Android-only type scale, or a WebView shell. Dynamic colour would break brand contrast and the desktop match.
 - Impact: the Android app ships a display face it previously did not bundle. TAN Paradiso is WOFF2 in the shared package, so the Android resource is a TTF conversion of the same Regular style.
 - Reversal: switch `MvTypography` back to Satoshi and delete the TTF. The layouts do not depend on the display face.
+
+## 2026-12-09: Polish pass on the Android surfaces
+
+- Decision: the Writing styles screen saves from the top bar, every preset shows a radio affordance, empty states center in the remaining content area, and Settings uses the "System" eyebrow so the "App" section label stays unique.
+- Evidence: the screen captures show the old Save button below the fold on a 1080x2280 phone, five preset rows with no selection affordance, and empty states pinned to the top of a mostly empty column. The new captures show Save beside the title, a radio circle on every preset, centered History and Chat empty states, and a single "SYSTEM" eyebrow above "Settings".
+- Alternatives: keep the bottom Save button and reduce the prompt height, use a chevron on the preset rows, or leave the empty states top-aligned. The bottom button still needs a scroll on smaller screens, a chevron implies navigation rather than selection, and a top-aligned empty state leaves a larger void than the centered one.
+- Impact: the primary action is reachable without scrolling, the preset list reads as a single-choice control, and the empty screens balance their content. No persisted state or navigation changed.
+- Reversal: move the Save action back into the scrolling column, replace the radio icons with a check shown only for the active preset, and remove the center alignment wrappers in `HistoryScreen.kt` and `ChatScreen.kt`.

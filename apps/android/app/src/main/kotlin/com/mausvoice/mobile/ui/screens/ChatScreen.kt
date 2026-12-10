@@ -2,6 +2,7 @@ package com.mausvoice.mobile.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,7 +59,8 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScaffold(
         title = "Chat",
-        subtitle = "Replies use the provider and model from Settings",
+        eyebrow = "Companion",
+        subtitle = "Replies use your provider and model",
         onBack = onBack,
         actions = {
             TextButton(onClick = { viewModel.clearChat() }) {
@@ -67,40 +69,44 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                state = listState,
-                contentPadding = PaddingValues(MvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                if (messages.isEmpty()) {
-                    item {
-                        MvEmptyState(
-                            title = "A quiet chat",
-                            body = "Ask for a rewrite, a summary or a draft. Messages stay on this phone and sync with your desktop when the link is on.",
-                        )
+            if (messages.isEmpty() && !viewModel.chatBusy) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MvEmptyState(
+                        title = "A quiet chat",
+                        body = "Ask for a rewrite, a summary or a draft. Messages stay on this phone and sync with your desktop when the link is on.",
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        ChatBubble(message)
                     }
-                }
-                items(messages, key = { it.id }) { message ->
-                    ChatBubble(message)
-                }
-                if (viewModel.chatBusy) {
-                    item {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(MvSpacing.sm),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.textSecondary,
-                            )
-                            Text(
-                                "Thinking",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
+                    if (viewModel.chatBusy) {
+                        item {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(MvSpacing.sm),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.textSecondary,
+                                )
+                                Text(
+                                    "Thinking",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
                         }
                     }
                 }

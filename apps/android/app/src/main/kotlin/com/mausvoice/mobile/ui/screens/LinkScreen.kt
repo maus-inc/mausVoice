@@ -109,6 +109,7 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
 
     MvScreen(
         title = "Desktop link",
+        eyebrow = "Connection",
         subtitle = "Pair once, then stay in sync on your network",
         onBack = onBack,
     ) {
@@ -362,19 +363,20 @@ private fun PairedDesktopPanel(
         DetailRow("Address", host)
         DetailRow("Last seen", lastSeen)
         DetailRow("Allowed", scopeLabels(scopes))
-        Row(
-            modifier = Modifier.padding(top = MvSpacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MvTextButton(text = "Sync now", onClick = onSync, enabled = connected)
-            MvTextButton(text = "Copy certificate", onClick = onCopyFingerprint)
-        }
+        MvPrimaryButton(
+            text = "Sync now",
+            enabled = connected,
+            onClick = onSync,
+            modifier = Modifier.padding(top = MvSpacing.md),
+        )
+        MvTextButton(
+            text = "Copy certificate",
+            onClick = onCopyFingerprint,
+        )
         Text(
             text = "Certificate ${fingerprint.take(24)}...",
             style = MaterialTheme.typography.labelSmall,
             color = colors.textDisabled,
-            modifier = Modifier.padding(top = MvSpacing.xs),
         )
     }
 }

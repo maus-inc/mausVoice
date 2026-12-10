@@ -66,6 +66,7 @@ fun DictionaryScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Dictionary",
+        eyebrow = "Vocabulary",
         subtitle = "Words and replacements used after transcription",
         onBack = onBack,
     ) {

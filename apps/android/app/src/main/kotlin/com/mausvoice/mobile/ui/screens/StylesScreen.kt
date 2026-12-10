@@ -7,7 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,10 +24,10 @@ import androidx.compose.foundation.layout.size
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
-import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvScreen
 import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvTextField
+import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
@@ -85,10 +86,35 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(initial.postProcessingEnabled) }
     var saved by remember { mutableStateOf(false) }
 
+    fun save() {
+        viewModel.saveDictation(
+            viewModel.dictationPrefs.copy(
+                stylePrompt = prompt,
+                postProcessingEnabled = enabled,
+            ),
+        )
+        saved = true
+    }
+
     MvScreen(
         title = "Writing styles",
-        subtitle = "One prompt the rewrite model follows after dictation",
+        eyebrow = "Voice",
+        subtitle = "One prompt the rewrite model follows",
         onBack = onBack,
+        actions = {
+            MvTextButton(
+                text = "Save",
+                onClick = {
+                    viewModel.saveDictation(
+                        viewModel.dictationPrefs.copy(
+                            stylePrompt = prompt,
+                            postProcessingEnabled = enabled,
+                        ),
+                    )
+                    saved = true
+                },
+            )
+        },
     ) {
         MvSectionLabel("Presets")
         MvGroup {
@@ -121,14 +147,16 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                             color = colors.textSecondary,
                         )
                     }
-                    if (active) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = "Selected",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = if (active) {
+                            Icons.Outlined.CheckCircle
+                        } else {
+                            Icons.Outlined.RadioButtonUnchecked
+                        },
+                        contentDescription = if (active) "Selected" else "Not selected",
+                        tint = if (active) colors.textPrimary else colors.textDisabled,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
@@ -145,31 +173,22 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             placeholder = "Describe how the rewrite should sound.",
             singleLine = false,
             minLines = 5,
+            containerColor = mvColors().level0,
         )
-        MvToggleRow(
-            title = "Apply this style",
-            subtitle = "The transcript is rewritten before insertion",
-            checked = enabled,
-            onCheckedChange = {
-                enabled = it
-                saved = false
-            },
-        )
+        MvGroup {
+            MvToggleRow(
+                title = "Apply this style",
+                subtitle = "The transcript is rewritten before insertion",
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    saved = false
+                },
+            )
+        }
         MvInlineNote("The rewrite uses the chat model in Provider and model. If the rewrite fails, mausVoice inserts the raw transcript and tells you.")
         if (saved) {
             MvInlineNote("Style saved.")
         }
-        MvPrimaryButton(
-            text = "Save style",
-            onClick = {
-                viewModel.saveDictation(
-                    viewModel.dictationPrefs.copy(
-                        stylePrompt = prompt,
-                        postProcessingEnabled = enabled,
-                    ),
-                )
-                saved = true
-            },
-        )
     }
 }

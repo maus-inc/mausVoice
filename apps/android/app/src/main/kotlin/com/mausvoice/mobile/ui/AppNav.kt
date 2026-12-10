@@ -1,7 +1,19 @@
 package com.mausvoice.mobile.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
@@ -13,15 +25,18 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -40,6 +55,7 @@ import com.mausvoice.mobile.ui.screens.ProviderScreen
 import com.mausvoice.mobile.ui.screens.SettingsScreen
 import com.mausvoice.mobile.ui.screens.StylesScreen
 import com.mausvoice.mobile.ui.screens.SyncScreen
+import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
 
@@ -149,32 +165,55 @@ private fun MvBottomBar(
     onSelect: (String) -> Unit,
 ) {
     val colors = mvColors()
-    Column {
-        HorizontalDivider(color = colors.hairline, thickness = 1.dp)
-        NavigationBar(
-            containerColor = colors.level1,
-            tonalElevation = 0.dp,
-        ) {
-            topDestinations.forEach { destination ->
-                val selected = currentRoute == destination.route
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelect(destination.route) },
-                    icon = {
-                        Icon(
-                            imageVector = if (selected) destination.selectedIcon else destination.icon,
-                            contentDescription = destination.label,
+    Surface(color = colors.level0) {
+        Column {
+            HorizontalDivider(color = colors.hairline, thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = MvSpacing.xs, vertical = 6.dp),
+            ) {
+                topDestinations.forEach { destination ->
+                    val selected = currentRoute == destination.route
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = { onSelect(destination.route) },
+                            )
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (selected) 22.dp else 2.dp)
+                                .height(2.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) colors.textPrimary else Color.Transparent),
                         )
-                    },
-                    label = { Text(destination.label) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = colors.textPrimary,
-                        selectedTextColor = colors.textPrimary,
-                        indicatorColor = colors.level2,
-                        unselectedIconColor = colors.textSecondary,
-                        unselectedTextColor = colors.textSecondary,
-                    ),
-                )
+                        Spacer(modifier = Modifier.height(7.dp))
+                        Icon(
+                            imageVector = if (selected) {
+                                destination.selectedIcon
+                            } else {
+                                destination.icon
+                            },
+                            contentDescription = destination.label,
+                            tint = if (selected) colors.textPrimary else colors.textSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = destination.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) colors.textPrimary else colors.textSecondary,
+                        )
+                    }
+                }
             }
         }
     }

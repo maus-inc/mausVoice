@@ -73,6 +73,7 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Permissions",
+        eyebrow = "Access",
         subtitle = "Each one is used for one visible purpose",
         onBack = onBack,
     ) {

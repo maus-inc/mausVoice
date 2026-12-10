@@ -79,7 +79,9 @@ object MvSpacing {
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
+    val gutter = 20.dp
     val xl = 24.dp
+    val section = 28.dp
     val xxl = 32.dp
 }
 
@@ -96,36 +98,43 @@ private val MvTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = Paradiso,
         fontWeight = FontWeight.Normal,
-        fontSize = 42.sp,
-        lineHeight = 44.sp,
-        letterSpacing = (-0.6).sp,
+        fontSize = 38.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.5).sp,
     ),
     displayMedium = TextStyle(
         fontFamily = Paradiso,
         fontWeight = FontWeight.Normal,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 31.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.3).sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = Paradiso,
         fontWeight = FontWeight.Normal,
-        fontSize = 30.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.3).sp,
+        fontSize = 28.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.2).sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = Paradiso,
         fontWeight = FontWeight.Normal,
-        fontSize = 26.sp,
+        fontSize = 24.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = Satoshi,
+        fontWeight = FontWeight.Medium,
+        fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.2).sp,
+        letterSpacing = (-0.3).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = Satoshi,
         fontWeight = FontWeight.Medium,
         fontSize = 19.sp,
-        lineHeight = 24.sp,
+        lineHeight = 25.sp,
         letterSpacing = (-0.1).sp,
     ),
     titleMedium = TextStyle(
@@ -133,6 +142,12 @@ private val MvTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = Satoshi,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = Satoshi,
@@ -164,23 +179,23 @@ private val MvTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.9.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = Satoshi,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.1.sp,
+        letterSpacing = 0.2.sp,
     ),
 )
 
 private val MvShapes = Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
 )
 
 @Composable

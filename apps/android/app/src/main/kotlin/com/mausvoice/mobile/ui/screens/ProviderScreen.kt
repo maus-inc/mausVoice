@@ -2,11 +2,11 @@ package com.mausvoice.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -39,6 +40,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val providerPresets = ProviderCatalog.specs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val colors = mvColors()
@@ -65,18 +67,19 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     }
 
     MvScreen(
-        title = "Provider and model",
+        title = "Provider",
+        eyebrow = "Dictation",
         subtitle = "Bring your own transcription and rewrite provider",
         onBack = onBack,
     ) {
-        MvSectionLabel("Provider")
+        MvSectionLabel("Service")
         MvGroup {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm),
+                    .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
             ) {
                 providerPresets.forEach { preset ->
                     FilterChip(
@@ -120,6 +123,7 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 MvTextButton(
                     text = if (showKey) "Hide key" else "Show key",
                     onClick = { showKey = !showKey },
+                    modifier = Modifier.align(Alignment.End),
                 )
                 MvInlineNote("Keys stay in Android Keystore on this phone and are never synced to the desktop.")
                 MvInlineNote(

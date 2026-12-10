@@ -2,9 +2,7 @@ package com.mausvoice.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.Book
@@ -30,11 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.mausvoice.mobile.BuildConfig
-import com.mausvoice.mobile.ui.components.MvBrandMark
-import com.mausvoice.mobile.ui.components.MvCard
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScreen
@@ -57,31 +51,11 @@ fun SettingsScreen(
     val dictation = viewModel.dictationPrefs
     val overlay = viewModel.overlayPrefs
 
-    MvScreen(title = "Settings", subtitle = "Dictation, desktop and privacy") {
-        MvCard {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                MvBrandMark(size = 52.dp)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "mausVoice",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "Version ${BuildConfig.VERSION_NAME}. Your keyboard stays yours.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-        }
-
+    MvScreen(
+        title = "Settings",
+        eyebrow = "System",
+        subtitle = "Dictation, desktop and privacy",
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             MvSectionLabel("Dictation")
             MvGroup {
@@ -252,6 +226,13 @@ fun SettingsScreen(
             }
         }
 
+        Text(
+            text = "mausVoice ${BuildConfig.VERSION_NAME} · Your keyboard stays yours.",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textDisabled,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     if (showClearHistory) {
