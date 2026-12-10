@@ -439,7 +439,7 @@ describe("visible transcription loads", () => {
     staleSuccess.resolve([row("stale")]);
     await first;
     rejectStaleFailure(new Error("stale failure"));
-    await expect(second).rejects.toThrow("stale failure");
+    await expect(second).resolves.toBeUndefined();
 
     expect(mocks.state.transcriptions.transcriptionIds).toEqual(["latest"]);
     expect(mocks.state.transcriptionById.stale).toBeUndefined();

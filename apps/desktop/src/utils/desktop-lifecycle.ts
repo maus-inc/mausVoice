@@ -9,23 +9,23 @@ import { getLogger } from "./log.utils";
 export const DESKTOP_RESUME_EVENT = "desktop_resume";
 
 /**
- * Interval for the lightweight suspend-gap watchdog. It performs no I/O or
- * store updates; it only checks whether wall-clock time skipped far beyond the
- * scheduled timer delay because the OS or WebView suspended JS execution.
+ * Interval for the lightweight suspend-gap watchdog. Sixty seconds keeps timer
+ * overhead negligible while bounding worst-case wake detection latency when
+ * native OS resume events are unavailable.
  */
 export const SUSPEND_HEARTBEAT_INTERVAL_MS = 60_000;
 
 /**
  * Extra wall-clock jump beyond `SUSPEND_HEARTBEAT_INTERVAL_MS` required to
  * classify a timer wake as a genuine OS/WebView suspend rather than normal
- * background timer throttling.
+ * background timer throttling, which browsers cap far below two minutes.
  */
 export const SUSPEND_GAP_THRESHOLD_MS = 2 * 60_000;
 
 /**
  * Minimum time the document must remain hidden before returning to `visible`
- * counts as an extended-inactivity resume. Ordinary title-bar drags and quick
- * window focus switches stay far below this threshold.
+ * counts as an extended-inactivity resume. Five minutes excludes title-bar
+ * drags and short focus switches while catching prolonged idle sessions.
  */
 export const EXTENDED_INACTIVITY_RESUME_MS = 5 * 60_000;
 

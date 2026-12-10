@@ -80,6 +80,8 @@ const withSessionOnlyRows = (
   return merged;
 };
 
+// Global sequence matching the shared Zustand `transcriptions` slice so any
+// newer hydration supersedes earlier callers targeting the same store slice.
 let latestRefreshRequestSeq = 0;
 
 /** Apply a list only if no deletion changed while it was being loaded. */
@@ -134,13 +136,14 @@ export const refreshVisibleTranscriptions = async (
       return;
     }
   } catch (error) {
-    if (isStillCurrent()) {
-      produceAppState((draft) => {
-        if (draft.transcriptions.status !== "success") {
-          draft.transcriptions.status = "error";
-        }
-      });
+    if (!isStillCurrent()) {
+      return;
     }
+    produceAppState((draft) => {
+      if (draft.transcriptions.status !== "success") {
+        draft.transcriptions.status = "error";
+      }
+    });
     throw error;
   }
 };

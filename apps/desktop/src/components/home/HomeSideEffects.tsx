@@ -104,6 +104,8 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     [refresh],
   );
 
+  // Empty deps are safe because every read inside uses refs or store-gate
+  // getters evaluated at call time.
   const isActivityRequestCurrent = useCallback(
     (requestId: number, clearGeneration: number) =>
       mountedRef.current &&
