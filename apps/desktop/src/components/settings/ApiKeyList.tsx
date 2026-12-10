@@ -208,7 +208,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const handleSave = useCallback(async () => {
     if (!canSave || savingRef.current) return;
 
-    const shouldRestoreFocus = captureFormFocus();
+    const shouldRestoreFocus = captureFormFocus(saveRef.current);
     savingRef.current = true;
     setSaving(true);
     try {
@@ -473,7 +473,7 @@ const EditApiKeyCard = ({
   const handleSave = useCallback(
     async (clearKey = false) => {
       if (!canSave || savingRef.current) return;
-      const shouldRestoreFocus = captureFormFocus();
+      const shouldRestoreFocus = captureFormFocus(saveRef.current);
       savingRef.current = true;
       setSaving(true);
       try {
@@ -1210,10 +1210,12 @@ const isPendingApiKeysStatus = (status: string): boolean =>
 
 // Saving disables the focused button, so focus may fall back to the dialog or
 // body. Do not reclaim it if the user has since moved to another control.
-const captureFormFocus = () => {
+const captureFormFocus = (restoreButton?: HTMLButtonElement | null) => {
   const active = document.activeElement;
   const form = active?.closest("[data-api-key-form]");
-  if (!form) return () => false;
+  if (!form || (restoreButton !== undefined && active !== restoreButton)) {
+    return () => false;
+  }
   const dialog = form.closest('[role="dialog"]');
   return () => {
     const current = document.activeElement;
@@ -1221,7 +1223,9 @@ const captureFormFocus = () => {
       current === document.body ||
       current === dialog ||
       current === dialog?.parentElement ||
-      form.contains(current)
+      (restoreButton === undefined
+        ? form.contains(current)
+        : current === active)
     );
   };
 };

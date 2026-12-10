@@ -704,6 +704,55 @@ describe("ApiKeyList", () => {
     },
   );
 
+  it("does not steal focus from help inside an editor when a save fails", async () => {
+    const key: SettingsApiKey = {
+      ...groqKey,
+      id: "compatible-key",
+      provider: "openai-compatible",
+      baseUrl: "https://example.invalid",
+    };
+    seedApiKeys([key]);
+    let fail!: (error: Error) => void;
+    mocks.updateApiKey.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      await renderList();
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>('button[aria-label="Edit key"]')!
+          .click(),
+      );
+      const save = [
+        ...container.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((button) => button.textContent?.trim() === "Save")!;
+      const help = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="About the /v1 path setting"]',
+      )!;
+      await act(async () => {
+        save.focus();
+        save.click();
+      });
+      expect(save.disabled).toBe(true);
+      expect(help.disabled).toBe(false);
+      await act(async () => help.focus());
+      await act(async () => {
+        fail(new Error("synthetic failure"));
+        await Promise.resolve();
+      });
+      expect(save.disabled).toBe(false);
+      expect(document.activeElement).toBe(help);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("keeps the card header a flat accessibility tree: selection region has no interactive descendants", async () => {
     seedApiKeys([groqKey, openRouterKey]);
     await renderList("post-processing");
