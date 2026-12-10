@@ -366,6 +366,25 @@ describe("restorePunctuation", () => {
     ).toBe("We shipped the build.\n\nWe checked the logs");
   });
 
+  it("keeps the period a dictionary term ends on when a sentence follows", () => {
+    // The term's own period is what the boundary was read from. A boundary with
+    // no mark to add must not strip it, or "Acme Club." becomes "Acme Club" and
+    // the next word still gets a capital.
+    expect(
+      restore("we signed with Acme Club. then: ship it", {
+        terms: ["Acme Club."],
+      }),
+    ).toBe("We signed with Acme Club. Then: ship it");
+  });
+
+  it("keeps the term's period when the next clause opens a new sentence", () => {
+    expect(
+      restore("we signed with Acme Club. however we shipped.", {
+        terms: ["Acme Club."],
+      }),
+    ).toBe("We signed with Acme Club. However we shipped.");
+  });
+
   it("leaves a question unmarked when the inference is off", () => {
     expect(
       restore("can you send the file", { inferQuestionMark: false }),

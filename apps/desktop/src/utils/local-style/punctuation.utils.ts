@@ -1152,7 +1152,12 @@ const assemble = (
     // comma goes and the full stop takes its place, not "Tuesday,.". A full
     // stop already there is the same case, so "Acme Inc." does not become
     // "Acme Inc..".
-    if (mark !== ",") out = bare.replace(/[,;:.]$/u, "");
+    //
+    // With no mark to add, nothing replaces the speaker's own mark, so it
+    // stays. A dictionary term saved as "Acme Club." ends on its period, and
+    // that period is the whole reason the boundary was read here: stripping it
+    // left "Acme Club Then we shipped", with no mark and a capital after it.
+    if (mark !== "," && mark !== "") out = bare.replace(/[,;:.]$/u, "");
     const width = firstCharLength(text, boundary.textStart);
     out += mark + closers + separatorText(separator);
     out += boundaryHead(
