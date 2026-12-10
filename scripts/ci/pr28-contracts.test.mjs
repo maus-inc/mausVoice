@@ -316,6 +316,35 @@ const source = Object.fromEntries(
 // One function's body, for the guards that read code rather than the file.
 const scope = (name, marker) => scopeOf(pathOf.get(name), marker);
 
+// The same body with its line comments removed.
+//
+// `scope` collapses the body to one line, which leaves every comment in it. A
+// guard that matches `/\barm_drag\(/` against that therefore passes when the
+// only surviving mention is prose -- and these functions are heavily commented,
+// precisely around the call the guard is supposed to prove. Reading code needs
+// code.
+const codeOf = (name, marker) => {
+  const lines = readRaw(pathOf.get(name)).split("\n");
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start === -1) return "";
+  const indent = /^ */.exec(lines[start])[0].length;
+  const closes = new RegExp(`^ {${indent}}\\}`);
+  let end = start + 1;
+  while (end < lines.length && !closes.test(lines[end])) end += 1;
+  // Strip per line, not after joining: a `//` that runs to the end of a collapsed
+  // body takes the rest of the function with it, which is why the joined-text
+  // version still left comment prose behind. A `//` inside a string literal is
+  // kept, so the stripper only fires where the first quote is not before it.
+  const stripped = lines.slice(start, end + 1).map((line) => {
+    const at = line.indexOf("//");
+    const quote = line.indexOf('"');
+    if (at === -1) return line;
+    if (quote !== -1 && quote < at) return line;
+    return line.slice(0, at);
+  });
+  return collapse(stripped.join("\n"));
+};
+
 // The `jobs:` table of a workflow as { name, body } records. A guard that has to
 // prove a secret is inside a guarded job cannot scan the file as one string:
 // the guard and the secret are the same text wherever they both appear.
@@ -2022,12 +2051,26 @@ describe("PR28 ring-alpha render-loop policy", () => {
         /drag_save_due\.set\(None\)/,
         `${name}: an owed save from the previous drag survives into this one`,
       );
-      // Nothing may reach the drag state without passing through it.
+      // Nothing may reach the drag state without passing through it, and the arm
+      // must be inside the *movement* gate, not merely somewhere in the function.
+      // Matching the collapsed body for `arm_drag(` passed on a comment: these
+      // functions describe the arm at length, so deleting the call from the
+      // `moved || elapsed` branch left the prose behind and the guard still read
+      // green. Read the code with its comments removed, and read the gate too.
       assert.match(
-        scope(name, "fn tick_long_press("),
+        codeOf(name, "fn tick_long_press("),
         /\barm_drag\(/,
         `${name}: the hold arms the drag without going through arm_drag`,
       );
+      // GTK has no movement term here on purpose: it arms from the pointer motion
+      // event instead, which is asserted with its handler below.
+      if (name !== "gtkPill") {
+        assert.match(
+          codeOf(name, "fn tick_long_press("),
+          /if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
+          `${name}: movement past the slop no longer arms the drag (the hold alone does)`,
+        );
+      }
     }
   });
 
@@ -2105,7 +2148,16 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
     // GTK reaches the arm from the motion event rather than the frame clock, so
     // its entry point is its own; it must arm through the shared function.
-    assert.match(scope("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    assert.match(codeOf("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    // And the motion handler has to reach it. GTK arms from the pointer motion
+    // event rather than the frame clock, so the movement route lives in another
+    // function entirely -- deleting this one call silences the movement arm on
+    // GTK while every other assertion above stays green.
+    assert.match(
+      codeOf("gtkPill", "fn on_motion(") || codeOf("gtkPill", "connect_motion"),
+      /arm_drag_if_moved\(/,
+      "gtkPill: pointer motion no longer reaches the movement arm",
+    );
   });
 
   it("says no with the ring when a press cannot become a drag", () => {
