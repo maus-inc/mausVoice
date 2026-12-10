@@ -228,12 +228,17 @@ export const AI_POST_PROCESSING_STATES: {
 export const LocalStyleDemo = () => (
   <DemoSection
     title="LocalStyleProfilesSettings"
-    hint="The on-device style editor. Above 820px of its own width the live preview pins to the right; below it the preview leads the stack, so a reader meets the result before the controls."
+    hint="The on-device style editor. Above 820px of its own width the live preview pins to the right; below it the preview leads the stack, so a reader meets the result before the controls. The wide state is wider than this column, so it scrolls sideways to reach the pinned layout."
   >
     <Matrix>
-      <State label="wide · live preview pinned at the right" wide>
-        <Box sx={{ width: 900, maxWidth: "100%" }}>
-          <LocalStyleProfilesSettings />
+      <State
+        label="wide · live preview pinned at the right (scrolls sideways)"
+        wide
+      >
+        <Box sx={{ width: "100%", overflowX: "auto" }}>
+          <Box sx={{ width: 900 }}>
+            <LocalStyleProfilesSettings />
+          </Box>
         </Box>
       </State>
       <State label="narrow · stacked, preview first" wide>

@@ -29,6 +29,14 @@ describe("the preview native answers", () => {
     expect(answers("app_target_upsert", { args: params })).toEqual(params);
   });
 
+  it("reports the preview tab as a focused, unmaximised window", () => {
+    // A null here reached the title bar's focused state, which painted every
+    // window control dimmed for the whole session.
+    const answers = createNativeAnswers();
+    expect(answers("plugin:window|is_focused", undefined)).toBe(true);
+    expect(answers("plugin:window|is_maximized", undefined)).toBe(false);
+  });
+
   it("falls through for a command it does not answer", () => {
     const answers = createNativeAnswers((cmd) => `fallback:${cmd}`);
     expect(answers("plugin:store|load", {})).toBe("fallback:plugin:store|load");

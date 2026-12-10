@@ -50,6 +50,12 @@ export const createNativeAnswers = (
         return [];
       case "app_target_upsert":
         return args?.args ?? null;
+      // The preview tab is a focused, unmaximised window. Answered with null,
+      // the title bar stores a non-boolean and paints its controls dimmed.
+      case "is_focused":
+        return true;
+      case "is_maximized":
+        return false;
       default:
         return fallback(cmd, args);
     }

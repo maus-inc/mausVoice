@@ -4,7 +4,7 @@ import {
   type Window as TauriWindow,
 } from "@tauri-apps/api/window";
 import { useCallback } from "react";
-import { isTauriRuntime } from "../../utils/env.utils";
+import { hasNativeWindow } from "../../utils/env.utils";
 import { getPlatform } from "../../utils/platform.utils";
 import {
   CORNER,
@@ -121,7 +121,7 @@ export const WindowResizeHandles = ({
   // Maximized windows cannot be edge-resized, and leaving the z-index 2000
   // top/corner grips mounted steals the top strip of the title bar from drag
   // and double-click gestures while showing resize cursors at the screen edges.
-  if (disabled || !isTauriRuntime()) return null;
+  if (disabled || !hasNativeWindow()) return null;
 
   const grips = getGrips(hasRightCaptionButtons(getPlatform()));
 
