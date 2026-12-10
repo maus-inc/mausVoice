@@ -9,11 +9,13 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -126,40 +128,42 @@ private fun PreviewPlane(
 @Composable
 private fun PreviewGallery(onOpen: (String) -> Unit) {
     val colors = mvColors()
-    MvScaffold(
-        title = "Preview plane",
-        subtitle = "Debug-only screens rendered with deterministic content",
-    ) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(MvSpacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-        ) {
-            items(previewScreens.filterNot { it.id == "gallery" }) { item ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpen(item.id) },
-                    color = colors.level1,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, colors.hairline),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(MvSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+    Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+        MvScaffold(
+            title = "Preview plane",
+            subtitle = "Debug-only screens rendered with deterministic content",
+        ) { padding ->
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(MvSpacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+            ) {
+                items(previewScreens.filterNot { it.id == "gallery" }) { item ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpen(item.id) },
+                        color = colors.level1,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.hairline),
                     ) {
-                        Text(
-                            text = item.group,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                        )
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                        )
+                        Column(
+                            modifier = Modifier.padding(MvSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+                        ) {
+                            Text(
+                                text = item.group,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                            )
+                        }
                     }
                 }
             }
