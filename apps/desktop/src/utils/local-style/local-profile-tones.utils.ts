@@ -111,6 +111,9 @@ export const settleLocalProfileDeletions = (
  */
 export const sweepDanglingLocalAssignments = (draft: AppState): void => {
   if (draft.tones.status !== "success") return;
+  // The read falls back to built-in styles when the user-defined query fails,
+  // so a style missing from a partial read is not evidence of removal.
+  if (draft.tones.userTonesComplete === false) return;
   if (!draft.userPrefs) return;
   clearDanglingLocalAssignments(draft);
 };

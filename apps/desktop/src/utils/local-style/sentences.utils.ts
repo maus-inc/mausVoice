@@ -70,9 +70,13 @@ export const isProtectedIndex = (
 const isDecimalPoint = (text: string, index: number): boolean =>
   /\d/u.test(text[index - 1] ?? "") && /\d/u.test(text[index + 1] ?? "");
 
-// "3 p.m." carries two dots, and neither one ends the sentence.
+// "3 p.m." carries two dots, and neither one ends the sentence while it runs on.
 const isClockTime = (text: string, index: number): boolean =>
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 1), index + 3)) ||
+  isFinalClockTimeDot(text, index);
+
+/** Whether `index` is the closing dot of "a.m." or "p.m.". */
+const isFinalClockTimeDot = (text: string, index: number): boolean =>
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 3), index + 1));
 
 export const escapeRegExp = (value: string): string =>
@@ -264,8 +268,16 @@ const initialNamesAFollower = (
 
 /** Whether the dot at `index` closes an abbreviation rather than a sentence. */
 export const isAbbreviationDot = (text: string, index: number): boolean => {
-  if (isClockTime(text, index) || belongsToMultiDotAbbreviation(text, index)) {
+  if (belongsToMultiDotAbbreviation(text, index)) {
     return true;
+  }
+  if (isClockTime(text, index)) {
+    // The closing dot of "3 p.m." ends the sentence when a new one opens, the
+    // same test a sentence-closing abbreviation gets: "3 p.m. Then we shipped"
+    // splits, "3 p.m. on Friday" does not.
+    if (!isFinalClockTimeDot(text, index)) return true;
+    const next = wordAfter(text, index);
+    return !next || !STARTS_SENTENCE_RE.test(next);
   }
   const word = wordBefore(text, index);
   if (!word) return false;
@@ -287,7 +299,7 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   // A title such as "Dr." never does, because a name follows it.
   if (SENTENCE_CLOSING_ABBREVIATIONS.has(lower)) {
     const next = wordAfter(text, index);
-    return !next || !/^[A-Z0-9]/u.test(next);
+    return !next || !STARTS_SENTENCE_RE.test(next);
   }
   return ABBREVIATIONS.has(lower);
 };
@@ -369,6 +381,13 @@ export const withoutSentenceClosers = (value: string): string => {
   return value.slice(0, end);
 };
 
+/**
+ * Whether a character opens a sentence: a capital in any script, or a digit.
+ * The ASCII test read "Éva" as a lowercase continuation, so a sentence that
+ * began with an accented capital was merged into the one before it.
+ */
+const STARTS_SENTENCE_RE = /^[\p{Lu}\p{N}]/u;
+
 /** The first character after the closers and spaces that follow `index`. */
 const nextTokenStart = (text: string, index: number): string | undefined => {
   let next = index + 1;
@@ -388,7 +407,16 @@ export const endsSentenceAt = (
   const span = protectedSpans.find(
     (candidate) => index >= candidate.start && index < candidate.end,
   );
-  if (!closesQuotedSpan(text, index, span)) return false;
+  // A glossary term saved as "Acme Club." carries the dot the speaker used to
+  // close the sentence, so that dot sits at the term's outer edge. Judged as an
+  // interior mark it never split the sentence, and the paragraph join put both
+  // sentences on one line.
+  const closesTermAtEdge =
+    span !== undefined &&
+    span.kinds.includes("dictionary") &&
+    text[index] === "." &&
+    index === span.end - 1;
+  if (!closesTermAtEdge && !closesQuotedSpan(text, index, span)) return false;
   if (
     !span &&
     text[index] === "." &&
@@ -398,8 +426,10 @@ export const endsSentenceAt = (
   }
   if (!endsToken(text, index)) return false;
   if (!span && !options.requireCapitalAfter) return true;
+  // An outer-edge dot always needs a capital after it, or "Acme Club. and
+  // Sons" would open a line the speaker never broke.
   const first = nextTokenStart(text, index);
-  return first === undefined || /[A-Z0-9]/u.test(first);
+  return first === undefined || STARTS_SENTENCE_RE.test(first);
 };
 
 /**

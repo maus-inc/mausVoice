@@ -22,6 +22,41 @@ describe("getPostProcessFeedbackToastAction", () => {
 });
 
 describe("getPostProcessFeedback", () => {
+  it("explains an unstyled local run so a silent raw transcript cannot happen", () => {
+    // Persistence off means no History row carries the warning, so the live
+    // path has to say why nothing was styled.
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessMode: "none",
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "language",
+        },
+        "dictation",
+      ),
+    ).toEqual({
+      kind: "unsupported-local",
+      severity: "info",
+      message:
+        "Local styling supports English only, so this dictation was left unchanged.",
+      action: "fix",
+    });
+  });
+
+  it("names the reason an unsupported local run reported", () => {
+    const messages = (["style", "profile", "error", "empty"] as const).map(
+      (reason) =>
+        getPostProcessFeedback(
+          {
+            postProcessUnsupportedLocal: true,
+            postProcessUnsupportedLocalReason: reason,
+          },
+          "dictation",
+        )?.message,
+    );
+    expect(new Set(messages).size).toBe(4);
+  });
+
   it("explains the provider cause when local styling succeeds and offers Fix", () => {
     expect(
       getPostProcessFeedback(

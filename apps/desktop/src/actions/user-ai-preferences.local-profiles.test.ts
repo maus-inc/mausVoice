@@ -20,7 +20,13 @@ vi.mock("../repos", () => ({
     getUserPreferences: mocks.get,
     setUserPreferences: mocks.save,
   }),
-  getToneRepo: () => ({ listTones: mocks.listTones }),
+  getToneRepo: () => ({
+    listTones: mocks.listTones,
+    listTonesWithStatus: async () => ({
+      tones: await mocks.listTones(),
+      userTonesComplete: true,
+    }),
+  }),
 }));
 vi.mock("./app.actions", () => ({ showErrorSnackbar: mocks.showError }));
 vi.mock("../utils/log.utils", () => ({
@@ -90,6 +96,28 @@ it("clears the selected style when its local profile is deleted", async () => {
     getAppState().toneById[localProfileToneId(profile.id)],
   ).toBeUndefined();
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBeNull();
+});
+
+it("keeps the saved selection when a user style takes the id before the write", async () => {
+  const id = localProfileToneId(profile.id);
+  const deleting = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  // A tone read lands before the queued write runs and registers a
+  // user-defined style under the same id. The synthesizer leaves that style in
+  // place, so the saved selection still names a style that exists.
+  produceAppState((draft) => {
+    draft.toneById[id] = {
+      id,
+      name: "Cloud style",
+      promptTemplate: "",
+      isSystem: false,
+      createdAt: 0,
+      sortOrder: 0,
+    };
+  });
+  await deleting;
+
+  expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBe(id);
+  expect(mocks.clearAssignments).not.toHaveBeenCalled();
 });
 
 it("keeps an app assignment while the delete is in flight and the save fails", async () => {

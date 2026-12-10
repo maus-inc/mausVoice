@@ -672,6 +672,11 @@ export const selfCorrectionHead = (
   // "I like tea, actually, and coffee" is a parenthetical, not a correction:
   // a conjunction after the marker continues the clause instead of replacing it.
   if (/^(?:and|but|or)\b/iu.test(correction)) return window;
+  // A marker with nothing after it is the speaker trailing off. Dropping the
+  // word in front of it turned "send the report, actually," into "send the".
+  // A trailing comma or stop after the marker is the same shape, so anything
+  // that is only punctuation counts as nothing.
+  if (/^[\p{P}\p{S}\s]*$/u.test(correction)) return window;
   const clauseWords = clause.toLowerCase().split(/\s+/);
   const correctionWords = correction.toLowerCase().split(/\s+/);
   if (
@@ -1032,7 +1037,13 @@ export const isSelfCorrection = (
   marker = "",
 ): boolean => {
   const cleanedLead = selfCorrectionWord(lead);
-  if (!cleanedLead || SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)) {
+  // "order 2 make that 3" is the same restatement as "order two make that
+  // three", but the word-only read of a digit is empty, so the guard below
+  // rejected it before the numeric test could accept it.
+  if (
+    (!cleanedLead && !isNumberValue(lead)) ||
+    SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)
+  ) {
     return false;
   }
   if (SELF_CORRECTION_MARKER_TAILS.has(cleanedLead)) return false;
@@ -1380,9 +1391,11 @@ const stripPromptFraming = (
   for (const pattern of [PROMPT_OPENER_RE, PROMPT_REQUEST_RE]) {
     const match = pattern.exec(text.slice(removed));
     if (!match) continue;
-    // The patterns swallow the separator after the phrase, and a span ends at
-    // the last letter, so the coverage test reads the phrase alone.
-    const phrase = match[0].trimEnd().length;
+    // The patterns swallow the separator after the phrase, comma included, and
+    // a span ends at the last letter, so the coverage test reads the letters
+    // alone. Trimmed as whitespace only, a dictionary "Hello" lost its comma
+    // and read as uncovered, so the greeting was deleted anyway.
+    const phrase = match[0].replace(/[,\s]+$/u, "").length;
     if (isInsideSpan(spans, removed, removed + phrase)) continue;
     removed += match[0].length;
   }
@@ -2018,6 +2031,47 @@ const rewriteOutsideSpans = (
   return parts.join("");
 };
 
+type ClaimRange = { start: number; end: number };
+
+type Claims = {
+  /** Claims, ascending by start. */
+  readonly ranges: readonly ClaimRange[];
+  /** The furthest end among the claims up to and including each index. */
+  readonly furthestEnd: readonly number[];
+};
+
+const emptyClaims = (): Claims => ({ ranges: [], furthestEnd: [] });
+
+/** Whether a claim starting at or before `start` also ends at or after `end`. */
+const isClaimed = (claims: Claims, start: number, end: number): boolean => {
+  let low = 0;
+  let high = claims.ranges.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if ((claims.ranges[mid]?.start ?? 0) <= start) {
+      found = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return found >= 0 && (claims.furthestEnd[found] ?? 0) >= end;
+};
+
+const mergeClaims = (claims: Claims, added: readonly ClaimRange[]): Claims => {
+  const ranges = [...claims.ranges, ...added].sort(
+    (left, right) => left.start - right.start,
+  );
+  const furthestEnd: number[] = [];
+  let furthest = -1;
+  for (const range of ranges) {
+    furthest = Math.max(furthest, range.end);
+    furthestEnd.push(furthest);
+  }
+  return { ranges, furthestEnd };
+};
+
 export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
@@ -2045,26 +2099,31 @@ export const applyDictionaryCasing = (
   const rewrite = (prose: string): string => {
     // Each replacement is the term itself, so every match keeps its length and
     // the ranges stay valid for the whole sweep.
-    const claimed: Array<{ start: number; end: number }> = [];
+    //
+    // Terms are taken longest first, so a match that sits inside a longer term's
+    // match is a word from that term. Recasing it here was how the path inside a
+    // dictionary address was rewritten by the word it contains.
+    //
+    // The claims are held as a sorted run of starts with the furthest end seen
+    // so far, and each match is answered by a binary search. Scanning every
+    // earlier claim instead made one repeated term quadratic, and the sweep runs
+    // over the reassembled text, so the chunk limit did not bound it.
+    let claims = emptyClaims();
     let out = prose;
     for (const term of candidates) {
+      const added: ClaimRange[] = [];
       out = out.replace(
         dictionaryTermPattern(term),
         (match, offset: number) => {
-          const start = offset;
           const end = offset + match.length;
-          // Longest first, so a match that sits inside one already rewritten is a
-          // word from a longer term. Recasing it here was how the path inside a
-          // dictionary address was rewritten by the word it contains.
-          if (
-            claimed.some((range) => range.start <= start && end <= range.end)
-          ) {
-            return match;
-          }
-          claimed.push({ start, end });
+          if (isClaimed(claims, offset, end)) return match;
+          // Two matches of one term never overlap, so this term's claims cannot
+          // hide each other and are merged in one pass after it.
+          added.push({ start: offset, end });
           return match === term ? match : term;
         },
       );
+      if (added.length > 0) claims = mergeClaims(claims, added);
     }
     return out;
   };

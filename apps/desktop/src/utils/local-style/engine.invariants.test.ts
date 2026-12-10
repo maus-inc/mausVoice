@@ -133,7 +133,12 @@ describe("local style invariants", () => {
       "ship the release. then measure the error rate.",
       profile,
     );
-    expect(text.split("\n")).toHaveLength(2);
+    // Two plain lines would pass a line count, so each line has to carry its
+    // own bullet marker.
+    expect(text.split("\n")).toEqual([
+      "- Ship the release",
+      "- Then measure the error rate",
+    ]);
   });
 
   it("adds no question mark the speaker did not mark with punctuation off", () => {
@@ -204,6 +209,9 @@ describe("local style invariants", () => {
     // measurement. A runaway allocation is the retained output and cannot be
     // collected between the two reads, which is why the guard still holds.
     expect(elapsed).toBeLessThan(5000);
+    // A net-growth smoke test, not a peak bound: a temporary allocation that GC
+    // reclaims before the second read is invisible here. The time assertion is
+    // what catches a runaway sweep.
     expect(growth).toBeLessThan(64 * 1048576);
   });
 });

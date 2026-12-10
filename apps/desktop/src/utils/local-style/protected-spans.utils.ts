@@ -377,7 +377,9 @@ type TermTrieNode = {
   terminal: boolean;
 };
 
-const WORD_CODE_UNIT = /[\p{L}\p{N}]/u;
+// A combining mark continues the word it follows, so a term does not end
+// inside a decomposed accented letter.
+const WORD_CODE_UNIT = /[\p{L}\p{N}\p{M}]/u;
 
 const isWordCodeUnit = (char: string | undefined): boolean =>
   char !== undefined && WORD_CODE_UNIT.test(char);
@@ -390,7 +392,11 @@ const isWordCodeUnit = (char: string | undefined): boolean =>
 const foldedCodeUnit = (char: string | undefined): string => {
   if (char === undefined) return "";
   const folded = char.toLowerCase();
-  return folded.length === 1 ? folded : "";
+  if (folded.length !== 1) return "";
+  // Greek writes the same letter as a final sigma at the end of a word, and the
+  // two code units fold to themselves. Sharing one edge keeps a term matching
+  // either spelling, which the boundary regex already treats as equal.
+  return folded === "\u03C2" ? "\u03C3" : folded;
 };
 
 const emptyTrieNode = (): TermTrieNode => ({

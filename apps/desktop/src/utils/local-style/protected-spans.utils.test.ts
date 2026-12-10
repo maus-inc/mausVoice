@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  dictionaryTermSpans,
   findProtectedSpans,
   overlapsProtectedSpanOfKind,
 } from "./protected-spans.utils";
@@ -41,15 +42,36 @@ describe("findProtectedSpans", () => {
     expect(span?.kinds).toEqual(["identifier", "dictionary"]);
   });
 
-  it("protects a term wherever it starts, not only the longest one", () => {
-    const text = "the MausVoice build";
-    const spans = findProtectedSpans(text, ["Maus", "MausVoice"]);
+  it("protects a Greek term written with the other sigma", () => {
+    // Greek spells the same letter as a final sigma at a word end, and the two
+    // fold to themselves. A term saved with one spelling has to protect the
+    // other, or the regional pass rewrites the word the person saved.
+    const text = "\u03BF\u03C3 Centre";
+    const spans = findProtectedSpans(text, ["\u03BF\u03C2 Centre"]);
 
-    // Both terms start at 4, so the merged span covers the longer one and the
-    // shorter one adds nothing, which is what the per-term scan produced.
-    expect(spans).toHaveLength(1);
-    expect(spans[0]?.start).toBe(4);
-    expect(spans[0]?.end).toBe(13);
+    expect(spans[0]?.start).toBe(0);
+    expect(spans[0]?.end).toBe(text.length);
+  });
+
+  it("protects a term wherever it starts, not only the longest one", () => {
+    const text = "visit New York City";
+    const spans = dictionaryTermSpans(text, ["New York", "New York City"]);
+
+    // Both terms match the same text, and the shorter one starts at the same
+    // index, so the merged span covers the longer one and the shorter adds
+    // nothing. A prefix pair like Maus and MausVoice could not show this,
+    // because the shorter term fails the word boundary inside the longer one.
+    expect(
+      spans
+        .map((span) => [span.start, span.end] as const)
+        .sort((left, right) => left[1] - right[1]),
+    ).toEqual([
+      [6, 14],
+      [6, 19],
+    ]);
+    expect(findProtectedSpans(text, ["New York", "New York City"])).toEqual([
+      expect.objectContaining({ start: 6, end: 19 }),
+    ]);
   });
 
   it("protects a term that shares no prefix with another term", () => {

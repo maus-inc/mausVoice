@@ -49,7 +49,8 @@ export const loadTones = async (): Promise<void> => {
   }
 
   try {
-    const tones = await getToneRepo().listTones();
+    const { tones, userTonesComplete } =
+      await getToneRepo().listTonesWithStatus();
     if (!isClearStillSame()) {
       return;
     }
@@ -57,6 +58,10 @@ export const loadTones = async (): Promise<void> => {
     produceAppState((draft) => {
       registerTones(draft, tones);
       draft.tones.status = "success";
+      // A failed user-defined read still returns the built-in styles so the
+      // picker works, and a style missing from that fallback was not proved
+      // gone. The sweep reads this before it clears anything.
+      draft.tones.userTonesComplete = userTonesComplete;
       // The read carries cloud tones only, so the local profiles the loaded
       // preferences hold are synthesized here again. Without a preference
       // payload the profile list is unknown, and a missing local tone is not

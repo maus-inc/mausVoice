@@ -1133,17 +1133,28 @@ const assemble = (
     out += text.slice(cursor, cut);
     // A closer belongs to the sentence its mark ended, so the mark this boundary
     // adds goes back inside it, as in `He said "ship it." Then`, and never after
-    // it.
-    const bare = boundary.mark === "," ? out : withoutSentenceClosers(out);
+    // it. A closer that ends quoted, code or dictionary text is the speaker's
+    // own words, so the mark stays outside it instead of editing them.
+    const cutEndsProtectedSpan = overlapsProtectedSpan(cut - 1, cut, spans);
+    // Quoted text that already closes its sentence needs no second mark, so the
+    // boundary only opens the next one.
+    const mark =
+      cutEndsProtectedSpan && /[.!?\u2026]$/u.test(withoutSentenceClosers(out))
+        ? ""
+        : boundary.mark;
+    const bare =
+      boundary.mark === "," || cutEndsProtectedSpan
+        ? out
+        : withoutSentenceClosers(out);
     const closers = out.slice(bare.length);
     // A boundary replaces a weak trailing mark rather than stacking on it. The
     // speaker dictated "Tuesday," and the next clause starts a sentence, so the
     // comma goes and the full stop takes its place, not "Tuesday,.". A full
     // stop already there is the same case, so "Acme Inc." does not become
     // "Acme Inc..".
-    if (boundary.mark !== ",") out = bare.replace(/[,;:.]$/u, "");
+    if (mark !== ",") out = bare.replace(/[,;:.]$/u, "");
     const width = firstCharLength(text, boundary.textStart);
-    out += boundary.mark + closers + separatorText(separator);
+    out += mark + closers + separatorText(separator);
     out += boundaryHead(
       text,
       boundary.textStart,

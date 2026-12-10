@@ -1,3 +1,4 @@
+import type { Tone } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAppState, produceAppState, setAppState } from "../store";
 import { INITIAL_APP_STATE } from "../state/app.state";
@@ -52,6 +53,10 @@ vi.mock("../repos", () => ({
   }),
   getToneRepo: () => ({
     listTones: listTonesMock,
+    listTonesWithStatus: async () => ({
+      tones: (await listTonesMock()) as Tone[],
+      userTonesComplete: true,
+    }),
     upsertTone: vi.fn((tone: unknown) => Promise.resolve(tone)),
     deleteTone: vi.fn(),
   }),

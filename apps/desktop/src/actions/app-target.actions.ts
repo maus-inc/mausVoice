@@ -265,17 +265,26 @@ const showAppTargetSaveError = () => {
   );
 };
 
+/**
+ * Whether a style a write names still exists in this session.
+ *
+ * A style deleted while a write waited would otherwise be written back, and the
+ * app would style with a style that no longer exists. The check runs inside the
+ * queued task, because that is where the row is written.
+ */
+const toneStillExists = (toneId: string | null): boolean =>
+  toneId == null || getRec(getAppState().toneById, toneId) != null;
+
 export const setAppTargetTone = async (
   id: string,
   toneId: string | null,
 ): Promise<boolean> => {
-  // A style deleted while this write waited would otherwise be written back,
-  // and the app would style with a style that no longer exists. The check runs
-  // inside the queued task, because that is where the row is written.
-  const toneExists = (): boolean =>
-    toneId == null || getRec(getAppState().toneById, toneId) != null;
   try {
-    return await updateAppTarget(id, { toneId }, { canWrite: toneExists });
+    return await updateAppTarget(
+      id,
+      { toneId },
+      { canWrite: () => toneStillExists(toneId) },
+    );
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
@@ -335,10 +344,16 @@ const setAppTargetToneIfChanged = async (
   isCancelled?: () => boolean,
 ): Promise<boolean> => {
   try {
+    // Same guard as the direct write: the caller can hold an id it captured
+    // before a delete, and the delete's clear can run before this write does.
     return await updateAppTarget(
       id,
       { toneId },
-      { skipWhenUnchanged: "toneId", isCancelled },
+      {
+        skipWhenUnchanged: "toneId",
+        isCancelled,
+        canWrite: () => toneStillExists(toneId),
+      },
     );
   } catch (error) {
     console.error("Failed to update app target tone", error);

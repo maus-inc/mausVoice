@@ -14,7 +14,7 @@ export const getPostProcessFeedbackToastAction = (
   action === "fix" ? "open_post_processing_settings" : "open_transcriptions";
 
 export type PostProcessFeedback = {
-  kind: "local-fallback" | "failed" | "unusable-response";
+  kind: "local-fallback" | "failed" | "unusable-response" | "unsupported-local";
   severity: "info" | "error";
   message: string;
   action?: PostProcessFeedbackAction;
@@ -25,7 +25,48 @@ export type PostProcessFeedbackMetadata = {
   postProcessFailed?: boolean | null;
   postProcessFallback?: boolean | null;
   postProcessError?: string | null;
+  postProcessUnsupportedLocal?: boolean | null;
+  postProcessUnsupportedLocalReason?: PostProcessUnsupportedReason | null;
 };
+
+/** Why a run stored raw ASR because nothing styled it. */
+export type PostProcessUnsupportedReason =
+  "language" | "style" | "profile" | "empty" | "error";
+
+// One sentence per reason, shared by the History warning and the live toast so
+// the two surfaces cannot drift. Each stays a literal `defaultMessage` so the
+// extractor ships it.
+const UNSUPPORTED_REASON_MESSAGES: Record<
+  PostProcessUnsupportedReason,
+  MessageDescriptor
+> = {
+  language: defineMessage({
+    defaultMessage:
+      "Local styling supports English only, so this dictation was left unchanged.",
+  }),
+  style: defineMessage({
+    defaultMessage:
+      "This style needs a provider, so the transcript was left unchanged.",
+  }),
+  profile: defineMessage({
+    defaultMessage:
+      "This style is no longer available, so the transcript was left unchanged.",
+  }),
+  error: defineMessage({
+    defaultMessage:
+      "Local styling failed, so the transcript was left unchanged.",
+  }),
+  empty: defineMessage({
+    defaultMessage:
+      "Local styling removed the whole transcript, so the original text was kept.",
+  }),
+};
+
+/** The sentence that explains an unstyled local run, localized. */
+export const localUnsupportedMessage = (
+  reason: PostProcessUnsupportedReason | null | undefined,
+): string =>
+  getIntl().formatMessage(UNSUPPORTED_REASON_MESSAGES[reason ?? "empty"]);
 
 const LOCAL_FALLBACK_MESSAGE = defineMessage({
   defaultMessage:
@@ -275,7 +316,9 @@ const getLocalFallbackFeedback = (
 const isExceptionalPostProcess = (
   metadata: PostProcessFeedbackMetadata,
 ): boolean =>
-  Boolean(metadata.postProcessFailed) || Boolean(metadata.postProcessFallback);
+  Boolean(metadata.postProcessFailed) ||
+  Boolean(metadata.postProcessFallback) ||
+  Boolean(metadata.postProcessUnsupportedLocal);
 
 /**
  * Describe only exceptional post-processing outcomes. Expected local styling
@@ -295,6 +338,19 @@ export const getPostProcessFeedback = (
   }
   if (metadata.postProcessError) {
     return getLocalFallbackFeedback(metadata, context, options);
+  }
+  if (metadata.postProcessUnsupportedLocal) {
+    // Nothing styled the run, so the person has to hear why. Before this the
+    // explanation lived only in the History row's warnings, and a dictation
+    // with persistence off reached the user as silent raw text.
+    return {
+      kind: "unsupported-local",
+      severity: "info",
+      message: localUnsupportedMessage(
+        metadata.postProcessUnsupportedLocalReason,
+      ),
+      action: "fix",
+    };
   }
 
   return {

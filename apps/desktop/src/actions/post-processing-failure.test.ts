@@ -34,6 +34,11 @@ vi.mock("../repos", () => ({
   getTranscribeAudioRepo: () => ({ repo: null, apiKeyId: null, warnings: [] }),
   getTranscriptionRepo: () => ({}),
 }));
+// The provider paths need a style that exists and still leaves the styling to
+// the provider. A built-in id has an on-device transform, which would divert
+// these tests, so the fixture uses a user-defined style id and resolves it
+// here. User-defined ids are arbitrary in production, and one of them is what
+// `custom-summary` stands for.
 vi.mock("../utils/tone.utils", async () => {
   const actual = await vi.importActual<typeof import("../utils/tone.utils")>(
     "../utils/tone.utils",

@@ -195,6 +195,13 @@ export const setLocalStyleProfiles = (
     clearRemovedToneIds(draft.tones, gone);
   });
 
+  // The ids this write may still clear, resolved inside the queue. A tone read
+  // that lands between this edit and the write can register a user-defined
+  // style under one of these ids, and that style is not ours to clear: the
+  // synthesizer leaves it in place, so the saved selection still names a style
+  // that exists.
+  const goneAtWrite = new Set<string>();
+
   // The value that gets saved is resolved again inside the queue, against the
   // config the save before it stored: a save that finishes while a second edit
   // waits must not leave the second edit out of the config the third extends.
@@ -203,18 +210,23 @@ export const setLocalStyleProfiles = (
       parseLocalStyleProfilesConfig(preferences.localStyleProfiles),
     );
     preferences.localStyleProfiles = JSON.stringify(next);
-    clearRemovedToneIds(preferences, gone);
+    goneAtWrite.clear();
+    for (const id of gone) {
+      const tone = getAppState().toneById[id];
+      if (tone === undefined || isLocalProfileTone(tone)) goneAtWrite.add(id);
+    }
+    clearRemovedToneIds(preferences, goneAtWrite);
   })
     .then(async () => {
-      if (gone.size === 0) return;
+      if (goneAtWrite.size === 0) return;
       // The helper shows its own error, and this line records which styles are
       // still assigned so a report can name them. The profile is already gone, so
       // the person cannot retry the same deletion; choosing a style on that
       // target again is the recovery.
-      const cleared = await clearDeletedToneAssignments(gone);
+      const cleared = await clearDeletedToneAssignments(goneAtWrite);
       if (!cleared) {
         console.error(
-          `Deleted local styles still assigned to an app target: ${[...gone].join(", ")}`,
+          `Deleted local styles still assigned to an app target: ${[...goneAtWrite].join(", ")}`,
         );
       }
     })

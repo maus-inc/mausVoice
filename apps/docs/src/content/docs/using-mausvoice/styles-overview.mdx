@@ -46,6 +46,6 @@ Everything else in API mode goes to the provider: longer dictations, a dictation
 
 Turn **Settings → AI and processing → Fast styling for short dictations** off to send every API-mode dictation to the provider.
 
-**History** records which path a transcription took: **Local** means the on-device engine ran in Local mode, **Fast (local)** means the short-dictation transforms ran in API mode, and **API** means the provider did.
+**History** records which path a transcription took: **Local** means the on-device engine produced the text, which covers every Local-mode dictation and any API-mode dictation whose style is a local one, **Fast (local)** means the short-dictation transforms ran in API mode, and **API** means the provider did.
 
 Use **History** to compare **Raw** and final text. A wrong name in Raw is a recognition or dictionary problem. Correct Raw text that changes in the final result points to style/post-processing behavior. Test exact quotations, numbers, URLs, names, and uncertainty before relying on a style for high-stakes text.

@@ -28,6 +28,14 @@ describe("restorePunctuation", () => {
     ).toBe('Can you show me "ready"?');
   });
 
+  it("places an inferred stop outside a quoted fragment", () => {
+    // The cue that opens the next sentence sits outside the quote, so the stop
+    // must not be written inside the words the speaker quoted.
+    expect(
+      restore('we heard her say "ship it" then we checked the logs.'),
+    ).toBe('We heard her say "ship it". Then we checked the logs.');
+  });
+
   it("keeps a dictated question mark inside the quote", () => {
     expect(
       restore('did he ask "is it ready?"', { inferQuestionMark: true }),

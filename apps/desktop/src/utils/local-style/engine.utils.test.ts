@@ -100,13 +100,21 @@ describe("local style engine", () => {
 
   it("keeps an abbreviation that closes a sentence", () => {
     // "etc." ends the list and the sentence, so the next capital opens a new
-    // one: dropping the split merged two sentences into one line.
+    // one. Prose cannot show that, because the original period and capital read
+    // the same either way, so the split is read through the paragraph mode. A
+    // title abbreviation is the control: it must not split.
     expect(
       runTone(
         "We packed cables, adapters, etc. Please call Sam.",
         POLISHED_TONE_ID,
+        { paragraphs: "sentence" },
       ),
-    ).toBe("We packed cables, adapters, etc. Please call Sam.");
+    ).toBe("We packed cables, adapters, etc.\nPlease call Sam.");
+    expect(
+      runTone("We met Dr. Smith today.", POLISHED_TONE_ID, {
+        paragraphs: "sentence",
+      }),
+    ).toBe("We met Dr. Smith today.");
   });
 
   it("removes hesitation fillers and capitalizes", () => {
@@ -257,14 +265,26 @@ describe("local style engine", () => {
     expect(run("call ( the office ) now")).toBe("Call (the office) now.");
   });
 
+  it("does not carry a question opener past the sentence that closed it", () => {
+    // The URL is wider than the window, so it is one opaque chunk. The stop
+    // after it ends the question, and the next sentence is a statement.
+    const url = `https://example.com/${"a".repeat(16_000)}`;
+    const output = run(`can you open ${url}. we shipped it`);
+
+    expect(output).not.toContain("?");
+    expect(output).toContain("We shipped it");
+  });
+
   it("fixes common spelling errors", () => {
     expect(run("teh adress is wrong")).toBe("The address is wrong.");
   });
 
   it("keeps word boundaries across chunk seams", () => {
+    // The window is 15,000 code units, so this fixture has to exceed it or the
+    // chunker returns one chunk and the seam is never exercised.
     const input =
       "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu ".repeat(
-        60,
+        100,
       );
     const output = run(input);
     expect(output).not.toMatch(/[a-z][A-Z]/);

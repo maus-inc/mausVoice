@@ -1308,8 +1308,13 @@ describe("retranscribeTranscription unstyled post-processing", () => {
     expect(getAppState().transcriptions.retranscriptionSuccessIds).toEqual([]);
     expect(showCompletionToast).not.toHaveBeenCalled();
     // The user is told why nothing changed, in the sentence the run already
-    // localized, rather than with the generic failure copy.
-    expect(showErrorSnackbar).toHaveBeenCalledWith(LOCAL_LANGUAGE_COPY);
+    // localized, as information with a Fix action rather than the generic
+    // failure copy: no request failed, the style was simply not applied.
+    expect(showSnackbar).toHaveBeenCalledWith(LOCAL_LANGUAGE_COPY, {
+      mode: "info",
+      action: expect.objectContaining({ label: expect.any(String) }),
+    });
+    expect(showErrorSnackbar).not.toHaveBeenCalled();
   });
 
   it("falls back to the new raw ASR when the row was never styled", async () => {

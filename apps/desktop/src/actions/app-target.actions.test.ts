@@ -111,6 +111,14 @@ const seedAppTarget = (target: AppTarget) => {
       createdAt: 0,
       sortOrder: 0,
     },
+    formal: {
+      id: "formal",
+      name: "Formal",
+      promptTemplate: "",
+      isSystem: true,
+      createdAt: 0,
+      sortOrder: 0,
+    },
   };
   setAppState(state, true);
 };

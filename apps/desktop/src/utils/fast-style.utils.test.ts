@@ -1944,6 +1944,18 @@ describe("fast style written-form passes", () => {
     );
   });
 
+  it("keeps the request when the speaker trails off after the marker", () => {
+    // The comma after the marker is the only thing following it, and treating
+    // it as the replacement dropped the object of the request.
+    expect(applyFastStyle("send the report, actually,", "default")).toBe(
+      "Send the report, actually.",
+    );
+  });
+
+  it("accepts a written number as the value before the marker", () => {
+    expect(applyFastStyle("order 2 make that 3", "default")).toBe("Order 3.");
+  });
+
   it("keeps a literal 'no wait' that is not a correction", () => {
     expect(applyFastStyle("there is no wait at the clinic", "default")).toBe(
       "There is no wait at the clinic.",
@@ -1957,26 +1969,28 @@ describe("fast style written-form passes", () => {
 
   it("costs one pass over a long token, not one per character", () => {
     // The lead could start inside a token, so the pattern rescanned from every
-    // character of a long run before it failed, which is quadratic. A fragment
-    // of a token was never a value to correct, so nothing is lost here: the
-    // long numeral keeps its marker and the sentence after it is still cased.
+    // character of a long run before it failed, which is quadratic. The input
+    // stays under the 5,000-character self-correction limit, or the pass returns
+    // before the pattern runs and the test measures the guard instead.
+    const token = "9".repeat(4_975);
     const start = performance.now();
-    const styled = applyFastStyle(
-      `${"9".repeat(5000)} no wait thursday`,
-      "default",
-    );
+    const styled = applyFastStyle(`${token} no wait thursday`, "default");
 
     expect(performance.now() - start).toBeLessThan(1500);
-    expect(styled.endsWith("Thursday.")).toBe(true);
+    // The numeral is the abandoned value, so the correction replaces it.
+    expect(styled).not.toContain("no wait");
+    expect(styled).toBe("Thursday.");
   });
 
   it("corrects the value before a marker that follows a long sentence", () => {
-    expect(
-      applyFastStyle(
-        `${"alpha ".repeat(800)}friday no wait thursday`,
-        "default",
-      ),
-    ).toMatch(/Thursday\.$/);
+    const lead = "alpha ".repeat(300);
+    const styled = applyFastStyle(`${lead}friday no wait thursday`, "default");
+
+    // The calendar pass capitalises a weekday on its own, so the assertion has
+    // to prove the abandoned value and its marker are gone as well.
+    expect(styled.toLowerCase()).not.toContain("friday");
+    expect(styled.toLowerCase()).not.toContain("no wait");
+    expect(styled).toMatch(/Thursday\.$/u);
   });
 
   it("writes numbers, times, dates, currency and percent", () => {

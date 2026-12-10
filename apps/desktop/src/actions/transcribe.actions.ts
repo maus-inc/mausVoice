@@ -17,6 +17,7 @@ import { TranscribeAudioOutput } from "../repos/transcribe-audio.repo";
 import type { AppState } from "../state/app.state";
 import { getAppState, produceAppState } from "../store";
 import { classifyPostProcessErrorCategory } from "./post-process-error-category";
+import { localUnsupportedMessage } from "./post-process-feedback";
 import { AudioSamples } from "../types/audio.types";
 import type {
   PostProcessMetadata,
@@ -1169,49 +1170,7 @@ const pushLocalUnsupportedWarning = (
   reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
   warnings: string[],
 ): void => {
-  // Each branch keeps its own literal defaultMessage so the extractor ships
-  // these strings instead of dropping them as a computed value.
-  switch (reason) {
-    case "language":
-      warnings.push(
-        getIntl().formatMessage({
-          defaultMessage:
-            "Local styling supports English only, so this dictation was left unchanged.",
-        }),
-      );
-      return;
-    case "style":
-      warnings.push(
-        getIntl().formatMessage({
-          defaultMessage:
-            "This style needs a provider, so the transcript was left unchanged.",
-        }),
-      );
-      return;
-    case "profile":
-      warnings.push(
-        getIntl().formatMessage({
-          defaultMessage:
-            "This style is no longer available, so the transcript was left unchanged.",
-        }),
-      );
-      return;
-    case "error":
-      warnings.push(
-        getIntl().formatMessage({
-          defaultMessage:
-            "Local styling failed, so the transcript was left unchanged.",
-        }),
-      );
-      return;
-    default:
-      warnings.push(
-        getIntl().formatMessage({
-          defaultMessage:
-            "Local styling removed the whole transcript, so the original text was kept.",
-        }),
-      );
-  }
+  warnings.push(localUnsupportedMessage(reason));
 };
 
 type RoutablePostProcessInput = Pick<

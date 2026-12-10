@@ -2135,7 +2135,9 @@ const correctChunks = (
       if (coreEnd <= leadingLength) return chunk.text;
       const core = chunk.text.slice(leadingLength, coreEnd);
       const trace: string[] = [];
-      const carriedQuestion = opensQuestion;
+      // A chunk that opens a sentence cannot close a question the chunk before
+      // it opened, so a stale carry never turns a statement into a question.
+      const carriedQuestion = chunk.startsSentence ? false : opensQuestion;
       const corrected = correctChunk(
         core,
         {
