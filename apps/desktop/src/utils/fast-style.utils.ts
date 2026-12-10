@@ -230,16 +230,8 @@ type Chunk = {
 };
 
 /**
- * Moves a cut out of a protected span. A cut inside an inline code span leaves
- * one backtick on each side of the seam, and each half then reads as prose, so a
- * filler rule inside the span deletes words the speaker dictated exactly. The
- * cut moves to the start of the span, or past its end when the span opened at or
- * before the chunk start, which is the only case where a span can be longer than
- * the window.
- *
- * Spans arrive sorted by start. Overlapping spans are read as the one interval
- * they cover, because a cut moved to the start of the later span would otherwise
- * land inside the earlier one and split it anyway.
+ * The interval one span and every span overlapping it cover, plus the index
+ * after its last span. Spans arrive sorted by start.
  */
 const mergeSpansFrom = (
   spans: ReadonlyArray<{ start: number; end: number }>,
@@ -255,6 +247,7 @@ const mergeSpansFrom = (
   return { start: span.start, end, next };
 };
 
+/** The merged interval that covers `offset`, when one does. */
 const mergedSpanCovering = (
   spans: ReadonlyArray<{ start: number; end: number }>,
   offset: number,
@@ -268,6 +261,18 @@ const mergedSpanCovering = (
   return undefined;
 };
 
+/**
+ * Moves a cut out of a protected span. A cut inside an inline code span leaves
+ * one backtick on each side of the seam, and each half then reads as prose, so a
+ * filler rule inside the span deletes words the speaker dictated exactly. The
+ * cut moves to the start of the span, or past its end when the span opened at or
+ * before the chunk start, which is the only case where a span can be longer than
+ * the window.
+ *
+ * Overlapping spans are read as the one interval they cover, because a cut moved
+ * to the start of the later span would otherwise land inside the earlier one and
+ * split it anyway.
+ */
 const keepCutOutsideSpans = (
   cut: number,
   start: number,
