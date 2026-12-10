@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   begin: vi.fn(),
   stop: vi.fn(),
   invoke: vi.fn(),
+  storeCredentialNotice: vi.fn(),
 }));
 
 vi.mock("../../repos", () => ({
@@ -38,6 +39,11 @@ vi.mock("../../utils/local-data-write-gate", async (importOriginal) => ({
     typeof import("../../utils/local-data-write-gate")
   >()),
   beginLocalDataRestore: (...args: unknown[]) => mocks.begin(...args),
+}));
+
+vi.mock("../../utils/backup-events.utils", () => ({
+  storeRestoreCredentialNotice: (...args: unknown[]) =>
+    mocks.storeCredentialNotice(...args),
 }));
 
 vi.mock("../../utils/stop-local-data-subsystems", () => ({
@@ -90,6 +96,7 @@ describe("restoreBackupProfile", () => {
     mocks.begin.mockReset();
     mocks.stop.mockReset();
     mocks.invoke.mockReset();
+    mocks.storeCredentialNotice.mockReset();
     mocks.begin.mockResolvedValue(release);
     mocks.stop.mockResolvedValue(undefined);
     mocks.repo.markRestoreApplied.mockResolvedValue(undefined);
@@ -117,6 +124,7 @@ describe("restoreBackupProfile", () => {
     expect(mocks.repo.markRestoreApplied).toHaveBeenCalledOnce();
     expect(mocks.repo.completeRestore).toHaveBeenCalledOnce();
     expect(mocks.clearSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.storeCredentialNotice).toHaveBeenCalledWith([]);
     expect(rollback).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
   });

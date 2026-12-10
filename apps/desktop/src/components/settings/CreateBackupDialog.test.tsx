@@ -212,6 +212,9 @@ describe("CreateBackupDialog", () => {
       expect(document.body.textContent).toContain("Backup saved");
       expect(document.body.textContent).toContain("/tmp/profile.mvbackup");
     });
+    const status = document.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Backup saved");
+    expect(document.activeElement).toBe(status);
     expect(
       document.querySelectorAll<HTMLInputElement>('input[type="password"]'),
     ).toHaveLength(0);

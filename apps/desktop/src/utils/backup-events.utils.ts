@@ -4,6 +4,7 @@ import { getIntl } from "../i18n/intl";
 import { getBackupRepo } from "../repos";
 import { BACKUP_RESTORED_EVENT } from "../repos/backup.repo";
 import {
+  RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY,
   clearBrowserStateRecoverySnapshot,
   hasPendingBrowserStateRecovery,
   restoreBrowserStateFromRecoverySnapshot,
@@ -72,13 +73,56 @@ const recoverWithRetries = async (): Promise<string | null> => {
   }
 };
 
+export const storeRestoreCredentialNotice = (issues: string[]): void => {
+  if (issues.length === 0 || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(
+      RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY,
+      JSON.stringify(issues),
+    );
+  } catch (error) {
+    getLogger().error("Failed to store the restore credential notice", error);
+  }
+};
+
+const readRestoreCredentialNotice = (): string[] => {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
+    if (!raw) return [];
+    localStorage.removeItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((issue): issue is string => typeof issue === "string");
+  } catch (error) {
+    getLogger().error("Failed to read the restore credential notice", error);
+    return [];
+  }
+};
+
+const showRestoreCredentialNotice = (): void => {
+  if (readRestoreCredentialNotice().length === 0) return;
+  void showToast({
+    message: getIntl().formatMessage({
+      defaultMessage:
+        "Some stored keys could not be restored. Open Settings to enter them again.",
+    }),
+    toastType: "error",
+    duration: 10_000,
+  }).catch((error) => {
+    getLogger().error("Failed to show the restore credential notice", error);
+  });
+};
+
 const finishBrowserState = (outcome: string): boolean => {
+  let reload = outcome === "rolled-back" || outcome === "completed";
   try {
     const restoreSnapshot =
       outcome === "rolled-back" ||
       (outcome !== "completed" && hasPendingBrowserStateRecovery());
     if (restoreSnapshot) {
       restoreBrowserStateFromRecoverySnapshot();
+      reload = true;
     } else {
       clearBrowserStateRecoverySnapshot();
     }
@@ -88,7 +132,7 @@ const finishBrowserState = (outcome: string): boolean => {
       error,
     );
   }
-  return outcome === "rolled-back" || outcome === "completed";
+  return reload;
 };
 
 /**
@@ -103,5 +147,7 @@ export const recoverPendingRestoreAtStartup = async (): Promise<void> => {
   if (outcome === null) return;
   if (finishBrowserState(outcome)) {
     window.location.reload();
+    return;
   }
+  showRestoreCredentialNotice();
 };

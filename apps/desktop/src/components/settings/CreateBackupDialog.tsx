@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import { CircleCheck, FolderOpen, LockKeyhole } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackupCreateResult } from "@maus-inc/desktop-native-apis";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -182,6 +182,28 @@ const useCreateBackupDialog = (open: boolean) => {
 
 type CreateBackupController = ReturnType<typeof useCreateBackupDialog>;
 
+const BackupSavedStatus = ({ children }: { children: ReactNode }) => {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
+  return (
+    <Typography
+      ref={headingRef}
+      variant="subtitle1"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      tabIndex={-1}
+      sx={{ fontWeight: 700 }}
+    >
+      {children}
+    </Typography>
+  );
+};
+
 const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
   <Stack spacing={3}>
     <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
@@ -197,9 +219,9 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
         <CircleCheck size={22} strokeWidth={1.9} />
       </Box>
       <Box sx={{ minWidth: 0 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+        <BackupSavedStatus>
           <FormattedMessage defaultMessage="Backup saved" />
-        </Typography>
+        </BackupSavedStatus>
         <Typography
           variant="body2"
           sx={{ color: "text.secondary", overflowWrap: "anywhere" }}

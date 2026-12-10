@@ -9,6 +9,8 @@ import { PENDING_DELETE_STORAGE_KEY } from "./pending-transcription-delete";
 
 export const BROWSER_STATE_RECOVERY_STORAGE_KEY =
   "mausvoice:browser-state-recovery";
+export const RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY =
+  "__mausvoice-restore-credential-notice";
 
 /**
  * Keys that are either transported separately (the persisted Zustand slice) or
@@ -22,6 +24,7 @@ const EXCLUDED_KEYS = new Set([
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
   PENDING_DELETE_STORAGE_KEY,
   BROWSER_STATE_RECOVERY_STORAGE_KEY,
+  RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY,
 ]);
 
 const isExcluded = (key: string): boolean =>

@@ -7,6 +7,7 @@ import {
   isBrowserStateRollbackError,
   markBrowserStateRecoveryPending,
 } from "../../utils/backup-storage.utils";
+import { storeRestoreCredentialNotice } from "../../utils/backup-events.utils";
 import { beginLocalDataRestore } from "../../utils/local-data-write-gate";
 import { getLogger } from "../../utils/log.utils";
 import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
@@ -228,6 +229,7 @@ export const restoreBackupProfile = async (
         error,
       );
     }
+    storeRestoreCredentialNotice(result.credentialIssues);
     keepGateClosed = true;
     return reloaded();
   } catch (error) {

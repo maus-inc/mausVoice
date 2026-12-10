@@ -46,6 +46,8 @@ vi.mock("./local-data-write-gate", () => ({
 }));
 
 vi.mock("./backup-storage.utils", () => ({
+  RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY:
+    "__mausvoice-restore-credential-notice",
   restoreBrowserStateFromRecoverySnapshot: () => mocks.restoreBrowserSnapshot(),
   clearBrowserStateRecoverySnapshot: () => mocks.clearBrowserSnapshot(),
   hasPendingBrowserStateRecovery: () => mocks.hasPendingBrowserSnapshot(),
@@ -56,6 +58,7 @@ import { recoverPendingRestoreAtStartup } from "./backup-events.utils";
 describe("backup restore startup recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.hasPendingBrowserSnapshot.mockReturnValue(false);
     vi.useFakeTimers();
   });
@@ -78,6 +81,22 @@ describe("backup restore startup recovery", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("shows stored restore credential issues once", async () => {
+    localStorage.setItem(
+      "__mausvoice-restore-credential-notice",
+      JSON.stringify(["OpenAI API key could not be decrypted."]),
+    );
+    vi.stubGlobal("window", { location: { reload: vi.fn() } });
+    mocks.recoverPendingRestore.mockResolvedValue("none");
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(
+      localStorage.getItem("__mausvoice-restore-credential-notice"),
+    ).toBeNull();
+  });
+
   it("restores a browser snapshot left by a failed rollback", async () => {
     const reload = vi.fn();
     vi.stubGlobal("window", { location: { reload } });
@@ -88,7 +107,22 @@ describe("backup restore startup recovery", () => {
 
     expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
     expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
-    expect(reload).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("reloads a rolled-back restore even when restoring the snapshot throws", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("rolled-back");
+    mocks.restoreBrowserSnapshot.mockImplementationOnce(() => {
+      throw new Error("localStorage is unavailable");
+    });
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(mocks.logError).toHaveBeenCalledOnce();
+    expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
   });
 
   it("puts the previous browser state back before reloading a rolled-back restore", async () => {
