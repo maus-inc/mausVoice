@@ -105,9 +105,37 @@ Ran on Linux x86-64 against merge head `09c0b527`. The branch merged base tip `d
 | Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
 | Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
 | CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+| Changed-code audit | `pnpm run fallow:audit --base dc7cbb3c` | Exit 0; 16 inherited complexity warnings, none introduced by this pass |
 
 The polish pass changed the launcher and splash foreground to the wordmark, inverted the selected provider chip to a primary fill, added URL and model validation before provider save, disabled the style rewrite for providers without a chat endpoint, and labelled the Azure language field. It also raised placeholder contrast, added a dark raised surface for selected segments, and updated the Android user page so Link v2, seven providers and the remaining sync gaps match the code.
 
 The captures cover onboarding, permissions, Home with recent history, Home with the setup checklist, Link, Chat, Sync, Styles, Dictionary, Provider, Settings, Diagnostics and Gallery in both themes. The API 30 emulator tree exposed `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` on Home.
 
 Not run: Rust format, clippy and lib tests because this sandbox has no Rust toolchain; desktop integration tests; Android 12 to 17 and a physical Redmi 15C device; overlay layering above a third-party keyboard; microphone capture and permission denial on a device; LAN Link pairing between the phone and a desktop; instrumentation tests; and a signed release APK. The release workflow now builds an unsigned engineering APK when signing secrets are absent and removes it from the public release.
+
+## 2026-12-09: Android Phase 2 final polish
+
+Ran on Linux x86-64 against code head `1537ca21` (this record lands in the following docs-only commit). The branch merged base tip `dc7cbb3c` before these runs, so the head contains the base.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.4s |
+| Root lint | `pnpm run lint` | 4 tasks passed, desktop UI lint ok |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Root tests | `pnpm run test` | desktop 5581 passed, 54 skipped; mobile-link 19, voice-ai 555, agent 24, preview 27 passed |
+| Android unit tests | `./gradlew :app:testDebugUnitTest` | 66 tests, 0 failures, 0 errors, 0 skipped in 15 XML files |
+| Android lint | `./gradlew :app:lintDebug` | 0 errors, 44 warnings, 0 fatal |
+| Android APK | `./gradlew :app:assembleDebug` | 20 MB, SHA-256 `ac3850ecff0b06e379733fa2c620d22f2b46de3f056d9030520db5a240d55121` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, minSdk 26, targetSdk 35, no input method component |
+| Visual captures | `visual-harness.mjs capture --themes light,dark` | 26 screenshots, 13 screens in both themes, on the API 30 (Android 11) emulator under the ignored `artifacts/android-visual` |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+
+This pass moved the last Save action into the Writing styles top bar, gave every preset a visible radio control, and centred the History, Chat and Dictionary empty states in the content area. Settings now uses a single `SYSTEM` eyebrow so `APP` remains unique. The prompt and History search fields take the page container colour, so the floating label blends with its surface instead of showing a white chip on cream. The record pulse runs only while a take is active. The debug preview gallery now respects the status bar inset, so its title no longer sits under the clock.
+
+Both themes were inspected across onboarding, Home, History, Settings, Provider, Writing styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and Gallery. The review confirmed selected pills invert to a primary fill in dark, the bottom bar keeps a visible selected indicator in both themes, the label and border contrast survives the cream and onyx backgrounds, and the sparse screens keep one clear primary action. The APK on the emulator is the same SHA-256 listed above.
+
+Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and a second keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. Rust gates do not apply because this diff touches no Rust crate. The visual harness cannot show the record pulse animation, so the motion was not recorded. The gate that limits the animation to active takes is covered by compilation and the unit suite only.
