@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Button, IconButton, ThemeProvider } from "@mui/material";
+import { Button, IconButton, Switch, ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
@@ -39,4 +39,38 @@ describe("button keyboard focus", () => {
       }
     },
   );
+});
+
+describe("switch keyboard focus", () => {
+  it("takes the same chrome accent ring as the surfaces beside it", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme },
+            // The ring targets the switchBase, not the root, so the class goes there.
+        createElement(Switch, {
+          slotProps: { switchBase: { className: "Mui-focusVisible" } },
+        }),
+          ),
+        ),
+      );
+      const track = container.querySelector(".MuiSwitch-track");
+      expect(track).not.toBeNull();
+      const outline = getComputedStyle(track!).outline;
+      expect(outline).toContain("2px solid");
+      // The accent is the chrome tint every other ring uses. A ring in
+      // `text.primary` passed the checks above while being the one control in
+      // the app that did not match its neighbours.
+      expect(outline).toContain("rgba(");
+      expect(outline).not.toContain("rgb(0, 0, 0)");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
