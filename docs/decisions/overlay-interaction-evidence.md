@@ -922,5 +922,11 @@ failed when the old narrow layouts were restored, then passed with the fix.
 
 [Before and after screenshots](https://github.com/maus-inc/mausVoice/tree/0544a37f750554c3897e5b0a908e7e397acae71d/docs/assets/437-narrow-review)
 show the preview at both sizes and schemes. These are not native Tauri captures;
-GIFs of these changes and checks using long translated or user-defined names are
-still outstanding.
+GIFs of these changes are still outstanding.
+
+As a separate synthetic layout probe, the visible DOM text was temporarily
+replaced with a longer French sentence and a 110-character unbroken style name.
+At 360 × 380 in both schemes neither label nor its row overflowed horizontally;
+the name wrapped over four lines. [These screenshots](https://github.com/maus-inc/mausVoice/tree/3560167beedacbd15485b67a022a5f26a871c3bd/docs/assets/437-narrow-long)
+show that probe. It did not change the underlying translation catalog or app
+state, and does not establish actual locale rendering or native persistence.
