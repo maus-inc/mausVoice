@@ -1386,7 +1386,9 @@ const SavedRecordingsSection = ({
         checked={retain}
         icon={<HardDrive {...settingGlyphProps} />}
         onChange={(event) =>
-          void setVoiceActivationRetainSamples(event.target.checked)
+          void setVoiceActivationRetainSamples(event.target.checked).catch(
+            () => undefined,
+          )
         }
       />
       <RowNote>
@@ -1983,13 +1985,13 @@ const VoiceActivationTabContent = ({
         visual={state.visual}
         audible={state.audible}
         onSensitivityChange={(value) =>
-          void setVoiceActivationSensitivity(value)
+          void setVoiceActivationSensitivity(value).catch(() => undefined)
         }
         onVisualChange={(checked) =>
-          void setVoiceActivationVisualFeedback(checked)
+          void setVoiceActivationVisualFeedback(checked).catch(() => undefined)
         }
         onAudibleChange={(checked) =>
-          void setVoiceActivationAudibleFeedback(checked)
+          void setVoiceActivationAudibleFeedback(checked).catch(() => undefined)
         }
       />
     );

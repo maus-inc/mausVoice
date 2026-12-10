@@ -37,6 +37,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
 import {
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
+  setVoiceActivationRetainSamples,
 } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
@@ -254,5 +255,34 @@ describe("VoiceActivationSettingsSection", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Voice activation could not start",
     );
+  });
+
+  it("handles a rejected recordings toggle instead of leaking it", () => {
+    // Regression: the tab setters were fire-and-forget with no catch, so a
+    // failed preference write rejected unhandled. The component must attach a
+    // catch to the setter's promise.
+    const catchSpy = vi.fn();
+    const rejecting = {
+      catch: (handler: (error: unknown) => void) => {
+        catchSpy();
+        handler(new Error("preference write failed"));
+        return rejecting;
+      },
+    };
+    vi.mocked(setVoiceActivationRetainSamples).mockReturnValueOnce(
+      rejecting as unknown as Promise<void>,
+    );
+    openDialog();
+    const recordingsTab = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ).find((tab) => tab.textContent === "Recordings");
+    expect(recordingsTab).not.toBeUndefined();
+    act(() => recordingsTab?.click());
+    const retain = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_retain_samples input[type="checkbox"]',
+    );
+    expect(retain).not.toBeNull();
+    act(() => retain?.click());
+    expect(catchSpy).toHaveBeenCalledTimes(1);
   });
 });
