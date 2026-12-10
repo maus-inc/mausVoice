@@ -509,7 +509,7 @@ const NULL_GUARDED_API_KEY_FIELDS = [
 
 const PREVIEW_BACKUP_ARCHIVE_PATH =
   "/Users/preview/Documents/mausVoice-backup.mvbackup";
-const PREVIEW_BACKUP_PASSWORD = "correct horse battery";
+const PREVIEW_BACKUP_PHRASE = "preview archive phrase";
 const PREVIEW_BACKUP_COUNTS = {
   transcriptions: 128,
   recordings: 126,
@@ -1670,7 +1670,7 @@ class PreviewRuntime {
       PREVIEW_BACKUP_INSPECT_STAGES,
       "The operation was cancelled.",
     );
-    if (args.password !== PREVIEW_BACKUP_PASSWORD) {
+    if (args.password !== PREVIEW_BACKUP_PHRASE) {
       throw new Error("The password is incorrect.");
     }
     return {

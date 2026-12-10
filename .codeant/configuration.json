@@ -1,0 +1,5 @@
+{
+  "config": {
+    "exclude_files": "apps/desktop/src/i18n/locales/**"
+  }
+}

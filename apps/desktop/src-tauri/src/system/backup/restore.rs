@@ -1057,7 +1057,7 @@ async fn restore_models(
             continue;
         }
         let target = destination.join(name);
-        match std::fs::remove_file(&target) {
+        match tokio::fs::remove_file(&target).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {

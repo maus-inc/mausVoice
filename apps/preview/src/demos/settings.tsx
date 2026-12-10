@@ -339,7 +339,7 @@ export const SettingsRowDemo = () => {
                 onClick={() => undefined}
               />
               <SettingRow
-                settingKey="preview_restore_backup"
+                settingKey="preview_restore_profile"
                 title="Restore from a backup"
                 description="Replace this computer's profile with one from an encrypted backup file."
                 icon={<HardDriveUpload {...settingGlyphProps} />}
