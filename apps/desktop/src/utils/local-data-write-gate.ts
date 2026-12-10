@@ -92,6 +92,17 @@ export const subscribeToLocalDataClearRequested = (
   };
 };
 
+const isPreviewWindow = (): boolean => {
+  try {
+    return (
+      import.meta.env.MODE === "preview" &&
+      getCurrentWindow().label === "preview"
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const isMainLocalDataWindow = (): boolean => {
   try {
     return getCurrentWindow().label === "main";
@@ -101,17 +112,9 @@ export const isMainLocalDataWindow = (): boolean => {
 };
 
 const isLocalDataWriteWindow = (): boolean => {
-  try {
-    const label = getCurrentWindow().label;
-    // The browser preview uses an in-memory repository. Allow its UI to exercise
-    // ordinary repository writes, but keep destructive clear operations main-only.
-    return (
-      label === "main" ||
-      (import.meta.env.MODE === "preview" && label === "preview")
-    );
-  } catch {
-    return false;
-  }
+  // The browser preview uses an in-memory repository. Allow its UI to exercise
+  // ordinary repository writes, but keep destructive clear operations main-only.
+  return isMainLocalDataWindow() || isPreviewWindow();
 };
 
 const blockedWriteError = (): Error =>
@@ -260,7 +263,9 @@ const assertCanBeginExclusiveOperation = (
   action: "clear" | "restore",
   storage: Storage | null,
 ): Storage => {
-  if (!isMainLocalDataWindow()) {
+  const canRun =
+    isMainLocalDataWindow() || (action === "restore" && isPreviewWindow());
+  if (!canRun) {
     throw new Error(`Only the main window can ${action} local data.`);
   }
   if (!storage) {

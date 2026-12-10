@@ -324,6 +324,19 @@ describe("local data write gate", () => {
     );
   });
 
+  it("allows a restore from the preview window without enabling a clear", async () => {
+    vi.stubEnv("MODE", "preview");
+    getCurrentWindowMock.mockReturnValue({ label: "preview" });
+
+    const release = await beginLocalDataRestore();
+    expect(isLocalDataClearRequested()).toBe(true);
+    release();
+    expect(isLocalDataClearRequested()).toBe(false);
+    await expect(beginLocalDataClear()).rejects.toThrow(
+      "Only the main window can clear local data.",
+    );
+  });
+
   it("allows local-data writes and clears only from the main window", async () => {
     getCurrentWindowMock.mockReturnValue({ label: "composer" });
 
