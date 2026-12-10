@@ -953,4 +953,26 @@ orientation made the test fail. Native insertion and persistence were not tested
 show the two sizes and schemes. For the before shots, the old row orientation and
 alignment were temporarily restored in the preview; the newer hidden narrow
 column headings remained in effect, so these are not an exact old-commit capture.
-A GIF for this change remains outstanding.
+The validated [preview interaction GIF](https://github.com/maus-inc/mausVoice/raw/74d3463bddd037f62c4bc648d2ffce11695e7106/docs/assets/437-keyboard-followup/insertion-menu.gif) shows opening the dialog, scrolling to the app rows, opening the Notion menu, and closing the menu with Escape. It does not change a value or demonstrate native persistence.
+
+
+### Typing-speed and shortcut recorder follow-up
+
+In Chromium preview at 360 × 380 and 800 × 600 in both verified schemes,
+selecting simulated typing for the synthetic Slack app exposed its named
+default-speed switch. Turning that switch off with Space exposed the named
+slider at 5 ms; the row had no measured horizontal overflow. These checks did
+not establish native shortcut registration or durable persistence.
+
+In the Keyboard shortcuts dialog at the same sizes and schemes, focusing the
+Hold to dictate recorder entered its recording state. The first Escape ended
+recording without closing the dialog; focus moved to the dialog container and
+the old combination remained visible. A second Escape closed the dialog and
+returned focus to the opener. No new key combination was recorded.
+
+[Preview screenshots](https://github.com/maus-inc/mausVoice/tree/74d3463bddd037f62c4bc648d2ffce11695e7106/docs/assets/437-keyboard-followup)
+show both flows. The insertion-menu GIF passed the capture validator, including
+caption OCR and both click-position checks; its twelve sampled frames and named
+stills were inspected. A separate Style hotkeys GIF was captured but failed the
+caption-text check and was not included; visual screenshots for that change are
+recorded above. These browser captures are not native Tauri verification.
