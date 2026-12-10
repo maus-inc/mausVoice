@@ -5,9 +5,19 @@
 //! the seam crossing; this module covers the application window underneath the pill.
 //!
 //! Position never changes here. The drag controller owns that and tracks the pointer
-//! 1:1 while held, so the output is paint-only: a squeeze along the crossed axis, a
-//! perpendicular stretch, and two 0..1 emphasis channels the renderer spends on its
-//! own layers. Hit regions, saved positions and selection state never see it.
+//! 1:1 while held, so the output is a squeeze along the crossed axis, a perpendicular
+//! stretch, and two 0..1 emphasis channels the renderer spends on its own layers. The
+//! native window and the saved position are untouched, and selection state never sees
+//! it.
+//!
+//! The *hit region* is a different question, and one this module used to answer
+//! wrongly. It is derived from the silhouette that is actually painted, so a deformed
+//! body has a deformed hit region: the free axis bulges past the laid-out rectangle
+//! and the press region includes that strip, while the dented axis shrinks and the
+//! region shrinks with it. That is the behaviour to want -- the pill must not paint a
+//! bulge the pointer cannot click, nor accept clicks on pixels it no longer covers --
+//! but it does mean "paint-only" describes the window, not the pointer. The saved
+//! position and the window frame stay exactly where they were.
 //!
 //! The platforms differ only in where the window rectangle comes from and whether
 //! they can supply one. A platform that cannot -- Wayland owns placement and exposes
@@ -944,11 +954,10 @@ pub struct BodyLayout {
 ///
 /// This is the whole prologue of a pill body -- skip the panel case, lay the pill out,
 /// apply the deformations once, pick the radius at the deformed size, fade the fill --
-/// with the one genuinely per-platform input (`pill_position`, which differs by how
-/// each backend moves its toplevel) passed in. It returns a flat tuple rather than
-/// the plan itself because every caller destructures it at the top of a draw function,
-/// and a named struct there would only add a second place for the field order to be
-/// written down.
+/// with the one genuinely per-platform input (`laid_out`, which differs by how each
+/// backend moves its toplevel) passed in. It returns `None` for the panel and
+/// `Some(BodyPlan)` for a body, so the caller's `?` is the whole branch rather than a
+/// bool every backend has to remember to test.
 ///
 /// `typing` is the caller's `is_typing()`: a typing pill is a panel, not a body.
 #[allow(clippy::too_many_arguments)]
@@ -1010,9 +1019,11 @@ impl BodyContent {
 
 /// Where the pill body actually goes, once every deformation has been applied once.
 ///
-/// Not `Copy`: the silhouette is a sampled contour, so this owns its points. Renderers
-/// take it by value from `body_plan_for` and borrow what they need from it, which keeps
-/// the per-frame allocation to the one the plan has to make anyway.
+/// Not `Copy`: the silhouette is a sampled contour, and a contour is a fixed
+/// `[(f64, f64); CONTOUR_SAMPLES]` plus a length, not a heap vector. Building a plan
+/// therefore allocates nothing -- `tests/frame_path_allocations.rs` counts allocator
+/// calls across a whole gesture and asserts zero -- so taking the plan by value costs a
+/// stack copy and borrowing from it afterwards costs nothing more.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyPlan {
     pub x: f64,
@@ -2072,8 +2083,13 @@ impl BoundaryRig {
         // boundary straightens up instead of keeping the tilt of the last move. Under
         // reduced motion it is pinned at zero: the caller zeroes the depths, and a tilt
         // with no dent behind it would be exactly the motion the preference removes.
-        // `self.reduced` was just set for this frame, so it is the answer to "is this
-        // frame calmed" -- and it stays true through the early return above.
+        //
+        // That pin does *not* happen here. A calmed frame returns from the early arm of
+        // `advance` above, which zeroes the lean and its velocities itself; reaching this
+        // line means `advance` took the full-motion path and `self.reduced` is false. The
+        // branch below is therefore defensive against `reduced` being set by anything
+        // else -- it is not the path a calmed frame takes, and describing it as one is
+        // what made this comment wrong.
         let (lean_x_target, lean_y_target) = if self.reduced.get() {
             (0.0, 0.0)
         } else {
@@ -2167,24 +2183,6 @@ pub fn body_frame(
     body_plan_for(transform, laid_out, expand_t, inflate, typing).map(|plan| (transform, plan))
 }
 
-/// The transform and the plan for one frame, from the state a backend holds.
-///
-/// The two lines every renderer opened `draw_pill` with, once: ask for the paint
-/// transform, ask for the plan from it, and give up the frame when the layout has no
-/// body (the typing panel). The transform comes back alongside because the border and
-/// the ring read their emphasis from it, and a renderer that rebuilt it separately
-/// could disagree with the body it is drawing around.
-///
-/// The boundary borrow ends before the layout is asked for, even though no layout
-/// function reaches the rig today: a borrow held across a call that might is a deadlock
-/// waiting for the next edit, not a problem for this one.
-/// The prologue every backend's `draw_pill` opens with, in one call.
-///
-/// Returns the transform to push around the body and the [`BodyPaint`] the draws take
-/// their numbers from -- or `None`, meaning this frame draws no body at all. The paint is
-/// unpacked here rather than at each call site so a backend cannot read the body
-/// rectangle where the content rectangle is meant: the outline gives way inside the body,
-/// so content laid out against it hangs out of a silhouette that is no longer there.
 /// The transform that carries an outline painted on the laid-out rectangle onto the
 /// body this frame actually drew.
 ///
@@ -2218,6 +2216,13 @@ pub fn outline_follows_body(
     (sx, sy, body.0 + body.2 / 2.0, body.1 + body.3 / 2.0)
 }
 
+/// The prologue every backend's `draw_pill` opens with, in one call.
+///
+/// Returns the transform to push around the body and the [`BodyPaint`] the draws take
+/// their numbers from -- or `None`, meaning this frame draws no body at all. The paint is
+/// unpacked here rather than at each call site so a backend cannot read the body
+/// rectangle where the content rectangle is meant: the outline gives way inside the body,
+/// so content laid out against it hangs out of a silhouette that is no longer there.
 pub fn body_paint_for<T: BodyRenderer>(
     state: &T,
     laid_out: (f64, f64, f64, f64),
@@ -2228,6 +2233,17 @@ pub fn body_paint_for<T: BodyRenderer>(
     Some((transform, plan, paint))
 }
 
+/// The transform and the plan for one frame, from the state a backend holds.
+///
+/// The two lines every renderer opened `draw_pill` with, once: ask for the paint
+/// transform, ask for the plan from it, and give up the frame when the layout has no
+/// body (the typing panel). The transform comes back alongside because the border and
+/// the ring read their emphasis from it, and a renderer that rebuilt it separately
+/// could disagree with the body it is drawing around.
+///
+/// The boundary borrow ends before the layout is asked for, even though no layout
+/// function reaches the rig today: a borrow held across a call that might is a deadlock
+/// waiting for the next edit, not a problem for this one.
 pub fn frame_for<T: BodyRenderer>(
     state: &T,
     laid_out: (f64, f64, f64, f64),
@@ -2566,6 +2582,12 @@ impl PillTransform {
         // asks for that today -- the layout floors the pill well above it -- but a
         // panic in the draw pass is the one failure a paint-time effect must not have,
         // so the bounds are ordered rather than assumed.
+        //
+        // `.max(1.0)` on the ceiling is what makes that ordering total, and it is
+        // checked rather than argued: `a_sub_pixel_pill_clamps_instead_of_panicking`
+        // drives 0x0, 0.5x0.5 and 0.79x0.4, where `w * 1.25` is below the floor. With
+        // the ceiling held at or above 1.0 for every non-negative finite extent the
+        // floor can never exceed it, so the panic arm is unreachable.
         let bw = (w * (1.0 - squeeze_x + bulge_x)).clamp(1.0, (w * 1.25).max(1.0));
         let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, (h * 1.25).max(1.0));
         // A named side keeps the far end where the layout put it; an unnamed axis

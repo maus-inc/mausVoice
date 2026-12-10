@@ -45,7 +45,7 @@ A locate request (`{"type":"locate"}`) replays the same outline without touching
 
 The pill used to respond to the display it sat on and to the seam it crossed, and to nothing else: dragging it across an application window's edge produced no reaction, because no renderer ever asked where that window was. `rust_pill_shared::boundary` is that model now, and the three renderers feed it rather than each answering the question their own way.
 
-The distinction the model keeps is the one issue #428 draws. A **monitor** edge is hard: the pill cannot be dragged through it, and `edge::EDGE_REST_GAP` holds a resting line 12px inside it. An **application window** edge is soft: it never moves the window, never takes the pointer out of the user's hand, and never blocks a drag. What it does is shape and shade the paint. Everything below is paint-only, which is why none of it can run into the hit region or the saved position.
+The distinction the model keeps is the one issue #428 draws. A **monitor** edge is hard: the pill cannot be dragged through it, and `edge::EDGE_REST_GAP` holds a resting line 12px inside it. An **application window** edge is soft: it never moves the window, never takes the pointer out of the user's hand, and never blocks a drag. What it does is shape and shade the paint. None of it moves the native window or changes the saved position. The hit region is the exception worth stating plainly: it is taken from the silhouette that is actually painted, so a bulged body is clickable across the bulge and a dented one stops being clickable where it no longer draws. Paint and pointer stay the same shape; only the window and the saved position are untouched.
 
 ### What a boundary query is
 
