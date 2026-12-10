@@ -436,6 +436,28 @@ const termTrieFor = (terms: readonly string[]): TermTrieNode | null => {
   return root;
 };
 
+/** Every term that starts at `start`, which the caller knows is a word start. */
+const collectTermSpansAt = (
+  text: string,
+  root: TermTrieNode,
+  start: number,
+  out: ProtectedSpan[],
+): void => {
+  let node = root;
+  let index = start;
+  while (index < text.length) {
+    const folded = foldedCodeUnit(text[index]);
+    if (folded === "") return;
+    const next = node.next.get(folded);
+    if (!next) return;
+    node = next;
+    index += 1;
+    if (node.terminal && !isWordCodeUnit(text[index])) {
+      out.push({ start, end: index, kinds: ["dictionary"] });
+    }
+  }
+};
+
 const dictionaryTermSpans = (
   text: string,
   terms: readonly string[],
@@ -447,19 +469,7 @@ const dictionaryTermSpans = (
     // A term starts where a word starts, which is what the boundary lookarounds
     // the trie replaced tested.
     if (isWordCodeUnit(text[start - 1])) continue;
-    let node = root;
-    let index = start;
-    while (index < text.length) {
-      const folded = foldedCodeUnit(text[index]);
-      if (folded === "") break;
-      const next = node.next.get(folded);
-      if (!next) break;
-      node = next;
-      index += 1;
-      if (node.terminal && !isWordCodeUnit(text[index])) {
-        spans.push({ start, end: index, kinds: ["dictionary"] });
-      }
-    }
+    collectTermSpansAt(text, root, start, spans);
   }
   return spans;
 };
