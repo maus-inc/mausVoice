@@ -19,6 +19,7 @@ import { usePrewarmDashboardKeycap } from "../components/common/keycap3d.prewarm
 import { AppViewport } from "../components/root/AppViewport";
 import { RootConfetti } from "../components/root/RootConfetti";
 import { RootDialogs } from "../components/root/RootDialogs";
+import { ClearLocalDataDialog } from "../components/settings/ClearLocalDataDialog";
 import { SnackbarEmitter } from "../components/root/SnackbarEmitter";
 import { VoiceTypingTipSideEffects } from "../components/root/VoiceTypingTipSideEffects";
 import {
@@ -195,6 +196,7 @@ export const PreviewRoot = () => {
         <SnackbarEmitter />
         <VoiceTypingTipSideEffects />
         <RootDialogs />
+        <ClearLocalDataDialog />
         <Outlet />
         <PreviewToolbar />
       </AppViewport>
