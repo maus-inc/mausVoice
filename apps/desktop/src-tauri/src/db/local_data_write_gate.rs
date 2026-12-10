@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::LazyLock;
 
@@ -107,6 +108,18 @@ pub(crate) fn recover_pending_local_data_clear() {
 /// Serialize a short native mutation or event handoff with the local-data
 /// clear. Pass a captured generation for asynchronous work so a task started
 /// before the clear cannot resume and write after the clear finishes.
+pub(crate) async fn with_local_data_write<F, R>(
+    expected_generation: Option<u64>,
+    operation: F,
+) -> Result<R, Error>
+where
+    F: Future<Output = R> + Send,
+    R: Send,
+{
+    let _guard = lock_local_data_write(expected_generation).await?;
+    Ok(operation.await)
+}
+
 pub(crate) async fn lock_local_data_write(
     expected_generation: Option<u64>,
 ) -> Result<LocalDataWriteGuard, Error> {
@@ -345,10 +358,73 @@ mod tests {
     use super::{
         begin_local_data_clear, begin_local_data_remote_operation, complete_local_data_clear,
         complete_local_data_clear_with, current_write_generation, is_write_generation_current,
-        lock_local_data_write, lock_startup_database_migration, TEST_LOCK,
+        lock_local_data_write, lock_startup_database_migration, with_local_data_write,
+        LOCAL_DATA_CLEAR_ACTIVE, TEST_LOCK,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn in_flight_native_hotkey_sync_is_drained_before_clear_and_stale_sync_is_rejected() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+        let applied = Arc::new(AtomicUsize::new(0));
+        let applied_by_sync = Arc::clone(&applied);
+        let (started_tx, started_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+
+        let sync = tokio::spawn(with_local_data_write(Some(generation), async move {
+            started_tx.send(()).expect("test receiver is waiting");
+            resume_rx.await.expect("test releases the pending sync");
+            applied_by_sync.fetch_add(1, Ordering::SeqCst);
+        }));
+        started_rx.await.expect("sync holds the native write lease");
+
+        let clear = tokio::spawn(begin_local_data_clear());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !LOCAL_DATA_CLEAR_ACTIVE.load(Ordering::Acquire) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("clear request is queued behind the in-flight native sync");
+        assert!(
+            !clear.is_finished(),
+            "clear cannot cross the native side effect while its write lease is held"
+        );
+
+        resume_tx.send(()).expect("sync is still waiting");
+        sync.await
+            .expect("sync task does not panic")
+            .expect("the admitted sync completes before clear acquires the lock");
+        let clear_guard = clear
+            .await
+            .expect("clear task does not panic")
+            .expect("clear acquires the native write lock after sync finishes");
+        assert_eq!(applied.load(Ordering::SeqCst), 1);
+
+        let stale_sync = with_local_data_write(Some(generation), async {
+            applied.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert!(
+            stale_sync.is_err(),
+            "a pre-clear token cannot write after clear"
+        );
+        assert_eq!(
+            applied.load(Ordering::SeqCst),
+            1,
+            "the stale side effect is rejected before it runs"
+        );
+
+        clear_guard.mark_ready_for_frontend_completion();
+        drop(clear_guard);
+        complete_local_data_clear()
+            .await
+            .expect("test reopens the write gate");
+    }
 
     #[tokio::test]
     async fn startup_clear_recovery_migration_lease_does_not_reopen_writes() {

@@ -1605,6 +1605,7 @@ mod tests {
 mod lifecycle_tests {
     use super::{
         child_stdin_store, combo_store, lock, publish_child_stdin, stop_epoch, stop_listener_child,
+        sync_combos,
     };
     use std::sync::atomic::Ordering;
     use std::sync::{Mutex, MutexGuard};
@@ -1740,6 +1741,24 @@ mod lifecycle_tests {
         }
         let _ = helper.kill();
         let _ = helper.wait();
+    }
+
+    #[test]
+    fn empty_sync_clears_the_saved_listener_grabs_for_local_data_reset() {
+        let _serialised = serialise_stores();
+        *lock(child_stdin_store()) = None;
+        sync_combos(vec![vec!["ControlLeft".to_string(), "KeyO".to_string()]]);
+        assert_eq!(
+            *lock(combo_store()),
+            vec![vec!["ControlLeft".to_string(), "KeyO".to_string()]]
+        );
+
+        sync_combos(Vec::new());
+
+        assert!(
+            lock(combo_store()).is_empty(),
+            "clear's empty native sync must not leave a stale combo snapshot for the next listener"
+        );
     }
 
     /// The decision the epoch exists to drive, tested directly.

@@ -4,7 +4,6 @@ import {
   tryRegisterCurrentAppTarget,
 } from "../../actions/app-target.actions";
 import { loadDictionary } from "../../actions/dictionary.actions";
-import { loadHotkeys } from "../../actions/hotkey.actions";
 import { configurePersonalDefaults } from "../../actions/personal-use.actions";
 import { refreshMember } from "../../actions/member.actions";
 import { syncAutoLaunchSetting } from "../../actions/settings.actions";
@@ -38,11 +37,8 @@ export const RootSideEffects = () => {
       });
     }
 
-    getLogger().verbose(
-      "Loading hotkeys, API keys, dictionary, tones, app targets",
-    );
+    getLogger().verbose("Loading dictionary, tones, app targets, and tools");
     const loaders: Promise<unknown>[] = [
-      loadHotkeys(),
       loadDictionary(),
       loadTones(),
       loadAppTargets(),

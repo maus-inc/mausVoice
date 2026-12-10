@@ -21,3 +21,19 @@ export const requireElement = <T extends Element>(
   }
   return element;
 };
+
+export const matchingMediaRules = (
+  element: Element,
+  condition: string,
+): CSSStyleRule[] =>
+  [...document.styleSheets]
+    .flatMap((sheet) => [...sheet.cssRules])
+    .filter(
+      (rule): rule is CSSMediaRule =>
+        rule instanceof CSSMediaRule && rule.conditionText === condition,
+    )
+    .flatMap((rule) => [...rule.cssRules])
+    .filter(
+      (rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule && element.matches(rule.selectorText),
+    );

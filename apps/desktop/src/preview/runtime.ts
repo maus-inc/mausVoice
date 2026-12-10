@@ -1534,7 +1534,10 @@ class PreviewRuntime {
   }
 
   private invokeSystem(command: string): unknown {
-    // These 32 commands exist only so a page can drive the same call sequence
+    // The native write generation is fixed for a preview session, which keeps
+    // the real hotkey sync call sequence compatible without simulating a clear.
+    if (command === "get_hotkey_sync_generation") return 0;
+    // These commands exist only so a page can drive the same call sequence
     // the desktop does. None of them reports anything back, so they share one
     // `undefined` answer; naming them in one list says what they are instead of
     // spending a case arm each.

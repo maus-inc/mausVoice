@@ -5,23 +5,32 @@ import type { KeyboardListenerHealth } from "../state/app.state";
 import {
   getDefaultHotkeyCombosForAction,
   getHotkeyCombosForAction,
+  getHotkeySyncRevision,
   getKeycapLegend,
   getPrettyKeyName,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
   listenerIsProvenHealthy,
+  markHotkeySyncInputsChanged,
   seedListenerHealth,
   DICTATE_HOTKEY,
   OPEN_CHAT_HOTKEY,
   syncHotkeyCombosToNative,
 } from "./keyboard.utils";
 
-const { invokeMock, getPlatformMock } = vi.hoisted(() => ({
+const { invokeMock, getPlatformMock, clearGateMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   getPlatformMock: vi.fn(() => "linux"),
+  clearGateMock: { requested: false, generation: 0 },
 }));
 vi.mock("./platform.utils", () => ({ getPlatform: getPlatformMock }));
+vi.mock("./local-data-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./local-data-write-gate")>()),
+  getLocalDataClearGeneration: () => clearGateMock.generation,
+  isLocalDataClearRequested: () => clearGateMock.requested,
+  isMainLocalDataWindow: () => false,
+}));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
@@ -52,7 +61,7 @@ const setHotkeyCombo = (keys: string[]) => {
   });
 };
 
-type SyncInvokeArgs = [string, { combos: string[][] }];
+type SyncInvokeArgs = [string, { combos: string[][]; generation: number }];
 
 const syncCalls = (): SyncInvokeArgs[] =>
   invokeMock.mock.calls.filter(
@@ -61,9 +70,133 @@ const syncCalls = (): SyncInvokeArgs[] =>
 
 describe("syncHotkeyCombosToNative", () => {
   beforeEach(() => {
+    clearGateMock.requested = false;
+    clearGateMock.generation = 0;
     invokeMock.mockReset();
-    invokeMock.mockResolvedValue(undefined);
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "get_hotkey_sync_generation" ? 0 : undefined),
+    );
     setHotkeyCombo(["ControlLeft", "KeyO"]);
+  });
+
+  it("passes the captured native write generation to each hotkey sync", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "get_hotkey_sync_generation" ? 41 : undefined),
+    );
+    setAppState({
+      ...INITIAL_APP_STATE,
+      hotkeyStrategy: "bridge",
+      hotkeyById: {
+        h1: {
+          id: "h1",
+          actionName: OPEN_CHAT_HOTKEY,
+          keys: ["ControlLeft", "KeyO"],
+        },
+      },
+    });
+
+    await syncHotkeyCombosToNative();
+
+    expect(syncCalls()).toHaveLength(1);
+    expect(syncCalls()[0][1].generation).toBe(41);
+    expect(invokeMock).toHaveBeenCalledWith("sync_compositor_hotkeys", {
+      bindings: [],
+      generation: 41,
+    });
+  });
+
+  it("advances the sync revision for input changes and queued sync requests", async () => {
+    const revision = getHotkeySyncRevision();
+
+    markHotkeySyncInputsChanged();
+    expect(getHotkeySyncRevision()).toBe(revision + 1);
+
+    await syncHotkeyCombosToNative();
+    expect(getHotkeySyncRevision()).toBe(revision + 2);
+  });
+
+  it("does not dispatch native sync after the clear gate closes", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "get_hotkey_sync_generation"
+        ? Promise.reject(new Error("Local data is being cleared"))
+        : Promise.resolve(undefined),
+    );
+
+    await expect(syncHotkeyCombosToNative()).rejects.toThrow(
+      "Local data is being cleared",
+    );
+    expect(syncCalls()).toHaveLength(0);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "sync_compositor_hotkeys",
+      expect.anything(),
+    );
+  });
+
+  it("skips compositor sync when clear starts during the listener IPC", async () => {
+    const listenerSync = defer();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_hotkey_sync_generation") return Promise.resolve(41);
+      if (cmd === "sync_hotkey_combos") return listenerSync.promise;
+      return Promise.resolve(undefined);
+    });
+    setAppState({
+      ...INITIAL_APP_STATE,
+      hotkeyStrategy: "bridge",
+      hotkeyById: {
+        h1: {
+          id: "h1",
+          actionName: OPEN_CHAT_HOTKEY,
+          keys: ["ControlLeft", "KeyO"],
+        },
+      },
+    });
+
+    const sync = syncHotkeyCombosToNative();
+    await vi.waitFor(() => expect(syncCalls()).toHaveLength(1));
+    clearGateMock.requested = true;
+    clearGateMock.generation += 1;
+    listenerSync.resolve();
+    await sync;
+
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "sync_compositor_hotkeys",
+      expect.anything(),
+    );
+  });
+
+  it("drops queued pre-clear sync after clear completion but allows a fresh request", async () => {
+    const listenerSync = defer();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_hotkey_sync_generation") return Promise.resolve(41);
+      if (cmd === "sync_hotkey_combos") return listenerSync.promise;
+      return Promise.resolve(undefined);
+    });
+    setAppState({
+      ...INITIAL_APP_STATE,
+      hotkeyStrategy: "bridge",
+      hotkeyById: {
+        h1: {
+          id: "h1",
+          actionName: OPEN_CHAT_HOTKEY,
+          keys: ["ControlLeft", "KeyO"],
+        },
+      },
+    });
+
+    const inFlight = syncHotkeyCombosToNative();
+    await vi.waitFor(() => expect(syncCalls()).toHaveLength(1));
+    const queuedBeforeClear = syncHotkeyCombosToNative();
+    clearGateMock.requested = true;
+    clearGateMock.generation += 1;
+    // A successful clear reopens the browser gate only after its generation has
+    // changed. A queued pre-clear run must not become eligible again.
+    clearGateMock.requested = false;
+    listenerSync.resolve();
+    await Promise.all([inFlight, queuedBeforeClear]);
+
+    expect(syncCalls()).toHaveLength(1);
+    await syncHotkeyCombosToNative();
+    expect(syncCalls()).toHaveLength(2);
   });
 
   it("serializes overlapping calls so an older snapshot can never land last", async () => {
@@ -71,6 +204,7 @@ describe("syncHotkeyCombosToNative", () => {
     const events: string[] = [];
     let invokeCount = 0;
     invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_hotkey_sync_generation") return Promise.resolve(0);
       if (cmd !== "sync_hotkey_combos") {
         return Promise.resolve(undefined);
       }
@@ -85,8 +219,7 @@ describe("syncHotkeyCombosToNative", () => {
 
     // First sync starts and parks inside the native invoke.
     const p1 = syncHotkeyCombosToNative();
-    await Promise.resolve();
-    expect(events).toEqual(["start1"]);
+    await vi.waitFor(() => expect(events).toEqual(["start1"]));
 
     // Second sync is requested while the state is still v1...
     const p2 = syncHotkeyCombosToNative();
@@ -112,6 +245,7 @@ describe("syncHotkeyCombosToNative", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let failedFirstSync = false;
     invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_hotkey_sync_generation") return Promise.resolve(0);
       if (cmd !== "sync_hotkey_combos") {
         return Promise.resolve(undefined);
       }
@@ -294,10 +428,15 @@ describe("default hotkeys", () => {
     state.settings.hotkeyIds = ["cleared"];
     expect(getHotkeyCombosForAction(state, DICTATE_HOTKEY)).toEqual([]);
     setAppState(state, true);
-    invokeMock.mockReset().mockResolvedValue(undefined);
+    invokeMock
+      .mockReset()
+      .mockImplementation((cmd: string) =>
+        Promise.resolve(cmd === "get_hotkey_sync_generation" ? 0 : undefined),
+      );
     await syncHotkeyCombosToNative();
     expect(invokeMock).toHaveBeenCalledWith("sync_compositor_hotkeys", {
       bindings: [],
+      generation: 0,
     });
   });
 
@@ -316,8 +455,11 @@ describe("default hotkeys", () => {
   });
 
   it("sends the default dictation binding to the Wayland compositor bridge", async () => {
-    invokeMock.mockReset();
-    invokeMock.mockResolvedValue(undefined);
+    invokeMock
+      .mockReset()
+      .mockImplementation((cmd: string) =>
+        Promise.resolve(cmd === "get_hotkey_sync_generation" ? 0 : undefined),
+      );
     setAppState(
       {
         ...structuredClone(INITIAL_APP_STATE),
@@ -337,6 +479,7 @@ describe("default hotkeys", () => {
           keys: ["ControlLeft", "AltLeft", "Space"],
         },
       ]),
+      generation: 0,
     });
   });
 

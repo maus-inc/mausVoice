@@ -8,6 +8,10 @@ import {
 import { useAppStore } from "../store";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getPlatform } from "./platform.utils";
+import {
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
+} from "./local-data-write-gate";
 import { getIsDictationUnlocked } from "./user.utils";
 
 export const DICTATE_HOTKEY = "dictate";
@@ -522,7 +526,14 @@ const collectCombosForAction = (
   return { grabbable, primaryNonModifier };
 };
 
-const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
+const isClearGenerationCurrent = (generation: number): boolean =>
+  !isLocalDataClearRequested() && getLocalDataClearGeneration() === generation;
+
+const syncHotkeyCombosToNativeNow = async (
+  clearGeneration: number,
+): Promise<void> => {
+  if (!isClearGenerationCurrent(clearGeneration)) return;
+
   const state = useAppStore.getState();
   const actionNames = collectActionNames(state);
 
@@ -544,10 +555,20 @@ const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
     }
   }
 
-  await invoke("sync_hotkey_combos", { combos });
+  const nativeGeneration = await invoke<number>("get_hotkey_sync_generation");
+  if (!isClearGenerationCurrent(clearGeneration)) return;
+
+  await invoke("sync_hotkey_combos", {
+    combos,
+    generation: nativeGeneration,
+  });
+  if (!isClearGenerationCurrent(clearGeneration)) return;
 
   if (state.hotkeyStrategy === "bridge") {
-    await invoke("sync_compositor_hotkeys", { bindings: compositorBindings });
+    await invoke("sync_compositor_hotkeys", {
+      bindings: compositorBindings,
+      generation: nativeGeneration,
+    });
   }
 };
 
@@ -564,9 +585,27 @@ const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
 // rejections to surface native-grab failures — returning the caught queue
 // value would silently swallow them.
 let syncQueue: Promise<void> = Promise.resolve();
+let hotkeySyncRevision = 0;
+
+/** Snapshot identity for deciding whether a later activation failure is stale. */
+export const getHotkeySyncRevision = (): number => hotkeySyncRevision;
+
+/** Invalidate errors when any input to the process-global grab set changes. */
+export const markHotkeySyncInputsChanged = (): void => {
+  hotkeySyncRevision += 1;
+};
 
 export const syncHotkeyCombosToNative = (): Promise<void> => {
-  const run = syncQueue.then(() => syncHotkeyCombosToNativeNow());
+  // A newer request supersedes any activation error from an older snapshot,
+  // even when the newer sync is queued behind it.
+  hotkeySyncRevision += 1;
+  // Capture before entering the queue. A pre-clear request must not become a
+  // fresh-generation sync just because its worker starts after a clear/retry.
+  const clearGeneration = getLocalDataClearGeneration();
+  const run = syncQueue.then(() => {
+    if (!isClearGenerationCurrent(clearGeneration)) return;
+    return syncHotkeyCombosToNativeNow(clearGeneration);
+  });
   syncQueue = run.catch(() => undefined);
   return run;
 };

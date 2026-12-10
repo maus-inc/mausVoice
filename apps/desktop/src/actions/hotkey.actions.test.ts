@@ -20,6 +20,7 @@ vi.mock("../repos", () => ({
 }));
 
 vi.mock("../utils/keyboard.utils", () => ({
+  getHotkeySyncRevision: () => 0,
   syncHotkeyCombosToNative: mocks.syncHotkeyCombosToNative,
 }));
 
@@ -39,7 +40,9 @@ describe("loadHotkeys", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.syncHotkeyCombosToNative.mockResolvedValue(undefined);
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.hotkeyStrategy = "listener";
+    setAppState(state, true);
   });
 
   it("loads hotkeys and syncs native combos when no clear intervenes", async () => {
@@ -65,6 +68,7 @@ describe("loadHotkeys", () => {
     const loading = loadHotkeys();
     expect(getAppState().settings.hotkeysStatus).toBe("loading");
 
+    await vi.waitFor(() => expect(mocks.listHotkeys).toHaveBeenCalledOnce());
     const releaseClear = await beginLocalDataClear();
     localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
     releaseClear();
@@ -90,8 +94,11 @@ describe("loadHotkeys", () => {
 
     const staleLoad = loadHotkeys();
     expect(getAppState().settings.hotkeysRequestId).not.toBeNull();
+    await vi.waitFor(() => expect(mocks.listHotkeys).toHaveBeenCalledOnce());
 
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.hotkeyStrategy = "listener";
+    setAppState(state, true);
     expect(getAppState().settings.hotkeysRequestId).toBeNull();
 
     resolveStale([sampleHotkey]);
