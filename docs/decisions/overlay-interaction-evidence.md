@@ -899,8 +899,10 @@ light and dark at 360 × 380 and 800 × 600 (48 cases). Each named paper stayed
 inside the viewport with no paper-level horizontal overflow, Escape dismissed
 it, and focus returned to its trigger. This was a default-state geometry and
 focus check, not a complete visual or interactive audit. AI transcription and
-post-processing were not part of this rerun: their older row selectors no longer
-matched the preview page.
+post-processing initially missed this rerun because their older row selectors no
+longer matched the preview page. With the current row labels, the same four
+cases passed for each dialog. Native-sidecar error notifications obscured the
+transcription screenshot, so it is not an unobscured visual inspection.
 
 Inspecting the narrow screenshots revealed that paper-level overflow checks
 missed two readability problems: the insertion row squeezed “Default insertion
