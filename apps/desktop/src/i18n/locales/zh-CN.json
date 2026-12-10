@@ -766,7 +766,7 @@
   "my_profile": "我的个人资料",
   "my_style": "我的样式",
   "name": "名称",
-  "name_custom": "{name} (custom)",
+  "name_custom": "{name}（自定义）",
   "name_device_id_and_shared_secret_are_required": "名称、设备 ID 和共享密钥为必填项。",
   "name_device_id_receiver_address_and_shared_secret_are_requir": "名称、设备 ID、接收设备地址和共享密钥为必填项。",
   "name_the_voice_first_then_the_rules_one_sentence_of_example": "先为声音命名，再写规则。一句示例输出胜过一段形容词堆砌。只有当模型反复出现某个问题时，才说明要避免什么。",

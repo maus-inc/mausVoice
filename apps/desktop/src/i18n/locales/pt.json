@@ -766,7 +766,7 @@
   "my_profile": "Meu perfil",
   "my_style": "O meu estilo",
   "name": "Nome",
-  "name_custom": "{name} (custom)",
+  "name_custom": "{name} (personalizado)",
   "name_device_id_and_shared_secret_are_required": "O nome, o ID do dispositivo e o segredo partilhado são obrigatórios.",
   "name_device_id_receiver_address_and_shared_secret_are_requir": "O nome, o ID do dispositivo, o endereço do recetor e o segredo partilhado são obrigatórios.",
   "name_the_voice_first_then_the_rules_one_sentence_of_example": "Dê primeiro um nome à voz e, depois, as regras. Uma frase de exemplo de saída vale mais do que um parágrafo de adjetivos. Mencione o que evitar apenas quando o modelo insistir nisso.",

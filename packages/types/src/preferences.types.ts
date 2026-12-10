@@ -72,11 +72,14 @@ export type UserPreferences = {
   /** Suppress common silence hallucinations before post-processing. */
   hallucinationFilterEnabled: boolean;
   /**
-   * Style a short English dictation in a prose style on this device instead of
-   * sending it to the provider. Only consulted in "api" mode, because "local"
-   * styles every dictation on the device and "none" inserts the transcript as
-   * spoken. A dictation that is not short, not English, or in a tone without a
-   * local transform still takes the provider.
+   * Style a short English dictation on this device instead of paying a provider
+   * round trip for it, so it is an optimization for requests that would
+   * otherwise reach the provider. Only "api" mode consults it. "local" styles
+   * every dictation on the device and leaves a language it cannot handle
+   * unchanged, and "none" still applies the built-in rules of a style it
+   * supports. A take promised on-device styling bypasses the check, because the
+   * promise outranks the mode. A dictation that is not short, not English, or in
+   * a tone without a local transform still takes the provider.
    */
   fastStyleShortDictationsEnabled: boolean;
   /**

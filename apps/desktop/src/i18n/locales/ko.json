@@ -766,7 +766,7 @@
   "my_profile": "내 프로필",
   "my_style": "내 스타일",
   "name": "이름",
-  "name_custom": "{name} (custom)",
+  "name_custom": "{name} (사용자 지정)",
   "name_device_id_and_shared_secret_are_required": "이름, 기기 ID, 공유 비밀이 필요합니다.",
   "name_device_id_receiver_address_and_shared_secret_are_requir": "이름, 기기 ID, 수신기 주소, 공유 비밀이 필요합니다.",
   "name_the_voice_first_then_the_rules_one_sentence_of_example": "먼저 음성의 이름을 정한 뒤 규칙을 작성하세요. 형용사를 늘어놓는 것보다 예시 출력 한 문장이 더 낫습니다. 모델이 같은 행동을 반복할 때만 피해야 할 점을 언급하세요.",
