@@ -16,6 +16,15 @@ export const isTauriRuntime = (): boolean => {
   return "__TAURI_INTERNALS__" in tauriWindow || "__TAURI__" in tauriWindow;
 };
 
+/**
+ * True when a real Tauri window is behind the runtime. The preview installs the
+ * invoke seam with a fake internals object, which is enough to save but has no
+ * window to measure, and that host marks itself so the chrome can fall back to
+ * measuring its own container.
+ */
+export const hasNativeWindow = (): boolean =>
+  isTauriRuntime() && !("__FAKE_TAURI_HOST__" in window);
+
 export const getIsDevMode = (): boolean => {
   return import.meta.env.DEV;
 };
