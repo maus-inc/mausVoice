@@ -890,3 +890,37 @@ The browser-preview capture set is pinned at commit `de17cbfce7bae5a18b3d70a5199
 - [Keyboard and discard interaction GIF](https://github.com/maus-inc/mausVoice/raw/de17cbfce7bae5a18b3d70a5199efaf7f965556b/docs/assets/437/term-draft-interaction.gif).
 
 After the shared focus fix: [dark confirmation](https://github.com/maus-inc/mausVoice/raw/4d24c98fc0735836df89f38b3e244846d8e88384/docs/assets/437/term-discard-safe-dark.png), [light short window](https://github.com/maus-inc/mausVoice/raw/4d24c98fc0735836df89f38b3e244846d8e88384/docs/assets/437/term-discard-safe-short-light.png), and the [updated interaction GIF](https://github.com/maus-inc/mausVoice/raw/4d24c98fc0735836df89f38b3e244846d8e88384/docs/assets/437/term-draft-safe-focus.gif). The 12.34-second clip passed the capture validator and its sampled frames, captions and named confirmation image were inspected.
+
+## Narrow insertion and style-hotkey rows
+
+A fresh Chromium preview matrix set `mui-mode` before navigation and checked the
+resulting scheme and body background. Twelve settings dialogs were opened in
+light and dark at 360 × 380 and 800 × 600 (48 cases). Each named paper stayed
+inside the viewport with no paper-level horizontal overflow, Escape dismissed
+it, and focus returned to its trigger. This was a default-state geometry and
+focus check, not a complete visual or interactive audit. AI transcription and
+post-processing were not part of this rerun: their older row selectors no longer
+matched the preview page.
+
+Inspecting the narrow screenshots revealed that paper-level overflow checks
+missed two readability problems: the insertion row squeezed “Default insertion
+method” into a few characters per line, and the 200px hotkey recorder squeezed
+“Polished” into two lines. The insertion method and paste-binding rows now stack
+at the small breakpoint and remain horizontal at the wide breakpoint. The
+style-name column now has a 120px flex basis, allowing the recorder to wrap
+below it instead of crushing the name. Long unbroken names can still wrap.
+
+In the preview, both insertion controls and the style recorder were rechecked in
+verified light and dark at both sizes. At 360px the insertion labels measured
+222px wide and the style name 246px; at 800px the controls remained alongside
+their labels. The rows had no horizontal overflow. Keyboard Space opened each
+insertion menu, Escape returned focus to its select, and a further Escape closed
+the dialog and returned focus to its opener. The hotkey dialog also closed and
+returned focus with Escape; recording a native global hotkey and persisting these
+settings were not tested. Focused tests check the emitted responsive CSS and
+failed when the old narrow layouts were restored, then passed with the fix.
+
+[Before and after screenshots](https://github.com/maus-inc/mausVoice/tree/0544a37f750554c3897e5b0a908e7e397acae71d/docs/assets/437-narrow-review)
+show the preview at both sizes and schemes. These are not native Tauri captures;
+GIFs of these changes and checks using long translated or user-defined names are
+still outstanding.
