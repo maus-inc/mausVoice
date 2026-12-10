@@ -103,6 +103,8 @@ export type SettingsState = {
   apiKeysStatus: ActionStatus;
   hotkeyIds: string[];
   hotkeysStatus: ActionStatus;
+  /** A complete snapshot has loaded in this renderer, including an empty one. */
+  hotkeysHaveLoaded: boolean;
   hotkeysRequestId: string | null;
   autoLaunchEnabled: boolean;
   autoLaunchStatus: ActionStatus;
@@ -208,6 +210,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   apiKeysStatus: "idle",
   hotkeyIds: [],
   hotkeysStatus: "idle",
+  hotkeysHaveLoaded: false,
   hotkeysRequestId: null,
   autoLaunchEnabled: false,
   autoLaunchStatus: "idle",
