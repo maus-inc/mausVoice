@@ -232,6 +232,19 @@ import {
   resumeNativeRecording,
 } from "../../utils/native-recording-session";
 
+function linkStateForPhase(phase: string): string {
+  switch (phase) {
+    case "recording":
+      return "recording";
+    case "loading":
+      return "transcribing";
+    case "paused":
+      return "inserting";
+    default:
+      return "done";
+  }
+}
+
 const reportConversationOpenFailure = (error: unknown): void => {
   getLogger().warning(
     `Failed to open the conversation: ${error instanceof Error ? error.message : String(error)}`,
@@ -1761,8 +1774,8 @@ export const DictationSideEffects = () => {
   const overlayPhase = useAppStore((state) => state.overlayPhase);
   const linkCommandIdRef = useRef<string | null>(null);
   const lastLinkPhaseRef = useRef<string | null>(null);
-  const cancelDictationNowRef = useRef<() => Promise<void>>(
-    async () => undefined,
+  const cancelDictationNowRef = useRef<() => Promise<void>>(() =>
+    Promise.resolve(),
   );
   const linkStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1826,14 +1839,7 @@ export const DictationSideEffects = () => {
   useEffect(() => {
     const commandId = linkCommandIdRef.current;
     if (!commandId) return;
-    const state =
-      overlayPhase === "recording"
-        ? "recording"
-        : overlayPhase === "loading"
-          ? "transcribing"
-          : overlayPhase === "paused"
-            ? "inserting"
-            : "done";
+    const state = linkStateForPhase(overlayPhase);
     if (state === lastLinkPhaseRef.current) return;
     lastLinkPhaseRef.current = state;
     publishLinkDictationState(commandId, state);
@@ -2779,7 +2785,7 @@ export const DictationSideEffects = () => {
   );
 
   useEffect(() => {
-    cancelDictationNowRef.current = async () => cancelDictationNow();
+    cancelDictationNowRef.current = () => cancelDictationNow();
   }, [cancelDictationNow]);
 
   /**
