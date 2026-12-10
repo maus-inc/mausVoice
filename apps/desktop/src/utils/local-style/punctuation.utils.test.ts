@@ -21,8 +21,17 @@ const restore = (
 describe("restorePunctuation", () => {
   it("places an inferred question mark after a quoted object", () => {
     // The quotation is what the question is about, not a question of its own,
-    // so the mark belongs outside it. Rewriting the quote also rewrites the
-    // words the speaker dictated.
+    // so the mark belongs outside it.
+    expect(
+      restore('can you show me "ready".', { inferQuestionMark: true }),
+    ).toBe('Can you show me "ready"?');
+  });
+
+  it("replaces a dictated stop inside a quote when it infers a question mark", () => {
+    // The stop the speaker dictated sits inside the quote, and "ready."? would
+    // carry two marks, so the inferred one replaces it. This is the one place a
+    // final mark edits inside a quote, and the name says so rather than
+    // claiming the quote is preserved.
     expect(
       restore('can you show me "ready."', { inferQuestionMark: true }),
     ).toBe('Can you show me "ready"?');
