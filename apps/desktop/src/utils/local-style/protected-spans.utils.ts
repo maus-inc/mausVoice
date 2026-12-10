@@ -8,7 +8,10 @@
  * span, because dropping the abandoned half of a correction is the whole point
  * of that rule.
  */
-import { stripTrailingCharacters } from "@maus-inc/utilities";
+import {
+  dictionaryTermPattern,
+  stripTrailingCharacters,
+} from "@maus-inc/utilities";
 
 export type ProtectedSpanKind =
   | "url"
@@ -394,20 +397,32 @@ const emptyTrieNode = (): TermTrieNode => ({
   terminal: false,
 });
 
+type TermTrie = {
+  readonly root: TermTrieNode;
+  /**
+   * Terms the fold cannot represent, because one of their characters lowercases
+   * to more than one code unit (`İ`) or is a surrogate pair (`𐐀`). They are
+   * matched by pattern instead, since the trie's edges are single units.
+   */
+  readonly patterns: readonly RegExp[];
+};
+
 /**
  * The whole vocabulary as a trie, built once per vocabulary. One walk over the
  * text finds every term, so a large vocabulary no longer costs one full scan of
  * the chunk per term.
  */
-const buildTermTrie = (terms: readonly string[]): TermTrieNode => {
+const buildTermTrie = (terms: readonly string[]): TermTrie => {
   const root = emptyTrieNode();
+  const patterns: RegExp[] = [];
   for (const term of terms) {
     if (term.length < 2) continue;
     let node = root;
+    let usable = true;
     for (const char of term) {
       const folded = foldedCodeUnit(char);
       if (folded === "") {
-        node = emptyTrieNode();
+        usable = false;
         break;
       }
       let next = node.next.get(folded);
@@ -417,23 +432,27 @@ const buildTermTrie = (terms: readonly string[]): TermTrieNode => {
       }
       node = next;
     }
+    if (!usable) {
+      patterns.push(dictionaryTermPattern(term));
+      continue;
+    }
     if (node !== root) node.terminal = true;
   }
-  return root;
+  return { root, patterns };
 };
 
 let cachedTermKey: string | null = null;
-let cachedTermRoot: TermTrieNode | null = null;
+let cachedTermTrie: TermTrie | null = null;
 
-const termTrieFor = (terms: readonly string[]): TermTrieNode | null => {
+const termTrieFor = (terms: readonly string[]): TermTrie | null => {
   const usable = terms.filter((term) => term.length >= 2);
   if (usable.length === 0) return null;
   const key = usable.join("\u0000");
-  if (cachedTermKey === key && cachedTermRoot) return cachedTermRoot;
-  const root = buildTermTrie(usable);
+  if (cachedTermKey === key && cachedTermTrie) return cachedTermTrie;
+  const trie = buildTermTrie(usable);
   cachedTermKey = key;
-  cachedTermRoot = root;
-  return root;
+  cachedTermTrie = trie;
+  return trie;
 };
 
 /** Every term that starts at `start`, which the caller knows is a word start. */
@@ -458,18 +477,30 @@ const collectTermSpansAt = (
   }
 };
 
-const dictionaryTermSpans = (
+export const dictionaryTermSpans = (
   text: string,
   terms: readonly string[],
 ): ProtectedSpan[] => {
-  const root = termTrieFor(terms);
-  if (root === null) return [];
+  const trie = termTrieFor(terms);
+  if (trie === null) return [];
   const spans: ProtectedSpan[] = [];
   for (let start = 0; start < text.length; start += 1) {
     // A term starts where a word starts, which is what the boundary lookarounds
     // the trie replaced tested.
     if (isWordCodeUnit(text[start - 1])) continue;
-    collectTermSpansAt(text, root, start, spans);
+    collectTermSpansAt(text, trie.root, start, spans);
+  }
+  for (const pattern of trie.patterns) {
+    // The pattern owns the boundary rule for these terms, so the walk above
+    // cannot stand in for it.
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index ?? 0;
+      spans.push({
+        start,
+        end: start + match[0].length,
+        kinds: ["dictionary"],
+      });
+    }
   }
   return spans;
 };

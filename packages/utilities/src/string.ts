@@ -50,3 +50,14 @@ export const stripTrailingCharacters = (
   }
   return value.slice(0, end);
 };
+
+/**
+ * A case-insensitive pattern for one dictionary term, bounded by letters and
+ * digits rather than `\b`, so a term that starts or ends outside ASCII matches.
+ * The `g` flag is part of the contract: callers read every match offset.
+ */
+export const dictionaryTermPattern = (term: string): RegExp =>
+  new RegExp(
+    String.raw`(?<![\p{L}\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?![\p{L}\p{N}])`,
+    "giu",
+  );

@@ -63,6 +63,24 @@ describe("findProtectedSpans", () => {
     ]);
   });
 
+  it("protects a term whose letter lowercases to two code units", () => {
+    // `İ`.toLowerCase() is "i" plus a combining dot, so the trie has no single
+    // edge for it and the term used to be dropped entirely.
+    const text = "visit İstanbul Centre today";
+
+    const span = spanAt(text, 6, 21, ["İstanbul Centre"]);
+
+    expect(span?.kinds).toEqual(["dictionary"]);
+  });
+
+  it("protects a term written outside the basic plane", () => {
+    const text = "join the 𐐀mber Club tonight";
+
+    const span = spanAt(text, 9, 20, ["𐐀mber Club"]);
+
+    expect(span?.kinds).toEqual(["dictionary"]);
+  });
+
   it("matches a term whatever case the speaker used", () => {
     const text = "ship MAUSVOICE today";
 
