@@ -115,7 +115,7 @@ Not run: Rust format, clippy and lib tests because this sandbox has no Rust tool
 
 ## 2026-12-09: Android Phase 2 final polish
 
-Ran on Linux x86-64 against code head `1537ca21` (this record lands in the following docs-only commit). The branch merged base tip `dc7cbb3c` before these runs, so the head contains the base.
+Ran on Linux x86-64 against Android code head `1537ca21` and desktop code head `7b957168` (this record lands in the following docs-only commit). The Android tree is unchanged between those commits. The branch merged base tip `dc7cbb3c` before these runs, so the head contains the base.
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -138,4 +138,4 @@ This pass moved the last Save action into the Writing styles top bar, gave every
 
 Both themes were inspected across onboarding, Home, History, Settings, Provider, Writing styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and Gallery. The review confirmed selected pills invert to a primary fill in dark, the bottom bar keeps a visible selected indicator in both themes, the label and border contrast survives the cream and onyx backgrounds, and the sparse screens keep one clear primary action. The APK on the emulator is the same SHA-256 listed above.
 
-Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and a second keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. Rust gates do not apply because this diff touches no Rust crate. The visual harness cannot show the record pulse animation, so the motion was not recorded. The gate that limits the animation to active takes is covered by compilation and the unit suite only.
+Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and a second keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. Rust gates do not apply because this diff touches no Rust crate. A desktop Sonar pass then found two nested ternaries and two async functions without `await` in `apps/desktop/src/components/root/DictationSideEffects.tsx`. The overlay phase mapping moved to a switch helper and the cancel callbacks return their promises directly. Desktop typecheck, lint and the 5581-test suite passed again on `7b957168`. The visual harness cannot show the record pulse animation, so the motion was not recorded. The gate that limits the animation to active takes is covered by compilation and the unit suite only.
