@@ -533,20 +533,25 @@ const PREVIEW_BACKUP_INCLUDED = {
   credentials: true,
 };
 const PREVIEW_BACKUP_CREATE_STAGES = [
-  ["preparing", 0],
-  ["database", 12],
-  ["recordings", 38],
-  ["assets", 58],
-  ["models", 74],
-  ["credentials", 86],
-  ["encrypting", 94],
-  ["verifying", 100],
+  ["preparing", 0, 320],
+  ["database", 12, 320],
+  ["recordings", 38, 320],
+  ["assets", 58, 320],
+  ["models", 74, 320],
+  ["credentials", 86, 320],
+  ["encrypting", 94, 320],
+  ["verifying", 100, 320],
+] as const;
+const PREVIEW_BACKUP_INSPECT_STAGES = [
+  ["decrypting", 40, 250],
+  ["decrypting", 100, 350],
+  ["validating", 100, 250],
 ] as const;
 const PREVIEW_BACKUP_RESTORE_STAGES = [
-  ["restoring", 0],
-  ["restoring", 35],
-  ["restoring", 70],
-  ["restoring", 100],
+  ["restoring", 0, 700],
+  ["restoring", 35, 700],
+  ["restoring", 70, 700],
+  ["restoring", 100, 700],
 ] as const;
 
 class PreviewRuntime {
@@ -1616,22 +1621,26 @@ class PreviewRuntime {
 
   private async runPreviewBackupStages(
     command: string,
-    stages: readonly (readonly [string, number])[],
-    delayMs: number,
+    stages: readonly (readonly [string, number, number])[],
     cancelMessage: string,
   ): Promise<void> {
-    for (const [stage, processedBytes] of stages) {
+    const runStage = async (index: number): Promise<void> => {
+      const stage = stages[index];
+      if (!stage) return;
+      const [name, processedBytes, delayMs] = stage;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       if (this.backupCancelled) {
-        throw cancelMessage;
+        throw new Error(cancelMessage);
       }
-      emit(BACKUP_PROGRESS_EVENT, {
+      await emit(BACKUP_PROGRESS_EVENT, {
         operation: command,
-        stage,
+        stage: name,
         processedBytes,
         totalBytes: 100,
       });
-    }
+      await runStage(index + 1);
+    };
+    await runStage(0);
   }
 
   private async createPreviewBackup(args: WireRecord): Promise<unknown> {
@@ -1639,7 +1648,6 @@ class PreviewRuntime {
     await this.runPreviewBackupStages(
       "backup_create",
       PREVIEW_BACKUP_CREATE_STAGES,
-      320,
       "The backup was cancelled.",
     );
     const request = asRecord(args.request ?? {});
@@ -1657,25 +1665,13 @@ class PreviewRuntime {
 
   private async inspectPreviewBackup(args: WireRecord): Promise<unknown> {
     this.backupCancelled = false;
-    const stages = [
-      ["decrypting", 40, 250],
-      ["decrypting", 100, 350],
-      ["validating", 100, 250],
-    ] as const;
-    for (const [stage, processedBytes, delayMs] of stages) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      emit(BACKUP_PROGRESS_EVENT, {
-        operation: "backup_inspect",
-        stage,
-        processedBytes,
-        totalBytes: 100,
-      });
-    }
-    if (this.backupCancelled) {
-      throw "The operation was cancelled.";
-    }
+    await this.runPreviewBackupStages(
+      "backup_inspect",
+      PREVIEW_BACKUP_INSPECT_STAGES,
+      "The operation was cancelled.",
+    );
     if (args.password !== PREVIEW_BACKUP_PASSWORD) {
-      throw "The password is incorrect.";
+      throw new Error("The password is incorrect.");
     }
     return {
       formatVersion: 1,
@@ -1702,7 +1698,6 @@ class PreviewRuntime {
     await this.runPreviewBackupStages(
       "backup_restore",
       PREVIEW_BACKUP_RESTORE_STAGES,
-      700,
       "The operation was cancelled.",
     );
     return {
