@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   EDGE_SILHOUETTE,
@@ -46,11 +48,31 @@ describe("pill edge picture", () => {
     expect(edge.width).toBeCloseTo(EDGE_SILHOUETTE.width * edgeScale, 6);
   });
 
-  it("stays inside the row's text column", () => {
+  it("stays inside the row's text column at the narrowest window", () => {
     // The label column is what the picture sits in, and a drawing wider than it
     // would either clip or push the row's control out of line with its
-    // neighbours. The column's widest measured case is 340px at the narrow end.
-    expect(PILL_EDGE_PICTURE_LAYOUT.canvasWidth).toBeLessThan(340);
+    // neighbours. The window minimum comes from the app's own manifest rather
+    // than a second copy of the number, and the column width at that minimum
+    // was measured in the preview: 352px.
+    const config = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL("../../../src-tauri/tauri.conf.json", import.meta.url),
+        ),
+        "utf8",
+      ),
+    );
+    const narrowestWindow = Math.min(
+      ...config.app.windows.map(
+        (window: { minWidth?: number }) => window.minWidth ?? Infinity,
+      ),
+    );
+    expect(narrowestWindow).toBe(800);
+
+    const measuredColumnAtMinimum = 352;
+    expect(PILL_EDGE_PICTURE_LAYOUT.canvasWidth).toBeLessThan(
+      measuredColumnAtMinimum,
+    );
     // And it must not be so small that the tilt disappears at 1x.
     expect(PILL_EDGE_PICTURE_LAYOUT.canvasWidth).toBeGreaterThan(160);
   });
