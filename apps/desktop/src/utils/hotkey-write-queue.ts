@@ -1,7 +1,14 @@
 import type { Hotkey } from "@maus-inc/types";
 
 let queue: Promise<void> = Promise.resolve();
+let writeRevision = 0;
 const optimisticRevisions = new Map<string, number>();
+
+/** Capture the current writes so a read can detect a newer edit. */
+export const snapshotHotkeyWrites = () => ({
+  revision: writeRevision,
+  drained: queue,
+});
 
 /** Track changes published before their queued persistence finishes. */
 export const markOptimisticHotkeyWrite = (action: string, id?: string) => {
@@ -19,6 +26,7 @@ export const optimisticHotkeyRevision = (prefix: string) =>
 
 /** Order shortcut persistence across editors, including after an editor unmounts. */
 export const enqueueHotkeyWrite = <T>(write: () => Promise<T>): Promise<T> => {
+  writeRevision += 1;
   const result = queue.then(write);
   queue = result.then(
     () => undefined,
