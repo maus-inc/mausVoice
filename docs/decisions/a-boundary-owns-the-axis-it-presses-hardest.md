@@ -61,6 +61,17 @@ cannot behave differently between GTK, Windows and macOS on the same geometry. T
 adapters differ only in where the pressure comes from -- each already had the pill
 rectangle and the monitor rect in scope for the window query.
 
+*Equal inputs* is the operative phrase, and it is worth being exact about what it
+does not promise. The rule is shared; the moment each adapter measures is not. GTK
+reads screen-edge pressure inside the frame tick, so a press shows on the frame it
+happens. Windows and macOS compose it on the throttled window poll
+(`BoundaryRig::is_due`), so the same drag can show a press on GTK a frame or a poll
+interval before the other two report it. That is a timing difference in delivery,
+not a disagreement about the answer: hand all three the same contact and the same
+pressure and they compose identically, which is what this record is about. Reading
+the three side by side and finding one a beat behind is expected; finding one
+choosing the *other* axis is not.
+
 An axis can only carry one boundary's shape at a time, so a pill wedged into a
 corner shows the window's press on one axis and the desk's on the other rather than
 a blend. That is a deliberate simplification: a blend would need a rule for which

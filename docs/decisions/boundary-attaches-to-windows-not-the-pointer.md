@@ -20,6 +20,18 @@ server a question it does not have to answer at frame rate. The answer is a *tar
 spring integrates toward, so the shape still animates per frame while only the
 destination is polled.
 
+"Throttled" is not one fixed interval, and the record should say so. `is_due` spends
+`WINDOW_POLL_SECONDS` between reads at rest and the shorter animation interval while a
+depth spring is still moving, and `invalidate()` can bring the next read forward to the
+very next frame. The rate is therefore a ceiling on how *often* the question is asked,
+not a schedule it keeps.
+
+Two limits follow, and a maintainer should be able to state both. A window that appears
+and disappears entirely between two reads is never sampled at all -- the poll sees
+whatever is there when it happens to look, and nothing records the gap. A window that
+persists can still appear one poll late, which is the intended cost of not asking at
+frame rate: the spring is already animating toward a target the next read will correct.
+
 The region queried is the pill's own rectangle expanded on both axes by
 `window_probe` (`packages/rust_pill_shared/src/boundary.rs`), half the pill's smaller
 extent being the reach. It is deliberately not the pill's centre point: a window that

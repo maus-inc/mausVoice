@@ -149,13 +149,13 @@ unit slope at the line and an asymptote at the floor. A pointer on the screen bo
 puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
 `rest_point` is where a pill belongs: at least 12px from each exposed edge, _when the axis has
 room for it_. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
-exposed edges needs at least 24px of work area; below that the two resting lines cannot
-both exist, and `rest_axis_between_edges` falls back to a hard clamp between the edges
-rather than pushing the pill past the far one to honour a line that does not fit. (An axis
-that fits the gaps exactly still has room: the two lines meet in the middle.) The bounds
-this is measured against are **footprint-adjusted** -- the pill's own extent is already
-subtracted, so they are the range the pill's origin may occupy, not the work area itself.
-Applying the pill's width to the check a second time is the easy mistake here.
+exposed edges needs at least 24px of _footprint-adjusted origin span_, and below that the
+two resting lines cannot both exist: `rest_axis_between_edges` falls back to a hard clamp
+between the edges rather than pushing the pill past the far one to honour a line that does
+not fit. (An axis that fits the gaps exactly still has room: the two lines meet in the
+middle.) Footprint-adjusted means the pill's own extent is already subtracted, so the span
+is the range the pill's _origin_ may occupy, not the work area itself -- applying the
+pill's width to the check a second time is the easy mistake here.
 
 The return is the only spring in the held path, and it runs on a displacement between
 the two maps, never on the window position. Stiffness 140, critically damped, slower
@@ -203,7 +203,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
-- [ ] A drag tracks the pointer 1:1 and any spring in it runs on a displacement, not on the window position
+- [ ] A free drag tracks the pointer 1:1, the edge band is the only place it is meant to fall behind, and any spring runs on a displacement rather than on the window position
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion
