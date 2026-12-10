@@ -36,6 +36,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -460,6 +461,10 @@ const LocalSectionTabs = ({
   onResetSection: (section: LocalSection) => void;
   panels: Record<LocalSection, ReactNode>;
 }) => {
+  // Two editors can mount on one page, as the preview does, so the tab and panel
+  // ids are per instance. Shared ids left the second editor's `aria-controls`
+  // pointing at the first one's hidden panel.
+  const idPrefix = useId();
   const labels: Record<LocalSection, string> = {
     corrections: intl.formatMessage({ defaultMessage: "Corrections" }),
     grammar: intl.formatMessage({ defaultMessage: "Grammar" }),
@@ -498,8 +503,8 @@ const LocalSectionTabs = ({
             <Tab
               key={candidate}
               value={candidate}
-              id={`local-style-tab-${candidate}`}
-              aria-controls={`local-style-panel-${candidate}`}
+              id={`${idPrefix}-tab-${candidate}`}
+              aria-controls={`${idPrefix}-panel-${candidate}`}
               label={
                 <Stack
                   direction="row"
@@ -547,8 +552,8 @@ const LocalSectionTabs = ({
         <Box
           key={candidate}
           role="tabpanel"
-          id={`local-style-panel-${candidate}`}
-          aria-labelledby={`local-style-tab-${candidate}`}
+          id={`${idPrefix}-panel-${candidate}`}
+          aria-labelledby={`${idPrefix}-tab-${candidate}`}
           hidden={section !== candidate}
         >
           {panels[candidate]}

@@ -212,6 +212,39 @@ describe("profileOptionLabel", () => {
 });
 
 describe("LocalStyleProfilesSettings", () => {
+  it("keeps the tab and panel ids distinct across two mounts", () => {
+    // The preview mounts the editor twice on one page. Shared ids left the
+    // second editor's `aria-controls` pointing at the first one's hidden panel.
+    seed();
+    act(() => {
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: {} },
+          createElement(
+            "div",
+            null,
+            createElement(LocalStyleProfilesSettings),
+            createElement(LocalStyleProfilesSettings),
+          ),
+        ),
+      );
+    });
+
+    const panels = Array.from(container.querySelectorAll('[role="tabpanel"]'));
+    const ids = panels.map((panel) => panel.id);
+    expect(panels.length).toBeGreaterThan(1);
+    expect(new Set(ids).size).toBe(ids.length);
+    const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
+    for (const tab of tabs) {
+      expect(
+        container.querySelector(
+          `#${CSS.escape(tab.getAttribute("aria-controls") ?? "")}`,
+        ),
+      ).not.toBeNull();
+    }
+  });
+
   it("turns off a cleanup category for the selected built-in style", () => {
     seed();
     render();
