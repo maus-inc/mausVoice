@@ -17,6 +17,7 @@ import {
   switchWritingStyleForward,
 } from "./tone.actions";
 import { seedManualStyles } from "../../test/helpers/tone-test.utils";
+import { createDefaultPreferences } from "./user-actions-core";
 
 const {
   listTonesMock,
@@ -317,6 +318,141 @@ describe("writing style switch channels share one state transition", () => {
     setSelectedToneIdMock.mockRejectedValueOnce(new Error("sqlite down"));
     await applyWritingStyleSelection("email");
     expect(selectedToneId()).toBe("email");
+  });
+
+  it("clears an app style the finished tone read does not hold", async () => {
+    setAppState(
+      {
+        ...structuredClone(INITIAL_APP_STATE),
+        userPrefs: createDefaultPreferences(),
+        tones: { ...INITIAL_APP_STATE.tones, status: "error" },
+        appTargetById: {
+          "target-1": {
+            id: "target-1",
+            name: "Notes",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            toneId: "local:gone-style",
+            iconPath: null,
+            pasteKeybind: null,
+            insertionMethod: null,
+            typingSpeedMs: null,
+          },
+        },
+      },
+      true,
+    );
+    listTonesMock.mockResolvedValueOnce([]);
+
+    await loadTones();
+
+    // The read finished, so the registry is complete and the style is gone.
+    expect(getAppState().tones.status).toBe("success");
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBeNull();
+  });
+
+  it("keeps an app style the finished tone read holds", async () => {
+    setAppState(
+      {
+        ...structuredClone(INITIAL_APP_STATE),
+        userPrefs: createDefaultPreferences(),
+        tones: { ...INITIAL_APP_STATE.tones, status: "error" },
+        appTargetById: {
+          "target-1": {
+            id: "target-1",
+            name: "Notes",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            toneId: "local:cloud-style",
+            iconPath: null,
+            pasteKeybind: null,
+            insertionMethod: null,
+            typingSpeedMs: null,
+          },
+        },
+      },
+      true,
+    );
+    // A cloud style can hold an id that starts with the local prefix, and the
+    // read proves it exists.
+    listTonesMock.mockResolvedValueOnce([
+      {
+        id: "local:cloud-style",
+        name: "Cloud Style",
+        promptTemplate: "Keep it short",
+        isSystem: false,
+        sortOrder: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+
+    await loadTones();
+
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBe(
+      "local:cloud-style",
+    );
+  });
+
+  it("keeps an app style until the preferences say which profiles exist", async () => {
+    // A finished read carries cloud tones only, so a missing local tone says
+    // nothing about the profile until the preference payload arrives.
+    setAppState(
+      {
+        ...structuredClone(INITIAL_APP_STATE),
+        tones: { ...INITIAL_APP_STATE.tones, status: "error" },
+        appTargetById: {
+          "target-1": {
+            id: "target-1",
+            name: "Notes",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            toneId: "local:notes",
+            iconPath: null,
+            pasteKeybind: null,
+            insertionMethod: null,
+            typingSpeedMs: null,
+          },
+        },
+      },
+      true,
+    );
+    listTonesMock.mockResolvedValueOnce([]);
+
+    await loadTones();
+
+    expect(getAppState().tones.status).toBe("success");
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBe("local:notes");
+  });
+
+  it("synthesizes the loaded profile again before sweeping", async () => {
+    setAppState(
+      {
+        ...structuredClone(INITIAL_APP_STATE),
+        userPrefs: createDefaultPreferences(),
+        tones: { ...INITIAL_APP_STATE.tones, status: "error" },
+        appTargetById: {
+          "target-1": {
+            id: "target-1",
+            name: "Notes",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            toneId: "local:notes",
+            iconPath: null,
+            pasteKeybind: null,
+            insertionMethod: null,
+            typingSpeedMs: null,
+          },
+        },
+      },
+      true,
+    );
+    produceAppState((draft) => {
+      draft.settings.localStyleProfiles.custom = [
+        { id: "notes", name: "Notes", baseToneId: "default", overrides: {} },
+      ];
+    });
+    listTonesMock.mockResolvedValueOnce([]);
+
+    await loadTones();
+
+    expect(getAppState().toneById["local:notes"]).toBeDefined();
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBe("local:notes");
   });
 
   it("drops stale tones when local data is cleared while listTones is in flight", async () => {

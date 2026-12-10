@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn<() => Promise<UserPreferences | null>>(),
   save: vi.fn<(value: UserPreferences) => Promise<UserPreferences>>(),
   showError: vi.fn(),
-  clearAssignments: vi.fn<(toneIds: ReadonlySet<string>) => Promise<void>>(),
+  clearAssignments: vi.fn<(toneIds: ReadonlySet<string>) => Promise<boolean>>(),
 }));
 vi.mock("./app-target.actions", () => ({
   clearDeletedToneAssignments: mocks.clearAssignments,
@@ -57,20 +57,29 @@ beforeEach(() => {
       tones: {
         ...structuredClone(INITIAL_APP_STATE).tones,
         selectedToneId: localProfileToneId(profile.id),
+        // A style that is absent from a complete registry is gone, and only a
+        // finished read makes the registry complete.
+        status: "success",
       },
     },
     true,
   );
   mocks.get.mockReset().mockResolvedValue(null);
   mocks.save.mockReset().mockImplementation((value) => Promise.resolve(value));
+  mocks.clearAssignments.mockReset().mockResolvedValue(true);
 });
 
 it("clears the selected style when its local profile is deleted", async () => {
+  const failureLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
   await setLocalStyleProfiles({ builtIn: {}, custom: [] });
 
   expect(mocks.clearAssignments).toHaveBeenCalledWith(
     new Set([localProfileToneId(profile.id)]),
   );
+  // A cleared assignment is a success, so nothing reports it as still assigned.
+  expect(failureLog).not.toHaveBeenCalled();
+  failureLog.mockRestore();
   expect(getAppState().userPrefs?.activeToneId).toBeNull();
   expect(getAppState().tones.selectedToneId).toBeNull();
   expect(
@@ -211,6 +220,68 @@ it("clears a dangling assignment on a reload but not on a save response", () => 
       },
     );
   });
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
+it("keeps the saved default style while a failed delete is in flight", async () => {
+  const id = localProfileToneId(profile.id);
+  // The stored record still holds the profile and names it as the default, as
+  // the database does until the delete commits.
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    activeToneId: id,
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
+  let failSave: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<UserPreferences>((_resolve, reject) => {
+        failSave = () => reject(new Error("offline"));
+      }),
+  );
+
+  const deleting = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+  // A save queued behind this delete reads the store, so the optimistic draft
+  // must keep the stored default. Clearing it here let that save persist a
+  // null, and the failed delete then restored the profile without its default.
+  expect(getAppState().userPrefs?.activeToneId).toBe(id);
+
+  failSave();
+  await expect(deleting).rejects.toThrow("offline");
+
+  expect(getAppState().userPrefs?.activeToneId).toBe(id);
+});
+
+it("keeps an assignment until a tone read confirms the style is gone", () => {
+  const id = localProfileToneId(profile.id);
+  const target = {
+    id: "target-1",
+    name: "Notes",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    toneId: id,
+    iconPath: null,
+    pasteKeybind: null,
+    insertionMethod: null,
+    typingSpeedMs: null,
+  };
+  setAppState(
+    {
+      ...getAppState(),
+      appTargetById: { "target-1": target },
+      tones: { ...getAppState().tones, status: "error" },
+    },
+    true,
+  );
+
+  // The read failed, so the registry is incomplete and a missing id proves
+  // nothing. A cloud style can hold a local-prefixed id, and clearing it here
+  // dropped a style that still exists.
+  produceAppState((draft) => {
+    setUserPreferences(draft, { ...createDefaultPreferences() });
+  });
+
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 

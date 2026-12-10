@@ -184,7 +184,11 @@ export const setLocalStyleProfiles = (
     // empty value into the row before the save landed, and a failed save left
     // the app on the fallback style while the profile still existed.
     applyLocalProfileTones(draft, { clearAssignments: false });
-    if (draft.userPrefs) clearRemovedToneIds(draft.userPrefs, gone);
+    // The persisted default style stays until the removal is stored, because a
+    // save queued behind this one reads the store and would copy a null into
+    // its payload. A failed delete then restored the profile with the default
+    // already cleared. The tone is gone from the registry, so the picker
+    // already shows no selection.
     clearRemovedToneIds(draft.tones, gone);
   });
 

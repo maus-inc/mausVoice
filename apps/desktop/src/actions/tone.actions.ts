@@ -4,6 +4,10 @@ import { getToneRepo } from "../repos";
 import { ToneEditorMode } from "../state/tone-editor.state";
 import { getAppState, produceAppState } from "../store";
 import { registerTones } from "../utils/app.utils";
+import {
+  applyLocalProfileTones,
+  clearDanglingLocalAssignments,
+} from "../utils/local-style/local-profile-tones.utils";
 import { getLogger } from "../utils/log.utils";
 import {
   toWritingStyleTransition,
@@ -53,6 +57,15 @@ export const loadTones = async (): Promise<void> => {
     produceAppState((draft) => {
       registerTones(draft, tones);
       draft.tones.status = "success";
+      // The read carries cloud tones only, so the local profiles the loaded
+      // preferences hold are synthesized here again. Without a preference
+      // payload the profile list is unknown, and a missing local tone is not
+      // evidence that the style is gone. The preferences reload runs the same
+      // sweep, and whichever of the two finishes last clears it.
+      if (draft.userPrefs) {
+        applyLocalProfileTones(draft, { clearAssignments: false });
+        clearDanglingLocalAssignments(draft);
+      }
     });
   } catch (error) {
     if (isClearStillSame() && getAppState().tones.status !== "success") {

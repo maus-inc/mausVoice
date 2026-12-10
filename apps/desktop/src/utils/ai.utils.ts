@@ -664,6 +664,14 @@ const applyFeaturePreferences = (
   );
 };
 
+/**
+ * Apply a preferences payload to the draft.
+ *
+ * `clearStaleAssignments` is false when the payload is a save response, because
+ * a response echoes what this session built and so cannot discover a style
+ * removed elsewhere. A reload passes true, because it is the only path that
+ * sees a removal made on another device.
+ */
 export const applyAiPreferences = (
   draft: AppState,
   preferences: UserPreferences,

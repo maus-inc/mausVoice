@@ -22,6 +22,9 @@ const draftWith = (
   const draft = structuredClone(INITIAL_APP_STATE);
   draft.toneById = tones;
   draft.settings.localStyleProfiles.custom = profiles;
+  // A style that is absent from a complete registry is gone, and only a
+  // finished read makes the registry complete.
+  draft.tones.status = "success";
   return draft;
 };
 
@@ -46,6 +49,27 @@ describe("applyLocalProfileTones", () => {
     applyLocalProfileTones(draft);
 
     expect(draft.appTargetById["target-1"]?.toneId).toBeNull();
+  });
+
+  it("keeps an assignment while the tone registry is incomplete", () => {
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    draft.tones.status = "error";
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:cloud-style",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:cloud-style");
   });
 
   it("keeps an assignment while the profile is renamed in place", () => {

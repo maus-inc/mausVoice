@@ -50,10 +50,8 @@ export const applyLocalProfileTones = (
       delete draft.toneById[id];
     }
   }
-  const present = new Set<string>();
   draft.settings.localStyleProfiles.custom.forEach((definition, index) => {
     const id = localProfileToneId(definition.id);
-    present.add(id);
     // A missing tone is a profile that has never been synthesized, so it is
     // created. Only an entry that exists and is not one of ours is a cloud tone
     // holding the same id, and that one stays as the user made it.
@@ -61,18 +59,6 @@ export const applyLocalProfileTones = (
     if (existing !== undefined && existing.localProfileId === undefined) return;
     draft.toneById[id] = localProfileToTone(definition, index);
   });
-  // A target still naming a style that no longer exists renders no style and
-  // keeps the dictation raw. The test is the id after reconciliation, not the
-  // one the sweep removed: a rename rewrites the tone under the same id, and
-  // clearing the assignment for that rewrite dropped the app's style on every
-  // edit.
-  //
-  // A cloud tone id is an unrestricted string, so one can start with the local
-  // prefix and be none of ours. `present` holds only the profiles, so the
-  // prefix alone cleared that target and the app lost a style that still
-  // exists. The tone left in the registry after the sweep is what tells a
-  // dropped profile from a cloud style that happens to share the prefix.
-  //
   // Two callers pass `clearAssignments: false`, and for the same reason: a
   // clear taken from a projection that can be behind is durable damage once an
   // unrelated app-target write copies the empty value into the row.
@@ -83,11 +69,27 @@ export const applyLocalProfileTones = (
   // removed elsewhere. A reload does clear, because it is the only path that
   // sees a removal made on another device.
   if (!clearAssignments) return;
+  // A tone read that has not succeeded leaves the registry incomplete, so a
+  // missing id is not evidence that the style is gone. A cloud tone id is an
+  // unrestricted string, so a target can name one that starts with the local
+  // prefix, and clearing it from a half-loaded registry dropped a style that
+  // still exists. The read calls this again once it succeeds.
+  if (draft.tones.status !== "success") return;
+  clearDanglingLocalAssignments(draft);
+};
+
+/**
+ * Clear an app target that names a style a complete registry does not hold. A
+ * target still naming a style that no longer exists renders no style and keeps
+ * the dictation raw, so the assignment goes. The test is the id after the sweep,
+ * not the one the sweep removed: a rename rewrites the tone under the same id,
+ * and clearing for that rewrite dropped the app's style on every edit.
+ */
+export const clearDanglingLocalAssignments = (draft: AppState): void => {
   for (const target of Object.values(draft.appTargetById ?? {})) {
     const toneId = target.toneId;
     if (
       toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
-      !present.has(toneId) &&
       draft.toneById[toneId] === undefined
     ) {
       target.toneId = null;
