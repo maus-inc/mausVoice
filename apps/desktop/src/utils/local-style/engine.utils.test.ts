@@ -456,6 +456,10 @@ describe("local style engine", () => {
       "buy milk. Call mom.",
     );
     expect(run("buy milk buy milk", overrides)).toBe("buy milk");
+    // The run is read whole, so every mark the second copy carries stays.
+    expect(run("buy milk buy milk... Call mom.", overrides)).toBe(
+      "buy milk... Call mom.",
+    );
   });
 
   it("keeps the second destination of a self-correction whole", () => {

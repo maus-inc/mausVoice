@@ -162,18 +162,30 @@ const eatSeparatorsBefore = (text: string, start: number): number => {
   return index;
 };
 
+const SENTENCE_TERMINATORS = ".!?\u2026\u3002\uFF01\uFF1F";
+
+/**
+ * How many terminator characters end `text`. A scan rather than a regex with a
+ * quantifier before the end anchor, whose backtracking over a long run of marks
+ * is super-linear.
+ */
+const trailingTerminatorLength = (text: string): number => {
+  let end = text.length;
+  while (end > 0 && SENTENCE_TERMINATORS.includes(text.charAt(end - 1))) {
+    end -= 1;
+  }
+  return text.length - end;
+};
+
 /**
  * What a filler leaves behind when it sat between two words. A removal that
  * keeps nothing joins them: "send, you know, the file" became "sendthe file".
  * The separator that replaces the filler is one space, or the mark it ended on.
  */
 const fillerGap = (match: RegExpExecArray): string => {
-  // A trailing-mark scan rather than /[.!?]+$/, whose backtracking over a long
-  // run of marks is super-linear.
   const text = match[0];
-  let end = text.length;
-  while (end > 0 && ".!?".includes(text.charAt(end - 1))) end -= 1;
-  return end === text.length ? " " : text.slice(end);
+  const marks = trailingTerminatorLength(text);
+  return marks === 0 ? " " : text.slice(text.length - marks);
 };
 
 const FILLER_RULES: ReadonlyArray<{
@@ -289,8 +301,6 @@ const offsetsOf = (parts: readonly string[]): number[] => {
   return offsets;
 };
 
-const TRAILING_TERMINATORS = /[.!?\u2026\u3002\uFF01\uFF1F]+$/u;
-
 /**
  * The character range a repeat at this position would delete. The second copy
  * can close the sentence the first copy leaves open, and cutting it wholesale
@@ -305,8 +315,10 @@ const cutRangeOf = (
   const cutStart = offsets[repeat.index * 2 + repeat.size * 2 - 1] ?? 0;
   const lastCut = repeat.index * 2 + repeat.size * 2 - 1 + repeat.size * 2 - 1;
   const cutEnd = (offsets[lastCut] ?? 0) + (parts[lastCut]?.length ?? 0);
-  const kept = TRAILING_TERMINATORS.exec(parts[lastCut] ?? "");
-  return { cutStart, cutEnd: kept ? cutEnd - kept[0].length : cutEnd };
+  return {
+    cutStart,
+    cutEnd: cutEnd - trailingTerminatorLength(parts[lastCut] ?? ""),
+  };
 };
 
 type PhraseRepeat = { index: number; size: number };
