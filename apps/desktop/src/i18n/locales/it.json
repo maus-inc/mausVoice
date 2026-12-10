@@ -1111,6 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "Impossibile copiare alcune risorse delle icone delle app.",
   "some_local_transcription_model_files_could_not_be_copied": "Impossibile copiare alcuni file dei modelli di trascrizione locali.",
   "some_saved_audio_recordings_could_not_be_copied": "Impossibile copiare alcune registrazioni audio salvate.",
+  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "Alcune chiavi salvate non sono state ripristinate. Apri Impostazioni per inserirle di nuovo.",
   "something_went_wrong": "Qualcosa è andato storto:",
   "speaches_url": "URL dei discorsi",
   "speed": "Velocità",

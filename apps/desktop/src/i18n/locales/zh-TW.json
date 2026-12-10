@@ -1111,6 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "無法複製部分應用程式圖示資源。",
   "some_local_transcription_model_files_could_not_be_copied": "無法複製部分本機轉錄模型檔案。",
   "some_saved_audio_recordings_could_not_be_copied": "無法複製部分已儲存的音訊錄音。",
+  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "部分已儲存的金鑰無法還原。請開啟設定重新輸入。",
   "something_went_wrong": "發生錯誤：",
   "speaches_url": "演講 URL",
   "speed": "速度",

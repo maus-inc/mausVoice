@@ -1111,6 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "일부 앱 아이콘 리소스를 복사할 수 없었습니다.",
   "some_local_transcription_model_files_could_not_be_copied": "일부 로컬 음성 인식 모델 파일을 복사할 수 없었습니다.",
   "some_saved_audio_recordings_could_not_be_copied": "일부 저장된 오디오 녹음을 복사할 수 없었습니다.",
+  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "일부 저장된 키를 복원하지 못했습니다. 설정을 열어 다시 입력하세요.",
   "something_went_wrong": "문제가 발생했습니다:",
   "speaches_url": "연설 URL",
   "speed": "속도",
