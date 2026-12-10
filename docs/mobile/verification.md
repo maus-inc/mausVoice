@@ -139,3 +139,23 @@ This pass moved the last Save action into the Writing styles top bar, gave every
 Both themes were inspected across onboarding, Home, History, Settings, Provider, Writing styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and Gallery. The review confirmed selected pills invert to a primary fill in dark, the bottom bar keeps a visible selected indicator in both themes, the label and border contrast survives the cream and onyx backgrounds, and the sparse screens keep one clear primary action. The APK on the emulator is the same SHA-256 listed above.
 
 Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and a second keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. This sandbox has no `cargo`, so the Rust proof is the branch-push job on `57cf9ad0`, not a local run. A desktop Sonar pass then found two nested ternaries and two async functions without `await` in `apps/desktop/src/components/root/DictationSideEffects.tsx`. The overlay phase mapping moved to a switch helper and the cancel callbacks return their promises directly. Desktop typecheck, lint and the 5581-test suite passed again on `7b957168`. The branch-push Rust job then caught the Link store test still including `102_link_v2_host.sql` after the base merge moved the migration to 103. The test now uses `crate::db::LINK_V2_HOST_MIGRATION_SQL`, and the desktop Rust and Windows-gated jobs passed on `57cf9ad0`. The visual harness cannot show the record pulse animation, so the motion was not recorded. The gate that limits the animation to active takes is covered by compilation and the unit suite only.
+
+## 2026-12-10: Base merge and final gates
+
+The base branch moved from `dc7cbb3c` to `62601506` after the Phase 2 runs. The branch merged that tip in merge commit `29a27a77`, then reran the root gates on the merged tree. The Android tree is unchanged between `1537ca21` and this head, with `git diff --stat 1537ca21..HEAD -- apps/android` returning no lines, so the 66 Android tests, lint run and APK hash above remain the Android proof.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.1s |
+| Root lint | `pnpm run lint` | 4 tasks passed |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Root tests | `pnpm run test` | desktop 5637 passed, 54 skipped; mobile-link, voice-ai, agent and preview passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+
+The first desktop suite run timed out in `src/preview/PreviewApp.test.tsx` after 20s under full-suite load. The test passed alone in 7.47s, and the desktop suite rerun passed with 5637 tests and 54 skipped. This is the known load-sensitive test recorded in the earlier sections, not a regression from the merge.
+
+This sandbox has no `cargo`, so the Rust proof is the branch-push job on the merged head. The merge brought one desktop commit, `desktop: wait for saved shortcuts before showing the dashboard (#459)`, which touched the desktop startup path, preview runtime, keyboard utilities, i18n catalogs and generated bindings. The Link bindings and the Android sources were not changed by that commit.
