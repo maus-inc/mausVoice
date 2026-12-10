@@ -473,12 +473,81 @@ const RestoreBackupBody = ({
   );
 };
 
+const RestoreCancelButton = ({
+  controller,
+  busy,
+}: {
+  controller: RestoreBackupController;
+  busy: boolean;
+}) => (
+  <Button onClick={busy ? () => void controller.cancel() : controller.close}>
+    {busy ? (
+      <FormattedMessage defaultMessage="Cancel operation" />
+    ) : (
+      <FormattedMessage defaultMessage="Cancel" />
+    )}
+  </Button>
+);
+
+const RestorePrimaryButton = ({
+  controller,
+  canInspect,
+}: {
+  controller: RestoreBackupController;
+  canInspect: boolean;
+}) => {
+  const intl = useIntl();
+  if (controller.preview) {
+    return (
+      <Button
+        color="error"
+        variant="contained"
+        onClick={() => void controller.restore()}
+        disabled={!controller.canRestore}
+        aria-busy={controller.restoring || undefined}
+      >
+        {controller.restoring ? (
+          <BusyButtonLabel
+            label={intl.formatMessage({
+              defaultMessage: "Restoring backup",
+            })}
+          >
+            <FormattedMessage defaultMessage="Restore this backup" />
+          </BusyButtonLabel>
+        ) : (
+          <FormattedMessage defaultMessage="Restore this backup" />
+        )}
+      </Button>
+    );
+  }
+
+  return (
+    <Button
+      variant="contained"
+      onClick={() => void controller.inspect()}
+      disabled={!canInspect}
+      aria-busy={controller.inspecting || undefined}
+    >
+      {controller.inspecting ? (
+        <BusyButtonLabel
+          label={intl.formatMessage({
+            defaultMessage: "Checking backup",
+          })}
+        >
+          <FormattedMessage defaultMessage="Check backup" />
+        </BusyButtonLabel>
+      ) : (
+        <FormattedMessage defaultMessage="Check backup" />
+      )}
+    </Button>
+  );
+};
+
 const RestoreBackupActions = ({
   controller,
 }: {
   controller: RestoreBackupController;
 }) => {
-  const intl = useIntl();
   const busy = controller.inspecting || controller.restoring;
   const canInspect =
     controller.archive !== null &&
@@ -487,55 +556,8 @@ const RestoreBackupActions = ({
 
   return (
     <DialogActions>
-      {busy ? (
-        <Button onClick={() => void controller.cancel()}>
-          <FormattedMessage defaultMessage="Cancel operation" />
-        </Button>
-      ) : (
-        <Button onClick={controller.close}>
-          <FormattedMessage defaultMessage="Cancel" />
-        </Button>
-      )}
-      {controller.preview ? (
-        <Button
-          color="error"
-          variant="contained"
-          onClick={() => void controller.restore()}
-          disabled={!controller.canRestore}
-          aria-busy={controller.restoring || undefined}
-        >
-          {controller.restoring ? (
-            <BusyButtonLabel
-              label={intl.formatMessage({
-                defaultMessage: "Restoring backup",
-              })}
-            >
-              <FormattedMessage defaultMessage="Restore this backup" />
-            </BusyButtonLabel>
-          ) : (
-            <FormattedMessage defaultMessage="Restore this backup" />
-          )}
-        </Button>
-      ) : (
-        <Button
-          variant="contained"
-          onClick={() => void controller.inspect()}
-          disabled={!canInspect}
-          aria-busy={controller.inspecting || undefined}
-        >
-          {controller.inspecting ? (
-            <BusyButtonLabel
-              label={intl.formatMessage({
-                defaultMessage: "Checking backup",
-              })}
-            >
-              <FormattedMessage defaultMessage="Check backup" />
-            </BusyButtonLabel>
-          ) : (
-            <FormattedMessage defaultMessage="Check backup" />
-          )}
-        </Button>
-      )}
+      <RestoreCancelButton controller={controller} busy={busy} />
+      <RestorePrimaryButton controller={controller} canInspect={canInspect} />
     </DialogActions>
   );
 };
