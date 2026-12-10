@@ -34,7 +34,10 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   })),
 }));
 
-import { setVoiceActivationPhrases } from "../../actions/voice-activation.actions";
+import {
+  setVoiceActivationEnabled,
+  setVoiceActivationPhrases,
+} from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
@@ -230,5 +233,26 @@ describe("VoiceActivationSettingsSection", () => {
       .querySelector('[role="dialog"]')
       ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(toggle?.disabled).toBe(true);
+  });
+
+  it("shows the could-not-start alert when enabling rejects", async () => {
+    // Regression: a thrown enable failure bypassed the `.then`, so the switch
+    // reported no outcome and the rejection went unhandled. The catch now
+    // surfaces the same alert a `false` result does.
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("preference write failed"),
+    );
+    openDialog();
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not start",
+    );
   });
 });

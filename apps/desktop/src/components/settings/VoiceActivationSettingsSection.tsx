@@ -1504,9 +1504,19 @@ const applyEnableChange = (
   setEnableError: (value: boolean) => void,
 ): Promise<void> => {
   setEnableError(false);
-  return setVoiceActivationEnabled(next).then((ok) => {
-    if (next && !ok) setEnableError(true);
-  });
+  return setVoiceActivationEnabled(next)
+    .then((ok) => {
+      if (next && !ok) setEnableError(true);
+    })
+    .catch((cause) => {
+      // A thrown failure (a failed preference write, a rejected stop) never
+      // reaches the `.then`, so surface it here instead of leaving an
+      // unhandled rejection and a switch that reports no outcome.
+      getLogger().warning(
+        `voice activation toggle failed: ${errorText(cause)}`,
+      );
+      if (next) setEnableError(true);
+    });
 };
 
 const resetPhrasesToDefault = (
