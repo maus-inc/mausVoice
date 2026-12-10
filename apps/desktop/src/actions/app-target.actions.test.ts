@@ -599,6 +599,16 @@ describe("concurrent app target changes", () => {
     expect(getAppState().appTargetById.app.toneId).toBeNull();
   });
 
+  it("keeps an assignment whose style came back before the clear ran", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    upsertAppTargetMock.mockClear();
+
+    await clearDeletedToneAssignments(new Set(["email"]), () => false);
+
+    expect(getAppState().appTargetById.app.toneId).toBe("email");
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+  });
+
   it("leaves an assignment that points at a style that still exists", async () => {
     seedAppTarget(targetWithTone("app", "email"));
     upsertAppTargetMock.mockClear();

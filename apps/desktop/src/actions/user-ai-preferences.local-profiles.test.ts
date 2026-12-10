@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn<() => Promise<UserPreferences | null>>(),
   save: vi.fn<(value: UserPreferences) => Promise<UserPreferences>>(),
   showError: vi.fn(),
-  clearAssignments: vi.fn<(toneIds: ReadonlySet<string>) => Promise<boolean>>(),
+  clearAssignments:
+    vi.fn<
+      (
+        toneIds: ReadonlySet<string>,
+        isStillGone?: (toneId: string) => boolean,
+      ) => Promise<boolean>
+    >(),
   listTones: vi.fn<() => Promise<Tone[]>>(),
 }));
 vi.mock("./app-target.actions", () => ({
@@ -86,6 +92,7 @@ it("clears the selected style when its local profile is deleted", async () => {
 
   expect(mocks.clearAssignments).toHaveBeenCalledWith(
     new Set([localProfileToneId(profile.id)]),
+    expect.any(Function),
   );
   // A cleared assignment is a success, so nothing reports it as still assigned.
   expect(failureLog).not.toHaveBeenCalled();
@@ -118,6 +125,29 @@ it("keeps the saved selection when a user style takes the id before the write", 
 
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBe(id);
   expect(mocks.clearAssignments).not.toHaveBeenCalled();
+});
+
+it("hands the clear an ownership test that reads the tone registry", async () => {
+  const id = localProfileToneId(profile.id);
+  await setLocalStyleProfiles({ builtIn: {}, custom: [] });
+
+  const isStillGone = mocks.clearAssignments.mock.calls[0]?.[1];
+  expect(isStillGone?.(id)).toBe(true);
+  // A tone read that lands after the recheck and before the clear registers a
+  // user-defined style under the id. The clear runs inside the queue and asks
+  // again, so it leaves that style alone.
+  produceAppState((draft) => {
+    draft.toneById[id] = {
+      id,
+      name: "Cloud style",
+      promptTemplate: "",
+      isSystem: false,
+      createdAt: 0,
+      sortOrder: 0,
+    };
+  });
+
+  expect(isStillGone?.(id)).toBe(false);
 });
 
 it("keeps an app assignment while the delete is in flight and the save fails", async () => {

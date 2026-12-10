@@ -43,6 +43,23 @@ describe("getPostProcessFeedback", () => {
     });
   });
 
+  it("reports the unsupported run, not a fallback, when the provider also failed", () => {
+    // An API failure on a non-English dictation delivers raw text and keeps the
+    // error for the report. Reading the error first claimed the local style had
+    // been applied instead, which never ran.
+    const feedback = getPostProcessFeedback(
+      {
+        postProcessMode: "none",
+        postProcessError: "llm-failed",
+        postProcessUnsupportedLocal: true,
+        postProcessUnsupportedLocalReason: "language",
+      },
+      "dictation",
+    );
+
+    expect(feedback?.kind).toBe("unsupported-local");
+  });
+
   it("names the reason an unsupported local run reported", () => {
     const messages = (["style", "profile", "error", "empty"] as const).map(
       (reason) =>

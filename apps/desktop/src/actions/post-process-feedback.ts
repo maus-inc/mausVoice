@@ -336,13 +336,13 @@ export const getPostProcessFeedback = (
   if (metadata.postProcessFailed) {
     return getFailedFeedback(metadata, context, options);
   }
-  if (metadata.postProcessError) {
-    return getLocalFallbackFeedback(metadata, context, options);
-  }
   if (metadata.postProcessUnsupportedLocal) {
     // Nothing styled the run, so the person has to hear why. Before this the
     // explanation lived only in the History row's warnings, and a dictation
-    // with persistence off reached the user as silent raw text.
+    // with persistence off reached the user as silent raw text. This outranks
+    // the retained provider error, because that error means the online request
+    // failed and no fallback ran: "your local style was applied instead" would
+    // be false for a run that delivered raw text.
     return {
       kind: "unsupported-local",
       severity: "info",
@@ -351,6 +351,9 @@ export const getPostProcessFeedback = (
       ),
       action: "fix",
     };
+  }
+  if (metadata.postProcessError) {
+    return getLocalFallbackFeedback(metadata, context, options);
   }
 
   return {

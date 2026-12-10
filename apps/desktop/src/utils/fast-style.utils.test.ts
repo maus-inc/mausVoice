@@ -1254,6 +1254,37 @@ describe("a chunk cut stays outside overlapping protected spans", () => {
   });
 });
 
+describe("overlapping spans that chain past the window", () => {
+  // Each term is short, but together they cover more than one chunk. The cut
+  // moved past the merged interval and handed a transform a chunk over the cap,
+  // which it refuses, so the styling stopped there instead of emitting the
+  // interval whole.
+  it("emits the merged interval whole and keeps it opaque", () => {
+    const unit = "alpha beta gamma ";
+    const text = unit.repeat(1001);
+    const spans = [
+      { start: 0, end: 10 },
+      { start: 6, end: 22 },
+      { start: 17, end: 33 },
+    ];
+    const tiled: { start: number; end: number }[] = [];
+    for (let offset = 0; offset + 33 <= text.length; offset += 16) {
+      tiled.push(
+        ...spans.map((span) => ({
+          start: span.start + offset,
+          end: span.end + offset,
+        })),
+      );
+    }
+
+    const chunks = splitIntoChunks(text, tiled);
+
+    expect(chunks[0].indivisible).toBe(true);
+    expect(chunks[0].text.length).toBeGreaterThan(FAST_STYLE_MAX_INPUT_CHARS);
+    expect(chunks.map((chunk) => chunk.text).join("")).toBe(text);
+  });
+});
+
 describe("an oversized link keeps the mark that follows it", () => {
   it("does not put a space in front of the closing mark", () => {
     const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
@@ -1954,6 +1985,14 @@ describe("fast style written-form passes", () => {
 
   it("accepts a written number as the value before the marker", () => {
     expect(applyFastStyle("order 2 make that 3", "default")).toBe("Order 3.");
+  });
+
+  it("keeps an instruction whose object follows the marker", () => {
+    // "make that" here is the verb and "field" is its object, so reading it as
+    // a correction deleted the step number and the instruction with it.
+    expect(
+      applyFastStyle("in step 2 make that field optional", "default"),
+    ).toBe("In step 2 make that field optional.");
   });
 
   it("keeps a literal 'no wait' that is not a correction", () => {

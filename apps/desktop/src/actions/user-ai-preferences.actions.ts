@@ -223,7 +223,16 @@ export const setLocalStyleProfiles = (
       // still assigned so a report can name them. The profile is already gone, so
       // the person cannot retry the same deletion; choosing a style on that
       // target again is the recovery.
-      const cleared = await clearDeletedToneAssignments(goneAtWrite);
+      // The ownership test runs again inside the queue, because a tone read can
+      // register a user-defined style under one of these ids after the recheck
+      // above and before the clear executes.
+      const cleared = await clearDeletedToneAssignments(
+        goneAtWrite,
+        (toneId) => {
+          const tone = getAppState().toneById[toneId];
+          return tone === undefined || isLocalProfileTone(tone);
+        },
+      );
       if (!cleared) {
         console.error(
           `Deleted local styles still assigned to an app target: ${[...goneAtWrite].join(", ")}`,

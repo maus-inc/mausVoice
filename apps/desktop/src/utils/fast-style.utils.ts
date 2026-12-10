@@ -241,6 +241,33 @@ type Chunk = {
  * they cover, because a cut moved to the start of the later span would otherwise
  * land inside the earlier one and split it anyway.
  */
+const mergeSpansFrom = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  index: number,
+): { start: number; end: number; next: number } => {
+  const span = spans[index];
+  let end = span.end;
+  let next = index + 1;
+  while (next < spans.length && spans[next].start < end) {
+    end = Math.max(end, spans[next].end);
+    next += 1;
+  }
+  return { start: span.start, end, next };
+};
+
+const mergedSpanCovering = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  offset: number,
+): { start: number; end: number } | undefined => {
+  let index = 0;
+  while (index < spans.length) {
+    const merged = mergeSpansFrom(spans, index);
+    if (merged.start <= offset && offset < merged.end) return merged;
+    index = merged.next;
+  }
+  return undefined;
+};
+
 const keepCutOutsideSpans = (
   cut: number,
   start: number,
@@ -248,17 +275,11 @@ const keepCutOutsideSpans = (
 ): number => {
   let index = 0;
   while (index < spans.length) {
-    const span = spans[index];
-    let end = span.end;
-    let next = index + 1;
-    while (next < spans.length && spans[next].start < end) {
-      end = Math.max(end, spans[next].end);
-      next += 1;
+    const merged = mergeSpansFrom(spans, index);
+    if (merged.start < cut && cut < merged.end) {
+      return merged.start > start ? merged.start : Math.max(merged.end, cut);
     }
-    if (span.start < cut && cut < end) {
-      return span.start > start ? span.start : Math.max(end, cut);
-    }
-    index = next;
+    index = merged.next;
   }
   return cut;
 };
@@ -305,10 +326,12 @@ const nextChunkEnd = (
   windowEnd: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
 ): ChunkCut & { indivisible: boolean } => {
-  const spanning = spans.find(
-    (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
-  );
-  if (spanning) {
+  // Overlapping spans are read as one interval, and the merged interval is
+  // what can run past the cap: three short dictionary terms can chain into
+  // 17,000 characters, and a cut moved past that interval would hand a
+  // transform a chunk it refuses.
+  const spanning = mergedSpanCovering(spans, start);
+  if (spanning && spanning.end - start > MAX_INPUT_CHARS) {
     // A mark that closes the token ("…<link>.") belongs to it. Left to the next
     // chunk, the join would put a space in front of the mark.
     let end = spanning.end;
@@ -1049,8 +1072,12 @@ export const isSelfCorrection = (
   if (SELF_CORRECTION_MARKER_TAILS.has(cleanedLead)) return false;
   // "make that" is also ordinary English ("the app will make that change"), so
   // without a comma it only corrects a value: a number the speaker restated.
-  if (marker.trim().toLowerCase() === "make that" && !isNumberValue(lead)) {
-    return false;
+  // The replacement has to be a value too, because "in step 2 make that field
+  // optional" is an instruction whose object happens to follow the marker, and
+  // reading it as a correction deleted "2 make that".
+  if (marker.trim().toLowerCase() === "make that") {
+    if (!isNumberValue(lead)) return false;
+    if (!isNumberValue(after.trim().split(/\s+/u)[0] ?? "")) return false;
   }
   return selfCorrectionWord(after) !== "to";
 };

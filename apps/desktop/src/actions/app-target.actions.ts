@@ -299,6 +299,7 @@ export const setAppTargetTone = async (
  */
 export const clearDeletedToneAssignments = async (
   toneIds: ReadonlySet<string>,
+  isStillGone: (toneId: string) => boolean = () => true,
 ): Promise<boolean> => {
   if (toneIds.size === 0) return true;
   try {
@@ -309,7 +310,10 @@ export const clearDeletedToneAssignments = async (
     return await enqueueAppTargetWrite(async (lease) => {
       const targets = await getAppTargetRepo().listAppTargets();
       const stale = targets.filter(
-        (target) => target.toneId != null && toneIds.has(target.toneId),
+        (target) =>
+          target.toneId != null &&
+          toneIds.has(target.toneId) &&
+          isStillGone(target.toneId),
       );
       let cleared = true;
       for (const target of stale) {
