@@ -419,3 +419,52 @@ Verification in this change:
 - `cargo check` passes for `packages/rust_transcription`.
 - Hardware validation is still pending: false accept and false reject rates,
   latency, CPU while armed, accented English, and the Windows and macOS paths.
+
+## 2026-12-10: adversarial review of the wake and stop path
+
+A research pass against primary sources found three quality risks in the
+detection path. One is fixed here; two stay as documented trade-offs.
+
+### Fixed: linear resampling aliased the recogniser input
+
+The worker resampled the capture stream to 16 kHz with linear interpolation and
+no anti-aliasing filter. On any device that is not already 16 kHz (48 kHz is the
+common Linux and Windows default) decimation folds everything above 8 kHz back
+into the speech band. That corrupts the fricatives (s, f, th) phrase matching
+depends on and can make the voice activity detector miss speech. Sources: the
+aliasing explanation at https://carelesswhisper.app/blog/resampling-48-to-16-khz
+and the linear-interpolation defect report at
+https://github.com/peteonrails/voxtype/issues/641, which names this exact
+48 kHz to 16 kHz case as a transcription-quality defect.
+
+`voice_activation::resample::resample_band_limited` now applies a windowed-sinc
+low-pass (the same kernel as `packages/rust_transcription/src/audio.rs`) before
+interpolating. Tests prove a 14 kHz tone that linear interpolation folds to
+full-amplitude 2 kHz is attenuated below 0.1 RMS, a 1 kHz passband tone survives
+above 0.6 RMS, and DC is preserved. The worker, the phrase-test clip path, and
+the cold wake-seed path all use it.
+
+### Trade-off: the streaming path relies on Silero VAD, not the energy gate
+
+The batch transcription endpoint applies a near-silence energy gate
+(`hallucination_filter_enabled` then `is_near_silent`). The streaming detection
+endpoint does not; it relies on Silero VAD, which only emits a segment when it
+detects speech, a stronger gate than the energy check. The residual risk is a
+Silero false positive on music or noise. The default model is SenseVoice, a CTC
+model, which is far less prone to the fabricated-sentence behaviour of Whisper's
+autoregressive decoder, so the exposure is small. A phantom-phrase filter is not
+added because it is language specific; the sensitivity profiles and the wake
+guard cover the common cases. See
+https://dev.to/ji_ai/whisper-hallucinates-on-silence-187-phantom-transcripts-in-a-week-4pdh
+for why VAD plus a phantom filter removes more than VAD alone.
+
+### Limitation: the trim precision depends on the model's timestamps
+
+The wake and stop boundaries are trimmed from token timestamps. SenseVoice
+reports CTC token timestamps, which are good. Parakeet and Canary report no
+timestamps, so `phrase_span_fraction` places the boundary from the segment
+duration instead. Even with timestamps, word boundaries are approximate
+(https://whipscribe.com/blog/word-level-timestamps-whisper-2026). The silence
+guard in `boundary.rs` absorbs the slack, so a trim clips a syllable at the edge
+rather than leaking the phrase. Hardware validation should measure how often the
+first or last dictated syllable is clipped on each model.

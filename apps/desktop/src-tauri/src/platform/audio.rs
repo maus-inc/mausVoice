@@ -1828,7 +1828,7 @@ mod cpal_impl {
             let samples = if seed.sample_rate == sample_rate {
                 seed.samples
             } else {
-                crate::voice_activation::resample::resample_linear(
+                crate::voice_activation::resample::resample_band_limited(
                     &seed.samples,
                     seed.sample_rate,
                     sample_rate,

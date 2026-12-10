@@ -14,7 +14,7 @@ use crate::voice_activation::client::{VoiceActivationClient, VoiceActivationSegm
 use crate::voice_activation::phrase::{
     normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens, Sensitivity,
 };
-use crate::voice_activation::resample::resample_linear;
+use crate::voice_activation::resample::resample_band_limited;
 use crate::voice_activation::ring::DetectionRing;
 use crate::voice_activation::state::{
     Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
@@ -499,7 +499,7 @@ impl Worker {
     /// Appends samples to the sidecar batch and records the sidecar-to-device
     /// map. Shared by live blocks and the silence that fills a dropped gap.
     fn push_sidecar(&mut self, samples: &[f32], offset: u64) {
-        let resampled = resample_linear(samples, self.timeline.sample_rate, TARGET_RATE);
+        let resampled = resample_band_limited(samples, self.timeline.sample_rate, TARGET_RATE);
         if resampled.is_empty() {
             return;
         }

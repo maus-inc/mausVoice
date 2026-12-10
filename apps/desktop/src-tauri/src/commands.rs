@@ -13456,7 +13456,7 @@ fn capture_clip(
     if samples.is_empty() {
         return Err("the microphone delivered no audio".to_owned());
     }
-    Ok(crate::voice_activation::resample::resample_linear(
+    Ok(crate::voice_activation::resample::resample_band_limited(
         &samples, rate, 16_000,
     ))
 }
