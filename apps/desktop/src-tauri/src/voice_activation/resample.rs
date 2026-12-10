@@ -108,6 +108,19 @@ mod tests {
     }
 
     #[test]
+    fn upsampling_doubles_the_length() {
+        // An 8 kHz capture device upsamples to the 16 kHz the sidecar needs.
+        let output = resample_band_limited(&tone(1_000.0, 8_000, 8_000), 8_000, 16_000);
+        assert_eq!(output.len(), 16_000);
+        let interior = &output[100..output.len() - 100];
+        assert!(
+            rms(interior) > 0.6,
+            "upsampled tone lost: rms={}",
+            rms(interior)
+        );
+    }
+
+    #[test]
     fn passband_tone_survives() {
         // 1 kHz is well inside the 8 kHz target band.
         let output = resample_band_limited(&tone(1_000.0, 48_000, 48_000), 48_000, 16_000);
