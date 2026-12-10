@@ -416,6 +416,30 @@ The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
 
+## API-key failed-save focus
+
+The earlier failed-save focus guard correctly left focus on controls outside the
+editor, but also treated any focus inside the form as a fallback. In an OpenAI
+Compatible editor the `/v1` help button remains operable while Save is pending.
+If a user moved there, a failed save stole focus back to Save. The guard now
+restores Save only when Save held focus at submission and focus remains there
+or has fallen back to the dialog or body. Focus on the help button is preserved.
+The existing return-to-trigger behavior after a successful save is unchanged.
+
+A deferred-rejection component test failed before the fix and passes after it;
+the existing retry and outside-focus tests still pass. A Chromium preview used
+an optional-key synthetic provider and an injected delayed rejection, without a
+real network request. At 360 × 380 and 800 × 600 in verified light and dark,
+Save was enabled again after failure and focus remained on help. At 360 × 380,
+the pre-fix check instead returned focus to Save and closed the help tooltip.
+Screenshots were inspected in both sizes and schemes. The injection and test key
+were removed; this does not verify a native save failure.
+
+[Before](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-before.png)
+and [after](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-after.png)
+show the focused control and tooltip in dark at 360 × 380; [light after](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-light.png)
+shows 800 × 600. A GIF of this failure/focus sequence has not yet been captured.
+
 ## Local transcription menus
 
 In AI and models → AI transcription → Local, MUI exposed the three model group
