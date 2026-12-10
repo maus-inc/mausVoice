@@ -41,6 +41,52 @@ describe("findProtectedSpans", () => {
     expect(span?.kinds).toEqual(["identifier", "dictionary"]);
   });
 
+  it("protects a term wherever it starts, not only the longest one", () => {
+    const text = "the MausVoice build";
+    const spans = findProtectedSpans(text, ["Maus", "MausVoice"]);
+
+    // Both terms start at 4, so the merged span covers the longer one and the
+    // shorter one adds nothing, which is what the per-term scan produced.
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.start).toBe(4);
+    expect(spans[0]?.end).toBe(13);
+  });
+
+  it("protects a term that shares no prefix with another term", () => {
+    const text = "send it to Ada and Grace today";
+
+    expect(spanAt(text, 11, 14, ["Ada", "Grace"])?.kinds).toEqual([
+      "dictionary",
+    ]);
+    expect(spanAt(text, 19, 24, ["Ada", "Grace"])?.kinds).toEqual([
+      "dictionary",
+    ]);
+  });
+
+  it("matches a term whatever case the speaker used", () => {
+    const text = "ship MAUSVOICE today";
+
+    expect(spanAt(text, 5, 14, ["mausVoice"])?.kinds).toContain("dictionary");
+  });
+
+  it("does not protect a term inside a longer word", () => {
+    const text = "concatenate the files";
+
+    expect(findProtectedSpans(text, ["cat"])).toHaveLength(0);
+  });
+
+  it("protects a multi-word term and stops at its own boundary", () => {
+    const text = "call Two PM tomorrow";
+
+    expect(spanAt(text, 5, 11, ["Two PM"])?.kinds).toContain("dictionary");
+  });
+
+  it("ignores a one-letter term and a repeated term", () => {
+    const text = "a Ada and Ada";
+
+    expect(findProtectedSpans(text, ["a", "Ada", "Ada"])).toHaveLength(2);
+  });
+
   it("keeps a checkbox marker intact for the spacing rules", () => {
     const text = "actions - [ ] call mom";
 
@@ -194,6 +240,29 @@ describe("findProtectedSpans", () => {
         text.slice(span.start, span.end),
       ),
     ).toContain("https://example.com/it's/recieve");
+  });
+
+  it("protects an address whose local part carries an apostrophe", () => {
+    const text = "write to recieve'o@example.com today";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("recieve'o@example.com");
+  });
+
+  it("stops a quoted address at the quote that closes it", () => {
+    const text = "see 'https://example.com/notes',recieve the report";
+    const spans = findProtectedSpans(text, []).map((span) =>
+      text.slice(span.start, span.end),
+    );
+
+    // The apostrophe before the comma closes the quotation, so the URL ends
+    // there and the prose word after it stays open to the spelling rules. The
+    // quote and the address merge into one span.
+    expect(spans).toContain("'https://example.com/notes'");
+    expect(spans.some((span) => span.includes("recieve"))).toBe(false);
   });
 
   it("still stops an address before the quote that closes it", () => {

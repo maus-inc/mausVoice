@@ -10,8 +10,6 @@
  */
 import { stripTrailingCharacters } from "@maus-inc/utilities";
 
-import { escapeRegExp } from "./sentences.utils";
-
 export type ProtectedSpanKind =
   | "url"
   | "email"
@@ -42,7 +40,9 @@ type ProtectedPattern = {
   find?: (text: string) => ReadonlyArray<{ start: number; end: number }>;
 };
 
-const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+-]/u;
+// The apostrophe is legal in a local part and common in names, so
+// `o'brien@example.com` is one address rather than a bare domain after it.
+const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+'-]/u;
 const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
 const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
 
@@ -284,15 +284,16 @@ const FILENAME_RE = new RegExp(
 );
 
 const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
-  // An apostrophe is a legal URL character, so it continues the address when
-  // another one follows it. Excluded outright, it ended the span and left the
-  // rest of the path open to the spelling rules; allowed as a final character,
-  // it would swallow the quote that closes a pasted address in prose.
+  // An apostrophe is a legal URL character, so it continues the address when a
+  // letter or digit follows it, as in `/it's/recieve`. Excluded outright, it
+  // ended the span and left the rest of the path open to the spelling rules;
+  // allowed before punctuation, it swallowed the quote that closes a pasted
+  // address and the prose after it.
   {
     kind: "url",
-    pattern: /\bhttps?:\/\/(?:[^\s<>"'`]|'(?=[^\s<>"'`]))+/giu,
+    pattern: /\bhttps?:\/\/(?:[^\s<>"'`]|'(?=[\p{L}\p{N}]))+/giu,
   },
-  { kind: "url", pattern: /\bwww\.(?:[^\s<>"'`]|'(?=[^\s<>"'`]))+/giu },
+  { kind: "url", pattern: /\bwww\.(?:[^\s<>"'`]|'(?=[\p{L}\p{N}]))+/giu },
   { kind: "email", find: emailSpans },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
@@ -366,44 +367,98 @@ const TRAILING_PUNCTUATION = ".,;:!?";
 const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
   new Set<ProtectedSpanKind>(["url", "file-path"]);
 
-const DICTIONARY_TERM_PATTERNS = new Map<string, RegExp>();
-const DICTIONARY_TERM_PATTERN_CAP = 4000;
+type TermTrieNode = {
+  readonly next: Map<string, TermTrieNode>;
+  /** Whether a term ends here, so the walk reports a span at this depth. */
+  terminal: boolean;
+};
+
+const WORD_CODE_UNIT = /[\p{L}\p{N}]/u;
+
+const isWordCodeUnit = (char: string | undefined): boolean =>
+  char !== undefined && WORD_CODE_UNIT.test(char);
 
 /**
- * One compiled pattern per term, because a rule that touches protected text
- * asked for the whole vocabulary and compiling it again each time cost more
- * than the scan itself. `matchAll` clones the pattern, so a cached instance
- * never carries a `lastIndex` between calls.
+ * One lower-case code unit for the walk, or "" when the character does not fold
+ * to a single unit. Such a character cannot take part in a simple case-folded
+ * match, and an empty edge never exists, so the walk stops there.
  */
-const dictionaryTermPattern = (term: string): RegExp => {
-  const cached = DICTIONARY_TERM_PATTERNS.get(term);
-  if (cached) return cached;
-  if (DICTIONARY_TERM_PATTERNS.size >= DICTIONARY_TERM_PATTERN_CAP) {
-    DICTIONARY_TERM_PATTERNS.clear();
+const foldedCodeUnit = (char: string | undefined): string => {
+  if (char === undefined) return "";
+  const folded = char.toLowerCase();
+  return folded.length === 1 ? folded : "";
+};
+
+const emptyTrieNode = (): TermTrieNode => ({
+  next: new Map(),
+  terminal: false,
+});
+
+/**
+ * The whole vocabulary as a trie, built once per vocabulary. One walk over the
+ * text finds every term, so a large vocabulary no longer costs one full scan of
+ * the chunk per term.
+ */
+const buildTermTrie = (terms: readonly string[]): TermTrieNode => {
+  const root = emptyTrieNode();
+  for (const term of terms) {
+    if (term.length < 2) continue;
+    let node = root;
+    for (const char of term) {
+      const folded = foldedCodeUnit(char);
+      if (folded === "") {
+        node = emptyTrieNode();
+        break;
+      }
+      let next = node.next.get(folded);
+      if (!next) {
+        next = emptyTrieNode();
+        node.next.set(folded, next);
+      }
+      node = next;
+    }
+    if (node !== root) node.terminal = true;
   }
-  const pattern = new RegExp(
-    String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`,
-    "giu",
-  );
-  DICTIONARY_TERM_PATTERNS.set(term, pattern);
-  return pattern;
+  return root;
+};
+
+let cachedTermKey: string | null = null;
+let cachedTermRoot: TermTrieNode | null = null;
+
+const termTrieFor = (terms: readonly string[]): TermTrieNode | null => {
+  const usable = terms.filter((term) => term.length >= 2);
+  if (usable.length === 0) return null;
+  const key = usable.join("\u0000");
+  if (cachedTermKey === key && cachedTermRoot) return cachedTermRoot;
+  const root = buildTermTrie(usable);
+  cachedTermKey = key;
+  cachedTermRoot = root;
+  return root;
 };
 
 const dictionaryTermSpans = (
   text: string,
   terms: readonly string[],
 ): ProtectedSpan[] => {
+  const root = termTrieFor(terms);
+  if (root === null) return [];
   const spans: ProtectedSpan[] = [];
-  for (const term of terms) {
-    if (term.length < 2) continue;
-    const pattern = dictionaryTermPattern(term);
-    for (const match of text.matchAll(pattern)) {
-      if (match.index === undefined) continue;
-      spans.push({
-        start: match.index,
-        end: match.index + match[0].length,
-        kinds: ["dictionary"],
-      });
+  for (let start = 0; start < text.length; start += 1) {
+    // A term starts where a word starts, which is what the boundary lookarounds
+    // the trie replaced tested.
+    if (isWordCodeUnit(text[start - 1])) continue;
+    let node = root;
+    let index = start;
+    while (index < text.length) {
+      const folded = foldedCodeUnit(text[index]);
+      if (folded === "") break;
+      const next = node.next.get(folded);
+      if (!next) break;
+      node = next;
+      index += 1;
+      if (node.terminal && !isWordCodeUnit(text[index])) {
+        spans.push({ start, end: index, kinds: ["dictionary"] });
+      }
     }
   }
   return spans;

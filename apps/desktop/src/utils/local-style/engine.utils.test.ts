@@ -419,6 +419,45 @@ describe("local style engine", () => {
     expect(run("buy milk buy milk")).toBe("Buy milk.");
   });
 
+  it("keeps a demonstrative that is the object of the verb before it", () => {
+    // "this" is the object of "do" and "are" agrees with "people", so the verb
+    // is already right. A demonstrative that opens a clause is the subject.
+    expect(run("People who do this are welcome.")).toBe(
+      "People who do this are welcome.",
+    );
+    expect(run("This are broken.")).toBe("This is broken.");
+    expect(run("The list is empty. That are the files.")).toBe(
+      "The list is empty. That is the files.",
+    );
+  });
+
+  it("keeps a relative clause a chunk boundary cuts before", () => {
+    // The chunker cuts at the space before "that" and marks the next chunk as a
+    // continuation, so the start of that chunk is not a sentence start.
+    const input = `${"please ".repeat(2142)}files that are empty`;
+
+    expect(run(input).endsWith("files that are empty.")).toBe(true);
+  });
+
+  it("keeps a demonstrative that opens a continuation chunk", () => {
+    // The cut lands before "this" and the chunk continues the sentence, so
+    // "this" is still the object of "do" in the chunk before it.
+    const input = `${"please ".repeat(2142)}do this are welcome`;
+
+    expect(run(input).endsWith("do this are welcome.")).toBe(true);
+  });
+
+  it("keeps the terminator the second copy of a repeat carries", () => {
+    // Punctuation is off, so nothing restores a mark the collapse drops. The
+    // second copy closes the sentence and the first copy does not.
+    const overrides = { grammar: { punctuation: false } } as const;
+
+    expect(run("buy milk buy milk. Call mom.", overrides)).toBe(
+      "buy milk. Call mom.",
+    );
+    expect(run("buy milk buy milk", overrides)).toBe("buy milk");
+  });
+
   it("keeps the second destination of a self-correction whole", () => {
     // The phrase the speaker abandoned spans two words after the preposition,
     // so the cut goes back to the preposition instead of keeping "San".

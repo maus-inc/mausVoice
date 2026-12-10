@@ -289,7 +289,14 @@ const offsetsOf = (parts: readonly string[]): number[] => {
   return offsets;
 };
 
-/** The character range a repeat at this position would delete. */
+const TRAILING_TERMINATORS = /[.!?\u2026\u3002\uFF01\uFF1F]+$/u;
+
+/**
+ * The character range a repeat at this position would delete. The second copy
+ * can close the sentence the first copy leaves open, and cutting it wholesale
+ * dropped the mark and joined the next sentence onto the seam, so a terminator
+ * at the end of the cut stays where it is.
+ */
 const cutRangeOf = (
   repeat: PhraseRepeat,
   offsets: readonly number[],
@@ -298,7 +305,8 @@ const cutRangeOf = (
   const cutStart = offsets[repeat.index * 2 + repeat.size * 2 - 1] ?? 0;
   const lastCut = repeat.index * 2 + repeat.size * 2 - 1 + repeat.size * 2 - 1;
   const cutEnd = (offsets[lastCut] ?? 0) + (parts[lastCut]?.length ?? 0);
-  return { cutStart, cutEnd };
+  const kept = TRAILING_TERMINATORS.exec(parts[lastCut] ?? "");
+  return { cutStart, cutEnd: kept ? cutEnd - kept[0].length : cutEnd };
 };
 
 type PhraseRepeat = { index: number; size: number };
@@ -372,19 +380,15 @@ const collectPhraseRepeats = (search: RepeatSearch): PhraseRepeat[] => {
 
 type Cut = { cutStart: number; cutEnd: number };
 
-/** Keep every part that no cut covers. Cuts and offsets both ascend. */
-const partsOutsideCuts = (
-  parts: readonly string[],
-  offsets: readonly number[],
-  cuts: ReadonlyArray<Cut>,
-): string[] => {
-  let next = 0;
-  return parts.filter((_part, index) => {
-    const start = offsets[index] ?? 0;
-    while (next < cuts.length && (cuts[next]?.cutEnd ?? 0) <= start) next += 1;
-    const cut = cuts[next];
-    return !(cut && start >= cut.cutStart && start < cut.cutEnd);
-  });
+/** The text with every cut range removed. Cuts ascend and do not overlap. */
+const textOutsideCuts = (text: string, cuts: ReadonlyArray<Cut>): string => {
+  let out = "";
+  let cursor = 0;
+  for (const cut of cuts) {
+    out += text.slice(cursor, cut.cutStart);
+    cursor = cut.cutEnd;
+  }
+  return out + text.slice(cursor);
 };
 
 /**
@@ -419,16 +423,19 @@ const collapseRepeatedPhrase = (
   text: string,
   dictionaryTerms: readonly string[],
 ): string => {
-  let parts = text.split(/(\s+)/u);
-  let spans = findProtectedSpans(text, dictionaryTerms);
+  let out = text;
+  let spans = findProtectedSpans(out, dictionaryTerms);
   for (;;) {
+    // The split is read again each round, because a cut can end inside a word:
+    // the terminator that closes the sentence outlives the copy that held it.
+    const parts = out.split(/(\s+)/u);
     const offsets = offsetsOf(parts);
     const words = parts.filter((_, index) => index % 2 === 0);
     const repeats = collectPhraseRepeats({ words, parts, offsets, spans });
-    if (repeats.length === 0) return parts.join("");
+    if (repeats.length === 0) return out;
     const cuts = repeats.map((repeat) => cutRangeOf(repeat, offsets, parts));
     spans = shiftSpans(spans, cuts);
-    parts = partsOutsideCuts(parts, offsets, cuts);
+    out = textOutsideCuts(out, cuts);
   }
 };
 
@@ -766,74 +773,91 @@ const SPELLING_RULE: PatternRule = {
   },
 };
 
-const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
-  {
-    ruleId: "grammar.could-of",
-    category: "grammar",
-    pattern: /\b(could|would|should|must|might)\s+of\b/giu,
-    priority: 45,
-    confidence: 0.95,
-    replacement: (match) => `${match[1] ?? ""} have`,
-  },
-  {
-    ruleId: "grammar.third-person-dont",
-    category: "grammar",
-    pattern: /\b(he|she|it)\s+don't\b/giu,
-    priority: 45,
-    confidence: 0.9,
-    replacement: (match) => `${match[1] ?? ""} doesn't`,
-  },
-  {
-    ruleId: "grammar.past-was",
-    category: "grammar",
-    pattern: /\b(they|we|you)\s+was\b/giu,
-    priority: 45,
-    confidence: 0.9,
-    replacement: (match) => `${match[1] ?? ""} were`,
-  },
-  {
-    ruleId: "grammar.there-is-plural",
-    category: "grammar",
-    pattern:
-      /\bthere\s+is\s+(many|several|multiple|two|three|four|five|six|seven|eight|nine|ten)\b/giu,
-    priority: 45,
-    confidence: 0.85,
-    replacement: (match) => `there are ${match[1] ?? ""}`,
-  },
-  {
-    ruleId: "grammar.demonstrative-plural",
-    category: "grammar",
-    pattern: /\b(these|those)\s+(is|was)\b/giu,
-    priority: 45,
-    confidence: 0.9,
-    replacement: (match) =>
-      `${match[1] ?? ""} ${match[2]?.toLowerCase() === "is" ? "are" : "were"}`,
-  },
-  {
-    // Only the plain agreement error is repaired. "that were" is also the
-    // irrealis form, as in "I wish that were true", and the subjunctive is
-    // correct English, so the rule leaves it alone.
-    ruleId: "grammar.this-singular",
-    category: "grammar",
-    pattern: /\b(this)\s+are\b/giu,
-    priority: 45,
-    confidence: 0.85,
-    replacement: (match) => `${match[1] ?? ""} is`,
-  },
-  {
-    // "that are" is usually a relative clause, as in "the files that are
-    // empty", where "that" is a pronoun for the plural noun and the verb is
-    // already right. A relative clause cannot open a sentence, so the rewrite
-    // only runs where one cannot start: the beginning of the text or directly
-    // after a sentence terminator.
-    ruleId: "grammar.that-singular",
-    category: "grammar",
-    pattern: /(?<=^|[.!?…。！？]\s)(that)\s+are\b/giu,
-    priority: 45,
-    confidence: 0.85,
-    replacement: (match) => `${match[1] ?? ""} is`,
-  },
-];
+const agreementRules = (
+  startsSentence: boolean,
+): ReadonlyArray<PatternRule> => {
+  // A chunk that continues a sentence does not open a clause at its first word,
+  // so the demonstrative there may still be the object of the verb before it.
+  const opensClauseHere = (text: string, index: number): boolean =>
+    index === 0 ? startsSentence : opensClause(text, index);
+  return [
+    {
+      ruleId: "grammar.could-of",
+      category: "grammar",
+      pattern: /\b(could|would|should|must|might)\s+of\b/giu,
+      priority: 45,
+      confidence: 0.95,
+      replacement: (match) => `${match[1] ?? ""} have`,
+    },
+    {
+      ruleId: "grammar.third-person-dont",
+      category: "grammar",
+      pattern: /\b(he|she|it)\s+don't\b/giu,
+      priority: 45,
+      confidence: 0.9,
+      replacement: (match) => `${match[1] ?? ""} doesn't`,
+    },
+    {
+      ruleId: "grammar.past-was",
+      category: "grammar",
+      pattern: /\b(they|we|you)\s+was\b/giu,
+      priority: 45,
+      confidence: 0.9,
+      replacement: (match) => `${match[1] ?? ""} were`,
+    },
+    {
+      ruleId: "grammar.there-is-plural",
+      category: "grammar",
+      pattern:
+        /\bthere\s+is\s+(many|several|multiple|two|three|four|five|six|seven|eight|nine|ten)\b/giu,
+      priority: 45,
+      confidence: 0.85,
+      replacement: (match) => `there are ${match[1] ?? ""}`,
+    },
+    {
+      ruleId: "grammar.demonstrative-plural",
+      category: "grammar",
+      pattern: /\b(these|those)\s+(is|was)\b/giu,
+      priority: 45,
+      confidence: 0.9,
+      replacement: (match) =>
+        `${match[1] ?? ""} ${match[2]?.toLowerCase() === "is" ? "are" : "were"}`,
+    },
+    {
+      // Only the plain agreement error is repaired. "that were" is also the
+      // irrealis form, as in "I wish that were true", and the subjunctive is
+      // correct English, so the rule leaves it alone.
+      ruleId: "grammar.this-singular",
+      category: "grammar",
+      pattern: /\b(this)\s+are\b/giu,
+      priority: 45,
+      confidence: 0.85,
+      // "People who do this are welcome" is right, because "this" is the object
+      // of "do" and "are" agrees with "people". Only a demonstrative that opens
+      // a clause is the subject of the verb.
+      replacement: (match) =>
+        opensClauseHere(match.input ?? "", match.index)
+          ? `${match[1] ?? ""} is`
+          : null,
+    },
+    {
+      // "that are" is usually a relative clause, as in "the files that are
+      // empty", where "that" is a pronoun for the plural noun and the verb is
+      // already right. A relative clause cannot open a sentence, so the rewrite
+      // only runs where one cannot start: the beginning of the chunk when the
+      // chunk opens a sentence, or directly after a sentence terminator. A chunk
+      // that continues a sentence is not a start, which the chunker cuts at.
+      ruleId: "grammar.that-singular",
+      category: "grammar",
+      pattern: startsSentence
+        ? /(?<=^|[.!?\u2026\u3002\uFF01\uFF1F]\s)(that)\s+are\b/giu
+        : /(?<=[.!?\u2026\u3002\uFF01\uFF1F]\s)(that)\s+are\b/giu,
+      priority: 45,
+      confidence: 0.85,
+      replacement: (match) => `${match[1] ?? ""} is`,
+    },
+  ];
+};
 
 const COMPARATIVE_OBJECTS = new Set([
   "one",
@@ -1814,7 +1838,13 @@ const applyGrammarRules = (
     );
   }
   if (profile.grammar.agreement) {
-    text = runRules(text, AGREEMENT_RULES, dictionaryTerms, strictness, trace);
+    text = runRules(
+      text,
+      agreementRules(startsSentence),
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.grammar.articles) {
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, strictness, trace);
