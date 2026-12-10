@@ -90,7 +90,8 @@ const startLifecycleWatchers = (): void => {
       .catch((error: unknown) => {
         if (hasTauriEventInternals()) {
           getLogger().warning(
-            `Failed to subscribe to ${DESKTOP_RESUME_EVENT}: ${error}`,
+            `Failed to subscribe to ${DESKTOP_RESUME_EVENT}`,
+            error,
           );
         }
       });

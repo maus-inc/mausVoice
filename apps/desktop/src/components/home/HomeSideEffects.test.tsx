@@ -730,4 +730,105 @@ describe("HomeSideEffects daily activity refresh", () => {
     expect(getAppState().transcriptions.transcriptionIds).toEqual([]);
     expect(getAppState().home.dailyActivity).toEqual([]);
   });
+
+  it("triggers a fresh fetch on resume even when initial mount hydration is still pending", async () => {
+    let resolveInitialUser!: () => void;
+    let resolveInitialTx!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveInitialActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+    let resolveResumeUser!: () => void;
+    let resolveResumeTx!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveResumeActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+
+    mocks.refresh
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInitialUser = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveResumeUser = resolve;
+          }),
+      );
+    mocks.listTranscriptions
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInitialTx = resolve;
+          }),
+      )
+      // Mount also runs resumeAllInterruptedPostProcessEditRetries(), which scans once.
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveResumeTx = resolve;
+          }),
+      );
+    mocks.listActivity
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInitialActivity = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveResumeActivity = resolve;
+          }),
+      );
+
+    await act(async () => {
+      root.render(<HomeSideEffects today={new Date(2026, 9, 8)} />);
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(2);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+
+    // Resume fires while the initial mount requests are still in flight.
+    act(() => {
+      notifyDesktopResume("native");
+      notifyDesktopResume("inactivity");
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(3);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(2);
+
+    // Resume completes first; stale initial responses arriving later must be ignored.
+    await act(async () => {
+      resolveResumeUser();
+      resolveResumeTx([sampleTranscription("fresh-resume-row")]);
+      resolveResumeActivity([{ localDate: "2026-10-08", wordCount: 300 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      resolveInitialUser();
+      resolveInitialTx([sampleTranscription("stale-initial-row")]);
+      resolveInitialActivity([{ localDate: "2026-10-08", wordCount: 10 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([
+      "fresh-resume-row",
+    ]);
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-08", wordCount: 300 },
+    ]);
+  });
 });

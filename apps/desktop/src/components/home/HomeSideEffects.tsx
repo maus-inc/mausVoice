@@ -23,9 +23,9 @@ const useRefreshCurrentUser = () => {
     clearGeneration: number;
   } | null>(null);
 
-  return useCallback(() => {
+  return useCallback((force = false) => {
     const clearGeneration = getLocalDataClearGeneration();
-    if (pendingRef.current?.clearGeneration === clearGeneration) {
+    if (!force && pendingRef.current?.clearGeneration === clearGeneration) {
       return pendingRef.current.promise;
     }
     const promise = refreshCurrentUser().finally(() => {
@@ -64,41 +64,45 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     };
   }, []);
 
-  const refreshUserAndTranscriptions = useCallback(() => {
-    const clearGeneration = getLocalDataClearGeneration();
-    if (!mountedRef.current || isLocalDataClearRequested()) {
-      return Promise.resolve();
-    }
-    if (
-      userAndTranscriptionsPromiseRef.current?.clearGeneration ===
-      clearGeneration
-    ) {
-      return userAndTranscriptionsPromiseRef.current.promise;
-    }
-    const isActive = () =>
-      mountedRef.current &&
-      clearGeneration === getLocalDataClearGeneration() &&
-      !isLocalDataClearRequested();
+  const refreshUserAndTranscriptions = useCallback(
+    (force = false) => {
+      const clearGeneration = getLocalDataClearGeneration();
+      if (!mountedRef.current || isLocalDataClearRequested()) {
+        return Promise.resolve();
+      }
+      if (
+        !force &&
+        userAndTranscriptionsPromiseRef.current?.clearGeneration ===
+          clearGeneration
+      ) {
+        return userAndTranscriptionsPromiseRef.current.promise;
+      }
+      const isActive = () =>
+        mountedRef.current &&
+        clearGeneration === getLocalDataClearGeneration() &&
+        !isLocalDataClearRequested();
 
-    const promise = Promise.all([
-      refresh(),
-      refreshVisibleTranscriptions(isActive),
-    ])
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        if (isActive()) {
-          getLogger().warning("Failed to refresh home data", error);
-        }
-      })
-      .finally(() => {
-        if (userAndTranscriptionsPromiseRef.current?.promise === promise) {
-          userAndTranscriptionsPromiseRef.current = null;
-        }
-      });
+      const promise = Promise.all([
+        refresh(force),
+        refreshVisibleTranscriptions(isActive),
+      ])
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          if (isActive()) {
+            getLogger().warning("Failed to refresh home data", error);
+          }
+        })
+        .finally(() => {
+          if (userAndTranscriptionsPromiseRef.current?.promise === promise) {
+            userAndTranscriptionsPromiseRef.current = null;
+          }
+        });
 
-    userAndTranscriptionsPromiseRef.current = { promise, clearGeneration };
-    return promise;
-  }, [refresh]);
+      userAndTranscriptionsPromiseRef.current = { promise, clearGeneration };
+      return promise;
+    },
+    [refresh],
+  );
 
   const isActivityRequestCurrent = useCallback(
     (requestId: number, clearGeneration: number) =>
@@ -136,7 +140,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
       if (!isActivityRequestCurrent(requestId, clearGeneration)) {
         return;
       }
-      getLogger().warning(`Failed to load daily activity: ${error}`);
+      getLogger().warning(`Failed to load daily activity: ${String(error)}`);
       produceAppState((draft) => {
         draft.home.dailyActivityStatus = "error";
       });
@@ -158,7 +162,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     }
 
     const promise = Promise.all([
-      refreshUserAndTranscriptions(),
+      refreshUserAndTranscriptions(true),
       loadDailyActivity(),
     ])
       .then(() => undefined)
@@ -191,14 +195,14 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     previousRangeKeyRef.current = rangeKey;
 
     // Activity refreshes on initial mount, date-range rollover, explicit
-    // mutation events, or genuine application resume — never on incidental
+    // mutation events, or genuine application resume, never on incidental
     // window focus or short visibility transitions (such as title-bar drags).
     const unsubscribeActivity = subscribeToDailyActivityChanges(() => {
       void loadDailyActivity();
     });
     void loadDailyActivity();
     if (isRangeRollover) {
-      void refreshUserAndTranscriptions();
+      void refreshUserAndTranscriptions(true);
     }
 
     return () => {
