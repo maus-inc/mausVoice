@@ -92,9 +92,11 @@ export const AppKeybindingsDialog = () => {
           <FormattedMessage defaultMessage="Choose how mausVoice inserts text and which paste shortcut to use when paste insertion is selected." />
         </Typography>
         <Stack
-          direction="row"
+          direction={{ xs: "column", sm: "row" }}
+          spacing={1.5}
+          useFlexGap
           sx={{
-            alignItems: "center",
+            alignItems: { xs: "stretch", sm: "center" },
             justifyContent: "space-between",
             backgroundColor: "level1",
             mb: 2,
@@ -173,9 +175,11 @@ export const AppKeybindingsDialog = () => {
         )}
         {defaultInsertionMethod === "paste" && (
           <Stack
-            direction="row"
+            direction={{ xs: "column", sm: "row" }}
+            spacing={1.5}
+            useFlexGap
             sx={{
-              alignItems: "center",
+              alignItems: { xs: "stretch", sm: "center" },
               justifyContent: "space-between",
               backgroundColor: "level1",
               mb: 2,

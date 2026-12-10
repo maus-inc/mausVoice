@@ -271,9 +271,10 @@ const StyleHotkeyRowView = ({
       >
         {/* A style name is the user's own text, so it can be one long unbroken
             word. Without a break rule it paints past its column and over the
-            recorder; minWidth 0 lets the column shrink instead of holding the
-            word's full width. */}
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+            recorder. Give the name a usable starting width so the recorder
+            wraps below it in a narrow dialog; minWidth 0 still permits a long
+            word to break within that column. */}
+        <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
           <Typography
             variant="body1"
             sx={{ fontWeight: 600, overflowWrap: "anywhere" }}

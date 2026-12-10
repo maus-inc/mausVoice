@@ -59,6 +59,42 @@ it("names default and per-app insertion controls, including the typing branches"
     const names = [...dialog.querySelectorAll('[role="combobox"]')].map((e) =>
       e.getAttribute("aria-label"),
     );
+    // jsdom does not apply media queries, so inspect the MUI-emitted rules for
+    // each actual row; browser checks cover the resulting layout at each size.
+    for (const text of ["Default insertion method", "Default paste binding"]) {
+      const label = [...dialog.querySelectorAll("p")].find(
+        (element) => element.textContent === text,
+      )!;
+      const row = label.parentElement!.parentElement!;
+      const rules = [...document.styleSheets].flatMap((sheet) =>
+        [...sheet.cssRules].flatMap((rule) =>
+          rule instanceof CSSMediaRule
+            ? [...rule.cssRules]
+                .filter(
+                  (child): child is CSSStyleRule =>
+                    child instanceof CSSStyleRule &&
+                    row.matches(child.selectorText),
+                )
+                .map((child) => ({
+                  media: rule.conditionText,
+                  direction: child.style.flexDirection,
+                }))
+            : [],
+        ),
+      );
+      expect(rules).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            media: "(min-width:0px)",
+            direction: "column",
+          }),
+          expect.objectContaining({
+            media: "(min-width:600px)",
+            direction: "row",
+          }),
+        ]),
+      );
+    }
     expect(names).toEqual([
       "Default insertion method",
       "Default paste binding",
