@@ -414,6 +414,10 @@ export const SettingRowText = ({
           // explanation wraps at a readable line instead of running the width
           // of a wide card.
           maxWidth: "72ch",
+          // A description can carry a name the user typed, and one unbroken
+          // token has no space to wrap at, so it paints over the control beside
+          // the row instead of moving to a second line.
+          overflowWrap: "break-word",
         }}
       >
         {description}
