@@ -742,7 +742,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("replacement column");
-        sqlx::raw_sql(include_str!("../../db/migrations/102_link_v2_host.sql"))
+        sqlx::raw_sql(crate::db::LINK_V2_HOST_MIGRATION_SQL)
             .execute(&pool)
             .await
             .expect("schema");
