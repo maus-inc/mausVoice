@@ -14,6 +14,11 @@ vi.mock("react-intl", async (importOriginal) => {
 vi.mock("../../actions/voice-activation.actions", () => ({
   clearVoiceActivationSamples: vi.fn(async () => {}),
   deleteVoiceActivationSample: vi.fn(async () => {}),
+  getVoiceActivationModelStatus: vi.fn(async () => ({
+    downloaded: true,
+    valid: true,
+  })),
+  getVoiceActivationStatus: vi.fn(async () => "Armed"),
   loadVoiceActivationSampleAudio: vi.fn(async () => ""),
   recordVoiceActivationSample: vi.fn(async () => ({
     id: null,
@@ -35,9 +40,11 @@ vi.mock("../../actions/voice-activation.actions", () => ({
 }));
 
 import {
+  setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
   setVoiceActivationRetainSamples,
+  setVoiceActivationVisualFeedback,
 } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
@@ -284,5 +291,56 @@ describe("VoiceActivationSettingsSection", () => {
     expect(retain).not.toBeNull();
     act(() => retain?.click());
     expect(catchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  // The Behavior-tab setters are the same fire-and-forget pattern as the
+  // recordings toggle, reached through a different tab and control, so each
+  // must attach a catch too.
+  const expectBehaviorToggleToCatch = async (
+    setter: { mockReturnValueOnce: (value: Promise<void>) => unknown },
+    settingKey: string,
+  ) => {
+    const catchSpy = vi.fn();
+    const rejecting = {
+      catch: (handler: (error: unknown) => void) => {
+        catchSpy();
+        handler(new Error("preference write failed"));
+        return rejecting;
+      },
+    };
+    setter.mockReturnValueOnce(rejecting as unknown as Promise<void>);
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const behaviorTab = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ).find((tab) => tab.textContent === "Behavior");
+    expect(behaviorTab).not.toBeUndefined();
+    await act(async () => {
+      behaviorTab?.click();
+    });
+    const toggle = document.querySelector<HTMLInputElement>(
+      `#setting-${settingKey} input[type="checkbox"]`,
+    );
+    expect(toggle).not.toBeNull();
+    act(() => toggle?.click());
+    expect(catchSpy).toHaveBeenCalledTimes(1);
+  };
+
+  it("handles a rejected visual-feedback toggle instead of leaking it", async () => {
+    await expectBehaviorToggleToCatch(
+      vi.mocked(setVoiceActivationVisualFeedback),
+      "voice_activation_visual_feedback",
+    );
+  });
+
+  it("handles a rejected audible-feedback toggle instead of leaking it", async () => {
+    await expectBehaviorToggleToCatch(
+      vi.mocked(setVoiceActivationAudibleFeedback),
+      "voice_activation_audible_feedback",
+    );
   });
 });
