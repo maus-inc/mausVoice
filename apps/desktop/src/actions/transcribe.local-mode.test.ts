@@ -545,7 +545,9 @@ describe("provider failure on a take the local rules cannot style", () => {
     expect(generateTextMock).toHaveBeenCalled();
     expect(result.transcript).toBe(LONG_DICTATION);
     expect(result.metadata.postProcessFailed).toBe(false);
-    expect(result.metadata.postProcessFallback).toBe(true);
+    // No fallback produced this text, so the row must not claim one did.
+    expect(result.metadata.postProcessFallback).toBe(false);
+    expect(result.metadata.postProcessMode).toBe("none");
     expect(result.metadata.postProcessUnsupportedLocalReason).toBe("language");
     expect(result.metadata.postProcessError).toBeTruthy();
     // The row holds raw ASR, so a retranscription must replace it.

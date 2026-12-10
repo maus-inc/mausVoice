@@ -953,9 +953,14 @@ const recordFastLocalStyle = (
  * English-only. The ASR text is still good and only the styling failed, so the
  * take is delivered raw: recording the failure alone leaves
  * `postProcessFailed` set, and the dictation strategy gates insertion on it, so
- * the speaker would lose the dictation. The provider error is kept, and the
- * unsupported-local flag marks the row as holding raw ASR, so a retranscription
- * replaces it instead of keeping text that was never styled.
+ * the speaker would lose the dictation.
+ *
+ * No fallback produced this text, so the row records the run as one that styled
+ * nothing. `postProcessFallback` would make the strategy log and the History
+ * copy claim the local style produced it, and `postProcessMode` keeps the mode
+ * it ran under only when the provider's reply was used. The error category
+ * still reaches the person through `warnings`, and the unsupported-local flag
+ * marks the row as raw, so a retranscription replaces it.
  */
 const deliverUnstyledAfterProviderFailure = (
   error: unknown,
@@ -974,7 +979,8 @@ const deliverUnstyledAfterProviderFailure = (
   markLocalModeUnsupported(metadata, "language");
   pushLocalUnsupportedWarning("language", warnings);
   metadata.postProcessFailed = false;
-  metadata.postProcessFallback = true;
+  metadata.postProcessFallback = false;
+  metadata.postProcessMode = "none";
   return rawTranscript;
 };
 
