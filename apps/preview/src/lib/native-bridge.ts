@@ -30,14 +30,22 @@ const OS_INTERNALS: OsPluginInternals = {
   exe_extension: "",
 };
 
-export const createNativeAnswers =
-  (fallback: FakeInvoke = () => null): FakeInvoke =>
-  (cmd, args) => {
+export const createNativeAnswers = (
+  fallback: FakeInvoke = () => null,
+): FakeInvoke => {
+  // The row the last save stored, so a read after a write returns it the way
+  // the backend does. Without it a control could look saved from store state
+  // the transport never held.
+  let saved: unknown = null;
+  return (cmd, args) => {
     switch (cmd.split("|").pop()) {
       // The repository maps the saved record back with `fromLocalPreferences`,
       // and the payload it sent is that same record, so echoing it is the save.
       case "user_preferences_set":
-        return args?.preferences ?? null;
+        saved = args?.preferences ?? null;
+        return saved;
+      case "user_preferences_get":
+        return saved;
       case "app_target_list":
         return [];
       case "app_target_upsert":
@@ -46,6 +54,7 @@ export const createNativeAnswers =
         return fallback(cmd, args);
     }
   };
+};
 
 export const installNativeBridge = (fallback?: FakeInvoke): void => {
   window.__TAURI_OS_PLUGIN_INTERNALS__ = OS_INTERNALS;

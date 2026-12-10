@@ -10,6 +10,18 @@ describe("the preview native answers", () => {
     );
   });
 
+  it("returns the saved row on the next read, so a write survives it", () => {
+    const answers = createNativeAnswers();
+    expect(
+      answers("user_preferences_get", { args: { userId: "local" } }),
+    ).toBeNull();
+    const preferences = { userId: "local", postProcessingMode: "local" };
+    answers("user_preferences_set", { preferences });
+    expect(
+      answers("user_preferences_get", { args: { userId: "local" } }),
+    ).toEqual(preferences);
+  });
+
   it("lists no app targets and echoes an upsert, so a clear finds nothing stale", () => {
     const answers = createNativeAnswers();
     expect(answers("app_target_list", undefined)).toEqual([]);
