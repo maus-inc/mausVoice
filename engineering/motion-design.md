@@ -147,7 +147,7 @@ maps and `drag.rs` holds one spring.
 where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
 unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
 puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
-`rest_point` is where a pill belongs: 12px from every exposed edge, _when the axis has
+`rest_point` is where a pill belongs: at least 12px from each exposed edge, _when the axis has
 room for it_. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
 exposed edges needs at least 24px of work area; below that the two resting lines cannot
 both exist, and `rest_axis_between_edges` falls back to a hard clamp between the edges
@@ -173,12 +173,16 @@ _after_ the dwell **cancels** a return already running. Both are the same stilln
 and neither is a speed threshold. The window for prevention is much narrower than it
 sounds. Two frames of motion is nothing -- at 60Hz
 a pointer moving 6px/s travels 0.2px in two frames. The number that matters is when it
-crosses the radius: 1px at 6px/s takes about 0.167s, which is _longer_ than the 0.16s
-dwell. So a hand at 6px/s does not escape in two frames; it sits inside the disc for the
-whole dwell, the return starts, and it is the _leaving_ -- around 10 frames in -- that
-cancels it. Anything slower never leaves at all before the dwell expires and is treated
-as resting. The disc and the dwell are therefore the whole test; there is no speed
-threshold to reason about. A release uses the settle
+crosses the radius, and it has two terms that point opposite ways: 1px at 6px/s takes
+about 0.167s, which is _just longer_ than the 0.16s dwell, so at that speed the dwell
+expires before the pointer leaves the disc -- but the return only starts if a frame
+happens to land in the narrow interval between those two instants. At a 30ms tick the
+6px/s pointer is still inside at 150ms and outside by 180ms, so whether a tick observes
+the expired dwell with the pointer still inside decides it. Say the return _can_ start
+there, rather than that it does. Below roughly 6.2px/s the pointer need never leave
+before the dwell expires at all, and a return that is running is cancelled by the
+_leaving_ whenever it comes. The disc and the dwell are the whole test; there is no
+speed threshold to reason about. A release uses the settle
 spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
 velocity, so a release mid-return continues it. Reduced motion places both maps
 directly, with no spring in the held path and no glide on release.

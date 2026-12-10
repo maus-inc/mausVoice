@@ -79,7 +79,7 @@ Each one is a small, separately committable change with its own screenshot.
   nowhere else in the settings surface. `Minimize2` (a corner folding in) or
   `ChevronsLeftRight` read as motion at a boundary; `AppWindow` reads as the
   window itself, which is a different setting.
-- Keep it in the one lucide family at `settingGlyphProps` (stroke 1.9, 18px),
+- Keep it in the one lucide family at `settingGlyphProps` (stroke 1.9, 22px),
   with no tile behind it and no colour of its own. The lane stays
   `leadingGlyphSx`.
 - Grep the whole settings folder before choosing: the glyph must be unique to

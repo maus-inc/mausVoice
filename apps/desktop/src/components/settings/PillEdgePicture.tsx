@@ -86,7 +86,6 @@ export const PillEdgePicture = () => (
       role="presentation"
       focusable="false"
     >
-      {/* At rest. */}
       <rect
         x={padding}
         y={(canvasHeight - restHeight) / 2}
@@ -94,7 +93,8 @@ export const PillEdgePicture = () => (
         height={restHeight}
         rx={restHeight / 2}
       />
-      {/* Held against the window edge: narrower, taller, touching the line. */}
+      {/* Held at the edge: the one dimension that changes, and why. The rest is
+          in `PILL_EDGE_PICTURE_LAYOUT` above. */}
       <rect
         x={padding + restWidth + gap}
         y={padding}

@@ -54,6 +54,12 @@ Press and push works at any speed, and the hold still works for a hand that land
 and stays put. A click whose tremor crosses 8px drags instead of doing nothing,
 which is the reading of the same threshold everywhere else.
 
+The guarantee has one limit on macOS and Windows, where the crossing is only
+noticed by the frame tick: a push that crosses the threshold *and* releases
+between two ticks is never armed, so it is neither a drag nor a click -- the
+release guard sees an unarmed press that travelled and refuses it. GTK does not
+have the gap, because it arms on the motion event itself.
+
 macOS and Windows poll the pointer in their frame tick, so their arm lands within
 a frame of the crossing rather than on the event; GTK arms on the motion event.
 The three agree on the threshold and on what arming does.

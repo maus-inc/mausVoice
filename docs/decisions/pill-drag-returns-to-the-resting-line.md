@@ -53,8 +53,11 @@ zero and the displacement decays instead of snapping. The displacement is clampe
 at zero, so it can only move the window away from the boundary.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to
-rest at, not a speed: a rattle stays inside it, and a hand moving faster than
-about 6px/s leaves it before the dwell expires. A release starts the settle from
+rest at, not a speed: a rattle stays inside it. A hand moving at about 6px/s crosses
+the disc at roughly 0.167s, just after the 0.16s dwell, so the two are close enough
+that a fast tick or a slow hand decides which happens first -- which is exactly why
+the rule is the disc and the dwell rather than a speed threshold quoted as if it
+settled the question. A release starts the settle from
 the window's own velocity, so releasing during a return continues it rather than
 stopping the window and drawing the travel again from rest.
 
