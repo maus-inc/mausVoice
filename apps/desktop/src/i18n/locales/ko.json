@@ -608,7 +608,7 @@
   "kept_of_total_characters_kept": "{total}자 중 {kept}자 유지됨.",
   "kept_your_existing_mausvoice_profile": "기존 mausVoice 프로필이 유지되었습니다.",
   "key_name": "키 이름",
-  "key_pressed_with_the_double_tap": "두 번 누를 때 함께 누르는 키",
+  "key_you_double_tap": "두 번 누를 키",
   "keyboard_hotkeys_stopped_working_retrying_automatically_rest": "키보드 단축키가 작동을 멈췄습니다. 자동으로 다시 시도합니다. 문제가 지속되면 mausVoice를 다시 시작하세요.",
   "keyboard_layout": "키보드 레이아웃",
   "keyboard_shortcuts": "키보드 단축키",

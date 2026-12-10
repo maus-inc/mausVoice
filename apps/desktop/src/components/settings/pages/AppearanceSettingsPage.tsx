@@ -164,10 +164,13 @@ export default function AppearanceSettingsPage() {
                 value={pillLocateGestureModifier}
                 onChange={handleTogglePillLocateGesture}
                 ariaLabel={intl.formatMessage({
-                  // The row already says "double-tap", so the control only has
-                  // to name what is pressed with it. "Modifier" is a keyboard
-                  // term the row no longer uses.
-                  defaultMessage: "Key pressed with the double-tap",
+                  // The gesture taps the chosen key twice; it is not held
+                  // alongside the tap. The earlier wording, here and in every
+                  // translation, said "pressed with the double-tap", which
+                  // describes a second key and points at a gesture
+                  // `locate-gesture.utils.ts` refuses: a held key makes the
+                  // press not a lone tap, so following the label breaks it.
+                  defaultMessage: "Key you double-tap",
                 })}
               />
             }

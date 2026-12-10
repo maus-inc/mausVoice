@@ -29,7 +29,7 @@ export const CAPTURE_WIDTH = 200;
 export const CAPTURE_HEIGHT = 86;
 
 /** The page's cream, the surface the pill floats over in the product. */
-const PAPER = [253, 251, 248];
+export const PAPER = [253, 251, 248];
 
 /** Where the frames are written by the capture tests, and the clip each makes. */
 const RECORDINGS = [
@@ -49,13 +49,39 @@ const RECORDINGS = [
   },
 ];
 
-/** Frame files in recording order, ignoring anything the test did not write. */
-const framesIn = (dir, prefix) =>
-  readdirSync(dir)
-    .filter((name) => /^\d+\.bgra$/.test(name.replace(prefix, "")))
-    .sort();
+/**
+ * Frame files in recording order, ignoring anything the test did not write.
+ *
+ * A capture directory is not emptied between runs, so a previous run's frames
+ * are still there. Frames are numbered from zero in one contiguous run, so the
+ * recording is the longest prefix that starts at zero: a leftover frame from an
+ * earlier, longer capture can then never be spliced onto the end of a shorter
+ * one, which would put a still image from a different gesture into the clip.
+ */
+const framesIn = (dir, prefix) => {
+  const present = new Set(
+    readdirSync(dir)
+      .map((name) => name.replace(prefix, ""))
+      .filter((name) => /^\d+\.bgra$/.test(name))
+      .map((name) => Number(name.slice(0, -".bgra".length))),
+  );
+  const ordered = [];
+  for (let index = 0; present.has(index); index += 1) {
+    ordered.push(`${prefix}${index}.bgra`);
+  }
+  return ordered;
+};
 
-/** One BGRA frame, flattened over the paper colour. */
+/**
+ * One BGRA frame, flattened over the paper colour.
+ *
+ * The capture comes from a cairo `ARgb32` surface, which stores colour
+ * *premultiplied*: the stored channel is already `value * alpha`. Compositing it
+ * over paper is therefore `stored + paper * (1 - alpha)`, one multiply. This
+ * multiplied by alpha a second time, which left every partly transparent pixel
+ * too dark -- invisible on the pill's solid body and at its edges, where
+ * antialiasing is entirely made of those pixels.
+ */
 export const plate = (buffer) => {
   if (buffer.length !== CAPTURE_WIDTH * CAPTURE_HEIGHT * 4) {
     throw new Error(
@@ -66,22 +92,31 @@ export const plate = (buffer) => {
   for (let i = 0, p = 0; i < buffer.length; i += 4, p += 3) {
     const alpha = buffer[i + 3] / 255;
     for (let channel = 0; channel < 3; channel += 1) {
-      // BGRA on the way in.
-      const source = buffer[i + (2 - channel)];
-      rgb[p + channel] = Math.round(
-        source * alpha + PAPER[channel] * (1 - alpha),
+      // BGRA on the way in, and already multiplied by alpha on the way out.
+      const stored = buffer[i + (2 - channel)];
+      rgb[p + channel] = Math.min(
+        255,
+        Math.round(stored + PAPER[channel] * (1 - alpha)),
       );
     }
   }
   return rgb;
 };
 
-/** A GIF colour table: the paper, the ink ramp, and the chrome the pill draws. */
+/**
+ * A GIF colour table: the ink ramp the pill draws, then the paper.
+ *
+ * The paper has to be its own entry. It used to be appended as index 255 while
+ * `nearest` clamped its result to 254, so nothing could ever select it: the
+ * empty field behind the pill was painted with the ramp's lightest grey instead
+ * of the colour the frame was flattened onto.
+ */
+const PAPER_INDEX = 255;
 const PALETTE = (() => {
   const entries = [];
-  // A grey ramp biased to the pill's own black, plus the paper.
-  for (let i = 0; i < 255; i += 1) {
-    const value = Math.round((i / 254) * 255);
+  // A grey ramp biased to the pill's own black, leaving the last slot for paper.
+  for (let i = 0; i < PAPER_INDEX; i += 1) {
+    const value = Math.round((i / (PAPER_INDEX - 1)) * 255);
     entries.push(value, value, value);
   }
   entries.push(...PAPER);
@@ -93,7 +128,16 @@ const nearest = (rgb, offset) => {
   const value = Math.round(
     rgb[offset] * 0.2126 + rgb[offset + 1] * 0.7152 + rgb[offset + 2] * 0.0722,
   );
-  return Math.min(254, value);
+  // The paper is the lightest thing in a frame, and it is the one colour that
+  // has to come out exact rather than nearest, so it is chosen by distance
+  // before the ramp is consulted.
+  const toPaper = Math.hypot(
+    rgb[offset] - PAPER[0],
+    rgb[offset + 1] - PAPER[1],
+    rgb[offset + 2] - PAPER[2],
+  );
+  if (toPaper < 6) return PAPER_INDEX;
+  return Math.min(PAPER_INDEX - 1, value);
 };
 
 /**
@@ -261,7 +305,12 @@ const main = () => {
       if (position % recording.stride !== 0) return;
       indices.push(indexFrame(plate(readFileSync(join(dir, name)))));
     });
-    const gif = encodeGif(indices);
+    // The capture runs at 60 fps and every `stride`-th frame is kept, so each
+    // kept frame stands for `stride` source frames. A fixed delay meant a
+    // decimated clip played at the wrong speed: sixty frames became a GIF that
+    // ran its sixty-frame gesture in the time of twenty.
+    const delay = Math.round((recording.stride * 100) / 60);
+    const gif = encodeGif(indices, { delay });
     const output = join(ROOT, recording.output);
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, gif);

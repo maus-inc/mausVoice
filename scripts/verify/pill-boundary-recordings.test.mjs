@@ -5,6 +5,7 @@ import {
   CAPTURE_WIDTH,
   encodeGif,
   lzwCompress,
+  PAPER,
   plate,
 } from "./pill-boundary-recordings.mjs";
 
@@ -41,6 +42,38 @@ describe("pill boundary recordings", () => {
       if (gif[index] === 0x21 && gif[index + 1] === 0xf9) controls += 1;
     }
     assert.equal(controls, 2);
+  });
+
+  it("composites premultiplied alpha over the paper exactly once", () => {
+    // The capture is cairo `ARgb32`, so a half-opaque 30-grey pixel arrives
+    // stored as 15. Flattening it over paper must give the same answer as
+    // compositing the straight colour once; multiplying by alpha again gives a
+    // darker pixel, and antialiased edges are nothing but such pixels.
+    const buffer = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4, 0);
+    const write = (index, b, g, r, a) => {
+      buffer[index] = b;
+      buffer[index + 1] = g;
+      buffer[index + 2] = r;
+      buffer[index + 3] = a;
+    };
+    write(0, 15, 15, 15, 128); // premultiplied half-opaque near-black
+    write(4, 0, 0, 0, 0); // fully transparent: must be paper
+
+    const rgb = plate(buffer);
+    const alpha = 128 / 255;
+    const expected = [0, 1, 2].map((channel) =>
+      Math.min(
+        255,
+        Math.round(15 + PAPER[channel] * (1 - alpha)),
+      ),
+    );
+    assert.deepEqual([rgb[0], rgb[1], rgb[2]], expected);
+    assert.deepEqual([rgb[3], rgb[4], rgb[5]], [...PAPER]);
+
+    // And the wrong formula is measurably different, so this cannot pass by
+    // accident if someone reintroduces it.
+    const doubled = Math.round(15 * alpha + PAPER[0] * (1 - alpha));
+    assert.notEqual(doubled, expected[0]);
   });
 
   it("writes a looping extension of exactly the length the format defines", () => {
