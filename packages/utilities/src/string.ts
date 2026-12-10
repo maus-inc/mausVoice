@@ -56,8 +56,9 @@ export const stripTrailingCharacters = (
  * digits rather than `\b`, so a term that starts or ends outside ASCII matches.
  * The `g` flag is part of the contract: callers read every match offset.
  */
-export const dictionaryTermPattern = (term: string): RegExp =>
-  new RegExp(
-    String.raw`(?<![\p{L}\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?![\p{L}\p{N}])`,
-    "giu",
-  );
+export const dictionaryTermPattern = (term: string): RegExp => {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const before = String.raw`(?<![\p{L}\p{N}])`;
+  const after = String.raw`(?![\p{L}\p{N}])`;
+  return new RegExp(`${before}${escaped}${after}`, "giu");
+};
