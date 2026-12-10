@@ -49,25 +49,41 @@ const included = {
   credentials: true,
 };
 
+const renderSummary = () => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() =>
+    root!.render(
+      createElement(
+        IntlProvider,
+        { locale: "en", messages: en },
+        createElement(BackupSummary, { counts, included }),
+      ),
+    ),
+  );
+};
+
 describe("BackupSummary", () => {
   it("shows missing recordings in a warning alert", () => {
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() =>
-      root!.render(
-        createElement(
-          IntlProvider,
-          { locale: "en", messages: en },
-          createElement(BackupSummary, { counts, included }),
-        ),
-      ),
-    );
+    renderSummary();
 
-    const alert = container.querySelector<HTMLElement>('[role="alert"]');
+    const alert = container?.querySelector<HTMLElement>('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain(
       "2 recordings were already missing when this backup was made.",
     );
+  });
+
+  it("groups the counts under history, library and setup", () => {
+    renderSummary();
+
+    const headings = [...(container?.querySelectorAll("section h4") ?? [])].map(
+      (heading) => heading.textContent,
+    );
+    expect(headings).toEqual(["History", "Library", "Setup"]);
+    expect(container?.textContent).toContain("Transcriptions");
+    expect(container?.textContent).toContain("Dictionary terms");
+    expect(container?.textContent).toContain("Stored API keys");
   });
 });

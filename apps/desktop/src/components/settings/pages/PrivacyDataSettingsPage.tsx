@@ -216,7 +216,6 @@ export default function PrivacyDataSettingsPage() {
 
       <SettingGroup
         title={<FormattedMessage defaultMessage="Backup and restore" />}
-        flat
       >
         <SettingRow
           settingKey="create_a_backup"

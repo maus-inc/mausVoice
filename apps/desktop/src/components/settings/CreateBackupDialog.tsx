@@ -6,6 +6,7 @@ import {
   DialogActions,
   DialogContent,
   Stack,
+  Switch,
   Typography,
 } from "@mui/material";
 import { CircleCheck, FolderOpen, LockKeyhole } from "lucide-react";
@@ -26,11 +27,12 @@ import {
   DialogTitleWithClose,
 } from "../common/DialogTitleWithClose";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { SettingSection } from "../common/SettingSection";
 import { BackupPasswordField } from "./BackupPasswordField";
 import {
+  BackupDialogSection,
   BackupFileField,
   BackupInlineNote,
-  BackupOptionRow,
 } from "./BackupDialogFields";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
@@ -181,7 +183,7 @@ const useCreateBackupDialog = (open: boolean) => {
 type CreateBackupController = ReturnType<typeof useCreateBackupDialog>;
 
 const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
-  <Stack spacing={2}>
+  <Stack spacing={3}>
     <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
       <Box
         aria-hidden
@@ -195,7 +197,7 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
         <CircleCheck size={22} strokeWidth={1.9} />
       </Box>
       <Box sx={{ minWidth: 0 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
           <FormattedMessage defaultMessage="Backup saved" />
         </Typography>
         <Typography
@@ -225,7 +227,11 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
         </Button>
       </Box>
     </Stack>
-    <BackupSummary counts={result.counts} included={result.included} />
+    <BackupDialogSection
+      title={<FormattedMessage defaultMessage="This backup contains" />}
+    >
+      <BackupSummary counts={result.counts} included={result.included} />
+    </BackupDialogSection>
     {!result.included.frontend ? (
       <Alert severity="warning" variant="outlined">
         <FormattedMessage defaultMessage="This backup does not include browser preferences. Your database and files are still in the backup." />
@@ -273,7 +279,7 @@ const CreateBackupBody = ({
 
   return (
     <DialogContent dividers>
-      <Stack spacing={2.5} sx={{ mt: 0.5 }}>
+      <Stack spacing={3} sx={{ pt: 0.5 }}>
         <Typography variant="body2" sx={{ color: "text.secondary" }}>
           <FormattedMessage defaultMessage="The backup is one encrypted file. Move it to another computer and restore it there to bring your history, recordings, preferences, dictionary, writing styles and stored API keys with you." />
         </Typography>
@@ -287,18 +293,9 @@ const CreateBackupBody = ({
           onChoose={() => void controller.chooseDestination()}
           disabled={locked}
         />
-        <BackupOptionRow
-          title={
-            <FormattedMessage defaultMessage="Include downloaded models" />
-          }
-          description={
-            <FormattedMessage defaultMessage="Models can be several gigabytes. Leaving them out keeps the backup small. mausVoice downloads them again after restoring." />
-          }
-          checked={includeModels}
-          onChange={controller.setIncludeModels}
-          disabled={locked}
-        />
-        <Stack spacing={2}>
+        <BackupDialogSection
+          title={<FormattedMessage defaultMessage="Password" />}
+        >
           <BackupPasswordField
             value={password}
             onChange={controller.setPassword}
@@ -324,10 +321,41 @@ const CreateBackupBody = ({
             }
             error={showMismatch}
           />
-        </Stack>
-        <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
-          <FormattedMessage defaultMessage="There is no way to recover this password. Without it, the backup cannot be opened." />
-        </BackupInlineNote>
+          <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
+            <FormattedMessage defaultMessage="There is no way to recover this password. Without it, the backup cannot be opened." />
+          </BackupInlineNote>
+        </BackupDialogSection>
+        <BackupDialogSection
+          title={<FormattedMessage defaultMessage="Options" />}
+        >
+          <SettingSection
+            titleComponent="h4"
+            title={
+              <FormattedMessage defaultMessage="Include downloaded models" />
+            }
+            description={
+              <FormattedMessage defaultMessage="Models can be several gigabytes. Leaving them out keeps the backup small. mausVoice downloads them again after restoring." />
+            }
+            action={
+              <Switch
+                checked={includeModels}
+                onChange={(event) =>
+                  controller.setIncludeModels(event.target.checked)
+                }
+                disabled={locked}
+                slotProps={{
+                  input: {
+                    role: "switch",
+                    "aria-label": intl.formatMessage({
+                      defaultMessage: "Include downloaded models",
+                    }),
+                  },
+                }}
+              />
+            }
+            sx={{ alignItems: "flex-start" }}
+          />
+        </BackupDialogSection>
         {progress ? <BackupProgress state={progress} /> : null}
         {cancelled ? (
           <Alert severity="info" variant="outlined">

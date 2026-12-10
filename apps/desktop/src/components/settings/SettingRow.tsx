@@ -16,7 +16,6 @@ import { settingAnchorId } from "./settings-routes";
 import {
   contentControlColumnSx,
   controlColumnSx,
-  flatSettingsCardSx,
   interactiveSx,
   rowSx,
   settingsCardContentInset,
@@ -559,16 +558,6 @@ export type SettingGroupProps = {
    * same space has to hold when the row wraps into a column.
    */
   flush?: boolean;
-  /**
-   * Removes the card's cast while keeping its border, radius and row
-   * separators.
-   *
-   * Use it for a group of commands rather than settings, and for a group that
-   * already sits inside another floating surface. The cast is the signal that
-   * separates a card from the page, so a second one inside a dialog reads as a
-   * card floating over a card.
-   */
-  flat?: boolean;
   children: ReactNode;
 };
 
@@ -631,7 +620,6 @@ export const SettingGroup = ({
   danger,
   action,
   flush = false,
-  flat = false,
   children,
 }: SettingGroupProps) => {
   if (Children.toArray(children).length === 0) {
@@ -661,12 +649,7 @@ export const SettingGroup = ({
           {description}
         </Typography>
       )}
-      <Box
-        sx={[
-          flat ? flatSettingsCardSx : settingsCardSx,
-          ...(danger ? [dangerCardSx] : []),
-        ]}
-      >
+      <Box sx={[settingsCardSx, ...(danger ? [dangerCardSx] : [])]}>
         {children}
       </Box>
     </Box>

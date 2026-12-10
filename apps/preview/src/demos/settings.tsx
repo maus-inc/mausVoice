@@ -330,7 +330,7 @@ export const SettingsRowDemo = () => {
         </State>
         <State label="portable profile rows share the same glyph lane" wide>
           <Box sx={{ width: "100%", maxWidth: 620 }}>
-            <SettingGroup title="Backup and restore" flat>
+            <SettingGroup title="Backup and restore">
               <SettingRow
                 settingKey="preview_create_backup"
                 title="Create a backup"

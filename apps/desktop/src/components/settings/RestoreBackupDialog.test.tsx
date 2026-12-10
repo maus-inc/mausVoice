@@ -171,6 +171,12 @@ describe("RestoreBackupDialog", () => {
     render();
     await chooseArchiveAndInspect();
 
+    expect(
+      [...document.querySelectorAll("section h4")].map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["History", "Library", "Setup"]);
+
     const restore = button("Restore this backup") as HTMLButtonElement;
     expect(restore.disabled).toBe(true);
     await confirmRestore();

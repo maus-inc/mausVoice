@@ -23,7 +23,11 @@ import {
 } from "../common/DialogTitleWithClose";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { BackupPasswordField } from "./BackupPasswordField";
-import { BackupFileField, BackupInlineNote } from "./BackupDialogFields";
+import {
+  BackupDialogSection,
+  BackupFileField,
+  BackupInlineNote,
+} from "./BackupDialogFields";
 import { ConsequenceList } from "./ConsequenceList";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
@@ -262,28 +266,13 @@ const RestorePreview = ({
   onConfirmation: (value: string) => void;
   disabled: boolean;
 }) => {
-  const intl = useIntl();
   return (
-    <Stack spacing={2}>
-      <Box>
-        <Typography variant="subtitle2">
-          <FormattedMessage defaultMessage="This backup contains" />
-        </Typography>
-        <Typography
-          variant="caption"
-          sx={{ display: "block", mt: 0.5, color: "text.secondary" }}
-        >
-          <FormattedMessage
-            defaultMessage="Created {date} on {platform}, with mausVoice {version}."
-            values={{
-              date: formatCreatedAt(preview, intl),
-              platform: formatPlatform(preview),
-              version: preview.appVersion,
-            }}
-          />
-        </Typography>
-      </Box>
-      <BackupSummary counts={preview.counts} included={preview.included} />
+    <Stack spacing={2.5}>
+      <BackupDialogSection
+        title={<FormattedMessage defaultMessage="This backup contains" />}
+      >
+        <BackupSummary counts={preview.counts} included={preview.included} />
+      </BackupDialogSection>
       {!preview.included.frontend ? (
         <BackupInlineNote icon={<Info size={16} strokeWidth={1.9} />}>
           <FormattedMessage defaultMessage="This backup has no browser preferences. Your current preferences will be kept." />
@@ -353,43 +342,62 @@ const RestoreBackupBody = ({
   if (preview) {
     return (
       <DialogContent dividers>
-        <Stack spacing={2.5} sx={{ mt: 0.5 }}>
-          <Stack
-            direction="row"
-            spacing={1.5}
-            sx={{ alignItems: "center", justifyContent: "space-between" }}
-          >
+        <Stack spacing={3} sx={{ pt: 0.5 }}>
+          <Stack spacing={0.75}>
             <Stack
               direction="row"
-              spacing={1}
-              sx={{ alignItems: "center", minWidth: 0 }}
+              spacing={1.5}
+              sx={{ alignItems: "center", justifyContent: "space-between" }}
             >
-              <Box
-                aria-hidden
-                sx={{ display: "flex", flexShrink: 0, color: "text.secondary" }}
+              <Stack
+                direction="row"
+                spacing={1}
+                sx={{ alignItems: "center", minWidth: 0 }}
               >
-                <FileArchive size={18} strokeWidth={1.9} />
-              </Box>
-              <Box sx={{ minWidth: 0 }}>
-                <Typography
-                  variant="body2"
-                  sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+                <Box
+                  aria-hidden
+                  sx={{
+                    display: "flex",
+                    flexShrink: 0,
+                    color: "text.secondary",
+                  }}
                 >
-                  {archive}
-                </Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                  {formatBytes(preview.archiveSizeBytes)}
-                </Typography>
-              </Box>
+                  <FileArchive size={18} strokeWidth={1.9} />
+                </Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography
+                    variant="body2"
+                    sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+                  >
+                    {archive}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    sx={{ color: "text.secondary" }}
+                  >
+                    {formatBytes(preview.archiveSizeBytes)}
+                  </Typography>
+                </Box>
+              </Stack>
+              <Button
+                size="small"
+                onClick={controller.clearPreview}
+                disabled={restoring}
+                sx={{ flexShrink: 0 }}
+              >
+                <FormattedMessage defaultMessage="Change file" />
+              </Button>
             </Stack>
-            <Button
-              size="small"
-              onClick={controller.clearPreview}
-              disabled={restoring}
-              sx={{ flexShrink: 0 }}
-            >
-              <FormattedMessage defaultMessage="Change file" />
-            </Button>
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              <FormattedMessage
+                defaultMessage="Created {date} on {platform}, with mausVoice {version}."
+                values={{
+                  date: formatCreatedAt(preview, intl),
+                  platform: formatPlatform(preview),
+                  version: preview.appVersion,
+                }}
+              />
+            </Typography>
           </Stack>
           <Divider />
           <RestoreAlerts controller={controller} />
@@ -406,7 +414,7 @@ const RestoreBackupBody = ({
 
   return (
     <DialogContent dividers>
-      <Stack spacing={2.5} sx={{ mt: 0.5 }}>
+      <Stack spacing={3} sx={{ pt: 0.5 }}>
         <ConsequenceList
           plain
           label={<FormattedMessage defaultMessage="Restoring will replace" />}
@@ -442,19 +450,23 @@ const RestoreBackupBody = ({
           onChoose={() => void controller.chooseArchive()}
           disabled={inspecting || restoring}
         />
-        <BackupPasswordField
-          value={password}
-          onChange={controller.setPassword}
-          disabled={restoring || inspecting}
-          autoComplete="current-password"
-          helperText={intl.formatMessage(
-            { defaultMessage: "At least {count} characters." },
-            { count: BACKUP_MIN_PASSWORD_LENGTH },
-          )}
-        />
-        <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
-          <FormattedMessage defaultMessage="The password is checked before anything is replaced." />
-        </BackupInlineNote>
+        <BackupDialogSection
+          title={<FormattedMessage defaultMessage="Password" />}
+        >
+          <BackupPasswordField
+            value={password}
+            onChange={controller.setPassword}
+            disabled={restoring || inspecting}
+            autoComplete="current-password"
+            helperText={intl.formatMessage(
+              { defaultMessage: "At least {count} characters." },
+              { count: BACKUP_MIN_PASSWORD_LENGTH },
+            )}
+          />
+          <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
+            <FormattedMessage defaultMessage="The password is checked before anything is replaced." />
+          </BackupInlineNote>
+        </BackupDialogSection>
         <RestoreAlerts controller={controller} />
       </Stack>
     </DialogContent>

@@ -1,12 +1,4 @@
-import {
-  Box,
-  Button,
-  FormControlLabel,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 
 type BackupFileFieldProps = {
@@ -53,61 +45,38 @@ export const BackupFileField = ({
 );
 
 /**
- * A switch row inside a dialog.
+ * A titled group inside a backup dialog.
  *
- * It keeps the label, description and control on one line without borrowing the
- * settings-page card. The whole label is clickable, so the switch is not the
- * only target.
+ * The dialog is one task with three decisions, so each decision gets a heading
+ * and the fields that answer it. Without the headings the file picker, the
+ * options and the password read as one undifferentiated form.
  */
-export const BackupOptionRow = ({
+export const BackupDialogSection = ({
   title,
   description,
-  checked,
-  onChange,
-  disabled,
+  children,
 }: {
   title: ReactNode;
-  description: ReactNode;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
+  description?: ReactNode;
+  children: ReactNode;
 }) => (
-  <FormControlLabel
-    control={
-      <Switch
-        size="small"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        disabled={disabled}
-      />
-    }
-    label={
-      <Box>
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {title}
-        </Typography>
+  <Stack spacing={1.5}>
+    <Box>
+      <Typography variant="subtitle2" component="h3" sx={{ fontWeight: 700 }}>
+        {title}
+      </Typography>
+      {description ? (
         <Typography
           variant="caption"
-          component="span"
+          component="p"
           sx={{ display: "block", mt: 0.5, color: "text.secondary" }}
         >
           {description}
         </Typography>
-      </Box>
-    }
-    labelPlacement="start"
-    sx={{
-      m: 0,
-      width: "100%",
-      justifyContent: "space-between",
-      alignItems: "flex-start",
-      gap: 2,
-      py: 1.25,
-      borderTop: 1,
-      borderColor: "divider",
-      "& .MuiFormControlLabel-label": { flex: 1 },
-    }}
-  />
+      ) : null}
+    </Box>
+    {children}
+  </Stack>
 );
 
 /**

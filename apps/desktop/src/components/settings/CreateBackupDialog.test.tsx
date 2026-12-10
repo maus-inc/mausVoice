@@ -31,6 +31,34 @@ vi.mock("react-intl", async (importOriginal) => {
 
 ensureUiHarness();
 
+const createdResult = {
+  path: "/tmp/profile.mvbackup",
+  sizeBytes: 2048,
+  counts: {
+    transcriptions: 3,
+    recordings: 2,
+    missingRecordings: 0,
+    dictionaryTerms: 1,
+    tones: 2,
+    apiKeys: 1,
+    conversations: 0,
+    chatMessages: 0,
+    pairedDevices: 0,
+    appTargets: 0,
+    hotkeys: 0,
+    dailyActivityDays: 0,
+  },
+  included: {
+    database: true,
+    frontend: true,
+    recordings: true,
+    assets: true,
+    models: false,
+    credentials: true,
+  },
+  warnings: [],
+};
+
 const openDialog = () => {
   produceAppState((draft) => {
     draft.settings.createBackupDialogOpen = true;
@@ -115,39 +143,52 @@ describe("CreateBackupDialog", () => {
     expect(getAppState().settings.createBackupDialogOpen).toBe(true);
   });
 
+  it("passes the models choice to the create command", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_create") {
+        return Promise.resolve(createdResult);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    const passwords = document.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
+
+    const models = document.querySelector<HTMLInputElement>('[role="switch"]');
+    expect(models?.checked).toBe(true);
+    await act(async () => models?.click());
+    expect(models?.checked).toBe(false);
+
+    await act(async () => button("Create backup")?.click());
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("backup_create", {
+        request: expect.objectContaining({ includeModels: false }),
+      });
+    });
+  });
+
   it("shows the saved path and clears the password after a successful create", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {
         return Promise.resolve("/tmp/profile.mvbackup");
       }
       if (command === "backup_create") {
-        return Promise.resolve({
-          path: "/tmp/profile.mvbackup",
-          sizeBytes: 2048,
-          counts: {
-            transcriptions: 3,
-            recordings: 2,
-            missingRecordings: 0,
-            dictionaryTerms: 1,
-            tones: 2,
-            apiKeys: 1,
-            conversations: 0,
-            chatMessages: 0,
-            pairedDevices: 0,
-            appTargets: 0,
-            hotkeys: 0,
-            dailyActivityDays: 0,
-          },
-          included: {
-            database: true,
-            frontend: true,
-            recordings: true,
-            assets: true,
-            models: false,
-            credentials: true,
-          },
-          warnings: [],
-        });
+        return Promise.resolve(createdResult);
       }
       return Promise.resolve(undefined);
     });
