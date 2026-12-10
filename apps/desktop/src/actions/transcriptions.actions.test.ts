@@ -2665,6 +2665,33 @@ describe("the unstyled retranscription guard", () => {
     );
   });
 
+  it("keeps a saved correction on a row that never styled its run", () => {
+    // `saveCorrectedTranscript` rewrites the text and leaves the mode alone, so
+    // the correction on a raw row still reads as mode `none`. Replacing it with
+    // the new ASR would throw the person's edit away.
+    const previous = {
+      ...sampleTranscription("row-7"),
+      transcript: "Alpha beta, corrected by hand.",
+      sanitizedTranscript: "alpha beta corrected by voice",
+      postProcessMode: "none" as const,
+    };
+    expect(resolveRetranscribedText(previous, "raw asr", true)).toBe(
+      "Alpha beta, corrected by hand.",
+    );
+  });
+
+  it("replaces raw text that matches the run's own sanitized output", () => {
+    const previous = {
+      ...sampleTranscription("row-8"),
+      transcript: "unstyled text",
+      sanitizedTranscript: "unstyled text",
+      postProcessMode: "none" as const,
+    };
+    expect(resolveRetranscribedText(previous, "corrected text", true)).toBe(
+      "corrected text",
+    );
+  });
+
   it("replaces raw text from a run whose styling failed", () => {
     const previous = {
       ...sampleTranscription("row-5"),

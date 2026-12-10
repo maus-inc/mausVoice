@@ -466,14 +466,33 @@ const postProcessOutcomeFields = (
       };
 
 /**
+ * Whether the row's text is no longer the run's own output. A manual correction
+ * rewrites `transcript` and leaves `sanitizedTranscript` at what the run wrote,
+ * so the two differ exactly when the person has edited the text since. A styled
+ * run leaves them different on purpose, which is why this only decides the
+ * question for a row that holds unstyled text.
+ */
+const rowHoldsEditedText = (transcription: Transcription): boolean => {
+  const sanitized = transcription.sanitizedTranscript;
+  return (
+    sanitized !== null &&
+    sanitized !== undefined &&
+    sanitized !== transcription.transcript
+  );
+};
+
+/**
  * Whether the text this row holds was never styled, so there is nothing to
  * preserve. A run that styled nothing records mode `none`, and every failure
  * path sets one of the flags `isUnstyledPostProcess` reads. A run that did
- * style the text records the mode it ran under and none of those flags.
+ * style the text records the mode it ran under and none of those flags. A raw
+ * row whose text the person has since corrected is not raw any more: that text
+ * is theirs, so an unstyled retry keeps it.
  */
 const rowHoldsUnstyledText = (transcription: Transcription): boolean =>
-  transcription.postProcessMode === "none" ||
-  isUnstyledPostProcess(transcription);
+  !rowHoldsEditedText(transcription) &&
+  (transcription.postProcessMode === "none" ||
+    isUnstyledPostProcess(transcription));
 
 /**
  * The text a retranscribed row should hold. Nothing styled came back, so text
