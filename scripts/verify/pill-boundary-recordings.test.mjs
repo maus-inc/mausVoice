@@ -62,10 +62,7 @@ describe("pill boundary recordings", () => {
     const rgb = plate(buffer);
     const alpha = 128 / 255;
     const expected = [0, 1, 2].map((channel) =>
-      Math.min(
-        255,
-        Math.round(15 + PAPER[channel] * (1 - alpha)),
-      ),
+      Math.min(255, Math.round(15 + PAPER[channel] * (1 - alpha))),
     );
     assert.deepEqual([rgb[0], rgb[1], rgb[2]], expected);
     assert.deepEqual([rgb[3], rgb[4], rgb[5]], [...PAPER]);

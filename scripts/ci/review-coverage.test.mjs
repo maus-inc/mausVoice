@@ -533,18 +533,22 @@ describe("counting threads whose parent a force push discarded", () => {
         created_at: "2026-12-10T09:00:00Z",
       },
     ];
-    const report = coverage({ comments: [], reviews: [], issueComments, me: "Owie6789" });
+    const report = coverage({
+      comments: [],
+      reviews: [],
+      issueComments,
+      me: "Owie6789",
+    });
     // The answer cites the first finding's title, so exactly that one closes.
     const open = report.unaddressedIssueComments;
     assert.equal(open.length, 2, "the two findings nobody answered stay open");
     assert.ok(
-      open.every((item) => !/Drops the clip region on the pop/.test(item.excerpt)),
+      open.every(
+        (item) => !/Drops the clip region on the pop/.test(item.excerpt),
+      ),
       "the answered entry is the one that closed",
     );
-    assert.ok(
-      openFindings(report) >= 2,
-      "the gate must see them",
-    );
+    assert.ok(openFindings(report) >= 2, "the gate must see them");
   });
 
   it("folds a finding repeated word for word", () => {

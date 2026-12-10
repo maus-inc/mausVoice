@@ -53,9 +53,9 @@ describe("switch keyboard focus", () => {
             ThemeProvider,
             { theme },
             // The ring targets the switchBase, not the root, so the class goes there.
-        createElement(Switch, {
-          slotProps: { switchBase: { className: "Mui-focusVisible" } },
-        }),
+            createElement(Switch, {
+              slotProps: { switchBase: { className: "Mui-focusVisible" } },
+            }),
           ),
         ),
       );

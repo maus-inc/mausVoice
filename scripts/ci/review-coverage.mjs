@@ -251,9 +251,10 @@ function looksLikeReply(comment, head) {
   // opening, or a named author. Both go through the same ambiguity test the body
   // answers use, so an opening shared with a sibling still cannot close the wrong
   // note.
-  const namesTheAuthor = /(?:^|\b)(?:codeant|kilo|coderabbit|deepsource|sonar|sourcery|cubic|buoy)\b/i.test(
-    opening,
-  );
+  const namesTheAuthor =
+    /(?:^|\b)(?:codeant|kilo|coderabbit|deepsource|sonar|sourcery|cubic|buoy)\b/i.test(
+      opening,
+    );
   return namesTheNote(opening, { body: head }, []) || namesTheAuthor;
 }
 
@@ -277,7 +278,9 @@ function namesTheNote(answerBody, note, siblings = []) {
   // detail run together, and no answer writes all three back; its title is the
   // name a person cites. `matchText` exists so the association compares against
   // that rather than against a concatenation nothing would ever reproduce.
-  const head = strippedBody(note.matchText ?? note.body).slice(0, 80).trim();
+  const head = strippedBody(note.matchText ?? note.body)
+    .slice(0, 80)
+    .trim();
   // A quote of the note's opening, long enough not to match by accident. Fourteen
   // characters is roughly two words and holds no wording that appears in a summary.
   if (head.length >= 14 && answer.includes(head)) {
@@ -548,7 +551,8 @@ function issueCommentFindings(issueComments, me) {
           responded: issueComments.some(
             (later) =>
               later.user?.login === me &&
-              String(later.created_at ?? "") > String(comment.created_at ?? "") &&
+              String(later.created_at ?? "") >
+                String(comment.created_at ?? "") &&
               namesTheNote(later.body, comment, findings),
           ),
         },
