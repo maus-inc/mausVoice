@@ -547,6 +547,7 @@ const workspaceSnapshot = (
   state.settings.apiKeysStatus = "success";
   state.settings.hotkeyIds = data.hotkeys.map((hotkey) => hotkey.id);
   state.settings.hotkeysStatus = "success";
+  state.settings.hotkeysHaveLoaded = true;
   state.permissions = options.permissionsDenied
     ? {
         microphone: {

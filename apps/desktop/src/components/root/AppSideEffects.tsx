@@ -1,4 +1,5 @@
 import { latestVisibleTranscription } from "../../utils/latest-visible-transcription";
+import { useHotkeyGrabSync } from "./useHotkeyGrabSync";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
@@ -56,10 +57,8 @@ import { useStreamWithSideEffects } from "../../hooks/stream.hooks";
 import { useTauriListen } from "../../hooks/tauri.hooks";
 import { useToastAction } from "../../hooks/toast.hooks";
 import { detectLocale } from "../../i18n";
-import { getEffectiveStylingMode } from "../../utils/feature.utils";
 import { getAuthRepo, getMemberRepo, getUserRepo } from "../../repos";
 import {
-  AppState,
   HotkeyStrategy,
   KeyboardListenerHealth,
   PasteKeybindSupport,
@@ -89,7 +88,6 @@ import {
   getStyleSwitchActionNamesForKey,
   listenerIsProvenHealthy,
   seedListenerHealth,
-  syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import { getLogger, initLogging } from "../../utils/log.utils";
 import {
@@ -113,7 +111,6 @@ import {
 } from "../../utils/hotkey-filter.utils";
 import {
   getEffectivePillVisibility,
-  getIsDictationUnlocked,
   getMyUser,
   getMyUserPreferences,
   LOCAL_USER_ID,
@@ -157,28 +154,6 @@ const UPDATE_CHECK_INTERVAL_MS = hoursToMilliseconds(6);
 // A selected paragraph is not a dictionary term: a giant "term" would eat the
 // recognition-prompt budget for every later dictation.
 const MAX_SELECTED_TERM_LENGTH = 200;
-
-/**
- * Fingerprint of every state input that decides which combos the native
- * listener grabs (the combo maps themselves plus everything `isActionGrabbable`
- * reads). Those inputs load in an arbitrary order — hotkeys repo, onboarding /
- * user record, strategy probe — so a sync keyed to only one or two of them can
- * leave the listener running on an empty or stale combo set, which is exactly
- * how the global hotkey "stops working" after startup.
- */
-const hotkeyGrabFingerprint = (state: AppState): string => {
-  const hotkeyKey = Object.values(state.hotkeyById)
-    .map((hotkey) => `${hotkey.actionName}:${hotkey.keys.join("+")}`)
-    .sort((a, b) => a.localeCompare(b))
-    .join(",");
-  return [
-    state.hotkeyStrategy ?? "",
-    state.activeRecordingMode ?? "",
-    getIsDictationUnlocked(state) ? "1" : "0",
-    getEffectiveStylingMode(state),
-    hotkeyKey,
-  ].join("|");
-};
 
 export const AppSideEffects = () => {
   const intl = useIntl();
@@ -300,38 +275,7 @@ export const AppSideEffects = () => {
     }
   }, [keyPermAuthorized, hotkeyStrategy]);
 
-  // Keep the native grab set in lockstep with the state it derives from. The
-  // push is gated on the strategy being known so the compositor (bridge) branch
-  // of the sync never runs half-configured, and re-runs whenever any
-  // grab-relevant input changes — regardless of data load order.
-  useEffect(() => {
-    // Native hotkey grab sync is owned by the main window only.
-    if (!isMainWindow) {
-      return;
-    }
-    const push = () => {
-      if (getAppState().hotkeyStrategy) {
-        // syncHotkeyCombosToNative rejects if the native grab fails to install
-        // (e.g. bridge not ready); swallow it so it doesn't become an unhandled
-        // promise rejection that crashes the effect's subscription.
-        syncHotkeyCombosToNative().catch((err) => {
-          console.warn("[AppSideEffects] hotkey sync failed", err);
-        });
-      }
-    };
-
-    push();
-
-    let lastFingerprint = hotkeyGrabFingerprint(getAppState());
-    return useAppStore.subscribe((state) => {
-      const next = hotkeyGrabFingerprint(state);
-      if (next === lastFingerprint) {
-        return;
-      }
-      lastFingerprint = next;
-      push();
-    });
-  }, []);
+  useHotkeyGrabSync(isMainWindow);
 
   useEffect(() => {
     initLogging().catch((error: unknown) => {

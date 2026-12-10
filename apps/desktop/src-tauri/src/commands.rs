@@ -3690,6 +3690,12 @@ pub async fn clear_local_data(
     // subsystem reports an error: erase persisted data first and keep the clear
     // gate closed afterward if teardown was incomplete.
     let listener_stop_error = crate::platform::keyboard::stop_key_listener().err();
+    // Remove both listener-side and compositor-side bindings while the native
+    // clear guard still owns the write mutex. An already-admitted sync has
+    // drained before this point; later stale generations are rejected.
+    crate::platform::keyboard::sync_combos(Vec::new());
+    let compositor_hotkey_clear_error =
+        crate::platform::compositor::sync_compositor_hotkeys(&app, &[]).err();
     let recorder_for_stop = Arc::clone(&recorder);
     let ownership_for_stop = Arc::clone(&ownership_reset);
     // Ownership-aware teardown: `force_stop` retires every live admission and
@@ -3808,7 +3814,10 @@ pub async fn clear_local_data(
         log::warn!("VACUUM failed after clearing local data: {err}");
     }
 
-    if let Some(err) = listener_stop_error.or(recorder_stop_error) {
+    if let Some(err) = listener_stop_error
+        .or(recorder_stop_error)
+        .or(compositor_hotkey_clear_error)
+    {
         log::error!("Local data cleared, but native capture teardown reported an error: {err}");
         return Err(
             "Database cleared, but recording or keyboard monitoring could not be stopped"
@@ -5766,11 +5775,12 @@ pub fn notify_pill_style_info(app: AppHandle, count: u32, name: String) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn start_key_listener(app: AppHandle) -> Result<(), String> {
-    if crate::db::local_data_write_gate::current_write_generation().is_none() {
-        return Err("Local data is being cleared".to_string());
-    }
-    crate::platform::keyboard::start_key_listener(&app)
+pub async fn start_key_listener(app: AppHandle) -> Result<(), String> {
+    crate::db::local_data_write_gate::with_local_data_write(None, async move {
+        crate::platform::keyboard::start_key_listener(&app)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -5781,8 +5791,20 @@ pub fn stop_key_listener() -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn sync_hotkey_combos(combos: Vec<Vec<String>>) {
-    crate::platform::keyboard::sync_combos(combos);
+pub fn get_hotkey_sync_generation() -> Result<u64, String> {
+    crate::db::local_data_write_gate::current_write_generation()
+        .ok_or_else(|| "Local data is being cleared".to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_hotkey_combos(combos: Vec<Vec<String>>, generation: u64) -> Result<(), String> {
+    crate::db::local_data_write_gate::with_local_data_write(Some(generation), async move {
+        crate::platform::keyboard::sync_combos(combos);
+        Ok(())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -5801,11 +5823,12 @@ pub fn get_key_listener_health() -> String {
 /// (interrupting any slow-retry backoff) for when the user wants to retry immediately.
 #[tauri::command]
 #[specta::specta]
-pub fn retry_key_listener(app: AppHandle) -> Result<(), String> {
-    if crate::db::local_data_write_gate::current_write_generation().is_none() {
-        return Err("Local data is being cleared".to_string());
-    }
-    crate::platform::keyboard::start_key_listener(&app)
+pub async fn retry_key_listener(app: AppHandle) -> Result<(), String> {
+    crate::db::local_data_write_gate::with_local_data_write(None, async move {
+        crate::platform::keyboard::start_key_listener(&app)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Re-registers the global keyboard hook. Used by the Windows resume
@@ -5814,17 +5837,22 @@ pub fn retry_key_listener(app: AppHandle) -> Result<(), String> {
 /// low-level hook installed by `rdev::grab`.
 #[tauri::command]
 #[specta::specta]
-pub fn restart_key_listener(app: AppHandle) -> Result<(), String> {
-    retry_key_listener(app)
+pub async fn restart_key_listener(app: AppHandle) -> Result<(), String> {
+    retry_key_listener(app).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn sync_compositor_hotkeys(
+pub async fn sync_compositor_hotkeys(
     app: AppHandle,
     bindings: Vec<crate::domain::CompositorBinding>,
+    generation: u64,
 ) -> Result<(), String> {
-    crate::platform::compositor::sync_compositor_hotkeys(&app, &bindings)
+    crate::db::local_data_write_gate::with_local_data_write(Some(generation), async move {
+        crate::platform::compositor::sync_compositor_hotkeys(&app, &bindings)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -8113,6 +8141,36 @@ mod tests {
 
     static PRIVATE_HTTP_CANCELLATION_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
         once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+    #[tokio::test]
+    async fn native_hotkey_sync_command_rejects_a_generation_invalidated_by_clear() {
+        let _test_guard = crate::db::local_data_write_gate::TEST_LOCK.lock().await;
+        let generation = get_hotkey_sync_generation().expect("gate starts open");
+        let clear_guard = crate::db::local_data_write_gate::begin_local_data_clear()
+            .await
+            .expect("clear closes the native write gate");
+
+        assert_eq!(
+            get_hotkey_sync_generation().unwrap_err(),
+            "Local data is being cleared"
+        );
+        let sync_error = sync_hotkey_combos(
+            vec![vec!["ControlLeft".to_string(), "KeyO".to_string()]],
+            generation,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            sync_error.contains("Local data is being cleared"),
+            "unexpected stale-sync error: {sync_error}"
+        );
+
+        clear_guard.mark_ready_for_frontend_completion();
+        drop(clear_guard);
+        crate::db::local_data_write_gate::complete_local_data_clear()
+            .await
+            .expect("test reopens the write gate");
+    }
 
     /// The pre-roll the command layer hands the recorder.
     ///
