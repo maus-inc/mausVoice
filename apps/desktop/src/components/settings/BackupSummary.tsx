@@ -178,7 +178,7 @@ export const BackupSummary = ({
           sx={{
             display: "flex",
             flexShrink: 0,
-            mt: "2px",
+            mt: 0.25,
             color: "text.secondary",
           }}
         >
