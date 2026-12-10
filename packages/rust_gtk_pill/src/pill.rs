@@ -879,7 +879,7 @@ fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk:
 /// the one surface that is waiting for the user's answer as the one the hand
 /// could drag away. `Phase::Idle` does not cover it either -- the review does
 /// not change the phase.
-fn drag_available(state: &PillState) -> bool {
+pub(crate) fn drag_available(state: &PillState) -> bool {
     state.phase.get() == Phase::Idle && !state.owns_panel()
 }
 

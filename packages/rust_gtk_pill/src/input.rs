@@ -142,10 +142,21 @@ impl DragCursorKind {
 /// later. The hand has to close on the press rather than on the arm, or a finger
 /// resting on the pill reopens it on the first pixel of movement and reads as
 /// nothing having happened.
-fn drag_cursor_for(on_body: bool, held: bool) -> DragCursorKind {
-    if held {
+fn drag_cursor_for(on_body: bool, held: bool, draggable: bool) -> DragCursorKind {
+    // A held gesture shows the closed hand even once the press has been refused, and
+    // Windows names that case too: the button is still down, and a release several
+    // frames away flipping the cursor back to an arrow mid-press reads as the pill
+    // letting go. `draggable` is what decides the *open* hand, and the held arm
+    // follows it so a press that can never move anything shows no hand at all.
+    if held && (draggable || !on_body) {
         DragCursorKind::Grabbing
-    } else if on_body {
+    } else if held {
+        // Held over the body while a drag is refused: recording, a transcript under
+        // review, the assistant panel. The press still sets `pointer_down`, so the
+        // held arm alone promised a move the gesture would not perform -- the same
+        // defect Windows fixed in `cursor_at`, and the one this arm exists for.
+        DragCursorKind::None
+    } else if on_body && draggable {
         DragCursorKind::Grab
     } else {
         DragCursorKind::None
@@ -166,8 +177,8 @@ pub(crate) fn forget_drag_cursor() {
 /// window once and left there: the padding would show a hand over transparent
 /// canvas. Callers pass the pointer's own position, and the window gets a hand
 /// only over the painted body, or anywhere at all while the pill is held.
-fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool) {
-    let wanted = drag_cursor_for(on_body, held);
+fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool, draggable: bool) {
+    let wanted = drag_cursor_for(on_body, held, draggable);
     if DRAG_CURSOR.with(Cell::get) == wanted {
         return;
     }
@@ -194,6 +205,15 @@ fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool) {
     }
 }
 
+/// Whether a press on the body could become a drag right now.
+///
+/// Named for what the cursor is asking -- "is a drag on offer" -- and defined once,
+/// in the module that owns the press. A second copy here would be the fourth place
+/// that answers it, and Windows already keeps this exact name for this exact reason.
+fn drag_is_available(state: &PillState) -> bool {
+    crate::pill::drag_available(state)
+}
+
 /// Names the cursor for the pointer at `(mx, my)`, reading the button from the
 /// pill's own state.
 ///
@@ -203,10 +223,15 @@ fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool) {
 /// that choice to each caller is how one of them ends up naming it from
 /// `dragging` and reopening the hand between the press and the arm.
 pub(crate) fn refresh_drag_cursor(gdk_window: &gdk::Window, state: &PillState, mx: f64, my: f64) {
+    // The same question the press itself asks. `is_on_pill_at` answers "is the point
+    // on the body"; it does not answer "may the body move", and during a take or a
+    // review the body is still a body and still matches. The cursor promised a drag
+    // the press delivered as a click that stops or resumes the take.
     set_drag_cursor(
         gdk_window,
         is_on_pill_at(state, mx, my),
         state.pointer_down.get(),
+        drag_is_available(state),
     );
 }
 
@@ -216,14 +241,37 @@ mod cursor_tests {
 
     #[test]
     fn a_held_button_closes_the_hand_wherever_the_pointer_is() {
-        assert_eq!(drag_cursor_for(true, true), DragCursorKind::Grabbing);
-        assert_eq!(drag_cursor_for(false, true), DragCursorKind::Grabbing);
+        assert_eq!(drag_cursor_for(true, true, true), DragCursorKind::Grabbing);
+        assert_eq!(drag_cursor_for(false, true, true), DragCursorKind::Grabbing);
+        // Off the body, the hold still owns the cursor whatever a drag is worth.
+        assert_eq!(
+            drag_cursor_for(false, true, false),
+            DragCursorKind::Grabbing
+        );
     }
 
     #[test]
     fn an_unheld_body_offers_the_open_hand_and_the_padding_offers_none() {
-        assert_eq!(drag_cursor_for(true, false), DragCursorKind::Grab);
-        assert_eq!(drag_cursor_for(false, false), DragCursorKind::None);
+        assert_eq!(drag_cursor_for(true, false, true), DragCursorKind::Grab);
+        assert_eq!(drag_cursor_for(false, false, true), DragCursorKind::None);
+    }
+
+    /// The open hand is a promise that the body will move, and recording, a
+    /// transcript under review and the assistant panel all refuse the press: it
+    /// becomes a click that stops or resumes the take. The hand used to be named
+    /// from the body alone, so the pill offered a drag it would not perform.
+    #[test]
+    fn a_body_that_cannot_be_dragged_offers_no_hand() {
+        assert_eq!(
+            drag_cursor_for(true, false, false),
+            DragCursorKind::None,
+            "an undraggable body must not offer the open hand"
+        );
+        assert_eq!(
+            drag_cursor_for(true, true, false),
+            DragCursorKind::None,
+            "pressing an undraggable body must not close the hand on a gesture it refused"
+        );
     }
 
     /// The defect the press-to-arm window had: the button is down for the whole
@@ -231,7 +279,7 @@ mod cursor_tests {
     /// reopened it on the first pixel of movement after a press.
     #[test]
     fn the_hand_stays_closed_through_the_press_to_arm_window() {
-        let pressed_but_not_armed = drag_cursor_for(false, true);
+        let pressed_but_not_armed = drag_cursor_for(false, true, true);
         assert_eq!(
             pressed_but_not_armed,
             DragCursorKind::Grabbing,

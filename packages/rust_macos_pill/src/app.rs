@@ -783,9 +783,17 @@ unsafe fn settle_cursor(ctx: &AppContext) {
 /// gesture. A guard on it would suppress every cursor this function exists to
 /// set.
 unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
-    let cursor: id = if state.pointer_down.get() {
+    // The open hand is a promise that the body will move. Recording, a transcript
+    // under review and the assistant panel all refuse the press -- it becomes a click
+    // that stops or resumes the take -- so the body alone is not the question to ask.
+    // Windows asks `drag_available` here and GTK asks the same rule; the two platforms
+    // from before this change named the hand from the body and offered a drag the
+    // gesture would not perform.
+    let draggable = drag_available(state);
+    let on_body = input::is_on_pill_at(state, x, y);
+    let cursor: id = if state.pointer_down.get() && (draggable || !on_body) {
         msg_send![class!(NSCursor), closedHandCursor]
-    } else if input::is_on_pill_at(state, x, y) {
+    } else if on_body && draggable {
         msg_send![class!(NSCursor), openHandCursor]
     } else {
         msg_send![class!(NSCursor), arrowCursor]
