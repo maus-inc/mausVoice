@@ -151,6 +151,18 @@ describe("findProtectedSpans", () => {
     );
   });
 
+  it("keeps an address whose local part holds a sign the atext set allows", () => {
+    // `=` is legal in a local part under RFC 5322, and a backward scan that
+    // stopped at it left `recieve` open to the spelling rules.
+    const text = "write to recieve=dev@example.com today";
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "recieve=dev@example.com",
+    );
+  });
+
   it("does not read a bare host as an email address", () => {
     const spans = findProtectedSpans("mail me@localhost now", []);
 

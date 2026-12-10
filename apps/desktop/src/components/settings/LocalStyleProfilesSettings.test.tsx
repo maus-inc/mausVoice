@@ -765,6 +765,23 @@ describe("LocalStyleProfilesSettings", () => {
     expect(field.value).toBe("Other draft");
   });
 
+  it("scrolls the preview with the page instead of under the caption band", () => {
+    seed();
+    render();
+
+    // The page's caption band is its only sticky child, and it covers anything
+    // parked at the same top edge. The preview column used to stick there, so
+    // the band hid it as soon as the page scrolled.
+    const generatedStyles = Array.from(
+      document.querySelectorAll("style[data-emotion]"),
+      (style) => style.textContent ?? "",
+    )
+      .join("\n")
+      .replace(/\s+/g, "");
+
+    expect(generatedStyles).not.toContain("position:sticky");
+  });
+
   it("shows one section at a time and keeps the rest a click away", () => {
     seed();
     render();

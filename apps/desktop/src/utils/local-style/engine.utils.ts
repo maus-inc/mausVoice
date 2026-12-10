@@ -119,45 +119,70 @@ type FenceScan = {
  * A run of three or more backticks opens a fence wherever it sits, because a
  * dictated marker arrives mid-line ("here is the fix ```"). A run closes the
  * fence when it is at least as long as the opener, per CommonMark, and either
- * sits on the opening line or starts its own line. A run embedded in a code
+ * sits on the opening line or starts its own line and carries nothing after it. A run embedded in a code
  * line is content: in `let x = ```;` the backticks are part of the snippet, and
  * reading them as a close left the rest of the block to the prose passes. An
  * unclosed run is prose, as it always was.
  */
+/** The block a fence run opened, and whether its opener sat mid-line. */
+type OpenFence = { length: number; line: number; dictated: boolean } | null;
+
+/**
+ * Whether a run closes the open block.
+ *
+ * A run closes when it is at least as long as the opener and either sits on the
+ * opening line or starts its own line. After that the opener decides: a block
+ * whose opener sat alone on its line was dictated as a document, so its closer
+ * follows CommonMark and carries nothing but spaces or tabs after the marker. A
+ * dictated opener arrives mid-line ("here is the fix ```") and the speaker
+ * keeps talking after the closing marker, so that text still closes it.
+ */
+const closesFence = (
+  open: Exclude<OpenFence, null>,
+  line: string,
+  index: number,
+  length: number,
+  lineIndex: number,
+): boolean => {
+  if (length < open.length) return false;
+  if (lineIndex === open.line) return true;
+  if (line.slice(0, index).trim() !== "") return false;
+  return open.dictated || line.slice(index + length).trim() === "";
+};
+
 const scanFences = (text: string): FenceScan => {
   const segments: string[] = [];
   const fenced: boolean[] = [];
   const lines = text.split("\n");
   let cursor = 0;
-  let openLength = 0;
-  let openLine = -1;
+  let open: OpenFence = null;
   let lineStart = 0;
-  lines.forEach((line, index) => {
-    let belongs = openLength > 0;
+  lines.forEach((line, lineIndex) => {
+    let belongs = open !== null;
     for (const run of line.matchAll(/`{3,}/gu)) {
-      const start = lineStart + (run.index ?? 0);
+      const index = run.index ?? 0;
       const length = run[0].length;
-      if (openLength === 0) {
-        openLength = length;
-        openLine = index;
+      if (open === null) {
+        open = {
+          length,
+          line: lineIndex,
+          dictated: line.slice(0, index).trim() !== "",
+        };
         belongs = true;
-        segments.push(text.slice(cursor, start));
-        cursor = start;
+        segments.push(text.slice(cursor, lineStart + index));
+        cursor = lineStart + index;
         continue;
       }
-      const startsLine = line.slice(0, run.index).trim() === "";
-      if (length >= openLength && (index === openLine || startsLine)) {
-        segments.push(text.slice(cursor, start + length));
-        cursor = start + length;
-        openLength = 0;
-        openLine = -1;
-        belongs = true;
-      }
+      if (!closesFence(open, line, index, length, lineIndex)) continue;
+      segments.push(text.slice(cursor, lineStart + index + length));
+      cursor = lineStart + index + length;
+      open = null;
+      belongs = true;
     }
     fenced.push(belongs);
     lineStart += line.length + 1;
   });
-  if (openLength > 0) {
+  if (open !== null) {
     segments.push(`${segments.pop() ?? ""}${text.slice(cursor)}`);
     return { segments, fenced };
   }

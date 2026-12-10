@@ -37,6 +37,7 @@ vi.mock("../utils/log.utils", () => ({
 }));
 
 const { postProcessTranscript } = await import("./transcribe.actions");
+const { isUnstyledPostProcess } = await import("./transcriptions.actions");
 
 const LONG_DICTATION =
   "um so basically we shipped the release today and the team is happy with it. " +
@@ -511,5 +512,43 @@ describe("local-only post-processing", () => {
     expect(result.transcript).toContain("We are shipping the release tomorrow");
     expect(result.metadata.postProcessMode).toBe("local");
     expect(generateTextMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider failure on a take the local rules cannot style", () => {
+  beforeEach(() => {
+    generateTextMock.mockReset();
+    invokeMock.mockReset().mockResolvedValue("de");
+    getGenerateTextRepoMock.mockReset().mockReturnValue({
+      repo: { generateText: generateTextMock },
+      apiKeyId: "key-1",
+      provider: "openai",
+      warnings: [],
+    });
+  });
+
+  it("delivers the raw take instead of blocking insertion", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+    });
+    generateTextMock.mockRejectedValue(new Error("provider down"));
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+      dictationLanguage: "de",
+    });
+
+    // The local rules are English-only, so there was no fallback to run. The
+    // ASR text is still good, and leaving postProcessFailed set would have
+    // gated insertion and cost the speaker the dictation.
+    expect(generateTextMock).toHaveBeenCalled();
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessFailed).toBe(false);
+    expect(result.metadata.postProcessFallback).toBe(true);
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("language");
+    expect(result.metadata.postProcessError).toBeTruthy();
+    // The row holds raw ASR, so a retranscription must replace it.
+    expect(isUnstyledPostProcess(result.metadata)).toBe(true);
   });
 });

@@ -43,9 +43,10 @@ type ProtectedPattern = {
   find?: (text: string) => ReadonlyArray<{ start: number; end: number }>;
 };
 
-// The apostrophe is legal in a local part and common in names, so
-// `o'brien@example.com` is one address rather than a bare domain after it.
-const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+'-]/u;
+// The local part may hold every RFC 5322 atext character, so `recieve=dev@`
+// is one address rather than a bare domain after the sign. The apostrophe is
+// common in names, so `o'brien@example.com` stays one address too.
+const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}!#$%&'*+/=?^_`{|}~.-]/u;
 const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
 const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
 

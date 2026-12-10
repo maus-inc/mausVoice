@@ -633,6 +633,22 @@ describe("local style engine", () => {
     expect(text).toContain("2. Third");
   });
 
+  it("does not close a fence on a marker line that carries text", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+
+    // The block opened on its own line, so a closer carries only spaces after
+    // the marker. Reading "```text" as a close split the block, inserted a
+    // blank line, and handed the rest of it to the prose passes.
+    expect(applyLocalStyle("```\ncode\n```text\nmore", profile).text).toBe(
+      "```\ncode\n```text More.",
+    );
+    // Spaces after a real closer are allowed, so the block still ends there.
+    expect(applyLocalStyle("```\ncode\n```   \nmore", profile).text).toContain(
+      "```\ncode\n```",
+    );
+  });
+
   it("does not read prose as code after a fenced block", () => {
     // The closing fence's backticks pair with the backtick before `x`, which
     // used to mark the item after the block as the middle of a snippet.

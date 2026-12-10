@@ -466,19 +466,33 @@ const postProcessOutcomeFields = (
       };
 
 /**
- * The text a retranscribed row should hold. Nothing styled came back, so the
- * text this row already holds stays the best answer; falling back to the new
- * raw ASR covers a row that was never styled in the first place.
+ * Whether the text this row holds was never styled, so there is nothing to
+ * preserve. A run that styled nothing records mode `none`, and every failure
+ * path sets one of the flags `isUnstyledPostProcess` reads. A run that did
+ * style the text records the mode it ran under and none of those flags.
+ */
+const rowHoldsUnstyledText = (transcription: Transcription): boolean =>
+  transcription.postProcessMode === "none" ||
+  isUnstyledPostProcess(transcription);
+
+/**
+ * The text a retranscribed row should hold. Nothing styled came back, so text
+ * the person already had polished stays the best answer; a row that holds raw
+ * ASR has nothing worth keeping, so the new read replaces it. Keeping the old
+ * text there discarded a successful correction, for example when the old take
+ * was in the wrong language and only the styling was unavailable this time.
  */
 export const resolveRetranscribedText = (
   transcription: Transcription,
   finalTranscript: string,
   unstyled: boolean,
 ): string =>
-  // An unusable reply keeps meaningful existing text; a row whose previous
+  // An unusable reply keeps meaningful styled text; a row whose previous
   // transcript is empty or whitespace-only has none, so it takes the new raw
   // ASR instead of preserving blanks.
-  unstyled && transcription.transcript.trim().length > 0
+  unstyled &&
+  transcription.transcript.trim().length > 0 &&
+  !rowHoldsUnstyledText(transcription)
     ? transcription.transcript
     : finalTranscript;
 

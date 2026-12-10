@@ -948,6 +948,36 @@ const recordFastLocalStyle = (
   );
 };
 
+/**
+ * A provider failure on a take the local rules cannot style, because they are
+ * English-only. The ASR text is still good and only the styling failed, so the
+ * take is delivered raw: recording the failure alone leaves
+ * `postProcessFailed` set, and the dictation strategy gates insertion on it, so
+ * the speaker would lose the dictation. The provider error is kept, and the
+ * unsupported-local flag marks the row as holding raw ASR, so a retranscription
+ * replaces it instead of keeping text that was never styled.
+ */
+const deliverUnstyledAfterProviderFailure = (
+  error: unknown,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  postprocessStart: number,
+  rawTranscript: string,
+): string => {
+  recordPostProcessFailure(
+    error,
+    metadata,
+    warnings,
+    postprocessStart,
+    rawTranscript,
+  );
+  markLocalModeUnsupported(metadata, "language");
+  pushLocalUnsupportedWarning("language", warnings);
+  metadata.postProcessFailed = false;
+  metadata.postProcessFallback = true;
+  return rawTranscript;
+};
+
 export const applyFastLocalStyle = (
   request: LocalStyleRequest,
 ): { styled: string; fastDurationMs: number } | null => {
@@ -1066,6 +1096,19 @@ const runPostProcessingRequest = async ({
     // then record the failure. The LLM call really did fail, so
     // postProcessFailed stays true and the error category is kept; only the
     // returned text comes from the local path.
+    //
+    // A take the local rules cannot style has no fallback to run, and failing
+    // it would cost the speaker text the ASR already produced, so that case is
+    // delivered raw with the failure recorded.
+    if (!isLocalLanguageSupported(dictationLanguage, metadata, false)) {
+      return deliverUnstyledAfterProviderFailure(
+        error,
+        metadata,
+        warnings,
+        postprocessStart,
+        rawTranscript,
+      );
+    }
     const fast = applyFastLocalStyle({
       rawTranscript,
       toneId,

@@ -2652,6 +2652,43 @@ describe("the unstyled retranscription guard", () => {
     );
   });
 
+  it("replaces raw text from a run that never styled it", () => {
+    // The old take was in the wrong language, so it was stored raw. Keeping it
+    // would throw away the correction the retranscription just produced.
+    const previous = {
+      ...sampleTranscription("row-4"),
+      transcript: "falscher sprache text",
+      postProcessMode: "none" as const,
+    };
+    expect(resolveRetranscribedText(previous, "corrected text", true)).toBe(
+      "corrected text",
+    );
+  });
+
+  it("replaces raw text from a run whose styling failed", () => {
+    const previous = {
+      ...sampleTranscription("row-5"),
+      transcript: "unstyled text",
+      postProcessFailed: true,
+    };
+    expect(resolveRetranscribedText(previous, "corrected text", true)).toBe(
+      "corrected text",
+    );
+  });
+
+  it("keeps styled text from a run that fell back and recorded the error", () => {
+    const previous = {
+      ...sampleTranscription("row-6"),
+      transcript: "Styled fallback text.",
+      postProcessMode: "fast" as const,
+      postProcessFallback: true,
+      postProcessError: "rate-limited",
+    };
+    expect(resolveRetranscribedText(previous, "raw asr", true)).toBe(
+      "Styled fallback text.",
+    );
+  });
+
   it("takes the new transcript when the row held only blanks", () => {
     const previous = { ...sampleTranscription("row-3"), transcript: "   " };
     expect(resolveRetranscribedText(previous, "raw asr", true)).toBe("raw asr");

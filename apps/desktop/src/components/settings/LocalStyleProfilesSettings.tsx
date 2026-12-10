@@ -1740,8 +1740,6 @@ export const LocalStyleProfilesSettings = () => {
             "@container local-style-panel (min-width: 820px)": {
               gridColumn: 2,
               gridRow: 1,
-              position: "sticky",
-              top: 0,
             },
           }}
         >
