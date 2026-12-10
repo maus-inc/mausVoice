@@ -990,5 +990,4 @@ switch hid the custom control; disabling it again initialized it to the 5ms
 preview default, matching the existing null/default implementation. These are
 preview interactions, not native persistence or typing verification. The
 focused unit test failed when the spacing was removed and passed when restored;
-the browser rectangle check is the evidence for actual bubble clearance. A GIF
-of this particular change has not been captured.
+the browser rectangle check is the evidence for actual bubble clearance. The [preview GIF](https://github.com/maus-inc/mausVoice/raw/693967a5f703257868c2b26f1fc255b01dbc47d4/docs/assets/437-typing-interaction/typing-speed.gif) shows selecting simulated typing, turning off the default switch and using End to show the bubble at 40ms. The capture passed caption OCR and four click-position checks; sampled frames, caption strip and named stills were inspected.
