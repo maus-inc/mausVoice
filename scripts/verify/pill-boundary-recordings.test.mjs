@@ -34,12 +34,32 @@ describe("pill boundary recordings", () => {
     assert.equal(gif.readUInt16LE(6), CAPTURE_WIDTH);
     assert.equal(gif.readUInt16LE(8), CAPTURE_HEIGHT);
     assert.equal(gif[gif.length - 1], 0x3b);
-    // Two frames means two image descriptors, each opening with 0x2c.
-    let descriptors = 0;
+    // Two frames means two graphics control extensions, each opening 0x21
+    // 0xf9 and carrying one packed field, a delay and a transparent index.
+    let controls = 0;
     for (let index = 0; index < gif.length - 1; index += 1) {
-      if (gif[index] === 0x21 && gif[index + 1] === 0xf9) descriptors += 1;
+      if (gif[index] === 0x21 && gif[index + 1] === 0xf9) controls += 1;
     }
-    assert.equal(descriptors, 2);
+    assert.equal(controls, 2);
+  });
+
+  it("writes a looping extension of exactly the length the format defines", () => {
+    const frame = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT, 0);
+    const gif = encodeGif([frame, frame]);
+    const start = gif.indexOf(Buffer.from([0x21, 0xff, 0x0b]));
+    assert.notEqual(start, -1, "the application extension must be present");
+    // Identifier (11) then one sub-block: length byte, 2 data bytes, terminator.
+    assert.equal(
+      gif.subarray(start + 3, start + 14).toString("ascii"),
+      "NETSCAPE2.0",
+    );
+    assert.deepEqual(
+      [...gif.subarray(start + 14, start + 18)],
+      [3, 1, 0, 0],
+      "the sub-block is a length, the loop count, and one terminator",
+    );
+    // The next byte is the first frame's control extension, not a stray zero.
+    assert.deepEqual([...gif.subarray(start + 18, start + 20)], [0x21, 0xf9]);
   });
 
   it("plates a frame that is not the pill canvas rather than reading it short", () => {

@@ -203,7 +203,10 @@ export const encodeGif = (frames, { delay = 3 } = {}) => {
     ]),
   );
   parts.push(PALETTE);
-  // Loop forever.
+  // Loop forever. The sub-block is: length 3, then the loop count as two
+  // little-endian bytes, then the single zero that terminates the block. An
+  // earlier draft carried a fourth data byte, which left a stray zero between
+  // this extension and the first frame's control block.
   parts.push(
     Buffer.from([
       0x21,
@@ -214,11 +217,13 @@ export const encodeGif = (frames, { delay = 3 } = {}) => {
       1,
       0,
       0,
-      0,
     ]),
   );
   for (const frame of frames) {
     parts.push(
+      // Packed 0x04 is disposal method 1, "do not dispose": each frame is a
+      // full paint of the canvas, so leaving the previous frame in place is
+      // what keeps consecutive frames from flashing the background through.
       Buffer.from([0x21, 0xf9, 4, 0x04, delay & 0xff, delay >> 8, 0, 0]),
     );
     parts.push(imageBlock(frame));

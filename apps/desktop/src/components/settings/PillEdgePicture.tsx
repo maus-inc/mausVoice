@@ -102,13 +102,17 @@ export const PillEdgePicture = () => (
         height={edgeHeight}
         rx={edgeHeight / 2}
       />
-      {/* The window edge itself, drawn as the one hairline it is. */}
+      {/* The window edge itself, drawn as the one hairline it is.
+          Butt caps rather than round: a round cap reaches half the stroke
+          beyond the line's ends, and those ends sit on the canvas edge, so the
+          cap would be clipped to a flat that is not what it claims to be. A
+          window edge is also a square-ended thing. */}
       <line
         x1={lineX}
         y1={0}
         x2={lineX}
         y2={canvasHeight}
-        strokeLinecap="round"
+        strokeLinecap="butt"
       />
     </svg>
   </Box>
