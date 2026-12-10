@@ -585,8 +585,20 @@ const syncHotkeyCombosToNativeNow = async (
 // rejections to surface native-grab failures — returning the caught queue
 // value would silently swallow them.
 let syncQueue: Promise<void> = Promise.resolve();
+let hotkeySyncRevision = 0;
+
+/** Snapshot identity for deciding whether a later activation failure is stale. */
+export const getHotkeySyncRevision = (): number => hotkeySyncRevision;
+
+/** Invalidate errors when any input to the process-global grab set changes. */
+export const markHotkeySyncInputsChanged = (): void => {
+  hotkeySyncRevision += 1;
+};
 
 export const syncHotkeyCombosToNative = (): Promise<void> => {
+  // A newer request supersedes any activation error from an older snapshot,
+  // even when the newer sync is queued behind it.
+  hotkeySyncRevision += 1;
   // Capture before entering the queue. A pre-clear request must not become a
   // fresh-generation sync just because its worker starts after a clear/retry.
   const clearGeneration = getLocalDataClearGeneration();

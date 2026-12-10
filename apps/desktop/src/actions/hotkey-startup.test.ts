@@ -33,6 +33,7 @@ vi.mock("../repos", () => ({
   getHotkeyRepo: () => ({ listHotkeys: mocks.list }),
 }));
 vi.mock("../utils/keyboard.utils", () => ({
+  getHotkeySyncRevision: () => 0,
   syncHotkeyCombosToNative: mocks.sync,
 }));
 vi.mock("../utils/local-data-write-gate", async (importOriginal) => ({

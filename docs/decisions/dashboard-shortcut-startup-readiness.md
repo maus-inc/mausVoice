@@ -1,7 +1,8 @@
 # Dashboard shortcut readiness at startup
 
-- Date: 2026-12-06
-- Issue: #455
+Date: 2026-12-06
+Status: accepted
+Issue: #455
 
 ## Root cause
 
@@ -78,7 +79,11 @@ StrictMode and navigation. The persistence regression saves through the existing
 editor path, resets the store, and reloads the written value. A published style
 replacement also forces a racing read to retry, although that replacement is
 not on the write queue: the read cannot detect a database change whose renderer
-has not yet published, or serialize a write from another renderer. Native grab
-cleanup across a local-data clear is a pre-existing lifecycle concern and is not
-redesigned by this startup fix. Tests with mocked IPC cannot prove physical
-keyboard grabs or behavior on a real compositor.
+has not yet published, or serialize a write from another renderer. This diff
+also fences native hotkey sync against a local-data clear: renderer requests
+carry the captured clear generation, Rust serializes listener/compositor updates
+with the native write gate, and the clear path stops the listener and requests
+empty listener/compositor bindings before it marks the wipe ready. Native tests
+cover stale-generation rejection and clear/sync ordering. They do not prove
+physical OS grab release or behavior on a real compositor; a failed clear keeps
+its recovery gate closed for retry.

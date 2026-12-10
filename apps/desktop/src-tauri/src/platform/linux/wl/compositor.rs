@@ -791,23 +791,31 @@ fn split_cosmic_entries(body: &str) -> Vec<String> {
 }
 
 fn sync_cosmic(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
-    let shortcut_file = cosmic_shortcuts_file();
+    sync_cosmic_at(&cosmic_shortcuts_file(), script_path, bindings)
+}
+
+fn sync_cosmic_at(
+    shortcut_file: &Path,
+    script_path: &Path,
+    bindings: &[CompositorBinding],
+) -> Result<(), String> {
     let parent = shortcut_file
         .parent()
         .ok_or("Invalid cosmic shortcut path")?;
     fs::create_dir_all(parent)
         .map_err(|err| format!("Failed to create cosmic shortcut dir: {err}"))?;
 
-    let preserved: Vec<String> = if shortcut_file.exists() {
-        let content = fs::read_to_string(&shortcut_file).unwrap_or_default();
-        let trimmed = content.trim();
-        let body = trimmed.trim_start_matches('{').trim_end_matches('}');
-        split_cosmic_entries(body)
-            .into_iter()
-            .filter(|e| !e.contains(MAUSVOICE_COSMIC_MARKER))
-            .collect()
-    } else {
-        Vec::new()
+    let preserved: Vec<String> = match fs::read_to_string(shortcut_file) {
+        Ok(content) => {
+            let trimmed = content.trim();
+            let body = trimmed.trim_start_matches('{').trim_end_matches('}');
+            split_cosmic_entries(body)
+                .into_iter()
+                .filter(|e| !e.contains(MAUSVOICE_COSMIC_MARKER))
+                .collect()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("Failed to read cosmic shortcuts: {error}")),
     };
 
     let mut all_entries = preserved;
@@ -847,7 +855,7 @@ fn sync_cosmic(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(),
         format!("{{\n{body},\n}}\n")
     };
 
-    fs::write(&shortcut_file, &content)
+    fs::write(shortcut_file, &content)
         .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
 
     log::info!("Synced {synced} Cosmic compositor hotkeys");
@@ -936,5 +944,133 @@ mod classify_key_tests {
         assert_eq!(classify_key("o"), None);
         assert_eq!(classify_key("ordinary"), None);
         assert_eq!(classify_key("ose"), None);
+    }
+}
+
+#[cfg(test)]
+mod compositor_config_tests {
+    use super::sync_cosmic_at;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "mausvoice-cosmic-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&path).expect("create isolated COSMIC shortcut directory");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn shortcut_file(root: &ScratchDir) -> PathBuf {
+        root.path()
+            .join("cosmic")
+            .join("com.system76.CosmicSettings.Shortcuts")
+            .join("v1")
+            .join("custom")
+    }
+
+    #[test]
+    fn missing_cosmic_file_is_created_for_an_empty_binding_set() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+
+        sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect("missing user config is an empty starting point");
+
+        assert_eq!(fs::read_to_string(file).unwrap(), "{}\n");
+    }
+
+    #[test]
+    fn read_failure_returns_before_writing_over_the_cosmic_shortcut_path() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(&file).expect("make the existing path unreadable as a file");
+        let sentinel = file.join("unrelated-shortcut");
+        fs::write(&sentinel, "keep this user data").unwrap();
+
+        let error = sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect_err("an existing path that cannot be read must not be treated as empty");
+
+        assert!(
+            error.starts_with("Failed to read cosmic shortcuts:"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(sentinel).unwrap(), "keep this user data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_only_cosmic_file_is_not_truncated_when_its_contents_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = "unrelated shortcut config";
+        fs::write(&file, original).unwrap();
+
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_mode(0o200);
+        fs::set_permissions(&file, permissions).unwrap();
+        if fs::read_to_string(&file).is_ok() {
+            // Root can bypass mode bits. The directory-path test above still
+            // exercises a read error in that environment.
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(&file, permissions).unwrap();
+            return;
+        }
+
+        let result = sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[]);
+
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_mode(0o600);
+        fs::set_permissions(&file, permissions).unwrap();
+
+        let error = result.expect_err("unreadable existing data must not be treated as empty");
+        assert!(
+            error.starts_with("Failed to read cosmic shortcuts:"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), original);
+    }
+
+    #[test]
+    fn empty_sync_removes_only_mausvoice_entries_from_a_readable_cosmic_file() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            r#"{(modifiers: [Ctrl], key: "A", description: Some("User shortcut")): Spawn("user-command"), (modifiers: [Ctrl], key: "B", description: Some("mausVoice dictate")): Spawn("mausvoice-trigger")}"#,
+        )
+        .unwrap();
+
+        sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect("a readable file can be filtered while clearing mausVoice bindings");
+
+        let saved = fs::read_to_string(file).unwrap();
+        assert!(saved.contains("User shortcut"));
+        assert!(saved.contains("user-command"));
+        assert!(!saved.contains("mausVoice dictate"));
+        assert!(!saved.contains("mausvoice-trigger"));
     }
 }

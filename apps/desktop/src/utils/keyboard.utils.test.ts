@@ -5,12 +5,14 @@ import type { KeyboardListenerHealth } from "../state/app.state";
 import {
   getDefaultHotkeyCombosForAction,
   getHotkeyCombosForAction,
+  getHotkeySyncRevision,
   getKeycapLegend,
   getPrettyKeyName,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
   listenerIsProvenHealthy,
+  markHotkeySyncInputsChanged,
   seedListenerHealth,
   DICTATE_HOTKEY,
   OPEN_CHAT_HOTKEY,
@@ -101,6 +103,16 @@ describe("syncHotkeyCombosToNative", () => {
       bindings: [],
       generation: 41,
     });
+  });
+
+  it("advances the sync revision for input changes and queued sync requests", async () => {
+    const revision = getHotkeySyncRevision();
+
+    markHotkeySyncInputsChanged();
+    expect(getHotkeySyncRevision()).toBe(revision + 1);
+
+    await syncHotkeyCombosToNative();
+    expect(getHotkeySyncRevision()).toBe(revision + 2);
   });
 
   it("does not dispatch native sync after the clear gate closes", async () => {

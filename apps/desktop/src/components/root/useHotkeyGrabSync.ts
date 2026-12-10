@@ -3,7 +3,10 @@ import { syncLoadedHotkeys } from "../../actions/hotkey.actions";
 import type { AppState } from "../../state/app.state";
 import { getAppState, useAppStore } from "../../store";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
-import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
+import {
+  markHotkeySyncInputsChanged,
+  syncHotkeyCombosToNative,
+} from "../../utils/keyboard.utils";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
@@ -51,6 +54,7 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
       const next = hotkeyGrabFingerprint(state);
       if (next === lastFingerprint) return;
       lastFingerprint = next;
+      markHotkeySyncInputsChanged();
       // The loader queues its own sync for a published snapshot. If the
       // strategy arrives later, report failure just as the loader would.
       if (publishedByLoad) return;

@@ -20,6 +20,7 @@ vi.mock("../repos", () => ({
 }));
 
 vi.mock("../utils/keyboard.utils", () => ({
+  getHotkeySyncRevision: () => 0,
   syncHotkeyCombosToNative: mocks.syncHotkeyCombosToNative,
 }));
 

@@ -3,7 +3,10 @@ import { getHotkeyRepo } from "../repos";
 import { getAppState, produceAppState } from "../store";
 import { registerHotkeys } from "../utils/app.utils";
 import { snapshotHotkeyWrites } from "../utils/hotkey-write-queue";
-import { syncHotkeyCombosToNative } from "../utils/keyboard.utils";
+import {
+  getHotkeySyncRevision,
+  syncHotkeyCombosToNative,
+} from "../utils/keyboard.utils";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
@@ -52,7 +55,7 @@ const readAndPublishHotkeys = async (
   return false;
 };
 
-// A late strategy probe needs the same failure reporting as the load itself.
+// Synchronize the last complete snapshot and report only current failures.
 export const syncLoadedHotkeys = (clearGeneration: number): void => {
   const state = getAppState();
   if (
@@ -65,11 +68,14 @@ export const syncLoadedHotkeys = (clearGeneration: number): void => {
     return;
   }
   const published = state.hotkeyById;
-  void syncHotkeyCombosToNative().catch((error: unknown) => {
+  const sync = syncHotkeyCombosToNative();
+  const syncRevision = getHotkeySyncRevision();
+  void sync.catch((error: unknown) => {
     const current = getAppState();
     if (
       isLocalDataClearRequested() ||
       getLocalDataClearGeneration() !== clearGeneration ||
+      getHotkeySyncRevision() !== syncRevision ||
       current.hotkeyById !== published ||
       current.hotkeyStrategy !== state.hotkeyStrategy ||
       current.settings.hotkeysStatus !== "success"

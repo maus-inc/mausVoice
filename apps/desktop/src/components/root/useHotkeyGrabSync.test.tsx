@@ -198,6 +198,45 @@ describe("startup native hotkey synchronization", () => {
     expect(mocks.error).not.toHaveBeenCalled();
   });
 
+  it("does not report an initial failure after a newer recording-mode sync succeeds", async () => {
+    let rejectInitialSync: (error: Error) => void = () => {
+      throw new Error("Promise was not initialized");
+    };
+    const newerSync = deferred<void>();
+    mocks.list.mockResolvedValueOnce([saved]);
+    mocks.sync
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectInitialSync = reject;
+          }),
+      )
+      .mockReturnValueOnce(newerSync.promise);
+    update((draft) => {
+      draft.hotkeyStrategy = "listener";
+    });
+    render();
+    await act(async () => {
+      await loadHotkeys();
+    });
+    expect(mocks.sync).toHaveBeenCalledOnce();
+
+    update((draft) => {
+      draft.activeRecordingMode = "dictate";
+    });
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      newerSync.resolve();
+      await newerSync.promise;
+    });
+
+    await act(async () => {
+      rejectInitialSync(new Error("obsolete native failure"));
+      await Promise.resolve();
+    });
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
+
   it("syncs an authoritative empty snapshot once", async () => {
     mocks.list.mockResolvedValueOnce([]);
     update((draft) => {
