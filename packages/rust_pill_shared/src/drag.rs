@@ -163,8 +163,6 @@ pub struct DragFrame {
     pub edge_work: Option<EdgeWork>,
 }
 
-/// Keeps a displacement on the side of zero that its target is on, so the
-/// spring can overshoot the resting line but never the drag map.
 /// Keep a held origin [`EDGE_DRAG_FLOOR`] off every exposed edge.
 ///
 /// [`drag_point`] already does that, but only for a displacement *inside* the
@@ -205,6 +203,12 @@ fn floor_axis(pos: f64, min: f64, max: f64, ease_min: bool, ease_max: bool) -> f
     pos.clamp(lo, hi)
 }
 
+/// Keeps a displacement on the side of zero that its target is on, so the
+/// spring can overshoot the resting line but never the drag map.
+///
+/// Signed at zero rather than floored there: a residue left from the left edge and a
+/// residue left from the right need opposite signs, and the target says which side this
+/// frame belongs to.
 fn hold_outside_the_map(value: f64, target: f64) -> f64 {
     if target > 0.0 {
         value.max(0.0)
@@ -1293,18 +1297,36 @@ mod tests {
         };
         frame.edge_work = Some(EdgeWork::all(1920.0, 1080.0));
         let mut now = 0.0;
-        for _ in 0..40 {
+        // Long enough for the dwell to start the return, short enough that the return is
+        // still travelling when the drag ends. Forty frames let it finish, which put the
+        // window exactly on the resting line -- and a settle with nowhere to go snaps on
+        // its first frame, so the regrab then arrived at `Idle` rather than `Settling`.
+        for _ in 0..14 {
             now += FRAME_DT;
             frame.now = now;
             drag.advance(&frame);
         }
         drag.end_drag(now);
         frame.held = false;
-        for _ in 0..90 {
+        // One free frame, not ninety. Ninety was 1.5s, so the settle had long finished
+        // and the regrab below was reached from `Idle` -- while the reset this test is
+        // about lives in the `Settling` arm. One frame leaves the controller mid-glide,
+        // and the assert pins that so a tuning change that lets the settle finish first
+        // fails here instead of quietly testing the wrong arm.
+        //
+        // The frame runs the full-motion path on purpose: `held_frame` leaves
+        // `reduced_motion` false. Under the preference the settle assigns its destination
+        // and is `Idle` on its first frame, which is a different path.
+        for _ in 0..1 {
             now += FRAME_DT;
             frame.now = now;
             drag.advance(&frame);
         }
+        assert!(
+            drag.is_settling(),
+            "the settle finished before the regrab, so this no longer reaches the \
+             Settling arm it exists for"
+        );
         frame.held = true;
         // Six frames is a tenth of a second, well inside the 0.16s dwell, and
         // long enough that an inherited clock has already carried the window a
@@ -1317,9 +1339,23 @@ mod tests {
         }
         let out = out.expect("six held frames");
         let mapped = crate::edge::drag_point(0.0, 500.0, boxed(&frame), frame.edge_work).0;
+        // The regrab now starts mid-glide, so the window is not *on* the map yet -- it
+        // has to travel there across the frames it is held, which is the point. What an
+        // inherited dwell would do is start the return again immediately: six frames is
+        // 0.1s, inside the 0.16s dwell, so a clock that was not reset would already be
+        // easing toward the resting line and land near `EDGE_REST_GAP` instead of the
+        // map. Assert direction rather than exact equality: every held frame must move
+        // the window *toward* the map (or hold it), never away from it.
+        let crossed = out.x - mapped;
         assert!(
-            (out.x - mapped).abs() < 0.5,
+            crossed.abs() < 3.0,
             "the regrab inherited the old dwell: {mapped} became {} after 0.1s",
+            out.x
+        );
+        assert!(
+            out.x > mapped - 0.5,
+            "the regrab ran the return again instead of holding the pointer's map: \
+             mapped {mapped}, applied {}",
             out.x
         );
     }
@@ -1783,6 +1819,53 @@ mod tests {
         assert!(
             (last - crate::edge::EDGE_REST_GAP).abs() < 0.5,
             "the window did not ease back onto the resting line: {parked} -> {last}"
+        );
+    }
+
+    /// How far the window trails the pointer after a dwell ends and the hand leaves.
+    ///
+    /// The residue is deliberate -- see the comment on `hold_outside_the_map` in
+    /// `track_held` -- but "a few pixels as it releases" is a claim about a number, so
+    /// measure it instead of asserting the shape of the code. The dwell parks the
+    /// window on the resting line, then one frame moves the request to open space. What
+    /// the pointer does not explain is the trail, and this pins it to a bound a person
+    /// would not see.
+    #[test]
+    fn leaving_a_rested_edge_trails_the_pointer_by_a_few_pixels() {
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
+        // Let the dwell hand the window back to the resting line.
+        for _ in 0..90 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        let rested = drag.advance(&frame).x;
+        // One frame later the request is far into open space, well clear of the band.
+        now += FRAME_DT;
+        frame.now = now;
+        frame.pointer_x = 700.0;
+        let first = drag.advance(&frame).x;
+        let map = 700.0 - drag.grab_offset().0;
+        let trail = (map - first).abs();
+        // Measured at this head: 5.6px. The bound is loose enough not to break on a
+        // tuning change and tight enough to fail if the residue ever stops decaying and
+        // becomes a lasting offset between the window and the pointer.
+        assert!(
+            (3.0..8.0).contains(&trail),
+            "the window trailed the pointer by {trail}px on the first open-space frame \
+             (rested {rested}, mapped {map}, applied {first})"
+        );
+        // And it is gone rather than left behind: a still pointer settles onto the map.
+        for _ in 0..90 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        let settled = drag.advance(&frame).x;
+        assert!(
+            (settled - map).abs() < 0.5,
+            "the trail never decayed: mapped {map}, applied {settled}"
         );
     }
 

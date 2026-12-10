@@ -10,9 +10,14 @@
 //! paint, displaced along its own inward and outward normals. Three properties make it
 //! usable on all three renderers:
 //!
-//! - It is a `Vec<(f64, f64)>` in the layout's own coordinate space, so a renderer
-//!   walks it with the path primitives it already has. No renderer learns a new curve
-//!   API, and none of them invents its own motion.
+//! - It is a run of `(f64, f64)` points in the layout's own coordinate space, so a
+//!   renderer walks it with the path primitives it already has. No renderer learns a new
+//!   curve API, and none of them invents its own motion. It is *not* a `Vec`: `Contour`
+//!   holds a fixed `[(f64, f64); CONTOUR_SAMPLES]` plus a length, so building one
+//!   allocates nothing and `tests/frame_path_allocations.rs` can assert that across a
+//!   whole gesture. This said `Vec<(f64, f64)>` long after the storage changed, and a
+//!   doc claiming an allocation the code no longer makes is the kind of thing a reader
+//!   then optimises around.
 //! - The sample count is fixed, so the per-frame cost is flat. Every sample is one
 //!   closed-form ray cast, with no iteration.
 //! - At rest the displacement is exactly zero, so the contour *is* the capsule the
