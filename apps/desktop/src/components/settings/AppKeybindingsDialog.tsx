@@ -240,6 +240,7 @@ export const AppKeybindingsDialog = () => {
             <Stack
               direction="row"
               sx={{
+                display: { xs: "none", sm: "flex" },
                 justifyContent: "space-between",
                 px: 1,
                 mb: 1,
@@ -359,9 +360,11 @@ const AppKeybindingRow = ({
       sx={{ backgroundColor: "level1", mb: 1, borderRadius: 1, px: 1.5, py: 1 }}
     >
       <Stack
-        direction="row"
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1}
+        useFlexGap
         sx={{
-          alignItems: "center",
+          alignItems: { xs: "stretch", sm: "center" },
           justifyContent: "space-between",
         }}
       >
@@ -403,7 +406,7 @@ const AppKeybindingRow = ({
         <Stack
           spacing={0.5}
           sx={{
-            alignItems: "flex-end",
+            alignItems: { xs: "stretch", sm: "flex-end" },
             flexShrink: 0,
           }}
         >
@@ -445,9 +448,11 @@ const AppKeybindingRow = ({
       </Stack>
       {showPasteKeybind && (
         <Stack
-          direction="row"
+          direction={{ xs: "column", sm: "row" }}
+          spacing={0.5}
+          useFlexGap
           sx={{
-            alignItems: "center",
+            alignItems: { xs: "stretch", sm: "center" },
             justifyContent: "space-between",
             mt: 1,
           }}

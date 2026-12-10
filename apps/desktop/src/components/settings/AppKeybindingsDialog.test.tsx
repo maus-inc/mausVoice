@@ -61,11 +61,19 @@ it("names default and per-app insertion controls, including the typing branches"
     );
     // jsdom does not apply media queries, so inspect the MUI-emitted rules for
     // each actual row; browser checks cover the resulting layout at each size.
-    for (const text of ["Default insertion method", "Default paste binding"]) {
-      const label = [...dialog.querySelectorAll("p")].find(
-        (element) => element.textContent === text,
-      )!;
-      const row = label.parentElement!.parentElement!;
+    const paragraphs = [...dialog.querySelectorAll("p")];
+    const label = (text: string) =>
+      paragraphs.find((element) => element.textContent === text)!;
+    const pasteControl = dialog.querySelector(
+      '[role="combobox"][aria-label="Paste binding for Notion"]',
+    )!;
+    const rows = [
+      label("Default insertion method").parentElement!.parentElement!,
+      label("Default paste binding").parentElement!.parentElement!,
+      label("Notion").parentElement!.parentElement!,
+      pasteControl.parentElement!.parentElement!,
+    ];
+    for (const row of rows) {
       const rules = [...document.styleSheets].flatMap((sheet) =>
         [...sheet.cssRules].flatMap((rule) =>
           rule instanceof CSSMediaRule
