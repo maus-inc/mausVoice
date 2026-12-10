@@ -2860,7 +2860,6 @@ fn initial_state(
         long_press_origin_x: Cell::new(0.0),
         long_press_origin_y: Cell::new(0.0),
         dragging: Cell::new(false),
-        drag_requested: Cell::new((f64::NAN, f64::NAN)),
         drag_edge_contact: Cell::new(rust_pill_shared::boundary::EdgeContact::NONE),
         drag_cancelled: Cell::new(false),
         drag_cursor_x: Cell::new(0.0),
@@ -3277,11 +3276,6 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
         held: dragging,
         reduced_motion: reduced_motion(),
     });
-    // Keep the pointer's own request before the applied origin is the only trace
-    // of it. Screen-edge pressure is the gap between this and where the window was
-    // allowed to go; the applied origin has already been eased onto the resting
-    // line, so reading pressure back from it reports zero at full press.
-    state.drag_requested.set(output.requested);
     // Both the request and the clamp are window origins, but the thing pressing the
     // edge is the pill drawn inside the window. Feeding the origin in as if it were
     // the pill's top-left measures a rectangle the clamp never described: the

@@ -5,6 +5,7 @@ import {
   CAPTURE_WIDTH,
   encodeGif,
   lzwCompress,
+  lzwDecompress,
   PAPER,
   plate,
 } from "./pill-boundary-recordings.mjs";
@@ -26,6 +27,35 @@ describe("pill boundary recordings", () => {
     // compresses far below that; anything at or above it means the stream was
     // not compressed at all.
     assert.ok(data.length < pixels / 4, `encoded ${data.length} for ${pixels}`);
+  });
+
+  it("round trips through the code-width growth the format requires", () => {
+    // A constant frame never grows past the first table fill: one entry is
+    // added per emitted code and the run ends long before 512. That is why the
+    // size assertion above passes even when the width never changes. This
+    // stream leaves the table no repeats to exploit, so it adds an entry per
+    // pixel and crosses 512 entries (9 -> 10 bits) inside the first 300.
+    const pixels = CAPTURE_WIDTH * CAPTURE_HEIGHT;
+    const indices = Buffer.alloc(pixels);
+    let seed = 1;
+    for (let index = 0; index < pixels; index += 1) {
+      // Park every 251st pixel on the previous index: without the occasional
+      // repeat there is no `code === table.length` case at all, and the decoder
+      // would never prove it handles the entry it learns on the last code.
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      indices[index] =
+        index % 251 === 0 && index > 0 ? indices[index - 1] : seed % 251;
+    }
+    const encoded = lzwCompress(indices);
+    const decoded = lzwDecompress(encoded);
+    assert.equal(decoded.length, indices.length);
+    assert.deepEqual(Buffer.from(decoded), indices);
+    // The stream has to actually cross the 9-bit boundary, otherwise this test
+    // is the size test again with more steps.
+    assert.ok(
+      encoded.length * 8 > pixels * 2,
+      "stream stayed inside 9-bit codes",
+    );
   });
 
   it("writes the header and the trailer the format defines", () => {

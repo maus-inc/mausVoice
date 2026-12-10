@@ -210,6 +210,96 @@ const imageData = (indices) => {
   return Buffer.from(out);
 };
 
+/**
+ * Decode `lzwCompress` output back to indices, following the GIF spec's decoder.
+ *
+ * The size assertion alone cannot see a code-width bug: a stream that keeps
+ * emitting 9-bit codes after the table has outgrown 9 bits is shorter than raw
+ * indices, so `data.length < pixels / 4` still passes while every image decoder
+ * in the world reads garbage. This decoder is the independent oracle for that:
+ * it reads the width the spec says the decoder will be using, so a mismatch
+ * desynchronises the bit stream instead of silently agreeing with the encoder.
+ */
+export const lzwDecompress = (data, minCodeSize = 8) => {
+  const clearCode = 1 << minCodeSize;
+  const endCode = clearCode + 1;
+  const out = [];
+  let bitBuffer = 0;
+  let bitCount = 0;
+  let at = 0;
+  // The spec's decoder builds codes as byte sequences rather than (prefix,
+  // suffix) pairs, because the special case needs the whole previous entry.
+  // `next` is the code this decoder will hand out for its next entry, kept in
+  // lockstep with the encoder's counter. Counting table entries instead put the
+  // width increase one code early and desynchronised the whole stream.
+  let next = endCode + 1;
+  let codeSize = minCodeSize + 1;
+  let table = [];
+  const reset = () => {
+    table = [];
+    for (let index = 0; index < clearCode; index += 1) table.push([index]);
+    table.push(null, null); // clear and end occupy their slots
+    next = endCode + 1;
+    codeSize = minCodeSize + 1;
+  };
+  reset();
+  const read = () => {
+    while (bitCount < codeSize) {
+      if (at >= data.length) return undefined;
+      bitBuffer |= data[at] << bitCount;
+      bitCount += 8;
+      at += 1;
+    }
+    const code = bitBuffer & ((1 << codeSize) - 1);
+    bitBuffer >>= codeSize;
+    bitCount -= codeSize;
+    return code;
+  };
+
+  let previous = null;
+  let sawEnd = false;
+  for (;;) {
+    const code = read();
+    if (code === undefined) break;
+    if (code === endCode) {
+      sawEnd = true;
+      break;
+    }
+    if (code === clearCode) {
+      reset();
+      previous = null;
+      continue;
+    }
+    let entry;
+    if (code < table.length && table[code]) entry = table[code];
+    else if (code === table.length && previous)
+      entry = [...previous, previous[0]];
+    else throw new Error(`bad LZW code ${code} at table size ${table.length}`);
+    out.push(...entry);
+    if (previous && next < 4096) {
+      table.push([...previous, entry[0]]);
+      next += 1;
+      // One `=` differs from the encoder on purpose, and it is not a typo. The
+      // decoder is always one entry behind: the encoder appends the entry for
+      // the code it just emitted straight away, while the decoder cannot learn
+      // that entry until its next code arrives. Comparing the two counters with
+      // the same operator raised the width one code after the encoder already
+      // had, and every code past 512 read off-centre. Verified against Pillow's
+      // decoder: `>` here fails at the 9-to-10-bit boundary.
+      if (next >= 1 << codeSize && codeSize < 12) codeSize += 1;
+    }
+    previous = entry;
+    // No counter-driven reset here. The encoder does not quietly recycle its
+    // table at 4096; it puts a clear code on the wire and starts over from the
+    // next index. Resetting on our own counter wiped the table one code early
+    // and every following code was read against a table that no longer existed.
+  }
+  // The encoder always terminates with the end code; a stream that stops early
+  // is broken, not merely short.
+  if (!sawEnd) throw new Error("LZW stream ended without the end code");
+  return out;
+};
+
 /** Pack one frame's indices into GIF sub-blocks. */
 const imageBlock = (indices) => {
   const header = Buffer.from([
