@@ -1111,7 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "Não foi possível copiar alguns ícones de aplicativos.",
   "some_local_transcription_model_files_could_not_be_copied": "Não foi possível copiar alguns arquivos de modelos locais de transcrição.",
   "some_saved_audio_recordings_could_not_be_copied": "Não foi possível copiar algumas gravações de áudio salvas.",
-  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "Não foi possível restaurar algumas chaves salvas. Abra as Configurações para inseri-las novamente.",
+  "some_stored_keys_could_not_be_restored_issues_open_settings": "Não foi possível restaurar algumas chaves salvas: {issues}. Abra as Configurações para inseri-las novamente.",
   "something_went_wrong": "Algo deu errado:",
   "speaches_url": "URL de Discursos",
   "speed": "Velocidade",

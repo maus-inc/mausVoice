@@ -1111,7 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "部分应用图标资源无法复制。",
   "some_local_transcription_model_files_could_not_be_copied": "部分本地转录模型文件无法复制。",
   "some_saved_audio_recordings_could_not_be_copied": "部分已保存的音频录音无法复制。",
-  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "部分已保存的密钥无法恢复。请打开设置重新输入。",
+  "some_stored_keys_could_not_be_restored_issues_open_settings": "部分已保存的密钥无法恢复：{issues}。请打开设置重新输入。",
   "something_went_wrong": "出现错误：",
   "speaches_url": "speaches URL",
   "speed": "速度",

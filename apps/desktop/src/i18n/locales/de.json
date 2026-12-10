@@ -1111,7 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "Einige App-Symbol-Dateien konnten nicht kopiert werden.",
   "some_local_transcription_model_files_could_not_be_copied": "Einige lokale Transkriptionsmodelldateien konnten nicht kopiert werden.",
   "some_saved_audio_recordings_could_not_be_copied": "Einige gespeicherte Audioaufnahmen konnten nicht kopiert werden.",
-  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "Einige gespeicherte Schlüssel konnten nicht wiederhergestellt werden. Öffnen Sie die Einstellungen, um sie erneut einzugeben.",
+  "some_stored_keys_could_not_be_restored_issues_open_settings": "Einige gespeicherte Schlüssel konnten nicht wiederhergestellt werden: {issues}. Öffnen Sie die Einstellungen, um sie erneut einzugeben.",
   "something_went_wrong": "Etwas ist schiefgelaufen:",
   "speaches_url": "Reden-URL",
   "speed": "Geschwindigkeit",

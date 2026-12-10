@@ -29,15 +29,15 @@ vi.mock("./log.utils", () => ({
 }));
 
 vi.mock("../actions/toast.actions", () => ({
-  showToast: async (...args: unknown[]) => {
-    mocks.showToast(...args);
-  },
+  showToast: (...args: unknown[]) => mocks.showToast(...args),
 }));
 
 vi.mock("../i18n/intl", () => ({
   getIntl: () => ({
-    formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-      defaultMessage,
+    formatMessage: (
+      { defaultMessage }: { defaultMessage: string },
+      values?: { issues?: string },
+    ) => defaultMessage.replace("{issues}", values?.issues ?? ""),
   }),
 }));
 
@@ -59,6 +59,7 @@ describe("backup restore startup recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.showToast.mockResolvedValue(undefined);
     mocks.hasPendingBrowserSnapshot.mockReturnValue(false);
     vi.useFakeTimers();
   });
@@ -90,11 +91,33 @@ describe("backup restore startup recovery", () => {
     mocks.recoverPendingRestore.mockResolvedValue("none");
 
     await recoverPendingRestoreAtStartup();
+    await Promise.resolve();
 
     expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(mocks.showToast.mock.calls[0][0].message).toContain(
+      "OpenAI API key could not be decrypted.",
+    );
     expect(
       localStorage.getItem("__mausvoice-restore-credential-notice"),
     ).toBeNull();
+  });
+
+  it("keeps the credential notice when the toast fails", async () => {
+    localStorage.setItem(
+      "__mausvoice-restore-credential-notice",
+      JSON.stringify(["OpenAI API key could not be decrypted."]),
+    );
+    vi.stubGlobal("window", { location: { reload: vi.fn() } });
+    mocks.recoverPendingRestore.mockResolvedValue("none");
+    mocks.showToast.mockRejectedValueOnce(new Error("toast failed"));
+
+    await recoverPendingRestoreAtStartup();
+    await Promise.resolve();
+
+    expect(mocks.logError).toHaveBeenCalled();
+    expect(
+      localStorage.getItem("__mausvoice-restore-credential-notice"),
+    ).not.toBeNull();
   });
 
   it("restores a browser snapshot left by a failed rollback", async () => {

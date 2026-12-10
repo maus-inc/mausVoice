@@ -1111,7 +1111,7 @@
   "some_app_icon_assets_could_not_be_copied": "Some app icon assets could not be copied.",
   "some_local_transcription_model_files_could_not_be_copied": "Some local transcription model files could not be copied.",
   "some_saved_audio_recordings_could_not_be_copied": "Some saved audio recordings could not be copied.",
-  "some_stored_keys_could_not_be_restored_open_settings_to_ente": "Some stored keys could not be restored. Open Settings to enter them again.",
+  "some_stored_keys_could_not_be_restored_issues_open_settings": "Some stored keys could not be restored: {issues}. Open Settings to enter them again.",
   "something_went_wrong": "Something went wrong.",
   "speaches_url": "Speaches URL",
   "speed": "Speed",

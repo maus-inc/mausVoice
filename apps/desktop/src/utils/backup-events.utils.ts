@@ -90,7 +90,6 @@ const readRestoreCredentialNotice = (): string[] => {
   try {
     const raw = localStorage.getItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
     if (!raw) return [];
-    localStorage.removeItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((issue): issue is string => typeof issue === "string");
@@ -100,18 +99,32 @@ const readRestoreCredentialNotice = (): string[] => {
   }
 };
 
+const clearRestoreCredentialNotice = (): void => {
+  try {
+    localStorage.removeItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
+  } catch (error) {
+    getLogger().error("Failed to clear the restore credential notice", error);
+  }
+};
+
 const showRestoreCredentialNotice = (): void => {
-  if (readRestoreCredentialNotice().length === 0) return;
+  const issues = readRestoreCredentialNotice();
+  if (issues.length === 0) return;
   void showToast({
-    message: getIntl().formatMessage({
-      defaultMessage:
-        "Some stored keys could not be restored. Open Settings to enter them again.",
-    }),
+    message: getIntl().formatMessage(
+      {
+        defaultMessage:
+          "Some stored keys could not be restored: {issues}. Open Settings to enter them again.",
+      },
+      { issues: issues.join("; ") },
+    ),
     toastType: "error",
     duration: 10_000,
-  }).catch((error) => {
-    getLogger().error("Failed to show the restore credential notice", error);
-  });
+  })
+    .then(clearRestoreCredentialNotice)
+    .catch((error) => {
+      getLogger().error("Failed to show the restore credential notice", error);
+    });
 };
 
 const finishBrowserState = (outcome: string): boolean => {
