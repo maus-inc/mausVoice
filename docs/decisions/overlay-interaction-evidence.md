@@ -975,3 +975,20 @@ returned focus to the opener. No new key combination was recorded.
 show both flows. The insertion-menu GIF passed the capture validator, including
 caption OCR and both click-position checks; its twelve sampled frames and named
 stills were inspected. Earlier Style hotkeys captures failed caption OCR; a later [400px preview GIF](https://github.com/maus-inc/mausVoice/raw/a541772f52ad1d6808ebafc479ce98da2aa2cc49/docs/assets/437-style-interaction/style-hotkeys.gif) passed caption and click-position checks. Its sampled frames, caption strip and open, recording and cancelled stills were inspected. It shows the stacked layout and cancelling recording, not saving a hotkey. These browser captures are not native Tauri verification.
+
+## Per-app typing-speed value bubble
+
+A further keyboard check in the browser preview found that the active 39ms
+value bubble covered the default-speed switch. The typing-speed track now leaves
+space for that bubble. With verified light and dark schemes at 360 × 380 and
+800 × 600, the bubble and switch rectangles overlapped in all four old-layout
+cases and were disjoint in all four adjusted cases. [Before and after
+screenshots](https://github.com/maus-inc/mausVoice/tree/6220d94015fe96268901ca0cc18d8aba8dfc4cac/docs/assets/437-typing-clearance)
+show the focused slider; narrow screenshots are scrolled to the control.
+Home, End and Left produced 1, 40 and 39ms respectively. Enabling the default
+switch hid the custom control; disabling it again initialized it to the 5ms
+preview default, matching the existing null/default implementation. These are
+preview interactions, not native persistence or typing verification. The
+focused unit test failed when the spacing was removed and passed when restored;
+the browser rectangle check is the evidence for actual bubble clearance. A GIF
+of this particular change has not been captured.
