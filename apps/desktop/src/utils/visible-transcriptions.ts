@@ -80,6 +80,8 @@ const withSessionOnlyRows = (
   return merged;
 };
 
+let latestRefreshRequestSeq = 0;
+
 /** Apply a list only if no deletion changed while it was being loaded. */
 export const refreshVisibleTranscriptions = async (
   isCurrent: () => boolean,
@@ -88,6 +90,13 @@ export const refreshVisibleTranscriptions = async (
   if (!isCurrent() || isLocalDataClearRequested()) {
     return;
   }
+  const requestSeq = ++latestRefreshRequestSeq;
+  const isStillCurrent = () =>
+    isCurrent() &&
+    !isLocalDataClearRequested() &&
+    getLocalDataClearGeneration() === generation &&
+    requestSeq === latestRefreshRequestSeq;
+
   produceAppState((draft) => {
     // Only mark loading before the first successful hydration. Once the list
     // has settled (`status === "success"`), even a zero-row History view must
@@ -98,16 +107,11 @@ export const refreshVisibleTranscriptions = async (
     }
   });
   try {
-    while (isCurrent() && !isLocalDataClearRequested()) {
+    while (isStillCurrent()) {
       const revision = getTranscriptionDeletionRevision();
       const before = getAppState().transcriptionById;
       const rows = await getTranscriptionRepo().listTranscriptions();
-      if (
-        !isCurrent() ||
-        isLocalDataClearRequested() ||
-        getLocalDataClearGeneration() !== generation
-      )
-        return;
+      if (!isStillCurrent()) return;
       if (revision !== getTranscriptionDeletionRevision()) continue;
       const visible = rows.filter(
         (row) => !isTranscriptionPendingDelete(row.id),
@@ -130,11 +134,7 @@ export const refreshVisibleTranscriptions = async (
       return;
     }
   } catch (error) {
-    if (
-      isCurrent() &&
-      !isLocalDataClearRequested() &&
-      getLocalDataClearGeneration() === generation
-    ) {
+    if (isStillCurrent()) {
       produceAppState((draft) => {
         if (draft.transcriptions.status !== "success") {
           draft.transcriptions.status = "error";

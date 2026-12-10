@@ -1,43 +1,120 @@
 import { useCallback, useEffect, useRef } from "react";
 import { resumeAllInterruptedPostProcessEditRetries } from "../../actions/transcriptions.actions";
 import { refreshCurrentUser } from "../../actions/user.actions";
-import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 import { getDailyActivityRepo } from "../../repos";
 import { produceAppState } from "../../store";
 import { getActivityDateRange } from "../../utils/activity-grid.utils";
-import { getLogger } from "../../utils/log.utils";
 import { subscribeToDailyActivityChanges } from "../../utils/daily-activity.events";
+import { subscribeToDesktopResume } from "../../utils/desktop-lifecycle";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
 } from "../../utils/local-data-write-gate";
+import { getLogger } from "../../utils/log.utils";
+import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 
 type HomeSideEffectsProps = {
   today: Date;
 };
 
 const useRefreshCurrentUser = () => {
-  const pendingRef = useRef(false);
+  const pendingRef = useRef<{
+    promise: Promise<void>;
+    clearGeneration: number;
+  } | null>(null);
 
-  return useCallback(async () => {
-    if (pendingRef.current) return;
-    pendingRef.current = true;
-    try {
-      await refreshCurrentUser();
-    } finally {
-      pendingRef.current = false;
+  return useCallback(() => {
+    const clearGeneration = getLocalDataClearGeneration();
+    if (pendingRef.current?.clearGeneration === clearGeneration) {
+      return pendingRef.current.promise;
     }
+    const promise = refreshCurrentUser().finally(() => {
+      if (pendingRef.current?.promise === promise) {
+        pendingRef.current = null;
+      }
+    });
+    pendingRef.current = { promise, clearGeneration };
+    return promise;
   }, []);
 };
 
 export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
   const refresh = useRefreshCurrentUser();
+  const mountedRef = useRef(true);
   const activityRequestRef = useRef(0);
+  const userAndTranscriptionsPromiseRef = useRef<{
+    promise: Promise<void>;
+    clearGeneration: number;
+  } | null>(null);
+  const resumePromiseRef = useRef<{
+    promise: Promise<void>;
+    rangeKey: string;
+    clearGeneration: number;
+  } | null>(null);
+  const previousRangeKeyRef = useRef<string | null>(null);
   const { startDate, endDate } = getActivityDateRange(today);
+  const rangeKey = `${startDate}:${endDate}`;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      userAndTranscriptionsPromiseRef.current = null;
+      resumePromiseRef.current = null;
+    };
+  }, []);
+
+  const refreshUserAndTranscriptions = useCallback(() => {
+    const clearGeneration = getLocalDataClearGeneration();
+    if (!mountedRef.current || isLocalDataClearRequested()) {
+      return Promise.resolve();
+    }
+    if (
+      userAndTranscriptionsPromiseRef.current?.clearGeneration ===
+      clearGeneration
+    ) {
+      return userAndTranscriptionsPromiseRef.current.promise;
+    }
+    const isActive = () =>
+      mountedRef.current &&
+      clearGeneration === getLocalDataClearGeneration() &&
+      !isLocalDataClearRequested();
+
+    const promise = Promise.all([
+      refresh(),
+      refreshVisibleTranscriptions(isActive),
+    ])
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        if (isActive()) {
+          getLogger().warning("Failed to refresh home data", error);
+        }
+      })
+      .finally(() => {
+        if (userAndTranscriptionsPromiseRef.current?.promise === promise) {
+          userAndTranscriptionsPromiseRef.current = null;
+        }
+      });
+
+    userAndTranscriptionsPromiseRef.current = { promise, clearGeneration };
+    return promise;
+  }, [refresh]);
+
+  const isActivityRequestCurrent = useCallback(
+    (requestId: number, clearGeneration: number) =>
+      mountedRef.current &&
+      activityRequestRef.current === requestId &&
+      clearGeneration === getLocalDataClearGeneration() &&
+      !isLocalDataClearRequested(),
+    [],
+  );
 
   const loadDailyActivity = useCallback(async () => {
     const requestId = ++activityRequestRef.current;
     const clearGeneration = getLocalDataClearGeneration();
+    if (!mountedRef.current || isLocalDataClearRequested()) {
+      return;
+    }
     produceAppState((draft) => {
       if (draft.home.dailyActivityStatus !== "success") {
         draft.home.dailyActivityStatus = "loading";
@@ -48,11 +125,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
         startDate,
         endDate,
       );
-      if (
-        activityRequestRef.current !== requestId ||
-        clearGeneration !== getLocalDataClearGeneration() ||
-        isLocalDataClearRequested()
-      ) {
+      if (!isActivityRequestCurrent(requestId, clearGeneration)) {
         return;
       }
       produceAppState((draft) => {
@@ -60,11 +133,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
         draft.home.dailyActivityStatus = "success";
       });
     } catch (error) {
-      if (
-        activityRequestRef.current !== requestId ||
-        clearGeneration !== getLocalDataClearGeneration() ||
-        isLocalDataClearRequested()
-      ) {
+      if (!isActivityRequestCurrent(requestId, clearGeneration)) {
         return;
       }
       getLogger().warning(`Failed to load daily activity: ${error}`);
@@ -72,39 +141,77 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
         draft.home.dailyActivityStatus = "error";
       });
     }
-  }, [startDate, endDate]);
+  }, [startDate, endDate, isActivityRequestCurrent]);
+
+  const refreshOnResume = useCallback(() => {
+    const clearGeneration = getLocalDataClearGeneration();
+    if (!mountedRef.current || isLocalDataClearRequested()) {
+      return Promise.resolve();
+    }
+    const existing = resumePromiseRef.current;
+    if (
+      existing &&
+      existing.rangeKey === rangeKey &&
+      existing.clearGeneration === clearGeneration
+    ) {
+      return existing.promise;
+    }
+
+    const promise = Promise.all([
+      refreshUserAndTranscriptions(),
+      loadDailyActivity(),
+    ])
+      .then(() => undefined)
+      .finally(() => {
+        if (resumePromiseRef.current?.promise === promise) {
+          resumePromiseRef.current = null;
+        }
+      });
+
+    resumePromiseRef.current = {
+      promise,
+      rangeKey,
+      clearGeneration,
+    };
+    return promise;
+  }, [refreshUserAndTranscriptions, loadDailyActivity, rangeKey]);
 
   useEffect(() => {
-    let current = true;
-    void Promise.all([
-      refresh(),
-      refreshVisibleTranscriptions(() => current),
-    ]).catch((error: unknown) => {
-      getLogger().warning("Failed to refresh home data", error);
-    });
+    void refreshUserAndTranscriptions();
     // Same handoff as the History page: a claim written before a restart has no
     // process behind it, so the first surface that loads History delivers it.
     // The scan walks every History page, not just the rows loaded above.
     resumeAllInterruptedPostProcessEditRetries();
-    return () => {
-      current = false;
-    };
-  }, [refresh]);
+  }, [refreshUserAndTranscriptions]);
 
   useEffect(() => {
-    // Activity refreshes only on initial mount, date-range changes, or explicit
-    // mutation events, never on incidental window focus/visibility transitions
-    // (such as title-bar drags or focus switching).
+    const isRangeRollover =
+      previousRangeKeyRef.current !== null &&
+      previousRangeKeyRef.current !== rangeKey;
+    previousRangeKeyRef.current = rangeKey;
+
+    // Activity refreshes on initial mount, date-range rollover, explicit
+    // mutation events, or genuine application resume — never on incidental
+    // window focus or short visibility transitions (such as title-bar drags).
     const unsubscribeActivity = subscribeToDailyActivityChanges(() => {
       void loadDailyActivity();
     });
     void loadDailyActivity();
+    if (isRangeRollover) {
+      void refreshUserAndTranscriptions();
+    }
 
     return () => {
       activityRequestRef.current += 1;
       unsubscribeActivity();
     };
-  }, [loadDailyActivity]);
+  }, [loadDailyActivity, rangeKey, refreshUserAndTranscriptions]);
+
+  useEffect(() => {
+    return subscribeToDesktopResume(() => {
+      void refreshOnResume();
+    });
+  }, [refreshOnResume]);
 
   return null;
 };

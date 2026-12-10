@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   listActivity: vi.fn(),
   listTranscriptions: vi.fn(),
   warning: vi.fn(),
+  isTauri: false,
+  listen: vi.fn(),
+  clearRequested: false,
+  clearGeneration: 0,
 }));
 
 vi.mock("../../actions/user.actions", () => ({
@@ -29,9 +33,36 @@ vi.mock("../../repos", () => ({
 vi.mock("../../utils/log.utils", () => ({
   getLogger: () => ({ warning: mocks.warning }),
 }));
+vi.mock("../../utils/env.utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/env.utils")>();
+  return {
+    ...actual,
+    isTauriRuntime: () => mocks.isTauri,
+  };
+});
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: mocks.listen,
+}));
+vi.mock("../../utils/local-data-write-gate", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/local-data-write-gate")>();
+  return {
+    ...actual,
+    isLocalDataClearRequested: () => mocks.clearRequested,
+    getLocalDataClearGeneration: () => mocks.clearGeneration,
+  };
+});
 
 import { HomeSideEffects } from "./HomeSideEffects";
+import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { getActivityDateRange } from "../../utils/activity-grid.utils";
+import {
+  DESKTOP_RESUME_EVENT,
+  EXTENDED_INACTIVITY_RESUME_MS,
+  SUSPEND_GAP_THRESHOLD_MS,
+  SUSPEND_HEARTBEAT_INTERVAL_MS,
+  notifyDesktopResume,
+} from "../../utils/desktop-lifecycle";
 
 ensureUiHarness();
 
@@ -64,6 +95,9 @@ describe("HomeSideEffects daily activity refresh", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isTauri = false;
+    mocks.clearRequested = false;
+    mocks.clearGeneration = 0;
     setVisibilityState("visible");
     mocks.refresh.mockResolvedValue();
     mocks.listTranscriptions.mockResolvedValue([]);
@@ -77,6 +111,7 @@ describe("HomeSideEffects daily activity refresh", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     act(() => root.unmount());
     container.remove();
     setVisibilityState("visible");
@@ -112,6 +147,7 @@ describe("HomeSideEffects daily activity refresh", () => {
     await mount();
     mocks.listActivity.mockClear();
     mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
 
     await act(async () => {
       window.dispatchEvent(new Event("blur"));
@@ -127,6 +163,7 @@ describe("HomeSideEffects daily activity refresh", () => {
 
     expect(mocks.listActivity).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.listTranscriptions).not.toHaveBeenCalled();
     expect(getAppState().home.dailyActivityStatus).toBe("success");
   });
 
@@ -399,5 +436,298 @@ describe("HomeSideEffects daily activity refresh", () => {
       await Promise.resolve();
     });
     expect(mocks.listActivity).not.toHaveBeenCalled();
+  });
+
+  it("refreshes user stats, recent transcriptions, and daily activity on native desktop_resume", async () => {
+    mocks.isTauri = true;
+    let nativeResumeHandler: (() => void) | null = null;
+    const unlisten = vi.fn();
+    mocks.listen.mockImplementationOnce(
+      async (event: string, handler: () => void) => {
+        if (event === DESKTOP_RESUME_EVENT) {
+          nativeResumeHandler = handler;
+        }
+        return unlisten;
+      },
+    );
+
+    await mount();
+    expect(nativeResumeHandler).not.toBeNull();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    const resumedRow = {
+      ...sampleTranscription("resumed-row"),
+      transcript: "Persisted while away",
+    };
+    mocks.listTranscriptions.mockResolvedValueOnce([resumedRow]);
+    mocks.listActivity.mockResolvedValueOnce([
+      { localDate: "2026-10-08", wordCount: 84 },
+    ]);
+
+    await act(async () => {
+      nativeResumeHandler!();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([
+      "resumed-row",
+    ]);
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-08", wordCount: 84 },
+    ]);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes on suspend-gap and extended inactivity while ignoring short visibility changes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 8, 12, 0, 0));
+    await mount();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    // Short hidden -> visible transition must not trigger a refresh.
+    setVisibilityState("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.setSystemTime(Date.now() + EXTENDED_INACTIVITY_RESUME_MS - 1_000);
+    setVisibilityState("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.listTranscriptions).not.toHaveBeenCalled();
+    expect(mocks.listActivity).not.toHaveBeenCalled();
+
+    // Extended hidden -> visible inactivity triggers one coordinated refresh.
+    setVisibilityState("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.setSystemTime(Date.now() + EXTENDED_INACTIVITY_RESUME_MS);
+    setVisibilityState("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    // Suspend-gap timer wake triggers another coordinated refresh.
+    vi.setSystemTime(
+      Date.now() + SUSPEND_HEARTBEAT_INTERVAL_MS + SUSPEND_GAP_THRESHOLD_MS,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(SUSPEND_HEARTBEAT_INTERVAL_MS);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes user stats and transcriptions alongside daily activity when local date rolls over", async () => {
+    await mount();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    const nextDay = new Date(2026, 9, 9, 0, 5);
+    await act(async () => {
+      root.render(<HomeSideEffects today={nextDay} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const range = getActivityDateRange(nextDay);
+    expect(mocks.listActivity).toHaveBeenCalledWith(
+      range.startDate,
+      range.endDate,
+    );
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("coalesces overlapping resume signals while allowing subsequent resumes after completion", async () => {
+    await mount();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    let resolveRefresh!: () => void;
+    let resolveTranscriptions!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+
+    mocks.refresh.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    mocks.listTranscriptions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTranscriptions = resolve;
+        }),
+    );
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveActivity = resolve;
+        }),
+    );
+
+    act(() => {
+      notifyDesktopResume("native");
+      notifyDesktopResume("suspend-gap");
+      notifyDesktopResume("inactivity");
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveRefresh();
+      resolveTranscriptions([]);
+      resolveActivity([{ localDate: "2026-10-08", wordCount: 55 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      notifyDesktopResume("native");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(2);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards in-flight resume refreshes when local data is cleared or Home unmounts", async () => {
+    await mount();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    let resolvePreClearRefresh!: () => void;
+    let resolveTranscriptions!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+
+    mocks.refresh.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePreClearRefresh = resolve;
+        }),
+    );
+    mocks.listTranscriptions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTranscriptions = resolve;
+        }),
+    );
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveActivity = resolve;
+        }),
+    );
+
+    act(() => {
+      notifyDesktopResume("native");
+    });
+
+    // Simulate local-data clear beginning while the resume refresh is in flight.
+    mocks.clearRequested = true;
+    mocks.clearGeneration += 1;
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+
+    await act(async () => {
+      resolvePreClearRefresh();
+      resolveTranscriptions([sampleTranscription("pre-clear-row")]);
+      resolveActivity([{ localDate: "2026-10-08", wordCount: 999 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([]);
+    expect(getAppState().home.dailyActivity).toEqual([]);
+
+    // Subsequent resume signals while clear is active must remain blocked.
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+    await act(async () => {
+      notifyDesktopResume("native");
+      await Promise.resolve();
+    });
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.listTranscriptions).not.toHaveBeenCalled();
+    expect(mocks.listActivity).not.toHaveBeenCalled();
+
+    // After clear finishes, resume refreshes recover even if a pre-clear call
+    // were still pending, and still respect unmount.
+    mocks.clearRequested = false;
+    let resolveAfterUnmountTx!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveAfterUnmountActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+    mocks.listTranscriptions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAfterUnmountTx = resolve;
+        }),
+    );
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAfterUnmountActivity = resolve;
+        }),
+    );
+
+    act(() => {
+      notifyDesktopResume("native");
+    });
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    await act(async () => {
+      resolveAfterUnmountTx([sampleTranscription("after-unmount-row")]);
+      resolveAfterUnmountActivity([
+        { localDate: "2026-10-08", wordCount: 123 },
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([]);
+    expect(getAppState().home.dailyActivity).toEqual([]);
   });
 });

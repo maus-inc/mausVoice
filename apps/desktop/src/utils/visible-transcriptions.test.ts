@@ -411,4 +411,38 @@ describe("visible transcription loads", () => {
       "older",
     ]);
   });
+
+  it("ignores stale responses and rejections from superseded refreshes", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const staleSuccess = deferred<Transcription[]>();
+    let rejectStaleFailure!: (reason: Error) => void;
+    const staleFailure = new Promise<Transcription[]>((_, reject) => {
+      rejectStaleFailure = reject;
+    });
+    const latestSuccess = deferred<Transcription[]>();
+
+    mocks.list
+      .mockReturnValueOnce(staleSuccess.promise)
+      .mockReturnValueOnce(staleFailure)
+      .mockReturnValueOnce(latestSuccess.promise);
+
+    const first = refreshVisibleTranscriptions(() => true);
+    const second = refreshVisibleTranscriptions(() => true);
+    const third = refreshVisibleTranscriptions(() => true);
+
+    latestSuccess.resolve([row("latest")]);
+    await third;
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["latest"]);
+    expect(mocks.state.transcriptions.status).toBe("success");
+
+    staleSuccess.resolve([row("stale")]);
+    await first;
+    rejectStaleFailure(new Error("stale failure"));
+    await expect(second).rejects.toThrow("stale failure");
+
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["latest"]);
+    expect(mocks.state.transcriptionById.stale).toBeUndefined();
+    expect(mocks.state.transcriptions.status).toBe("success");
+  });
 });
