@@ -1007,3 +1007,12 @@ not an issue-base build. The [preview GIF](../assets/437-default-typing/default-
 shows selecting simulated typing and activating the slider. Its click-position,
 caption OCR, motion and smoothness checks passed; sampled frames and the subtitle
 strip were inspected.
+
+### Shortcut recorder Tab follow-up
+
+In the browser preview at 800 × 600, Tab from the focused Hold to dictate
+primary recorder moved to its Revert button, a second Tab reached Add another,
+and Shift+Tab returned to Revert, in verified light and dark. This confirms a
+keyboard route out without first cancelling the recording. The preview did not
+exercise the native global key stream, recording a shortcut or persistence; it
+does not establish that native Tab is excluded from recorded combinations.
