@@ -1002,6 +1002,14 @@ fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
                     if let Some(size) = draw_and_present(hwnd, gfx, state) {
                         lost_surface = Some(size);
                     }
+                    // Retire the reduced-motion selector jump only once the gate above
+                    // has read it, so the frame it asked for is actually requested.
+                    // GTK and macOS do this at their own gate; Windows did not, and
+                    // `selector_jumped()` stays true until the blend matches what was
+                    // last drawn -- so the gate reported motion on every tick and the
+                    // pill repainted at frame rate with the selector settled and nothing
+                    // moving. Issue #428 rules that out by name.
+                    state.selector_placement.borrow().note_drawn();
                 }
                 update_edit_overlay(hwnd, state);
             }

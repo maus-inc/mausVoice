@@ -3094,6 +3094,7 @@ mod tests {
         transcript_opacity: f64,
         extra_velocity: f64,
         extra_motion: bool,
+        selector_jumped: bool,
     }
 
     impl VisibleMotion for MotionHost {
@@ -3149,6 +3150,10 @@ mod tests {
             0.0
         }
 
+        fn selector_jumped(&self) -> bool {
+            self.selector_jumped
+        }
+
         fn shape_moving(&self) -> bool {
             false
         }
@@ -3185,6 +3190,32 @@ mod tests {
                 "{name} alone should have asked for a frame"
             );
         }
+    }
+
+    /// A selector that jumped under reduced motion is the only term asking for a frame,
+    /// and it must stop asking once that frame has been drawn.
+    ///
+    /// This is the gate side of `placement`'s jump term. The term is sticky by design --
+    /// it compares the blend with what was last drawn -- so a backend that never retires
+    /// it reports motion on every tick forever: the pill repaints at frame rate with a
+    /// settled selector and nothing moving, which issue #428 rules out by name. GTK and
+    /// macOS retire it at their gate; Windows did not.
+    #[test]
+    fn a_selector_jump_asks_for_one_frame_and_then_stops() {
+        let mut host = MotionHost {
+            selector_jumped: true,
+            ..MotionHost::default()
+        };
+        assert!(
+            visible_motion_is_running(&host),
+            "a reduced-motion jump is the only evidence the selector moved"
+        );
+        // What `note_drawn` does once the frame has been requested.
+        host.selector_jumped = false;
+        assert!(
+            !visible_motion_is_running(&host),
+            "a retired jump must let the gate close again"
+        );
     }
 
     #[test]

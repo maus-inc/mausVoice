@@ -254,14 +254,28 @@ mod tests {
         assert_eq!(surface.scale(), 2.0);
     }
 
-    /// A request that arrives after the rebuild started is newer than the target.
+    /// A request that arrives while the rebuild is in flight is newer than it.
+    ///
+    /// The order here is the whole test. Queuing the 900x500 resize *after*
+    /// `rebuild_succeeded` returned measured nothing: the rebuild had already retired
+    /// everything it was going to, so the assertion passed just as happily against a
+    /// `rebuild_succeeded` that cleared every pending request unconditionally. The
+    /// resize has to be in flight when the rebuild completes, at the size the rebuild
+    /// actually took, and the survivor has to be the one asked for next.
     #[test]
     fn a_rebuild_does_not_retire_a_newer_request() {
         let mut surface = SurfaceRecovery::default();
         surface.target_lost((600, 300));
-        surface.rebuild_succeeded((600, 300), 1.0);
+        // The size the rebuild is for, captured before a newer request lands -- the
+        // rebuild applied *this* size, and retiring a request it never used is the bug.
+        let rebuilding_at = (600, 300);
         surface.resize_refused((900, 500));
-        assert_eq!(surface.step(), RecoveryStep::Resize((900, 500)));
+        surface.rebuild_succeeded(rebuilding_at, 1.0);
+        assert_eq!(
+            surface.step(),
+            RecoveryStep::Resize((900, 500)),
+            "the rebuild retired a request that arrived after it started"
+        );
     }
 
     /// A failed rebuild keeps the loss, or the pill is stranded with no target.
