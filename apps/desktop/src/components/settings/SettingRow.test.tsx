@@ -237,6 +237,21 @@ describe("SettingRow", () => {
     ).toBe("How long mausVoice waits.");
   });
 
+  it("breaks an unbroken name in a description instead of painting over the control", () => {
+    render(
+      createElement(SettingRow, {
+        settingKey: "local_style_profile",
+        title: "Style to tune",
+        description: `Applies to ${"x".repeat(120)} wherever you use it.`,
+      }),
+    );
+
+    const description = container.querySelector(
+      "#setting-local_style_profile-description",
+    );
+    expect(getComputedStyle(description!).overflowWrap).toBe("break-word");
+  });
+
   it("makes a row with an action one button, and a statement row not a button", () => {
     render(
       createElement(
