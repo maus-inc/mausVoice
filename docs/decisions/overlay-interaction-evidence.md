@@ -924,7 +924,7 @@ failed when the old narrow layouts were restored, then passed with the fix.
 
 [Before and after screenshots](https://github.com/maus-inc/mausVoice/tree/0544a37f750554c3897e5b0a908e7e397acae71d/docs/assets/437-narrow-review)
 show the preview at both sizes and schemes. These are not native Tauri captures;
-GIFs of these changes are still outstanding.
+The insertion and style-hotkey GIFs are linked below.
 
 As a separate synthetic layout probe, the visible DOM text was temporarily
 replaced with a longer French sentence and a 110-character unbroken style name.
@@ -973,6 +973,4 @@ returned focus to the opener. No new key combination was recorded.
 [Preview screenshots](https://github.com/maus-inc/mausVoice/tree/74d3463bddd037f62c4bc648d2ffce11695e7106/docs/assets/437-keyboard-followup)
 show both flows. The insertion-menu GIF passed the capture validator, including
 caption OCR and both click-position checks; its twelve sampled frames and named
-stills were inspected. A separate Style hotkeys GIF was captured but failed the
-caption-text check and was not included; visual screenshots for that change are
-recorded above. These browser captures are not native Tauri verification.
+stills were inspected. Earlier Style hotkeys captures failed caption OCR; a later [400px preview GIF](https://github.com/maus-inc/mausVoice/raw/a541772f52ad1d6808ebafc479ce98da2aa2cc49/docs/assets/437-style-interaction/style-hotkeys.gif) passed caption and click-position checks. Its sampled frames, caption strip and open, recording and cancelled stills were inspected. It shows the stacked layout and cancelling recording, not saving a hotkey. These browser captures are not native Tauri verification.
