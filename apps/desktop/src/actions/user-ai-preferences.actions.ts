@@ -12,6 +12,8 @@ import type {
 import {
   applyLocalProfileTones,
   isLocalProfileTone,
+  markLocalProfileDeletionsPending,
+  settleLocalProfileDeletions,
 } from "../utils/local-style/local-profile-tones.utils";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
 import {
@@ -177,6 +179,7 @@ export const setLocalStyleProfiles = (
       return tone === undefined || isLocalProfileTone(tone);
     }),
   );
+  markLocalProfileDeletionsPending(gone);
   produceAppState((draft) => {
     draft.settings.localStyleProfiles = next;
     // The app assignment is cleared once the removal is stored, by the queued
@@ -201,19 +204,26 @@ export const setLocalStyleProfiles = (
     );
     preferences.localStyleProfiles = JSON.stringify(next);
     clearRemovedToneIds(preferences, gone);
-  }).then(async () => {
-    if (gone.size === 0) return;
-    // The helper shows its own error, and this line records which styles are
-    // still assigned so a report can name them. The profile is already gone, so
-    // the person cannot retry the same deletion; choosing a style on that
-    // target again is the recovery.
-    const cleared = await clearDeletedToneAssignments(gone);
-    if (!cleared) {
-      console.error(
-        `Deleted local styles still assigned to an app target: ${[...gone].join(", ")}`,
-      );
-    }
-  });
+  })
+    .then(async () => {
+      if (gone.size === 0) return;
+      // The helper shows its own error, and this line records which styles are
+      // still assigned so a report can name them. The profile is already gone, so
+      // the person cannot retry the same deletion; choosing a style on that
+      // target again is the recovery.
+      const cleared = await clearDeletedToneAssignments(gone);
+      if (!cleared) {
+        console.error(
+          `Deleted local styles still assigned to an app target: ${[...gone].join(", ")}`,
+        );
+      }
+    })
+    .finally(() => {
+      // The deletion is stored, or the save failed and the profile is back. From
+      // here a sweep may clear the assignment again, which is what the committed
+      // removal means.
+      settleLocalProfileDeletions(gone);
+    });
 };
 
 /**

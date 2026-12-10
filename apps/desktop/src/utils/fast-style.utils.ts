@@ -14,6 +14,7 @@
  *   many chunks as it takes. Nothing here may shorten text.
  */
 
+import { dictionaryTermPattern } from "@maus-inc/utilities";
 import {
   isSpokenNumberWord,
   normalizeSpokenForms,
@@ -221,6 +222,8 @@ export const findChunkCut = (
  */
 type Chunk = {
   text: string;
+  /** Offset of `text` in the input, so spans can be read per chunk. */
+  start: number;
   startsSentence: boolean;
   /** One protected token with no place to cut, so it is left unstyled. */
   indivisible?: boolean;
@@ -345,7 +348,9 @@ export const splitIntoChunks = (
   text: string,
   protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
 ): Chunk[] => {
-  if (text.length <= MAX_INPUT_CHARS) return [{ text, startsSentence: true }];
+  if (text.length <= MAX_INPUT_CHARS) {
+    return [{ text, start: 0, startsSentence: true }];
+  }
 
   const chunks: Chunk[] = [];
   let start = 0;
@@ -354,7 +359,7 @@ export const splitIntoChunks = (
   let startsSentence = true;
   while (start < text.length) {
     if (text.length - start <= MAX_INPUT_CHARS) {
-      chunks.push({ text: text.slice(start), startsSentence });
+      chunks.push({ text: text.slice(start), start, startsSentence });
       break;
     }
     const { end, indivisible, opensSentence } = nextChunkEnd(
@@ -363,7 +368,12 @@ export const splitIntoChunks = (
       start + MAX_INPUT_CHARS,
       protectedSpans,
     );
-    chunks.push({ text: text.slice(start, end), startsSentence, indivisible });
+    chunks.push({
+      text: text.slice(start, end),
+      start,
+      startsSentence,
+      indivisible,
+    });
     startsSentence = opensSentence;
     start = end;
   }
@@ -1339,11 +1349,41 @@ const PROMPT_OPENER_RE = /^(?:hey|hi|hello)\b[,\s]*/i;
 const PROMPT_REQUEST_RE =
   /^(?:can you|could you|would you|please|I need you to|I want you to|I need|I want)\b\s*/i;
 
+/** Whether `[start, end)` sits inside one of the protected spans. */
+const isInsideSpan = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  start: number,
+  end: number,
+): boolean => spans.some((span) => span.start <= start && end <= span.end);
+
+/**
+ * Drops the request framing at the start of a chunk, unless a protected span
+ * covers it. A term the speaker added can be a phrase this style would strip,
+ * and the dictionary outranks the style.
+ */
+const stripPromptFraming = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): string => {
+  let removed = 0;
+  for (const pattern of [PROMPT_OPENER_RE, PROMPT_REQUEST_RE]) {
+    const match = pattern.exec(text.slice(removed));
+    if (!match) continue;
+    // The patterns swallow the separator after the phrase, and a span ends at
+    // the last letter, so the coverage test reads the phrase alone.
+    const phrase = match[0].trimEnd().length;
+    if (isInsideSpan(spans, removed, removed + phrase)) continue;
+    removed += match[0].length;
+  }
+  return removed === 0 ? text : text.slice(removed);
+};
+
 const toPrompt = (
   raw: string,
   isFinal = true,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   let text = prepared
     ? assertWithinChunkSize(raw).trim()
@@ -1352,7 +1392,7 @@ const toPrompt = (
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
   if (startsSentence) {
-    text = text.replace(PROMPT_OPENER_RE, "").replace(PROMPT_REQUEST_RE, "");
+    text = stripPromptFraming(text, spans);
   }
 
   // Every sentence is kept. Condensing the request must not drop a constraint
@@ -1636,6 +1676,7 @@ const applyStyleToChunk = (
   toneId: string,
   position: { isFirst: boolean; isLast: boolean; startsSentence: boolean },
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   switch (toneId) {
     // `POLISHED_TONE_ID` IS the string "default" (`tone.utils.ts:8`), so the
@@ -1672,6 +1713,7 @@ const applyStyleToChunk = (
         position.isLast,
         position.startsSentence,
         prepared,
+        spans,
       );
     case BULLETS_TONE_ID:
       return toBullets(chunk, position.startsSentence, prepared);
@@ -1831,20 +1873,26 @@ const applyToneAcrossChunks = (
 
   const lastIndex = chunks.length - 1;
   return chunks
-    .map((chunk, index) =>
-      chunk.indivisible
-        ? chunk.text
-        : applyStyleToChunk(
-            chunk.text,
-            toneId,
-            {
-              isFirst: index === 0,
-              isLast: index === lastIndex,
-              startsSentence: chunk.startsSentence,
-            },
-            prepared,
-          ),
-    )
+    .map((chunk, index) => {
+      if (chunk.indivisible) return chunk.text;
+      const chunkEnd = chunk.start + chunk.text.length;
+      return applyStyleToChunk(
+        chunk.text,
+        toneId,
+        {
+          isFirst: index === 0,
+          isLast: index === lastIndex,
+          startsSentence: chunk.startsSentence,
+        },
+        prepared,
+        spans
+          .filter((span) => span.start >= chunk.start && span.end <= chunkEnd)
+          .map((span) => ({
+            start: span.start - chunk.start,
+            end: span.end - chunk.start,
+          })),
+      );
+    })
     .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
 };
 
@@ -1959,9 +2007,6 @@ const rewriteOutsideSpans = (
   return parts.join("");
 };
 
-const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
-const REGEX_SPECIAL_REPLACEMENT = String.raw`\$&`;
-
 export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
@@ -1985,30 +2030,30 @@ export const applyDictionaryCasing = (
     .sort((a, b) => b.length - a.length);
   // Lookarounds rather than `\b`: the ASCII word boundary never matched a term
   // that starts or ends in a non-ASCII letter ("Beyoncé"), so those terms were
-  // silently skipped.
-  const termPattern = (term: string): RegExp =>
-    new RegExp(
-      String.raw`(?<![\p{L}\p{N}])${term.replace(REGEX_SPECIALS, REGEX_SPECIAL_REPLACEMENT)}(?![\p{L}\p{N}])`,
-      "giu",
-    );
+  // silently skipped. The pattern is shared with the protected spans.
   const rewrite = (prose: string): string => {
     // Each replacement is the term itself, so every match keeps its length and
     // the ranges stay valid for the whole sweep.
     const claimed: Array<{ start: number; end: number }> = [];
     let out = prose;
     for (const term of candidates) {
-      out = out.replace(termPattern(term), (match, offset: number) => {
-        const start = offset;
-        const end = offset + match.length;
-        // Longest first, so a match that sits inside one already rewritten is a
-        // word from a longer term. Recasing it here was how the path inside a
-        // dictionary address was rewritten by the word it contains.
-        if (claimed.some((range) => range.start <= start && end <= range.end)) {
-          return match;
-        }
-        claimed.push({ start, end });
-        return match === term ? match : term;
-      });
+      out = out.replace(
+        dictionaryTermPattern(term),
+        (match, offset: number) => {
+          const start = offset;
+          const end = offset + match.length;
+          // Longest first, so a match that sits inside one already rewritten is a
+          // word from a longer term. Recasing it here was how the path inside a
+          // dictionary address was rewritten by the word it contains.
+          if (
+            claimed.some((range) => range.start <= start && end <= range.end)
+          ) {
+            return match;
+          }
+          claimed.push({ start, end });
+          return match === term ? match : term;
+        },
+      );
     }
     return out;
   };
@@ -2018,7 +2063,7 @@ export const applyDictionaryCasing = (
   // "iOS" and "GITHUB API" could never become "GitHub API".
   const termSpans = candidates
     .flatMap((term) =>
-      [...text.matchAll(termPattern(term))].map((match) => ({
+      [...text.matchAll(dictionaryTermPattern(term))].map((match) => ({
         start: match.index ?? 0,
         end: (match.index ?? 0) + match[0].length,
       })),

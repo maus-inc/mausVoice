@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn<(value: UserPreferences) => Promise<UserPreferences>>(),
   showError: vi.fn(),
   clearAssignments: vi.fn<(toneIds: ReadonlySet<string>) => Promise<boolean>>(),
+  listTones: vi.fn<() => Promise<Tone[]>>(),
 }));
 vi.mock("./app-target.actions", () => ({
   clearDeletedToneAssignments: mocks.clearAssignments,
@@ -19,6 +20,7 @@ vi.mock("../repos", () => ({
     getUserPreferences: mocks.get,
     setUserPreferences: mocks.save,
   }),
+  getToneRepo: () => ({ listTones: mocks.listTones }),
 }));
 vi.mock("./app.actions", () => ({ showErrorSnackbar: mocks.showError }));
 vi.mock("../utils/log.utils", () => ({
@@ -32,6 +34,7 @@ import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
 } from "./user-ai-preferences.actions";
+import { loadTones } from "./tone.actions";
 
 const profile = {
   id: "profile-1",
@@ -67,6 +70,7 @@ beforeEach(() => {
   mocks.get.mockReset().mockResolvedValue(null);
   mocks.save.mockReset().mockImplementation((value) => Promise.resolve(value));
   mocks.clearAssignments.mockReset().mockResolvedValue(true);
+  mocks.listTones.mockReset().mockResolvedValue([]);
 });
 
 it("clears the selected style when its local profile is deleted", async () => {
@@ -382,4 +386,51 @@ it("stores a built-in override and removes the key when reset", async () => {
     mocks.save.mock.calls.at(-1)?.[0]?.localStyleProfiles ?? "{}",
   );
   expect(persisted.builtIn).toEqual({});
+});
+
+it("keeps an app assignment when a tone read lands during the delete", async () => {
+  const id = localProfileToneId(profile.id);
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
+  setAppState(
+    {
+      ...getAppState(),
+      appTargetById: {
+        "target-1": {
+          id: "target-1",
+          name: "Notes",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          toneId: id,
+          iconPath: null,
+          pasteKeybind: null,
+          insertionMethod: null,
+          typingSpeedMs: null,
+        },
+      },
+    },
+    true,
+  );
+  let failSave: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<UserPreferences>((_resolve, reject) => {
+        failSave = () => reject(new Error("offline"));
+      }),
+  );
+
+  const deleting = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+  // The settings slice has dropped the profile, so a read that finishes here
+  // sees a complete registry without it. The deletion is not stored yet.
+  await loadTones();
+
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+
+  failSave();
+  await expect(deleting).rejects.toThrow("offline");
+
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });

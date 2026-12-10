@@ -1242,6 +1242,33 @@ describe("profile controls", () => {
     );
   });
 
+  it("keeps a dictionary term the regional spelling would rewrite", () => {
+    // `İ`.toLowerCase() is two code units, so the trie used to drop the term and
+    // American spelling changed "Centre" inside it.
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { spellingVariant: "american" },
+    });
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle("meet me at İstanbul Centre", profile, {
+        dictionaryTerms: ["İstanbul Centre"],
+      }).text,
+    ).toContain("İstanbul Centre");
+  });
+
+  it("keeps a dictionary term the prompt style would strip as framing", () => {
+    const profile = resolveLocalStyleProfile(PROMPT_TONE_ID, {});
+    if (!profile) throw new Error("prompt profile missing");
+    const options = { dictionaryTerms: ["Can you"] };
+
+    expect(applyLocalStyle("can you send the report", profile).text).toBe(
+      "Send the report?",
+    );
+    expect(
+      applyLocalStyle("can you send the report", profile, options).text,
+    ).toContain("Can you send the report");
+  });
+
   it("leaves a dictionary term inside inline code alone", () => {
     const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
     if (!profile) throw new Error("polished profile missing");

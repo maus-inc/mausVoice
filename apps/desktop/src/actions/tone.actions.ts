@@ -6,7 +6,7 @@ import { getAppState, produceAppState } from "../store";
 import { registerTones } from "../utils/app.utils";
 import {
   applyLocalProfileTones,
-  clearDanglingLocalAssignments,
+  sweepDanglingLocalAssignments,
 } from "../utils/local-style/local-profile-tones.utils";
 import { getLogger } from "../utils/log.utils";
 import {
@@ -64,7 +64,7 @@ export const loadTones = async (): Promise<void> => {
       // sweep, and whichever of the two finishes last clears it.
       if (draft.userPrefs) {
         applyLocalProfileTones(draft, { clearAssignments: false });
-        clearDanglingLocalAssignments(draft);
+        sweepDanglingLocalAssignments(draft);
       }
     });
   } catch (error) {

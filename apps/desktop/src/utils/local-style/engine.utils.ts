@@ -22,6 +22,7 @@ import {
   resolveLocalStyleProfileForTone,
 } from "./profiles.utils";
 import {
+  dictionaryTermSpans,
   findProtectedSpans,
   INLINE_CODE_SOURCE,
   withMaskedInlineCode,
@@ -432,11 +433,13 @@ export const applyLocalStyle = (
           return segment.trim();
         }
         return withMaskedInlineCode(segment, (masked, maskedSpans) =>
-          applyFastStyleFormatting(
-            masked,
-            FORMAT_TO_TONE[profile.format],
-            maskedSpans,
-          ),
+          applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format], [
+            ...maskedSpans,
+            // A term the speaker added is never rewritten, and the Prompt style
+            // deletes request openers, so the formatter has to know where the
+            // terms are. The cuts also stop landing inside one.
+            ...dictionaryTermSpans(masked, dictionaryTerms),
+          ]),
         );
       });
 

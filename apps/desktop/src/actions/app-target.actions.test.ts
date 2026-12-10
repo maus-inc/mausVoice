@@ -2,12 +2,14 @@ import type { AppTarget } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../store";
+import { localProfileToneId } from "../utils/local-style/local-style.ids";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import {
   beginLocalDataClear,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
   type LocalDataWriteLease,
 } from "../utils/local-data-write-gate";
+import { createDefaultPreferences } from "./user-actions-core";
 import {
   clearDeletedToneAssignments,
   saveManualStyleForApp,
@@ -597,5 +599,48 @@ describe("concurrent app target changes", () => {
 
     expect(getAppState().appTargetById.app.toneId).toBe("email");
     expect(upsertAppTargetMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("loadAppTargets dangling local style", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("clears a target whose local style the registry does not hold", async () => {
+    // The tone read can finish before the targets load, so its sweep sees an
+    // empty map and this read is the first one that can clear the assignment.
+    seedAppTarget(targetWithTone("target-1", localProfileToneId("deleted")));
+    produceAppState((draft) => {
+      draft.tones.status = "success";
+      draft.userPrefs = createDefaultPreferences();
+    });
+
+    await loadAppTargets();
+
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBeNull();
+  });
+
+  it("leaves a target whose local style the registry holds", async () => {
+    const id = localProfileToneId("kept");
+    seedAppTarget(targetWithTone("target-1", id));
+    produceAppState((draft) => {
+      draft.tones.status = "success";
+      draft.userPrefs = createDefaultPreferences();
+      draft.toneById[id] = {
+        id,
+        name: "Kept",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 0,
+        localProfileId: "kept",
+      };
+    });
+
+    await loadAppTargets();
+
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
   });
 });

@@ -6,6 +6,7 @@ import { AppTargetUpsertParams } from "../repos/app-target.repo";
 import { getAppState, produceAppState } from "../store";
 import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
+import { sweepDanglingLocalAssignments } from "../utils/local-style/local-profile-tones.utils";
 import { normalizeAppTargetId } from "../utils/apptarget.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
@@ -54,6 +55,9 @@ export const loadAppTargets = (): Promise<void> => {
             delete draft.appTargetById[id];
         }
         draft.tones.appTargetsStatus = "success";
+        // The tone read can finish before this one, and its sweep saw no
+        // targets, so a target naming a deleted profile is cleared here.
+        sweepDanglingLocalAssignments(draft);
       });
       targetsNeedingReconciliation.clear();
     } catch (error) {

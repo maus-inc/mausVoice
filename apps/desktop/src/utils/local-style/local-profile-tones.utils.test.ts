@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createDefaultPreferences } from "../../actions/user-actions-core";
 import type { AppState } from "../../state/app.state";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import type { LocalStyleProfileDefinition } from "./local-style.types";
@@ -22,9 +23,11 @@ const draftWith = (
   const draft = structuredClone(INITIAL_APP_STATE);
   draft.toneById = tones;
   draft.settings.localStyleProfiles.custom = profiles;
-  // A style that is absent from a complete registry is gone, and only a
-  // finished read makes the registry complete.
+  // A style that is absent from a complete registry is gone. The registry is
+  // complete once a tone read succeeds and a preference payload supplies the
+  // profile list, so the sweep needs both.
   draft.tones.status = "success";
+  draft.userPrefs = createDefaultPreferences();
   return draft;
 };
 

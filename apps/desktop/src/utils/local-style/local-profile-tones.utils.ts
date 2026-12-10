@@ -5,6 +5,7 @@ import type { LocalStyleProfileDefinition } from "./local-style.types";
 import {
   LOCAL_PROFILE_TONE_PREFIX,
   localProfileToneId,
+  parseLocalProfileToneId,
 } from "./local-style.ids";
 
 /**
@@ -69,12 +70,48 @@ export const applyLocalProfileTones = (
   // removed elsewhere. A reload does clear, because it is the only path that
   // sees a removal made on another device.
   if (!clearAssignments) return;
-  // A tone read that has not succeeded leaves the registry incomplete, so a
-  // missing id is not evidence that the style is gone. A cloud tone id is an
-  // unrestricted string, so a target can name one that starts with the local
-  // prefix, and clearing it from a half-loaded registry dropped a style that
-  // still exists. The read calls this again once it succeeds.
+  sweepDanglingLocalAssignments(draft);
+};
+
+/**
+ * Profiles whose removal is in flight. The settings slice drops a profile as
+ * soon as the person deletes it, so a sweep that ran inside that window cleared
+ * an assignment for a style that was still stored, and a failed save brought
+ * the profile back with the app left on the fallback style.
+ */
+const pendingProfileDeletions = new Set<string>();
+
+export const markLocalProfileDeletionsPending = (
+  toneIds: Iterable<string>,
+): void => {
+  for (const toneId of toneIds) {
+    const profileId = parseLocalProfileToneId(toneId);
+    if (profileId !== null) pendingProfileDeletions.add(profileId);
+  }
+};
+
+export const settleLocalProfileDeletions = (
+  toneIds: Iterable<string>,
+): void => {
+  for (const toneId of toneIds) {
+    const profileId = parseLocalProfileToneId(toneId);
+    if (profileId !== null) pendingProfileDeletions.delete(profileId);
+  }
+};
+
+/**
+ * Clear an app target that names a style a complete registry does not hold.
+ *
+ * Three things make a missing tone evidence of removal, and the sweep needs all
+ * of them: a tone read that succeeded, a preference payload that holds the
+ * profiles, and no deletion of that profile still in flight. A cloud tone id is
+ * an unrestricted string, so a target can name one that starts with the local
+ * prefix, and clearing it from a half-loaded registry dropped a style that
+ * still exists.
+ */
+export const sweepDanglingLocalAssignments = (draft: AppState): void => {
   if (draft.tones.status !== "success") return;
+  if (!draft.userPrefs) return;
   clearDanglingLocalAssignments(draft);
 };
 
@@ -85,12 +122,18 @@ export const applyLocalProfileTones = (
  * not the one the sweep removed: a rename rewrites the tone under the same id,
  * and clearing for that rewrite dropped the app's style on every edit.
  */
-export const clearDanglingLocalAssignments = (draft: AppState): void => {
+const isProfileDeletionPending = (toneId: string): boolean => {
+  const profileId = parseLocalProfileToneId(toneId);
+  return profileId !== null && pendingProfileDeletions.has(profileId);
+};
+
+const clearDanglingLocalAssignments = (draft: AppState): void => {
   for (const target of Object.values(draft.appTargetById ?? {})) {
     const toneId = target.toneId;
     if (
       toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
-      draft.toneById[toneId] === undefined
+      draft.toneById[toneId] === undefined &&
+      !isProfileDeletionPending(toneId)
     ) {
       target.toneId = null;
     }
