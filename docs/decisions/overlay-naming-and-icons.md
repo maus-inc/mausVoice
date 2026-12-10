@@ -81,9 +81,11 @@ The complaint this replaces was fair: a decision record that says "the remaining
 files have to take the shape below" is a plan, not a result. This is the result,
 measured from the tree by walking every component that renders a `Dialog` rather
 than by sampling. The selector is written down so the count can be re-taken
-rather than trusted: a file under `apps/desktop/src` containing `<Dialog` or
-`<Dialog ` (the element, so `<DialogTitle` and `<DialogActions` are not matched)
-and not ending in `.test.tsx`. After the base branch removed
+rather than trusted: `rg -l --glob '*.tsx' --glob '!*.test.tsx' --glob
+'!*.spec.tsx' --glob '!*.stories.tsx' '<Dialog([[:space:]>]|$)'
+apps/desktop/src/components`. The delimiter excludes `<DialogTitle` and
+`<DialogActions`; the end-of-line alternative includes a multiline opening tag.
+This is a source-text inventory, not a JSX parser. After the base branch removed
 `PersonalApiKeyDialog.tsx` in PR #460, that query returns thirty-two files, and
 `grep -l '@mui/icons-material'` over those files returns exactly the five below.
 
@@ -137,7 +139,7 @@ in the next section.
 
 Typography was the other measured defect. Five dialogs rendered their heading as
 a nested `variant="h6"` inside `DialogTitle`, which draws the same words a step
-smaller than every other dialog title. Three were changed: `ChangePasswordDialog`
+smaller than every other dialog title. Four were changed: `ChangePasswordDialog`
 and `DeleteAccountDialog` now let `DialogTitle` set the type (the second keeps the
 destructive colour, which is its actual signal), and `PermissionsDialog` and
 `TranscriptionsPage` use `subtitle1`, which is the step their context wants.

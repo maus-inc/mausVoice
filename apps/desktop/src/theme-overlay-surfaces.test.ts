@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Dialog, ThemeProvider, createTheme } from "@mui/material";
+import { Box, Dialog, ThemeProvider, createTheme } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
@@ -48,7 +48,7 @@ describe("overlay surface corners", () => {
       theme.components?.MuiPopover,
     ]) {
       const radius = radiusOf(component);
-      // A number other than the token would be multiplied by the scale again.
+      // A different number would introduce a nonstandard corner radius.
       if (typeof radius === "number") {
         expect(radius).toBe(theme.shape.borderRadius);
       }
@@ -146,8 +146,24 @@ describe("the shape-scale mechanism, measured", () => {
   });
 
   it("still multiplies the sx path, which is where the real bugs were", () => {
-    // Recorded so the two paths cannot be confused again: `sx` numeric radii are
-    // scaled, which is how `borderRadius: 1.5` produced a 21px menu paper.
-    expect(14 * 1.5).toBe(21);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme: createTheme({ shape: { borderRadius: 14 } }) },
+            createElement(Box, { sx: { borderRadius: 1.5 } }),
+          ),
+        ),
+      );
+      const box = host.firstElementChild as HTMLElement;
+      expect(emittedBorderRadius(box)).toBe("21px");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });
