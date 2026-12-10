@@ -932,3 +932,25 @@ At 360 × 380 in both schemes neither label nor its row overflowed horizontally;
 the name wrapped over four lines. [These screenshots](https://github.com/maus-inc/mausVoice/tree/3560167beedacbd15485b67a022a5f26a871c3bd/docs/assets/437-narrow-long)
 show that probe. It did not change the underlying translation catalog or app
 state, and does not establish actual locale rendering or native persistence.
+
+### Per-app insertion controls
+
+Scrolling further into the same dialog exposed another narrow-window problem:
+the 190px select squeezed the app name out of view, and the paste-binding caption
+wrapped one or two letters per line. At the small breakpoint the app identity,
+insertion select and paste-binding select now stack; at the wide breakpoint they
+remain in rows. The redundant column headings are hidden only on the narrow
+layout, where each control retains its own caption and accessible name.
+
+The populated Chromium preview was checked in verified light and dark at
+360 × 380 and 800 × 600. The Notion name was visible, rows had no horizontal
+overflow, and each select opened with Space and returned focus on Escape. Escape
+then dismissed the dialog and restored the opener. Focused tests check the
+responsive CSS on the actual app and paste rows; restoring their old row
+orientation made the test fail. Native insertion and persistence were not tested.
+
+[Before and after screenshots](https://github.com/maus-inc/mausVoice/tree/58bd2f1e09434e095a358ce1f9dda15446d05342/docs/assets/437-app-insertion)
+show the two sizes and schemes. For the before shots, the old row orientation and
+alignment were temporarily restored in the preview; the newer hidden narrow
+column headings remained in effect, so these are not an exact old-commit capture.
+A GIF for this change remains outstanding.
