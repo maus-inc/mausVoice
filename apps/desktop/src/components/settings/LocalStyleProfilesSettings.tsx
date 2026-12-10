@@ -35,6 +35,7 @@ import {
 import {
   Fragment,
   useCallback,
+  useDeferredValue,
   useEffect,
   useId,
   useMemo,
@@ -1305,6 +1306,13 @@ const PREVIEW_SAMPLE =
   "um so i think we should move the review to friday and uh let me know if that works for you";
 
 /**
+ * The preview is meant for a sentence, and the engine runs on the render thread
+ * for every edit. A pasted document would hold the settings page still, and the
+ * diff cap is applied after the engine has already read all of it.
+ */
+const PREVIEW_SAMPLE_MAX_LENGTH = 2000;
+
+/**
  * The engine is deterministic and instant, so the settings page can show what a
  * style actually does instead of asking the user to trust a list of switches.
  * The sample is editable because the sentence a person dictates is the one they
@@ -1454,7 +1462,16 @@ const PreviewSampleField = ({
         minRows={3}
         value={sample}
         onChange={(event) => onChange(event.target.value)}
+        slotProps={{ htmlInput: { maxLength: PREVIEW_SAMPLE_MAX_LENGTH } }}
         label={<FormattedMessage defaultMessage="Sample dictation" />}
+        helperText={
+          sample.length >= PREVIEW_SAMPLE_MAX_LENGTH ? (
+            <FormattedMessage
+              defaultMessage="The preview stops at {limit} characters."
+              values={{ limit: PREVIEW_SAMPLE_MAX_LENGTH }}
+            />
+          ) : undefined
+        }
       />
     </Box>
     {sample !== PREVIEW_SAMPLE && (
@@ -1579,6 +1596,9 @@ const PreviewResultBody = ({
 const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   const { language, english } = usePreviewLanguage();
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
+  // The field stays bound to `sample` while the engine reads the settled value,
+  // so a keystroke is never held behind the style pass.
+  const previewSample = useDeferredValue(sample);
   // The same terms the live path hands the engine, so a dictionary name in the
   // sample previews with the spelling a dictation would get.
   const dictionaryTerms = useAppStore(
@@ -1591,29 +1611,31 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
       // Local mode leaves a non-English dictation alone, so the preview shows
       // the sample unchanged rather than formatting text the engine skips.
       english
-        ? applyLocalStyle(sample, profile, { language, dictionaryTerms })
+        ? applyLocalStyle(previewSample, profile, { language, dictionaryTerms })
         : null,
-    [dictionaryTerms, english, language, profile, sample],
+    [dictionaryTerms, english, language, profile, previewSample],
   );
   // An empty result is a refusal, not a blank style: the live path keeps the
   // raw transcript when cleanup removes every word, so the preview shows the
   // sample and says why rather than claiming there is nothing to preview.
   const keepsOriginal =
-    sample.trim() !== "" && result !== null && result.text.trim() === "";
+    previewSample.trim() !== "" && result !== null && result.text.trim() === "";
   const diff = useMemo(
     () =>
-      result && !keepsOriginal ? diffPreviewText(sample, result.text) : null,
-    [keepsOriginal, result, sample],
+      result && !keepsOriginal
+        ? diffPreviewText(previewSample, result.text)
+        : null,
+    [keepsOriginal, result, previewSample],
   );
-  const shown = result && !keepsOriginal ? result.text : sample;
+  const shown = result && !keepsOriginal ? result.text : previewSample;
   const unchanged =
-    result !== null && !keepsOriginal && result.text === sample.trim();
+    result !== null && !keepsOriginal && result.text === previewSample.trim();
   // The marks are word-level, so a style that only capitalised, re-spaced or
   // repunctuated the sample changes the text without marking anything. A
   // comparison that did not run proves nothing about what the style changed.
   const state: PreviewState = {
     english,
-    empty: sample.trim() === "",
+    empty: previewSample.trim() === "",
     keepsOriginal,
     unchanged,
     onlySurfaceChanges: diff !== null && !unchanged && diff.changes === 0,

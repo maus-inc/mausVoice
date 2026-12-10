@@ -1236,6 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "在线润色回复无法使用。原始转录文本可在此会话中查看，但未保存到历史记录。",
   "the_original_transcript_was_saved_because_the_online_styling": "在线润色回复无法使用，因此已保存原始转录文本。",
   "the_post_processing_provider_returned_an_error": "后处理提供商返回了错误",
+  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "该提示词会在每次后处理时作为风格指令运行，并附上您的类别、长度和示例作为指导。将其控制在一段以内，以保持低成本和可预测性。",
   "the_provider_could_not_be_reached": "无法连接到提供商",
   "the_provider_rate_limit_was_reached": "已达到提供商的速率限制",

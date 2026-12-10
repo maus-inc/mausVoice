@@ -1236,6 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "The online styling reply was unusable. The original transcript is available in this session, but was not saved in History.",
   "the_original_transcript_was_saved_because_the_online_styling": "The original transcript was saved because the online styling reply was unusable.",
   "the_post_processing_provider_returned_an_error": "the post-processing provider returned an error",
+  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "The prompt runs as the style instruction on every post-processing pass, with your category, length, and example appended as guidance. Keep it under a paragraph so it stays cheap and predictable.",
   "the_provider_could_not_be_reached": "the provider could not be reached",
   "the_provider_rate_limit_was_reached": "the provider rate limit was reached",

@@ -1236,6 +1236,7 @@
   "the_online_styling_reply_was_unusable_the_original_transcrip": "A resposta de estilização online era inutilizável. A transcrição original está disponível nesta sessão, mas não foi guardada no Histórico.",
   "the_original_transcript_was_saved_because_the_online_styling": "A transcrição original foi guardada porque não foi possível usar a resposta de estilização online.",
   "the_post_processing_provider_returned_an_error": "o fornecedor de pós-processamento devolveu um erro",
+  "the_preview_stops_at_limit_characters": "The preview stops at {limit} characters.",
   "the_prompt_runs_as_the_style_instruction_on_every_post_proce": "O prompt é executado como instrução de estilo em cada passagem de pós-processamento, com a sua categoria, comprimento e exemplo anexados como orientação. Mantenha-o num parágrafo para que continue económico e previsível.",
   "the_provider_could_not_be_reached": "não foi possível contactar o fornecedor",
   "the_provider_rate_limit_was_reached": "o limite de pedidos do fornecedor foi atingido",

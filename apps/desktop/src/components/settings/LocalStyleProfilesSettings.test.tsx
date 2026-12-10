@@ -1077,6 +1077,24 @@ describe("LocalStyleProfilesSettings", () => {
     ).toBe(original);
   });
 
+  it("caps the sample so a pasted document cannot hold the page", () => {
+    seed();
+    render();
+
+    const textarea = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    );
+    expect(textarea.getAttribute("maxlength")).toBe("2000");
+    expect(container.textContent).not.toContain("stops at 2000 characters");
+
+    typeSample("a".repeat(2000));
+
+    // The cap is silent when a paste is truncated, so the field says it ran out
+    // of room rather than dropping the rest of the text without a word.
+    expect(container.textContent).toContain("stops at 2000 characters");
+  });
+
   it("says why a non-English sample is left alone", async () => {
     seed((draft) => {
       draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
