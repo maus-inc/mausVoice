@@ -48,18 +48,21 @@ describe("pill boundary recordings", () => {
     const gif = encodeGif([frame, frame]);
     const start = gif.indexOf(Buffer.from([0x21, 0xff, 0x0b]));
     assert.notEqual(start, -1, "the application extension must be present");
-    // Identifier (11) then one sub-block: length byte, 2 data bytes, terminator.
     assert.equal(
       gif.subarray(start + 3, start + 14).toString("ascii"),
       "NETSCAPE2.0",
     );
+    // A length byte of 3, the loop count, and the zero-length terminator. The
+    // terminator is the byte that keeps the frame count: without it a decoder
+    // reads the next frame's 0x21 as another sub-block length and stops after
+    // one frame.
     assert.deepEqual(
-      [...gif.subarray(start + 14, start + 18)],
-      [3, 1, 0, 0],
+      [...gif.subarray(start + 14, start + 19)],
+      [3, 1, 0, 0, 0],
       "the sub-block is a length, the loop count, and one terminator",
     );
-    // The next byte is the first frame's control extension, not a stray zero.
-    assert.deepEqual([...gif.subarray(start + 18, start + 20)], [0x21, 0xf9]);
+    // The byte after the terminator is the first frame's control extension.
+    assert.deepEqual([...gif.subarray(start + 19, start + 21)], [0x21, 0xf9]);
   });
 
   it("plates a frame that is not the pill canvas rather than reading it short", () => {

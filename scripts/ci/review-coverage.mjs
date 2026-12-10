@@ -217,13 +217,44 @@ function looksLikeReply(comment, head) {
   // only a prefix gets merged.
   //
   if (opening.trim() === head.trim()) return true;
+  // An acknowledgement word alone is not a reply. "Verified: another path leaks"
+  // is an independent finding that happens to open with the same word a reply
+  // might, and folding it into the thread above made that second finding vanish
+  // from the open count. So the word has to come with an association: it names
+  // the note it answers, or it is addressed to someone.
+  //
   // "I did" and "I have" answer a finding; "I did not" and "I have not" report one,
   // which is the form a reviewer uses to say a fix is still wrong. The earlier
   // alternation listed both verbs without that distinction, so a finding opening
   // "I have found..." would have been folded as an answer.
-  return /^(?:@|you(?:'re|’re| are)|thanks|thank you|fixed|agreed|verified|confirmed)\b/i.test(
+  if (/^(?:@|you(?:'re|’re| are))\b/i.test(opening)) return true;
+  // An acknowledgement that *stands alone* is a reply: "Thanks, that is fixed in
+  // 1234abc." carries nothing of its own, and the only thing it can be is an
+  // answer to the finding above it. One that goes on to make a claim is not:
+  // "Verified: another path leaks" is a new finding that happens to open with
+  // the same word, and folding it into the thread above made it vanish from the
+  // open count. So a bare acknowledgement folds, one with a colon and its own
+  // subject has to say which note it answers.
+  const acknowledges =
+    /^(?:fixed|agreed|verified|confirmed|thanks|thank you)\s*(?:[,.]|\bin\b|\bthat\b|\bthis\b|$)/i.test(
+      opening,
+    );
+  // A finding that merely shares an opening with the one above it is not a reply,
+  // however it is worded. Only an acknowledgement is a candidate at all.
+  if (!acknowledges) return false;
+  // It stands alone: "Thanks, that is fixed in 1234abc." carries nothing of its
+  // own, so the only thing it can be is an answer to the finding above it.
+  if (!/:/.test(opening.slice(0, 40))) return true;
+  // It makes its own claim after the acknowledgement word -- "Verified: another
+  // path leaks" -- so it has to say which note it answers. An inferred orphan has
+  // no parent left to point at, so the association is the wording: a quote of the
+  // opening, or a named author. Both go through the same ambiguity test the body
+  // answers use, so an opening shared with a sibling still cannot close the wrong
+  // note.
+  const namesTheAuthor = /(?:^|\b)(?:codeant|kilo|coderabbit|deepsource|sonar|sourcery|cubic|buoy)\b/i.test(
     opening,
   );
+  return namesTheNote(opening, { body: head }, []) || namesTheAuthor;
 }
 
 /**
@@ -242,7 +273,11 @@ function namesTheNote(answerBody, note, siblings = []) {
   if (!answer) return false;
   // `#<id>` anywhere: the unambiguous form.
   if (new RegExp(`#${note.id}(?!\\d)`).test(answer)) return true;
-  const head = strippedBody(note.body).slice(0, 80).trim();
+  // What an answer has to quote. A digest entry's body is title, location and
+  // detail run together, and no answer writes all three back; its title is the
+  // name a person cites. `matchText` exists so the association compares against
+  // that rather than against a concatenation nothing would ever reproduce.
+  const head = strippedBody(note.matchText ?? note.body).slice(0, 80).trim();
   // A quote of the note's opening, long enough not to match by accident. Fourteen
   // characters is roughly two words and holds no wording that appears in a summary.
   if (head.length >= 14 && answer.includes(head)) {
@@ -495,20 +530,50 @@ function issueCommentFindings(issueComments, me) {
     // names what it found. This keeps the list readable without dropping anything that
     // reads like a report.
     .filter((comment) => !looksLikeStatusPost(comment.body));
-  return findings.map((comment) => ({
-    kind: "issue-comment",
-    id: comment.id,
-    author: comment.user?.login ?? "unknown",
-    submitted: comment.created_at,
-    excerpt: firstLine(comment.body),
-    body: comment.body,
-    responded: issueComments.some(
-      (later) =>
-        later.user?.login === me &&
-        String(later.created_at ?? "") > String(comment.created_at ?? "") &&
-        namesTheNote(later.body, comment, findings),
-    ),
-  }));
+  // An issue comment can carry the same digest a review body does. Counting it as one
+  // finding meant an answer to any one entry marked the whole comment answered, and the
+  // other entries disappeared from the open count. Each named finding gets its own
+  // synthetic id so it can be answered, and left open, on its own.
+  return findings.flatMap((comment) => {
+    const named = findingsInReviewBody(comment.body);
+    if (named.length < 2) {
+      return [
+        {
+          kind: "issue-comment",
+          id: comment.id,
+          author: comment.user?.login ?? "unknown",
+          submitted: comment.created_at,
+          excerpt: firstLine(comment.body),
+          body: comment.body,
+          responded: issueComments.some(
+            (later) =>
+              later.user?.login === me &&
+              String(later.created_at ?? "") > String(comment.created_at ?? "") &&
+              namesTheNote(later.body, comment, findings),
+          ),
+        },
+      ];
+    }
+    const entries = named.map((finding, index) => ({
+      kind: "issue-comment-finding",
+      id: `${comment.id}-${index}`,
+      author: comment.user?.login ?? "unknown",
+      submitted: comment.created_at,
+      excerpt: finding.title,
+      where: finding.where,
+      matchText: finding.title,
+      body: `${finding.title}\n\n${finding.where}\n\n${finding.detail}`.trim(),
+    }));
+    return entries.map((entry) => ({
+      ...entry,
+      responded: issueComments.some(
+        (later) =>
+          later.user?.login === me &&
+          String(later.created_at ?? "") > String(entry.submitted ?? "") &&
+          namesTheNote(later.body, entry, entries),
+      ),
+    }));
+  });
 }
 
 /**
@@ -630,7 +695,13 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
     // The inferred root/reply pairings, exposed so a test can assert which comment the
     // fold chose as the head rather than inferring it from a status.
     replyPairs: [...inferred],
-    unaddressedReviewBodies: bodies.filter((body) => !body.responded),
+    // A digest entry that *is* an inline finding is already counted from
+    // `pulls/<n>/comments`; counting it here as well left an answered inline root
+    // reported open under a synthetic id, and the CLI failed on a finding that had
+    // been answered. Independent body findings are still counted.
+    unaddressedReviewBodies: bodies.filter(
+      (body) => !body.responded && !body.inline,
+    ),
     issueComments: issueNotes,
     unaddressedIssueComments: issueNotes.filter((note) => !note.responded),
   };

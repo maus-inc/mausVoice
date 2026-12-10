@@ -203,10 +203,14 @@ export const encodeGif = (frames, { delay = 3 } = {}) => {
     ]),
   );
   parts.push(PALETTE);
-  // Loop forever. The sub-block is: length 3, then the loop count as two
-  // little-endian bytes, then the single zero that terminates the block. An
-  // earlier draft carried a fourth data byte, which left a stray zero between
-  // this extension and the first frame's control block.
+  // Loop forever. The sub-block is: length 3, the loop count as two
+  // little-endian bytes, then the zero-length block that terminates it.
+  //
+  // The fourth zero is the terminator, not a spare data byte. Dropping it looks
+  // harmless because the next byte is the first frame's 0x21, but a decoder
+  // then reads that 0x21 as another sub-block length and the frames disappear:
+  // Pillow reports one frame from a two-frame file. This was wrong once in this
+  // branch, in exactly that direction, so the test pins the byte.
   parts.push(
     Buffer.from([
       0x21,
@@ -215,6 +219,7 @@ export const encodeGif = (frames, { delay = 3 } = {}) => {
       ...Buffer.from("NETSCAPE2.0"),
       3,
       1,
+      0,
       0,
       0,
     ]),

@@ -480,6 +480,73 @@ describe("counting threads whose parent a force push discarded", () => {
     );
   });
 
+  it("keeps a second finding that opens with an acknowledgement word", () => {
+    // "Verified: another path leaks" is a finding, not an answer to the one above
+    // it. Folding it removed it from the open count, so a reviewer could answer
+    // the first note and the report said nothing was left.
+    const comments = [
+      {
+        id: 11,
+        body: "**WARNING:** the probe uses the probe point alone",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/d.rs",
+        line: 12,
+      },
+      {
+        id: 12,
+        body: "Verified: another path leaks the same reference",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/d.rs",
+        line: 12,
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 2, "the second finding is not a reply");
+    assert.equal(report.orphanReplies, 0, "nothing was folded");
+    assert.equal(
+      report.unanswered.length,
+      2,
+      "both findings still need an answer",
+    );
+  });
+
+  it("keeps each finding in an issue-comment digest open on its own", () => {
+    // A digest posted as an issue comment is several findings, not one. Answering
+    // one of them used to mark the whole comment answered, so the other two
+    // disappeared from the open count and the gate passed on unread work.
+    const digest = [
+      "<li><div><strong>Drops the clip region on the pop</strong></div><div>src/a.rs, 10</div><div>alpha</div>",
+      "<li><div><strong>Leaks the reference through the cache</strong></div><div>src/a.rs, 20</div><div>beta</div>",
+      "<li><div><strong>Reads the column before the migration</strong></div><div>src/a.rs, 30</div><div>gamma</div>",
+    ].join("");
+    const issueComments = [
+      {
+        id: 900,
+        body: digest,
+        user: { login: "kilo-code-bot[bot]" },
+        created_at: "2026-12-10T08:00:00Z",
+      },
+      {
+        id: 901,
+        body: "Fixed: Drops the clip region on the pop.",
+        user: { login: "Owie6789" },
+        created_at: "2026-12-10T09:00:00Z",
+      },
+    ];
+    const report = coverage({ comments: [], reviews: [], issueComments, me: "Owie6789" });
+    // The answer cites the first finding's title, so exactly that one closes.
+    const open = report.unaddressedIssueComments;
+    assert.equal(open.length, 2, "the two findings nobody answered stay open");
+    assert.ok(
+      open.every((item) => !/Drops the clip region on the pop/.test(item.excerpt)),
+      "the answered entry is the one that closed",
+    );
+    assert.ok(
+      openFindings(report) >= 2,
+      "the gate must see them",
+    );
+  });
+
   it("folds a finding repeated word for word", () => {
     // The case the fold exists for: a re-post whose first line is the same report.
     const comments = [

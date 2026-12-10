@@ -2188,7 +2188,14 @@ fn end_gesture_latches(state: &PillState, gesture: ReleaseGesture) {
     // Only for a press that was offered a drag. `ClickOnly` is the press that stops a
     // take, and it is *supposed* to click; refusing it here would be the bug the arm
     // exists to prevent.
-    if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+    //
+    // And only once that offer has actually gone. `Eligible` says the press *could*
+    // have dragged, not that the pill refused one: an idle press is `Eligible` from the
+    // moment it opens, so asking the arm alone refused every stationary tap on an idle
+    // pill -- the one gesture that hands the window over. The hold tick and the
+    // movement path both reach this question past a `!drag_available` check, which is
+    // what made the answer right there and wrong here.
+    if rust_pill_shared::refuses_the_click(state.press_arm.get()) && !drag_available(state) {
         state.drag_cancelled.set(true);
     }
     // The request belonged to the gesture too, and this is the common teardown --
@@ -4265,6 +4272,46 @@ mod painted_deformation_tests {
     ///
     /// The mutation this catches: clearing the latches inside the body branch, where
     /// only a body press ever reaches them.
+    /// An idle body press that never moves and never loses its drag offer must
+    /// still click. It is `Eligible` from the moment it opens, so the teardown's
+    /// guard treats it as a refused gesture even though nothing was ever refused:
+    /// a click on an idle pill hands over the window, which is exactly what a
+    /// stationary tap is for.
+    #[test]
+    fn a_stationary_idle_body_tap_is_a_click() {
+        with_gtk(|| ());
+        let state = initial_state(Backend::X11, None);
+
+        // The press as `arm_body_press` leaves it on an idle pill.
+        state.press_began_on_body.set(true);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+        state.long_press_start_x.set(40.0);
+        state.long_press_start_y.set(40.0);
+        state.drag_cancelled.set(false);
+
+        end_gesture_latches(
+            &state,
+            ReleaseGesture {
+                was_dragging: false,
+                began_on_body: true,
+            },
+        );
+
+        assert!(
+            rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (40.0, 40.0),
+            ),
+            "an idle tap that never moved and never lost its drag offer must click"
+        );
+    }
+
     #[test]
     fn a_control_press_does_not_inherit_a_lost_body_press() {
         with_gtk(|| ());
