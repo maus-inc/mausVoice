@@ -416,6 +416,34 @@ The component tests cover keyboard values, boundaries, pointer handoff, touch,
 reduced motion and future-day suppression. This is browser-preview evidence,
 not native Tauri or physical screen-reader verification.
 
+## Local transcription menus
+
+In AI and models → AI transcription → Local, MUI exposed the three model group
+headings as options even though they cannot be chosen. The headings are now
+hidden from the accessibility tree; model names remain available as options.
+They no longer stick over one another while the menu scrolls, and long headings
+and option descriptions wrap. At 360 × 380, the model list's scroll width fell
+from 389px to its 326px client width. A component test failed on the original
+false options and passed with the headings hidden.
+
+A synthetic 90-character unbroken GPU device name exposed the same overflow in
+the processing-device menu. Its device name now truncates visually while the
+CPU/GPU suffix stays visible and the full name remains in the DOM. At 360 × 380
+the list's scroll width fell from 1,446px to its 326px client width. In verified
+light and dark Chromium at 360 × 380 and 800 × 600, Home and End reached the
+first and last real model choices, and Escape returned focus to each select.
+With two devices injected into the browser-preview store, End and Enter selected
+the synthetic GPU and the select showed its name and GPU suffix. Native device
+discovery and model download, durable selection and screen-reader announcements
+remain unverified; the browser preview reported that its native sidecar cannot
+start. Selection and menu geometry were checked after dismissing those errors.
+
+Pinned at `afd58c8d5f0f211ec3cb594870d6bea9f4707164`:
+
+- [Model menu before](https://github.com/maus-inc/mausVoice/raw/afd58c8d5f0f211ec3cb594870d6bea9f4707164/docs/assets/437/before-dark-360.png) and [after](https://github.com/maus-inc/mausVoice/raw/afd58c8d5f0f211ec3cb594870d6bea9f4707164/docs/assets/437/after-dark-360.png), dark at 360 × 380.
+- [Device menu before](https://github.com/maus-inc/mausVoice/raw/afd58c8d5f0f211ec3cb594870d6bea9f4707164/docs/assets/437/device-before-light-800.png) and [after](https://github.com/maus-inc/mausVoice/raw/afd58c8d5f0f211ec3cb594870d6bea9f4707164/docs/assets/437/device-after-light-800.png), light at 800 × 600, with synthetic devices. The before image also shows the native-sidecar preview error.
+- [Model menu GIF](https://github.com/maus-inc/mausVoice/raw/afd58c8d5f0f211ec3cb594870d6bea9f4707164/docs/assets/437/transcription-model-menu.gif) shows opening the real preview dialog, native-sidecar errors, dismissing those errors, keyboard Home/End, and Escape. Validation passed and sampled frames, captions and state screenshots were inspected. No model was downloaded or selected. A separate device-selection GIF is not yet available: the automated capture fixture failed to populate its synthetic devices, although the independent browser audit did populate and select them.
+
 ## Microphone selector
 
 In the Dictation → Microphone settings browser preview, the separator inside
