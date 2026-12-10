@@ -23,8 +23,12 @@ pub const BACKFILL_RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/100_backfill_recording_duration.sql");
 pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
     include_str!("migrations/101_pill_loading_indicator.sql");
+/// Whether the dashboard is hidden when mausVoice launches. Read by the native
+/// startup path before the renderer loads, which is why it is a column and not
+/// renderer-only state.
+pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
 pub const PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL: &str =
-    include_str!("migrations/102_pill_boundary_deformation.sql");
+    include_str!("migrations/103_pill_boundary_deformation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -730,6 +734,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
         },
         tauri_plugin_sql::Migration {
             version: 102,
+            description: "add_start_minimized",
+            sql: START_MINIMIZED_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 103,
             description: "add_pill_boundary_deformation",
             sql: PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,

@@ -37,8 +37,10 @@ vi.mock("react-intl", async (importOriginal) => {
   return reactIntlWithIdsModule(importOriginal);
 });
 
+import type { Hotkey } from "@maus-inc/types";
 import { IntlProvider } from "react-intl";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { loadHotkeys } from "../../actions/hotkey.actions";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
@@ -226,6 +228,34 @@ it("leaves a successful save in place and syncs the native listener", async () =
   } finally {
     cleanup();
   }
+});
+
+it("loads the binding saved by the editor after a fresh store is created", async () => {
+  const original: Hotkey = { id: "h1", actionName: "dictate", keys: ["KeyA"] };
+  const disk = new Map([[original.id, original]]);
+  mocks.save.mockImplementation(async (hotkey: Hotkey) => {
+    disk.set(hotkey.id, structuredClone(hotkey));
+    return hotkey;
+  });
+  mocks.list.mockImplementation(async () =>
+    structuredClone([...disk.values()]),
+  );
+  seed([original]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      expect(await api.current?.saveKey("h1", ["AltLeft", "KeyZ"])).toBe(true);
+    });
+    expect(getAppState().hotkeyById.h1?.keys).toEqual(["AltLeft", "KeyZ"]);
+  } finally {
+    cleanup();
+  }
+
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  expect(getAppState().hotkeyById.h1).toBeUndefined();
+  await loadHotkeys();
+  expect(getAppState().settings.hotkeysStatus).toBe("success");
+  expect(getAppState().hotkeyById.h1?.keys).toEqual(["AltLeft", "KeyZ"]);
 });
 
 it("restores the durable binding after two consecutive failed saves", async () => {

@@ -1088,16 +1088,29 @@ async surfaceMainWindow() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async syncCompositorHotkeys(bindings: CompositorBinding[]) : Promise<Result<null, string>> {
+async getHotkeySyncGeneration() : Promise<Result<number, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("sync_compositor_hotkeys", { bindings }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_hotkey_sync_generation") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async syncHotkeyCombos(combos: string[][]) : Promise<void> {
-    await TAURI_INVOKE("sync_hotkey_combos", { combos });
+async syncCompositorHotkeys(bindings: CompositorBinding[], generation: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_compositor_hotkeys", { bindings, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncHotkeyCombos(combos: string[][], generation: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_hotkey_combos", { combos, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 async syncNativePillAssistant(payload: string) : Promise<void> {
     await TAURI_INVOKE("sync_native_pill_assistant", { payload });
@@ -1686,6 +1699,16 @@ pillResetMonitorStrategy?: string;
  * default so existing behavior is unchanged.
  */
 alwaysRequestAdminOnStartup?: boolean; 
+/**
+ * Start with the dashboard hidden and the tray icon as the way back in.
+ * 
+ * Independent of operating-system auto-launch: this decides whether the
+ * dashboard is shown when the process launches, whoever launched it. The
+ * startup path ignores it while `menu_bar_icon_hidden` is on, because the
+ * tray is then the only way back into a hidden dashboard. Off by default,
+ * which is how the app launched before the preference existed.
+ */
+startMinimized?: boolean; 
 /**
  * JSON object of expansion feature-name -> boolean flag. Stored as a
  * serialized string; defaults to an empty object so every flag is off.

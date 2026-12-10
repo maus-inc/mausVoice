@@ -933,6 +933,12 @@ describe("browser preview transport", () => {
     } satisfies Partial<PreviewOperationError>);
   });
 
+  it("returns the preview hotkey generation for guarded native synchronization", async () => {
+    await expect(
+      invokePreviewCommand("get_hotkey_sync_generation"),
+    ).resolves.toBe(0);
+  });
+
   it("acknowledges every accepted no-op system command with undefined", async () => {
     // Listed by name rather than read off the module, because the point is to
     // pin the set: drop any one of these from SYSTEM_NO_OP_COMMANDS and its
