@@ -116,6 +116,13 @@ it("names default and per-app insertion controls, including the typing branches"
     expect(slider.getAttribute("aria-label")).toBe(
       "Simulated typing speed for Slack",
     );
+    // The thumb's open value label needs clearance from the switch above it.
+    // Browser geometry checks cover the rendered bubble; jsdom checks the
+    // spacing rule on the row that actually contains this slider.
+    const speedRow =
+      slider.closest(".MuiSlider-root")!.parentElement!.parentElement!;
+    expect(speedRow.contains(slider)).toBe(true);
+    expect(getComputedStyle(speedRow).paddingTop).toBe("32px");
     const toggle = dialog.querySelector<HTMLInputElement>(
       'input[role="switch"]',
     )!;

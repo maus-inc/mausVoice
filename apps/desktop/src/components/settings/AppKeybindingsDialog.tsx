@@ -553,6 +553,9 @@ const AppKeybindingRow = ({
               spacing={2}
               sx={{
                 alignItems: "center",
+                // Leave room for the active thumb's value bubble so it does
+                // not cover the default-speed switch above the track.
+                pt: 4,
               }}
             >
               <Typography
