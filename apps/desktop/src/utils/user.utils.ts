@@ -237,6 +237,7 @@ export const setCurrentUser = (draft: AppState, user: User): void => {
 export const setUserPreferences = (
   draft: AppState,
   value: UserPreferences,
+  options: { clearStaleAssignments?: boolean } = {},
 ): void => {
   // Invariant enforcement, one write-site wide: realtime output and
   // review-before-insert cannot both be on (interim streaming always runs
@@ -248,7 +249,7 @@ export const setUserPreferences = (
       ? { ...value, reviewBeforeInsert: false }
       : value;
   draft.userPrefs = normalized;
-  applyAiPreferences(draft, normalized);
+  applyAiPreferences(draft, normalized, options);
 };
 
 /**

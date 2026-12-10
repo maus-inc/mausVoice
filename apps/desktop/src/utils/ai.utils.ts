@@ -628,6 +628,7 @@ const applyGenerativePreferences = (
 const applyFeaturePreferences = (
   draft: AppState,
   preferences: UserPreferences,
+  clearStaleAssignments: boolean,
 ): void => {
   draft.settings.inDictationStyleSwitchingEnabled = preferenceOr(
     preferences.inDictationStyleSwitchingEnabled,
@@ -644,7 +645,7 @@ const applyFeaturePreferences = (
   draft.settings.localStyleProfiles = parseLocalStyleProfilesConfig(
     preferences.localStyleProfiles,
   );
-  applyLocalProfileTones(draft);
+  applyLocalProfileTones(draft, { clearAssignments: clearStaleAssignments });
   draft.settings.reviewBeforeInsert = preferences.reviewBeforeInsert === true;
   // `preferenceOr` preserves an explicit `[]` (deny-all) because `[] ?? null`
   // is `[]`, and defaults to `null` ("follow registry defaults") rather than
@@ -666,8 +667,9 @@ const applyFeaturePreferences = (
 export const applyAiPreferences = (
   draft: AppState,
   preferences: UserPreferences,
+  { clearStaleAssignments = true }: { clearStaleAssignments?: boolean } = {},
 ): void => {
   applyTranscriptionPreferences(draft, preferences);
   applyGenerativePreferences(draft, preferences);
-  applyFeaturePreferences(draft, preferences);
+  applyFeaturePreferences(draft, preferences, clearStaleAssignments);
 };

@@ -73,11 +73,15 @@ export const applyLocalProfileTones = (
   // exists. The tone left in the registry after the sweep is what tells a
   // dropped profile from a cloud style that happens to share the prefix.
   //
-  // The delete path passes `clearAssignments: false` and clears the stored row
-  // after the preference write commits, through the app-target queue. A clear
-  // taken from the optimistic projection could be copied into the stored row by
-  // an unrelated write, and a failed save then left the app without the style
-  // the profile still holds.
+  // Two callers pass `clearAssignments: false`, and for the same reason: a
+  // clear taken from a projection that can be behind is durable damage once an
+  // unrelated app-target write copies the empty value into the row.
+  //
+  // The delete action clears the stored row after the preference write commits,
+  // through the app-target queue. A save response never clears, because it
+  // echoes the payload this session built and so cannot discover a style
+  // removed elsewhere. A reload does clear, because it is the only path that
+  // sees a removal made on another device.
   if (!clearAssignments) return;
   for (const target of Object.values(draft.appTargetById ?? {})) {
     const toneId = target.toneId;

@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Tone, UserPreferences } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import { setUserPreferences } from "../utils/user.utils";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn<() => Promise<UserPreferences | null>>(),
@@ -23,7 +24,10 @@ vi.mock("./app.actions", () => ({ showErrorSnackbar: mocks.showError }));
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => ({ verbose: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
-import { createDefaultPreferences } from "./user-actions-core";
+import {
+  createDefaultPreferences,
+  updateUserPreferences,
+} from "./user-actions-core";
 import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
@@ -123,6 +127,90 @@ it("keeps an app assignment while the delete is in flight and the save fails", a
   // The profile is still there, so the assignment it holds must be too, and the
   // row is never asked to clear it.
   expect(mocks.clearAssignments).not.toHaveBeenCalled();
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
+it("keeps an app assignment when a save that predates a profile edit lands", async () => {
+  const id = localProfileToneId(profile.id);
+  setAppState(
+    {
+      ...getAppState(),
+      appTargetById: {
+        "target-1": {
+          id: "target-1",
+          name: "Notes",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          toneId: id,
+          iconPath: null,
+          pasteKeybind: null,
+          insertionMethod: null,
+          typingSpeedMs: null,
+        },
+      },
+    },
+    true,
+  );
+  // A save is already in flight when the edit lands. Its payload was read
+  // before the edit, so its response carries the list without the profile.
+  let release: (value: UserPreferences) => void = () => {};
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<UserPreferences>((resolve) => {
+        release = resolve;
+      }),
+  );
+
+  const earlier = updateUserPreferences(() => {});
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+
+  const edited = { ...profile, name: "My style edited" };
+  const edit = setLocalStyleProfiles({ builtIn: {}, custom: [edited] });
+
+  release({ ...createDefaultPreferences() });
+  await earlier;
+  await edit;
+
+  expect(getAppState().toneById[id]).toBeDefined();
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
+it("clears a dangling assignment on a reload but not on a save response", () => {
+  const id = localProfileToneId(profile.id);
+  const target = {
+    id: "target-1",
+    name: "Notes",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    toneId: id,
+    iconPath: null,
+    pasteKeybind: null,
+    insertionMethod: null,
+    typingSpeedMs: null,
+  };
+  setAppState(
+    { ...getAppState(), appTargetById: { "target-1": target } },
+    true,
+  );
+
+  // A reload is the only way a style removed elsewhere is discovered, so it
+  // clears the assignment the stored row still holds.
+  produceAppState((draft) => {
+    setUserPreferences(draft, { ...createDefaultPreferences() });
+  });
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBeNull();
+
+  setAppState(
+    { ...getAppState(), appTargetById: { "target-1": target } },
+    true,
+  );
+  produceAppState((draft) => {
+    setUserPreferences(
+      draft,
+      { ...createDefaultPreferences() },
+      {
+        clearStaleAssignments: false,
+      },
+    );
+  });
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 
