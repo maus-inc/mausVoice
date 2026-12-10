@@ -272,6 +272,9 @@ pub(crate) struct LocalDataRestoreGuard {
 }
 
 pub(crate) async fn begin_local_data_restore() -> Result<LocalDataRestoreGuard, Error> {
+    if LOCAL_DATA_CLEAR_IN_PROGRESS.load(Ordering::Acquire) {
+        return Err(gate_error());
+    }
     LOCAL_DATA_CLEAR_ACTIVE
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| gate_error())?;
@@ -504,6 +507,22 @@ mod tests {
         complete_local_data_clear()
             .await
             .expect("a successful retry reopens writes");
+        assert!(current_write_generation().is_some());
+    }
+
+    #[tokio::test]
+    async fn restore_guard_refuses_a_pending_clear_without_breaking_its_completion() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let clear = begin_local_data_clear()
+            .await
+            .expect("clear starts while writes are open");
+        clear.mark_ready_for_frontend_completion();
+        drop(clear);
+
+        assert!(begin_local_data_restore().await.is_err());
+        complete_local_data_clear()
+            .await
+            .expect("the pending clear still completes after the refused restore");
         assert!(current_write_generation().is_some());
     }
 

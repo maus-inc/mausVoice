@@ -946,15 +946,26 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
         .list_files()
         .map_err(|error| io_context("Could not list the managed assets", error))?;
     let mut entries = Vec::new();
-    let mut skipped = 0usize;
+    let mut skipped = Vec::new();
     for relative in files {
         let Some(relative_str) = relative.to_str() else {
-            skipped += 1;
+            skipped.push("a file with a non-text name".to_string());
             continue;
         };
         let normalized = relative_str.replace('\\', "/");
         if !normalized.split('/').all(super::is_safe_component) {
-            skipped += 1;
+            skipped.push(
+                normalized
+                    .chars()
+                    .map(|character| {
+                        if character.is_control() {
+                            '?'
+                        } else {
+                            character
+                        }
+                    })
+                    .collect(),
+            );
             continue;
         }
         let entry_path = format!("{ASSETS_PREFIX}{normalized}");
@@ -965,9 +976,22 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
             recording_id: None,
         });
     }
-    if skipped > 0 {
+    if !skipped.is_empty() {
+        let sample = skipped
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let remainder = skipped.len().saturating_sub(5);
+        let suffix = if remainder > 0 {
+            format!(" and {remainder} more")
+        } else {
+            String::new()
+        };
         warnings.push(format!(
-            "{skipped} managed asset(s) were left out because their names cannot be included in a portable backup."
+            "{} managed asset(s) were left out because their names cannot be included in a portable backup: {sample}{suffix}.",
+            skipped.len()
         ));
     }
     Ok(entries)

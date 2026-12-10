@@ -128,11 +128,26 @@ describe("backup restore startup recovery", () => {
     expect(mocks.logError).toHaveBeenCalledOnce();
   });
 
+  it("stops retrying when another busy error is not the operation lease", async () => {
+    vi.stubGlobal("window", { location: { reload: vi.fn() } });
+    mocks.recoverPendingRestore.mockRejectedValue(
+      new Error("Local data is being cleared"),
+    );
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.recoverPendingRestore).toHaveBeenCalledTimes(1);
+    expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(mocks.logError).toHaveBeenCalledOnce();
+  });
+
   it("retries while the restore command is still running, then reloads", async () => {
     const reload = vi.fn();
     vi.stubGlobal("window", { location: { reload } });
     mocks.recoverPendingRestore
-      .mockRejectedValueOnce(new Error("busy"))
+      .mockRejectedValueOnce(
+        new Error("Another backup or restore is already running."),
+      )
       .mockResolvedValueOnce("completed");
 
     const recovery = recoverPendingRestoreAtStartup();

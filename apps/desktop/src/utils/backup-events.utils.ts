@@ -31,7 +31,7 @@ const RECOVERY_RETRY_INTERVAL_MS = 30_000;
 const recoveryRetryDelay = (attempt: number): number =>
   RECOVERY_RETRY_DELAYS_MS[attempt] ?? RECOVERY_RETRY_INTERVAL_MS;
 
-const BUSY_MARKERS = ["already running", "operation is running", "busy"];
+const BUSY_MARKERS = ["another backup or restore is already running"];
 
 const isBusyError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);

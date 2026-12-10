@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
     emit_progress, io_context, operation_id, BackupCountsView, BackupError, BackupManifest,
@@ -353,23 +354,6 @@ pub async fn restore_backup(
     let gate = local_data_write_gate::begin_local_data_restore()
         .await
         .map_err(|error| BackupError::Busy(error.to_string()))?;
-
-    // A clear writes its durable marker only while it holds the write gate, so
-    // this check is authoritative. Do not reopen writes when it is pending.
-    match crate::system::local_data_clear_marker::is_pending(&app) {
-        Ok(false) => {}
-        Ok(true) => {
-            return Err(BackupError::Busy(
-                "Finish the pending local-data clear before restoring a backup.".to_string(),
-            ));
-        }
-        Err(error) => {
-            return Err(io_context(
-                "Could not inspect the pending local-data clear",
-                error,
-            ));
-        }
-    }
 
     if let Err(error) = state.check_cancelled() {
         gate.finish();
@@ -836,7 +820,7 @@ async fn perform_restore(
     };
     restore_assets(&app, &payload, &manifest, state)?;
     if manifest.included.models {
-        restore_models(&app, &payload, &manifest, state)?;
+        restore_models(&app, &payload, &manifest, state).await?;
     }
     let (credentials_restored, credential_restore_issues) =
         restore_credentials(new_pool.clone(), &credentials, state).await?;
@@ -1050,7 +1034,7 @@ fn restore_assets(
     Ok(())
 }
 
-fn restore_models(
+async fn restore_models(
     app: &AppHandle,
     payload: &Path,
     manifest: &BackupManifest,
@@ -1080,9 +1064,41 @@ fn restore_models(
                 return Err(io_context("Could not replace a model file", error));
             }
         }
-        std::fs::copy(staged_root.join(&relative), &target)
+        copy_model_with_cancel(&staged_root.join(&relative), &target, state).await?;
+    }
+    Ok(())
+}
+
+async fn copy_model_with_cancel(
+    source: &Path,
+    target: &Path,
+    state: &'static BackupOperationState,
+) -> BackupResult<()> {
+    let mut source = tokio::fs::File::open(source)
+        .await
+        .map_err(|error| io_context("Could not read a staged model file", error))?;
+    let mut target = tokio::fs::File::create(target)
+        .await
+        .map_err(|error| io_context("Could not create a model file", error))?;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        state.check_cancelled()?;
+        let read = source
+            .read(&mut buffer)
+            .await
+            .map_err(|error| io_context("Could not read a staged model file", error))?;
+        if read == 0 {
+            break;
+        }
+        target
+            .write_all(&buffer[..read])
+            .await
             .map_err(|error| io_context("Could not restore a model file", error))?;
     }
+    target
+        .sync_all()
+        .await
+        .map_err(|error| io_context("Could not flush a restored model file", error))?;
     Ok(())
 }
 
@@ -1325,9 +1341,10 @@ fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
         if !absent_marker.exists() {
             return true;
         }
-        let removed = !current.exists() || std::fs::remove_dir_all(current).is_ok();
-        let cleared = std::fs::remove_file(absent_marker).is_ok();
-        return removed && cleared;
+        if current.exists() && std::fs::remove_dir_all(current).is_err() {
+            return false;
+        }
+        return std::fs::remove_file(absent_marker).is_ok();
     }
     let _ = std::fs::remove_dir_all(current);
     if restore_dir(recovery, current).is_err() {
@@ -1444,5 +1461,18 @@ mod tests {
         assert!(rollback_dir(&recovery, &current, &marker));
         assert!(!current.exists());
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn rollback_keeps_the_absent_marker_when_the_folder_cannot_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        let marker = dir.path().join(".absent-current");
+        std::fs::write(&current, b"not a directory").unwrap();
+        std::fs::write(&marker, b"1").unwrap();
+
+        assert!(!rollback_dir(&recovery, &current, &marker));
+        assert!(marker.exists());
     }
 }
