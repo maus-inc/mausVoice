@@ -2706,7 +2706,24 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
     // The same position again, with the frame's dt, so the rig can measure how fast the
     // pill is travelling and lean the silhouette into the move. Doing it with the origin
     // it just recorded keeps one definition of "where the pill is" in the frame.
-    state.boundary.borrow().note_travel(cx, cy, dt);
+    //
+    // `cx, cy` is NaN on Wayland: `crossing_monitor` has no root coordinates there, and
+    // the compositor will not supply them. Feeding the NaN through made `note_travel`
+    // clear the lean on every frame, so a Wayland drag never leaned at all -- the pill
+    // moved, the canvas moved with it, and the silhouette stayed perfectly still. The
+    // drag's own canvas offset *is* that travel, and it is the only measurement of it
+    // this backend has, so lean is driven from it when there is no root position. The
+    // monitor crossing still gets the NaN, which is what tells it not to deform: a seam
+    // is a relationship between two displays and Wayland does not describe it.
+    let (lean_x, lean_y) = if cx.is_finite() && cy.is_finite() {
+        (cx, cy)
+    } else {
+        (
+            state.drag_draw_offset_x.get(),
+            state.drag_draw_offset_y.get(),
+        )
+    };
+    state.boundary.borrow().note_travel(lean_x, lean_y, dt);
     // A pill that has been re-homed refuses the old window's shape: the boundary
     // belonged to the place it used to be, and keeping it painted something the
     // user is no longer touching.
