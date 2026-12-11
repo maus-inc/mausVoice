@@ -1,21 +1,26 @@
-# PR 429 — every review finding, fetched
+# PR 429 — historical review index
 
-Fetched from the GitHub API at head `213e0c92`: **616** inline comments, **453** reviews, **48** issue comments.
+This index is a historical triage aid, not a complete verbatim archive: some finding and
+reply excerpts below were truncated when it was assembled. Do not infer that every
+review has been addressed from the checkmarks or the old counts in this document.
 
-That fetch undercounted the last surface. There are **59** issue comments, not 48, and
-the index below covers only the inline threads -- the issue-comment findings are recorded
-in their own section near the end. "Every review finding" in this title was therefore
-not true of the document when it was written; it is now, across both surfaces.
+The accompanying newline-delimited JSON snapshots preserve the **complete `body`** of
+every record returned by the paginated GitHub endpoints on 2026-12-11 at approximately
+15:31 UTC (PR head `2bbe40ef7b5c3ce1d54b961c340fbae7cee4bca7`):
 
-Collapses to **254 root findings**. Of the 265 comments GitHub reports with no
-`in_reply_to_id`, **11** are replies whose parent a force push discarded - 19
-`(file, line)` anchors carry more than one such comment, 21 surplus comments in
-all. The count and the classification are `scripts/ci/review-coverage.mjs`'s; run
-it rather than reading a number out of this paragraph.
+- [`pr429-raw/inline.ndjson`](pr429-raw/inline.ndjson): 797 inline comments and replies.
+- [`pr429-raw/issue-comments.ndjson`](pr429-raw/issue-comments.ndjson): 111 issue comments.
+- [`pr429-raw/reviews.ndjson`](pr429-raw/reviews.ndjson): 597 reviews.
 
-An earlier header said 383 / 250 / 36 and 199 findings. Those were true of an
-earlier head and were not updated when the PR grew; the per-reviewer table below
-was read from that same earlier fetch.
+Each line is one JSON object with its GitHub ID, author, body and available thread/time
+metadata; JSON escaping is not truncation. These are snapshots, not live coverage: newer
+or later-edited records must be fetched separately. `scripts/ci/review-coverage.mjs`
+reports outstanding follow-ups; its output and the snapshots still require individual
+human or agent assessment rather than treating a count as a defect verdict.
+
+The sections below reflect an earlier fetch at `213e0c92` (616 inline comments, 453
+reviews and an initially undercounted issue-comment surface). The old root grouping
+and reviewer table are preserved for historical context, not current totals.
 
 ## By reviewer
 
@@ -3819,14 +3824,16 @@ their PR-level risk notes. Nothing in the index above could see those, and neith
 `review-coverage.mjs` until this round; the checker now fetches both and reports them as
 `issueComments` / `unaddressedIssueComments`.
 
-**Six substantive bodies, 29 findings, all verified against the tree at `90f09b6d`:**
+At the earlier `90f09b6d` triage, six substantive bodies were identified (the historical
+"29 findings" total was an arithmetic error: the breakdown below sums to 35). Their
+then-current dispositions are recorded below, not a verdict on later reviews:
 `7308444504` (CodeAnt Nitpicks), `7308460859` (CodeAnt PR Risk, 3 findings),
 `7381840403` (CodeRabbit overflow for `35381f28`, 14 findings), `7410043395` (CodeRabbit
 overflow for `8ec72c8e`, 11 findings), `7424997452` (CodeRabbit overflow for `b2d4c737`,
 4 findings) and `7474674201` (CodeRabbit round three, 2 findings about this checker plus
 one about GTK teardown).
 
-The rest of the 59 issue comments are status posts: review-budget banners, quality-gate
+At that earlier fetch, the remaining issue comments were classified as status posts: review-budget banners, quality-gate
 and coverage tables, "thanks for using" footers, DeepSource and SonarCloud summaries, and
 nine canned "what would you like me to do with this ID?" replies. Those nine are the
 artefact of asking the bots a question through a review trigger rather than replying on

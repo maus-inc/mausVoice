@@ -5755,12 +5755,6 @@ mod tests {
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
     }
 
-    /// A pill narrower than the clamp's floor must not panic the draw pass.
-    ///
-    /// `f64::clamp` panics when `min > max`. The ceiling here is `w * 1.25`, which
-    /// drops below the floor of `1.0` once the pill is under 0.8 px wide. The layout
-    /// never asks for that, which is exactly why it needs a test rather than a
-    /// convention: this is the paint path, and a panic there takes the pill down.
     #[test]
     fn body_hit_outline_removes_only_the_anticipation_dip() {
         let (pill, window) = crossing_left_edge(24.0);
@@ -5798,6 +5792,12 @@ mod tests {
         );
     }
 
+    /// A pill narrower than the clamp's floor must not panic the draw pass.
+    ///
+    /// `f64::clamp` panics when `min > max`. The ceiling here is `w * 1.25`, which
+    /// drops below the floor of `1.0` once the pill is under 0.8 px wide. The layout
+    /// never asks for that, which is exactly why it needs a test rather than a
+    /// convention: this is the paint path, and a panic there takes the pill down.
     #[test]
     fn a_sub_pixel_pill_clamps_instead_of_panicking() {
         for (w, h) in [(0.0, 0.0), (0.5, 0.5), (0.79, 0.4)] {

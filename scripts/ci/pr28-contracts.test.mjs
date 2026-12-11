@@ -2775,12 +2775,11 @@ describe("pill body hit region", () => {
       );
     }
     // Each backend uses the shared anticipation-aware contour for dispatch.
-    for (const [label, file] of [
-      ["gtk", "packages/rust_gtk_pill/src/draw.rs"],
-      ["macos", "packages/rust_macos_pill/src/draw.rs"],
-      ["windows", "packages/rust_windows_pill/src/draw.rs"],
-    ]) {
-      const draw = read(file);
+    for (const label of ["gtk", "macos", "windows"]) {
+      const draw = scope(
+        `${label === "macos" ? "mac" : label}Draw`,
+        "fn draw_pill(",
+      );
       assert.match(
         draw,
         /body_hit_outline\([\s\S]*?ClickRegion::body\([\s\S]{0,200}hit_outline/,
