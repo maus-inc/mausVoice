@@ -5661,6 +5661,69 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("counts a skipped clip in the save scope that owns it", () => {
+    // `restore` pops exactly `clip_count` entries, so the three clip paths have to
+    // agree on that number. `skip_clip` pushed `ClipKind::Skipped` without counting
+    // it, so an inner scope that skipped an entry left it on `clip_kinds` past its
+    // own restore: the next restore popped the stale entry instead of its own clip
+    // and the outer clip was never popped. Reading is the only available check --
+    // this crate does not compile on Linux.
+    const skip = codeOf("windowsGfx", "fn skip_clip(&mut self) {");
+    assert.ok(skip.length > 0, "windowsGfx: skip_clip must still exist");
+    assert.match(
+      skip,
+      /clip_kinds\.push\(ClipKind::Skipped\)/,
+      "windowsGfx: a skipped clip no longer pushes a stack entry",
+    );
+    assert.match(
+      skip,
+      /save_stack\.last_mut\(\)[\s\S]*clip_count \+= 1/,
+      "windowsGfx: a skipped clip is not counted in the scope that owns it, so the next restore pops the wrong entry",
+    );
+    // And the applied paths must still agree with it, or the count is right in one
+    // place and wrong in the other two.
+    for (const marker of [
+      "self.clip_kinds.push(ClipKind::AxisAligned);",
+      "self.clip_kinds.push(ClipKind::Layer);",
+    ]) {
+      const at = source.windowsGfx.indexOf(marker);
+      assert.ok(at !== -1, `windowsGfx: ${marker} is gone`);
+      assert.match(
+        source.windowsGfx.slice(at, at + 260),
+        /clip_count \+= 1/,
+        `windowsGfx: ${marker} no longer counts in its save scope`,
+      );
+    }
+  });
+
+  it("records a skipped flame paint in the frame tally", () => {
+    // A frame that omits a paint is not a complete frame. `frame_outcome`'s own doc
+    // names "a contour it could not build" as the case that has to read `Failed`, or
+    // the boundary is marked painted with part of the pill missing and nothing asks
+    // for a retry. The flame's two early returns skipped the tally, so a frame whose
+    // flame geometry never got created still reported `Presented` as long as
+    // `EndDraw` succeeded. This crate does not compile on Linux, so the ordering is
+    // pinned by reading the code: every `return` that abandons the flame must record
+    // the skip first. `codeOf` strips comments per line, and the body is already
+    // collapsed to one line, so the pattern is written against that shape.
+    const flame = codeOf("windowsGfx", "pub(crate) fn fill_flame_tongue(");
+    assert.ok(flame.length > 0, "windowsGfx: the flame draw must still exist");
+    const abandoned = [
+      ...flame.matchAll(/else \{ ?([\s\S]*?) ?return; ?\}/g),
+    ].map((match) => match[1].trim());
+    assert.ok(
+      abandoned.length >= 2,
+      `windowsGfx: expected the flame's two fallible creations, found ${abandoned.length}`,
+    );
+    for (const statement of abandoned) {
+      assert.equal(
+        statement,
+        "self.frame_incomplete.skip();",
+        `windowsGfx: a flame early return abandons the paint without tallying it: ${statement}`,
+      );
+    }
+  });
+
   it("draws the Windows body from the shared rect and the flash from a centred scale", () => {
     assert.match(source.windowsGfx, /Matrix3x2::scale_around/);
     // The body is a contour, not a scaled surface, so the pressed edge can stay where

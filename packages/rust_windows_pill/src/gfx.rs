@@ -627,6 +627,15 @@ impl Gfx {
     fn skip_clip(&mut self) {
         self.clip_kinds.push(ClipKind::Skipped);
         self.frame_incomplete.skip();
+        // Counted in the *current* save scope, like the two clips that really apply.
+        // `restore` pops `clip_count` entries, so a skipped clip left uncounted stays
+        // on `clip_kinds` past its own scope: an inner scope that skipped one entry
+        // then made the *outer* restore pop that entry instead of its own, and the
+        // outer clip was never popped at all. The tally and the stack have to move
+        // together, which is the whole reason this is one function.
+        if let Some(state) = self.save_stack.last_mut() {
+            state.clip_count += 1;
+        }
     }
 
     /// A solid brush, or `None` when it cannot be created.
@@ -1070,10 +1079,21 @@ impl Gfx {
         unsafe {
             // Skipped, not fatal, as everywhere else in this file: the flame runs
             // every frame and geometry creation can fail on a lost device.
+            //
+            // But *recorded*, because a skipped paint is not a complete frame. Both
+            // of these returned without touching the tally, so a frame whose flame
+            // never got built reported `Presented` as long as `EndDraw` succeeded --
+            // and `frame_outcome`'s own doc names "a contour it could not build" as
+            // exactly the case that has to read `Failed`, or the boundary is marked
+            // painted with part of the pill missing and nothing asks for a retry.
             let Ok(geom) = self.factory.CreatePathGeometry() else {
+                self.frame_incomplete.skip();
                 return;
             };
-            let Ok(sink) = geom.Open() else { return };
+            let Ok(sink) = geom.Open() else {
+                self.frame_incomplete.skip();
+                return;
+            };
 
             sink.BeginFigure(vec2(cx - hw, base_y - base_r), D2D1_FIGURE_BEGIN_FILLED);
 
