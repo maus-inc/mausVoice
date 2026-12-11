@@ -159,10 +159,10 @@ pill's width to the check a second time is the easy mistake here.
 
 The return is the only spring in the held path, and it runs on a displacement between
 the two maps, never on the window position. Stiffness 140, critically damped, slower
-than Material 3's slow-spatial spring on purpose. Its target is zero while the pointer
-moves; after `EDGE_DWELL` 0.16s of stillness the target becomes the distance to the
-resting line and the window eases there in 0.77s of travel. Moving again zeroes the
-target, so the displacement decays instead of snapping. A stiffer spring covers the
+than Material 3's slow-spatial spring on purpose. Its target is zero until the pointer
+stays inside the stillness disc for `EDGE_DWELL` 0.16s; then the target becomes the
+distance to the resting line and the window eases there in 0.77s of travel. Leaving
+the disc zeroes the target, so the displacement decays instead of snapping. A stiffer spring covers the
 same distance in fewer frames and reads as a correction rather than motion.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest

@@ -45,11 +45,10 @@ The return is a spring on an additive displacement, never on the window position
 `DragController` carries `edge_x`/`edge_y` between the two maps, integrated by the
 critically damped `spring_integrate` at stiffness 140: the travel is under six
 pixels, so a spring sized for a longer motion covers it in a few frames and reads
-as a correction. The target is zero while the pointer moves, so the held path
-stays frame-exact and the displacement never lags the hand; after `EDGE_DWELL`
-0.16s of stillness the target becomes the distance to the resting line and the
-window eases 6.22px to 12px without crossing. Moving again returns the target to
-zero and the displacement decays instead of snapping. The displacement is clamped
+as a correction. The target is zero until the pointer stays inside the stillness
+disc for `EDGE_DWELL` 0.16s; then it becomes the distance to the resting line and
+the window eases 6.22px to 12px without crossing. Leaving the disc returns the target
+to zero and the displacement decays instead of snapping. The displacement is clamped
 at zero, so it can only move the window away from the boundary.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to
