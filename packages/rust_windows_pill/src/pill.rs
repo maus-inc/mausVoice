@@ -3952,6 +3952,16 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     if !rust_pill_shared::boundary::reaches_pill(probe.pill, candidate) {
         return BOOL(1);
     }
+    // A window whose class cannot be read is not a boundary. Returning `FALSE` here
+    // keeps the walk going instead of letting `window_class(..)?` at the call site
+    // answer `None` for the whole poll: that stop happened *after* this callback had
+    // already chosen, so a window that closed in between took the poll down with it
+    // and a valid application behind it was never tested. The class read is the only
+    // one of these tests that can fail on a live handle, which is why it is the one
+    // that has to be asked here rather than after the walk.
+    if window_class(window).is_none() {
+        return BOOL(1);
+    }
     probe.found = Some((window, rect));
     BOOL(0)
 }

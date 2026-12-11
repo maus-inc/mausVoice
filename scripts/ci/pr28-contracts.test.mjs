@@ -5661,6 +5661,43 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("keeps walking when a candidate's class cannot be read", () => {
+    // The class read is the only test in the walk that can fail on a live handle, and
+    // it used to happen *after* the callback had already stopped the walk: a window
+    // that closed in between made `window_class(..)?` answer `None` for the whole
+    // poll, so a valid application behind it was never tested. Asking it inside the
+    // callback keeps the walk alive.
+    const callback = codeOf(
+      "windowsPill",
+      'unsafe extern "system" fn collect_foreground_candidate(',
+    );
+    assert.ok(
+      callback.length > 0,
+      "windowsPill: the walk callback must still exist",
+    );
+    const classAt = callback.indexOf("window_class(window)");
+    const foundAt = callback.indexOf("probe.found = Some((window, rect))");
+    assert.ok(
+      classAt !== -1,
+      "windowsPill: the callback no longer reads the class",
+    );
+    assert.ok(
+      foundAt !== -1,
+      "windowsPill: the callback no longer records a candidate",
+    );
+    assert.ok(
+      classAt < foundAt,
+      "windowsPill: the class is read after the walk already stopped, so a closed window takes the poll with it",
+    );
+    // And the call site must still refuse an unreadable class rather than guess.
+    const site = codeOf("windowsPill", "unsafe fn foreground_window_at(");
+    assert.match(
+      site,
+      /window_class\(target\)\?/,
+      "windowsPill: an unreadable class must answer None rather than be guessed",
+    );
+  });
+
   it("counts a skipped clip in the save scope that owns it", () => {
     // `restore` pops exactly `clip_count` entries, so the three clip paths have to
     // agree on that number. `skip_clip` pushed `ClipKind::Skipped` without counting
