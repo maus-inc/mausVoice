@@ -2373,7 +2373,13 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
         let (cox, coy) = state.content_offset();
         let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
-        Some((pill.x, pill.y))
+        // The *centre*, not the corner. Expanding the pill grows the body about its
+        // centre, so the left edge moves by half the growth while the pill has not
+        // travelled at all -- a corner sample read a 48 px to 120 px expansion as a 36 px
+        // drag and leaned on a window that never moved. Windows sampled a corner for the
+        // same reason until this was found; GTK has always handed `note_travel` its
+        // centre (`cx, cy`).
+        Some((pill.x + pill.width / 2.0, pill.y + pill.height / 2.0))
     };
     // Only the *window* half is polled. It is the expensive one -- a walk over every
     // on-screen window -- so it keeps the interval gate. The screen-edge half is local

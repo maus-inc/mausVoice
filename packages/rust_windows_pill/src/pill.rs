@@ -3623,15 +3623,20 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
             state.boundary_window.get(),
             edge,
         ));
-    // The pill's own origin this frame, with the frame's dt, so the silhouette can lean
+    // The pill's own centre this frame, with the frame's dt, so the silhouette can lean
     // into the move. Outside the poll gate on purpose: travel changes every frame, and
     // a lean sampled at a quarter second would be a stutter rather than a response.
-    // The position is recorded above, before the poll gate, which is where
-    // `note_measured_origin` needs it.
-    state
-        .boundary
-        .borrow()
-        .note_travel(pill_rect.x, pill_rect.y, dt);
+    //
+    // The *centre*, not the corner. Expanding from 48 px to 120 px moves the pill's left
+    // edge 36 px while the pill has not travelled at all, because the layout grows about
+    // the centre -- so a corner sample made every expansion read as a 36 px drag and the
+    // silhouette leaned on a window that never moved. GTK and macOS both sample the
+    // centre (`cx, cy` and the painted pill's own centre); this was the last corner.
+    state.boundary.borrow().note_travel(
+        pill_rect.x + pill_rect.width / 2.0,
+        pill_rect.y + pill_rect.height / 2.0,
+        dt,
+    );
     // The origin every frame records, and the re-home test that reads it. Both come
     // after the poll gate, which is the order that works: the gate decides what this
     // frame measures, and the re-home decides whether the last measurement still

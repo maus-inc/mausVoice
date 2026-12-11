@@ -5473,7 +5473,10 @@ describe("native gesture adapter contracts", () => {
     // the exact spacing: the travel origin must be assigned on the way to the gate.
     assert.match(
       source.macApp,
-      /let travelled_from = unsafe \{[\s\S]{0,900}?is_due\(now\)/,
+      // The window is generous on purpose. It measures *order* -- the sample is taken
+      // before the gate -- and a comment explaining the sample sits between the two, so
+      // a tight bound fails on prose rather than on the ordering it is checking.
+      /let travelled_from = unsafe \{[\s\S]{0,1400}?is_due\(now\)/,
       "macOS samples travel inside the poll gate again",
     );
     assert.doesNotMatch(
@@ -5495,9 +5498,19 @@ describe("native gesture adapter contracts", () => {
       /let \(lean_x, lean_y\) = if cx\.is_finite\(\) && cy\.is_finite\(\) \{[\s\S]{0,200}?drag_draw_offset_x\.get\(\)/,
       "gtkPill: the lean falls back to nothing on Wayland, where there is no root position",
     );
+    // The sample is the pill's *centre*, not a corner. Expansion grows the body about
+    // the centre, so 48 px to 120 px moves the left edge 36 px with no travel at all --
+    // a corner sample read that as a 36 px drag and leaned on a window that never moved.
     assert.match(
       source.windowsPill,
-      /note_travel\(pill_rect\.x, pill_rect\.y, dt\)/,
+      /note_travel\(\s*pill_rect\.x \+ pill_rect\.width \/ 2\.0,/,
+      "windowsPill: the lean must be measured from the pill's centre, not its corner",
+    );
+    // And macOS, which sampled a corner the same way.
+    assert.match(
+      source.macApp,
+      /Some\(\(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\)\)/,
+      "macApp: the lean must be measured from the pill's centre, not its corner",
     );
   });
 
