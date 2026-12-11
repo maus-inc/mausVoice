@@ -27,6 +27,59 @@
 //! that took the pending size retires it, and a resize of the parked target ends the
 //! loss.
 
+/// Coordinate mapping staged with a frame's hit regions and published with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitMapping {
+    scale: f64,
+    offset: (f64, f64),
+}
+
+impl HitMapping {
+    pub fn new(scale: f64, offset: (f64, f64)) -> Self {
+        Self {
+            scale: if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            },
+            offset,
+        }
+    }
+
+    pub fn canvas_point(self, x: f64, y: f64) -> (f64, f64) {
+        (x / self.scale, y / self.scale)
+    }
+
+    pub fn offset(self) -> (f64, f64) {
+        self.offset
+    }
+}
+
+impl Default for HitMapping {
+    fn default() -> Self {
+        Self::new(1.0, (0.0, 0.0))
+    }
+}
+
+/// A failed upload keeps the old pixels, regions, and coordinate mapping together.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PresentedHitMapping {
+    staged: HitMapping,
+    presented: HitMapping,
+}
+
+impl PresentedHitMapping {
+    pub fn stage(&mut self, mapping: HitMapping) {
+        self.staged = mapping;
+    }
+    pub fn publish(&mut self) {
+        self.presented = self.staged;
+    }
+    pub fn presented(&self) -> HitMapping {
+        self.presented
+    }
+}
+
 /// What the frame loop does next, given where the surface stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryStep {
@@ -177,6 +230,31 @@ impl SurfaceRecovery {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejected_frame_keeps_presented_hit_coordinates() {
+        use super::{HitMapping, PresentedHitMapping};
+        let mut mappings = PresentedHitMapping::default();
+        let original = HitMapping::new(1.0, (20.0, 30.0));
+        let next = HitMapping::new(0.5, (60.0, 80.0));
+        mappings.stage(original);
+        mappings.publish();
+        mappings.stage(next); // the upload fails: no publication
+        assert_eq!(
+            mappings.presented().canvas_point(100.0, 120.0),
+            (100.0, 120.0)
+        );
+        assert_eq!(mappings.presented().offset(), (20.0, 30.0));
+        mappings.publish();
+        assert_eq!(
+            mappings.presented().canvas_point(100.0, 120.0),
+            (200.0, 240.0)
+        );
+        assert_eq!(mappings.presented().offset(), (60.0, 80.0));
+        assert_eq!(
+            HitMapping::new(0.0, (0.0, 0.0)).canvas_point(100.0, 120.0),
+            (100.0, 120.0)
+        );
+    }
     use super::*;
 
     /// A failed rebuild, then a successful resize of the parked surface, then the next

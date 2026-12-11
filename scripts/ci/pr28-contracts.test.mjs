@@ -5531,6 +5531,44 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("publishes the Windows hit mapping only with the presented regions", () => {
+    const draw = codeOf("windowsDraw", "fn draw_all(");
+    const publish = codeOf("windowsDraw", "fn publish_staged_regions(");
+    const present = codeOf("windowsPill", "fn draw_and_present(");
+    assert.match(
+      draw,
+      /hit_mapping[\s\S]*?\.stage\([\s\S]*?gfx\.content_scale\(\)/,
+    );
+    assert.match(publish, /hit_mapping[\s\S]*?\.publish\(\)/);
+    assert.match(
+      present,
+      /if presented == Some\(true\)[\s\S]*?publish_staged_regions\(state\)/,
+    );
+    for (const marker of [
+      "unsafe fn cursor_at(",
+      "unsafe fn on_wm_mousemove(",
+      "unsafe fn on_wm_lbuttondown(",
+      "unsafe fn on_wm_lbuttonup(",
+    ]) {
+      assert.match(
+        codeOf("windowsPill", marker),
+        /hit_pointer_to_canvas\(/,
+        marker,
+      );
+    }
+    for (const marker of ["fn handle_click(", "fn is_on_pill_at("]) {
+      assert.match(
+        codeOf("windowsInput", marker),
+        /hit_content_offset\(/,
+        marker,
+      );
+    }
+    assert.match(
+      codeOf("windowsPill", "unsafe fn cursor_at("),
+      /hit_content_offset\(/,
+    );
+  });
+
   it("sends GTK pointer teardown through the snapshot-before-flush transition", () => {
     const teardown = codeOf("gtkPill", "fn clear_pointer_pin(");
     const transition = teardown.indexOf("finish_pointer_gesture(state,");

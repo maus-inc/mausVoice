@@ -168,10 +168,10 @@ pub(crate) struct PillState {
     pub(crate) draw_height: Cell<f64>,
     pub(crate) draw_w_velocity: Cell<f64>,
     pub(crate) draw_h_velocity: Cell<f64>,
-    /// How the fixed drawing canvas maps onto the window surface. It is 1.0 until
-    /// a per-monitor scale change resizes the surface, and it is the one value
-    /// drawing, pointer mapping and published geometry all read, so they cannot
-    /// describe the pill at different sizes.
+    /// How the fixed drawing canvas maps onto the current window surface. It is
+    /// 1.0 until a per-monitor scale change resizes the surface. Hit testing uses
+    /// the last successfully presented frame's scale instead, because a rejected
+    /// upload leaves that frame's regions and pixels visible.
     pub(crate) content_scale: Cell<f64>,
 
     pub(crate) assistant_active: Cell<bool>,
@@ -204,6 +204,8 @@ pub(crate) struct PillState {
     /// put hit regions over buttons the user cannot see -- and a click there would
     /// answer a control that was never drawn.
     pub(crate) click_regions_staging: RefCell<Vec<ClickRegion>>,
+    /// The coordinate map is staged and presented with the corresponding regions.
+    pub(crate) hit_mapping: RefCell<rust_pill_shared::surface::PresentedHitMapping>,
     pub(crate) mouse_x: Cell<f64>,
     pub(crate) mouse_y: Cell<f64>,
 
@@ -536,22 +538,16 @@ impl PillState {
             || self.assistant_review.borrow().is_some()
     }
 
-    /// A pointer position in window pixels mapped into drawing-canvas pixels.
-    ///
-    /// Every click region and hit test is laid out on the fixed canvas, while
-    /// mouse messages arrive in the surface's own pixels. They agree until a
-    /// scale change shrinks the surface, so the pointer has to take the same
-    /// mapping the renderer does or a click lands where the pill is not drawn.
-    pub(crate) fn pointer_to_canvas(&self, x: f64, y: f64) -> (f64, f64) {
-        let scale = self.content_scale.get();
-        if scale > 0.0 && scale != 1.0 {
-            (x / scale, y / scale)
-        } else {
-            (x, y)
-        }
+    /// Pointer mapping belonging to the last presented hit regions.
+    pub(crate) fn hit_pointer_to_canvas(&self, x: f64, y: f64) -> (f64, f64) {
+        self.hit_mapping.borrow().presented().canvas_point(x, y)
     }
 
-    /// The mapping `pointer_to_canvas` undoes: canvas pixels to window pixels.
+    pub(crate) fn hit_content_offset(&self) -> (f64, f64) {
+        self.hit_mapping.borrow().presented().offset()
+    }
+
+    /// Maps current canvas geometry to window pixels for a child window.
     ///
     /// A real child window sits in screen coordinates, so anything placed from
     /// canvas math has to be mapped or it lands at the wrong spot once a scale

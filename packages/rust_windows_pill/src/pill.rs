@@ -509,8 +509,8 @@ unsafe fn cursor_at_released(state: &PillState, client_x: f64, client_y: f64) ->
 }
 
 unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
-    let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
-    let (ox, oy) = state.content_offset();
+    let (raw_x, raw_y) = state.hit_pointer_to_canvas(client_x, client_y);
+    let (ox, oy) = state.hit_content_offset();
     let x = raw_x - ox;
     let y = raw_y - oy;
     // The held gesture outranks every control. A captured drag moves the window, and
@@ -570,8 +570,8 @@ unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
     let client_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
-            let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
-            let (ox, oy) = state.content_offset();
+            let (raw_x, raw_y) = state.hit_pointer_to_canvas(client_x, client_y);
+            let (ox, oy) = state.hit_content_offset();
             state.mouse_x.set(raw_x - ox);
             state.mouse_y.set(raw_y - oy);
             let cursor_id = cursor_at(state, client_x, client_y);
@@ -676,7 +676,7 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // is laid out on the fixed canvas, so the press takes the same mapping
             // the renderer does; the stored press point stays in window pixels,
             // which is what `tick_long_press` adds to the window origin.
-            let (canvas_x, canvas_y) = state.pointer_to_canvas(x, y);
+            let (canvas_x, canvas_y) = state.hit_pointer_to_canvas(x, y);
             if input::is_on_pill_at(state, canvas_x, canvas_y) {
                 if state.drag_motion.borrow_mut().interrupt_settle() {
                     persist_drag_position(hwnd, state);
@@ -809,7 +809,7 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 release_screen,
             );
             if is_click {
-                let (x, y) = state.pointer_to_canvas(x, y);
+                let (x, y) = state.hit_pointer_to_canvas(x, y);
                 input::handle_click(state, x, y);
             }
             // Hover was pinned for the duration of the gesture; settle
@@ -2904,6 +2904,7 @@ fn initial_state(
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
         click_regions_staging: RefCell::new(Vec::new()),
+        hit_mapping: RefCell::new(Default::default()),
         mouse_x: Cell::new(-1000.0),
         mouse_y: Cell::new(-1000.0),
         entry_text: RefCell::new(String::new()),
@@ -5148,7 +5149,7 @@ mod tests {
     fn an_unscaled_pill_maps_the_pointer_unchanged() {
         let state = initial_state(None, None, None, None);
         assert_eq!(state.content_scale.get(), 1.0);
-        assert_eq!(state.pointer_to_canvas(120.0, 240.0), (120.0, 240.0));
+        assert_eq!(state.hit_pointer_to_canvas(120.0, 240.0), (120.0, 240.0));
         assert_eq!(state.canvas_to_window(120.0, 240.0), (120.0, 240.0));
     }
 
@@ -5160,8 +5161,16 @@ mod tests {
     fn a_scaled_pill_maps_the_pointer_and_footprint_together() {
         let state = initial_state(None, None, None, None);
         state.content_scale.set(0.5);
+        state
+            .hit_mapping
+            .borrow_mut()
+            .stage(rust_pill_shared::surface::HitMapping::new(
+                0.5,
+                state.content_offset(),
+            ));
+        state.hit_mapping.borrow_mut().publish();
 
-        let (x, y) = state.pointer_to_canvas(100.0, 200.0);
+        let (x, y) = state.hit_pointer_to_canvas(100.0, 200.0);
         assert_eq!((x, y), (200.0, 400.0));
         let (x, y) = state.canvas_to_window(200.0, 400.0);
         assert_eq!((x, y), (100.0, 200.0));
@@ -5187,9 +5196,17 @@ mod tests {
     fn a_press_hit_tests_on_the_canvas_and_stores_window_pixels() {
         let state = initial_state(None, None, None, None);
         state.content_scale.set(0.5);
+        state
+            .hit_mapping
+            .borrow_mut()
+            .stage(rust_pill_shared::surface::HitMapping::new(
+                0.5,
+                state.content_offset(),
+            ));
+        state.hit_mapping.borrow_mut().publish();
 
         let (press_x, press_y) = (100.0, 200.0);
-        let (canvas_x, canvas_y) = state.pointer_to_canvas(press_x, press_y);
+        let (canvas_x, canvas_y) = state.hit_pointer_to_canvas(press_x, press_y);
         assert_eq!((canvas_x, canvas_y), (200.0, 400.0));
 
         // The stored point must round-trip back to the window pixel the press

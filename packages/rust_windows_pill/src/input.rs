@@ -90,7 +90,7 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
     // moved the selector below the pill and was then rejected by `UpdateLayeredWindow`
     // still left the user looking at the selector above it, and a click on the arrow they
     // could see missed because the regions had been replaced with the rejected layout.
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.hit_content_offset();
     let x = x - ox;
     let y = y - oy;
 
@@ -278,7 +278,7 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
 /// Returns true if the given point is on the pill body itself
 /// (not on a button or interactive element). Used for long-press detection.
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.hit_content_offset();
     let x = x - ox;
     let y = y - oy;
 

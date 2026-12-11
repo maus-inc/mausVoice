@@ -16,6 +16,13 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
+    state
+        .hit_mapping
+        .borrow_mut()
+        .stage(rust_pill_shared::surface::HitMapping::new(
+            gfx.content_scale(),
+            (ox, oy),
+        ));
 
     gfx.save();
     gfx.translate(ox, oy);
@@ -93,6 +100,7 @@ pub(crate) fn publish_staged_regions(state: &PillState) {
     let mut live = state.click_regions.borrow_mut();
     live.clear();
     live.extend(staged.iter().cloned());
+    state.hit_mapping.borrow_mut().publish();
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
