@@ -34,7 +34,8 @@ The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoic
 | Accessibility overlay above a third-party keyboard | Needs a physical device with a third-party keyboard. The emulator has no keyboard stack to layer over. |
 | Pairing and sync against a running desktop | Needs a desktop build and two devices on one LAN. |
 | Release workflow | The workflow only runs on `refs/heads/main` and needs signing secrets. |
-| `pnpm gen:bindings` | The generator binary needs `libunistring.so.2`, which the sandbox sysroot does not carry. The committed `bindings.ts` already contains the Link commands. |
+
+`pnpm gen:bindings` ran on `f56398ee` against the vendored sysroot with `LIBRARY_PATH` pointing at the vendored `libunistring`. It added `history.write`, `chat.manage` and `usage.write` to the generated `LinkCapability` union, and the committed file matches the Rust enum.
 
 The full `pnpm run test` pass reported one timeout in `PreviewApp.test.tsx` under load. It passed alone in under 5 seconds, and CI `Desktop TS Unit Tests` passed on the same head.
 
