@@ -6046,6 +6046,20 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("rejects a frame when DirectWrite text metrics cannot be read", () => {
+    // The Windows adapter cannot run in this Linux test. Pin the fallible API's
+    // production branch, not a duplicate helper: an error must reach the same
+    // frame tally as layout creation and stop the zero-initialized metrics being
+    // accepted as a successful measurement. Native failure injection is separate.
+    const measure = codeOf("windowsGfx", "pub(crate) fn measure_text(");
+    assert.ok(measure.length > 0, "Windows text measurement must still exist");
+    assert.match(
+      measure,
+      /if layout\.GetMetrics\(&mut metrics\)\.is_err\(\) \{\s*self\.frame_incomplete\.skip\(\);\s*return \(0\.0, 0\.0\);\s*\}/,
+      "a failed metrics read must mark the frame incomplete before returning",
+    );
+  });
+
   it("records a skipped flame paint in the frame tally", () => {
     // A frame that omits a paint is not a complete frame. `frame_outcome`'s own doc
     // names "a contour it could not build" as the case that has to read `Failed`, or

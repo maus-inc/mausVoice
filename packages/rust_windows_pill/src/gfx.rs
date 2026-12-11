@@ -1253,7 +1253,12 @@ impl Gfx {
                 return (0.0, 0.0);
             };
             let mut metrics = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut metrics).ok();
+            if layout.GetMetrics(&mut metrics).is_err() {
+                // An unreadable measurement is no more reliable than a failed
+                // layout. Do not present a frame laid out with default zeros.
+                self.frame_incomplete.skip();
+                return (0.0, 0.0);
+            }
             (
                 metrics.widthIncludingTrailingWhitespace as f64,
                 metrics.height as f64,
