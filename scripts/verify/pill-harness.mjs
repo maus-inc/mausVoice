@@ -1196,6 +1196,7 @@ const runDrag = async (drag) => {
   await sleep(120);
   // Include both subprocess calls in the bound; this conservatively brackets the
   // time the X server could have held the button, rather than trusting sleep totals.
+  const pressedAtWall = Date.now();
   const pressedAt = performance.now();
   run("mousedown", "1");
   buttonDown = true;
@@ -1237,14 +1238,15 @@ const runDrag = async (drag) => {
     fail(error.message);
   }
   await sleep(settleMs);
-  return heldMs;
+  return { heldMs, pressedAtWall };
 };
 
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
-  const heldMs = step.drag ? await runDrag(step.drag) : undefined;
+  const dragTiming = step.drag ? await runDrag(step.drag) : undefined;
+  const heldMs = dragTiming?.heldMs;
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
@@ -1267,7 +1269,12 @@ const runStep = async (context, step) => {
       // The label names a file inside `screenshots/`; `..` in it would write
       // outside the artefacts directory.
       label: safeName(step.label, `shot-${context.marks.length + 1}`),
-      atMs: startMs + (endMs - startMs) * sampleAt,
+      // A movement-only still samples the measured held interval, not the
+      // whole step (which also includes a long post-release settle).
+      atMs:
+        dragTiming && step.drag.maxHeldMs !== undefined
+          ? dragTiming.pressedAtWall - context.started + dragTiming.heldMs / 2
+          : startMs + (endMs - startMs) * sampleAt,
     });
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);
 };

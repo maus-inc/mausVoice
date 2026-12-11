@@ -43,8 +43,12 @@ it("brackets the real button commands and stores the measured hold in the timeli
     source.indexOf("const runStep ="),
     source.indexOf("/* ------------------------------- captions"),
   );
-  assert.match(step, /heldMs = step\.drag \? await runDrag\(step\.drag\)/);
+  assert.match(step, /dragTiming = step\.drag \? await runDrag\(step\.drag\)/);
   assert.match(step, /\{ heldMs \}/);
+  assert.match(
+    step,
+    /dragTiming\.pressedAtWall - context\.started \+ dragTiming\.heldMs \/ 2/,
+  );
 });
 
 it("runs the capture suites when either of their scenario inputs changes", () => {
