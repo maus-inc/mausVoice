@@ -151,6 +151,22 @@ it("locks a pending preference write against duplicate saves and dismissal, then
       "Failed to save microphone preference",
     );
     expect(content.scrollTop).toBe(10);
+
+    act(() => button("Select microphone").click());
+    let finish!: () => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise<void>((done) => {
+          finish = done;
+        }),
+    );
+    act(() => {
+      saveButton.focus();
+      saveButton.click();
+    });
+    await act(async () => finish());
+    expect(saveButton.disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Close"));
   } finally {
     act(() => root.unmount());
     container.remove();

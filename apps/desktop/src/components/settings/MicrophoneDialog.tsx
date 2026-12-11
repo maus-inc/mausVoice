@@ -9,7 +9,7 @@ import {
   Stack,
 } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import {
@@ -131,6 +131,14 @@ export const MicrophoneDialog = () => {
   // does not exist.
   const prerollOn = prerollSeconds > 0;
 
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusAfterSave = useRef(false);
+  const onSaved = useCallback(() => {
+    restoreFocusAfterSave.current =
+      document.activeElement === saveButtonRef.current;
+  }, []);
+
   const {
     selected,
     selectDevice,
@@ -141,7 +149,16 @@ export const MicrophoneDialog = () => {
     requestClose,
     contentRef,
     feedbackRef,
-  } = useMicrophoneDialogSave({ open, savedPreference });
+  } = useMicrophoneDialogSave({ open, savedPreference, onSaved });
+
+  // The successful save makes Save natively disabled. Move focus only when it
+  // was still there at completion, after Close has become enabled again.
+  useLayoutEffect(() => {
+    if (!saving && restoreFocusAfterSave.current) {
+      restoreFocusAfterSave.current = false;
+      closeButtonRef.current?.focus();
+    }
+  });
 
   /**
    * The device list the selector loaded, so the keep-ready warning can ask the
@@ -308,10 +325,11 @@ export const MicrophoneDialog = () => {
         <ScrollEdgeFades edges={scrollEdges} />
       </Box>
       <DialogActions>
-        <Button onClick={requestClose} disabled={saving}>
+        <Button ref={closeButtonRef} onClick={requestClose} disabled={saving}>
           <FormattedMessage defaultMessage="Close" />
         </Button>
         <Button
+          ref={saveButtonRef}
           onClick={save}
           disabled={!hasChanges && !saving}
           aria-disabled={saving || undefined}

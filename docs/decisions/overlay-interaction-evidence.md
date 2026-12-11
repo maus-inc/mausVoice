@@ -1373,3 +1373,13 @@ start another write or dismiss the dialog. The stills do not by themselves show
 focus ownership: that was checked through the active element. This fixture does
 not exercise native device discovery, preference persistence or a screen reader;
 no recording was captured for this change.
+
+A follow-up check found that a successful save also removed focus when Save
+became natively disabled. If focus is still on Save at completion, it now moves
+to Close once that action is enabled; if focus has moved elsewhere, it is left
+alone. Deferred component tests and the same simulated Chromium theme/size
+matrix cover both cases. The success screenshots are in the same directory.
+The synthetic success toast still overlaps the Close button's center at 800 ×
+600 in both themes (hit-tested); this is an unresolved pointer obstruction,
+not evidence that the microphone dialog is fully audited. Native persistence
+and assistive technology remain untested.

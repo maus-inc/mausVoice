@@ -33,9 +33,11 @@ import { revealFeedback } from "./reveal-feedback";
 export const useMicrophoneDialogSave = ({
   open,
   savedPreference,
+  onSaved,
 }: {
   readonly open: boolean;
   readonly savedPreference: Nullable<string>;
+  readonly onSaved: () => void;
 }) => {
   const intl = useIntl();
   const [selected, setSelected] = useState<Nullable<string>>(savedPreference);
@@ -110,6 +112,7 @@ export const useMicrophoneDialogSave = ({
 
     try {
       await setPreferredMicrophone(selected ?? null);
+      onSaved();
       setHasChanges(false);
       // Deliberately not paired with any in-dialog confirmation: sonner's toast
       // is the announcement, and rendering the same sentence in a second live
@@ -124,7 +127,7 @@ export const useMicrophoneDialogSave = ({
       saveInFlight.current = false;
       setSaving(false);
     }
-  }, [hasChanges, intl, saving, selected]);
+  }, [hasChanges, intl, onSaved, saving, selected]);
 
   const requestClose = useCallback(() => {
     // Not closable mid-save: the write is already on its way, and dismissing the
