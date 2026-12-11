@@ -1044,3 +1044,6 @@ Language 2's open menu reached Cantonese and Enter selected it. Focus returned
 to that select; Escape then closed the dialog and returned focus to the opener.
 The change was not saved, and this does not test native language recognition or
 persistence.
+With three draft rows in the same matrix, removing the primary row promoted the
+next row (Auto-detect), retained the third (Español), and focused Add language.
+The dialog was closed without saving; native shortcut reassignment was not tested.
