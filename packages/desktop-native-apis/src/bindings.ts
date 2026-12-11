@@ -1086,16 +1086,29 @@ async surfaceMainWindow() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async syncCompositorHotkeys(bindings: CompositorBinding[]) : Promise<Result<null, string>> {
+async getHotkeySyncGeneration() : Promise<Result<number, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("sync_compositor_hotkeys", { bindings }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_hotkey_sync_generation") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async syncHotkeyCombos(combos: string[][]) : Promise<void> {
-    await TAURI_INVOKE("sync_hotkey_combos", { combos });
+async syncCompositorHotkeys(bindings: CompositorBinding[], generation: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_compositor_hotkeys", { bindings, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncHotkeyCombos(combos: string[][], generation: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_hotkey_combos", { combos, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 async syncNativePillAssistant(payload: string) : Promise<void> {
     await TAURI_INVOKE("sync_native_pill_assistant", { payload });

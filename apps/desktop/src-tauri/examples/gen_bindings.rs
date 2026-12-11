@@ -130,6 +130,7 @@ fn main() {
         supports_app_detection,
         supports_paste_keybinds,
         surface_main_window,
+        get_hotkey_sync_generation,
         sync_compositor_hotkeys,
         sync_hotkey_combos,
         sync_native_pill_assistant,
