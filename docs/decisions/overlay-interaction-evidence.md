@@ -1096,3 +1096,22 @@ synthetic save likewise left Close focused and Escape working in those cases.
 Saving unchanged text returned focus to Edit without starting the save, and
 Escape closed Details in the same four cases. No native save or screen-reader
 session was exercised.
+
+## Settings dialogs at 125% CSS zoom
+
+A Chromium preview matrix repeated twelve settings dialogs with the scheme set
+before navigation and the body at 125% CSS zoom. The physical viewports were
+450 × 475 and 1000 × 750, equivalent to 360 × 380 and 800 × 600 before scaling.
+In 46 automated cases the initial dialog paper stayed within the viewport with
+no paper-level horizontal overflow; Escape dismissed it and returned focus to
+its opener. The narrow Profile row's automatic center click was intercepted by
+the sticky settings header in both schemes. A separate pointer check scrolled
+until the visible portion of Name was hit-testable and opened the dialog in
+both schemes; its paper fit without horizontal overflow, and Escape restored
+focus. The header leaves only a small portion of the row visible at that scroll
+position; the preview's floating eye also covers part of the lower right.
+
+The [inspected screenshots](../assets/437-zoom-review/) show Profile and Text
+insertion in dark and Style hotkeys in light at the smaller size. This is a
+CSS-zoom default-state geometry and dismissal check, not native operating-system
+scaling or an audit of every nested control.
