@@ -102,12 +102,28 @@ const createSonioxSession = async (args: {
       .trim()
       .slice(0, MAX_TRANSCRIPT_CHARACTERS);
   const flushCallback = (final = false): void => {
-    const boundaries = [...callbackPending.matchAll(/(?<=\S)\s+(?=\S)|\s+$/g)];
-    const boundary = boundaries.at(-1)?.index ?? -1;
-    if (boundary >= 0) {
-      const separator = boundaries.at(-1)?.[0].length ?? 0;
-      const completeText = callbackPending.slice(0, boundary).trim();
-      callbackPending = callbackPending.slice(boundary + separator).trimStart();
+    let boundary: { index: number; length: number } | null = null;
+    for (let index = 0; index < callbackPending.length;) {
+      if (!/\s/u.test(callbackPending[index] ?? "")) {
+        index += 1;
+        continue;
+      }
+      const start = index;
+      while (/\s/u.test(callbackPending[index] ?? "")) index += 1;
+      const endsAtWordBoundary =
+        start > 0 &&
+        index < callbackPending.length &&
+        !/\s/u.test(callbackPending[start - 1] ?? "") &&
+        !/\s/u.test(callbackPending[index] ?? "");
+      if (endsAtWordBoundary || index === callbackPending.length) {
+        boundary = { index: start, length: index - start };
+      }
+    }
+    if (boundary) {
+      const completeText = callbackPending.slice(0, boundary.index).trim();
+      callbackPending = callbackPending
+        .slice(boundary.index + boundary.length)
+        .trimStart();
       if (completeText) onFinalTranscript(completeText);
     }
     if (final && callbackPending.trim()) {

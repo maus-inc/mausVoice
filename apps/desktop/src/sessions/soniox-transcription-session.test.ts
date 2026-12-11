@@ -152,6 +152,27 @@ describe("Soniox transcription session", () => {
     });
   });
 
+  it("flushes callback boundaries across repeated and trailing whitespace", async () => {
+    const { session, socket } = await startSession();
+    const onSegment = vi.fn();
+    session.setInterimResultCallback(onSegment);
+    response(socket, {
+      tokens: [{ text: "alpha \t beta\n gamma  ", is_final: true }],
+    });
+    expect(onSegment).toHaveBeenCalledOnce();
+    expect(onSegment).toHaveBeenCalledWith("alpha \t beta\n gamma");
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 48_000,
+    });
+    await vi.waitFor(() => expect(socket.sent).toContain(""));
+    response(socket, { tokens: [], finished: true });
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "alpha \t beta\n gamma",
+    });
+  });
+
   it("keeps silent sessions alive and stops the timer on finalization", async () => {
     let keepalive: (() => void) | undefined;
     const timerId = {} as ReturnType<typeof setInterval>;
