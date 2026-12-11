@@ -3215,8 +3215,8 @@ mod cover_verdict_tests {
         );
     }
 
-    /// The stacking-list lookup runs before the tree walk, and a failed type read is
-    /// not an absent type.
+    /// The translated-child lookup runs before the tree walk, and a failed type read
+    /// is not an absent type.
     ///
     /// Neither can be exercised without an X server: `resolve_client` needs a frame
     /// with a nested client, and `window_types` needs a property read that errors.
@@ -3254,7 +3254,7 @@ mod cover_verdict_tests {
         let tree = line_of("let queried = XQueryTree(");
         assert!(
             lookup < tree,
-            "the stacking-list lookup must be *called* before the tree is listed"
+            "the translated-child lookup must be *called* before the tree is listed"
         );
 
         assert!(

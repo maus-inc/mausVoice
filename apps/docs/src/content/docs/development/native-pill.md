@@ -53,7 +53,7 @@ A renderer asks one question per poll, not per frame: *what window can the pill 
 
 The band is `WINDOW_BAND_FRACTION`, 5% of the window's shorter side, floored at `WINDOW_MIN_BAND` 24px so a small utility window still has a usable range, then capped at the pill's extent **on the axis that band governs** so full engagement is reachable at all - a 120x32 pill facing a tall window gets 40px of horizontal band (5% of 800, under its 120px width) and 32px of vertical band (capped by its 32px height). Capping both axes at the pill's smaller side was a defect this document used to describe: it gave the horizontal axis the vertical axis's budget, so a side crossing reached full pressure 8px inside the band it is meant to have. It is measured against the *window* rather than in the edge system's fixed pixels, because a window is usually much smaller than a display.
 
-A window that only reaches the probe is not a boundary. `reaches_pill` asks whether the window overlaps the pill on *either* axis **and** is within its own approach reach on each axis it is separated on, so a window sitting in one of the probe's corner squares - outside the pill on both axes - answers zero and the walk keeps looking at the windows behind it. A window that shares one axis is kept when it is close enough on that axis, and it is not a bug that it is: that is what an approach looks like from the side, and it is the window that will be pressed. The reach belongs to the *window*, from its own shorter side, and can be smaller than the pill's probe - which is why the probe alone cannot be the test.
+A window that only reaches the probe is not a boundary. `reaches_pill` asks whether the window overlaps the pill on *either* axis **and** is within its own approach reach on each axis it is separated on, so a window sitting in one of the probe's corner squares - outside the pill on both axes - answers zero and the walk keeps looking at the windows behind it. A window that shares one axis is kept when it is close enough on the separated axis, and it is not a bug that it is: that is what an approach looks like from the side, and it is the window that will be pressed. The reach belongs to the *window*, from its own shorter side, and can be smaller than the pill's probe - which is why the probe alone cannot be the test.
 
 ### Approach before contact
 
@@ -75,7 +75,7 @@ A side is a choice rather than a distance, so it is not sprung - but it cannot b
 
 ### Polling, and what is not polled
 
-`BoundaryRig::is_due` gates the query because it is the expensive half - a window-server round trip that would be discarded 29 frames out of 30. `WINDOW_POLL_SECONDS` is the slow interval for a parked pill; `WINDOW_POLL_SECONDS_ANIMATING`, 0.1s, is used while the shape is still moving, because answering from a measurement half a second old is exactly the lag that reads as a dropped frame. A gesture start calls `invalidate` so the first frame of a drag queries immediately, and `stale_for` catches the case the interval cannot: the renderer re-homed the pill without asking (a display change, a clamp after a drag), so a plausibly fresh measurement describes a window the pill has left.
+`BoundaryRig::is_due` gates the query because it is the expensive half - a window-server round trip that would be discarded 29 frames out of 30. `WINDOW_POLL_SECONDS` is the slow interval for a parked pill; `WINDOW_POLL_SECONDS_ANIMATING`, 0.1s, is used while the shape is still moving, because answering from a measurement half a second old is exactly the lag that reads as a dropped frame. A gesture start calls `invalidate` so the first frame of a drag queries immediately, and `stale_since_poll` catches the case the interval cannot: the renderer re-homed the pill without asking (a display change, a clamp after a drag), so a plausibly fresh measurement describes a window the pill has left.
 
 The screen edge is read every frame and never gated. It is local arithmetic with no round trip behind it, and during a drag the pill moves at frame rate, so a shape that updated only on the poll would freeze while the pill slid along the edge and then jump.
 
@@ -83,14 +83,14 @@ The screen edge is read every frame and never gated. It is local arithmetic with
 
 | Platform | Query | What it cannot tell you |
 |---|---|---|
-| Windows | `EnumWindows` + `GetWindowRect`, walked front to back so the first cover wins | Occlusion is not certain below the topmost cover |
+| Windows | `EnumWindows`, preferring DWM extended frame bounds and falling back to `GetWindowRect`, walked front to back so the first cover wins | Occlusion is not certain below the topmost cover |
 | macOS | `CGWindowListCopyWindowInfo`, on-screen only, `kCGWindowListExcludeDesktopElements`, layer 0 | A window wholly outside the pill's monitor is not a boundary, so a geometry snapshot in another coordinate space contributes nothing |
-| X11 | root-children walk with `_NET_CLIENT_LIST` stacking and read-back verification | A failed property read is treated as "not a boundary", never as "an application" |
+| X11 | root-children walk with `_NET_CLIENT_LIST_STACKING`, client resolution and read-back verification | A failed property read is treated as "not a boundary", never as "an application" |
 | Wayland | none | No protocol exposes another client's geometry |
 
 The fallback is a `NONE` contact, not an error: dragging, monitor-edge behaviour and every other animation carry on unchanged. Two backends take it for different reasons - Wayland has no such protocol, and the X11 walk reaches Xlib through `gdk_x11_display_get_xdisplay`, which does not exist on a Wayland session - so `window_introspection_available` checks the backend, and also rejects a scale that is not positive and finite, which would otherwise measure a contact against a degenerate probe.
 
-Nothing here reads a window's title or contents, and nothing captures the screen. Geometry and visibility are the whole input, with one exception worth naming: the macOS query reads `kCGWindowOwnerName` to tell the Finder desktop's own window apart from an application's. It reads the owner *name*, never the window title, and it uses it only to exclude the desktop from consideration.
+Nothing here reads a window's title or contents, and nothing captures the screen. Geometry and visibility are the whole input, with one exception worth naming: the macOS query reads `kCGWindowOwnerName` to exclude `Window Server` entries while retaining ordinary Finder windows. It reads the owner *name*, never the window title, and it uses it only to exclude the desktop from consideration.
 
 ### Reduced motion
 

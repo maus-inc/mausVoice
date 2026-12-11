@@ -2596,9 +2596,8 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     if let Some((tx, ty)) = travelled_from {
         state.boundary.borrow().note_travel(tx, ty, dt);
     }
-    // This view asks for a redraw at the end of every frame, so there is no paint
-    // gate to open here: the shape is read back by the draw pass and the renderer
-    // needs nothing else to keep an in-flight deformation animating.
+    // The frame gate observes the rig's pending paint and animation state after
+    // this step; the draw callback records the pose it actually rendered.
     state
         .boundary
         .borrow_mut()
