@@ -5576,6 +5576,16 @@ describe("native gesture adapter contracts", () => {
     // described: the topology snapshot is consulted here, with the pill's own monitor.
     assert.match(
       refreshed,
+      /enumerate_monitor_topology\([\s\S]*refresh_monitor_topology\([\s\S]*usable_topology\(/,
+      "windowsPill: parked frames must refresh the topology before resolving seams",
+    );
+    assert.doesNotMatch(
+      parkedGuard[0],
+      /is_settling/,
+      "windowsPill: release settling must not retain a stale mask",
+    );
+    assert.match(
+      refreshed,
       /usable_topology\(/,
       "windowsPill: the parked mask must read the monitor arrangement",
     );
