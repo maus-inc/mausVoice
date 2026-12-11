@@ -324,6 +324,23 @@ type VoiceActivationPayload = {
 const declineWake = (): void =>
   logOnRejection(declineVoiceActivationWake(), "voice activation decline");
 
+// A refused voice start must decline the wake, or the worker stalls in
+// WakeDetected and later wakes are blocked. Kept out of `startRecording` so the
+// admission guard's catch does not add a branch to that already long function.
+const assertVoiceStartAdmitted = (
+  voiceActivated: boolean,
+  hasActiveTake: boolean,
+  stopHeld: boolean,
+  mode: { current: RecordingMode | null; requested: RecordingMode },
+): void => {
+  try {
+    assertDictationStartAvailable(hasActiveTake, stopHeld, mode);
+  } catch (error) {
+    if (voiceActivated) declineWake();
+    throw error;
+  }
+};
+
 const beginVoiceTake = (
   payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
@@ -3735,18 +3752,12 @@ export const DictationSideEffects = () => {
       // The guard runs before the attempt opens: a start it refuses admitted
       // nothing, and opening an attempt first took the live recording's trace
       // away from the stop that recording is about to run.
-      try {
-        assertDictationStartAvailable(
-          hasActiveTakeRef.current,
-          stopGateRef.current.isHeld(),
-          { current: state.activeRecordingMode, requested: mode },
-        );
-      } catch (error) {
-        // A refused voice start must decline the wake, or the worker stalls in
-        // WakeDetected and later wakes are blocked.
-        if (voiceActivated) declineWake();
-        throw error;
-      }
+      assertVoiceStartAdmitted(
+        voiceActivated,
+        hasActiveTakeRef.current,
+        stopGateRef.current.isHeld(),
+        { current: state.activeRecordingMode, requested: mode },
+      );
       lifecycleLogRef.current.beginAttempt();
       lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       // Assign only once admission succeeds. A competing start that the guard
