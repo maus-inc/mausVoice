@@ -515,7 +515,7 @@ rust_pill_shared::impl_ring_host!(
     /// reason; `stale` is the flag macOS already has, and it is what the gate reads.
     fn ring_cleared(&self) {
         self.stale.set(true);
-    }
+    },
     fn reduced_motion(&self) -> bool {
         crate::app::reduced_motion()
     }
