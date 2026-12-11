@@ -4463,14 +4463,6 @@ mod tests {
         assert!(reaches_pill(pill, enclosing));
     }
 
-    /// A pill past both edges at the same distance is pressed, not at rest.
-    ///
-    /// The strict comparisons above this cannot order an exact tie, so both axes fell
-    /// through to the no-press arm: a 120 px pill over a 40 px window sat 80 px past
-    /// each edge and reported depth 0.0. Moving it one pixel either way restored full
-    /// depth, so the pill blinked out exactly where it was most deeply pressed. An equal
-    /// pair of *zeros* is the touch case and is still handled by the touching flags; an
-    /// equal pair of positive depths is a real crossing on both sides.
     /// A candidate that cannot produce contact must not end the walk.
     ///
     /// The probe is the pill widened by the *pill's* reach, but a window's band comes
@@ -4502,6 +4494,14 @@ mod tests {
         assert!(reaches_pill(pill, rect(10.0, 10.0, 100.0, 100.0)));
     }
 
+    /// A pill past both edges at the same distance is pressed, not at rest.
+    ///
+    /// The strict comparisons above this cannot order an exact tie, so both axes fell
+    /// through to the no-press arm: a 120 px pill over a 40 px window sat 80 px past
+    /// each edge and reported depth 0.0. Moving it one pixel either way restored full
+    /// depth, so the pill blinked out exactly where it was most deeply pressed. An equal
+    /// pair of *zeros* is the touch case and is still handled by the touching flags; an
+    /// equal pair of positive depths is a real crossing on both sides.
     #[test]
     fn a_pill_past_both_edges_equally_is_pressed() {
         let band = 50.0;
