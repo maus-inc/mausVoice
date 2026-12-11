@@ -9,6 +9,13 @@ and [part 2](https://github.com/maus-inc/mausVoice/pull/429#issuecomment-7636421
 The command's separate “Full review finished” acknowledgement has not been
 observed as of this assessment.
 
+A fully paginated fetch at about 22:12 UTC returned 116 issue comments, 806
+inline comments and 598 reviews. Against the pre-request fetch, the
+[delta snapshot](pr429-raw/coderabbit-2bbe40ef-delta.ndjson) contains every new
+or edited record with its complete body and metadata; seven older inline comments
+were edited to append an addressed marker. The older complete-body snapshot is in
+`pr429-raw/`. This is a timestamped snapshot, not a live coverage guarantee.
+
 This is an **incomplete triage**, not a clean-review claim. The nine new inline
 findings are assessed below; the review-body and overflow findings still require
 individual assessment. Source inspection and cross-compilation are not native
@@ -32,3 +39,28 @@ failed with all three entries open before the change and passes with only the tw
 unanswered entries open. Overflow finding `7636421181-4` is already addressed
 locally by `formatFinding`, which has both labels, `where` and synthetic IDs.
 The remaining review-body and overflow findings still require assessment.
+
+## Review-body assessments completed so far
+
+The names below identify the actual findings, independently of any scanner's
+synthetic numbering. These assessments do not cover the whole review body.
+
+| Finding | Assessment |
+|---|---|
+| Recompute the resting target when bounds or exposed edges change | **Open:** `track_settle` hard-clamps a cached target on subsequent frames but does not recompute its resting gap when the work area or mask changes. The reported transition needs a regression test and a decision about preserving the release trajectory. |
+| Stop the frame if `BindDC` fails | Addressed locally: `begin_frame` checks `BindDC` and maps failures through `frame_outcome` before `BeginDraw`. Native Direct2D failure injection remains unverified. |
+| Deselect the bitmap before deleting it during target replacement | **Open:** `Gfx::drop` calls `DeleteObject` on its selected bitmap before `DeleteDC`; recovery can repeat this path. A GDI lifetime test must cover replacement as well as final teardown. |
+| Count a missing flash icon as an incomplete frame | **Open:** `stroke_polyline` returns on path creation, sink opening or closure failure without adding to the frame tally. The short/zero-width guard is a deliberate no-op. |
+| Repair the split test documentation | **Open:** the comment before `a_click_only_press_never_arms_a_drag` still joins a sentence ending in “which” directly to another test's description. Documentation only. |
+| Do not remap the rendered origin on the first regrab frame | Addressed locally by the anchored held map in `25cf7267`; the re-grab tests cover stationary continuity and movement at all four edges. Native input/WM behavior is unverified. |
+| Enforce the 160 px cap on the final resting target | **Needs a focused reproduction:** `track_settle` still calls `rest_point` after capping the glide, so the second correction may exceed the bound; the existing cap test does not establish the reported tangential edge case. |
+| State the edition rule for `set_var` correctly | **Open:** `font.rs` attributes the unsafe signature to Rust 1.87 rather than the 2024 edition; the separate Unix environment-race concern still applies. Documentation only. |
+| Document the current contour density and tolerance | Addressed locally: the contour module and test documentation now distinguish 256 samples and the current tolerance from the historical 48-sample measurement. |
+| Give the lean recording its own output names | **Open:** `record_the_lean` and `record_the_deformation` both write numbered frames to `PILL_CAPTURE_DIR`; the deformation recorder clears those names first. Concurrent or combined recording can overwrite the other timeline. |
+| Publish hit regions only after a successful draw | **Open:** GTK `draw_all` clears and populates live `click_regions` before Cairo success is known. A failed draw can leave the old visible image with new or empty input; staging and compositor-region behavior need testing. |
+| Keep the body position continuous when a second axis starts to press | **Open:** the existing `a_second_press_joins_the_existing_bulge_continuously` test checks width/height only. `anchor_toward` switches from zero to a signed anchor as soon as engagement becomes positive, so the position of a pre-existing perpendicular bulge can jump even though its size is tapered. Check both coordinates and both press directions. Interaction bounds remain the layout rectangle under issue #428. |
+| Use per-axis reach for both window filters | Addressed locally: `window_probe` and `within_its_own_reach` use width for X and height for Y; tests cover a long-axis approach. Native candidate enumeration is unverified. |
+| Do not request redraws for hidden depth animation | **Open:** `leaning` gates on `enabled`, but `needs_frame` still calls `animating` unconditionally. Keep the final `needs_paint` frame and continue advancing hidden state when fixing. |
+| Update the cursor cache when a named lookup falls back | Addressed locally by `18a1fa9f`; the cursor-cache regression covers an unavailable theme cursor and the subsequent retry. |
+| Show the closed hand only for a drag-capable gesture | Addressed locally by shared held-cursor policy and GTK event-time wiring; native cursor transitions are unverified. |
+| Keep the press dip out of the body action region | The undipped layout rectangle is registered locally, satisfying the unchanged interaction bounds required by issue #428. The suggestion to retain boundary deformation in the hit region conflicts with that requirement. The test checks region geometry, not a dispatched native tap. |
