@@ -388,6 +388,12 @@ pub trait Recorder: Send + Sync {
     /// Start a recording, dropping samples before `keep_from_sample`, an offset
     /// in capture-rate samples on the sink's native stream timeline (not the
     /// 16 kHz recognition timeline).
+    ///
+    /// A pending wake seed is drained here. A warm adoption keeps only a
+    /// same-generation seed, because a different generation means the stream was
+    /// replaced under it. A cold reopen may resample a seed from an earlier
+    /// generation, since it is the speech between the wake phrase and the device
+    /// open.
     fn start_with_trim(
         &self,
         level_callback: Option<LevelCallback>,
@@ -430,8 +436,13 @@ pub trait Recorder: Send + Sync {
     }
     /// Provide audio captured after the wake phrase but before the recorder
     /// starts, on the capture timeline at `sample_rate`. `generation` identifies
-    /// the sink the samples came from, so a replacement at the same rate still
-    /// rejects the seed. The next `start_with_trim` drains it.
+    /// the sink the samples came from. The next `start_with_trim` drains it.
+    ///
+    /// Two rules govern the drain. A warm-sink adoption rejects a seed from
+    /// another generation, because the stream was replaced under it. A cold
+    /// reopen consumes a seed across generations, resampling it to the rate the
+    /// new sink opened at. Changing generation alone therefore does not
+    /// invalidate a pending cold seed.
     fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _generation: u64, _samples: Vec<f32>) {
     }
     /// Drop a wake seed that will never be used.

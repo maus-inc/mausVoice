@@ -24,7 +24,7 @@ The feature is off by default. Turn it on in **Settings → Dictation → Voice 
 4. Turn on **Hands-free voice activation**.
 5. Choose a **sensitivity** level.
 
-A phrase needs 2 to 64 characters and at least one letter or number. The start and stop phrases must differ.
+A phrase needs 2 to 64 characters and at least one letter or number. The start and stop phrases must differ, and neither phrase may contain the other.
 
 ## How recognition works
 
@@ -46,7 +46,7 @@ Recognition compares normalised text from SenseVoice, so it is not tied to one a
 
 ## Test and record your phrases
 
-Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised, without saving the clip. **Record phrase** opens a flow that reads the phrase from your voice.
+Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised. The clip is saved only when **Keep recordings on this device** is on. **Record phrase** opens a flow that reads the phrase from your voice.
 
 To configure a phrase by voice, choose **Record phrase** and say the phrase three times. The flow reads the phrase from what the local model hears, shows each sample, and lets you edit the phrase before saving. Three samples are required, and you can record more. A sample that is not recognised is listed as **Not detected**.
 
@@ -64,7 +64,7 @@ Turn on **Show a visual cue** to show the dictation pill when a phrase is recogn
 
 ## Turn it off
 
-Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases. If a voice-activated take is running, turning the feature off ends that take.
+Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases. If a voice-activated take is running, turning the feature off ends that take. If stopping the worker fails, the app keeps the setting on and shows a warning that the microphone may still be listening.
 
 ## Microphone permissions
 

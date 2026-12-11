@@ -189,8 +189,15 @@ impl VoiceActivationSession {
             return Ok(Vec::new());
         }
         let mut segments = Vec::new();
+        let mut failure: Option<String> = None;
         if self.fed_samples.saturating_add(samples.len() as u64) > DETECTOR_SAMPLE_LIMIT {
-            segments.append(&mut self.rotate_detector()?);
+            // A rebuild failure is the only hard error: it leaves the old
+            // detector and its counters intact, so the chunk must not be fed.
+            // A drain failure after a successful rotation is kept and folded
+            // into the append result below.
+            let (mut rotated, rotate_failure) = self.rotate_detector()?;
+            segments.append(&mut rotated);
+            failure = rotate_failure;
         }
         self.vad.accept_waveform(samples);
         self.fed_samples = self.fed_samples.saturating_add(samples.len() as u64);
@@ -198,23 +205,45 @@ impl VoiceActivationSession {
             .samples_since_flush
             .saturating_add(samples.len() as u64);
         self.last_activity = Instant::now();
-        if self.samples_since_flush >= MAX_SEGMENT_SAMPLES {
+        // Bound a segment by stream time only while no speech is active. A flush
+        // during speech closes the segment at the buffer tail, which splits a
+        // phrase that crosses the cut. The detector's own `max_speech_duration`
+        // already bounds an active segment by speech duration.
+        if self.samples_since_flush >= MAX_SEGMENT_SAMPLES && !self.vad.detected() {
             self.vad.flush();
             self.samples_since_flush = 0;
         }
-        segments.append(&mut self.drain_segments()?);
-        Ok(segments)
+        match self.drain_segments() {
+            Ok(mut drained) => segments.append(&mut drained),
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+        // Partial success across the whole append: keep every segment that
+        // transcribed, and report an error only when nothing did.
+        match failure {
+            Some(error) if segments.is_empty() => Err(error),
+            _ => Ok(segments),
+        }
     }
 
     /// Emit what the current detector still holds, then start a fresh one so the
     /// i32 sample counter cannot overflow on a very long session.
-    fn rotate_detector(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
+    ///
+    /// A rebuild failure is the only hard error, and it is returned before the
+    /// old detector is touched. A drain failure after rotation is returned
+    /// separately, because the rotation has already happened and the caller can
+    /// still feed the incoming chunk.
+    fn rotate_detector(&mut self) -> Result<(Vec<VoiceActivationSegment>, Option<String>), String> {
         // Build the replacement first. If that fails, the current detector and
         // its counters are untouched, so the session stays consistent.
         let fresh = build_detector(self.profile, &self.vad_model)?;
         self.vad.flush();
         self.samples_since_flush = 0;
-        let drained = self.drain_segments();
+        let (segments, failure) = match self.drain_segments() {
+            Ok(segments) => (segments, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         // The old detector's timeline ends here whether or not its segments
         // transcribed. Advancing the offset and replacing the detector on every
         // path keeps later offsets correct; a failed drain never leaves the old
@@ -222,7 +251,7 @@ impl VoiceActivationSession {
         self.vad_offset = self.vad_offset.saturating_add(self.fed_samples);
         self.fed_samples = 0;
         self.vad = fresh;
-        drained
+        Ok((segments, failure))
     }
 
     /// Flush any trailing speech and return the remaining segments.
@@ -397,9 +426,36 @@ async fn read_vad_model_bounded(path: PathBuf) -> Result<Vec<u8>, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Serialises the cache check, download, and publish. Two overlapping first-use
+/// requests would otherwise both download and write the same temporary path, and
+/// the second rename would fail after the first had already installed the model.
+static VAD_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Validate the local Silero VAD weights without touching the network. Stream
+/// creation calls this so opening a stream never triggers a download; the
+/// explicit prepare endpoint is the only place that downloads.
+pub async fn local_vad_model(state: &AppState) -> Result<PathBuf, String> {
+    let path = state
+        .config
+        .models_dir
+        .join(VAD_MODEL_DIRECTORY)
+        .join(VAD_MODEL_FILENAME);
+    let existing = read_vad_model_bounded(path.clone()).await.map_err(|_| {
+        "voice activation's speech detector is not installed; download it from Settings".to_string()
+    })?;
+    if sha256_hex(&existing) != VAD_MODEL_SHA256 {
+        return Err(
+            "voice activation's speech detector failed validation; download it again from Settings"
+                .to_string(),
+        );
+    }
+    Ok(path)
+}
+
 /// Download the Silero VAD weights if they are missing or do not match the
 /// pinned digest.
 pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
+    let _install = VAD_INSTALL_LOCK.lock().await;
     let directory = state.config.models_dir.join(VAD_MODEL_DIRECTORY);
     let path = directory.join(VAD_MODEL_FILENAME);
     if let Ok(existing) = read_vad_model_bounded(path.clone()).await {

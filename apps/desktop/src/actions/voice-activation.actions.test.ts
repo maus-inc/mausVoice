@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
       Promise.resolve({ downloaded: true, valid: true }),
     ),
     downloadModel: vi.fn(() => Promise.resolve()),
+    prepareVoiceActivation: vi.fn(() => Promise.resolve()),
     warning: vi.fn(),
     error: vi.fn(),
   };
@@ -47,6 +48,7 @@ vi.mock("../sidecars", () => ({
     getBaseUrl: mocks.getBaseUrl,
     getModelStatus: mocks.getModelStatus,
     downloadModel: mocks.downloadModel,
+    prepareVoiceActivation: mocks.prepareVoiceActivation,
   }),
 }));
 vi.mock("../utils/log.utils", () => ({
@@ -530,5 +532,47 @@ describe("setVoiceActivationPhrases", () => {
       "voice_activation_start",
       expect.anything(),
     );
+  });
+});
+
+describe("setVoiceActivationEnabled turning off", () => {
+  it("stops the worker before it writes the preference off", async () => {
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    mocks.state.userPrefs = prefs;
+    const order: string[] = [];
+    mocks.invoke.mockImplementation((command: unknown) => {
+      if (command === "voice_activation_stop") order.push("stop");
+      return Promise.resolve();
+    });
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      order.push("write");
+      update(prefs as never);
+    });
+
+    await setVoiceActivationEnabled(false);
+
+    expect(order).toEqual(["stop", "write"]);
+    expect(prefs.voiceActivationEnabled).toBe(false);
+  });
+
+  it("leaves the preference on when the stop fails", async () => {
+    // A failed stop must not leave the saved state off over a worker that is
+    // still listening.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    mocks.state.userPrefs = prefs;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_stop"
+        ? Promise.reject(new Error("the microphone is busy"))
+        : Promise.resolve(),
+    );
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).rejects.toThrow(
+      "the microphone is busy",
+    );
+    expect(prefs.voiceActivationEnabled).toBe(true);
+    expect(updateUserPreferences).not.toHaveBeenCalled();
   });
 });

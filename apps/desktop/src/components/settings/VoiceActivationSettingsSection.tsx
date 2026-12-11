@@ -57,7 +57,9 @@ import {
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { getLogger } from "../../utils/log.utils";
+import { logOnRejection } from "../../utils/promise.utils";
 import type { AppState } from "../../state/app.state";
+import { togglePageSetting } from "./toggle-page-setting";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
@@ -827,6 +829,7 @@ type SavedRecordingsProps = {
   samples: VoiceActivationSample[];
   currentStart: string;
   currentStop: string;
+  activationEnabled: boolean;
 };
 
 const sampleKindLabel = (
@@ -862,7 +865,7 @@ type SavedRecordingRowProps = {
   sample: VoiceActivationSample;
   currentStart: string;
   currentStop: string;
-  replacing: boolean;
+  replaceDisabled: boolean;
   onPlay: () => void;
   onReplace: () => void;
   onDelete: () => void;
@@ -888,7 +891,7 @@ const SavedRecordingRow = ({
   sample,
   currentStart,
   currentStop,
-  replacing,
+  replaceDisabled,
   onPlay,
   onReplace,
   onDelete,
@@ -919,7 +922,7 @@ const SavedRecordingRow = ({
           size="small"
           aria-label={replaceLabel(intl, sample.kind)}
           onClick={onReplace}
-          disabled={replacing}
+          disabled={replaceDisabled}
         >
           <RefreshCw {...settingGlyphProps} />
         </IconButton>
@@ -964,6 +967,7 @@ const SavedRecordings = ({
   samples,
   currentStart,
   currentStop,
+  activationEnabled,
 }: SavedRecordingsProps) => {
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
@@ -1039,7 +1043,9 @@ const SavedRecordings = ({
           sample={sample}
           currentStart={currentStart}
           currentStop={currentStop}
-          replacing={replacingId === sample.id}
+          // Replacing while activation is on is rejected natively, so do not
+          // offer it. Matches the phrase recorder, which is disabled then.
+          replaceDisabled={activationEnabled || replacingId === sample.id}
           onPlay={() => void play(sample.id)}
           onReplace={() => void replace(sample)}
           onDelete={() => void remove(sample.id)}
@@ -1250,12 +1256,14 @@ const PhraseAccordion = ({
 
 const EnableAlerts = ({
   enableError,
+  disableError,
   enabled,
   status,
   modelMissing,
   onDownload,
 }: {
   enableError: boolean;
+  disableError: boolean;
   enabled: boolean;
   status: string;
   modelMissing: boolean;
@@ -1264,7 +1272,14 @@ const EnableAlerts = ({
   if (enableError) {
     return (
       <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
-        <FormattedMessage defaultMessage="Voice activation could not start. Check that the local model is downloaded and a microphone is available, then try again." />
+        <FormattedMessage defaultMessage="Voice activation could not be enabled. Check that the local model is downloaded and a microphone is available, then try again." />
+      </Alert>
+    );
+  }
+  if (disableError) {
+    return (
+      <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
+        <FormattedMessage defaultMessage="Voice activation could not be turned off. The microphone may still be listening. Try again." />
       </Alert>
     );
   }
@@ -1366,11 +1381,13 @@ const SavedRecordingsSection = ({
   retain,
   currentStart,
   currentStop,
+  activationEnabled,
 }: {
   samples: VoiceActivationSample[];
   retain: boolean;
   currentStart: string;
   currentStop: string;
+  activationEnabled: boolean;
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState(false);
@@ -1386,11 +1403,10 @@ const SavedRecordingsSection = ({
         }
         checked={retain}
         icon={<HardDrive {...settingGlyphProps} />}
-        onChange={(event) =>
-          void setVoiceActivationRetainSamples(event.target.checked).catch(
-            () => undefined,
-          )
-        }
+        onChange={togglePageSetting(
+          setVoiceActivationRetainSamples,
+          "settings: voice activation retain samples",
+        )}
       />
       <RowNote>
         <RetentionNote retain={retain} empty={samples.length === 0} />
@@ -1399,6 +1415,7 @@ const SavedRecordingsSection = ({
         samples={samples}
         currentStart={currentStart}
         currentStop={currentStop}
+        activationEnabled={activationEnabled}
       />
       {samples.length > 0 ? (
         <SettingRow
@@ -1435,7 +1452,9 @@ const SavedRecordingsSection = ({
         onConfirm={() => {
           setConfirmClear(false);
           setClearError(false);
-          void clearVoiceActivationSamples().catch(() => setClearError(true));
+          const clearing = clearVoiceActivationSamples();
+          logOnRejection(clearing, "settings: clear voice activation samples");
+          void clearing.catch(() => setClearError(true));
         }}
         confirmLabel={<FormattedMessage defaultMessage="Delete recordings" />}
       />
@@ -1505,11 +1524,14 @@ const persistPhrase = (
 const applyEnableChange = (
   next: boolean,
   setEnableError: (value: boolean) => void,
+  setDisableError: (value: boolean) => void,
 ): Promise<void> => {
   setEnableError(false);
+  setDisableError(false);
+  const reportFailure = () => (next ? setEnableError : setDisableError)(true);
   return setVoiceActivationEnabled(next)
     .then((ok) => {
-      if (next && !ok) setEnableError(true);
+      if (!ok) reportFailure();
     })
     .catch((cause) => {
       // A thrown failure (a failed preference write, a rejected stop) never
@@ -1518,7 +1540,7 @@ const applyEnableChange = (
       getLogger().warning(
         `voice activation toggle failed: ${errorText(cause)}`,
       );
-      if (next) setEnableError(true);
+      reportFailure();
     });
 };
 
@@ -1537,14 +1559,18 @@ const EnableCard = ({
   enabled,
   canEnable,
   enableError,
+  disableError,
   enabling,
+  busy,
   status,
   onEnableChange,
 }: {
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
+  disableError: boolean;
   enabling: boolean;
+  busy: boolean;
   status: string;
   onEnableChange: (next: boolean) => void;
 }) => {
@@ -1564,12 +1590,13 @@ const EnableCard = ({
           )
         }
         checked={enabled}
-        disabled={enabling || (!canEnable && !enabled)}
+        disabled={busy || (!canEnable && !enabled)}
         icon={<Mic {...settingGlyphProps} />}
         onChange={(event) => onEnableChange(event.target.checked)}
       />
       <EnableAlerts
         enableError={enableError}
+        disableError={disableError}
         enabled={enabled}
         status={status}
         modelMissing={modelMissing}
@@ -1793,7 +1820,9 @@ const SetupChecklist = ({
   enabled,
   canEnable,
   enableError,
+  disableError,
   enabling,
+  busy,
   status,
   onEditStart,
   onEditStop,
@@ -1804,7 +1833,9 @@ const SetupChecklist = ({
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
+  disableError: boolean;
   enabling: boolean;
+  busy: boolean;
   status: string;
   onEditStart: () => void;
   onEditStop: () => void;
@@ -1882,7 +1913,8 @@ const SetupChecklist = ({
             checked={enabled}
             onChange={(event) => onEnableChange(event.target.checked)}
             // Turning off is never blocked by phrase state; only turning on is.
-            disabled={(!canEnable && !enabled) || enabling}
+            // Any in-flight operation blocks the switch, enable or disable.
+            disabled={(!canEnable && !enabled) || busy}
             slotProps={{
               input: {
                 "aria-label": intl.formatMessage({
@@ -1895,6 +1927,7 @@ const SetupChecklist = ({
       />
       <EnableAlerts
         enableError={enableError}
+        disableError={disableError}
         enabled={enabled}
         status={status}
         modelMissing={false}
@@ -1986,13 +2019,22 @@ const VoiceActivationTabContent = ({
         visual={state.visual}
         audible={state.audible}
         onSensitivityChange={(value) =>
-          void setVoiceActivationSensitivity(value).catch(() => undefined)
+          logOnRejection(
+            Promise.resolve(setVoiceActivationSensitivity(value)),
+            "settings: voice activation sensitivity",
+          )
         }
         onVisualChange={(checked) =>
-          void setVoiceActivationVisualFeedback(checked).catch(() => undefined)
+          logOnRejection(
+            Promise.resolve(setVoiceActivationVisualFeedback(checked)),
+            "settings: voice activation visual feedback",
+          )
         }
         onAudibleChange={(checked) =>
-          void setVoiceActivationAudibleFeedback(checked).catch(() => undefined)
+          logOnRejection(
+            Promise.resolve(setVoiceActivationAudibleFeedback(checked)),
+            "settings: voice activation audible feedback",
+          )
         }
       />
     );
@@ -2004,6 +2046,7 @@ const VoiceActivationTabContent = ({
         retain={state.retain}
         currentStart={state.currentStart}
         currentStop={state.currentStop}
+        activationEnabled={state.enabled}
       />
     );
   }
@@ -2038,7 +2081,9 @@ const SetupOrEnableCard = ({
   state,
   status,
   enableError,
+  disableError,
   enabling,
+  busy,
   onEnableChange,
   onEditStart,
   onEditStop,
@@ -2046,7 +2091,9 @@ const SetupOrEnableCard = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  disableError: boolean;
   enabling: boolean;
+  busy: boolean;
   onEnableChange: (next: boolean) => void;
   onEditStart: () => void;
   onEditStop: () => void;
@@ -2057,7 +2104,9 @@ const SetupOrEnableCard = ({
         enabled={state.enabled}
         canEnable={state.canEnable}
         enableError={enableError}
+        disableError={disableError}
         enabling={enabling}
+        busy={busy}
         status={status}
         onEnableChange={onEnableChange}
       />
@@ -2070,7 +2119,9 @@ const SetupOrEnableCard = ({
       enabled={state.enabled}
       canEnable={state.canEnable}
       enableError={enableError}
+      disableError={disableError}
       enabling={enabling}
+      busy={busy}
       status={status}
       onEditStart={onEditStart}
       onEditStop={onEditStop}
@@ -2083,7 +2134,9 @@ const VoiceActivationDialogBody = ({
   state,
   status,
   enableError,
+  disableError,
   enabling,
+  busy,
   activeTab,
   onTabChange,
   onEnableChange,
@@ -2091,7 +2144,9 @@ const VoiceActivationDialogBody = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  disableError: boolean;
   enabling: boolean;
+  busy: boolean;
   activeTab: VoiceActivationTab;
   onTabChange: (tab: VoiceActivationTab) => void;
   onEnableChange: (next: boolean) => void;
@@ -2104,7 +2159,9 @@ const VoiceActivationDialogBody = ({
           state={state}
           status={status}
           enableError={enableError}
+          disableError={disableError}
           enabling={enabling}
+          busy={busy}
           onEnableChange={onEnableChange}
           onEditStart={() => {
             state.onExpandedChange("start");
@@ -2159,7 +2216,9 @@ const VoiceActivationDialog = ({
   state,
   status,
   enableError,
+  disableError,
   enabling,
+  busy,
   activeTab,
   onTabChange,
   onEnableChange,
@@ -2169,7 +2228,9 @@ const VoiceActivationDialog = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  disableError: boolean;
   enabling: boolean;
+  busy: boolean;
   activeTab: VoiceActivationTab;
   onTabChange: (tab: VoiceActivationTab) => void;
   onEnableChange: (next: boolean) => void;
@@ -2188,7 +2249,9 @@ const VoiceActivationDialog = ({
       state={state}
       status={status}
       enableError={enableError}
+      disableError={disableError}
       enabling={enabling}
+      busy={busy}
       activeTab={activeTab}
       onTabChange={onTabChange}
       onEnableChange={onEnableChange}
@@ -2286,8 +2349,11 @@ const useVoiceActivationDialogValues = ({
     drafts.startDraft,
     drafts.stopDraft,
   );
+  // The saved value is trimmed, so compare trimmed drafts. Otherwise a trailing
+  // space leaves `dirty` true forever and blocks enabling.
   const dirty =
-    drafts.startDraft !== startPhrase || drafts.stopDraft !== stopPhrase;
+    drafts.startDraft.trim() !== startPhrase ||
+    drafts.stopDraft.trim() !== stopPhrase;
   // Turning on starts the worker from the saved phrases. A draft that is not
   // saved yet, or whose save failed, would start it with the previous phrases
   // while the dialog shows the new ones, so enabling waits for a clean save.
@@ -2376,7 +2442,9 @@ export const VoiceActivationSettingsSection = () => {
   const status = useVoiceActivationStatus(enabled);
   const drafts = useVoiceActivationDrafts(startPhrase, stopPhrase);
   const [enableError, setEnableError] = useState(false);
+  const [disableError, setDisableError] = useState(false);
   const [enabling, setEnabling] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [expandedPhrase, setExpandedPhrase] =
     useState<VoiceActivationSampleKind | null>(null);
   const [open, setOpen] = useState(false);
@@ -2404,9 +2472,17 @@ export const VoiceActivationSettingsSection = () => {
   });
 
   const onEnableChange = (next: boolean) => {
+    // One operation at a time. A disable that is still running must not let the
+    // user start an enable whose `.finally` then clears the busy flag while the
+    // model download is still going.
+    if (busy) return;
+    setBusy(true);
     if (next) setEnabling(true);
-    void applyEnableChange(next, setEnableError).finally(() =>
-      setEnabling(false),
+    void applyEnableChange(next, setEnableError, setDisableError).finally(
+      () => {
+        setBusy(false);
+        setEnabling(false);
+      },
     );
   };
 
@@ -2423,7 +2499,9 @@ export const VoiceActivationSettingsSection = () => {
         state={state}
         status={status}
         enableError={enableError}
+        disableError={disableError}
         enabling={enabling}
+        busy={busy}
         activeTab={values.activeTab}
         onTabChange={setTab}
         onEnableChange={onEnableChange}

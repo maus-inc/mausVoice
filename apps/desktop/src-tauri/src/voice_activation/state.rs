@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use crate::voice_activation::boundary::KEEP_ALL;
 use crate::voice_activation::phrase::{Sensitivity, SensitivityProfile};
 
 /// Where voice activation is in its lifecycle.
@@ -31,6 +32,18 @@ impl VaState {
     pub fn is_dictating(self) -> bool {
         matches!(self, Self::Dictating)
     }
+
+    /// Whether the worker still owns a dictation take. Disabling from one of
+    /// these must close the take, because no stop-phrase detector survives the
+    /// worker. `StopDetected` is owned until the recorder confirms the stop: a
+    /// stop phrase detected but not yet sealed still needs closing if the worker
+    /// retires first.
+    pub fn owns_take(self) -> bool {
+        matches!(
+            self,
+            Self::Dictating | Self::Starting | Self::WakeDetected | Self::StopDetected
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +52,9 @@ pub enum UnavailableReason {
     Permission,
     Model,
     Worker,
+    /// The recorder did not release after a stop phrase. Unlike `Worker`, the
+    /// sidecar is healthy, so the worker can re-arm once the take releases.
+    StopTimeout,
     Shutdown,
 }
 
@@ -101,7 +117,7 @@ pub struct VoiceActivationMachine {
     last_reason: Option<UnavailableReason>,
     /// The stop boundary already published for the current take. A stop that
     /// never reaches the recorder is re-emitted with this value, not
-    /// `u64::MAX`, so the audio before the phrase is kept.
+    /// [`KEEP_ALL`], so the audio before the phrase is kept.
     stop_boundary: Option<u64>,
 }
 
@@ -268,11 +284,11 @@ impl VoiceActivationMachine {
             VaState::WakeDetected | VaState::Starting | VaState::Dictating
         ) {
             effects.push(Effect::HaltDictation {
-                keep_to_sample: u64::MAX,
+                keep_to_sample: KEEP_ALL,
             });
         } else if self.state == VaState::StopDetected {
             effects.push(Effect::HaltDictation {
-                keep_to_sample: self.stop_boundary.unwrap_or(u64::MAX),
+                keep_to_sample: self.stop_boundary.unwrap_or(KEEP_ALL),
             });
         }
         self.last_reason = Some(reason);
@@ -287,27 +303,14 @@ impl VoiceActivationMachine {
     }
 }
 
-/// The states in which the worker still owns a dictation take. Disabling from
-/// one of these must close the take, because no stop-phrase detector survives
-/// the worker. `StopDetected` is owned until the recorder confirms the stop:
-/// a stop phrase detected but not yet sealed still needs closing if the worker
-/// retires first.
-pub fn status_owns_take(status: &str) -> bool {
-    matches!(
-        status,
-        "Dictating" | "Starting" | "WakeDetected" | "StopDetected"
-    )
-}
-
 fn cooldown_elapsed(last: Option<Instant>, now: Instant, cooldown: Duration) -> bool {
     last.is_none_or(|last| now.saturating_duration_since(last) >= cooldown)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        status_owns_take, Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
-    };
+    use super::{Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine};
+    use crate::voice_activation::boundary::KEEP_ALL;
     use crate::voice_activation::phrase::Sensitivity;
     use std::time::{Duration, Instant};
 
@@ -556,7 +559,7 @@ mod tests {
         assert_eq!(machine.state(), VaState::Dictating);
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
         assert!(effects.contains(&Effect::HaltDictation {
-            keep_to_sample: u64::MAX
+            keep_to_sample: KEEP_ALL
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
     }
@@ -574,7 +577,7 @@ mod tests {
         assert_eq!(machine.state(), VaState::WakeDetected);
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
         assert!(effects.contains(&Effect::HaltDictation {
-            keep_to_sample: u64::MAX
+            keep_to_sample: KEEP_ALL
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
     }
@@ -647,21 +650,26 @@ mod tests {
     }
 
     #[test]
-    fn a_take_owner_status_needs_a_stop() {
+    fn a_take_owner_state_needs_a_stop() {
         // StopDetected is owned too: a stop phrase detected but not yet sealed
         // must still be closed if the worker retires first.
-        for status in ["Dictating", "Starting", "WakeDetected", "StopDetected"] {
-            assert!(status_owns_take(status), "{status} owns a take");
-        }
-        for status in [
-            "Disabled",
-            "Initialising",
-            "Armed",
-            "Finalising",
-            "Unavailable",
-            "Recovering",
+        for state in [
+            VaState::Dictating,
+            VaState::Starting,
+            VaState::WakeDetected,
+            VaState::StopDetected,
         ] {
-            assert!(!status_owns_take(status), "{status} does not own a take");
+            assert!(state.owns_take(), "{state:?} owns a take");
+        }
+        for state in [
+            VaState::Disabled,
+            VaState::Initialising,
+            VaState::Armed,
+            VaState::Finalising,
+            VaState::Unavailable,
+            VaState::Recovering,
+        ] {
+            assert!(!state.owns_take(), "{state:?} does not own a take");
         }
     }
 }

@@ -20,7 +20,7 @@ use crate::transcription::{
     ComputeDevice, InferenceCancel, ModelValidationError, TranscriptionInput, TranscriptionSegment,
 };
 use crate::voice_activation::{
-    ensure_vad_model, Sensitivity, VoiceActivationSegment, VoiceActivationSession,
+    ensure_vad_model, local_vad_model, Sensitivity, VoiceActivationSegment, VoiceActivationSession,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -54,6 +54,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/v1/transcriptions/sessions/:session_id",
             delete(delete_transcription_session),
+        )
+        .route(
+            "/v1/voice-activation/prepare",
+            post(prepare_voice_activation),
         )
         .route(
             "/v1/voice-activation/streams",
@@ -816,6 +820,23 @@ struct DeleteVoiceActivationStreamResponse {
     deleted: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareVoiceActivationResponse {
+    prepared: bool,
+}
+
+/// Install the voice activation detector explicitly. This is the only path that
+/// downloads it, so opening a stream never reaches the network.
+async fn prepare_voice_activation(
+    State(state): State<AppState>,
+) -> Result<Json<PrepareVoiceActivationResponse>, ApiError> {
+    ensure_vad_model(&state)
+        .await
+        .map_err(|error| ApiError::internal("voice_activation_prepare_failed", error))?;
+    Ok(Json(PrepareVoiceActivationResponse { prepared: true }))
+}
+
 async fn create_voice_activation_stream(
     State(state): State<AppState>,
     Json(request): Json<CreateVoiceActivationStreamRequest>,
@@ -827,9 +848,11 @@ async fn create_voice_activation_stream(
         ));
     }
     let model_path = ensure_model_downloaded(&state, request.model).await?;
-    let vad_model = ensure_vad_model(&state)
+    // Validate only. Opening a stream must never trigger a download; the
+    // explicit prepare endpoint installs the detector first.
+    let vad_model = local_vad_model(&state)
         .await
-        .map_err(|error| ApiError::internal("voice_activation_vad_failed", error))?;
+        .map_err(|error| ApiError::internal("voice_activation_vad_missing", error))?;
     let session = tokio::task::spawn_blocking(move || {
         VoiceActivationSession::new(
             request.model,

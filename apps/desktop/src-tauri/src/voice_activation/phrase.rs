@@ -117,48 +117,31 @@ fn normalize_with_map(input: &str, token_index: usize) -> (String, Vec<usize>) {
     (normalized, map)
 }
 
-/// Returns true when `phrase` appears in `text` as a whole run of words.
+/// Returns true when `phrase` appears in `text` on a word boundary.
 ///
-/// Both inputs are already normalized to space-separated lowercase words, so
-/// matching token runs stops a single-word phrase such as "hey" from firing
-/// inside "they" or "heyday". This mirrors the word-boundary rule the renderer
-/// uses when it trims the phrases from a transcript.
+/// Both inputs are normalized to space-separated lowercase words. A phrase must
+/// sit on a word edge, so a single-word phrase such as "hey" does not fire inside
+/// "they" or "heyday", while a CJK character counts as an edge. This mirrors the
+/// word-boundary rule the renderer uses when it trims the phrases.
 pub fn phrase_detected(text: &str, phrase: &str) -> bool {
-    let phrase_words: Vec<&str> = phrase.split_whitespace().collect();
-    if phrase_words.is_empty() {
+    let phrase = normalize_phrase(phrase);
+    if phrase.is_empty() {
         return false;
     }
-    let text_words: Vec<&str> = text.split_whitespace().collect();
-    if text_words.windows(phrase_words.len()).any(|window| {
-        window
-            .iter()
-            .zip(phrase_words.iter())
-            .all(|(text_word, phrase_word)| word_matches(phrase_word, text_word))
-    }) {
+    // `timed_spans` applies the same boundary policy the boundary placement
+    // uses: the phrase must sit on a word edge, and a CJK character counts as
+    // an edge. A Latin substring such as "hey" inside "they" is still rejected
+    // because its neighbours are neither a space nor CJK.
+    if !timed_spans(text, &phrase).is_empty() {
         return true;
     }
-    // CJK text has no spaces, so a CJK phrase is a single "word" and the run
-    // match above never fires. Mirror the substring policy phrase_span_fraction
-    // uses so detection and boundary placement agree, and ignore whitespace so a
-    // separated phrase still matches an unspaced transcript.
-    phrase.chars().any(is_cjk) && cjk_compact_span(text, phrase).is_some()
+    // CJK text has no spaces, so a CJK phrase can still match with whitespace
+    // removed on both sides when the transcript splits it differently.
+    phrase.chars().any(is_cjk) && cjk_compact_span(text, &phrase).is_some()
 }
 
-/// Whether `text_word` matches `phrase_word`: equal, or the phrase word
-/// followed immediately by CJK. The transcript glues CJK onto the preceding
-/// Latin word because CJK has no spaces, so "hey maus你好" must still contain
-/// the phrase "hey maus".
-fn word_matches(phrase_word: &str, text_word: &str) -> bool {
-    text_word == phrase_word
-        || (text_word.starts_with(phrase_word)
-            && text_word[phrase_word.len()..]
-                .chars()
-                .next()
-                .is_some_and(is_cjk))
-}
-
-/// Character span of the first whole-word run matching `phrase`, as fractions
-/// of `text`'s character length.
+/// Character span of the first boundary-valid occurrence of `phrase`, as
+/// fractions of `text`'s character length.
 ///
 /// Both inputs are normalised to space-separated lowercase words. When only the
 /// transcript text is available, this is how the worker places a phrase
@@ -172,51 +155,19 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
     if total == 0 {
         return None;
     }
-    let phrase_words: Vec<&str> = phrase.split_whitespace().collect();
-    if phrase_words.is_empty() {
+    let phrase = normalize_phrase(phrase);
+    if phrase.is_empty() {
         return None;
     }
-    let mut words: Vec<(&str, usize, usize)> = Vec::new();
-    let mut char_pos = 0usize;
-    let mut word_start_byte = None;
-    let mut word_start_char = 0usize;
-    for (byte_i, character) in text.char_indices() {
-        if character.is_whitespace() {
-            if let Some(start_byte) = word_start_byte.take() {
-                words.push((&text[start_byte..byte_i], word_start_char, char_pos));
-            }
-        } else if word_start_byte.is_none() {
-            word_start_byte = Some(byte_i);
-            word_start_char = char_pos;
-        }
-        char_pos += 1;
+    // Share the boundary policy `phrase_detected` and `timed_spans` use, so a
+    // CJK character beside the phrase is accepted here too.
+    if let Some((begin, end)) = timed_spans(text, &phrase).into_iter().next() {
+        return Some((begin as f64 / total as f64, end as f64 / total as f64));
     }
-    if let Some(start_byte) = word_start_byte {
-        words.push((&text[start_byte..], word_start_char, char_pos));
-    }
-    if phrase_words.len() <= words.len() {
-        for start in 0..=words.len() - phrase_words.len() {
-            let window = &words[start..start + phrase_words.len()];
-            let matches = window
-                .iter()
-                .zip(phrase_words.iter())
-                .all(|(word, phrase_word)| word_matches(phrase_word, word.0));
-            if matches {
-                let begin = window[0].1;
-                // The span ends at the phrase word, not at any CJK the
-                // transcript glued onto it.
-                let last = window[window.len() - 1];
-                let last_len = phrase_words[phrase_words.len() - 1].chars().count();
-                let end = last.1 + last_len;
-                return Some((begin as f64 / total as f64, end as f64 / total as f64));
-            }
-        }
-    }
-    // CJK text has no spaces, so a CJK phrase is one "word" and the run match
-    // above never fires. A whitespace-insensitive match is safe there because
-    // CJK characters are not part of a Latin word.
+    // CJK text has no spaces, so a whitespace-insensitive match is safe there
+    // because CJK characters are not part of a Latin word.
     if phrase.chars().any(is_cjk) {
-        if let Some((begin, end)) = cjk_compact_span(text, phrase) {
+        if let Some((begin, end)) = cjk_compact_span(text, &phrase) {
             return Some((begin as f64 / total as f64, end as f64 / total as f64));
         }
     }
@@ -230,9 +181,16 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
 /// from both sides lets `你好 世界` match `你好世界`. The returned offsets are
 /// char positions in `text`, so the caller can convert them to fractions.
 fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
+    cjk_compact_spans(text, phrase).into_iter().next()
+}
+
+/// Every compact occurrence of `phrase` in `text`, in order. A phrase can repeat
+/// in one segment, and the first occurrence may fall before a caller's minimum
+/// start, so callers that filter by position need all of them.
+fn cjk_compact_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
     let compact_phrase: String = phrase.split_whitespace().collect();
     if compact_phrase.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut compact = String::with_capacity(text.len());
     let mut map: Vec<usize> = Vec::with_capacity(text.len());
@@ -246,11 +204,24 @@ fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
             map.push(char_index);
         }
     }
-    let byte_index = compact.find(&compact_phrase)?;
-    let begin = *map.get(byte_index)?;
-    let end_byte = byte_index + compact_phrase.len();
-    let end = map.get(end_byte.saturating_sub(1)).copied()? + 1;
-    Some((begin, end))
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while from < compact.len() {
+        let Some(offset) = compact[from..].find(&compact_phrase) else {
+            break;
+        };
+        let byte_index = from + offset;
+        let Some(begin) = map.get(byte_index).copied() else {
+            break;
+        };
+        let end_byte = byte_index + compact_phrase.len();
+        let Some(last) = map.get(end_byte.saturating_sub(1)).copied() else {
+            break;
+        };
+        spans.push((begin, last + 1));
+        from = end_byte;
+    }
+    spans
 }
 
 /// Builds the normalised text for a token run and the char-to-token map used to
@@ -324,10 +295,13 @@ pub fn phrase_span_tokens_after(
     }
     let (text, token_map) = build_token_text(tokens);
     let mut spans = timed_spans(&text, &phrase);
-    if spans.is_empty() && phrase.chars().any(is_cjk) {
-        if let Some(span) = cjk_compact_span(&text, &phrase) {
-            spans.push(span);
-        }
+    if phrase.chars().any(is_cjk) {
+        // A repeated CJK phrase can have several compact occurrences, and the
+        // first may start before `min_start_seconds`. Consider all of them so a
+        // later occurrence after the wake is found.
+        spans.extend(cjk_compact_spans(&text, &phrase));
+        spans.sort_unstable();
+        spans.dedup();
     }
     spans
         .into_iter()
@@ -399,8 +373,8 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens,
-        validate_phrases, PhraseError, Sensitivity, VoiceActivationToken,
+        cjk_compact_spans, normalize_phrase, phrase_detected, phrase_span_fraction,
+        phrase_span_tokens, validate_phrases, PhraseError, Sensitivity, VoiceActivationToken,
     };
 
     #[test]
@@ -459,6 +433,25 @@ mod tests {
         assert!(phrase_detected("hey maus你好", "hey maus"));
         assert!(phrase_detected("hey maus 你好", "hey maus"));
         assert!(!phrase_detected("hey mouse你好", "hey maus"));
+    }
+
+    #[test]
+    fn phrase_detection_matches_a_latin_phrase_after_cjk() {
+        assert!(phrase_detected("你好stop listening", "stop listening"));
+        assert!(phrase_detected("好的hey maus", "hey maus"));
+        assert!(!phrase_detected("你好stopping", "stop"));
+    }
+
+    #[test]
+    fn phrase_span_fraction_starts_after_cjk_glued_to_the_phrase() {
+        let (start, end) = phrase_span_fraction("你好stop listening", "stop listening").unwrap();
+        assert!((start - 2.0 / 16.0).abs() < 1e-9);
+        assert!((end - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cjk_compact_spans_returns_every_occurrence() {
+        assert_eq!(cjk_compact_spans("停止停止", "停止"), vec![(0, 2), (2, 4)]);
     }
 
     #[test]

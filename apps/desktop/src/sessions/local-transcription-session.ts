@@ -413,10 +413,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       );
 
       return {
-        // The pretranscription path delivers `sanitizedTranscript`, which has
-        // the wake and stop phrases trimmed. The whole-recording fallback must
-        // deliver the same text, or a voice-activated take that falls back keeps
-        // the spoken phrases in the transcript.
+        // The pretranscription path selects `sanitizedTranscript`, the
+        // hallucination-filtered text, for its spans. A voice-activated take
+        // that falls back to the whole recording must deliver the same field so
+        // the text does not change with the path. Phrase removal happens later,
+        // in the dictation side effects, not here.
         rawTranscript: this.context?.activationOrigin
           ? result.sanitizedTranscript
           : result.rawTranscript,

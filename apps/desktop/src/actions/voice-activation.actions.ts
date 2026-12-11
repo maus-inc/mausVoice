@@ -115,7 +115,7 @@ let restartChain: Promise<void> = Promise.resolve();
 const restartVoiceActivationNow = async (): Promise<void> => {
   if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
-  const started = await startVoiceActivation();
+  const started = await startVoiceActivation(true);
   if (!started) {
     // Roll back so the toggle never reports "on" while the worker is stopped,
     // matching setVoiceActivationEnabled. A failed restart would otherwise
@@ -168,9 +168,18 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
 ): Promise<boolean> => {
+  if (!enabled) {
+    // Stop the worker before writing the preference off. A failed stop then
+    // leaves the saved state on, so the switch matches a worker that is still
+    // listening instead of reporting off over a live microphone.
+    await stopVoiceActivation();
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+    return true;
+  }
   await updateUserPreferences((preferences) => {
-    preferences.voiceActivationEnabled = enabled;
-    if (!enabled) return;
+    preferences.voiceActivationEnabled = true;
     // Persist the defaults so the stored phrases match what the worker uses
     // when the user enables the feature without editing the fields.
     if (!preferences.voiceActivationStartPhrase?.trim()) {
@@ -182,11 +191,7 @@ export const setVoiceActivationEnabled = async (
         DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
     }
   }, saveError());
-  if (!enabled) {
-    await stopVoiceActivation();
-    return true;
-  }
-  const started = await startVoiceActivation();
+  const started = await startVoiceActivation(true);
   if (!started) {
     // Roll back so the toggle never reports "on" while recognition is not
     // running, and release the microphone if a partial start held it.
@@ -277,13 +282,23 @@ type PreparedModel = { sidecarUrl: string; model: string };
  * Resolves the sidecar URL and makes sure the local model is present. Shared by
  * the start path and the phrase test so both fail the same way.
  */
-const prepareLocalModel = async (): Promise<PreparedModel | null> => {
+const prepareLocalModel = async (
+  allowDownload: boolean,
+): Promise<PreparedModel | null> => {
   const sidecar = getLocalTranscriptionSidecarManager();
   const modelStatus = await sidecar.getModelStatus({
     model: VOICE_ACTIVATION_MODEL,
     preferGpu: false,
   });
   if (!modelStatus.downloaded || !modelStatus.valid) {
+    if (!allowDownload) {
+      // Startup restore must not fetch behind the user's back. A missing model
+      // is reported by the status chip, and Settings is where it is installed.
+      getLogger().warning(
+        `Voice activation needs the ${VOICE_ACTIVATION_MODEL} model, but it is not installed`,
+      );
+      return null;
+    }
     try {
       const status = await sidecar.downloadModel({
         model: VOICE_ACTIVATION_MODEL,
@@ -304,13 +319,27 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
       return null;
     }
   }
+  if (allowDownload) {
+    // Install the detector explicitly here, where the download is visible as
+    // "Preparing". Opening the stream only validates the local model.
+    try {
+      await sidecar.prepareVoiceActivation();
+    } catch (error) {
+      getLogger().warning(
+        `Voice activation could not prepare its speech detector: ${error}`,
+      );
+      return null;
+    }
+  }
   // Read the URL after the last sidecar request: a request can dispose and
   // retry the runtime, so an earlier URL may point at a dead port.
   const sidecarUrl = await sidecar.getBaseUrl();
   return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
-const startVoiceActivationInner = async (): Promise<boolean> => {
+const startVoiceActivationInner = async (
+  allowDownload: boolean,
+): Promise<boolean> => {
   const config = resolveActivationConfig();
   if (!config) return false;
   try {
@@ -318,7 +347,7 @@ const startVoiceActivationInner = async (): Promise<boolean> => {
     // between prepare and start, leaving the worker on a dead port.
     activationLease ??=
       await getLocalTranscriptionSidecarManager().acquireActivationLease();
-    const prepared = await prepareLocalModel();
+    const prepared = await prepareLocalModel(allowDownload);
     // A disable may land while the sidecar URL resolves, so re-check before
     // start to avoid recognition beginning after the user turned it off.
     if (!prepared || !isVoiceActivationEnabled()) {
@@ -350,7 +379,7 @@ const startVoiceActivationInner = async (): Promise<boolean> => {
     return true;
   } catch (error) {
     releaseActivationLease();
-    getLogger().error(`Voice activation could not start: ${error}`);
+    getLogger().error(`Voice activation could not be enabled: ${error}`);
     return false;
   }
 };
@@ -362,9 +391,9 @@ let startInFlight: Promise<boolean> | null = null;
  * acquire one and overwrite the slot, leaking the first, so a start already in
  * flight is shared instead of duplicated.
  */
-const startVoiceActivation = (): Promise<boolean> => {
+const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
   if (startInFlight) return startInFlight;
-  startInFlight = startVoiceActivationInner().finally(() => {
+  startInFlight = startVoiceActivationInner(allowDownload).finally(() => {
     startInFlight = null;
   });
   return startInFlight;
@@ -407,7 +436,7 @@ export const restoreVoiceActivation = async (): Promise<void> => {
     );
     return;
   }
-  const started = await startVoiceActivation();
+  const started = await startVoiceActivation(false);
   if (!started) {
     getLogger().warning("Voice activation could not be restored on startup.");
   }
@@ -452,7 +481,7 @@ export const testVoiceActivationPhrase = async (
       getIntl().formatMessage({ defaultMessage: "Enter a phrase to test." }),
     );
   }
-  const prepared = await prepareLocalModel();
+  const prepared = await prepareLocalModel(true);
   if (!prepared) {
     throw new Error(
       getIntl().formatMessage({
@@ -493,7 +522,7 @@ const captureVoiceActivationSample = async (
       getIntl().formatMessage({ defaultMessage: "Enter a phrase to record." }),
     );
   }
-  const prepared = await prepareLocalModel();
+  const prepared = await prepareLocalModel(true);
   if (!prepared) {
     throw new Error(
       getIntl().formatMessage({
@@ -526,9 +555,9 @@ const persistRecordedSample = async (
   kind: VoiceActivationSampleKind,
   phrase: string,
   replaceId?: string,
-): Promise<void> => {
+): Promise<boolean> => {
   const id = recorded.id;
-  if (!id) return;
+  if (!id) return false;
   const descriptor: VoiceActivationSample = {
     id,
     kind,
@@ -539,14 +568,29 @@ const persistRecordedSample = async (
     transcript: recorded.heard,
   };
   let overflow: VoiceActivationSample[] = [];
+  let committed = true;
   try {
     await updateUserPreferences((preferences) => {
       const samples = parseVoiceActivationSamples(
         preferences.voiceActivationSamples,
       );
-      const capped = replaceId
-        ? replaceVoiceActivationSampleInList(samples, replaceId, descriptor)
-        : capVoiceActivationSamples([...samples, descriptor]);
+      if (replaceId) {
+        const replaced = replaceVoiceActivationSampleInList(
+          samples,
+          replaceId,
+          descriptor,
+        );
+        committed = replaced.replaced;
+        // The clip was deleted while this replacement recorded. Do not write,
+        // so a deleted clip is never restored and no other clip is evicted.
+        if (!committed) return false;
+        overflow = replaced.overflow;
+        preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+          replaced.keep,
+        );
+        return;
+      }
+      const capped = capVoiceActivationSamples([...samples, descriptor]);
       overflow = capped.overflow;
       preferences.voiceActivationSamples = serializeVoiceActivationSamples(
         capped.keep,
@@ -562,6 +606,17 @@ const persistRecordedSample = async (
       });
     throw error;
   }
+  if (!committed) {
+    // Discard the new clip's WAV rather than restore the clip it replaced.
+    await getVoiceActivationRepo()
+      .deleteSample(id)
+      .catch((deleteError) => {
+        getLogger().warning(
+          `Failed to delete a discarded voice activation replacement: ${deleteError}`,
+        );
+      });
+    return false;
+  }
   await Promise.all(
     overflow.map((stale) =>
       getVoiceActivationRepo()
@@ -573,6 +628,7 @@ const persistRecordedSample = async (
         }),
     ),
   );
+  return true;
 };
 
 /**
@@ -629,8 +685,15 @@ export const replaceVoiceActivationSample = async (
     phrase,
     durationMs,
   );
-  await persistRecordedSample(recorded, kind, trimmed, previousId);
-  if (recorded.id) {
+  const committed = await persistRecordedSample(
+    recorded,
+    kind,
+    trimmed,
+    previousId,
+  );
+  // When the replaced clip was deleted mid-recording, the commit discarded the
+  // new WAV and there is no old file left to remove.
+  if (committed && recorded.id) {
     await getVoiceActivationRepo()
       .deleteSample(previousId)
       .catch((error) => {

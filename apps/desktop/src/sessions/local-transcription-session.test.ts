@@ -317,7 +317,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it("delivers the trimmed text when a voice-activated take falls back to the whole recording", async () => {
+  it("delivers the filtered text when a voice-activated take falls back to the whole recording", async () => {
     const short = join(segment(10, true, 1), segment(10, true, 2));
     const phrases = { startPhrase: "Hey Maus", stopPhrase: "Stop listening" };
     const session = new LocalTranscriptionSession(

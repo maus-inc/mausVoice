@@ -3638,9 +3638,7 @@ pub async fn clear_local_data(
     warm.set_audio_tap(None);
     let activation_final = voice_activation.stop();
     warm.clear_wake_seed();
-    if activation_final.is_some_and(|state| {
-        crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
-    }) {
+    if activation_final.is_some_and(|state| state.owns_take()) {
         crate::voice_activation::worker::emit_stop(&app);
     }
     warm.warm_close();
@@ -13233,9 +13231,7 @@ pub async fn voice_activation_start(
             &args.model,
             &args.language,
         )?;
-        let _lease = CAPTURE_LEASE
-            .lock()
-            .map_err(|_| "the microphone is busy".to_owned())?;
+        let _lease = capture_lease();
         // Whether this attempt opened the stream, so a later failure does not close
         // a hold that "Keep microphone ready" already owned.
         let was_ready = warm.is_ready();
@@ -13315,9 +13311,7 @@ pub async fn voice_activation_stop(
     // cross the boundary.
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<crate::voice_activation::service::VoiceActivationState>();
-        let _lease = CAPTURE_LEASE
-            .lock()
-            .map_err(|_| "the microphone is busy".to_owned())?;
+        let _lease = capture_lease();
         // Bump first so an in-flight start fails its replace_if_current check.
         service.bump_generation();
         warm.set_audio_tap(None);
@@ -13329,9 +13323,7 @@ pub async fn voice_activation_stop(
         // gone.
         let final_state = service.stop();
         warm.clear_wake_seed();
-        if final_state.is_some_and(|state| {
-            crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
-        }) {
+        if final_state.is_some_and(|state| state.owns_take()) {
             crate::voice_activation::worker::emit_stop(&app);
         }
         Ok(())
@@ -13387,6 +13379,20 @@ pub struct VoiceActivationTestResult {
 /// clip mid-capture.
 static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Acquire the capture lease even after a panic poisoned it. The mutex guards
+/// access to the microphone, not data, so a previous panic must not disable
+/// stop and clip capture permanently. Recovery also clears the poison flag so
+/// later holders do not inherit it.
+fn capture_lease() -> std::sync::MutexGuard<'static, ()> {
+    match CAPTURE_LEASE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            CAPTURE_LEASE.clear_poison();
+            poisoned.into_inner()
+        }
+    }
+}
+
 /// A clip tap keeps only audio captured with no recording subscribed. A
 /// recording that starts during the clip owns the microphone, so its blocks are
 /// dropped and the clip cannot retain dictation audio.
@@ -13408,9 +13414,7 @@ fn capture_clip(
     warm: &dyn crate::platform::WarmCapture,
     duration: Duration,
 ) -> Result<Vec<f32>, String> {
-    let _lease = CAPTURE_LEASE
-        .lock()
-        .map_err(|_| "the microphone is busy".to_owned())?;
+    let _lease = capture_lease();
     // Refuse a clip that races a local-data clear. The clear closes the warm
     // stream and bumps the generation; a clip that slipped past that drain must
     // not reopen the microphone mid-wipe.

@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
 
 use crate::platform::AudioTap;
-use crate::voice_activation::boundary::keep_before;
+use crate::voice_activation::boundary::{keep_before, KEEP_ALL};
 use crate::voice_activation::client::{VoiceActivationClient, VoiceActivationSegment};
 use crate::voice_activation::phrase::{
     normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens, Sensitivity,
@@ -689,7 +689,7 @@ impl Worker {
                         let keep = if generation == self.timeline.generation {
                             boundary
                         } else {
-                            u64::MAX
+                            KEEP_ALL
                         };
                         let effects = reduce_event(
                             &self.state,
@@ -1143,12 +1143,15 @@ fn reconcile_recording(
             } else if since.elapsed() >= STOP_CONFIRM_TIMEOUT {
                 // The stop event was lost or the recorder refused to stop.
                 // `fail` re-emits the stop with the boundary already published.
+                // This is a recorder timeout, not a sidecar failure, so it must
+                // not share the reason `should_recover` treats as recoverable on
+                // a successful request.
                 *wake_since = None;
                 publish(
                     app,
                     state,
                     machine,
-                    VaEvent::Failed(UnavailableReason::Worker),
+                    VaEvent::Failed(UnavailableReason::StopTimeout),
                 );
             }
         }
@@ -1163,11 +1166,15 @@ fn reconcile_recording(
             }
         }
         VaState::Unavailable
-            if machine.last_reason() == Some(UnavailableReason::Worker)
+            if machine.last_reason() == Some(UnavailableReason::StopTimeout)
                 && !recorder.is_recording() =>
         {
             // A stop that timed out left the take running. Once it releases, the
             // worker can serve the next wake again instead of staying terminal.
+            // Only a stop timeout recovers this way: a sidecar failure must stay
+            // unavailable until a successful request recovers it through
+            // `should_recover`, or the UI would show an armed detector with a
+            // dead sidecar and flap between states.
             *wake_since = None;
             publish(app, state, machine, VaEvent::Recover);
             publish(app, state, machine, VaEvent::Ready);
@@ -1182,7 +1189,7 @@ fn reconcile_recording(
                     app,
                     machine,
                     &[Effect::HaltDictation {
-                        keep_to_sample: u64::MAX,
+                        keep_to_sample: KEEP_ALL,
                     }],
                 );
             }

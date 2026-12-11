@@ -47,6 +47,27 @@ describe("ActivationController async transitions", () => {
     expect(activate).toHaveBeenCalledTimes(2);
   });
 
+  it("reports isStopping for a stop that lands while the take is starting", async () => {
+    const start = deferred();
+    const activate = vi.fn(() => start.promise);
+    const deactivate = vi.fn();
+    const controller = new ActivationController(activate, deactivate);
+
+    controller.toggle();
+    await flushMicrotasks();
+    expect(controller.isStopping).toBe(false);
+
+    // The user stops before the start finishes. The stop is pending, and a wake
+    // that lands now must see `isStopping` so it does not set state nothing
+    // clears.
+    controller.toggle();
+    expect(controller.isStopping).toBe(true);
+
+    start.resolve();
+    await vi.waitFor(() => expect(controller.isStopping).toBe(false));
+    expect(deactivate).toHaveBeenCalledOnce();
+  });
+
   it("does not queue another activation while deactivation is pending", async () => {
     const stop = deferred();
     const activate = vi.fn();

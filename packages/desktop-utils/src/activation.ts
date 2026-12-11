@@ -46,7 +46,10 @@ export class ActivationController {
   }
 
   get isStopping(): boolean {
-    return this.phase === "stopping";
+    // A stop that arrives while the take is still starting is pending, not
+    // finished. Reporting it as stopping keeps a wake that lands now from
+    // setting origin and cue state that no path will clear.
+    return this.phase === "stopping" || this.stopRequested;
   }
 
   get shouldIgnoreActivation(): boolean {

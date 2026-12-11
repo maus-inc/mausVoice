@@ -260,24 +260,16 @@ describe("VoiceActivationSettingsSection", () => {
       await Promise.resolve();
     });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Voice activation could not start",
+      "Voice activation could not be enabled",
     );
   });
 
-  it("handles a rejected recordings toggle instead of leaking it", () => {
+  it("handles a rejected recordings toggle instead of leaking it", async () => {
     // Regression: the tab setters were fire-and-forget with no catch, so a
-    // failed preference write rejected unhandled. The component must attach a
-    // catch to the setter's promise.
-    const catchSpy = vi.fn();
-    const rejecting = {
-      catch: (handler: (error: unknown) => void) => {
-        catchSpy();
-        handler(new Error("preference write failed"));
-        return rejecting;
-      },
-    };
-    vi.mocked(setVoiceActivationRetainSamples).mockReturnValueOnce(
-      rejecting as unknown as Promise<void>,
+    // failed preference write rejected unhandled. The shared toggle wrapper
+    // must consume the rejection.
+    vi.mocked(setVoiceActivationRetainSamples).mockRejectedValueOnce(
+      new Error("preference write failed"),
     );
     openDialog();
     const recordingsTab = Array.from(
@@ -289,8 +281,33 @@ describe("VoiceActivationSettingsSection", () => {
       '#setting-voice_activation_retain_samples input[type="checkbox"]',
     );
     expect(retain).not.toBeNull();
-    act(() => retain?.click());
-    expect(catchSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      retain?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(setVoiceActivationRetainSamples).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the could-not-disable alert when turning off fails", async () => {
+    // A failed stop must be reported: the worker may still be listening even
+    // though the switch shows off.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    expect(toggle?.checked).toBe(true);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
   });
 
   // The Behavior-tab setters are the same fire-and-forget pattern as the
@@ -300,15 +317,12 @@ describe("VoiceActivationSettingsSection", () => {
     setter: { mockReturnValueOnce: (value: Promise<void>) => unknown },
     settingKey: string,
   ) => {
-    const catchSpy = vi.fn();
-    const rejecting = {
-      catch: (handler: (error: unknown) => void) => {
-        catchSpy();
-        handler(new Error("preference write failed"));
-        return rejecting;
-      },
-    };
-    setter.mockReturnValueOnce(rejecting as unknown as Promise<void>);
+    const rejecting = Promise.reject(new Error("preference write failed"));
+    // Handle it for the runner first, then observe the catch the production
+    // setter attaches to the same promise.
+    rejecting.catch(() => undefined);
+    const catchSpy = vi.spyOn(rejecting, "catch");
+    setter.mockReturnValueOnce(rejecting);
     setPrefs({ voiceActivationEnabled: true });
     openDialog();
     await act(async () => {
@@ -326,8 +340,12 @@ describe("VoiceActivationSettingsSection", () => {
       `#setting-${settingKey} input[type="checkbox"]`,
     );
     expect(toggle).not.toBeNull();
-    act(() => toggle?.click());
-    expect(catchSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(catchSpy).toHaveBeenCalled();
   };
 
   it("handles a rejected visual-feedback toggle instead of leaking it", async () => {

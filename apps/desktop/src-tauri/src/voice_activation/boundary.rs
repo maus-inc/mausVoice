@@ -18,16 +18,28 @@ pub fn keep_before(
         .clamp(recording_start, recording_end)
 }
 
+/// Sentinel for "keep every sample", used where a stop or halt has no trim
+/// position. It is a real `u64::MAX`, so it must never enter arithmetic that
+/// assumes a sample position.
+pub const KEEP_ALL: u64 = u64::MAX;
+
+/// How many samples lie between `recording_start` and `position`, saturating at
+/// zero and narrowing to a buffer index. Both trim directions use this one
+/// conversion so a change to the offset or narrowing policy applies to both.
+fn relative_offset(recording_start: u64, position: u64) -> usize {
+    position.saturating_sub(recording_start) as usize
+}
+
 /// How many leading samples to drop from a recording that began at
 /// `recording_start` to reach `keep_from`.
 pub fn leading_drop(recording_start: u64, keep_from: u64) -> usize {
-    keep_from.saturating_sub(recording_start) as usize
+    relative_offset(recording_start, keep_from)
 }
 
 /// How many samples to keep from a recording that began at `recording_start`
 /// to stop at `keep_to`.
 pub fn trailing_keep(recording_start: u64, keep_to: u64) -> usize {
-    keep_to.saturating_sub(recording_start) as usize
+    relative_offset(recording_start, keep_to)
 }
 
 /// Drops the samples before `keep_from` from a recording that began at

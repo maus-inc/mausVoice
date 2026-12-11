@@ -277,6 +277,17 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     return await this.requireValidModel(model);
   }
 
+  /**
+   * Installs the voice activation detector on the sidecar. This is the explicit
+   * download path; opening a stream validates the local model and never fetches.
+   */
+  async prepareVoiceActivation(): Promise<void> {
+    await this.requestJson<{ prepared: boolean }>(
+      "/v1/voice-activation/prepare",
+      { method: "POST" },
+    );
+  }
+
   async pauseDownload(
     model: LocalWhisperModel,
   ): Promise<LocalSidecarDownloadSnapshot> {

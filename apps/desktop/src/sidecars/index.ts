@@ -100,6 +100,11 @@ class LocalTranscriptionSidecarFacade {
     return this.cpuSidecar.acquireActivityLease();
   }
 
+  /** Installs the voice activation detector before a stream is opened. */
+  async prepareVoiceActivation(): Promise<void> {
+    await this.cpuSidecar.prepareVoiceActivation();
+  }
+
   async listModelStatuses({
     preferGpu,
     validate = true,

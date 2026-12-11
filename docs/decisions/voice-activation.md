@@ -98,33 +98,15 @@ boundary is arithmetic rather than an estimate.
   microphone stays active while it is armed.
 - Retained samples are optional and deletable.
 
-## Remaining work
+## Consequences
 
-1. Choose the tokeniser path or the streaming-recogniser path.
-2. Implement the sidecar adapter and its model packaging and download.
-3. Add the Tauri commands, regenerate `bindings.ts`, and wire the worker to the
-   existing dictation start and stop paths.
-4. Build the settings section, the pill and tray feedback, and the sample
-   recording flow with the minimum of three samples per phrase.
-5. Validate on real hardware: false accept and false reject rates per
-   sensitivity, background noise, accents, latency, and CPU while armed.
-6. Add the cross-platform packaging checks. Linux local checks do not prove the
-   Windows or macOS paths.
-
-## Acceptance criteria mapping
-
-| Criterion | State |
-| --- | --- |
-| Custom start and stop phrases | Validation and persistence done, detection blocked on the engine decision |
-| Local-only recognition | Architecture is local by construction, engine adapter pending |
-| No phrase in the transcript | Boundary math and tests done, wiring pending |
-| Preserve speech after the start phrase | Ring and boundary done, wiring pending |
-| Stop ends and finalises | State machine done, wiring pending |
-| Three sensitivity levels | Mapping done, UI pending |
-| Retained samples and deletion | Preference and descriptor parsing done, recording pending |
-| Visual and audible feedback | Preferences done, UI pending |
-| Off by default with disclosure | Done |
-| Disabled means no recognition | Done by construction, adapter pending |
+- Wake and stop detection run on this machine, in the worker process or the
+  local transcription sidecar. No idle audio leaves the device.
+- The feature is off until the user turns it on, and the settings copy states
+  that the microphone stays active while it is armed.
+- The matcher depends on the shipped SenseVoice model, so a missing model
+  blocks detection and the settings surface reports it.
+- Retained samples are optional, deletable, and stored only on this device.
 
 ## 2026-11-29: local VAD-gated ASR matcher
 
@@ -151,30 +133,6 @@ The pipeline is:
 
 This keeps the entire wake and stop pipeline on the device. No cloud call is
 added.
-
-Remaining work after this change:
-
-- Regenerate `bindings.ts` when a build with the sidecar toolchain is available.
-- Validate on real hardware: false accept and false reject rates, latency, CPU
-  while armed, and the Windows and macOS paths.
-- Wire the visual and audible feedback preferences to the activation cue. The
-  normal recording chimes still play.
-- Add the sample recording flow with at least three samples per phrase.
-
-Updated acceptance mapping:
-
-| Criterion | State |
-| --- | --- |
-| Custom start and stop phrases | Validation, persistence, settings UI, and matching done |
-| Local-only recognition | Done. Warm tap, VAD, sidecar ASR, local match |
-| No phrase in the transcript | Done in `transcribe.actions.ts` |
-| Preserve speech after the start phrase | Done. The warm stream is live and the VAD pre-roll keeps the first syllable |
-| Stop ends and finalises | Done. Worker emits `stop`; the renderer stops the normal path |
-| Three sensitivity levels | Done. Profile maps energy, pre-roll, and silence windows |
-| Retained samples and deletion | Persistence done, recording flow pending |
-| Visual and audible feedback | Preferences and UI done, cue wiring pending |
-| Off by default with disclosure | Done |
-| Disabled means no recognition | Done. The tap is removed on stop |
 
 ## 2026-12-01: settings polish after a first-use review
 

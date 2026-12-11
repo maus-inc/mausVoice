@@ -41,9 +41,9 @@ export const LOCAL_PRETRANSCRIPTION: PauseChunkingConfig = {
 type PretranscriptionOptions = {
   config: PauseChunkingConfig;
   hallucinationFilterEnabled?: boolean;
-  /** Marks the take as voice-activated so each span has the phrases trimmed. */
+  /** Marks the take as voice-activated for the later phrase trim. */
   activationOrigin?: boolean;
-  /** Phrases the take was armed with, so a span trims what the worker detected. */
+  /** Phrases the take was armed with, used by the later phrase trim. */
   activationPhrases?: VoiceActivationPhrases | null;
   /** The language the recording was started in, not the one live now. */
   dictationLanguage?: string | null;

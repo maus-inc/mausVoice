@@ -204,6 +204,15 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "打开文件你好", stopped: true });
   });
 
+  it("trims a spaced CJK phrase from an unspaced transcript", () => {
+    expect(
+      trimVoiceActivationPhrases("这是内容停止", "never", "内容 停止"),
+    ).toEqual({ text: "这是", stopped: true });
+    expect(
+      trimVoiceActivationPhrases("内容开始再说", "内容 开始", "never"),
+    ).toEqual({ text: "再说", stopped: false });
+  });
+
   it("matches a curly apostrophe in the transcript against an ASCII phrase", () => {
     expect(
       trimVoiceActivationPhrases("Let’s go, draft this", "Let's go", "never"),
@@ -332,19 +341,19 @@ describe("replaceVoiceActivationSampleInList", () => {
     expect(keep.map((entry) => entry.id)).toContain("9");
   });
 
-  it("still applies the cap when the replaced clip is already gone", () => {
+  it("does not restore a deleted clip or evict another one", () => {
     const samples = Array.from(
       { length: MAX_VOICE_ACTIVATION_SAMPLES },
       (_, index) => sample(String(index), "start"),
     );
-    const { keep, overflow } = replaceVoiceActivationSampleInList(
+    const { keep, overflow, replaced } = replaceVoiceActivationSampleInList(
       samples,
       "missing",
       sample("new", "start"),
     );
-    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
-    expect(overflow.map((entry) => entry.id)).toEqual(["0"]);
-    expect(keep.map((entry) => entry.id)).toContain("new");
+    expect(replaced).toBe(false);
+    expect(keep).toEqual(samples);
+    expect(overflow).toHaveLength(0);
   });
 });
 
@@ -431,6 +440,19 @@ describe("trimVoiceActivatedResult", () => {
     expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
       "Send the report",
     );
+  });
+
+  it("drops processed text so a trimmed take cannot insert the stop phrase", () => {
+    const cloud = {
+      rawTranscript: "Send the report. Stop listening",
+      processedTranscript: "Send the report. Stop listening",
+      warnings: [],
+      metadata: { transcriptionMode: "cloud" },
+    } as never;
+    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false);
+    expect(
+      (trimmed as { processedTranscript: string | null }).processedTranscript,
+    ).toBeNull();
   });
 
   it("leaves the transcript alone when the stop command was not accepted", () => {

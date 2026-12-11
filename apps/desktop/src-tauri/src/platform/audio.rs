@@ -291,6 +291,7 @@ mod cpal_impl {
         AudioStartupStage, AudioStartupSummary, AudioStartupTrace, FirstPcmSignal,
     };
     use crate::platform::{ChunkCallback, LevelCallback, Recorder};
+    use crate::voice_activation::boundary::KEEP_ALL;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{Device, HostId, SampleFormat, Stream, StreamConfig};
     use std::cmp;
@@ -1347,6 +1348,9 @@ mod cpal_impl {
         sample_rate: u32,
         generation: u64,
         samples: Vec<f32>,
+        /// The device the seed was captured on, so a cold reopen carries it only
+        /// when it reopens the same source.
+        device_label: Option<String>,
     }
 
     pub struct LocalRecordingManager {
@@ -1781,14 +1785,50 @@ mod cpal_impl {
         }
 
         fn set_wake_seed(&self, origin: u64, sample_rate: u32, generation: u64, samples: Vec<f32>) {
+            self.store_wake_seed(
+                origin,
+                sample_rate,
+                generation,
+                samples,
+                self.current_capture_label(),
+            );
+        }
+
+        fn store_wake_seed(
+            &self,
+            origin: u64,
+            sample_rate: u32,
+            generation: u64,
+            samples: Vec<f32>,
+            device_label: Option<String>,
+        ) {
             if let Ok(mut slot) = self.wake_seed.lock() {
                 *slot = Some(WakeSeed {
                     origin,
                     sample_rate,
                     generation,
                     samples,
+                    device_label,
                 });
             }
+        }
+
+        /// The device the current capture stream belongs to. A seed is only
+        /// meaningful on the device that produced it, so a cold reopen compares
+        /// this label before prepending the audio.
+        fn current_capture_label(&self) -> Option<String> {
+            let active = self.inner.lock().ok().and_then(|guard| {
+                guard
+                    .as_ref()
+                    .map(|recording| recording.device_label.clone())
+            });
+            if active.is_some() {
+                return active;
+            }
+            self.warm
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|warm| warm.device_label.clone()))
         }
 
         fn clear_wake_seed(&self) {
@@ -1817,13 +1857,27 @@ mod cpal_impl {
         /// Takes the wake seed for a cold reopen. A cold reopen builds a new
         /// sink with a new generation, so a generation guard would drop the seed
         /// and lose the speech between the wake phrase and the device open. The
-        /// seed was captured on the same preferred device, so it is carried as
-        /// pre-roll, resampled to the rate the new sink opened at. The warm path
-        /// keeps the stricter `take_wake_seed`, because it reuses the very stream
-        /// the seed was captured on and a different generation there means the
-        /// stream was replaced under it.
-        fn take_cold_wake_seed(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
+        /// seed is carried only when the reopen lands on the same device, so a
+        /// USB microphone that disconnected cannot prepend its audio to the
+        /// built-in microphone that replaced it. The samples are resampled to
+        /// the rate the new sink opened at. The warm path keeps the stricter
+        /// `take_wake_seed`, because it reuses the very stream the seed was
+        /// captured on and a different generation there means the stream was
+        /// replaced under it.
+        fn take_cold_wake_seed(
+            &self,
+            sample_rate: u32,
+            device_label: &str,
+        ) -> Option<(u64, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
+            if slot
+                .as_ref()
+                .is_some_and(|seed| seed.device_label.as_deref() != Some(device_label))
+            {
+                log::warn!("dropping a wake seed captured on a different capture device");
+                *slot = None;
+                return None;
+            }
             let seed = slot.take()?;
             // A seed is only stored with the capture rate of a live stream, and
             // the capture timeline rejects a zero rate, so zero here is a bug.
@@ -2300,10 +2354,6 @@ mod cpal_impl {
             chunk_callback: Option<ChunkCallback>,
             keep_from_sample: Option<u64>,
         ) -> Result<(), RecordingError> {
-            // A boundary belongs to the take that set it. Clearing it here means
-            // a stop phrase detected while nothing was dictating can never trim a
-            // later, unrelated recording.
-            super::clear_pending_stop_boundary();
             // A transient release failure must not block the next press
             // forever. Retry the retained handle first; the ALSA latch still
             // fails the check below and requires a restart.
@@ -2380,6 +2430,10 @@ mod cpal_impl {
                     active.release(self);
                     return Err(RecordingError::AlreadyRecording);
                 }
+                // A boundary belongs to the take that set it. Clearing it only
+                // once this start is accepted keeps a rejected start from
+                // discarding the active take's pending stop.
+                super::clear_pending_stop_boundary();
                 *guard = Some(active);
                 drop(guard);
                 drop(gate);
@@ -2414,6 +2468,7 @@ mod cpal_impl {
             ) {
                 self.cache_successful_device(host_id, device_name, preferred_normalized.as_deref());
                 self.record_startup(trace, active.sink.as_ref());
+                super::clear_pending_stop_boundary();
                 *guard = Some(active);
                 return Ok(());
             }
@@ -2456,6 +2511,7 @@ mod cpal_impl {
                         preferred_normalized.as_deref(),
                     );
                     self.record_startup(trace, active.sink.as_ref());
+                    super::clear_pending_stop_boundary();
                     *guard = Some(active);
                     Ok(())
                 }
@@ -3355,7 +3411,12 @@ mod cpal_impl {
         // A cold open seeds the buffer from another stream's tail, so this
         // sink's stop boundary counts from zero while the buffer's origin is
         // the old stream's. Rebase it so the trim indexes the buffer.
+        // `KEEP_ALL` means "stop without trimming" and must never enter the
+        // rebase: adding it to the buffer origin overflows. A real boundary is
+        // expressed on the new sink's timeline, so it is rebased onto the buffer
+        // by adding the seed length and the buffer origin.
         let keep_to_sample = match (keep_to_sample, recording.cold_seed) {
+            (Some(KEEP_ALL), _) => None,
             (Some(keep_to), true) => {
                 // A cold start delivers blocks in `Discard` before the recording
                 // subscribes, and those advance the stream position, so the tap's
@@ -3365,11 +3426,14 @@ mod cpal_impl {
                     .sink
                     .as_ref()
                     .map_or(0, |sink| sink.recording_subscribed_at());
-                Some(
-                    recording.buffer_origin
-                        + seed_samples as u64
-                        + keep_to.saturating_sub(discarded),
-                )
+                let rebased = recording
+                    .buffer_origin
+                    .checked_add(seed_samples as u64)
+                    .and_then(|origin| origin.checked_add(keep_to.saturating_sub(discarded)));
+                if rebased.is_none() {
+                    log::warn!("dropping a stop boundary that overflowed the cold-seed rebase");
+                }
+                rebased
             }
             _ => keep_to_sample,
         };
@@ -3767,9 +3831,10 @@ mod cpal_impl {
         const NO_WAKE_ORIGIN: u64 = u64::MAX;
 
         fn opening(&self) {
+            // Do not touch `wake_origin` here. This runs before the start is
+            // known to be accepted, and a start rejected with `AlreadyRecording`
+            // must leave the active take's origin intact.
             self.state.store(Self::UNKNOWN, Ordering::SeqCst);
-            self.wake_origin
-                .store(Self::NO_WAKE_ORIGIN, Ordering::SeqCst);
         }
 
         fn started(&self, sample_rate: Option<u32>) {
@@ -3913,6 +3978,12 @@ mod cpal_impl {
                     // hangs while opening, no other thread can prove release.
                     activity.opening();
                     let result = recorder.start_recording(level_callback, chunk_callback);
+                    // Only a start this press won owns the origin. A start that
+                    // returned `AlreadyRecording` must not relabel the take that
+                    // is already recording.
+                    if result.is_ok() {
+                        activity.set_wake_origin(None);
+                    }
                     let rate = recorder.current_sample_rate();
                     if result.is_ok() || rate.is_some() || recorder.release_pending() {
                         activity.started(rate);
@@ -3934,12 +4005,17 @@ mod cpal_impl {
             self.worker
                 .call(move |recorder| {
                     activity.opening();
-                    activity.set_wake_origin(keep_from_sample);
                     let result = recorder.start_recording_with_trim(
                         level_callback,
                         chunk_callback,
                         keep_from_sample,
                     );
+                    // Publish the wake origin only once this start is accepted.
+                    // A rejected start keeps the active take's origin, so the
+                    // worker's deferred stop still binds to the right take.
+                    if result.is_ok() {
+                        activity.set_wake_origin(keep_from_sample);
+                    }
                     let rate = recorder.current_sample_rate();
                     if result.is_ok() || rate.is_some() || recorder.release_pending() {
                         activity.started(rate);
@@ -4657,7 +4733,7 @@ mod cpal_impl {
         // cold-seed rebase in `seal_capture_audio` maps the stop boundary past
         // the seed. The wake boundary equals the seed origin, so the trim is a
         // no-op that keeps a matching pair for a seed captured mid-phrase.
-        let seed_override = hold.manager.take_cold_wake_seed(sample_rate);
+        let seed_override = hold.manager.take_cold_wake_seed(sample_rate, label);
         let keep_from_sample = if seed_override.is_some() {
             hold.keep_from_sample
         } else {
@@ -5662,6 +5738,12 @@ mod cpal_impl {
 
         #[test]
         fn a_recovery_stop_leaves_the_next_take_warm_policy_intact() {
+            // `stop_with_handoff` takes the process-wide stop boundary. Serialise
+            // with the boundary test so this generation-0 sink cannot consume the
+            // boundary that test sets.
+            let _guard = crate::platform::audio::STOP_BOUNDARY_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let manager = LocalRecordingManager::default();
             manager.set_linger(Duration::from_secs(5));
             let sink = StreamSink::new(SinkMode::Discard);
@@ -6765,28 +6847,66 @@ mod cpal_impl {
             // A cold reopen builds a new generation at 16 kHz, so the seed must
             // still be taken, resampled to the new rate, or the speech between
             // the wake phrase and the device open is lost.
-            manager.set_wake_seed(1_000, 48_000, 7, vec![0.25; 4]);
+            manager.store_wake_seed(
+                1_000,
+                48_000,
+                7,
+                vec![0.25; 4],
+                Some("USB Microphone".to_string()),
+            );
 
             let (origin, samples) = manager
-                .take_cold_wake_seed(16_000)
+                .take_cold_wake_seed(16_000, "USB Microphone")
                 .expect("a cold reopen carries the seed");
             assert_eq!(origin, 1_000);
             assert_eq!(samples.len(), 1);
             // Taken and cleared, so the next press cannot inherit it.
-            assert!(manager.take_cold_wake_seed(16_000).is_none());
+            assert!(manager
+                .take_cold_wake_seed(16_000, "USB Microphone")
+                .is_none());
         }
 
         #[test]
         fn a_cold_seed_at_the_same_rate_is_returned_unchanged() {
             let manager = LocalRecordingManager::default();
-            manager.set_wake_seed(2_000, 48_000, 7, vec![0.5; 4]);
+            manager.store_wake_seed(
+                2_000,
+                48_000,
+                7,
+                vec![0.5; 4],
+                Some("USB Microphone".to_string()),
+            );
 
             let (origin, samples) = manager
-                .take_cold_wake_seed(48_000)
+                .take_cold_wake_seed(48_000, "USB Microphone")
                 .expect("a same-rate cold seed is taken");
             assert_eq!(origin, 2_000);
             assert_eq!(samples, vec![0.5; 4]);
-            assert!(manager.take_cold_wake_seed(48_000).is_none());
+            assert!(manager
+                .take_cold_wake_seed(48_000, "USB Microphone")
+                .is_none());
+        }
+
+        #[test]
+        fn a_cold_seed_from_another_device_is_dropped() {
+            let manager = LocalRecordingManager::default();
+            manager.store_wake_seed(
+                1_000,
+                48_000,
+                7,
+                vec![0.25; 4],
+                Some("USB Microphone".to_string()),
+            );
+
+            // The preferred microphone disconnected, so the reopen landed on a
+            // different device. The seed must not be prepended to its audio.
+            assert!(manager
+                .take_cold_wake_seed(48_000, "Built-in Microphone")
+                .is_none());
+            // Dropped, not kept for a later press on the original device.
+            assert!(manager
+                .take_cold_wake_seed(48_000, "USB Microphone")
+                .is_none());
         }
 
         #[test]

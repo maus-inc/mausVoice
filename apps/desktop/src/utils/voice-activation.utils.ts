@@ -1,3 +1,5 @@
+import type { VoiceActivationSensitivity } from "@maus-inc/types";
+
 import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
@@ -30,11 +32,24 @@ export const replaceVoiceActivationSampleInList = (
   samples: VoiceActivationSample[],
   previousId: string,
   descriptor: VoiceActivationSample,
-): { keep: VoiceActivationSample[]; overflow: VoiceActivationSample[] } =>
-  capVoiceActivationSamples([
-    ...samples.filter((sample) => sample.id !== previousId),
-    descriptor,
-  ]);
+): {
+  keep: VoiceActivationSample[];
+  overflow: VoiceActivationSample[];
+  replaced: boolean;
+} => {
+  if (!samples.some((sample) => sample.id === previousId)) {
+    // The clip was deleted while its replacement was recording. Do not restore
+    // the deleted clip, and do not evict an unrelated clip at the cap.
+    return { keep: samples, overflow: [], replaced: false };
+  }
+  return {
+    ...capVoiceActivationSamples([
+      ...samples.filter((sample) => sample.id !== previousId),
+      descriptor,
+    ]),
+    replaced: true,
+  };
+};
 
 /**
  * Phrases used when none is stored, so the feature works on first run instead
@@ -43,6 +58,21 @@ export const replaceVoiceActivationSampleInList = (
  */
 export const DEFAULT_VOICE_ACTIVATION_START_PHRASE = "Hey Maus";
 export const DEFAULT_VOICE_ACTIVATION_STOP_PHRASE = "Stop listening";
+
+/**
+ * Voice activation preference defaults, shared by onboarding and the default
+ * preferences so a change lands in one place.
+ */
+export const VOICE_ACTIVATION_DEFAULT_PREFERENCES = {
+  voiceActivationEnabled: false,
+  voiceActivationStartPhrase: null as string | null,
+  voiceActivationStopPhrase: null as string | null,
+  voiceActivationSensitivity: "balanced" as VoiceActivationSensitivity,
+  voiceActivationVisualFeedback: true,
+  voiceActivationAudibleFeedback: true,
+  voiceActivationRetainSamples: true,
+  voiceActivationSamples: "[]",
+};
 
 export const effectiveVoiceActivationStartPhrase = (
   value: string | null | undefined,
@@ -189,9 +219,19 @@ const phraseDetected = (text: string, phrase: string): boolean => {
   const textWords = text.split(/\s+/).filter(Boolean);
   const matches = (phraseWord: string, textWord: string): boolean => {
     if (textWord === phraseWord) return true;
-    if (!textWord.startsWith(phraseWord)) return false;
-    const next = textWord.codePointAt(phraseWord.length);
-    return next !== undefined && isCjkCode(next);
+    if (textWord.startsWith(phraseWord)) {
+      const next = textWord.codePointAt(phraseWord.length);
+      return next !== undefined && isCjkCode(next);
+    }
+    // CJK has no spaces, so the transcript can glue the phrase onto a preceding
+    // CJK character ("你好stop"). Treat that as a word edge too, matching the
+    // Rust boundary policy.
+    if (textWord.endsWith(phraseWord)) {
+      const prefix = textWord.slice(0, textWord.length - phraseWord.length);
+      const last = [...prefix].at(-1);
+      return last !== undefined && isCjkCode(last.codePointAt(0) ?? 0);
+    }
+    return false;
   };
   for (let i = 0; i + phraseWords.length <= textWords.length; i += 1) {
     if (phraseWords.every((word, j) => matches(word, textWords[i + j]))) {
@@ -213,21 +253,33 @@ const phrasePattern = (phrase: string): string | null => {
   const normalized = normalizePhrase(phrase);
   if (!normalized) return null;
   const words = normalized.split(" ").filter(Boolean);
-  return words
-    .map((word) => {
-      const chars = [...word];
-      return chars
-        .map((character, index) => {
-          if (index === 0) return escapeRegExp(character);
-          // Inside a CJK run, allow optional whitespace between characters so a
-          // spaced transcript is trimmed the same way phraseDetected accepts it.
-          return isCjk(chars[index - 1]) && isCjk(character)
-            ? String.raw`\s*${escapeRegExp(character)}`
-            : escapeRegExp(character);
-        })
-        .join("");
-    })
-    .join(WORD_GAP);
+  const encoded = words.map((word) => {
+    const chars = [...word];
+    return chars
+      .map((character, index) => {
+        if (index === 0) return escapeRegExp(character);
+        // Inside a CJK run, allow optional whitespace between characters so a
+        // spaced transcript is trimmed the same way phraseDetected accepts it.
+        return isCjk(chars[index - 1]) && isCjk(character)
+          ? String.raw`\s*${escapeRegExp(character)}`
+          : escapeRegExp(character);
+      })
+      .join("");
+  });
+  // A phrase whose words are separated by CJK, such as "内容 停止", must also
+  // match an unspaced transcript, so a CJK-to-CJK word boundary allows optional
+  // whitespace. Every other boundary keeps the normal separator.
+  let pattern = encoded[0] ?? "";
+  for (let index = 1; index < encoded.length; index += 1) {
+    const previousChars = [...words[index - 1]];
+    const nextChars = [...words[index]];
+    const gap =
+      isCjk(previousChars[previousChars.length - 1]) && isCjk(nextChars[0])
+        ? String.raw`\s*`
+        : WORD_GAP;
+    pattern += gap + encoded[index];
+  }
+  return pattern;
 };
 
 export type VoiceActivationTrim = {
@@ -418,9 +470,12 @@ export const trimVoiceActivatedResult = (
     nativeTrimmedWake ? "" : phrases.startPhrase,
     stopCommandAccepted && !nativeSealed ? phrases.stopPhrase : "",
   ).text;
-  return trimmed === transcript
-    ? result
-    : { ...result, rawTranscript: trimmed };
+  if (trimmed === transcript) return result;
+  // A trimmed take must not carry processed text that still contains the
+  // phrases, or insertion would use it and the stop phrase would reach the
+  // target application. Clearing it makes the strategy fall back to the trimmed
+  // raw transcript.
+  return { ...result, rawTranscript: trimmed, processedTranscript: null };
 };
 
 /**
