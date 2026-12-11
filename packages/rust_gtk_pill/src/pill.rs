@@ -3206,8 +3206,8 @@ fn tick(state: &PillState, dt: f64) {
         state.cancel_flash.set(remaining.max(0.0));
     }
 
-    // Recording <-> paused crossfade driven by the same critically damped
-    // spring as the other pill transitions (settles, never overshoots).
+    // Recording <-> paused crossfade uses the same spring integrator as the
+    // other transitions; its continuous model is critically damped.
     let pause_target = if state.phase.get() == Phase::Paused {
         1.0
     } else {

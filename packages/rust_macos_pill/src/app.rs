@@ -1166,7 +1166,8 @@ fn perform_tick() {
         let borrow = cell.borrow();
         let Some(ctx) = borrow.as_ref() else { return };
 
-        // Delta time (frame-rate independent animation)
+        // Measured delta time, bounded after stalls; sampled curves can differ
+        // with frame timing, especially when the bound is reached.
         let now = drag_now();
         let prev = ctx.last_tick_time.get();
         ctx.last_tick_time.set(now);
@@ -2778,8 +2779,8 @@ fn tick(state: &PillState, window: id, dt: f64) {
         dt,
     );
 
-    // Recording <-> paused crossfade driven by the same critically damped
-    // spring as the other pill transitions (settles, never overshoots).
+    // Recording <-> paused crossfade uses the same spring integrator as the
+    // other transitions; its continuous model is critically damped.
     let pause_target = if state.phase.get() == Phase::Paused {
         1.0
     } else {
