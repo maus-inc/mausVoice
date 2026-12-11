@@ -74,6 +74,18 @@ These rows are limited to the specific findings below; other entries in review
 | `6205851900-29` | The allocation test asserts that the release spends at least one measured frame in `Settling` and completes within a bound. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
 
+## Review `6214892814`: typing panel
+
+`6214892814-11` reports that Windows draws the body over the typing entry after
+an early return was removed. The return moved into shared layout: Windows'
+`is_typing()` includes both assistant typing and a pending review, the
+`impl_body_renderer!` adapter passes it to `body_paint_for`, and `body_plan_for`
+returns `None`. `draw_pill` returns on that `None` before painting or registering
+its body hit region. `the_body_frame_pairs_the_plan_with_the_transform_that_built_it`
+checks the shared typing case. This is a source and shared-unit disposition, not
+a native Windows typing-panel test; other findings in this review still need
+individual assessment.
+
 ## Additional individually checked findings
 
 These checks do not dispose of the rest of the scanner output. The Windows

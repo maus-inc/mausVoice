@@ -2338,8 +2338,8 @@ pub struct BodyPaint {
     pub width: f64,
     pub height: f64,
     pub fill: [f64; 4],
-    /// The painted body rectangle: what the user can see, and so what they can click.
-    /// Equal to the content rect at rest and wider than it on a deformed frame.
+    /// The painted contour bounds, not the interaction rectangle. The latter
+    /// remains on the undeformed layout even when the visible body gives way.
     pub body: (f64, f64, f64, f64),
 }
 
@@ -5392,17 +5392,11 @@ mod tests {
         .is_none());
     }
 
-    /// Content stays inside the silhouette, whatever the press does to it.
-    ///
-    /// The renderers lay the waveform, the transcript and the controls out in the plan's
-    /// content rectangle. That rectangle used to be the body rectangle, which the
-    /// contour now gives way *inside*: a press pulls the met edge in by about 7% of the
-    /// pill, so content measured from the rectangle hangs out of an outline that is no
-    /// longer there. This is the property that keeps the inside inside, and it is
-    /// checked across the whole engagement range rather than at one depth, because the
-    /// interesting frames are the ones between rest and full contact.
+    /// The content budget stays within the contour's axis-aligned bounds as the
+    /// press changes. This does not prove containment in the curved silhouette;
+    /// the platform interior passes must also clip to the contour.
     #[test]
-    fn content_never_strays_outside_the_painted_outline() {
+    fn content_budget_stays_within_the_outline_bounds() {
         for step in 0..=20 {
             let depth = step as f64 / 20.0;
             for toward in [PRESS_LEFT, PRESS_RIGHT] {
@@ -5426,7 +5420,7 @@ mod tests {
                         && content.y >= min_y - 1e-9
                         && content.x + content.width <= max_x + 1e-9
                         && content.y + content.height <= max_y + 1e-9,
-                    "content {content:?} left the outline at depth {depth}: \
+                    "content {content:?} left the outline bounds at depth {depth}: \
                      {min_x}..{max_x} by {min_y}..{max_y}"
                 );
                 assert!(
