@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "重設語音輸入小工具位置的螢幕",
   "restart": "重新啟動",
   "restart_mausvoice_before_restoring_another_backup": "在還原另一個備份前，請重新啟動 mausVoice。",
-  "restart_mausvoice_to_finish_the_restore": "請重新啟動 mausVoice 以完成還原。",
   "restore": "還原",
   "restore_cancelled_your_previous_profile_was_restored": "還原已取消。您先前的設定檔已還原。",
   "restore_from_a_backup": "從備份還原",

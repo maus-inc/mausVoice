@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "重置悬浮条位置的显示器",
   "restart": "重启",
   "restart_mausvoice_before_restoring_another_backup": "在恢复另一个备份前，请重新启动 mausVoice。",
-  "restart_mausvoice_to_finish_the_restore": "请重新启动 mausVoice 以完成恢复。",
   "restore": "还原",
   "restore_cancelled_your_previous_profile_was_restored": "恢复已取消。您之前的配置文件已恢复。",
   "restore_from_a_backup": "从备份恢复",

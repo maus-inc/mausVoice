@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "Monitor zum Zurücksetzen der Pillenposition",
   "restart": "Neustart",
   "restart_mausvoice_before_restoring_another_backup": "Starte mausVoice neu, bevor du ein weiteres Backup wiederherstellst.",
-  "restart_mausvoice_to_finish_the_restore": "Starte mausVoice neu, um die Wiederherstellung abzuschließen.",
   "restore": "Wiederherstellen",
   "restore_cancelled_your_previous_profile_was_restored": "Wiederherstellung abgebrochen. Dein vorheriges Profil wurde wiederhergestellt.",
   "restore_from_a_backup": "Aus einer Sicherung wiederherstellen",

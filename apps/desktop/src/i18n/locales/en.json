@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "Reset pill position monitor",
   "restart": "Restart",
   "restart_mausvoice_before_restoring_another_backup": "Restart mausVoice before restoring another backup.",
-  "restart_mausvoice_to_finish_the_restore": "Restart mausVoice to finish the restore.",
   "restore": "Restore",
   "restore_cancelled_your_previous_profile_was_restored": "Restore cancelled. Your previous profile was restored.",
   "restore_from_a_backup": "Restore from a backup",

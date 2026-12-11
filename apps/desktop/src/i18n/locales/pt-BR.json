@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "Monitor para redefinir a posição da pílula",
   "restart": "Reiniciar",
   "restart_mausvoice_before_restoring_another_backup": "Reinicie o mausVoice antes de restaurar outro backup.",
-  "restart_mausvoice_to_finish_the_restore": "Reinicie o mausVoice para concluir a restauração.",
   "restore": "Restaurar",
   "restore_cancelled_your_previous_profile_was_restored": "Restauração cancelada. Seu perfil anterior foi restaurado.",
   "restore_from_a_backup": "Restaurar de uma cópia de segurança",

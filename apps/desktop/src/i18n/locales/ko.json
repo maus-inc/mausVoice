@@ -994,7 +994,6 @@
   "reset_pill_position_monitor": "알약 위치를 초기화할 모니터",
   "restart": "재시작",
   "restart_mausvoice_before_restoring_another_backup": "다른 백업을 복원하기 전에 mausVoice를 다시 시작하세요.",
-  "restart_mausvoice_to_finish_the_restore": "복원을 완료하려면 mausVoice를 다시 시작하세요.",
   "restore": "복원",
   "restore_cancelled_your_previous_profile_was_restored": "복원이 취소되었습니다. 이전 프로필이 복원되었습니다.",
   "restore_from_a_backup": "백업에서 복원",
