@@ -3670,6 +3670,42 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // of every display silent: the pill can never get near `rcMonitor` there, so the
     // press a user aims at the taskbar read as zero.
     let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
+    // The parked edge mask has to describe the arrangement that exists *now*, not the
+    // one the last drag ended in. It used to be written only by an active-drag
+    // placement, so a pill left parked beside an open seam kept that seam open for the
+    // rest of the session: unplug the neighbour and the side is a wall this process
+    // still reads as a doorway -- `masked_edge_pressure` forces its pressure to zero
+    // against a live work area that now ends there. A reset could also carry the mask
+    // to a different display, where the sides it names are the old monitor's.
+    //
+    // Recomputed from the live arrangement on every frame, which is what GTK does (its
+    // `placement_on_monitor` refreshes the mask whether or not a gesture is running)
+    // and what macOS does (it writes `ALL` when no drag is live). The enumeration is
+    // cached in `last_monitor_topology`, and the cache is only refreshed when the pill
+    // is dragging, so this costs a contains() over that snapshot plus the seam resolve
+    // the parked path already needed -- the enumeration itself is still drag-only.
+    if !state.dragging.get() && !state.drag_motion.borrow().is_settling() {
+        let known = state.last_monitor_topology.borrow();
+        let mut buffer = state.drag_neighbors.borrow_mut();
+        let neighbors = buffer.refill(
+            monitor_rect,
+            usable_topology(known.as_deref(), monitor_rect),
+        );
+        // Stateless: the parked measure is not part of a gesture, so it must not
+        // advance the seam latch a held drag keeps for partial overlaps.
+        let region = rust_pill_shared::edge::drag_region(
+            monitor_rect,
+            work_rect,
+            neighbors,
+            (
+                pill_rect.x + pill_rect.width / 2.0,
+                pill_rect.y + pill_rect.height / 2.0,
+            ),
+        );
+        drop(buffer);
+        drop(known);
+        state.parked_edge_mask.set(region.edge_mask);
+    }
     // While a drag is live the pressure comes from the drag frame's own measurement,
     // which is taken from the pointer's request before the clamp and the ease moved
     // the window. Measuring the applied rectangle here reads zero at full press: the

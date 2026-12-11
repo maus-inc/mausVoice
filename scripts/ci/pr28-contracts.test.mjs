@@ -5532,6 +5532,60 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("measures parked edge pressure against the arrangement that exists now", () => {
+    // The parked edge mask used to be written only by an *active-drag* placement, so the
+    // mask described the arrangement the last drag ended in and it stayed that way for
+    // the rest of the session. A pill parked inside the resting gap beside an open seam
+    // kept that seam open after the neighbour was unplugged, and `masked_edge_pressure`
+    // then forced that side's pressure to zero against a live work area that now ends
+    // there -- the wall the user is pressing into reads as a doorway. A reset could also
+    // carry the mask to another display, where the sides it names are the old one's.
+    const crossing = codeOf("windowsPill", "fn tick_crossing(");
+    assert.ok(crossing.length > 0, "windowsPill: tick_crossing must exist");
+    // The refresh has to run on the parked path, so it is guarded on *not* dragging.
+    const parkedGuard = /if\s+!\s*state\.dragging\.get\(\)[^{]*\{/.exec(
+      crossing,
+    );
+    assert.ok(
+      parkedGuard,
+      "windowsPill: the mask refresh has to be reachable with no drag running",
+    );
+    assert.match(
+      crossing.slice(parkedGuard.index, parkedGuard.index + 1400),
+      /parked_edge_mask\.set\(/,
+      "windowsPill: a parked frame must refresh the edge mask",
+    );
+    // Recomputed from the live arrangement rather than from whatever the drag left.
+    // The stateless `drag_region` is the parked form; `resolve_drag_region` advances the
+    // per-drag seam latch and must stay on the drag path alone.
+    const refreshed = crossing.slice(
+      parkedGuard.index,
+      crossing.indexOf("parked_edge_mask.set(", parkedGuard.index),
+    );
+    assert.match(
+      refreshed,
+      /edge::drag_region\(/,
+      "windowsPill: the parked mask must come from the stateless seam resolve",
+    );
+    assert.doesNotMatch(
+      refreshed,
+      /resolve_drag_region\(/,
+      "windowsPill: the parked measure must not advance a drag's seam latch",
+    );
+    // And it reads the arrangement, not a stale copy that outlived the display it
+    // described: the topology snapshot is consulted here, with the pill's own monitor.
+    assert.match(
+      refreshed,
+      /usable_topology\(/,
+      "windowsPill: the parked mask must read the monitor arrangement",
+    );
+    assert.match(
+      refreshed,
+      /monitor_rect/,
+      "windowsPill: the arrangement is the one under the pill",
+    );
+  });
+
   it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
     // Travel is per-frame and the window poll is a half-second timer. A sample taken on
     // the poll clock spans 0.5 s, which is over `TRAVEL_MAX_SAMPLE_SECONDS` (0.25), so
