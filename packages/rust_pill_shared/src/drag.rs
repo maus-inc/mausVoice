@@ -4,35 +4,20 @@
 //! elapsed time, and the allowed range for the window top-left from the monitor work
 //! area. The controller answers with the window position for that frame.
 //!
-//! While held, the window tracks the pointer 1:1, so the pill cannot trail the cursor.
-//! Two things can still move it off that track, and both are stated as maps or curtains
-//! rather than as trailing motion:
+//! While held, the position-only [`crate::edge::drag_point`] maps the pointer and grab
+//! offset directly, except for a rubber band at exposed edges. A separate spring carries
+//! displacement from that map toward the resting line after [`EDGE_DWELL`] inside the
+//! stillness disc. Leaving the disc returns its target to zero, so the displacement can
+//! briefly trail the pointer even after it leaves the edge band; it decays rather than
+//! snapping. An edge that becomes an open seam clears its own displacement and velocity.
 //!
-//! * The drag map in [`crate::edge::drag_point`] is position-only -- a function of the
-//!   pointer, the bounds and the work area. The same pointer position therefore resolves
-//!   to the same origin however the pointer got there, and it never runs ahead of or
-//!   behind the map.
-//! * After a dwell against an exposed edge, the window eases from the drag map out to the
-//!   resting map. That is the one time-dependent term inside a held drag, and it is a
-//!   spring: it continues while the button is down, against a target that only becomes
-//!   non-zero once the pointer has been still for [`EDGE_DWELL`]. It gives the edge back
-//!   rather than tracking the pointer, so it is not a lag in the pointer's path: the
-//!   moment the hand moves the target returns to zero and the displacement decays.
+//! Release runs a separate settle. Platforms own work-area bounds, applying the output
+//! and persisting the drop; this module owns samples, release velocity and the shared
+//! motion policy. Actual positions still depend on each platform's inputs.
 //!
-//! Spring motion proper -- the release settle -- starts on release. Platforms own the
-//! work-area bounds, applying the output and persisting the drop; this module owns
-//! samples, release velocity and settle physics, so all three pills move identically and
-//! stay testable without a display.
-//!
-//! Where a drag may *start* is not shared and the three disagree. GTK gates on the
-//! painted rect, whose height is 6 px when collapsed. Windows and macOS gate on
-//! `PILL_AREA_HEIGHT`, 48.0, measured up from the bottom of an 86 px window, so about
-//! 36 px of transparent window above the pill arms a long-press drag. Neither is
-//! obviously wrong, and the difference predates this branch, but they cannot both be
-//! the intent. Unifying it is a UX decision rather than a refactor -- shrinking the band
-//! makes Windows and macOS harder to grab, widening GTK's makes clicks on empty space
-//! start a drag -- and it is left open here because this is the file a reader opens to
-//! find out whether the three are meant to match.
+//! Drag eligibility remains platform-owned. Each native adapter uses its published,
+//! undipped body interaction region and excludes overlapping controls. Paint deformation
+//! does not expand or shrink that region.
 
 use crate::edge::{
     drag_point, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
@@ -732,11 +717,10 @@ impl DragController {
     /// moves, and it leaves the resting line with slope one so the handover has no kink.
     ///
     /// `edge_x`/`edge_y` is a spring-carried displacement that only moves the window away
-    /// from the boundary. While the hand moves its target is zero, so free dragging stays
-    /// frame-exact; after [`EDGE_DWELL`] still it becomes the distance from the drag map to
-    /// the resting map and the window eases onto the line. Moving again decays the
-    /// displacement rather than snapping it, which is what makes the pull feel magnetic
-    /// instead of sticky.
+    /// from the boundary. After [`EDGE_DWELL`] inside the stillness disc, its target is the
+    /// distance from the drag map to the resting map. Leaving the disc zeroes the target,
+    /// and the displacement decays instead of snapping, including in open space. With no
+    /// residual displacement the free path is frame-exact.
     ///
     /// A work area that changes under the drag moves the window in one step, because a
     /// window that is off-screen cannot be animated and the final clamp outranks any
@@ -1701,8 +1685,7 @@ mod tests {
     fn a_still_pointer_outside_the_band_never_moves_the_pill() {
         // Far from any edge there is nothing to animate: every held frame is
         // the pointer minus the grab offset, bit for bit. A drag that trails
-        // the hand in open space is the one thing a direct manipulation must
-        // not do.
+        // the hand in open space without an earlier edge dwell is a regression.
         let frames = sweep_to(900.0, 700.0, 3000.0, 40);
         let still = &frames[frames.len() - 40..];
         let first = still[0];

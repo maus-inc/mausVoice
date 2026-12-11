@@ -203,7 +203,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
-- [ ] A free drag tracks the pointer 1:1, the edge band is the only place it is meant to fall behind, and any spring runs on a displacement rather than on the window position
+- [ ] A free drag with no residual edge displacement tracks the pointer 1:1; after a dwell, the return may decay outside the edge band. Any spring runs on a displacement rather than on the window position
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion
