@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
-import { validateHeldDuration } from "./lib/harness.mjs";
+import { movementStillAt, validateHeldDuration } from "./lib/harness.mjs";
 
 it("requires a measured movement-only press shorter than the hold-to-arm threshold", () => {
   const scenario = JSON.parse(
@@ -45,9 +45,14 @@ it("brackets the real button commands and stores the measured hold in the timeli
   );
   assert.match(step, /dragTiming = step\.drag \? await runDrag\(step\.drag\)/);
   assert.match(step, /\{ heldMs \}/);
+  assert.match(drag, /if \(index === 1\) travelAtWall = Date\.now\(\)/);
+  assert.match(
+    drag,
+    /releasedAtWall = Date\.now\(\);\s*buttonDown = false;\s*run\("mouseup", "1"\)/,
+  );
   assert.match(
     step,
-    /dragTiming\.pressedAtWall - context\.started \+ dragTiming\.heldMs \/ 2/,
+    /movementStillAt\(\s*dragTiming\.travelAtWall,\s*dragTiming\.releasedAtWall,\s*context\.started/,
   );
 });
 
@@ -76,5 +81,21 @@ it("runs the capture suites when either of their scenario inputs changes", () =>
   assert.match(
     workflow,
     /node --test scripts\/verify\/pill-capture-sheet\.test\.mjs/,
+  );
+});
+
+it("selects the still after movement and before release, excluding setup and settle", () => {
+  assert.equal(movementStillAt(1200, 1400, 1000), 300);
+  assert.throws(
+    () => movementStillAt(1400, 1400, 1000),
+    /no measured moving-held interval/,
+  );
+  assert.throws(
+    () => movementStillAt(undefined, 1400, 1000),
+    /no measured moving-held interval/,
+  );
+  assert.throws(
+    () => movementStillAt(999, 1400, 1000),
+    /no measured moving-held interval/,
   );
 });

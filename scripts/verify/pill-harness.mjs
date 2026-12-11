@@ -47,6 +47,7 @@ import {
   probeTool,
   readOption,
   releaseArtifactDir,
+  movementStillAt,
   resolveArtifactDir,
   safeName,
   validateHeldDuration,
@@ -1196,12 +1197,13 @@ const runDrag = async (drag) => {
   await sleep(120);
   // Include both subprocess calls in the bound; this conservatively brackets the
   // time the X server could have held the button, rather than trusting sleep totals.
-  const pressedAtWall = Date.now();
   const pressedAt = performance.now();
   run("mousedown", "1");
   buttonDown = true;
   heldButton = { display: DISPLAY, xdo };
   let gestureError = null;
+  let travelAtWall;
+  let releasedAtWall;
   try {
     // Either way in arms the drag: this hold, if it is long enough, and the
     // first travel step below, which crosses `DRAG_SLOP` whatever the hold was.
@@ -1213,6 +1215,7 @@ const runDrag = async (drag) => {
         String(Math.round(from[0] + (to[0] - from[0]) * t)),
         String(Math.round(from[1] + (to[1] - from[1]) * t)),
       );
+      if (index === 1) travelAtWall = Date.now();
       await sleep(moveMs / segments);
     }
     // Still, on the boundary: the edge spring takes the pill onto the line only
@@ -1224,6 +1227,7 @@ const runDrag = async (drag) => {
   } finally {
     // Released on the failure path too: a button left down turns every later run
     // into a drag that never ends.
+    releasedAtWall = Date.now();
     buttonDown = false;
     run("mouseup", "1");
     // Only now is nothing pressed: the tracker has to outlive the `try` so a signal
@@ -1238,7 +1242,7 @@ const runDrag = async (drag) => {
     fail(error.message);
   }
   await sleep(settleMs);
-  return { heldMs, pressedAtWall };
+  return { heldMs, travelAtWall, releasedAtWall };
 };
 
 const runStep = async (context, step) => {
@@ -1269,11 +1273,15 @@ const runStep = async (context, step) => {
       // The label names a file inside `screenshots/`; `..` in it would write
       // outside the artefacts directory.
       label: safeName(step.label, `shot-${context.marks.length + 1}`),
-      // A movement-only still samples the measured held interval, not the
-      // whole step (which also includes a long post-release settle).
+      // Sample only after the first move and before release: the whole step
+      // includes a long settle, while the held interval includes mousedown setup.
       atMs:
         dragTiming && step.drag.maxHeldMs !== undefined
-          ? dragTiming.pressedAtWall - context.started + dragTiming.heldMs / 2
+          ? movementStillAt(
+              dragTiming.travelAtWall,
+              dragTiming.releasedAtWall,
+              context.started,
+            )
           : startMs + (endMs - startMs) * sampleAt,
     });
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);

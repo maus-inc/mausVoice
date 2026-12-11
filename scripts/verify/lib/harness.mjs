@@ -300,3 +300,17 @@ export const validateHeldDuration = (heldMs, maximumMs) => {
     );
   }
 };
+
+/** Select a still after movement started and before release, never during settling. */
+export const movementStillAt = (travelAtWall, releasedAtWall, started) => {
+  if (
+    !Number.isFinite(travelAtWall) ||
+    !Number.isFinite(releasedAtWall) ||
+    !Number.isFinite(started) ||
+    travelAtWall < started ||
+    releasedAtWall <= travelAtWall
+  ) {
+    throw new Error("drag has no measured moving-held interval");
+  }
+  return travelAtWall - started + (releasedAtWall - travelAtWall) / 2;
+};
