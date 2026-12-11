@@ -82,6 +82,12 @@ export type FinalTranscriptEditor = {
   finalDraft: string;
   setFinalDraft: (value: string) => void;
   isSavingFinal: boolean;
+  saveFeedback: {
+    message: string;
+    mode: "success" | "error";
+    earlier: boolean;
+  } | null;
+  clearSaveFeedback: () => void;
   finalDraftRef: RefObject<HTMLTextAreaElement | null>;
   startEditingFinal: () => void;
   cancelEditingFinal: () => void;
@@ -111,12 +117,17 @@ export const useFinalTranscriptEditor = ({
   const [isEditingFinal, setIsEditingFinal] = useState(false);
   const [finalDraft, setFinalDraft] = useState("");
   const [isSavingFinal, setIsSavingFinal] = useState(false);
+  const [saveFeedback, setSaveFeedback] =
+    useState<FinalTranscriptEditor["saveFeedback"]>(null);
   const finalDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const saveInFlight = useRef(false);
   const editorSession = useRef(0);
+  const isOpen = useRef(open);
 
   useLayoutEffect(() => {
     editorSession.current += 1;
+    isOpen.current = open;
+    setSaveFeedback(null);
   }, [open, transcriptionId]);
 
   useEffect(() => {
@@ -152,7 +163,21 @@ export const useFinalTranscriptEditor = ({
 
     saveInFlight.current = true;
     const session = editorSession.current;
+    setSaveFeedback(null);
     setIsSavingFinal(true);
+    const report = (message: string, mode: "success" | "error") => {
+      if (isOpen.current) {
+        setSaveFeedback({
+          message,
+          mode,
+          earlier: editorSession.current !== session,
+        });
+      } else if (mode === "error") {
+        showErrorSnackbar(message);
+      } else {
+        showSnackbar(message, { mode });
+      }
+    };
     try {
       const outcome = await saveCorrectedTranscript({
         transcriptionId,
@@ -162,9 +187,9 @@ export const useFinalTranscriptEditor = ({
       // another transcript. Its result must not discard the newer editor.
       if (editorSession.current === session) cancelEditingFinal();
       const { message, mode } = describeDictionaryOutcome(intl, outcome);
-      showSnackbar(message, { mode });
+      report(message, mode);
     } catch (error) {
-      showErrorSnackbar(error);
+      report(String(error), "error");
     } finally {
       saveInFlight.current = false;
       setIsSavingFinal(false);
@@ -176,6 +201,8 @@ export const useFinalTranscriptEditor = ({
     finalDraft,
     setFinalDraft,
     isSavingFinal,
+    saveFeedback,
+    clearSaveFeedback: () => setSaveFeedback(null),
     finalDraftRef,
     startEditingFinal,
     cancelEditingFinal,

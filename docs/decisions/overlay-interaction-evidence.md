@@ -1311,3 +1311,28 @@ warning also appeared in this harness. Tests cover failed retry and externally
 reopened sessions; no reset email was sent and native authentication and
 screen-reader announcements remain unverified. The earlier
 `password-busy-error` images document the before collision.
+
+## Transcript save feedback follow-up
+
+The delayed save collision recorded above is addressed when Transcription
+Details is open. Results are now shown in a dismissible status or error inside
+that dialog, rather than a global toast over its footer. A result from a prior
+editor session is explicitly labelled as an earlier transcript save; it does
+not close the current editor, replace its draft or move keyboard focus. The
+alert can be dismissed to recover space in short windows, returning focus to
+Close. If Details is closed when a save finishes, the existing global snackbar
+still reports the outcome. Notifications from other operations or stale
+results while another modal is open can still overlap controls: this is not a
+general toast-placement fix.
+
+[Before/after screenshots and the recording](../assets/437-transcript-feedback/)
+use a simulated delayed save, not a database write or glossary operation. In
+both verified themes at 360 × 380 and 800 × 600, current-session and earlier
+success and failure stayed visible, Close remained hit-testable, and an earlier
+result kept the reopened editor and its focus. The dismiss control removed the
+notice and returned focus to Close. The 500 × 600 recording passed with a 4.5s
+static-wait warning; its still and contact sheet were inspected. The keyboard
+and pointer checks do not establish native persistence or screen-reader
+announcements. The lifecycle test now uses the project's FormatJS test shim:
+without it the previous success fixture threw a missing-message-ID exception,
+which was caught as a save error and did not actually test the success path.

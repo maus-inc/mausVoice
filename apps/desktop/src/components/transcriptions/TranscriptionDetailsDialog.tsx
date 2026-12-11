@@ -4,6 +4,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
@@ -29,7 +30,10 @@ import {
   useTranscriptionTextLabels,
 } from "./use-transcription-details-labels";
 import { TranscriptionTextBlock } from "./TranscriptionTextBlock";
-import { useFinalTranscriptEditor } from "./use-final-transcript-editor";
+import {
+  useFinalTranscriptEditor,
+  type FinalTranscriptEditor,
+} from "./use-final-transcript-editor";
 
 const DetailField = ({
   label,
@@ -47,6 +51,43 @@ const DetailField = ({
     </Typography>
   </Box>
 );
+
+const TranscriptSaveFeedback = ({
+  feedback,
+  onDismiss,
+  dismissLabel,
+}: {
+  feedback: FinalTranscriptEditor["saveFeedback"];
+  onDismiss: () => void;
+  dismissLabel: string;
+}) =>
+  feedback && (
+    <Box sx={{ px: 3, pb: 1, flexShrink: 0 }}>
+      <Alert
+        severity={feedback.mode}
+        role={feedback.mode === "error" ? "alert" : "status"}
+        tabIndex={0}
+        onClose={onDismiss}
+        closeText={dismissLabel}
+        variant="outlined"
+        sx={{
+          boxShadow: "none",
+          overflowWrap: "anywhere",
+          maxHeight: "25vh",
+          overflowY: "auto",
+        }}
+      >
+        {feedback.earlier ? (
+          <FormattedMessage
+            defaultMessage="Earlier transcript save: {result}"
+            values={{ result: feedback.message }}
+          />
+        ) : (
+          feedback.message
+        )}
+      </Alert>
+    </Box>
+  );
 
 export const TranscriptionDetailsDialog = () => {
   const intl = useIntl();
@@ -124,6 +165,8 @@ export const TranscriptionDetailsDialog = () => {
     finalDraft,
     setFinalDraft,
     isSavingFinal,
+    saveFeedback,
+    clearSaveFeedback,
     finalDraftRef,
     startEditingFinal,
     cancelEditingFinal,
@@ -163,6 +206,16 @@ export const TranscriptionDetailsDialog = () => {
       <DialogTitle>
         <FormattedMessage defaultMessage="Transcription Details" />
       </DialogTitle>
+      <TranscriptSaveFeedback
+        feedback={saveFeedback}
+        dismissLabel={intl.formatMessage({
+          defaultMessage: "Dismiss notification",
+        })}
+        onDismiss={() => {
+          clearSaveFeedback();
+          closeButtonRef.current?.focus({ preventScroll: true });
+        }}
+      />
       <DialogContent dividers>
         {transcription ? (
           <Stack spacing={3}>

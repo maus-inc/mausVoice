@@ -17,10 +17,16 @@ vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.notify,
   showErrorSnackbar: mocks.notify,
 }));
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
 
 ensureUiHarness();
 
 it("does not let an earlier save close a reopened editor or start twice", async () => {
+  mocks.notify.mockReset();
   let resolve!: (value: {
     learnedTerms: string[];
     failedTerms: number;
@@ -78,6 +84,12 @@ it("does not let an earlier save close a reopened editor or start twice", async 
     expect(editor.isEditingFinal).toBe(true);
     expect(editor.finalDraft).toBe("second text");
     expect(editor.isSavingFinal).toBe(false);
+    expect(editor.saveFeedback).toEqual({
+      message: "Transcript updated",
+      mode: "success",
+      earlier: true,
+    });
+    expect(mocks.notify).not.toHaveBeenCalled();
 
     act(() => editor.setFinalDraft("second correction"));
     mocks.save.mockRejectedValueOnce(new Error("save failed"));
@@ -85,6 +97,12 @@ it("does not let an earlier save close a reopened editor or start twice", async 
     expect(editor.isEditingFinal).toBe(true);
     expect(editor.finalDraft).toBe("second correction");
     expect(editor.isSavingFinal).toBe(false);
+    expect(editor.saveFeedback).toEqual({
+      message: "Error: save failed",
+      mode: "error",
+      earlier: false,
+    });
+    expect(mocks.notify).not.toHaveBeenCalled();
     mocks.save.mockResolvedValueOnce({
       learnedTerms: [],
       failedTerms: 0,
@@ -93,6 +111,139 @@ it("does not let an earlier save close a reopened editor or start twice", async 
     await act(async () => editor.handleSaveFinal());
     expect(mocks.save).toHaveBeenCalledTimes(3);
     expect(editor.isEditingFinal).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it.each(["success", "failure"] as const)(
+  "reports a %s globally when the details dialog has closed",
+  async (result) => {
+    let resolve!: (value: {
+      learnedTerms: string[];
+      failedTerms: number;
+      dictionarySuppressed: boolean;
+    }) => void;
+    let reject!: (reason: Error) => void;
+    mocks.save.mockReset().mockImplementation(
+      () =>
+        new Promise((done, fail) => {
+          resolve = done;
+          reject = fail;
+        }),
+    );
+    mocks.notify.mockReset();
+    let editor!: FinalTranscriptEditor;
+    const Probe = ({ open }: { open: boolean }) => {
+      editor = useFinalTranscriptEditor({
+        transcriptionId: "first",
+        open,
+        finalTranscriptText: "first text",
+        intl: useIntl(),
+      });
+      return null;
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = (open: boolean) =>
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en" },
+            createElement(Probe, { open }),
+          ),
+        ),
+      );
+    try {
+      render(true);
+      act(() => editor.startEditingFinal());
+      act(() => editor.setFinalDraft("corrected text"));
+      act(() => {
+        void editor.handleSaveFinal();
+      });
+      render(false);
+      await act(async () => {
+        if (result === "success")
+          resolve({
+            learnedTerms: [],
+            failedTerms: 0,
+            dictionarySuppressed: false,
+          });
+        else reject(new Error("old failure"));
+      });
+      expect(editor.saveFeedback).toBeNull();
+      if (result === "success")
+        expect(mocks.notify).toHaveBeenCalledWith("Transcript updated", {
+          mode: "success",
+        });
+      else expect(mocks.notify).toHaveBeenCalledWith("Error: old failure");
+      render(true);
+      expect(editor.saveFeedback).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);
+
+it("keeps a reopened draft and identifies an earlier failed save", async () => {
+  let reject!: (reason: Error) => void;
+  mocks.save.mockReset().mockImplementation(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  mocks.notify.mockReset();
+  let editor!: FinalTranscriptEditor;
+  const Probe = ({ open }: { open: boolean }) => {
+    editor = useFinalTranscriptEditor({
+      transcriptionId: "first",
+      open,
+      finalTranscriptText: "saved text",
+      intl: useIntl(),
+    });
+    return null;
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (open: boolean) =>
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en" },
+          createElement(Probe, { open }),
+        ),
+      ),
+    );
+  try {
+    render(true);
+    act(() => editor.startEditingFinal());
+    act(() => editor.setFinalDraft("old correction"));
+    act(() => {
+      void editor.handleSaveFinal();
+    });
+    render(false);
+    render(true);
+    act(() => editor.startEditingFinal());
+    act(() => editor.setFinalDraft("new draft"));
+    await act(async () => reject(new Error("old failure")));
+    expect(editor.isEditingFinal).toBe(true);
+    expect(editor.finalDraft).toBe("new draft");
+    expect(editor.saveFeedback).toEqual({
+      message: "Error: old failure",
+      mode: "error",
+      earlier: true,
+    });
+    expect(mocks.notify).not.toHaveBeenCalled();
+    act(() => editor.clearSaveFeedback());
+    expect(editor.saveFeedback).toBeNull();
+    expect(editor.finalDraft).toBe("new draft");
   } finally {
     act(() => root.unmount());
     host.remove();

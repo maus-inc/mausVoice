@@ -43,6 +43,8 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "dismiss_notification",
+  "earlier_transcript_save_result",
   "could_not_change_the_receiver_port_previous_settings_were_re",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s",
   "receiver_port_must_be_between_1_and_65535",
@@ -93,6 +95,7 @@ const REQUIRED_TRANSLATION_MESSAGES = [
 ] as const;
 
 const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
+  earlier_transcript_save_result: ["result"],
   more_information_about_item: ["item"],
   insertion_method_for_app: ["app"],
   paste_binding_for_app: ["app"],
