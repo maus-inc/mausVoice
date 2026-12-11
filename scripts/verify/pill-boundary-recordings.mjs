@@ -210,6 +210,60 @@ const imageData = (indices) => {
   return Buffer.from(out);
 };
 
+/** A code table plus the bit reader it is decoded against. */
+const lzwTable = (clearCode, endCode, minCodeSize) => {
+  const table = [];
+  for (let index = 0; index < clearCode; index += 1) table.push([index]);
+  table.push(null, null); // clear and end occupy their slots
+  return {
+    entries: table,
+    // `next` is the code this decoder will hand out for its next entry, kept in
+    // lockstep with the encoder's counter. Counting table entries instead put
+    // the width increase one code early and desynchronised the whole stream.
+    next: endCode + 1,
+    codeSize: minCodeSize + 1,
+  };
+};
+
+/** Pull `codeSize`-bit codes out of the packed stream, LSB first. */
+const lzwReader = (data, state) => {
+  let bitBuffer = 0;
+  let bitCount = 0;
+  let at = 0;
+  return () => {
+    while (bitCount < state.codeSize) {
+      if (at >= data.length) return undefined;
+      bitBuffer |= data[at] << bitCount;
+      bitCount += 8;
+      at += 1;
+    }
+    const code = bitBuffer & ((1 << state.codeSize) - 1);
+    bitBuffer >>= state.codeSize;
+    bitCount -= state.codeSize;
+    return code;
+  };
+};
+
+/**
+ * Grow the table by one entry, and widen the code size when it has outgrown it.
+ *
+ * The spec's decoder builds codes as byte sequences rather than (prefix,
+ * suffix) pairs, because the special case needs the whole previous entry.
+ */
+const lzwExtend = (state, previous, entry) => {
+  state.entries.push([...previous, entry[0]]);
+  state.next += 1;
+  // One `=` differs from the encoder on purpose, and it is not a typo. The
+  // decoder is always one entry behind: the encoder appends the entry for
+  // the code it just emitted straight away, while the decoder cannot learn
+  // that entry until its next code arrives. Comparing the two counters with
+  // the same operator raised the width one code after the encoder already
+  // had, and every code past 512 read off-centre. Verified against Pillow's
+  // decoder: `>` here fails at the 9-to-10-bit boundary.
+  if (state.next >= 1 << state.codeSize && state.codeSize < 12)
+    state.codeSize += 1;
+};
+
 /**
  * Decode `lzwCompress` output back to indices, following the GIF spec's decoder.
  *
@@ -220,41 +274,30 @@ const imageData = (indices) => {
  * it reads the width the spec says the decoder will be using, so a mismatch
  * desynchronises the bit stream instead of silently agreeing with the encoder.
  */
+/**
+ * The entry for one code: the table's own copy, or the one the encoder only
+ * implied. A code past the table is the spec's special case — the previous
+ * entry plus its first byte — and anything further is a desynchronised stream.
+ */
+const lzwEntry = (state, code, previous) => {
+  if (code < state.entries.length && state.entries[code])
+    return state.entries[code];
+  if (code === state.entries.length && previous)
+    return [...previous, previous[0]];
+  throw new Error(`bad LZW code ${code} at table size ${state.entries.length}`);
+};
+
 export const lzwDecompress = (data, minCodeSize = 8) => {
   const clearCode = 1 << minCodeSize;
   const endCode = clearCode + 1;
   const out = [];
-  let bitBuffer = 0;
-  let bitCount = 0;
-  let at = 0;
-  // The spec's decoder builds codes as byte sequences rather than (prefix,
-  // suffix) pairs, because the special case needs the whole previous entry.
-  // `next` is the code this decoder will hand out for its next entry, kept in
-  // lockstep with the encoder's counter. Counting table entries instead put the
-  // width increase one code early and desynchronised the whole stream.
-  let next = endCode + 1;
-  let codeSize = minCodeSize + 1;
-  let table = [];
-  const reset = () => {
-    table = [];
-    for (let index = 0; index < clearCode; index += 1) table.push([index]);
-    table.push(null, null); // clear and end occupy their slots
-    next = endCode + 1;
-    codeSize = minCodeSize + 1;
-  };
-  reset();
-  const read = () => {
-    while (bitCount < codeSize) {
-      if (at >= data.length) return undefined;
-      bitBuffer |= data[at] << bitCount;
-      bitCount += 8;
-      at += 1;
-    }
-    const code = bitBuffer & ((1 << codeSize) - 1);
-    bitBuffer >>= codeSize;
-    bitCount -= codeSize;
-    return code;
-  };
+  const initial = lzwTable(clearCode, endCode, minCodeSize);
+  const state = { ...initial };
+  const read = lzwReader(data, state);
+  // A clear code resets the table and the code width, but never the bit
+  // position: the stream keeps moving forward through the same bytes.
+  const reset = () =>
+    Object.assign(state, lzwTable(clearCode, endCode, minCodeSize));
 
   let previous = null;
   let sawEnd = false;
@@ -270,29 +313,15 @@ export const lzwDecompress = (data, minCodeSize = 8) => {
       previous = null;
       continue;
     }
-    let entry;
-    if (code < table.length && table[code]) entry = table[code];
-    else if (code === table.length && previous)
-      entry = [...previous, previous[0]];
-    else throw new Error(`bad LZW code ${code} at table size ${table.length}`);
+    const entry = lzwEntry(state, code, previous);
     out.push(...entry);
-    if (previous && next < 4096) {
-      table.push([...previous, entry[0]]);
-      next += 1;
-      // One `=` differs from the encoder on purpose, and it is not a typo. The
-      // decoder is always one entry behind: the encoder appends the entry for
-      // the code it just emitted straight away, while the decoder cannot learn
-      // that entry until its next code arrives. Comparing the two counters with
-      // the same operator raised the width one code after the encoder already
-      // had, and every code past 512 read off-centre. Verified against Pillow's
-      // decoder: `>` here fails at the 9-to-10-bit boundary.
-      if (next >= 1 << codeSize && codeSize < 12) codeSize += 1;
-    }
+    if (previous && state.next < 4096) lzwExtend(state, previous, entry);
     previous = entry;
     // No counter-driven reset here. The encoder does not quietly recycle its
-    // table at 4096; it puts a clear code on the wire and starts over from the
-    // next index. Resetting on our own counter wiped the table one code early
-    // and every following code was read against a table that no longer existed.
+    // table at 4096; it puts a clear code on the wire and starts over from
+    // the next index. Resetting on our own counter wiped the table one code
+    // early and every following code was read against a table that no longer
+    // existed.
   }
   // The encoder always terminates with the end code; a stream that stops early
   // is broken, not merely short.
