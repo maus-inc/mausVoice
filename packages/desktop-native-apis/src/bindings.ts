@@ -1620,7 +1620,7 @@ wroteFile: boolean;
  * it picks up the bridge. Always true when `wrote_file` is true.
  */
 restartRequired: boolean }
-export type LinkCapability = "dictation.control" | "dictation.deliver" | "settings.read" | "settings.write" | "history.read" | "dictionary.manage" | "styles.manage" | "agent.control" | "devices.manage" | "sync"
+export type LinkCapability = "dictation.control" | "dictation.deliver" | "settings.read" | "settings.write" | "history.read" | "history.write" | "chat.manage" | "usage.write" | "dictionary.manage" | "styles.manage" | "agent.control" | "devices.manage" | "sync"
 export type LinkDevice = { deviceId: string; name: string; platform: string; credentialId: string; scopes: LinkCapability[]; pairedAt: string; lastSeenAt: string | null; revokedAt: string | null }
 export type LinkHostStatus = { running: boolean; port: number; addresses: string[]; fingerprintSha256: string; deviceId: string; deviceName: string; pairingPin: string | null; pairingExpiresAt: string | null; connectedDevices: string[]; pairedDevices: LinkDevice[] }
 export type MenuIconVariant = "default" | "update"
