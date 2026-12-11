@@ -37,3 +37,15 @@ The separate single-entry overflow comment `7582867550` asks for the switch focu
 ring to use the chrome accent. `apps/desktop/src/theme.ts` currently uses the light
 and dark accent values on the focused switch track, preserving the adjacent selector
 and 2px offset. This source inspection is not a keyboard or visual runtime test.
+
+## Selected review-body follow-up
+
+These rows are limited to the specific findings below; other entries in review
+`6205851900` have not all been reassessed in this record.
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6205851900-0` | The requested contour hit bounds conflict with issue #428's unchanged interaction-bounds requirement. `2a0529c2` instead keeps the undipped interaction rectangle and tests it independently of the deformed paint. |
+| `6205851900-6` | `60011a89` leaves an unstepped contact target pending when `dt` is zero, negative or non-finite. The new test failed before the fix and passes after a positive step and eventual settlement. |
+| `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked; real X11 window-manager behavior is still unverified. |
+| `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
