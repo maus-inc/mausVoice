@@ -209,3 +209,36 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6188088335-24` | The cited hold helpers and their merged docs were removed with held positional spring removal in `29224d44`; this finding no longer applies to current code. |
 | `6188088335-25` | The X11 walk filters eligibility and rectangle misses before the type-property read, with a poll-wide resolution budget. Source/test evidence is not a live X11 latency measurement. |
 | `6188088335-26` | Window selection now uses a probe rectangle rather than point containment; `rect_meets_probe` is shared by the callback and predicate tests. Touching counts intentionally, unlike the prior half-open point rule. |
+
+## Review 6197241304: individual findings
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6197241304-0` | The held positional spring and its displacement were removed in `29224d44`. With no active edge work, `drag_point` returns the hard-clamped request. |
+| `6197241304-1` | Superseded by issue #428's release-only positional spring requirement and `29224d44`; the header describes position-only held mapping. |
+| `6197241304-2` | Rejected: issue #428 explicitly keeps interaction bounds independent of visual deformation. The layout interaction rectangle and saved placement stay separate from the contour. |
+| `6197241304-3` | `3aa1a3ab` tests a real contact-to-body transition at second-axis engagement; abrupt-taper mutations failed. |
+| `6197241304-4` | The approach and penetration branches join at `approach_at_touch`; tests exercise the touch value and penetration ramp on both axes. |
+| `6197241304-5` | Lean uses `spring_signed`; `a_negative_lean_settles_and_closes_the_gate` covers negative motion and eventual rest, and other tests cover positive travel. |
+| `6197241304-6` | `BoundaryRig` latches the painted side until its old depth recovers, including release; tests cover opposite-side crossover and release decay. |
+| `6197241304-7` | Native pickers use the shared expanded probe and candidate reach, rather than centre containment. Shared geometry and source contracts cover selection; actual platform enumeration and timing remain unverified. |
+| `6197241304-8` | `spring.rs` distinguishes the continuous equation from discrete timing and the 50 ms clamp; `0e655976` qualifies the substep comparison. |
+| `6197241304-9` | The proposed deformed cursor hit bounds conflict with issue #428's unchanged interaction footprint. Event-time cursor eligibility now follows gesture ownership; stationary refresh still needs native investigation. |
+| `6197241304-10` | macOS movement and hold paths consult the press arm and reject `owns_panel`. This is source/cross-target evidence, not a native review-arrival test. |
+| `6197241304-11` | macOS held pressure uses `requested_edge_pressure_masked` with `tick.edges`, then converts bottom-up y. Shared mask tests distinguish an open seam from an exposed wall. |
+| `6197241304-12` | Forget clears macOS `drag_edge_contact`; `5f8a28e8` also uses held pressure only for an active gesture and treats live zero as a valid sample. |
+| `6197241304-13` | macOS stores the press-time grab offset and seeds the arm sample from the live mouse. Source contracts check the event wiring; a native gesture was not captured. |
+| `6197241304-14` | `mouse_entered` resolves view coordinates and calls `set_drag_cursor`, as does movement. AppKit event delivery has not been run here. |
+| `6197241304-15` | The work-area lookup uses the Cocoa-space centre, while the window probe remains top-down. Multi-display native execution is still needed. |
+| `6197241304-16` | macOS marks the final blue-flash frame stale when clearing the active flag. This was source-inspected and cross-compiled, not observed in AppKit. |
+| `6197241304-17` | X11 rejects input-only windows using the client class; the shared-geometry fixture compares a drawable candidate. Live window-manager selection remains unverified. |
+| `6197241304-18` | `81b5c2ef` applies cheap rejections before type reads and imposes a poll-wide resolution budget. Eight relevant mutations failed; no live X11 latency measurement is claimed. |
+| `6197241304-19` | The GTK test build skips `set_var` under `cfg!(test)` and registers via `FcConfigAppFontAddFile`; the worker retains single-thread GTK ownership. No Xvfb/fontconfig runtime was available. |
+| `6197241304-20` | Held X11 placement records its mask and work area together and reuses that pair for pressure. Source and synthetic tests do not establish real multi-monitor timing. |
+| `6197241304-21` | GTK marks both style metadata changes and the final blue-flash frame stale; `cf268b86` additionally covers count-only metadata changes with an owner-thread regression. |
+| `6197241304-22` | macOS now registers the undipped layout interaction rectangle, not the smaller content rectangle. This intentionally differs from the suggested painted-body rectangle to meet issue #428. |
+| `6197241304-23` | Windows propagates incomplete frame and `EndDraw` outcomes and acknowledges only accepted uploads. Source contracts, failure-model tests and cross-target compilation are not native Direct2D fault injection. |
+| `6197241304-24` | Windows release hands client coordinates directly to `cursor_at_released`, which calls the selector once. This is source/cross-target evidence. |
+| `6197241304-25` | Windows clears the edge sample on end and consumes it only while dragging; `5f8a28e8` also preserves a live zero sample. |
+| `6197241304-26` | The allocation fixture constructs a pressed transform from `WindowContact::influence()` and asserts the resulting body differs from rest before measuring. |
+| `6197241304-27` | The callback and tests now share `rect_meets_probe`; the picker uses an overlap probe, for which touching counts, rather than the old half-open point-containment rule. |
