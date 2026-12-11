@@ -422,6 +422,30 @@ export function findingsInReviewBody(body) {
     detail: stripTags(match[3]).trim(),
   }));
   if (titled.length > 0) return titled;
+  // CodeRabbit's collapsed overflow uses file summaries and markdown headings,
+  // rather than the <li> digest above. Remove embedded agent prompts first: they
+  // repeat the findings and must not create extra entries or become answer text.
+  const collapsed = text.replace(
+    /<!-- ai-agent-prompt:start -->[\s\S]*?<!-- ai-agent-prompt:end -->/g,
+    "",
+  );
+  const tokens = collapsed.matchAll(
+    /<summary>([^<\n]+):\s*\d+<\/summary>|`(\d+(?:-\d+)?)`:\s*\*\*[\s\S]*?\*\*\s*·[^\n]*\n\s*\*\*([^\n*]+)\*\*\s*\n([\s\S]*?)(?=<!-- cr-comment:|\n---\s*\n|<\/dd>|$)/g,
+  );
+  let file = "";
+  const overflow = [];
+  for (const token of tokens) {
+    if (token[1]) {
+      file = token[1].trim();
+    } else if (file) {
+      overflow.push({
+        title: stripTags(token[3]).trim(),
+        where: `${file}, lines ${token[2]}`,
+        detail: stripTags(token[4]).trim(),
+      });
+    }
+  }
+  if (overflow.length > 0) return overflow;
   // The link-only list. Each entry names a finding that was *also* posted inline, so it
   // is reported for completeness and does not double-count: the caller labels these.
   const linked = [
@@ -1033,6 +1057,7 @@ export function formatFinding(item) {
     agrees: "AGREED    ",
     comment: "INCONCLUSIVE",
     "issue-comment": "NOT FOLLOWED UP",
+    "issue-comment-finding": "NOT FOLLOWED UP",
     "review-body": "NOT FOLLOWED UP",
     "review-body-finding": "NOT FOLLOWED UP",
   }[item.kind];

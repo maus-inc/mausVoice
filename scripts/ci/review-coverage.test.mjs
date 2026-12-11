@@ -1770,3 +1770,58 @@ test("the text report identifies a digest finding and its location", () => {
   assert.match(text, /Check the release/);
   assert.doesNotMatch(text, /undefined/);
 });
+
+test("collapsed overflow entries remain independent findings", () => {
+  const body = `<details><summary>src/pill.rs: 2</summary>
+\`10-12\`: **<picture><img src="icon"></picture> Minor** · **Correctness** · **Quick win**
+
+**Keep the accepted mapping.**
+
+A rejected frame must not replace the mapping.
+<!-- ai-agent-prompt:start -->
+\`80-81\`: **Minor** · **Correctness**
+
+**Repeated prompt is not another finding.**
+<!-- ai-agent-prompt:end -->
+<!-- cr-comment:v1:abc -->
+---
+\`20-20\`: **<picture><img src="icon"></picture> Minor** · **Correctness** · **Quick win**
+
+**Keep the live cursor.**
+
+The cursor must match the accepted frame.
+<!-- cr-comment:v1:def -->
+</details>`;
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    me,
+    issueComments: [
+      {
+        id: 501,
+        user: { login: "bot[bot]" },
+        created_at: "2026-01-01T00:00:00Z",
+        body,
+      },
+      {
+        id: 502,
+        user: { login: me },
+        created_at: "2026-01-02T00:00:00Z",
+        body: "Fixed #501-0: accepted mapping.",
+      },
+    ],
+  });
+  assert.deepEqual(
+    report.issueComments.map((item) => item.id),
+    ["501-0", "501-1"],
+  );
+  assert.deepEqual(
+    report.unaddressedIssueComments.map((item) => item.id),
+    ["501-1"],
+  );
+  assert.match(
+    formatFinding(report.unaddressedIssueComments[0]),
+    /NOT FOLLOWED UP #501-1 bot\[bot\] src\/pill\.rs, lines 20-20/,
+  );
+  assert.match(report.unaddressedIssueComments[0].body, /cursor must match/);
+});
