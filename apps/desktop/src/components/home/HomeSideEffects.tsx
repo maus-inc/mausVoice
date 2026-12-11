@@ -203,7 +203,10 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     });
     void loadDailyActivity();
     if (isRangeRollover) {
-      void refreshUserAndTranscriptions(true);
+      // Reuse an in-flight resume refresh instead of forcing a second request
+      // whose newer sequence ID could discard the wake fetch.
+      const hasInFlightResume = resumePromiseRef.current !== null;
+      void refreshUserAndTranscriptions(!hasInFlightResume);
     }
 
     return () => {

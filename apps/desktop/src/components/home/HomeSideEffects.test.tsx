@@ -560,6 +560,79 @@ describe("HomeSideEffects daily activity refresh", () => {
     expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses an in-flight resume refresh when date range rolls over instead of launching a second forced fetch", async () => {
+    await mount();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
+    mocks.listActivity.mockClear();
+
+    let resolveResumeRefresh!: () => void;
+    let resolveResumeTx!: (
+      rows: ReturnType<typeof sampleTranscription>[],
+    ) => void;
+    let resolveOldRangeActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+    let resolveNewRangeActivity!: (
+      rows: { localDate: string; wordCount: number }[],
+    ) => void;
+
+    mocks.refresh.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveResumeRefresh = resolve;
+        }),
+    );
+    mocks.listTranscriptions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveResumeTx = resolve;
+        }),
+    );
+    mocks.listActivity
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOldRangeActivity = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNewRangeActivity = resolve;
+          }),
+      );
+
+    act(() => {
+      notifyDesktopResume("native");
+    });
+
+    const nextDay = new Date(2026, 9, 9, 0, 5);
+    act(() => {
+      root.render(<HomeSideEffects today={nextDay} />);
+    });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.listTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveOldRangeActivity([{ localDate: "2026-10-08", wordCount: 10 }]);
+      resolveResumeRefresh();
+      resolveResumeTx([sampleTranscription("overnight-row")]);
+      resolveNewRangeActivity([{ localDate: "2026-10-09", wordCount: 42 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([
+      "overnight-row",
+    ]);
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-09", wordCount: 42 },
+    ]);
+  });
+
   it("coalesces overlapping resume signals while allowing subsequent resumes after completion", async () => {
     await mount();
     mocks.refresh.mockClear();
