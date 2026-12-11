@@ -1133,3 +1133,14 @@ and changing its location or suppressing save feedback would affect more than
 this editor. Escape and the toast's close control provide other routes, but this
 is an unresolved pointer-obstruction finding, not a successful native check. No
 real transcript was written by this fixture.
+
+## History delete and Undo notification
+
+In the populated Chromium preview, keyboard Enter opened the first History row's
+Options menu and activated Delete. The row disappeared, the five-second Undo
+notification appeared, and Undo received focus. Enter on Undo restored that same
+row and returned focus to its Play audio control. This was checked in verified
+light and dark at 360 × 380 and 800 × 600. The [inspected screenshots](../assets/437-history-undo/)
+show the pending and restored states at the short dark and wider light sizes.
+The action used preview data and was undone within the window; it does not
+verify native durable deletion, expiry, or restart recovery.
