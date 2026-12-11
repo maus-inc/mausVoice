@@ -438,7 +438,12 @@ were removed; this does not verify a native save failure.
 [Before](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-before.png)
 and [after](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-after.png)
 show the focused control and tooltip in dark at 360 × 380; [light after](https://github.com/maus-inc/mausVoice/raw/60b51211e02612719cf82bc2405f1e9cb37765a1/docs/assets/437/key-help-light.png)
-shows 800 × 600. A GIF of this failure/focus sequence has not yet been captured.
+shows 800 × 600. The [preview GIF](../assets/437-api-key-focus/failed-save-help.gif)
+uses a temporary synthetic provider and delayed rejection: help stays open as
+Save becomes available again. The capture passed with a warning for a 3.7-second
+static wait; sampled frames, named stills and subtitle strip were inspected.
+The rejection was logged in the capture console as expected. The GIF shows the
+visible help state; the focused-element check is from the separate browser probe.
 
 ## Local transcription menus
 
