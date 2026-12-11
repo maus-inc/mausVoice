@@ -5460,6 +5460,30 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("reads a release that the frame backstop ended first as the drag it was", () => {
+    // The release backstop polls the physical button from the frame tick, so it can end
+    // the gesture after the button came up but before the queued button-up message runs.
+    // That message then reads `dragging` and finds it already false -- for a hold that
+    // armed a drag and came up without travelling -- and dispatches a body click at the
+    // end of a gesture the user made as a drag. Both backends that poll a backstop keep
+    // a latch written by `end_drag` before it clears anything.
+    assert.match(
+      source.windowsPill,
+      /state\.release_was_dragging\.set\(was_dragging\);/,
+      "windowsPill: end_drag must latch the armed state before it clears it",
+    );
+    assert.match(
+      source.windowsPill,
+      /let was_dragging = if state\.release_decided\.get\(\) \{/,
+      "windowsPill: the release must prefer the latch to a live `dragging`",
+    );
+    assert.match(
+      source.macApp,
+      /let was_dragging = if ctx\.state\.release_decided\.get\(\) \{/,
+      "macApp: the release must prefer the latch to a live `dragging`",
+    );
+  });
+
   it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
     // Travel is per-frame and the window poll is a half-second timer. A sample taken on
     // the poll clock spans 0.5 s, which is over `TRAVEL_MAX_SAMPLE_SECONDS` (0.25), so

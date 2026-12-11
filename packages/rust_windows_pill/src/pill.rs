@@ -625,6 +625,11 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 }
                 state.pointer_down.set(true);
                 state.press_began_on_body.set(true);
+                // A new gesture supersedes the previous release's latch. Left standing
+                // from a drag whose release never arrived, it would make a release of
+                // *this* press read as the end of that drag and refuse the click.
+                state.release_decided.set(false);
+                state.release_was_dragging.set(false);
                 // Whether this press could have dragged when it began. The tick that
                 // discovers the pill became undraggable reads it, so a click that was
                 // never a drag -- the one that stops a take -- is not refused as one.
@@ -709,7 +714,18 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // End any drag: persists the drop position and releases the
             // pointer capture. Returns whether a drag was in progress so
             // we can suppress the click that would otherwise follow.
-            let was_dragging = end_drag(hwnd, state, true);
+            let ended = end_drag(hwnd, state, true);
+            // `end_drag` latched the armed state before it cleared it, so an earlier
+            // end -- the frame tick's release backstop, or a capture change -- is read
+            // as the drag it was rather than as a stationary press. The latch is
+            // consumed here, in the one place a release is decided.
+            let was_dragging = if state.release_decided.get() {
+                state.release_was_dragging.get()
+            } else {
+                ended
+            };
+            state.release_decided.set(false);
+            state.release_was_dragging.set(false);
             // Cancel any in-progress long press
             state.long_press_active.set(false);
             state.long_press_elapsed.set(0.0);
@@ -2909,6 +2925,8 @@ fn initial_state(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        release_was_dragging: Cell::new(false),
+        release_decided: Cell::new(false),
         press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         press_screen_x: Cell::new(f64::NAN),
         press_screen_y: Cell::new(f64::NAN),
@@ -4333,6 +4351,12 @@ fn cancel_drag_gesture(hwnd: HWND, state: &PillState) {
 /// released — a leaked capture would swallow mouse input system-wide.
 fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
     let was_dragging = state.dragging.get();
+    // Recorded before anything clears it. The frame tick's release backstop can reach
+    // here before the queued `WM_LBUTTONUP` is dispatched, and that message would then
+    // read `dragging` as false for a hold the user made as a drag and dispatch a body
+    // click at the end of it. macOS keeps the same latch for the same reason.
+    state.release_was_dragging.set(was_dragging);
+    state.release_decided.set(true);
 
     if was_dragging {
         if persist_position {

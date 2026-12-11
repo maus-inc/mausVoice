@@ -440,6 +440,22 @@ pub(crate) struct PillState {
     /// Latched at the press beside the press origin the slop test already reads, and
     /// cleared when the release consumes it.
     pub(crate) press_began_on_body: Cell<bool>,
+    /// Whether the gesture `end_drag` just ended was armed as a drag.
+    ///
+    /// The release backstop polls the physical button from the frame tick, so it can
+    /// reach `end_drag` after the button came up but before the queued
+    /// `WM_LBUTTONUP` is dispatched. That message then reads `dragging` and finds it
+    /// already false -- for a hold that armed a drag and came up without travelling
+    /// -- and dispatches a body click at the end of a gesture the user made as a drag.
+    /// `end_drag` latches the answer here before it clears anything, and the release
+    /// reads the latch when one has been written.
+    pub(crate) release_was_dragging: Cell<bool>,
+    /// Whether that latch describes a gesture the release has not consumed yet.
+    ///
+    /// Both are cleared when the release consumes them and at the start of a press, so
+    /// a latch left standing from a gesture whose release never arrived cannot make the
+    /// next press on a control read as a drag.
+    pub(crate) release_decided: Cell<bool>,
     /// The press and release points in **screen** space, for the slop test.
     ///
     /// The client positions both ends arrive in are relative to a window that moves:
