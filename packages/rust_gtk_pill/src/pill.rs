@@ -944,6 +944,23 @@ fn arm_drag(state: &PillState) {
 /// only flashed the cancel ring. Movement is the other way into `arm_drag`,
 /// not a way out of it.
 fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
+    // A click-only body press never arms a drag, but an observed excursion still
+    // disqualifies its release even if the pointer returns to the press point.
+    // The hold tick may already have stopped long-press tracking, so this must
+    // run while the body press is held, before the long-press gate below.
+    if state.pointer_down.get()
+        && state.press_began_on_body.get()
+        && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
+        && rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (mx, my),
+        )
+    {
+        state.drag_cancelled.set(true);
+    }
     if !state.long_press_active.get() {
         return;
     }
@@ -4807,6 +4824,53 @@ mod painted_deformation_tests {
     }
 
     /// The queued release reads the snapshot rather than the cleared live flags.
+    #[test]
+    fn click_only_excursion_cannot_return_as_a_click() {
+        with_gtk(click_only_excursion_cannot_return_as_a_click_on_owner);
+    }
+
+    fn click_only_excursion_cannot_return_as_a_click_on_owner() {
+        for tick_first in [false, true] {
+            let state = initial_state(Backend::X11, None);
+            state.phase.set(Phase::Recording);
+            arm_body_press(&state, 100.0, 100.0);
+            assert_eq!(state.press_arm.get(), rust_pill_shared::PressArm::ClickOnly);
+            if tick_first {
+                tick_long_press(&state, 1.0 / 60.0);
+                assert!(!state.long_press_active.get());
+            }
+            arm_drag_if_moved(&state, 130.0, 100.0);
+            arm_drag_if_moved(&state, 100.0, 100.0);
+            assert!(!state.dragging.get());
+            let gesture = snapshot_release_gesture(&state);
+            end_gesture_latches(&state, gesture);
+            assert!(
+                !rust_pill_shared::release_is_a_click(
+                    state.release_was_dragging.get(),
+                    state.drag_cancelled.get(),
+                    state.release_began_on_body.get(),
+                    (100.0, 100.0),
+                    (100.0, 100.0),
+                ),
+                "an observed excursion must remain cancelled after return (tick first: {tick_first})"
+            );
+        }
+        let state = initial_state(Backend::X11, None);
+        state.phase.set(Phase::Recording);
+        arm_body_press(&state, 100.0, 100.0);
+        tick_long_press(&state, 1.0 / 60.0);
+        arm_drag_if_moved(&state, 104.0, 100.0);
+        let gesture = snapshot_release_gesture(&state);
+        end_gesture_latches(&state, gesture);
+        assert!(rust_pill_shared::release_is_a_click(
+            state.release_was_dragging.get(),
+            state.drag_cancelled.get(),
+            state.release_began_on_body.get(),
+            (100.0, 100.0),
+            (104.0, 100.0),
+        ));
+    }
+
     #[test]
     fn a_backstop_before_the_release_keeps_the_click_decision() {
         with_gtk(a_backstop_before_the_release_keeps_the_click_decision_on_owner);

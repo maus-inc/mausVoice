@@ -188,22 +188,24 @@ requirements cannot hold there.
 generation stamped into the staged action region and checked alongside the token
 at dispatch. Replacing a toast increments the generation even if the new action
 has the same token. The wrap and clear-path comments have been corrected; this is
-source inspection, not a native failed-upload test. The other findings in this
-review still need individual assessment.
+source inspection, not a native failed-upload test. Individual assessments for
+this review are in `pr429-review-6245352667.md`.
 
-## Unresolved click-only excursion
+## Click-only excursion: GTK fix and remaining platform gaps
 
-`6245352667-4` needs a behavior fix and platform-specific verification. A body
-press that begins click-only can move beyond slop and return before release. GTK's
-movement handler does not retain that excursion for a click-only press, and the
-release predicate compares endpoints; after the pointer returns, the body click can
-still fire. The frame tick can also end the hold before a later motion event, so
-checking only while `long_press_active` is true would not cover the full gesture.
-Windows and macOS need the same examination rather than assuming the GTK fix is
+For `6245352667-4`, GTK now latches an observed click-only body excursion beyond
+slop, even if the hold tick has already ended long-press tracking. It keeps the
+latch through teardown so returning to the press point cannot authorize a click;
+a stationary or within-slop press remains a click. The owner-thread fixture runs
+both event orderings and the within-slop control. It failed before the change and
+also failed when excursion tracking was restricted to an active long press. The
+fixture calls the production movement handler; it does not prove event delivery by
+an X11 window manager or Wayland compositor.
+
+Windows and macOS need separate examination rather than assuming the GTK fix is
 sufficient. On macOS the view registers `mouseMoved:` but no `mouseDragged:`
 handler; AppKit's pressed-motion delivery therefore needs particular attention,
-including whether a tick can observe the excursion before it returns. Stationary
-click-only presses must continue to work.
+including whether a tick can observe the excursion before it returns.
 
 ## Unresolved held-cursor policy
 
