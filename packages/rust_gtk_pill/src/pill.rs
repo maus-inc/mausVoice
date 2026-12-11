@@ -4124,6 +4124,52 @@ mod painted_deformation_tests {
         );
     }
 
+    // Contact for the synthetic lean recorder. The window is fixed in root
+    // space, while the toplevel origin moves the visible local pill through it.
+    fn lean_recording_contact(
+        origin_x: f64,
+        local: (f64, f64, f64, f64),
+        window: rust_pill_shared::edge::MonitorRect,
+        monitor: rust_pill_shared::edge::MonitorRect,
+    ) -> rust_pill_shared::boundary::WindowContact {
+        let pill = rust_pill_shared::edge::MonitorRect::without_id(
+            origin_x + local.0,
+            local.1,
+            local.2,
+            local.3,
+        );
+        rust_pill_shared::boundary::window_contact(
+            pill,
+            Some(rust_pill_shared::boundary::WindowCover::of(window)),
+            monitor,
+        )
+    }
+
+    #[test]
+    fn lean_recording_contact_tracks_the_actual_pill_footprint() {
+        with_gtk(lean_recording_contact_tracks_the_actual_pill_footprint_on_owner);
+    }
+
+    fn lean_recording_contact_tracks_the_actual_pill_footprint_on_owner() {
+        use rust_pill_shared::edge::MonitorRect;
+        let state = recording_state();
+        let local = draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let window = MonitorRect::without_id(232.0, 0.0, 400.0, 400.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        // This independent geometry precondition prevents the canvas from standing
+        // in for the much smaller painted pill.
+        assert_eq!((local.0, local.2), (40.0, 120.0));
+        let start = lean_recording_contact(40.0, local, window, monitor);
+        assert_eq!(start.depth_x, 0.0, "32px before the window is rest");
+        let crossing = lean_recording_contact(112.0, local, window, monitor);
+        assert!(crossing.depth_x > 0.9, "40px across must press the edge");
+        let departed = lean_recording_contact(200.0, local, window, monitor);
+        assert_eq!(
+            departed.depth_x, 0.0,
+            "once fully inside, contact must clear"
+        );
+    }
+
     /// Records motion leaning the pill, which no contact-only recording can show.
     ///
     /// Every other recorder here drives `set_target` and nothing else, so the pill's
@@ -4151,42 +4197,35 @@ mod painted_deformation_tests {
     fn record_the_lean_on_owner() {
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
-        // Where the window's left edge sits, in the same coordinates as the pill's
-        // leading edge. The contact is `(leading - EDGE_X) / 40`, so the useful line is
-        // one the pill's own leading edge can approach and cross from rest: the pill
-        // starts at x=40 and is `DICTATION_WINDOW_WIDTH` wide, so its leading edge starts
-        // at 240 and only ever grows as the drag carries it right. An earlier value of
-        // 150 was already 90px behind that start, which clamped the opening frame to
-        // full contact and left the sheet labelled "REST" showing a pressed pill.
-        const EDGE_X: f64 = 272.0;
+        // The 120px pill starts at x=80..200 inside its 200px toplevel.
+        // A window edge at 232 starts 32px ahead of the visible leading end.
+        const EDGE_X: f64 = 232.0;
         let mut frame = 0;
         // The origin the drag has reached. A held drag tracks the pointer 1:1, so the
         // origin IS the travel the lean is measured from.
         let mut origin_x = 40.0_f64;
-        // Per frame: the origin and the painted row extents, so the timeline is
-        // asserted rather than only drawn.
-        // origin, lean, (unused)
+        // Capture the requested contact as well as the painted lean; the timeline
+        // assertions then inspect what was actually fed to the rig for each frame.
         let mut rows: Vec<(f64, f64, f64)> = Vec::new();
         let mut hold = |state: &Rc<PillState>, frames: usize, dx: f64| {
             for _ in 0..frames {
                 origin_x += dx;
+                let contact;
                 {
                     let mut rig = state.boundary.borrow_mut();
                     // A held drag reports the pill's own origin every frame, which is
                     // how the real tick does it.
                     rig.note_travel(origin_x, 0.0, FRAME_SECONDS);
-                    // The window's left edge is crossed when the pill's leading edge
-                    // passes it: the depth is how far past the line the pill has gone,
-                    // and the side being pressed is the pill's right, because the edge
-                    // it meets is on that side.
-                    let leading = origin_x + DICTATION_WINDOW_WIDTH as f64;
-                    let past = ((leading - EDGE_X) / 40.0).clamp(0.0, 1.0);
-                    rig.set_target(rust_pill_shared::boundary::WindowContact {
-                        depth_x: past,
-                        depth_y: 0.0,
-                        toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
-                        toward_y: 0,
-                    });
+                    // Use the visible pill and the same contact calculation as the
+                    // native picker, not the wider transparent drawing canvas.
+                    let local =
+                        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+                    let window =
+                        rust_pill_shared::edge::MonitorRect::without_id(EDGE_X, 0.0, 400.0, 400.0);
+                    let monitor =
+                        rust_pill_shared::edge::MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+                    contact = lean_recording_contact(origin_x, local, window, monitor);
+                    rig.set_target(contact);
                     rig.advance(200.0, FRAME_SECONDS, false);
                 }
                 // The pill is painted at its resting place for every frame. The travel
@@ -4194,48 +4233,31 @@ mod painted_deformation_tests {
                 // sheet whose frames also slide sideways makes the shape the hard thing
                 // to compare, and the shape is the evidence. Only the silhouette moves
                 // here.
-                rows.push((origin_x, painted_lean(state), 0.0));
+                rows.push((origin_x, painted_lean(state), contact.depth_x));
                 dump(state, &format!("{frame:03}"));
                 frame += 1;
             }
         };
 
-        // Rest, then a deliberate drag to the right, across the window's edge.
+        // Six frames at rest, then 14 at 480px/s, hold eight, move fully
+        // inside the window, and let the spring settle. The captured surface stays
+        // fixed to make the changing silhouette easy to compare.
         hold(&state, 6, 0.0);
-        // 8px a frame is 480px/s, which is inside the lean band and past the deadzone.
-        // 26 frames take the leading edge from 240 to 448. The line at 272 is crossed at
-        // frame 9 and the depth saturates at frame 14, so the approach is six frames of
-        // visible ramp rather than an instant step: the recording opens at rest, shows
-        // the edge arriving, and holds full contact -- which is what the sheet's
-        // captions say and what the dent needs in order to be visible at all.
-        hold(&state, 26, 8.0);
-        // A hold at the edge: the travel stops, so the lean decays while the dent stays.
+        hold(&state, 14, 8.0);
         hold(&state, 8, 0.0);
-        // Off the edge again.
         hold(&state, 20, 8.0);
+        hold(&state, 12, 0.0);
 
-        // The timeline has to span the contact, not sit inside it. The depth is a pure
-        // function of the origin the drag reached, so it can be recomputed here rather
-        // than inferred from the painted rows -- and it must start at zero, or the sheet
-        // captions "REST" over a frame that is already pressed. This is the assertion
-        // that was missing: every other claim in this test was true of a recording that
-        // opened at full contact, so nothing caught it.
-        let depth_at = |origin: f64| {
-            (((origin + DICTATION_WINDOW_WIDTH as f64) - EDGE_X) / 40.0).clamp(0.0, 1.0)
-        };
-        let first = rows.first().expect("a first frame").0;
-        let last = rows.last().expect("a last frame").0;
+        assert_eq!(rows.len(), 60);
         assert_eq!(
-            depth_at(first),
-            0.0,
-            "the recording must open at rest, but frame 000 requested depth {}",
-            depth_at(first)
+            rows[0].2, 0.0,
+            "the recording must open away from the window"
         );
-        assert!(
-            depth_at(last) > 0.9,
-            "the recording must end in contact for the dent to show, ended at {}",
-            depth_at(last)
-        );
+        assert!(rows[9].2 > 0.0 && rows[9].2 < 0.1, "first touch is a cue");
+        assert!(rows[14].2 > 0.9, "the leading edge must cross into a press");
+        assert!(rows[23].2 > 0.9, "the held frame must still press the edge");
+        assert_eq!(rows[46].2, 0.0, "a pill fully inside has left the edge");
+        assert_eq!(rows[58].2, 0.0, "the final resting frame must remain clear");
 
         // What the recording has to show: the shape tilts, which a squeeze cannot do.
         let skews: Vec<f64> = rows.iter().map(|(_, corners, _)| *corners).collect();

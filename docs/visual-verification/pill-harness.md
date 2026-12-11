@@ -238,8 +238,10 @@ differ, and a reviewer should know them before reading a frame:
 
   Its provenance: the test `record_the_lean` in `painted_deformation_tests`
   (`packages/rust_gtk_pill`) drives the real `BoundaryRig` at 60 Hz through a drag
-  that travels, meets a window edge, holds, and moves on. Each frame is rendered by
-  `crate::draw::draw_all` onto a Cairo ARGB32 surface, with `PILL_CAPTURE_DIR` set it
+  that travels, meets a window edge, holds, and moves on. The synthetic window contact
+  uses the real pill footprint and shared `window_contact` calculation; the recorder
+  asserts the approach, press, hold and departure frames. It does not query a real window
+  manager. Each frame is rendered by `crate::draw::draw_all` onto a Cairo ARGB32 surface, with `PILL_CAPTURE_DIR` set it
   is written as raw little-endian BGRA (`<name>.bgra`, `DICTATION_WINDOW_WIDTH` x
   `DICTATION_WINDOW_HEIGHT`), and its silhouette is asserted rather than assumed.
 

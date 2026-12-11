@@ -255,6 +255,29 @@ describe("the published sheet", () => {
     assert.equal(numbered[0], 0, "the sheet must open on the rest frame");
   });
 
+  it("labels the recorder's asserted approach, hold, and departure frames", () => {
+    // record_the_lean asserts the contact requested at these exact frame indices.
+    // This checks the manifest's labels, not native window-manager behavior.
+    const manifest = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "docs/visual-verification/pill-sheets/lean.json"),
+        "utf8",
+      ),
+    );
+    assert.deepEqual(
+      manifest.frames.map(({ file, caption }) => [file, caption]),
+      [
+        ["000.bgra", "REST, NO CONTACT"],
+        ["009.bgra", "FIRST TOUCH, LEAN GROWING"],
+        ["014.bgra", "FULL PRESS TARGET, SPRING RISING"],
+        ["019.bgra", "PRESSED WHILE TRAVELLING"],
+        ["023.bgra", "HELD STILL, LEAN DECAYS, DENT HOLDS"],
+        ["046.bgra", "PAST THE EDGE, MOVING AGAIN"],
+        ["058.bgra", "STOPPED INSIDE, LEAN EASING OUT"],
+      ],
+    );
+  });
+
   it("reads the recorder's frames off disk and labels each with its lean", () => {
     // The manifest is a path and a file name; nothing else in the suite exercises the
     // join between them. A typo there is the difference between a sheet of the real
