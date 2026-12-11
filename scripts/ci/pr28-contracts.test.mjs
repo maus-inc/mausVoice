@@ -2117,9 +2117,21 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // is the same one either way: the slop term is only reached for a body press.
     assert.match(
       source.sharedPill,
-      /!\(armed_as_drag \|\| cancelled \|\| began_on_body && moved_past_drag_slop\(start, now\)\)/,
+      /began_on_body && moved_past_drag_slop\(start, now\)/,
       "release_is_a_click: the slop test is not gated on a body press",
     );
+    // Failed Windows coordinate conversion must not mix screen and client points.
+    // The shared predicate rejects unknown endpoints for body presses.
+    for (const handler of [
+      "unsafe fn on_wm_lbuttondown(",
+      "unsafe fn on_wm_lbuttonup(",
+    ]) {
+      assert.match(
+        scope("windowsPill", handler),
+        /screen_point\(hwnd, x, y\)\.unwrap_or\(\(f64::NAN, f64::NAN\)\)/,
+        `${handler}: failed conversion must stay unknown`,
+      );
+    }
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
       assert.match(
         source[name],

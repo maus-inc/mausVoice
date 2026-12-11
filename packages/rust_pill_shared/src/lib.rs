@@ -2023,7 +2023,8 @@ pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
 /// to withhold and the distance test is not asked of it.
 ///
 /// `start` and `now` are the same pair [`moved_past_drag_slop`] takes, in the
-/// caller's own space.
+/// caller's own fixed space. If a body endpoint is unknown or non-finite, the
+/// distance cannot authorize a click; control presses do not need body coordinates.
 pub fn release_is_a_click(
     armed_as_drag: bool,
     cancelled: bool,
@@ -2031,7 +2032,12 @@ pub fn release_is_a_click(
     start: (f64, f64),
     now: (f64, f64),
 ) -> bool {
-    !(armed_as_drag || cancelled || began_on_body && moved_past_drag_slop(start, now))
+    let unknown_body_point = began_on_body
+        && !(start.0.is_finite() && start.1.is_finite() && now.0.is_finite() && now.1.is_finite());
+    !(armed_as_drag
+        || cancelled
+        || unknown_body_point
+        || began_on_body && moved_past_drag_slop(start, now))
 }
 
 /// What a press may do about dragging: move the pill, or only click.
@@ -3466,6 +3472,18 @@ mod tests {
         // and the boundary is what `moved_past_drag_slop` already defines.
         let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
         assert!(release_is_a_click(false, false, true, start, inside));
+    }
+
+    #[test]
+    fn an_unknown_body_press_or_release_cannot_authorize_a_click() {
+        let valid = (100.0, 100.0);
+        for unknown in [(f64::NAN, 100.0), (100.0, f64::NAN), (f64::INFINITY, 100.0)] {
+            assert!(!release_is_a_click(false, false, true, unknown, valid));
+            assert!(!release_is_a_click(false, false, true, valid, unknown));
+            // Controls have no recorded body origin; their click still works.
+            assert!(release_is_a_click(false, false, false, unknown, valid));
+        }
+        assert!(release_is_a_click(false, false, true, valid, valid));
     }
 
     /// A press that opens where no drag is on offer is a click, not a refused drag.

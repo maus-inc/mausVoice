@@ -727,7 +727,7 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 // The same press in screen space, for the release slop test. Client
                 // coordinates are relative to a window that can move between the press
                 // and the release, so a host shift would read as pointer travel.
-                let (screen_x, screen_y) = screen_point(hwnd, x, y).unwrap_or((x, y));
+                let (screen_x, screen_y) = screen_point(hwnd, x, y).unwrap_or((f64::NAN, f64::NAN));
                 state.press_screen_x.set(screen_x);
                 state.press_screen_y.set(screen_y);
             }
@@ -739,8 +739,8 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
 /// A client point in screen coordinates, or `None` when the window is gone.
 ///
 /// The slop test needs both ends of a gesture in one fixed space, because the window
-/// itself moves between them. `None` is rare and means the window closed, where the
-/// client point is the only thing left to compare and the gesture is ending anyway.
+/// itself moves between them. If conversion fails, the caller records an unknown
+/// point rather than comparing client coordinates with a screen-space endpoint.
 fn screen_point(hwnd: HWND, x: f64, y: f64) -> Option<(f64, f64)> {
     let mut point = POINT {
         x: x.round() as i32,
@@ -773,7 +773,7 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // window that shifts 20 px under a still pointer makes the two client
             // points differ by 20, which the slop test reads as a flick and answers
             // by suppressing a click that still landed on the body.
-            let release_screen = screen_point(hwnd, x, y).unwrap_or((x, y));
+            let release_screen = screen_point(hwnd, x, y).unwrap_or((f64::NAN, f64::NAN));
             // The latch has to be read *before* this call, not after it. `end_drag`
             // writes `release_was_dragging` from the live `dragging` flag every time it
             // runs, and this call is the second end for a gesture the frame tick's
