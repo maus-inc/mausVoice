@@ -161,6 +161,17 @@ The query-failure fallback cannot guarantee first-frame continuity; an origin
 already past the floor is also constrained rather than preserved, since both
 requirements cannot hold there.
 
+## Unresolved click-only excursion
+
+`6245352667-4` needs a behavior fix and platform-specific verification. A body
+press that begins click-only can move beyond slop and return before release. GTK's
+movement handler does not retain that excursion for a click-only press, and the
+release predicate compares endpoints; after the pointer returns, the body click can
+still fire. The frame tick can also end the hold before a later motion event, so
+checking only while `long_press_active` is true would not cover the full gesture.
+Windows and macOS need the same examination rather than assuming the GTK fix is
+sufficient. Stationary click-only presses must continue to work.
+
 ## Unresolved held-cursor policy
 
 The event-time cursor policy now uses the same ownership rule on all three
