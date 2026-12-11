@@ -1142,5 +1142,8 @@ notification appeared, and Undo received focus. Enter on Undo restored that same
 row and returned focus to its Play audio control. This was checked in verified
 light and dark at 360 × 380 and 800 × 600. The [inspected screenshots](../assets/437-history-undo/)
 show the pending and restored states at the short dark and wider light sizes.
-The action used preview data and was undone within the window; it does not
-verify native durable deletion, expiry, or restart recovery.
+A separate preview pass allowed the five seconds to expire: the row stayed
+removed, Undo disappeared, and focus moved to the next row's Play audio button
+in the same four cases. When focus was moved to Import audio before expiry, it
+remained there instead. The fixture does not verify native durable deletion or
+restart recovery.
