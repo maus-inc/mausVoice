@@ -5661,6 +5661,62 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("arms a drag from the move handler, not only from the frame tick", () => {
+    // A press and release that both land inside one frame tick never reach
+    // `tick_long_press`, and the release only runs the click predicate: a hand that
+    // moved 10 px and let go in that window neither moved the pill nor was read as a
+    // drag, so the gesture did nothing. GTK has armed from its move handler since its
+    // drag existed; Windows armed only from the tick.
+    const move = codeOf(
+      "windowsPill",
+      "unsafe fn on_wm_mousemove(lparam: LPARAM)",
+    );
+    assert.ok(
+      move.length > 0,
+      "windowsPill: the move handler must still exist",
+    );
+    assert.match(
+      move,
+      /arm_drag_if_moved\(state\)/,
+      "windowsPill: the move handler records the pointer but never arms the drag, so a fast press-and-release never drags",
+    );
+    const arm = codeOf("windowsPill", "unsafe fn arm_drag_if_moved(");
+    assert.ok(arm.length > 0, "windowsPill: arm_drag_if_moved must exist");
+    // The same two questions the tick asks, in the same order.
+    assert.match(
+      arm,
+      /may_still_arm_a_drag/,
+      "windowsPill: a press that was never offered a drag must not acquire one by moving",
+    );
+    assert.match(
+      arm,
+      /moved_past_drag_slop/,
+      "windowsPill: arming on any move would drag from the first pixel",
+    );
+
+    // macOS has the same tick/release split, and its move handler only set the
+    // cursor, so a flick between two frames there neither dragged nor clicked.
+    const macMove = codeOf("macPill", 'extern "C" fn mouse_moved(');
+    assert.ok(macMove.length > 0, "macPill: the move handler must still exist");
+    assert.match(
+      macMove,
+      /arm_drag_if_moved\(/,
+      "macPill: the move handler sets the cursor but never arms the drag, so a fast flick never drags",
+    );
+    const macArm = codeOf("macPill", "fn arm_drag_if_moved(");
+    assert.ok(macArm.length > 0, "macPill: arm_drag_if_moved must exist");
+    assert.match(
+      macArm,
+      /may_still_arm_a_drag/,
+      "macPill: a press that was never offered a drag must not acquire one by moving",
+    );
+    assert.match(
+      macArm,
+      /moved_past_drag_slop/,
+      "macPill: arming on any move would drag from the first pixel",
+    );
+  });
+
   it("keeps walking when a candidate's class cannot be read", () => {
     // The class read is the only test in the walk that can fail on a live handle, and
     // it used to happen *after* the callback had already stopped the walk: a window

@@ -821,7 +821,42 @@ extern "C" fn mouse_moved(this: &Object, _sel: Sel, event: id) {
         let loc: NSPoint = msg_send![event, locationInWindow];
         let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
         set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+        arm_drag_if_moved(&ctx.state, ctx.window);
     });
+}
+
+/// Turns a press that has travelled past the slop into a drag, immediately.
+///
+/// The frame tick does this too, but a press and release inside one tick never
+/// reach it: `mouse_up` ends the gesture and only runs the click predicate, so a
+/// flick that begins and ends between two frames neither moved the pill nor was
+/// read as a drag. The release's own slop test then suppresses the click, and
+/// the gesture does nothing at all. GTK has armed from its move handler since
+/// its drag existed.
+///
+/// It asks exactly what the tick asks, in the same order: the press must still
+/// be armed for a drag, and it must have moved. A press that was never offered a
+/// drag cannot acquire one by moving.
+fn arm_drag_if_moved(state: &PillState, window: id) {
+    if !state.pointer_down.get() || !state.long_press_active.get() {
+        return;
+    }
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
+    let moved = unsafe {
+        let mouse = mouse_location();
+        rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (mouse.x, mouse.y),
+        )
+    };
+    if moved {
+        arm_drag(state, window);
+    }
 }
 
 extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {

@@ -564,9 +564,55 @@ unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
             state.mouse_y.set(raw_y - oy);
             let cursor_id = cursor_at(state, client_x, client_y);
             SetCursor(LoadCursorW(None, cursor_id).ok());
+            arm_drag_if_moved(state);
         }
     });
     LRESULT(0)
+}
+
+/// Turns a press that has travelled past the slop into a drag, immediately.
+///
+/// The frame tick already does this, but a press and release that both land
+/// inside one tick never reach it: the release is handled by `on_wm_lbuttonup`,
+/// which only runs the click predicate. A hand that moves 10 px and lets go
+/// before the next frame therefore neither moved the pill nor was recognised as
+/// a drag -- the click was suppressed by the changed predicate and nothing took
+/// its place, so the gesture did nothing at all. GTK has armed from the move
+/// handler since its drag existed; this is the same test at the same place.
+///
+/// It asks the same two questions the tick does, and in the same order: the
+/// press must still be armed for a drag at all, and it must have moved. A press
+/// that was never offered a drag cannot acquire one by moving, which is the
+/// click that stops a take.
+unsafe fn arm_drag_if_moved(state: &PillState) {
+    if !state.pointer_down.get() || !state.long_press_active.get() {
+        return;
+    }
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
+    let mut cursor = POINT::default();
+    if GetCursorPos(&mut cursor).is_err() {
+        return;
+    }
+    // The origin recorded at press time, not one read here: a window that moved
+    // under a still pointer would otherwise change only one side of the
+    // comparison and read as travel.
+    let moved = rust_pill_shared::moved_past_drag_slop(
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (
+            cursor.x as f64 - state.long_press_origin_x.get(),
+            cursor.y as f64 - state.long_press_origin_y.get(),
+        ),
+    );
+    if !moved {
+        return;
+    }
+    let hwnd = HWND_CELL.with(Cell::get);
+    arm_drag(hwnd, state);
 }
 
 /// Handles `WM_SETCURSOR`.
