@@ -71,7 +71,7 @@ These rows are limited to the specific findings below; other entries in review
 | `6205851900-26` | The motion guide states the per-exposed-side gap and the footprint-adjusted small-span hard-clamp exception. |
 | `6205851900-27` | Two malformed fences in the historical index are closed on their own lines. The archive test checks fenced blocks and numbered headings and exercises both malformed forms; it is not a general Markdown parser. The index remains a truncated historical aid. |
 | `6205851900-28` | The body-region contract scopes its assertions to each backend's `draw_pill` via `codeOf`; it now checks the undeformed rectangle mandated by issue #428. |
-| `6205851900-29` | The allocation test asserts that the release spends at least one measured frame in `Settling` and completes within a bound. |
+| `6205851900-29` | The allocation test now counts frames returned as `Settling`, separately from its bounded tick count. A snap-on-release mutation failed that precondition; the restored allocation suite passed. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
 
 ## Review `6214892814`: typing panel

@@ -115,6 +115,7 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
     drag.advance(&frame(420.0, 520.0, 2.0 * FRAME_DT, false));
 
     let mut settle_frames = 0usize;
+    let mut settle_ticks = 0usize;
     let allocations = allocations_during(|| {
         let mut now = 3.0;
         drag.begin_drag(0.0, 0.0, 400.0, 500.0, now);
@@ -136,9 +137,12 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
         drag.end_drag(now);
         while drag.phase() == DragPhase::Settling {
             now += FRAME_DT;
-            drag.advance(&frame(-40.0, 500.0, now, false));
-            settle_frames += 1;
-            assert!(settle_frames < 600, "the measured settle never finished");
+            let output = drag.advance(&frame(-40.0, 500.0, now, false));
+            if output.phase == DragPhase::Settling {
+                settle_frames += 1;
+            }
+            settle_ticks += 1;
+            assert!(settle_ticks < 600, "the measured settle never finished");
         }
     });
 
