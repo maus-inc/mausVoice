@@ -337,3 +337,12 @@ describe("spokenNumberRuns", () => {
     ]);
   });
 });
+
+describe("spoken address review findings", () => {
+  it("leaves a joined host alone", () => {
+    // "oneam" reads as "one am" to the time rules, which rewrote the host the
+    // address pass had just built.
+    expect(normalizeSpokenForms("Visit oneam dot com")).toBe("Visit oneam.com");
+    expect(normalizeSpokenForms("Call at one am")).toBe("Call at 1 AM");
+  });
+});

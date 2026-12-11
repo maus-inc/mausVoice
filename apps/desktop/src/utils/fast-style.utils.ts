@@ -712,14 +712,21 @@ export const selfCorrectionHead = (
     correctionWords.length > 1 &&
     correctionWords[0] === clauseWords[0]
   ) {
-    return "";
+    // The repeated clause is the whole lead-in, so the match began with the
+    // separator in front of it. Dropping that separator joined "We shipped."
+    // to the correction that replaced the next sentence.
+    return window.startsWith(" ") ? " " : "";
   }
   const words = lead.trimEnd().split(/\s+/);
   const head =
     cutBackToDeterminer(words, correction) ??
     cutBackToPreposition(words, correction) ??
     words.slice(0, Math.max(0, words.length - 1));
-  return head.length > 0 ? `${head.join(" ")} ` : "";
+  if (head.length > 0) return `${head.join(" ")} `;
+  // The abandoned clause was the whole lead-in after a sentence, so the match
+  // began with the separator in front of it. Dropping that separator joined
+  // "We shipped." to the correction that replaced the next sentence.
+  return window.startsWith(" ") ? " " : "";
 };
 
 const CONTRACTION_MAP: Record<string, string> = {
@@ -1052,6 +1059,13 @@ const isNumberValue = (text: string): boolean =>
   /^\d+$/u.test(text.trim()) || isSpokenNumberWord(text);
 
 /**
+ * A value with the sentence mark a speaker ended on. "order 2 make that 3."
+ * restates the quantity; the stop belongs to the sentence, not to the number.
+ */
+const withoutTerminalSentenceMark = (text: string): string =>
+  text.replace(/[.!?]+$/u, "");
+
+/**
  * Whether a spoken self-correction should drop the word in front of its marker.
  *
  * False when the marker is preceded by grammar rather than a value ("there is
@@ -1082,7 +1096,10 @@ export const isSelfCorrection = (
   // reading it as a correction deleted "2 make that".
   if (marker.trim().toLowerCase() === "make that") {
     if (!isNumberValue(lead)) return false;
-    if (!isNumberValue(after.trim().split(/\s+/u)[0] ?? "")) return false;
+    const value = withoutTerminalSentenceMark(
+      after.trim().split(/\s+/u)[0] ?? "",
+    );
+    if (!isNumberValue(value)) return false;
   }
   return selfCorrectionWord(after) !== "to";
 };
@@ -1418,12 +1435,30 @@ const lengthWithoutTrailingSeparators = (value: string): number => {
   return end;
 };
 
-/** Whether `[start, end)` sits inside one of the protected spans. */
-const isInsideSpan = (
+/** Whether `[start, end)` touches any part of a protected span. */
+const intersectsSpan = (
   spans: ReadonlyArray<{ start: number; end: number }>,
   start: number,
   end: number,
-): boolean => spans.some((span) => span.start <= start && end <= span.end);
+): boolean => spans.some((span) => span.start < end && start < span.end);
+
+/**
+ * Shifts spans after the text they describe lost `offset` leading characters.
+ * A span that began before the cut is clamped, and one that ended before it is
+ * dropped because none of it is left.
+ */
+const rebaseSpans = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  offset: number,
+): Array<{ start: number; end: number }> =>
+  offset === 0
+    ? [...spans]
+    : spans
+        .map((span) => ({
+          start: Math.max(0, span.start - offset),
+          end: span.end - offset,
+        }))
+        .filter((span) => span.end > 0);
 
 /**
  * Drops the request framing at the start of a chunk, unless a protected span
@@ -1443,7 +1478,10 @@ const stripPromptFraming = (
     // alone. Trimmed as whitespace only, a dictionary "Hello" lost its comma
     // and read as uncovered, so the greeting was deleted anyway.
     const phrase = lengthWithoutTrailingSeparators(match[0]);
-    if (isInsideSpan(spans, removed, removed + phrase)) continue;
+    // The phrase itself must not touch a protected span. A dictionary term can
+    // begin inside the framing ("you build" in "Can you build"), and deleting
+    // the framing took the term's first word with it.
+    if (intersectsSpan(spans, removed, removed + phrase)) continue;
     removed += match[0].length;
   }
   return removed === 0 ? text : text.slice(removed);
@@ -1456,9 +1494,16 @@ const toPrompt = (
   prepared = false,
   spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
+  const preparedText = prepared ? assertWithinChunkSize(raw) : "";
   let text = prepared
-    ? assertWithinChunkSize(raw).trim()
+    ? preparedText.trim()
     : cleanDictation(raw, startsSentence);
+  if (prepared) {
+    spans = rebaseSpans(
+      spans,
+      preparedText.length - preparedText.trimStart().length,
+    );
+  }
   // Both are anchored to `^` and both DELETE, and `PROMPT_REQUEST_RE` is the one that
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
@@ -1501,21 +1546,55 @@ export const stripEdgePunctuation = (text: string): string => {
   return text.slice(start, end);
 };
 
+/**
+ * Splits a sentence at its semicolons, keeping any that sit inside a protected
+ * span. `say "red; blue" now` is one bullet, because the speaker quoted the
+ * semicolon; `ship it; check the logs` is two.
+ */
+const splitAtUnprotectedSemicolons = (
+  sentence: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): string[] => {
+  if (!sentence.includes(";")) return [sentence];
+  const parts: string[] = [];
+  let from = 0;
+  for (let index = 0; index < sentence.length; index += 1) {
+    if (sentence[index] !== ";") continue;
+    if (intersectsSpan(spans, offset + index, offset + index + 1)) continue;
+    parts.push(sentence.slice(from, index));
+    from = index + 1;
+  }
+  parts.push(sentence.slice(from));
+  return parts;
+};
+
 const toBullets = (
   raw: string,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
+  const preparedText = prepared ? assertWithinChunkSize(raw) : "";
   const text = prepared
-    ? assertWithinChunkSize(raw).trim()
+    ? preparedText.trim()
     : cleanDictation(raw, startsSentence);
+  // The cleaning path rewrites the text before this point, so the caller's
+  // ranges no longer describe it. The quotes, code and links it carries are
+  // still protected, and those are found on the text in hand.
+  const protectedSpans = prepared
+    ? rebaseSpans(spans, preparedText.length - preparedText.trimStart().length)
+    : findProtectedSpans(text);
 
   const sentences = splitIntoSentences(text);
   if (sentences.length === 0) return text;
 
   const ideas: string[] = [];
+  let sentenceStart = 0;
   for (const s of sentences) {
-    const parts = s.includes(";") ? s.split(";") : [s];
+    const at = text.indexOf(s, sentenceStart);
+    sentenceStart = at === -1 ? sentenceStart : at + s.length;
+    const parts = splitAtUnprotectedSemicolons(s, at, protectedSpans);
     for (const p of parts) {
       const trimmed = stripEdgePunctuation(p);
       // An idea is anything with a letter or a digit in it. A length threshold
@@ -1787,7 +1866,7 @@ const applyStyleToChunk = (
         spans,
       );
     case BULLETS_TONE_ID:
-      return toBullets(chunk, position.startsSentence, prepared);
+      return toBullets(chunk, position.startsSentence, prepared, spans);
     case CONCISE_TONE_ID:
       return toConcise(
         chunk,
@@ -1812,6 +1891,20 @@ type MaskedText = {
   text: string;
   spans: Array<{ start: number; end: number }>;
   tokens: string[];
+  /** The namespace this pass used, so restoration only touches its own markers. */
+  prefix: string;
+};
+
+/**
+ * A marker namespace the text does not already contain. A dictation can hold
+ * the private-use characters themselves, and a fixed marker then matched text
+ * the speaker dictated and replaced it with the parked URL.
+ */
+const unusedMarkerPrefix = (text: string): string => {
+  for (let nonce = 0; ; nonce += 1) {
+    const prefix = `${OVERSIZED_OPEN}${nonce}:`;
+    if (!text.includes(prefix)) return prefix;
+  }
 };
 
 /**
@@ -1832,7 +1925,8 @@ const maskOversizedSpans = (
   if (oversized.length === 0) return null;
 
   const tokens = oversized.map((span) => text.slice(span.start, span.end));
-  const markers = tokens.map((_, index) => `${OVERSIZED_OPEN}${index}`);
+  const prefix = unusedMarkerPrefix(text);
+  const markers = tokens.map((_, index) => `${prefix}${index}`);
 
   let masked = "";
   let cursor = 0;
@@ -1866,7 +1960,7 @@ const maskOversizedSpans = (
     return { start: span.start - shift, end: span.end - shift };
   });
 
-  return { text: masked, spans: moved, tokens };
+  return { text: masked, spans: moved, tokens, prefix };
 };
 
 /**
@@ -1877,10 +1971,11 @@ const maskOversizedSpans = (
 const restoreOversizedTokens = (
   text: string,
   tokens: readonly string[],
+  prefix: string,
 ): string => {
   let out = text;
   tokens.forEach((token, index) => {
-    out = out.split(`${OVERSIZED_OPEN}${index}${OVERSIZED_CLOSE}`).join(token);
+    out = out.split(`${prefix}${index}${OVERSIZED_CLOSE}`).join(token);
   });
   return out;
 };
@@ -1928,13 +2023,12 @@ const applyToneAcrossChunks = (
     const restored = restoreOversizedTokens(
       notesFromChunks(splitIntoChunks(masked.text, masked.spans), prepared),
       masked.tokens,
+      masked.prefix,
     );
-    // A marker the notes pass rewrote would leave a private-use fragment in the
-    // output, so the unparked layout is the fallback rather than a broken line.
-    if (
-      restored.includes(OVERSIZED_OPEN) ||
-      restored.includes(OVERSIZED_CLOSE)
-    ) {
+    // A marker the notes pass rewrote would leave a fragment in the output, so
+    // the unparked layout is the fallback rather than a broken line. Only this
+    // pass's namespace counts; the characters alone can be dictated text.
+    if (restored.includes(masked.prefix)) {
       return notesFromChunks(splitIntoChunks(raw, spans), prepared);
     }
     return restored;
@@ -2263,7 +2357,13 @@ export const applyFastStyleFormatting = (
     return raw;
   }
   try {
-    return applyToneAcrossChunks(trimmed, toneId, true, protectedSpans);
+    // The spans describe `raw`, and every one of them moves with the trim.
+    return applyToneAcrossChunks(
+      trimmed,
+      toneId,
+      true,
+      rebaseSpans(protectedSpans, raw.length - raw.trimStart().length),
+    );
   } catch {
     return raw;
   }

@@ -20,6 +20,10 @@ import {
 import { seedManualStyles } from "../../test/helpers/tone-test.utils";
 import { createDefaultPreferences } from "./user-actions-core";
 
+const { userTonesCompleteMock } = vi.hoisted(() => ({
+  userTonesCompleteMock: { value: true },
+}));
+
 const {
   listTonesMock,
   listAppTargetsMock,
@@ -55,7 +59,7 @@ vi.mock("../repos", () => ({
     listTones: listTonesMock,
     listTonesWithStatus: async () => ({
       tones: (await listTonesMock()) as Tone[],
-      userTonesComplete: true,
+      userTonesComplete: userTonesCompleteMock.value,
     }),
     upsertTone: vi.fn((tone: unknown) => Promise.resolve(tone)),
     deleteTone: vi.fn(),
@@ -458,6 +462,38 @@ describe("writing style switch channels share one state transition", () => {
 
     expect(getAppState().toneById["local:notes"]).toBeDefined();
     expect(getAppState().appTargetById["target-1"]?.toneId).toBe("local:notes");
+  });
+
+  it("keeps an app style when the tone read was partial", async () => {
+    setAppState(
+      {
+        ...structuredClone(INITIAL_APP_STATE),
+        userPrefs: createDefaultPreferences(),
+        tones: { ...INITIAL_APP_STATE.tones, status: "error" },
+        appTargetById: {
+          "target-1": {
+            id: "target-1",
+            name: "Notes",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            toneId: "local:cloud-style",
+            iconPath: null,
+            pasteKeybind: null,
+            insertionMethod: null,
+            typingSpeedMs: null,
+          },
+        },
+      },
+      true,
+    );
+    userTonesCompleteMock.value = false;
+    listTonesMock.mockResolvedValueOnce([]);
+
+    await loadTones();
+
+    expect(getAppState().tones.userTonesComplete).toBe(false);
+    expect(getAppState().appTargetById["target-1"]?.toneId).toBe(
+      "local:cloud-style",
+    );
   });
 
   it("drops stale tones when local data is cleared while listTones is in flight", async () => {

@@ -342,3 +342,51 @@ describe("getFastStyleTruncationMessage", () => {
     },
   );
 });
+
+describe("unsupported local feedback review findings", () => {
+  it("names a style the registry could not load", () => {
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "unavailable",
+        },
+        "dictation",
+      )?.message,
+    ).toBe(
+      "This style could not be loaded, so the transcript was left unchanged.",
+    );
+  });
+
+  it("says an unsaved import left no copy", () => {
+    // The store rejected the import, so no History row and no session row hold
+    // the text. "Left unchanged" alone would imply it is still reachable.
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "profile",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: false },
+      )?.message,
+    ).toBe(
+      "This style is no longer available, so the transcript was left unchanged. The transcript could not be saved in History.",
+    );
+  });
+
+  it("keeps the short sentence when the import has a session row", () => {
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "profile",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: true },
+      )?.message,
+    ).toBe(
+      "This style is no longer available, so the transcript was left unchanged.",
+    );
+  });
+});

@@ -29,9 +29,9 @@ export type PostProcessFeedbackMetadata = {
   postProcessUnsupportedLocalReason?: PostProcessUnsupportedReason | null;
 };
 
-/** Why a run stored raw ASR because nothing styled it. */
-export type PostProcessUnsupportedReason =
-  "language" | "style" | "profile" | "empty" | "error";
+import type { PostProcessUnsupportedReason } from "../types/transcription-metadata.types";
+
+export type { PostProcessUnsupportedReason };
 
 // One sentence per reason, shared by the History warning and the live toast so
 // the two surfaces cannot drift. Each stays a literal `defaultMessage` so the
@@ -51,6 +51,12 @@ const UNSUPPORTED_REASON_MESSAGES: Record<
   profile: defineMessage({
     defaultMessage:
       "This style is no longer available, so the transcript was left unchanged.",
+  }),
+  // A tone read that failed leaves the registry without the user's styles. The
+  // style may still exist, so the run must not claim it was deleted.
+  unavailable: defineMessage({
+    defaultMessage:
+      "This style could not be loaded, so the transcript was left unchanged.",
   }),
   error: defineMessage({
     defaultMessage:
@@ -132,6 +138,9 @@ const UNUSABLE_IMPORT_MESSAGE = defineMessage({
 const STYLING_FAILED_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
     "Styling failed because {reason}. The transcript could not be saved in History.",
+});
+const UNSUPPORTED_IMPORT_UNSAVED_MESSAGE = defineMessage({
+  defaultMessage: "{reason} The transcript could not be saved in History.",
 });
 const UNUSABLE_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
@@ -343,12 +352,23 @@ export const getPostProcessFeedback = (
     // the retained provider error, because that error means the online request
     // failed and no fallback ran: "your local style was applied instead" would
     // be false for a run that delivered raw text.
+    const unsupported = localUnsupportedMessage(
+      metadata.postProcessUnsupportedLocalReason,
+    );
+    // An import the store rejected left no copy of the transcript anywhere, so
+    // "left unchanged" alone would imply the text is still reachable.
+    const message =
+      context === "audio-import" &&
+      options.canRecoverFromHistory === false &&
+      options.hasSessionRow === false
+        ? getIntl().formatMessage(UNSUPPORTED_IMPORT_UNSAVED_MESSAGE, {
+            reason: unsupported,
+          })
+        : unsupported;
     return {
       kind: "unsupported-local",
       severity: "info",
-      message: localUnsupportedMessage(
-        metadata.postProcessUnsupportedLocalReason,
-      ),
+      message,
       action: "fix",
     };
   }

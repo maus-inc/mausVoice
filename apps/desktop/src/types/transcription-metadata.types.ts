@@ -1,6 +1,13 @@
 import type { PostProcessingRunMode, TranscriptionMode } from "./ai.types";
 
 /**
+ * Why a run stored raw ASR because nothing styled it. Shared by the stored
+ * metadata and the toast copy so the two cannot list different reasons.
+ */
+export type PostProcessUnsupportedReason =
+  "language" | "style" | "profile" | "unavailable" | "empty" | "error";
+
+/**
  * What a transcription or post-processing pass recorded about itself.
  *
  * These live in `types/` rather than beside the action that produces them
@@ -51,8 +58,7 @@ export type PostProcessMetadata = {
    */
   postProcessUnsupportedLocal?: boolean | null;
   /** Why the run could not style the dictation, when it could not. */
-  postProcessUnsupportedLocalReason?:
-    "language" | "style" | "profile" | "empty" | "error" | null;
+  postProcessUnsupportedLocalReason?: PostProcessUnsupportedReason | null;
   /**
    * Characters the fast local style path dropped from the end of an
    * over-length dictation, or null when nothing was dropped. The durable

@@ -193,7 +193,7 @@ const FILLER_RULES: ReadonlyArray<{
   pattern: RegExp;
   leadingOnly: boolean;
   extendStart?: (text: string, start: number) => number;
-  replacement?: (match: RegExpExecArray) => string;
+  replacement?: (match: RegExpExecArray) => string | null;
 }> = [
   { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
   {
@@ -201,7 +201,14 @@ const FILLER_RULES: ReadonlyArray<{
     pattern: /\byou know what i mean\b[.!?]?/giu,
     leadingOnly: false,
     extendStart: eatSeparatorsBefore,
-    replacement: fillerGap,
+    // "Do you know what I mean?" asks about the phrase itself. Removing it left
+    // "Do?" with the question mark as the only survivor.
+    replacement: (match) =>
+      /\b(?:do|does|did|can|could|would|will|should|shall|is|are|was|were|have|has|had)$/iu.test(
+        match.input.slice(0, match.index).trimEnd(),
+      )
+        ? null
+        : fillerGap(match),
   },
   {
     ruleId: "filler.you-know-leading",
@@ -513,7 +520,9 @@ type SpokenPunctuationEntry = {
 };
 
 const SPOKEN_PUNCTUATION_ENTRIES: ReadonlyArray<SpokenPunctuationEntry> = [
-  { phrase: "new paragraph", replacement: "\n\n" },
+  // "we added a new paragraph to the report" names part of a document, so the
+  // phrase takes the same noun guard as "new line".
+  { phrase: "new paragraph", replacement: "\n\n", ambiguous: true },
   { phrase: "new line", replacement: "\n", ambiguous: true },
   // "a question mark over the budget" is ordinary prose, so these names take
   // the same noun guard as "period" and "comma".

@@ -3,7 +3,10 @@ import { createDefaultPreferences } from "../../actions/user-actions-core";
 import type { AppState } from "../../state/app.state";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import type { LocalStyleProfileDefinition } from "./local-style.types";
-import { applyLocalProfileTones } from "./local-profile-tones.utils";
+import {
+  applyLocalProfileTones,
+  isToneRemovalProved,
+} from "./local-profile-tones.utils";
 
 vi.mock("../../i18n/intl", () => ({
   getIntl: () => ({ formatMessage: () => "On device" }),
@@ -181,5 +184,65 @@ describe("applyLocalProfileTones", () => {
     );
     applyLocalProfileTones(draft);
     expect(draft.toneById["local:notes"]?.name).toBe("Cloud tone");
+  });
+});
+
+describe("isToneRemovalProved", () => {
+  it("treats a missing tone as gone only after a complete read", () => {
+    const draft = draftWith({}, []);
+    expect(isToneRemovalProved(draft, "local:notes")).toBe(true);
+    draft.tones.userTonesComplete = false;
+    expect(isToneRemovalProved(draft, "local:notes")).toBe(false);
+  });
+
+  it("clears a tone this module synthesized even after a partial read", () => {
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    applyLocalProfileTones(draft, { clearAssignments: false });
+    draft.tones.userTonesComplete = false;
+
+    expect(isToneRemovalProved(draft, "local:notes")).toBe(true);
+  });
+
+  it("treats an absence the write itself removed as proved", () => {
+    const draft = draftWith({}, []);
+    draft.tones.userTonesComplete = false;
+
+    expect(
+      isToneRemovalProved(draft, "local:notes", { absenceProved: true }),
+    ).toBe(true);
+  });
+});
+
+describe("sweepDanglingLocalAssignments", () => {
+  it("keeps an assignment after a partial read that still lists the tone", () => {
+    // The partial read keeps a cloud tone that holds a local profile's id. The
+    // assignment names a style that exists, so nothing may clear it.
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    draft.tones.userTonesComplete = false;
+    draft.toneById["local:notes"] = {
+      id: "local:notes",
+      name: "Cloud style",
+      promptTemplate: "Keep it short",
+      isSystem: false,
+      createdAt: 0,
+      sortOrder: 1,
+    };
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:notes",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+    draft.settings.localStyleProfiles.custom = [];
+
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:notes");
   });
 });

@@ -1,6 +1,7 @@
 # Restore punctuation before the local styles run
 
 Date: 2026-12-01
+Status: accepted
 
 ## Context
 

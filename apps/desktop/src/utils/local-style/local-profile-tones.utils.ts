@@ -34,6 +34,25 @@ export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
   tone !== undefined && tone.localProfileId !== undefined;
 
 /**
+ * Whether a saved reference to `toneId` is proved stale, so it may be cleared.
+ * A tone this module synthesized is always ours to clear. A missing tone is
+ * evidence only after a complete read: the user-tone query can fail and leave
+ * the registry holding built-in styles alone, and a cloud style whose id
+ * happens to start with the local prefix then looks deleted.
+ */
+export const isToneRemovalProved = (
+  state: Pick<AppState, "toneById" | "tones">,
+  toneId: string,
+  { absenceProved = false }: { absenceProved?: boolean } = {},
+): boolean => {
+  const tone = state.toneById[toneId];
+  if (tone !== undefined) return isLocalProfileTone(tone);
+  // A write that removed the profile from the stored config proves the absence
+  // itself. Every other absence is only evidence when the read completed.
+  return absenceProved || state.tones.userTonesComplete !== false;
+};
+
+/**
  * Replace every synthesized local profile tone, leaving cloud tones alone.
  *
  * A cloud tone id is an unrestricted string, so one can start with the local
@@ -73,30 +92,33 @@ export const applyLocalProfileTones = (
   sweepDanglingLocalAssignments(draft);
 };
 
-/**
- * Profiles whose removal is in flight. The settings slice drops a profile as
- * soon as the person deletes it, so a sweep that ran inside that window cleared
- * an assignment for a style that was still stored, and a failed save brought
- * the profile back with the app left on the fallback style.
- */
-const pendingProfileDeletions = new Set<string>();
+const pendingProfileIds = (toneIds: Iterable<string>): string[] =>
+  [...toneIds]
+    .map(parseLocalProfileToneId)
+    .filter((profileId): profileId is string => profileId !== null);
 
+/** Records profiles whose removal is in flight, so the sweep leaves them be. */
 export const markLocalProfileDeletionsPending = (
+  draft: AppState,
   toneIds: Iterable<string>,
 ): void => {
-  for (const toneId of toneIds) {
-    const profileId = parseLocalProfileToneId(toneId);
-    if (profileId !== null) pendingProfileDeletions.add(profileId);
-  }
+  const pending = new Set([
+    ...(draft.tones.pendingLocalProfileDeletions ?? []),
+    ...pendingProfileIds(toneIds),
+  ]);
+  draft.tones.pendingLocalProfileDeletions = [...pending];
 };
 
+/** Drops the in-flight marks once the removal is stored, or has failed. */
 export const settleLocalProfileDeletions = (
+  draft: AppState,
   toneIds: Iterable<string>,
 ): void => {
-  for (const toneId of toneIds) {
-    const profileId = parseLocalProfileToneId(toneId);
-    if (profileId !== null) pendingProfileDeletions.delete(profileId);
-  }
+  const settled = new Set(pendingProfileIds(toneIds));
+  const remaining = (draft.tones.pendingLocalProfileDeletions ?? []).filter(
+    (profileId) => !settled.has(profileId),
+  );
+  draft.tones.pendingLocalProfileDeletions = remaining;
 };
 
 /**
@@ -125,9 +147,12 @@ export const sweepDanglingLocalAssignments = (draft: AppState): void => {
  * not the one the sweep removed: a rename rewrites the tone under the same id,
  * and clearing for that rewrite dropped the app's style on every edit.
  */
-const isProfileDeletionPending = (toneId: string): boolean => {
+const isProfileDeletionPending = (draft: AppState, toneId: string): boolean => {
   const profileId = parseLocalProfileToneId(toneId);
-  return profileId !== null && pendingProfileDeletions.has(profileId);
+  return (
+    profileId !== null &&
+    (draft.tones.pendingLocalProfileDeletions ?? []).includes(profileId)
+  );
 };
 
 const clearDanglingLocalAssignments = (draft: AppState): void => {
@@ -136,7 +161,7 @@ const clearDanglingLocalAssignments = (draft: AppState): void => {
     if (
       toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
       draft.toneById[toneId] === undefined &&
-      !isProfileDeletionPending(toneId)
+      !isProfileDeletionPending(draft, toneId)
     ) {
       target.toneId = null;
     }

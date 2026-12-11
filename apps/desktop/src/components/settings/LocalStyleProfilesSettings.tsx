@@ -1560,19 +1560,23 @@ const PreviewResultBody = ({
         >
           <FormattedMessage defaultMessage="Result" />
         </Typography>
-        {showsCount && (
-          <Typography
-            variant="caption"
-            component="p"
-            // The result itself is long, and re-reading it on every keystroke
-            // buries the answer. The count is the short summary a screen reader
-            // can announce once the sample settles.
-            role="status"
-            sx={{ color: "text.secondary" }}
-          >
+        {/*
+          The live region stays mounted so the first count has somewhere to
+          appear. A region inserted together with its text is not announced.
+        */}
+        <Typography
+          variant="caption"
+          component="p"
+          // The result itself is long, and re-reading it on every keystroke
+          // buries the answer. The count is the short summary a screen reader
+          // can announce once the sample settles.
+          role="status"
+          sx={{ color: "text.secondary" }}
+        >
+          {showsCount && (
             <PreviewChangeCount unchanged={state.unchanged} marks={marks} />
-          </Typography>
-        )}
+          )}
+        </Typography>
       </Stack>
       <Typography
         variant="body2"

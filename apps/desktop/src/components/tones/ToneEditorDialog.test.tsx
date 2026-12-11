@@ -770,3 +770,36 @@ describe("ToneEditorDialog edit mode", () => {
     expect((name as HTMLInputElement)?.value ?? "").toBe("");
   });
 });
+
+it("does not offer to save a read-only local profile", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.toneEditor = {
+    open: true,
+    mode: "edit",
+    toneId: "local-tone",
+    targetId: null,
+  };
+  state.toneById = {
+    "local-tone": {
+      id: "local-tone",
+      name: "My local style",
+      promptTemplate: "",
+      isSystem: false,
+      createdAt: 0,
+      sortOrder: 0,
+      localProfileId: "profile-1",
+    },
+  };
+  setAppState(state, true);
+  renderDialog();
+
+  const name = fieldByPlaceholder(
+    "Casual, Formal, Business...",
+  ) as HTMLInputElement | null;
+  if (!name) throw new Error("missing name field");
+  typeInto(name, "Renamed");
+
+  // The profile is edited in the local profiles panel, so a changed field must
+  // not leave a Save button that writes nothing.
+  expect(buttonByText("Save changes")?.hasAttribute("disabled")).toBe(true);
+});

@@ -257,7 +257,10 @@ const localStyleProfileDefinitionSchema = z.object({
     .regex(/^[A-Za-z0-9_-]+$/),
   name: z.string().min(1).max(LOCAL_PROFILE_NAME_MAX_LENGTH),
   baseToneId: z.string().min(1),
-  overrides: localStyleProfileOverridesSchema.default({}),
+  // One unreadable override falls back to the base style instead of failing the
+  // whole definition. A failed definition dropped the person's named profile,
+  // and the reload sweep then cleared the app assignments that named it.
+  overrides: localStyleProfileOverridesSchema.default({}).catch({}),
 });
 
 export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({

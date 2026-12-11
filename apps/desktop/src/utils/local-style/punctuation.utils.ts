@@ -582,14 +582,26 @@ const DETERMINERS: ReadonlySet<string> = new Set([
  * bare auxiliary, determiner and noun reads that way, so "do the dishes need
  * washing" stays a question.
  */
+const IMPERATIVE_OBJECT_DETERMINERS: ReadonlySet<string> = new Set(["a", "an"]);
+
 const opensImperativeObject = (
   tokens: readonly Token[],
   start: number,
   end: number,
-): boolean =>
-  end - start === 3 &&
-  AUXILIARY_IMPERATIVES.has(tokenWord(tokens, start)) &&
-  DETERMINERS.has(tokenWord(tokens, start + 1));
+): boolean => {
+  if (!AUXILIARY_IMPERATIVES.has(tokenWord(tokens, start))) return false;
+  if (!DETERMINERS.has(tokenWord(tokens, start + 1))) return false;
+  if (end - start === 3) return true;
+  // "have a nice day" puts one adjective between the determiner and the noun.
+  // In an inverted question the subject is followed by its verb, so the longer
+  // shape is accepted only for "have" with "a" or "an"; "does the app work"
+  // stays a question.
+  return (
+    end - start === 4 &&
+    tokenWord(tokens, start) === "have" &&
+    IMPERATIVE_OBJECT_DETERMINERS.has(tokenWord(tokens, start + 1))
+  );
+};
 
 /** "how many are there": a degree word between the wh-word and the auxiliary. */
 const opensDegreeQuestion = (tokens: readonly Token[], at: number): boolean =>
@@ -811,10 +823,16 @@ const cueBoundary = (
   if (overlapsProtectedSpan(start, cueEnd, spans)) return null;
   const cut = absorbConjunction(text, tokens, index, lastBoundary);
   if (!cue.split && alreadyMarkedBefore(text, tokens[cut].start)) return null;
+  // "but" carries the contrast the period does not, so the absorbed conjunction
+  // stays at the head of the new sentence. "and then" drops its conjunction,
+  // which adds nothing once the break does the joining.
+  const keepsConjunction = cut !== index && tokenWord(tokens, cut) === "but";
   return {
     index: cut,
     mark: cueMark(text, tokens, cue, cut, lastBoundary),
-    textStart: cueTextStart(text, tokens, index, cue, listMode),
+    textStart: keepsConjunction
+      ? tokens[cut].start
+      : cueTextStart(text, tokens, index, cue, listMode),
   };
 };
 
@@ -1185,7 +1203,9 @@ const withTrailingMark = (sentence: string, mark: string): string => {
   // A mark the speaker dictated inside the quote is theirs, and it already
   // closes the sentence: `Did he ask "is it ready?"` keeps its own mark.
   if (bare.endsWith(mark)) return trimmed;
-  if (bare.endsWith("!") || bare.endsWith("?")) return trimmed;
+  // A dictated exclamation or question mark is the speaker's, in either width.
+  // The boundary scan reads the full-width marks, so this check must too.
+  if (/[!?\uFF01\uFF1F]$/u.test(bare)) return trimmed;
   // A dictated pause or full stop at the end is replaced rather than stacked
   // under the mark, so "file," never becomes "file,?".
   const head = /[.,;:]$/u.test(bare) ? bare.slice(0, -1) : bare;

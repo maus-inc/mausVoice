@@ -515,6 +515,26 @@ describe("local-only post-processing", () => {
   });
 });
 
+it("reports a style the registry could not load as unavailable", async () => {
+  // The user-defined read failed, so the registry holds built-in styles only.
+  // The named style may still exist, and the report must not claim it was
+  // deleted.
+  seed((draft) => {
+    draft.settings.aiPostProcessing.mode = "api";
+    draft.tones.userTonesComplete = false;
+  });
+
+  const result = await postProcessTranscript({
+    rawTranscript: LONG_DICTATION,
+    toneId: "cloud-style",
+    dictationLanguage: "en",
+  });
+
+  expect(result.transcript).toBe(LONG_DICTATION);
+  expect(result.metadata.postProcessUnsupportedLocalReason).toBe("unavailable");
+  expect(generateTextMock).not.toHaveBeenCalled();
+});
+
 describe("provider failure on a take the local rules cannot style", () => {
   beforeEach(() => {
     generateTextMock.mockReset();

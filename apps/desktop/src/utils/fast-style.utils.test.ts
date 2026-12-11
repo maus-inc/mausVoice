@@ -2232,3 +2232,59 @@ describe("countFastStyleSentences", () => {
     expect(countFastStyleSentences(text)).toBe(3);
   });
 });
+
+describe("fast style review findings", () => {
+  it("keeps a quoted semicolon inside one bullet", () => {
+    expect(applyFastStyle('say "red; blue" now', "bullets")).toBe(
+      '- Say "red; blue" now',
+    );
+    expect(applyFastStyle("ship it; check the logs", "bullets")).toBe(
+      "- Ship it\n- Check the logs",
+    );
+  });
+
+  it("keeps the request framing off a dictionary term it would cut", () => {
+    // The term starts inside "Can you", so trimming the framing would cut it.
+    expect(
+      applyFastStyleFormatting("Can you build the report", "prompt", [
+        { start: 4, end: 13 },
+      ]),
+    ).toBe("Can you build the report");
+  });
+
+  it("moves protected spans with the text it trims", () => {
+    expect(
+      applyFastStyleFormatting("  Please build the report", "prompt", [
+        { start: 2, end: 8 },
+      ]),
+    ).toBe("Please build the report");
+  });
+
+  it("accepts a numeric restatement that ends the sentence", () => {
+    expect(applyFastStyle("order 2 make that 3.", "prompt")).toBe("Order 3.");
+    expect(applyFastStyle("in step 2 make that field optional", "prompt")).toBe(
+      "In step 2 make that field optional.",
+    );
+  });
+
+  it("keeps the separator before a restarted sentence", () => {
+    expect(
+      applyFastStyle(
+        "We shipped. It broke, I mean, It broke loudly.",
+        "prompt",
+      ),
+    ).toBe("We shipped. It broke loudly.");
+    expect(applyFastStyle("It broke, I mean, it broke loudly.", "prompt")).toBe(
+      "It broke loudly.",
+    );
+  });
+
+  it("restores only the markers the notes pass parked", () => {
+    // The speaker's own private-use characters sit in the same range as the
+    // park markers, and a blind restore rewrote them.
+    const url = `https://example.com/${"a".repeat(16_000)}`;
+    const out = applyFastStyle(`\uE0000\uE001 and see ${url}`, "notes");
+    expect(out).toContain("\uE0000\uE001");
+    expect(out).toContain(url);
+  });
+});

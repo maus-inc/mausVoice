@@ -99,12 +99,17 @@ const isAlreadyStructuredList = (
 };
 
 /** Notes carry `Notes` and `Actions` lines, and a second pass must not add them twice. */
-const hasNoteHeadings = (text: string): boolean =>
-  splitCodeFences(text).some(
-    (segment, index) =>
-      index % 2 === 0 &&
-      segment.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim())),
+const hasNoteHeadings = (text: string): boolean => {
+  const lines = text.split("\n");
+  const fenced = fencedLines(lines);
+  const inInlineCode = inlineCodeLines(text);
+  return lines.some(
+    (line, index) =>
+      !fenced[index] &&
+      !inInlineCode[index] &&
+      NOTE_HEADING_RE.test(line.trim()),
   );
+};
 
 type FenceScan = {
   /** Alternating prose and fence segments, so an odd index is always a fence. */
@@ -368,6 +373,11 @@ const noteItems = (text: string): NoteItem[] => {
   const lines = text.split("\n");
   const fenced = fencedLines(lines);
   const inInlineCode = inlineCodeLines(text);
+  // A line whose successor starts inside an inline span ends inside it, so the
+  // whitespace before its newline belongs to the speaker's code.
+  const endsInInlineCode = lines.map(
+    (_, index) => inInlineCode[index + 1] === true,
+  );
   const items: NoteItem[] = [];
   let fence: string[] = [];
   const flushFence = (): void => {
@@ -381,7 +391,7 @@ const noteItems = (text: string): NoteItem[] => {
       return;
     }
     flushFence();
-    const item = line.trim();
+    const item = endsInInlineCode[lineIndex] ? line.trimStart() : line.trim();
     if (!item) return;
     // A line that opens inside an inline span is the speaker's code, so a
     // checkbox in it is part of the snippet rather than an item to sort. The
@@ -389,7 +399,10 @@ const noteItems = (text: string): NoteItem[] => {
     // sections would corrupt it, so the line stays with its opening item.
     const previous = items.at(-1);
     if (inInlineCode[lineIndex] && previous) {
-      previous.text = `${previous.text}\n${item}`;
+      // The line is inside the speaker's code span, where indentation and the
+      // two spaces that mark a line break are content. Only the prose around
+      // the span is trimmed.
+      previous.text = `${previous.text}\n${line}`;
       return;
     }
     items.push({

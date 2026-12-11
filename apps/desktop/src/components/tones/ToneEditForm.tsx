@@ -149,7 +149,9 @@ export const ToneEditDialog = ({
           readOnly={isToneReadOnly(tone)}
           isBusy={isBusy}
           isSaving={isSaving}
-          canSave={!sourceChanged && isValid && hasChanges}
+          canSave={
+            !isToneReadOnly(tone) && !sourceChanged && isValid && hasChanges
+          }
           onDelete={() => setIsConfirmOpen(true)}
           onClose={handleRequestClose}
           onSave={handleSave}

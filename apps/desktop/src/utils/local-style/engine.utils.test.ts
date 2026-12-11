@@ -1446,3 +1446,35 @@ describe("a spoken form that straddles a chunk seam", () => {
     expect(output.text).not.toContain("20 three");
   });
 });
+
+describe("engine review findings", () => {
+  it("keeps a question that asks about the phrase", () => {
+    expect(run("Do you know what I mean?")).toBe("Do you know what I mean?");
+    // The parenthetical aside is still a filler when the speaker moves on.
+    expect(run("it is broken, you know what I mean, so fix it")).toBe(
+      "It is broken, so fix it.",
+    );
+  });
+
+  it("keeps new paragraph when it names part of a document", () => {
+    expect(run("we added a new paragraph to the report")).toBe(
+      "We added a new paragraph to the report.",
+    );
+  });
+
+  it("keeps the code span's own whitespace in notes", () => {
+    expect(runTone("use `code  \n  second` now", NOTES_TONE_ID)).toBe(
+      "Notes\n- Use `code  \n  second` now",
+    );
+  });
+
+  it("does not read a heading out of inline code", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    expect(
+      applyLocalStyle("use `Notes\nmore` here and ship it", profile).text,
+    ).toBe("Notes\n- Use `Notes\nmore` here\n\nActions\n- [ ] Ship it");
+  });
+});

@@ -11,7 +11,7 @@ import type {
 } from "../utils/local-style/local-style.types";
 import {
   applyLocalProfileTones,
-  isLocalProfileTone,
+  isToneRemovalProved,
   markLocalProfileDeletionsPending,
   settleLocalProfileDeletions,
 } from "../utils/local-style/local-profile-tones.utils";
@@ -174,13 +174,10 @@ export const setLocalStyleProfiles = (
   // A cloud tone can hold a profile's id, and the sweep leaves that tone in
   // place, so only an id whose tone was ours, or absent already, is gone.
   const gone = new Set(
-    [...removed].filter((id) => {
-      const tone = getAppState().toneById[id];
-      return tone === undefined || isLocalProfileTone(tone);
-    }),
+    [...removed].filter((id) => isToneRemovalProved(getAppState(), id)),
   );
-  markLocalProfileDeletionsPending(gone);
   produceAppState((draft) => {
+    markLocalProfileDeletionsPending(draft, gone);
     draft.settings.localStyleProfiles = next;
     // The app assignment is cleared once the removal is stored, by the queued
     // clear below. Clearing it here let an unrelated app-target write copy the
@@ -201,19 +198,35 @@ export const setLocalStyleProfiles = (
   // synthesizer leaves it in place, so the saved selection still names a style
   // that exists.
   const goneAtWrite = new Set<string>();
+  const writeRemovals = new Set<string>();
 
   // The value that gets saved is resolved again inside the queue, against the
   // config the save before it stored: a save that finishes while a second edit
   // waits must not leave the second edit out of the config the third extends.
   return updateUserPreferences((preferences) => {
-    const next = applyUpdate(
-      parseLocalStyleProfilesConfig(preferences.localStyleProfiles),
+    // The ids this write removes are read from the config it replaces, not from
+    // the optimistic store. Two overlapping deletes can leave the store without
+    // a profile the stored row still holds, and the second save would then
+    // neither clear the saved default nor ask for the app-target cleanup.
+    const stored = parseLocalStyleProfilesConfig(
+      preferences.localStyleProfiles,
     );
+    const next = applyUpdate(stored);
     preferences.localStyleProfiles = JSON.stringify(next);
     goneAtWrite.clear();
-    for (const id of gone) {
-      const tone = getAppState().toneById[id];
-      if (tone === undefined || isLocalProfileTone(tone)) goneAtWrite.add(id);
+    // The stored config catches a profile an earlier, failed delete already
+    // dropped from the store; the optimistic set catches one the store knew
+    // about before this payload did. Either way the ownership test decides.
+    writeRemovals.clear();
+    for (const id of removedLocalToneIds(stored, next)) writeRemovals.add(id);
+    for (const id of new Set([...writeRemovals, ...gone])) {
+      if (
+        isToneRemovalProved(getAppState(), id, {
+          absenceProved: writeRemovals.has(id),
+        })
+      ) {
+        goneAtWrite.add(id);
+      }
     }
     clearRemovedToneIds(preferences, goneAtWrite);
   })
@@ -226,12 +239,10 @@ export const setLocalStyleProfiles = (
       // The ownership test runs again inside the queue, because a tone read can
       // register a user-defined style under one of these ids after the recheck
       // above and before the clear executes.
-      const cleared = await clearDeletedToneAssignments(
-        goneAtWrite,
-        (toneId) => {
-          const tone = getAppState().toneById[toneId];
-          return tone === undefined || isLocalProfileTone(tone);
-        },
+      const cleared = await clearDeletedToneAssignments(goneAtWrite, (toneId) =>
+        isToneRemovalProved(getAppState(), toneId, {
+          absenceProved: writeRemovals.has(toneId),
+        }),
       );
       if (!cleared) {
         console.error(
@@ -243,7 +254,9 @@ export const setLocalStyleProfiles = (
       // The deletion is stored, or the save failed and the profile is back. From
       // here a sweep may clear the assignment again, which is what the committed
       // removal means.
-      settleLocalProfileDeletions(gone);
+      produceAppState((draft) => {
+        settleLocalProfileDeletions(draft, gone);
+      });
     });
 };
 

@@ -1363,17 +1363,45 @@ const applyCardinalRules = (text: string): string => {
  * forms the API styles write. Text with none of those shapes is returned
  * unchanged, character for character.
  */
+/**
+ * A joined address, or an email, as it reads after the address pass. The last
+ * label is letters only, so a decimal such as `3.5` is not mistaken for a host
+ * and keeps its number rules.
+ */
+const JOINED_ADDRESS_RE =
+  /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}\b|\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}\b/gu;
+
+/**
+ * Applies `rewrite` to the prose only. A host or an email is not a number, a
+ * time or a date, and "oneam dot com" became "1 AM.com" when the later passes
+ * read the address it had just built.
+ */
+const rewriteOutsideAddresses = (
+  text: string,
+  rewrite: (part: string) => string,
+): string => {
+  let out = "";
+  let cursor = 0;
+  for (const match of text.matchAll(JOINED_ADDRESS_RE)) {
+    const start = match.index ?? 0;
+    out += rewrite(text.slice(cursor, start)) + match[0];
+    cursor = start + match[0].length;
+  }
+  return out + rewrite(text.slice(cursor));
+};
+
 export const normalizeSpokenForms = (text: string): string => {
   if (!text || !/[a-z]/i.test(text)) return text;
   try {
     // Addresses go first. "dot" and "at" are ordinary words, so a number word
     // beside them ("three dot com") must be read as an address before the
     // cardinal rules could claim it.
-    let out = joinSpokenAddresses(text);
-    out = applyTimeRules(out);
-    out = applyDateRules(out);
-    out = applyCardinalRules(out);
-    return out;
+    const out = joinSpokenAddresses(text);
+    return rewriteOutsideAddresses(out, (part) => {
+      let styled = applyTimeRules(part);
+      styled = applyDateRules(styled);
+      return applyCardinalRules(styled);
+    });
   } catch {
     // A rewrite that fails must never cost the speaker their text.
     return text;

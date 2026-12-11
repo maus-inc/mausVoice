@@ -1395,3 +1395,16 @@ describe("LocalStyleProfilesSettings", () => {
     expect(container.textContent).toContain("Prose");
   });
 });
+
+it("keeps the result count in a live region before it has anything to say", () => {
+  // A live region inserted together with its text is not announced, so the
+  // region has to exist while the count is still empty.
+  render();
+  typeSample("");
+
+  const status = must(
+    container.querySelector('[role="status"]'),
+    "status region",
+  );
+  expect(status.textContent).toBe("");
+});

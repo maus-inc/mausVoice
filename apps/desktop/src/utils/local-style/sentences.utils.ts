@@ -343,17 +343,6 @@ export const SENTENCE_CLOSERS_SOURCE = `[${[...SENTENCE_CLOSERS]
   .map((char) => char.replace(/[\\\]^-]/g, String.raw`\$&`))
   .join("")}]*`;
 
-/**
- * Whether the terminator at `index` ends a sentence.
- *
- * A terminator inside a protected span counts only when the span is a quotation
- * that closes right after it. `She asked "is it ready?" and left` is one
- * sentence, while `He said "Ship it." Then call Sam` is two, and the capital
- * after the quote is the only thing that tells them apart, so a quoted mark
- * always needs one. `requireCapitalAfter` holds every other mark to the same
- * rule, which is what the fast splitter needs to leave "no. then we ship"
- * alone.
- */
 /** Whether the mark at `index` closes the protected span it sits in. */
 const closesQuotedSpan = (
   text: string,
@@ -398,6 +387,17 @@ const nextTokenStart = (text: string, index: number): string | undefined => {
   return text[next];
 };
 
+/**
+ * Whether the terminator at `index` ends a sentence.
+ *
+ * A terminator inside a protected span counts only when the span is a quotation
+ * that closes right after it. `She asked "is it ready?" and left` is one
+ * sentence, while `He said "Ship it." Then call Sam` is two, and the capital
+ * after the quote is the only thing that tells them apart, so a quoted mark
+ * always needs one. `requireCapitalAfter` holds every other mark to the same
+ * rule, which is what the fast splitter needs to leave "no. then we ship"
+ * alone.
+ */
 export const endsSentenceAt = (
   text: string,
   index: number,

@@ -400,3 +400,28 @@ describe("restorePunctuation", () => {
     expect(restore(text)).toContain("?");
   });
 });
+
+describe("punctuation review findings", () => {
+  it("keeps a dictated full-width exclamation mark", () => {
+    // A mark the speaker dictated is a complete sentence, so the closing
+    // question mark is not inferred on top of it.
+    expect(restore("can you send the file\uFF01")).toBe(
+      "Can you send the file\uFF01",
+    );
+  });
+
+  it("reads a longer imperative object as a command", () => {
+    expect(restore("have a nice day")).toBe("Have a nice day");
+    expect(restore("does the app work")).toBe("Does the app work?");
+    expect(restore("do the dishes need washing")).toBe(
+      "Do the dishes need washing?",
+    );
+  });
+
+  it("keeps the contrast when a cue follows but", () => {
+    // "but then" is the contrast, not a split point that drops "but".
+    expect(
+      restore("we can ship the build today but then we will miss the deadline"),
+    ).toBe("We can ship the build today. But then we will miss the deadline");
+  });
+});

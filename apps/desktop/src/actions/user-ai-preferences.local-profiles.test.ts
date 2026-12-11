@@ -492,3 +492,53 @@ it("keeps an app assignment when a tone read lands during the delete", async () 
 
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
+
+it("clears the saved selection when a second delete starts from a stale store", async () => {
+  let releaseFirst: () => void = () => {};
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  // The first delete is still in flight when the second edit reads the store.
+  mocks.save.mockImplementationOnce(async (value) => {
+    await firstGate;
+    return value;
+  });
+
+  const first = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  // The store no longer holds the profile, and the stored row still does.
+  produceAppState((draft) => {
+    draft.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+  });
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
+  const second = setLocalStyleProfiles((current) => current);
+  releaseFirst();
+  await Promise.all([first, second]);
+
+  // The second write removed the profile from the row it replaced, so the saved
+  // selection and the app target were cleared even though the store had already
+  // dropped it.
+  expect(mocks.save.mock.calls.at(-1)?.[0]?.activeToneId).toBeNull();
+  expect(mocks.clearAssignments).toHaveBeenCalled();
+});
+
+it("keeps the saved selection when the tone read was partial", async () => {
+  const id = localProfileToneId(profile.id);
+  // The registry holds built-in styles only, so an absent tone is not evidence
+  // that the style was deleted.
+  produceAppState((draft) => {
+    draft.tones.userTonesComplete = false;
+    draft.toneById = {};
+  });
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
+
+  await setLocalStyleProfiles({ builtIn: {}, custom: [] });
+
+  expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBe(id);
+  expect(mocks.clearAssignments).not.toHaveBeenCalled();
+});
