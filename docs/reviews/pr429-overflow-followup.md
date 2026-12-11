@@ -74,6 +74,27 @@ These rows are limited to the specific findings below; other entries in review
 | `6205851900-29` | The allocation test now counts frames returned as `Settling`, separately from its bounded tick count. A snap-on-release mutation failed that precondition; the restored allocation suite passed. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
 
+## Outstanding disagreement follow-up
+
+These are current-tree observations, not replies to the live threads or a claim
+that native evidence has been obtained:
+
+- `4819787942`: the index now identifies itself as truncated, and the raw
+  snapshots preserve fetched bodies separately. That disclosure does not establish
+  that every current review body has been triaged; the remaining bodies still need
+  individual review.
+- `4846729660`: the common GTK teardown snapshots before clearing the live
+  gesture, and an owner-thread fixture and source-wiring mutation check that path.
+  Reset and forget retain separate cancellation paths. A real queued GDK release
+  and window-manager interleaving have not been exercised.
+- `4849486189`: the body registration and press hit test now share the undipped
+  layout rectangle, in accordance with issue #428. GTK's deformation fixture and
+  the scoped platform registration contracts check that distinction; a native
+  click at the disputed strip is not verified.
+- `4889761358`: the bounded client traversal and its fixture are present. GTK
+  tests and build passed under Xvfb, but an actual reparenting window manager has
+  not been tested, so this does not satisfy the requested WM evidence.
+
 ## Review `6214892814`: typing panel
 
 `6214892814-11` reports that Windows draws the body over the typing entry after
