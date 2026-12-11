@@ -19,6 +19,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -58,7 +59,7 @@ type DictationLanguageRowProps = {
   conflictLabels: ShortcutConflictLabel[];
   onLanguageChange: (language: string) => void;
   onHotkeyChange: (keys: string[]) => void;
-  onDelete?: () => void;
+  onDelete?: (hadFocus: boolean) => void;
   canDelete: boolean;
   index: number;
   disabled: boolean;
@@ -128,7 +129,9 @@ const DictationLanguageRow = ({
           <IconButton
             size="small"
             disabled={disabled}
-            onClick={onDelete}
+            onClick={(event) =>
+              onDelete?.(document.activeElement === event.currentTarget)
+            }
             aria-label={intl.formatMessage(
               { defaultMessage: "Remove language {number}" },
               { number: index + 1 },
@@ -240,6 +243,8 @@ const useLanguageDraft = (open: boolean) => {
 export const DictationLanguageDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
+  const addLanguageRef = useRef<HTMLButtonElement>(null);
+  const restoreAfterDelete = useRef(false);
   const open = useAppStore(
     (state) => state.settings.dictationLanguageDialogOpen,
   );
@@ -256,6 +261,13 @@ export const DictationLanguageDialog = () => {
     initialLanguage,
     hotkeySnapshot,
   } = useLanguageDraft(open);
+
+  useLayoutEffect(() => {
+    if (restoreAfterDelete.current) {
+      restoreAfterDelete.current = false;
+      addLanguageRef.current?.focus();
+    }
+  }, [rows]);
 
   const handleClose = () => {
     if (saveInFlight.current) return;
@@ -276,7 +288,8 @@ export const DictationLanguageDialog = () => {
     );
   };
 
-  const handleDelete = (rowId: string) => {
+  const handleDelete = (rowId: string, hadFocus: boolean) => {
+    restoreAfterDelete.current = hadFocus;
     setRows((prev) => prev.filter((r) => r.rowId !== rowId));
   };
 
@@ -418,12 +431,13 @@ export const DictationLanguageDialog = () => {
                   handleLanguageChange(row.rowId, lang)
                 }
                 onHotkeyChange={(keys) => handleHotkeyChange(row.rowId, keys)}
-                onDelete={() => handleDelete(row.rowId)}
+                onDelete={(hadFocus) => handleDelete(row.rowId, hadFocus)}
                 canDelete={canDelete}
               />
             </Fragment>
           ))}
           <Button
+            ref={addLanguageRef}
             variant="text"
             startIcon={<Plus size={18} strokeWidth={1.9} />}
             size="small"

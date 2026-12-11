@@ -65,6 +65,37 @@ it("names each language selector, shortcut recorder, and remove action", () => {
         ),
       ).not.toBeNull();
     }
+    const removeSecond = requireElement(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove language 2"]',
+      ),
+      "remove second language",
+    );
+    act(() => {
+      removeSecond.focus();
+      removeSecond.click();
+    });
+    expect(document.querySelector('[aria-label="Language 2"]')).toBeNull();
+    expect(document.activeElement).toBe(add);
+
+    act(() => add.click());
+    const cancel = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Cancel",
+      ),
+      "cancel",
+    );
+    const removeAgain = requireElement(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove language 2"]',
+      ),
+      "remove second language again",
+    );
+    act(() => {
+      cancel.focus();
+      removeAgain.click();
+    });
+    expect(document.activeElement).toBe(cancel);
   } finally {
     act(() => root.unmount());
     container.remove();

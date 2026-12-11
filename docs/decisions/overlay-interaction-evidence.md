@@ -1016,3 +1016,25 @@ and Shift+Tab returned to Revert, in verified light and dark. This confirms a
 keyboard route out without first cancelling the recording. The preview did not
 exercise the native global key stream, recording a shortcut or persistence; it
 does not establish that native Tab is excluded from recorded combinations.
+
+## Removing a dictation language
+
+In the browser preview, adding a second language, focusing its Remove button and
+pressing Enter removed the row but left focus on the dialog's presentation
+container. The removed button can no longer receive focus, so the dialog now
+returns focus to Add language when the removed button owned it. A programmatic
+removal while another control holds focus leaves that control alone. The draft
+and save behavior are unchanged.
+
+In verified light and dark Chromium at 360 × 380 and 800 × 600, the second
+language menu opened by keyboard and returned focus on Escape. After deleting
+the row with Enter, Add language received focus; Escape closed the dialog and
+returned focus to Multiple languages. The regression test failed on the previous
+focus behavior and now also checks that another focused control is not displaced.
+The [before and after screenshots](../assets/437-language-focus/) simulate the
+old focus behavior by removing only the focus call in the same preview; they are
+not issue-base captures. The [preview GIF](../assets/437-language-focus/remove-language.gif)
+shows adding and removing a row, then Tab and Shift+Tab returning to Add language.
+Its sampled frames and subtitle strip were inspected; click-position, caption OCR,
+motion and smoothness validation passed. No settings were saved and native
+shortcut capture or persistence were not tested.
