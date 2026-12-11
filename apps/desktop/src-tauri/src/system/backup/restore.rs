@@ -43,12 +43,14 @@ pub async fn inspect_backup(
     let staging = StagingDir::create(app, "backup-inspect")?;
     let (_zip_path, manifest) =
         decrypt_archive(app, &staging, archive, password, state, &operation)?;
-    preview_from_manifest(&manifest, &metadata)
+    let archive_sha256 = super::sha256_file(Path::new(archive))?;
+    preview_from_manifest(&manifest, &metadata, archive_sha256)
 }
 
 fn preview_from_manifest(
     manifest: &BackupManifest,
     metadata: &std::fs::Metadata,
+    archive_sha256: String,
 ) -> BackupResult<BackupPreview> {
     let mut warnings = Vec::new();
     let has_entry = |path: &str| manifest.entries.iter().any(|entry| entry.path == path);
@@ -116,6 +118,7 @@ fn preview_from_manifest(
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis() as u64)
             .unwrap_or(0),
+        archive_sha256,
         compatibility_warnings: warnings,
         credential_issues: issues,
     })
@@ -282,6 +285,7 @@ fn validate_recording_manifest(manifest: &BackupManifest) -> BackupResult<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn restore_backup(
     app: AppHandle,
     database: OptionKeyDatabase,
@@ -290,6 +294,7 @@ pub async fn restore_backup(
     password: String,
     expected_archive_size: Option<u64>,
     expected_archive_modified_ms: Option<u64>,
+    expected_archive_sha256: Option<String>,
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
     if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
@@ -331,6 +336,15 @@ pub async fn restore_backup(
             "A restored profile is still waiting to finish. Restart mausVoice before restoring again."
                 .to_string(),
         ));
+    }
+    if let Some(expected) = expected_archive_sha256.as_deref() {
+        let actual = super::sha256_file(Path::new(&archive))?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
     }
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
@@ -380,6 +394,17 @@ pub async fn restore_backup(
         operation.clone(),
     )
     .await;
+
+    // A cancel can land after the last check inside perform_restore. Recheck
+    // it, then close the cancellation window before the profile is handed to
+    // the frontend so an accepted cancel cannot race the commit.
+    let outcome = match outcome {
+        Ok(result) => match state.check_cancelled().and_then(|_| state.begin_commit()) {
+            Ok(()) => Ok(result),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
 
     match outcome {
         Ok(result) => {
@@ -569,23 +594,7 @@ fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> Ba
         file.sync_all()
             .map_err(|error| io_context("Could not flush the restore marker", error))?;
     }
-    match std::fs::rename(&temp, &path) {
-        Ok(()) => Ok(()),
-        Err(_) if path.exists() => {
-            // Windows cannot rename over an existing file. Copying leaves the
-            // marker present even if the process stops mid-write, and a marker
-            // that fails to parse makes startup fail closed instead of opening
-            // a half-restored profile.
-            std::fs::copy(&temp, &path)
-                .map_err(|error| io_context("Could not replace the restore marker", error))?;
-            let _ = std::fs::remove_file(&temp);
-            Ok(())
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(&temp);
-            Err(io_context("Could not publish the restore marker", error))
-        }
-    }
+    super::replace_file(&temp, &path, "Could not replace the restore marker")
 }
 
 fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
@@ -1025,7 +1034,7 @@ fn restore_assets(
                     "The archive contains an asset path that cannot be represented.".to_string(),
                 )
             })?
-            .replace('\\', "/");
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let mut source = std::fs::File::open(staged_root.join(&relative))
             .map_err(|error| io_context("Could not read a staged asset", error))?;
         repo.copy_file_in(&relative_str, &mut source)
@@ -1096,6 +1105,10 @@ async fn copy_model_with_cancel(
             .map_err(|error| io_context("Could not restore a model file", error))?;
     }
     target
+        .flush()
+        .await
+        .map_err(|error| io_context("Could not flush a restored model file", error))?;
+    target
         .sync_all()
         .await
         .map_err(|error| io_context("Could not flush a restored model file", error))?;
@@ -1141,6 +1154,13 @@ fn collect_staged_files(root: &Path) -> BackupResult<Vec<PathBuf>> {
     Ok(files)
 }
 
+fn safe_credential_name(name: &str) -> String {
+    name.chars()
+        .filter(|value| !value.is_control())
+        .take(120)
+        .collect()
+}
+
 async fn restore_credentials(
     pool: SqlitePool,
     credentials: &PortableCredentials,
@@ -1163,7 +1183,6 @@ where
         if credential.id.is_empty()
             || credential.id.len() > 255
             || credential.id.chars().any(char::is_control)
-            || credential.name.chars().any(char::is_control)
             || provider.is_empty()
             || provider.len() > 128
             || provider.chars().any(char::is_control)
@@ -1172,6 +1191,7 @@ where
                 "A stored key in this backup has invalid metadata.".to_string(),
             ));
         }
+        let name = safe_credential_name(&credential.name);
         let base_url = credential
             .base_url
             .as_deref()
@@ -1179,8 +1199,7 @@ where
             .filter(|url| !url.is_empty());
         if base_url.is_some_and(|url| url.len() > 2048 || url.chars().any(char::is_control)) {
             issues.push(format!(
-                "{} ({}): The stored endpoint is not valid. Re-enter this key after restoring.",
-                credential.name, provider
+                "{name} ({provider}): The stored endpoint is not valid. Re-enter this key after restoring."
             ));
             continue;
         }
@@ -1193,29 +1212,29 @@ where
             .is_some_and(|region| region.len() > 128 || region.chars().any(char::is_control))
         {
             issues.push(format!(
-                "{} ({}): The stored Azure region is not valid. Re-enter this key after restoring.",
-                credential.name, provider
+                "{name} ({provider}): The stored Azure region is not valid. Re-enter this key after restoring."
             ));
             continue;
         }
         let empty_key_allowed = credential.secret.is_empty() && provider_allows_empty_key(provider);
         if credential.secret.is_empty() && !empty_key_allowed {
-            return Err(BackupError::Unsupported(
-                "A stored key in this backup has no value.".to_string(),
+            issues.push(format!(
+                "{name} ({provider}): The stored key has no value. Re-enter this key after restoring."
             ));
+            continue;
         }
         if credential.secret.len() > 16_384
             || credential.secret.chars().any(char::is_control)
             || credential.secret.trim() != credential.secret
         {
-            return Err(BackupError::Unsupported(
-                "A stored key in this backup has an invalid value.".to_string(),
+            issues.push(format!(
+                "{name} ({provider}): The stored key has an invalid value. Re-enter this key after restoring."
             ));
+            continue;
         }
         if !credential_metadata_is_valid(provider, base_url, azure_region) {
             issues.push(format!(
-                "{} ({}): The stored endpoint is not valid. Re-enter this key after restoring.",
-                credential.name, provider
+                "{name} ({provider}): The stored endpoint is not valid. Re-enter this key after restoring."
             ));
             continue;
         }

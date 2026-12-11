@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(),
   invoke: vi.fn(),
   storeCredentialNotice: vi.fn(),
+  awaitStartupRecovery: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../repos", () => ({
@@ -44,6 +45,8 @@ vi.mock("../../utils/local-data-write-gate", async (importOriginal) => ({
 vi.mock("../../utils/backup-events.utils", () => ({
   storeRestoreCredentialNotice: (...args: unknown[]) =>
     mocks.storeCredentialNotice(...args),
+  awaitStartupRecovery: (...args: unknown[]) =>
+    mocks.awaitStartupRecovery(...args),
 }));
 
 vi.mock("../../utils/stop-local-data-subsystems", () => ({
@@ -114,16 +117,30 @@ describe("restoreBackupProfile", () => {
     mocks.repo.restore.mockResolvedValue(restored);
     mocks.apply.mockReturnValue(rollback);
 
-    const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
+    const expected = {
+      sizeBytes: 4096,
+      modifiedMs: 1_700_000_000_000,
+      sha256: "a".repeat(64),
+    };
+    const outcome = await restoreBackupProfile(
+      "/tmp/backup.mvbackup",
+      "pw",
+      expected,
+    );
 
     expect(outcome).toEqual({ status: "reloaded", keepGateClosed: true });
+    expect(mocks.repo.restore).toHaveBeenCalledWith(
+      "/tmp/backup.mvbackup",
+      "pw",
+      expected,
+    );
     expect(mocks.apply).toHaveBeenCalledWith({
       localState: restored.frontendState,
       applicationStorage: restored.applicationStorage,
     });
     expect(mocks.repo.markRestoreApplied).toHaveBeenCalledOnce();
     expect(mocks.repo.completeRestore).toHaveBeenCalledOnce();
-    expect(mocks.clearSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.clearSnapshot).toHaveBeenCalledTimes(2);
     expect(mocks.storeCredentialNotice).toHaveBeenCalledWith([]);
     expect(rollback).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();

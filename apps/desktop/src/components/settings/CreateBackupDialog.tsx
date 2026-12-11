@@ -2,7 +2,6 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   Stack,
@@ -22,10 +21,6 @@ import {
 } from "../../utils/backup-storage.utils";
 import { formatBytes } from "../../utils/format-bytes.utils";
 import { getLogger } from "../../utils/log.utils";
-import {
-  useDialogTitleId,
-  DialogTitleWithClose,
-} from "../common/DialogTitleWithClose";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { SettingSection } from "../common/SettingSection";
 import { BackupPasswordField } from "./BackupPasswordField";
@@ -34,6 +29,7 @@ import {
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
+import { BackupDialogShell } from "./BackupDialogShell";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
@@ -204,72 +200,82 @@ const BackupSavedStatus = ({ children }: { children: ReactNode }) => {
   );
 };
 
-const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => (
-  <Stack spacing={3}>
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
-      <Box
-        aria-hidden
-        sx={{
-          display: "flex",
-          flexShrink: 0,
-          mt: "2px",
-          color: "success.main",
-        }}
-      >
-        <CircleCheck size={22} strokeWidth={1.9} />
-      </Box>
-      <Box sx={{ minWidth: 0 }}>
-        <BackupSavedStatus>
-          <FormattedMessage defaultMessage="Backup saved" />
-        </BackupSavedStatus>
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
-        >
-          <FormattedMessage
-            defaultMessage="Saved to {path} ({size})."
-            values={{
-              path: result.path,
-              size: formatBytes(result.sizeBytes),
-            }}
-          />
-        </Typography>
-        <Button
-          variant="text"
-          size="small"
-          startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
-          onClick={() => {
-            void revealItemInDir(result.path).catch((error) => {
-              getLogger().error("Failed to reveal the backup", error);
-            });
+const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
+  const [revealFailed, setRevealFailed] = useState(false);
+  return (
+    <Stack spacing={3}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
+        <Box
+          aria-hidden
+          sx={{
+            display: "flex",
+            flexShrink: 0,
+            mt: 0.25,
+            color: "success.main",
           }}
-          sx={{ mt: 0.5, px: 0.5 }}
         >
-          <FormattedMessage defaultMessage="Show in folder" />
-        </Button>
-      </Box>
+          <CircleCheck size={22} strokeWidth={1.9} />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <BackupSavedStatus>
+            <FormattedMessage defaultMessage="Backup saved" />
+          </BackupSavedStatus>
+          <Typography
+            variant="body2"
+            sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+          >
+            <FormattedMessage
+              defaultMessage="Saved to {path} ({size})."
+              values={{
+                path: result.path,
+                size: formatBytes(result.sizeBytes),
+              }}
+            />
+          </Typography>
+          <Button
+            variant="text"
+            size="small"
+            startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
+            onClick={() => {
+              setRevealFailed(false);
+              void revealItemInDir(result.path).catch((error) => {
+                getLogger().error("Failed to reveal the backup", error);
+                setRevealFailed(true);
+              });
+            }}
+            sx={{ mt: 0.5, px: 0.5 }}
+          >
+            <FormattedMessage defaultMessage="Show in folder" />
+          </Button>
+          {revealFailed ? (
+            <Alert severity="error" variant="outlined" sx={{ mt: 1 }}>
+              <FormattedMessage defaultMessage="Could not show the backup in its folder. Open the folder yourself to find the file." />
+            </Alert>
+          ) : null}
+        </Box>
+      </Stack>
+      <BackupDialogSection
+        title={<FormattedMessage defaultMessage="This backup contains" />}
+      >
+        <BackupSummary counts={result.counts} included={result.included} />
+      </BackupDialogSection>
+      {!result.included.frontend ? (
+        <Alert severity="warning" variant="outlined">
+          <FormattedMessage defaultMessage="This backup does not include browser preferences. Your database and files are still in the backup." />
+        </Alert>
+      ) : null}
+      {result.warnings.length > 0 ? (
+        <Alert severity="warning" variant="outlined">
+          <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
+            {result.warnings.map((warning, index) => (
+              <li key={`${index}-${warning}`}>{warning}</li>
+            ))}
+          </Stack>
+        </Alert>
+      ) : null}
     </Stack>
-    <BackupDialogSection
-      title={<FormattedMessage defaultMessage="This backup contains" />}
-    >
-      <BackupSummary counts={result.counts} included={result.included} />
-    </BackupDialogSection>
-    {!result.included.frontend ? (
-      <Alert severity="warning" variant="outlined">
-        <FormattedMessage defaultMessage="This backup does not include browser preferences. Your database and files are still in the backup." />
-      </Alert>
-    ) : null}
-    {result.warnings.length > 0 ? (
-      <Alert severity="warning" variant="outlined">
-        <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
-          {result.warnings.map((warning, index) => (
-            <li key={`${index}-${warning}`}>{warning}</li>
-          ))}
-        </Stack>
-      </Alert>
-    ) : null}
-  </Stack>
-);
+  );
+};
 
 const CreateBackupBody = ({
   controller,
@@ -460,27 +466,18 @@ const CreateBackupActions = ({
  * where the file goes, whether large models travel with it, and the password.
  */
 export const CreateBackupDialog = () => {
-  const titleId = useDialogTitleId();
   const open = useAppStore((state) => state.settings.createBackupDialogOpen);
   const controller = useCreateBackupDialog(open);
 
   return (
-    <Dialog
+    <BackupDialogShell
       open={open}
       onClose={controller.close}
-      fullWidth
-      maxWidth="sm"
-      aria-labelledby={titleId}
+      closeDisabled={controller.busy}
+      title={<FormattedMessage defaultMessage="Create a backup" />}
     >
-      <DialogTitleWithClose
-        titleId={titleId}
-        onClose={controller.close}
-        closeDisabled={controller.busy}
-      >
-        <FormattedMessage defaultMessage="Create a backup" />
-      </DialogTitleWithClose>
       <CreateBackupBody controller={controller} />
       <CreateBackupActions controller={controller} />
-    </Dialog>
+    </BackupDialogShell>
   );
 };

@@ -314,7 +314,9 @@ export const applyRestoredBrowserState = (input: {
 }): (() => void) => {
   const entries = validateRestoredBrowserState(input);
   const previous = collectBrowserState();
-  writeBrowserStateRecoverySnapshot(previous);
+  // Until the native restore records its applied marker, a restart rolls the
+  // native profile back, so the previous browser state must come back too.
+  writeBrowserStateRecoverySnapshot({ ...previous, restoreOnStartup: true });
   const restorePrevious = () => {
     restoreBrowserState(previous);
     clearBrowserStateRecoverySnapshot();

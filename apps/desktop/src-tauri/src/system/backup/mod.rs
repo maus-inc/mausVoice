@@ -76,6 +76,51 @@ pub fn io_context(context: &str, error: impl std::fmt::Display) -> BackupError {
     BackupError::Io(format!("{context}: {error}"))
 }
 
+/// Replace `destination` with `temp` in one step where the platform allows it.
+/// On Windows a plain rename cannot overwrite, and moving the old file aside
+/// first leaves the destination missing if the process stops in between.
+pub fn replace_file(
+    temp: &std::path::Path,
+    destination: &std::path::Path,
+    context: &str,
+) -> BackupResult<()> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::rename(temp, destination).map_err(|error| {
+            let _ = std::fs::remove_file(temp);
+            io_context(context, error)
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+
+        let wide = |path: &std::path::Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+        };
+        let source = wide(temp);
+        let target = wide(destination);
+        let result = unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        result.map_err(|error| {
+            let _ = std::fs::remove_file(temp);
+            io_context(context, std::io::Error::other(error.to_string()))
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IncludedCategories {
     pub database: bool,
@@ -86,21 +131,30 @@ pub struct IncludedCategories {
     pub credentials: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct BackupCounts {
-    pub transcriptions: i64,
-    pub recordings: i64,
-    pub missing_recordings: i64,
-    pub dictionary_terms: i64,
-    pub tones: i64,
-    pub api_keys: i64,
-    pub conversations: i64,
-    pub chat_messages: i64,
-    pub paired_devices: i64,
-    pub app_targets: i64,
-    pub hotkeys: i64,
-    pub daily_activity_days: i64,
+macro_rules! backup_count_struct {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        pub struct $name {
+            pub transcriptions: i64,
+            pub recordings: i64,
+            pub missing_recordings: i64,
+            pub dictionary_terms: i64,
+            pub tones: i64,
+            pub api_keys: i64,
+            pub conversations: i64,
+            pub chat_messages: i64,
+            pub paired_devices: i64,
+            pub app_targets: i64,
+            pub hotkeys: i64,
+            pub daily_activity_days: i64,
+        }
+    };
 }
+
+backup_count_struct!(
+    #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+    BackupCounts
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseInfo {
@@ -187,22 +241,11 @@ pub struct BackupIncludedView {
     pub credentials: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupCountsView {
-    pub transcriptions: i64,
-    pub recordings: i64,
-    pub missing_recordings: i64,
-    pub dictionary_terms: i64,
-    pub tones: i64,
-    pub api_keys: i64,
-    pub conversations: i64,
-    pub chat_messages: i64,
-    pub paired_devices: i64,
-    pub app_targets: i64,
-    pub hotkeys: i64,
-    pub daily_activity_days: i64,
-}
+backup_count_struct!(
+    #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+    #[serde(rename_all = "camelCase")]
+    BackupCountsView
+);
 
 impl From<&BackupCounts> for BackupCountsView {
     fn from(counts: &BackupCounts) -> Self {
@@ -236,6 +279,7 @@ pub struct BackupPreview {
     pub database_schema_supported: bool,
     pub archive_size_bytes: u64,
     pub archive_modified_ms: u64,
+    pub archive_sha256: String,
     pub compatibility_warnings: Vec<String>,
     pub credential_issues: Vec<String>,
 }
@@ -274,6 +318,7 @@ pub struct BackupProgressPayload {
 const OPERATION_IDLE: u8 = 0;
 const OPERATION_STARTING: u8 = 1;
 const OPERATION_RUNNING: u8 = 2;
+const OPERATION_COMMITTING: u8 = 3;
 
 #[derive(Default)]
 pub struct BackupOperationState {
@@ -322,6 +367,21 @@ impl BackupOperationState {
             return Err(BackupError::Cancelled);
         }
         Ok(())
+    }
+
+    /// Close the cancellation window before the native restore hands its
+    /// profile to the frontend. A cancel that arrived earlier is still visible
+    /// through `check_cancelled`, which the caller checks first.
+    pub fn begin_commit(&self) -> BackupResult<()> {
+        self.phase
+            .compare_exchange(
+                OPERATION_RUNNING,
+                OPERATION_COMMITTING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map(|_| ())
+            .map_err(|_| BackupError::Busy("The operation is already finishing.".to_string()))
     }
 
     fn id(&self) -> u64 {
@@ -378,13 +438,35 @@ pub fn validate_password(password: &str) -> BackupResult<()> {
     Ok(())
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex_lower(Sha256::digest(bytes).as_slice())
+}
+
+pub fn sha256_file(path: &std::path::Path) -> BackupResult<String> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| io_context("Could not read the backup archive", error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| io_context("Could not read the backup archive", error))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex_lower(hasher.finalize().as_slice()))
 }
 
 pub fn platform_name() -> String {
@@ -559,6 +641,18 @@ mod tests {
         frontend_payload_problem, validate_entry_path, validate_password, FRONTEND_STATE_ENTRY,
         FRONTEND_STORAGE_ENTRY, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
     };
+
+    #[test]
+    fn sha256_file_matches_the_in_memory_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive.mvbackup");
+        let bytes: Vec<u8> = (0..200_000).map(|value| (value % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            super::sha256_file(&path).unwrap(),
+            super::sha256_hex(&bytes)
+        );
+    }
 
     #[test]
     fn an_empty_operation_name_does_not_hold_the_lease() {

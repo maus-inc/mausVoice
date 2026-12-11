@@ -1684,6 +1684,7 @@ class PreviewRuntime {
       databaseSchemaSupported: true,
       archiveSizeBytes: 1_284_112_384,
       archiveModifiedMs: 1_765_083_600_000,
+      archiveSha256: "a".repeat(64),
       compatibilityWarnings: [
         "This backup was created by mausVoice 0.1.5. It will be upgraded when restored.",
       ],

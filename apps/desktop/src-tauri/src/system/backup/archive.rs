@@ -18,6 +18,10 @@ use super::{
 /// not flood the event channel.
 const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
 
+/// Pin scrypt on both sides. The age default calibrates to about one second on
+/// the writing machine, so a fast machine can pick a factor our reader rejects.
+const SCRYPT_WORK_FACTOR: u8 = 18;
+
 struct CountingReader<'a, R> {
     inner: R,
     processed: u64,
@@ -64,7 +68,11 @@ pub fn encrypt_file(
         .map_err(|error| io_context("Could not open the archive payload", error))?;
     let destination = File::create(output)
         .map_err(|error| io_context("Could not create the backup file", error))?;
-    let encryptor = age::Encryptor::with_user_passphrase(SecretString::from(password.to_owned()));
+    let mut recipient = age::scrypt::Recipient::new(SecretString::from(password.to_owned()));
+    recipient.set_work_factor(SCRYPT_WORK_FACTOR);
+    let encryptor =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .map_err(|error| io_context("Could not start encrypting the backup", error))?;
     let mut writer = encryptor
         .wrap_output(destination)
         .map_err(|error| io_context("Could not start encrypting the backup", error))?;
@@ -106,13 +114,18 @@ pub fn decrypt_file(
         BackupError::Unsupported("This file is not a mausVoice backup archive.".to_string())
     })?;
     let mut identity = age::scrypt::Identity::new(SecretString::from(password.to_owned()));
-    // age sizes scrypt for about one second on the writer's machine, so a fast
-    // machine can legitimately write a high factor. Cap at 2^20 (about 1 GiB)
-    // so a crafted archive cannot demand tens of GiB before the password check.
-    identity.set_max_work_factor(20);
+    identity.set_max_work_factor(SCRYPT_WORK_FACTOR);
     let mut plaintext = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|_| BackupError::WrongPassword)?;
+        .map_err(|error| {
+            if matches!(error, age::DecryptError::ExcessiveWork { .. }) {
+                BackupError::Unsupported(
+                    "This backup needs more memory to decrypt than mausVoice allows.".to_string(),
+                )
+            } else {
+                BackupError::WrongPassword
+            }
+        })?;
     let mut destination = File::create(output)
         .map_err(|error| io_context("Could not create the decrypted staging file", error))?;
     let mut reader = CountingReader {
@@ -427,6 +440,23 @@ pub fn extract_verified(
             )));
         }
     }
+    let mut listed_recordings = HashSet::new();
+    for recording in &manifest.recordings {
+        if !state.seen.contains(&recording.entry) {
+            return Err(BackupError::Unsupported(format!(
+                "The archive is missing the recording {}.",
+                recording.entry
+            )));
+        }
+        listed_recordings.insert(recording.entry.as_str());
+    }
+    for name in &state.seen {
+        if name.starts_with(RECORDINGS_PREFIX) && !listed_recordings.contains(name.as_str()) {
+            return Err(BackupError::Unsupported(format!(
+                "The archive contains a recording the manifest does not list: {name}"
+            )));
+        }
+    }
     report(state.processed, declared_total);
     Ok(())
 }
@@ -530,6 +560,7 @@ mod tests {
     use crate::system::backup::{
         BackupCounts, BackupManifest, DatabaseInfo, EntryRecord, IncludedCategories,
     };
+    use std::path::PathBuf;
 
     fn manifest_for(entries: &[(&str, &[u8])]) -> BackupManifest {
         BackupManifest {
@@ -588,6 +619,25 @@ mod tests {
     }
 
     fn ignore_progress(_: u64, _: u64) {}
+
+    fn fixture(entries: &[(&str, &[u8])]) -> (tempfile::TempDir, PathBuf, BackupManifest) {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("payload.zip");
+        let manifest = write_fixture_zip(&zip_path, entries);
+        (dir, zip_path, manifest)
+    }
+
+    fn extract_fixture(zip_path: &Path, manifest: &BackupManifest) -> BackupResult<()> {
+        let staging = zip_path.parent().unwrap().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        extract_verified(
+            zip_path,
+            &staging,
+            manifest,
+            &no_cancel,
+            &mut ignore_progress,
+        )
+    }
 
     #[test]
     fn encrypted_archive_round_trips_and_rejects_a_wrong_password() {
@@ -672,62 +722,37 @@ mod tests {
 
     #[test]
     fn rejects_paths_that_could_escape_the_staging_area() {
-        let dir = tempfile::tempdir().unwrap();
-        let zip_path = dir.path().join("payload.zip");
-        let manifest = write_fixture_zip(&zip_path, &[("../escape.txt", b"nope")]);
-        let staging = dir.path().join("staging");
-        std::fs::create_dir(&staging).unwrap();
-        let result = extract_verified(
-            &zip_path,
-            &staging,
-            &manifest,
-            &no_cancel,
-            &mut ignore_progress,
-        );
+        let (dir, zip_path, manifest) = fixture(&[("../escape.txt", b"nope")]);
+        let result = extract_fixture(&zip_path, &manifest);
         assert!(matches!(result, Err(BackupError::Unsupported(_))));
         assert!(!dir.path().join("escape.txt").exists());
     }
 
     #[test]
     fn rejects_entries_outside_the_v1_contract() {
-        let dir = tempfile::tempdir().unwrap();
-        let zip_path = dir.path().join("payload.zip");
-        let manifest = write_fixture_zip(&zip_path, &[("secrets/passwords.txt", b"nope")]);
-        let staging = dir.path().join("staging");
-        std::fs::create_dir(&staging).unwrap();
-        let result = extract_verified(
-            &zip_path,
-            &staging,
-            &manifest,
-            &no_cancel,
-            &mut ignore_progress,
-        );
+        let (_dir, zip_path, manifest) = fixture(&[("secrets/passwords.txt", b"nope")]);
+        let result = extract_fixture(&zip_path, &manifest);
         assert!(matches!(result, Err(BackupError::Unsupported(_))));
     }
 
     #[test]
     fn rejects_a_tampered_entry_hash() {
-        let dir = tempfile::tempdir().unwrap();
-        let zip_path = dir.path().join("payload.zip");
-        let mut manifest = write_fixture_zip(&zip_path, &[(DATABASE_ENTRY, b"original")]);
+        let (_dir, zip_path, mut manifest) = fixture(&[(DATABASE_ENTRY, b"original")]);
         manifest.entries[0].sha256 = "0".repeat(64);
-        let staging = dir.path().join("staging");
-        std::fs::create_dir(&staging).unwrap();
-        let result = extract_verified(
-            &zip_path,
-            &staging,
-            &manifest,
-            &no_cancel,
-            &mut ignore_progress,
-        );
+        let result = extract_fixture(&zip_path, &manifest);
+        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+    }
+
+    #[test]
+    fn rejects_a_recording_the_manifest_does_not_list() {
+        let (_dir, zip_path, manifest) = fixture(&[("media/recordings/extra.wav", b"audio")]);
+        let result = extract_fixture(&zip_path, &manifest);
         assert!(matches!(result, Err(BackupError::Unsupported(_))));
     }
 
     #[test]
     fn rejects_a_symlink_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let zip_path = dir.path().join("payload.zip");
-        let manifest = manifest_for(&[("media/recordings/evil.wav", b"target")]);
+        let (_dir, zip_path, manifest) = fixture(&[]);
         let file = File::create(&zip_path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
@@ -738,15 +763,7 @@ mod tests {
         zip.write_all(&serde_json::to_vec(&manifest).unwrap())
             .unwrap();
         zip.finish().unwrap();
-        let staging = dir.path().join("staging");
-        std::fs::create_dir(&staging).unwrap();
-        let result = extract_verified(
-            &zip_path,
-            &staging,
-            &manifest,
-            &no_cancel,
-            &mut ignore_progress,
-        );
+        let result = extract_fixture(&zip_path, &manifest);
         assert!(matches!(result, Err(BackupError::Unsupported(_))));
     }
 

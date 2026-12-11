@@ -40,7 +40,7 @@ export abstract class BaseBackupRepo extends BaseRepo {
   abstract restore(
     archive: string,
     password: string,
-    expected?: { sizeBytes: number; modifiedMs: number },
+    expected?: { sizeBytes: number; modifiedMs: number; sha256: string },
   ): Promise<BackupRestoreResult>;
   abstract markRestoreApplied(): Promise<void>;
   abstract completeRestore(): Promise<void>;
@@ -77,7 +77,7 @@ export class LocalBackupRepo extends BaseBackupRepo {
   async restore(
     archive: string,
     password: string,
-    expected?: { sizeBytes: number; modifiedMs: number },
+    expected?: { sizeBytes: number; modifiedMs: number; sha256: string },
   ): Promise<BackupRestoreResult> {
     return unwrap(
       await commands.backupRestore(
@@ -85,6 +85,7 @@ export class LocalBackupRepo extends BaseBackupRepo {
         password,
         expected?.sizeBytes ?? null,
         expected?.modifiedMs ?? null,
+        expected?.sha256 ?? null,
       ),
     );
   }

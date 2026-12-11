@@ -119,6 +119,7 @@ const preview = {
   databaseSchemaSupported: true,
   archiveSizeBytes: 4096,
   archiveModifiedMs: 1_700_000_000_000,
+  archiveSha256: "a".repeat(64),
   compatibilityWarnings: [],
   credentialIssues: [],
 };
@@ -132,6 +133,7 @@ describe("RestoreBackupDialog", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     window.localStorage.clear();
+    window.sessionStorage.clear();
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     mocks.invoke.mockReset();
     mocks.listen.mockReset();

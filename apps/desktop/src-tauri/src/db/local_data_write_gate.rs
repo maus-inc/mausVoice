@@ -285,6 +285,13 @@ pub(crate) async fn begin_local_data_restore() -> Result<LocalDataRestoreGuard, 
         held_for_frontend: false,
     };
     guard.lock = Some(LOCAL_DATA_WRITE_LOCK.lock().await);
+    // A clear can fail and restore its IN_PROGRESS flag while this call waited
+    // for the write lock. Recheck after the lock so a failed clear keeps its
+    // retry state instead of being overwritten by a restore.
+    if LOCAL_DATA_CLEAR_IN_PROGRESS.load(Ordering::Acquire) {
+        LOCAL_DATA_CLEAR_ACTIVE.store(false, Ordering::Release);
+        return Err(gate_error());
+    }
     let remote_send_guard = LOCAL_DATA_REMOTE_SEND_LOCK.lock().await;
     LOCAL_DATA_CLEAR_IN_PROGRESS.store(true, Ordering::Release);
     LOCAL_DATA_WRITE_GENERATION.fetch_add(1, Ordering::AcqRel);

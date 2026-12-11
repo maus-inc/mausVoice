@@ -3907,6 +3907,7 @@ pub async fn backup_inspect(
 
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn backup_restore(
     app: AppHandle,
     database: State<'_, crate::state::OptionKeyDatabase>,
@@ -3915,6 +3916,7 @@ pub async fn backup_restore(
     password: String,
     expected_archive_size: Option<u64>,
     expected_archive_modified_ms: Option<u64>,
+    expected_archive_sha256: Option<String>,
 ) -> Result<crate::system::backup::BackupRestoreResult, String> {
     if recorder.is_recording() {
         return Err("Stop the current recording before restoring a backup.".to_string());
@@ -3930,6 +3932,7 @@ pub async fn backup_restore(
             password,
             expected_archive_size,
             expected_archive_modified_ms,
+            expected_archive_sha256,
         )
         .await
         .map_err(|error| error.to_string())
@@ -3955,9 +3958,13 @@ pub async fn backup_abort_restore(
             .map_err(|error| error.to_string())
     })
     .await?;
-    for (label, window) in app.webview_windows() {
+    for (label, _) in app.webview_windows() {
         if label != "main" {
-            let _ = window.emit(crate::system::backup::EVT_BACKUP_RESTORED, ());
+            let _ = app.emit_to(
+                label.as_str(),
+                crate::system::backup::EVT_BACKUP_RESTORED,
+                (),
+            );
         }
     }
     Ok(())
@@ -3982,9 +3989,13 @@ pub async fn backup_recover_restore(
     })
     .await?;
     if outcome != "none" {
-        for (label, window) in app.webview_windows() {
+        for (label, _) in app.webview_windows() {
             if label != "main" {
-                let _ = window.emit(crate::system::backup::EVT_BACKUP_RESTORED, ());
+                let _ = app.emit_to(
+                    label.as_str(),
+                    crate::system::backup::EVT_BACKUP_RESTORED,
+                    (),
+                );
             }
         }
     }
@@ -4013,9 +4024,13 @@ pub async fn backup_complete_restore(app: AppHandle) -> Result<(), String> {
             .map_err(|error| error.to_string())
     })
     .await?;
-    for (label, window) in app.webview_windows() {
+    for (label, _) in app.webview_windows() {
         if label != "main" {
-            let _ = window.emit(crate::system::backup::EVT_BACKUP_RESTORED, ());
+            let _ = app.emit_to(
+                label.as_str(),
+                crate::system::backup::EVT_BACKUP_RESTORED,
+                (),
+            );
         }
     }
     Ok(())

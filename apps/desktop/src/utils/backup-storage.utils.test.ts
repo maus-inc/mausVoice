@@ -127,7 +127,7 @@ describe("backup browser storage", () => {
       applicationStorage: null,
     });
 
-    expect(hasPendingBrowserStateRecovery()).toBe(false);
+    expect(hasPendingBrowserStateRecovery()).toBe(true);
     expect(markBrowserStateRecoveryPending()).toBe(true);
     expect(hasPendingBrowserStateRecovery()).toBe(true);
     expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);

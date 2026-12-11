@@ -7,6 +7,7 @@ import {
   RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY,
   clearBrowserStateRecoverySnapshot,
   hasPendingBrowserStateRecovery,
+  markBrowserStateRecoveryPending,
   restoreBrowserStateFromRecoverySnapshot,
 } from "./backup-storage.utils";
 import { isMainLocalDataWindow } from "./local-data-write-gate";
@@ -127,10 +128,28 @@ const showRestoreCredentialNotice = (): void => {
     });
 };
 
+const RESTORE_FAILURE_NOTICE_KEY = "__mausvoice-restore-failure";
+
+const showRestoreFailureNotice = (): void => {
+  if (typeof sessionStorage === "undefined") return;
+  const message = sessionStorage.getItem(RESTORE_FAILURE_NOTICE_KEY);
+  if (!message) return;
+  void showToast({
+    message,
+    toastType: "error",
+    duration: 10_000,
+  })
+    .then(() => sessionStorage.removeItem(RESTORE_FAILURE_NOTICE_KEY))
+    .catch((error) => {
+      getLogger().error("Failed to show the restore failure notice", error);
+    });
+};
+
 const finishBrowserState = (outcome: string): boolean => {
   let reload = outcome === "rolled-back" || outcome === "completed";
+  let restoreSnapshot = false;
   try {
-    const restoreSnapshot =
+    restoreSnapshot =
       outcome === "rolled-back" ||
       (outcome !== "completed" && hasPendingBrowserStateRecovery());
     if (restoreSnapshot) {
@@ -144,6 +163,18 @@ const finishBrowserState = (outcome: string): boolean => {
       "Failed to finish the browser state for an interrupted restore",
       error,
     );
+    if (restoreSnapshot) {
+      try {
+        // A throw can leave the snapshot partly applied. Mark it so the next
+        // launch retries instead of clearing the only copy of the old state.
+        markBrowserStateRecoveryPending();
+      } catch (markError) {
+        getLogger().error(
+          "Failed to keep the browser-state recovery snapshot",
+          markError,
+        );
+      }
+    }
   }
   return reload;
 };
@@ -154,7 +185,9 @@ const finishBrowserState = (outcome: string): boolean => {
  * here. Retries cover the window where the original restore command is still
  * running and the backup operation lease is busy.
  */
-export const recoverPendingRestoreAtStartup = async (): Promise<void> => {
+let startupRecovery: Promise<void> | null = null;
+
+const runStartupRecovery = async (): Promise<void> => {
   if (typeof window === "undefined" || !isMainLocalDataWindow()) return;
   const outcome = await recoverWithRetries();
   if (outcome === null) return;
@@ -162,5 +195,19 @@ export const recoverPendingRestoreAtStartup = async (): Promise<void> => {
     window.location.reload();
     return;
   }
+  showRestoreFailureNotice();
   showRestoreCredentialNotice();
+};
+
+export const recoverPendingRestoreAtStartup = (): Promise<void> => {
+  startupRecovery ??= runStartupRecovery().finally(() => {
+    startupRecovery = null;
+  });
+  return startupRecovery;
+};
+
+// Wait for startup reconciliation before a foreground restore can claim the
+// operation lease. Otherwise a busy retry can roll back the new restore.
+export const awaitStartupRecovery = async (): Promise<void> => {
+  await startupRecovery;
 };

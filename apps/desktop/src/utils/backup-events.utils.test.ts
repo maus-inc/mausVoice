@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   restoreBrowserSnapshot: vi.fn(),
   clearBrowserSnapshot: vi.fn(),
   hasPendingBrowserSnapshot: vi.fn(),
+  markBrowserSnapshotPending: vi.fn(),
   logError: vi.fn(),
   showToast: vi.fn(),
 }));
@@ -51,6 +52,7 @@ vi.mock("./backup-storage.utils", () => ({
   restoreBrowserStateFromRecoverySnapshot: () => mocks.restoreBrowserSnapshot(),
   clearBrowserStateRecoverySnapshot: () => mocks.clearBrowserSnapshot(),
   hasPendingBrowserStateRecovery: () => mocks.hasPendingBrowserSnapshot(),
+  markBrowserStateRecoveryPending: () => mocks.markBrowserSnapshotPending(),
 }));
 
 import { recoverPendingRestoreAtStartup } from "./backup-events.utils";
@@ -145,6 +147,7 @@ describe("backup restore startup recovery", () => {
 
     expect(reload).toHaveBeenCalledOnce();
     expect(mocks.logError).toHaveBeenCalledOnce();
+    expect(mocks.markBrowserSnapshotPending).toHaveBeenCalledOnce();
     expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
   });
 
@@ -215,5 +218,22 @@ describe("backup restore startup recovery", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(mocks.logError).not.toHaveBeenCalled();
     expect(mocks.showToast).not.toHaveBeenCalled();
+  });
+
+  it("shares one recovery run between concurrent startup calls", async () => {
+    let resolveRecovery: (outcome: string) => void = () => {};
+    mocks.recoverPendingRestore.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRecovery = resolve;
+      }),
+    );
+
+    const first = recoverPendingRestoreAtStartup();
+    const second = recoverPendingRestoreAtStartup();
+    expect(second).toBe(first);
+
+    resolveRecovery("completed");
+    await Promise.all([first, second]);
+    expect(mocks.recoverPendingRestore).toHaveBeenCalledOnce();
   });
 });

@@ -2,7 +2,6 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   Divider,
@@ -13,14 +12,11 @@ import { FileArchive, Info, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { BackupPreview } from "@maus-inc/desktop-native-apis";
+import { getIntl } from "../../i18n/intl";
 import { useAppStore } from "../../store";
 import { getBackupRepo } from "../../repos";
 import { formatBytes } from "../../utils/format-bytes.utils";
 import { getLogger } from "../../utils/log.utils";
-import {
-  useDialogTitleId,
-  DialogTitleWithClose,
-} from "../common/DialogTitleWithClose";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { BackupPasswordField } from "./BackupPasswordField";
 import {
@@ -28,6 +24,7 @@ import {
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
+import { BackupDialogShell } from "./BackupDialogShell";
 import { ConsequenceList } from "./ConsequenceList";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
@@ -46,6 +43,23 @@ import {
 } from "./restore-backup-operation";
 
 const CONFIRMATION_PHRASE = "restore";
+const RESTART_REQUIRED_KEY = "mausvoice.restoreRestartRequired";
+
+const readRestartRequired = (): boolean => {
+  try {
+    return sessionStorage.getItem(RESTART_REQUIRED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const latchRestartRequired = (): void => {
+  try {
+    sessionStorage.setItem(RESTART_REQUIRED_KEY, "1");
+  } catch {
+    // The dialog still blocks this document when storage is unavailable.
+  }
+};
 
 const formatCreatedAt = (preview: BackupPreview, intl: IntlShape): string => {
   const createdAt = new Date(preview.createdAt);
@@ -76,6 +90,7 @@ const useRestoreBackupDialog = (open: boolean) => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [cancelled, setCancelled] = useState(false);
+  const [restartRequired, setRestartRequired] = useState(readRestartRequired);
   const busyRef = useRef(false);
 
   useEffect(() => {
@@ -94,6 +109,13 @@ const useRestoreBackupDialog = (open: boolean) => {
     setConfirmation("");
     setCancelled(false);
     busyRef.current = false;
+    if (readRestartRequired()) {
+      setErrorMessage(
+        getIntl().formatMessage({
+          defaultMessage: "Restart mausVoice before restoring another backup.",
+        }),
+      );
+    }
   }, [open]);
 
   useBackupProgress(open, busyRef, setProgress);
@@ -151,6 +173,7 @@ const useRestoreBackupDialog = (open: boolean) => {
   const canRestore =
     !restoring &&
     preview !== null &&
+    !restartRequired &&
     preview.included.database &&
     preview.databaseSchemaSupported &&
     archive !== null &&
@@ -159,6 +182,15 @@ const useRestoreBackupDialog = (open: boolean) => {
   const applyOutcome = (outcome: RestoreBackupOutcome) => {
     if (outcome.status === "reloaded") {
       return;
+    }
+    if (outcome.keepGateClosed) {
+      latchRestartRequired();
+      setRestartRequired(true);
+      setErrorMessage(
+        intl.formatMessage({
+          defaultMessage: "Restart mausVoice to finish the restore.",
+        }),
+      );
     }
     if (outcome.status === "cancelled") {
       setCancelled(true);
@@ -207,6 +239,7 @@ const useRestoreBackupDialog = (open: boolean) => {
         await restoreBackupProfile(archive, password, {
           sizeBytes: preview.archiveSizeBytes,
           modifiedMs: preview.archiveModifiedMs,
+          sha256: preview.archiveSha256,
         }),
       );
     } catch (error) {
@@ -568,28 +601,19 @@ const RestoreBackupActions = ({
  * destructive step, and the destructive step asks them to type a confirmation.
  */
 export const RestoreBackupDialog = () => {
-  const titleId = useDialogTitleId();
   const open = useAppStore((state) => state.settings.restoreBackupDialogOpen);
   const controller = useRestoreBackupDialog(open);
   const busy = controller.inspecting || controller.restoring;
 
   return (
-    <Dialog
+    <BackupDialogShell
       open={open}
       onClose={controller.close}
-      fullWidth
-      maxWidth="sm"
-      aria-labelledby={titleId}
+      closeDisabled={busy}
+      title={<FormattedMessage defaultMessage="Restore from a backup" />}
     >
-      <DialogTitleWithClose
-        titleId={titleId}
-        onClose={controller.close}
-        closeDisabled={busy}
-      >
-        <FormattedMessage defaultMessage="Restore from a backup" />
-      </DialogTitleWithClose>
       <RestoreBackupBody controller={controller} />
       <RestoreBackupActions controller={controller} />
-    </Dialog>
+    </BackupDialogShell>
   );
 };

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use tauri::AppHandle;
+use unicode_normalization::UnicodeNormalization;
 
 use super::{
     app_version, emit_progress, io_context, now_rfc3339, operation_id, platform_name,
@@ -527,6 +528,22 @@ fn build_entries(
     Ok((entries, missing))
 }
 
+/// macOS compares file names after canonical decomposition, so two names that
+/// differ only by NFC/NFD form collide even though their bytes differ.
+fn folded_entry_key(path: &str) -> String {
+    path.nfc().collect::<String>().to_lowercase()
+}
+
+/// Asset paths use `/` in the archive. Only the host separator is rewritten:
+/// on Unix a backslash is a legal file-name character and must stay literal.
+fn normalized_asset_path(relative: &str) -> Option<String> {
+    let normalized = relative.replace(std::path::MAIN_SEPARATOR, "/");
+    normalized
+        .split('/')
+        .all(super::is_safe_component)
+        .then_some(normalized)
+}
+
 fn validate_entries(
     app: &AppHandle,
     entries: &[PlannedEntry],
@@ -548,9 +565,9 @@ fn validate_entries(
                 entry.entry_path
             )));
         }
-        if !seen_folded.insert(entry.entry_path.to_lowercase()) {
+        if !seen_folded.insert(folded_entry_key(&entry.entry_path)) {
             return Err(BackupError::Unsupported(format!(
-                "Two files in this profile differ only by letter case and cannot be restored on every platform: {}",
+                "Two files in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {}",
                 entry.entry_path
             )));
         }
@@ -789,8 +806,16 @@ fn finalize_archive(
         ));
     }
     let _ = std::fs::remove_file(&verify_path);
+    if let Err(error) = state.check_cancelled() {
+        let _ = std::fs::remove_file(&temp_destination);
+        return Err(error);
+    }
     emitter.stage("finalizing");
-    replace_file(&temp_destination, destination)?;
+    super::replace_file(
+        &temp_destination,
+        destination,
+        "Could not publish the backup file",
+    )?;
     emitter.report(total);
     Ok(())
 }
@@ -952,10 +977,9 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
             skipped.push("a file with a non-text name".to_string());
             continue;
         };
-        let normalized = relative_str.replace('\\', "/");
-        if !normalized.split('/').all(super::is_safe_component) {
+        let Some(normalized) = normalized_asset_path(relative_str) else {
             skipped.push(
-                normalized
+                relative_str
                     .chars()
                     .map(|character| {
                         if character.is_control() {
@@ -967,7 +991,7 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
                     .collect(),
             );
             continue;
-        }
+        };
         let entry_path = format!("{ASSETS_PREFIX}{normalized}");
         entries.push(PlannedEntry {
             entry_path,
@@ -1055,40 +1079,11 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
     )))
 }
 
-fn replace_file(temp: &Path, destination: &Path) -> BackupResult<()> {
-    match std::fs::rename(temp, destination) {
-        Ok(()) => Ok(()),
-        Err(_) if destination.exists() => {
-            let previous = temporary_destination(destination)?;
-            if let Err(error) = std::fs::rename(destination, &previous) {
-                let _ = std::fs::remove_file(temp);
-                return Err(io_context(
-                    "Could not move the existing backup aside",
-                    error,
-                ));
-            }
-            match std::fs::rename(temp, destination) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(previous);
-                    Ok(())
-                }
-                Err(error) => {
-                    let _ = std::fs::rename(&previous, destination);
-                    let _ = std::fs::remove_file(temp);
-                    Err(io_context("Could not publish the backup file", error))
-                }
-            }
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(temp);
-            Err(io_context("Could not publish the backup file", error))
-        }
-    }
-}
-
+#[cfg(not(target_os = "windows"))]
 #[cfg(test)]
 mod tests {
-    use super::normalize_destination;
+    use super::{folded_entry_key, normalize_destination, normalized_asset_path};
+    use crate::system::backup::replace_file;
 
     #[test]
     fn destination_gains_the_backup_extension_when_missing() {
@@ -1123,5 +1118,31 @@ mod tests {
         let folder = dir.path().join("folder.mvbackup");
         std::fs::create_dir(&folder).unwrap();
         assert!(normalize_destination(&folder.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn folded_entry_key_matches_canonical_accent_forms() {
+        assert_eq!(
+            folded_entry_key("assets/caf\u{e9}.png"),
+            folded_entry_key("assets/cafe\u{301}.png")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_asset_name_with_a_backslash_is_rejected_not_rewritten() {
+        assert_eq!(normalized_asset_path("a\\b.png"), None);
+    }
+
+    #[test]
+    fn replace_file_swaps_the_existing_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("profile.mvbackup");
+        let temp = dir.path().join("profile.mvbackup.part");
+        std::fs::write(&destination, b"old").unwrap();
+        std::fs::write(&temp, b"new").unwrap();
+        replace_file(&temp, &destination, "Could not publish the backup file").unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(!temp.exists());
     }
 }

@@ -7,8 +7,12 @@ import {
   isBrowserStateRollbackError,
   markBrowserStateRecoveryPending,
 } from "../../utils/backup-storage.utils";
-import { storeRestoreCredentialNotice } from "../../utils/backup-events.utils";
+import {
+  awaitStartupRecovery,
+  storeRestoreCredentialNotice,
+} from "../../utils/backup-events.utils";
 import { beginLocalDataRestore } from "../../utils/local-data-write-gate";
+import { getIntl } from "../../i18n/intl";
 import { getLogger } from "../../utils/log.utils";
 import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
 import {
@@ -31,6 +35,15 @@ type RestoreProgress = {
 };
 
 const RESTORED_NOT_FINISHED = "restored-not-finished";
+const RESTORE_FAILURE_NOTICE_KEY = "__mausvoice-restore-failure";
+
+const storeRestoreFailureNotice = (message: string): void => {
+  try {
+    sessionStorage.setItem(RESTORE_FAILURE_NOTICE_KEY, message);
+  } catch (error) {
+    getLogger().error("Failed to store the restore failure notice", error);
+  }
+};
 
 const reloadWindow = (): void => {
   window.location.reload();
@@ -60,6 +73,9 @@ const recordApplied = async (state: RestoreProgress): Promise<void> => {
   try {
     await getBackupRepo().markRestoreApplied();
     state.markApplied = true;
+    // The native profile is now committed. A restart keeps it, so the previous
+    // browser state must not be restored over the new one.
+    clearBrowserStateRecoverySnapshot();
   } catch (error) {
     getLogger().error("Failed to record the applied restore", error);
   }
@@ -120,6 +136,14 @@ const handleBrowserAppliedFailure = async (
     rollbackBrowser?.();
   } catch (error) {
     getLogger().error("Failed to put back the previous browser state", error);
+    try {
+      markBrowserStateRecoveryPending();
+    } catch (markError) {
+      getLogger().error(
+        "Failed to keep the browser-state recovery snapshot",
+        markError,
+      );
+    }
     return {
       status: "failed",
       reason: "browser-rollback-failed",
@@ -201,7 +225,7 @@ const handleRestoreFailure = async (
 export const restoreBackupProfile = async (
   archive: string,
   password: string,
-  expected?: { sizeBytes: number; modifiedMs: number },
+  expected?: { sizeBytes: number; modifiedMs: number; sha256: string },
 ): Promise<RestoreBackupOutcome> => {
   const state: RestoreProgress = {
     restoredNative: false,
@@ -212,7 +236,9 @@ export const restoreBackupProfile = async (
   let release: (() => void) | null = null;
   let rollbackBrowser: (() => void) | null = null;
   let keepGateClosed = false;
+  let failureNotice: string | null = null;
   try {
+    await awaitStartupRecovery();
     release = await beginLocalDataRestore();
     await stopSubsystems(state);
     const result = await getBackupRepo().restore(archive, password, expected);
@@ -235,13 +261,22 @@ export const restoreBackupProfile = async (
   } catch (error) {
     const outcome = await handleRestoreFailure(error, state, rollbackBrowser);
     keepGateClosed = outcome.keepGateClosed;
+    failureNotice =
+      outcome.status === "cancelled"
+        ? getIntl().formatMessage({
+            defaultMessage:
+              "Restore cancelled. Your previous profile was restored.",
+          })
+        : (outcome.message ?? null);
     return outcome;
   } finally {
     if (!keepGateClosed) {
       release?.();
-      if (state.subsystemsStopped) {
-        // The clear listeners stopped the session and audio subscriptions.
-        // Reload so they rebuild against the profile that is still live.
+      if (state.subsystemsStopped && state.restoredNative) {
+        // A native replacement needs a reload so the renderer rebuilds against
+        // the profile that is now live. Failures before that point restart the
+        // key listener in place and keep the dialog feedback visible.
+        if (failureNotice) storeRestoreFailureNotice(failureNotice);
         reloadWindow();
       }
     }

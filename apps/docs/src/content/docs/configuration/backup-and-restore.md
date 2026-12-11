@@ -51,6 +51,8 @@ The dialog shows progress and then reports the file path, size, and item counts.
 3. Type `restore` to confirm.
 4. Select **Restore this backup**.
 
+mausVoice records the file size, modification time, and SHA-256 when it checks the backup. Restore refuses the file if any of those changed after the check, so replace the archive with the one you inspected instead of editing it in place.
+
 Restore replaces the current profile. mausVoice stops the key listener and any active recording first. It validates the database inside the archive before it changes anything on disk. If a step fails, it rolls the previous profile back and reports the error. If the database and folders were replaced but the browser state could not be applied, mausVoice rolls the previous profile back and reloads it, so the database and browser state stay in step.
 
 Stored API keys are decrypted from the archive and re-encrypted with the destination computer's local key. A key that could not be decrypted on the source computer is listed before the restore and must be entered again afterward.
