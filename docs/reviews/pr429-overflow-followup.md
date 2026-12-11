@@ -172,3 +172,35 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6171938910-26` | The undipped layout strip is deliberate under issue #428 rather than a hit-test bug; no claim of native cursor parity is made. |
 | `6171938910-27` | The proposed changed hit rectangle conflicts with issue #428; GTK registers the undeformed interaction footprint and paints from the body plan. |
 | `6171938910-28` | `rect_meets_probe` is called by the Windows candidate callback and directly exercised by its predicate tests, including far edges. Native enumeration remains unverified. |
+
+## Review 6188088335: individual findings
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6188088335-0` | The reduced branch zeros both lean axes, velocities and target before returning; `reduced_motion_switched_on_mid_lean_does_not_leave_the_gate_open` tests the transition. |
+| `6188088335-1` | Both GTK movement and hold arming consult `drag_available` and press eligibility; `owns_panel` refuses an arriving review. Owner-thread tests cover cancellation; compositor ordering remains unverified. |
+| `6188088335-2` | The BGRA format was already corrected; `e43d95c8` corrects the claim that exactly two tests skip when the environment variable is absent. |
+| `6188088335-3` | Reset and teardown clear the X11 request; `653d3ff0` also consumes it only for a live drag and finite coordinates. Both behavior and wiring mutations failed. |
+| `6188088335-4` | Reset and forget call `release_drag_cursor` without the normal drop path. Source and owner-thread evidence do not prove a live compositor cursor transition. |
+| `6188088335-5` | `the_press_lands_harder_on_the_side_that_met_the_window` requires positive inward displacement on both tested sides and bounds the far edge. |
+| `6188088335-6` | `record_draw_outcome` marks painted only on Cairo success; its injected-error test checks the retry state and subsequent success. |
+| `6188088335-7` | Reset clears `boundary_window` before resetting the rig; `bf28aec4` also handles stale cache on re-home. |
+| `6188088335-8` | GTK marks a name change stale; `cf268b86` additionally fixes count-only selector visibility changes on GTK and macOS, with a GTK owner-thread regression and macOS source contract. Windows already dirties each IPC message. |
+| `6188088335-9` | `18a1fa9f` records the default cursor when a theme lookup fails. The no-theme and retry sequence is tested through the production cache transition; reverting the transition or bypassing its call failed. No native cursor-theme run was available. |
+| `6188088335-10` | Current availability gates the GTK body affordance and existing active drags keep their hand. Press-time eligibility and off-body click-only cursor parity remain unresolved as described above; this is not a complete platform-policy disposition. |
+| `6188088335-11` | macOS reset and forget call `settle_cursor` after cancellation rather than normal drop persistence. This is source/cross-target evidence, not an AppKit runtime test. |
+| `6188088335-12` | `5f8a28e8` selects the held sample by gesture presence, including zero, and clears samples at macOS and Windows gesture boundaries. The shared regression failed when zero was treated as missing; each native wiring mutation failed its contract. Cancels also clear samples. Native event scheduling remains unverified. |
+| `6188088335-13` | macOS caches window contact but composes screen contact in each `tick_spatial_feedback` frame outside the poll gate; this is source evidence, not a measured latency guarantee. |
+| `6188088335-14` | The macOS work-area lookup uses the Cocoa-space centre while the Core Graphics probe stays top-down. Source contract and cross-compilation do not replace a multi-display AppKit run. |
+| `6188088335-15` | Both `alloc/init` tracking-area creation references are released after adding them. This was source-inspected, not measured with native leak tools. |
+| `6188088335-16` | macOS release uses `release_is_a_click` with the screen-space press and release points; shared tests cover out-of-slop non-clicks and adapter contracts check dispatch. Native fast-gesture capture remains unavailable. |
+| `6188088335-17` | macOS `note_travel` runs on each spatial-feedback frame rather than only a window poll; shared tests check the velocity and invalid-sample handling. No native frame timing was measured. |
+| `6188088335-18` | macOS stores and compares screen-space press and pointer positions rather than a moving window-relative origin. This is source/contract evidence, not a live display-reconfiguration test. |
+| `6188088335-19` | X11 `is_boundary_window` rejects `INPUT_ONLY`; the test contrasts an input-only and a drawable window with matching geometry. Real X11 traversal remains unverified. |
+| `6188088335-20` | Windows checks `is_cloaked` before accepting a candidate and treats an unavailable DWM query as non-cloaked. Source and cross-target checks do not establish native enumeration behavior. |
+| `6188088335-21` | Windows `end_drag` uses `cursor_at_released` so a selector can regain its action hand; its unit fixture and source wiring cover the rule, not a native pointer session. |
+| `6188088335-22` | The module doc now describes fixed-array contour storage and the allocation tests. |
+| `6188088335-23` | The `body_plan_for`, `BodyPlan`, `body_paint_for` and `frame_for` docs now match their returns, storage and function placement. |
+| `6188088335-24` | The cited hold helpers and their merged docs were removed with held positional spring removal in `29224d44`; this finding no longer applies to current code. |
+| `6188088335-25` | The X11 walk filters eligibility and rectangle misses before the type-property read, with a poll-wide resolution budget. Source/test evidence is not a live X11 latency measurement. |
+| `6188088335-26` | Window selection now uses a probe rectangle rather than point containment; `rect_meets_probe` is shared by the callback and predicate tests. Touching counts intentionally, unlike the prior half-open point rule. |

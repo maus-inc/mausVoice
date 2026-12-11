@@ -442,11 +442,6 @@ fn is_boundary_window(
     class != INPUT_ONLY && !override_redirect && map_state == IS_VIEWABLE && width > 0 && height > 0
 }
 
-/// Whether a root-space rectangle contains `point`.
-///
-/// Half-open, matching how monitor containment is decided elsewhere: a point
-/// exactly on the right or bottom edge belongs to the next window, so the pill
-/// does not read as touching two windows at once. The top-left corner is inside.
 /// Whether a window rectangle shares any area with the probe rectangle.
 ///
 /// The probe is the area the pill can be felt in, not a point. Containment would
