@@ -5661,6 +5661,43 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("walks past a candidate that is off the pill's monitor", () => {
+    // `window_contact_only` rejects a window sharing no extent with the selected
+    // monitor, so accepting one here could only answer zero -- and because the walk
+    // stops at the first window that passes, it hid the eligible window behind it.
+    // Crossing a seam is when it happens: the window over the pill starts at the seam
+    // and runs onto the next monitor.
+    const callback = codeOf(
+      "windowsPill",
+      'unsafe extern "system" fn collect_foreground_candidate(',
+    );
+    assert.ok(
+      callback.length > 0,
+      "windowsPill: the walk callback must still exist",
+    );
+    const reach = callback.indexOf("reaches_pill(probe.pill, candidate)");
+    const offMonitor = callback.indexOf("probe.monitor");
+    const stop = callback.indexOf("probe.found = Some((window, rect))");
+    assert.ok(
+      reach !== -1,
+      "windowsPill: the callback no longer applies the reach test",
+    );
+    assert.ok(
+      offMonitor !== -1,
+      "windowsPill: the callback accepts a window from another monitor's space",
+    );
+    assert.ok(
+      reach < offMonitor && offMonitor < stop,
+      "windowsPill: the monitor test must run before the walk stops",
+    );
+    // And the monitor has to travel with the probe, or the test has nothing to ask.
+    assert.match(
+      codeOf("windowsPill", "struct WindowProbe {"),
+      /monitor: rust_pill_shared::edge::MonitorRect/,
+      "windowsPill: the probe carries no monitor, so the callback cannot tell where the pill is",
+    );
+  });
+
   it("arms a drag from the move handler, not only from the frame tick", () => {
     // A press and release that both land inside one frame tick never reach
     // `tick_long_press`, and the release only runs the click predicate: a hand that

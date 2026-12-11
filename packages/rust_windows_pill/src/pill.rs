@@ -3640,7 +3640,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         // the monitor rect it was resolved against; both come from live geometry.
         // The pill itself goes with the probe: the walk uses it to skip a window
         // caught in a probe corner, which meets the probe without meeting the pill.
-        let window_rect = unsafe { foreground_window_at(probe, pill_rect) };
+        let window_rect = unsafe { foreground_window_at(probe, pill_rect, monitor_rect) };
         // The window half gets the full monitor rect: a window that merely touches the
         // monitor edge is a different question from the pill being pressed into it.
         state
@@ -3820,6 +3820,17 @@ struct WindowProbe {
     /// the one the pill is really touching. GTK and macOS already continue past it --
     /// [`rust_pill_shared::boundary::reaches_pill`] is the shared predicate.
     pill: rust_pill_shared::edge::MonitorRect,
+    /// The monitor the pill is on, so a candidate from another space is walked past
+    /// rather than answered for.
+    ///
+    /// `window_contact_only` rejects a window that shares no extent with this monitor
+    /// -- "geometry from another space or from a snapshot that has already been
+    /// superseded". But the walk stops at the first window that passes *its* tests, so
+    /// a window whose frame spans the pill while reaching outside the selected monitor
+    /// stopped the walk and then answered zero: an eligible window behind it was never
+    /// measured. On a 1920-wide seam this is the common case, because the window over
+    /// the pill starts at the seam and runs along the next monitor.
+    monitor: rust_pill_shared::edge::MonitorRect,
     /// The pill's own process. Every window of ours is skipped.
     own_pid: u32,
     /// The first window that answered, once one has, with the rectangle the
@@ -3853,9 +3864,16 @@ struct WindowProbe {
 /// used to be -- see [`rust_pill_shared::boundary::window_probe`]. A point only ever
 /// returned a window the pill already sat inside, so the approach response never
 /// started.
+///
+/// `monitor` is the rectangle the pill was resolved against, and a candidate that
+/// shares no extent with it is walked past. The contact maths rejects such a window
+/// too, so without this the walk stopped on one that could only answer zero and an
+/// eligible window behind it was never measured -- which is what crossing a seam
+/// looks like, since the window over the pill there starts at the seam.
 unsafe fn foreground_window_at(
     probe: (f64, f64, f64, f64),
     pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
     let (px, py, pw, ph) = probe;
     if !px.is_finite() || !py.is_finite() || !pw.is_finite() || !ph.is_finite() {
@@ -3866,6 +3884,7 @@ unsafe fn foreground_window_at(
     let mut probe = WindowProbe {
         probe,
         pill,
+        monitor,
         own_pid,
         found: None,
     };
@@ -3996,6 +4015,18 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
         (rect.bottom - rect.top) as f64,
     );
     if !rust_pill_shared::boundary::reaches_pill(probe.pill, candidate) {
+        return BOOL(1);
+    }
+    // And it has to be on the pill's monitor. A window that spans the pill while
+    // reaching past the selected monitor's edge is rejected by the contact maths
+    // anyway, so answering for the boundary here only hid the window behind it -- and
+    // crossing a seam is exactly when it happens.
+    let m = probe.monitor;
+    let off_monitor = candidate.right() <= m.x
+        || candidate.x >= m.right()
+        || candidate.bottom() <= m.y
+        || candidate.y >= m.bottom();
+    if off_monitor {
         return BOOL(1);
     }
     // A window whose class cannot be read is not a boundary. Returning `FALSE` here
