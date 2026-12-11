@@ -249,6 +249,7 @@ describe("HomePage activity heatmap stability across window drag and focus", () 
     )!;
     mocks.listActivity.mockClear();
     mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
 
     await act(async () => {
       handle.dispatchEvent(
@@ -276,6 +277,7 @@ describe("HomePage activity heatmap stability across window drag and focus", () 
     expect(mocks.window.startDragging).toHaveBeenCalledTimes(1);
     expect(mocks.listActivity).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.listTranscriptions).not.toHaveBeenCalled();
     expect(getAppState().home.dailyActivityStatus).toBe("success");
     expect(
       container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
@@ -372,6 +374,8 @@ describe("HomePage activity heatmap stability across window drag and focus", () 
       '[data-testid="drag-handle"]',
     )!;
     mocks.listActivity.mockClear();
+    mocks.refresh.mockClear();
+    mocks.listTranscriptions.mockClear();
 
     await act(async () => {
       handle.dispatchEvent(
@@ -397,6 +401,8 @@ describe("HomePage activity heatmap stability across window drag and focus", () 
 
     expect(mocks.window.startDragging).toHaveBeenCalledTimes(1);
     expect(mocks.listActivity).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.listTranscriptions).not.toHaveBeenCalled();
     expect(
       container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
     ).toBeNull();

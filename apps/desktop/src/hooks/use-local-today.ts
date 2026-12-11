@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { toLocalDateKey } from "../utils/date.utils";
+import { subscribeToDesktopResume } from "../utils/desktop-lifecycle";
 
 const atLocalNoon = (date: Date): Date => {
   const noon = new Date(date);
@@ -46,6 +47,7 @@ export const useLocalToday = (): Date => {
     refreshToday();
     window.addEventListener("focus", refreshToday);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    const unsubscribeResume = subscribeToDesktopResume(refreshToday);
 
     return () => {
       if (timer !== undefined) {
@@ -53,6 +55,7 @@ export const useLocalToday = (): Date => {
       }
       window.removeEventListener("focus", refreshToday);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      unsubscribeResume();
     };
   }, []);
 

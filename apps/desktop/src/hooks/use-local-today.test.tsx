@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../test/helpers/jsdom-ui-harness";
 import { toLocalDateKey } from "../utils/date.utils";
+import { notifyDesktopResume } from "../utils/desktop-lifecycle";
 import { useLocalToday } from "./use-local-today";
 
 ensureUiHarness();
@@ -45,5 +46,11 @@ describe("useLocalToday", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(container.textContent).toBe("2026-10-10");
+
+    vi.setSystemTime(new Date(2026, 9, 11, 8, 30));
+    await act(async () => {
+      notifyDesktopResume("native");
+    });
+    expect(container.textContent).toBe("2026-10-11");
   });
 });
