@@ -12,6 +12,8 @@
 //!
 //! Interaction keeps the undeformed layout rectangle, independently of the painted
 //! silhouette. Boundary deformation changes neither hit geometry nor saved placement.
+//! Reduced motion keeps static contact indication for borders and rings while removing
+//! the elastic silhouette changes.
 //!
 //! The platforms differ only in where the window rectangle comes from and whether
 //! they can supply one. A platform that cannot -- Wayland owns placement and exposes

@@ -20,8 +20,8 @@
 //! it but does not cap it.
 //!
 //! Long frames integrate in substeps of at most [`SUBSTEP`], which keeps the
-//! curve close to frame-rate independent: one long frame lands within a
-//! fraction of a percent of the same time split into substep-sized frames.
+//! curve close to frame-rate independent for steps within the clamp: such a frame
+//! lands within a fraction of a percent of the same time split into substep-sized frames.
 //! Splits that divide the substep evenly agree bit for bit. Stall-sized steps
 //! clamp to [`MAX_DT`] first, so a sleep or display change cannot teleport a
 //! transition.

@@ -56,21 +56,10 @@ silent while window edges still reported.
 
 ## Consequences
 
-The composition lives in the shared crate and every adapter calls it, so a pill
-cannot behave differently between GTK, Windows and macOS on the same geometry. The
-adapters differ only in where the pressure comes from -- each already had the pill
-rectangle and the monitor rect in scope for the window query.
-
-*Equal inputs* is the operative phrase, and it is worth being exact about what it
-does not promise. The rule is shared; the moment each adapter measures is not. GTK
-reads screen-edge pressure inside the frame tick, so a press shows on the frame it
-happens. Windows and macOS compose it on the throttled window poll
-(`BoundaryRig::is_due`), so the same drag can show a press on GTK a frame or a poll
-interval before the other two report it. That is a timing difference in delivery,
-not a disagreement about the answer: hand all three the same contact and the same
-pressure and they compose identically, which is what this record is about. Reading
-the three side by side and finding one a beat behind is expected; finding one
-choosing the *other* axis is not.
+The composition lives in the shared crate, so identical contact inputs resolve to
+the same selected boundary on GTK, Windows and macOS. Input geometry and timing
+remain platform-owned. Each adapter caches the application-window measurement and
+recomposes screen-edge pressure on its frame path; the window query is throttled.
 
 An axis can only carry one boundary's shape at a time, so a pill wedged into a
 corner shows the window's press on one axis and the desk's on the other rather than
@@ -94,8 +83,7 @@ window measurement for up to one interval. The window half is therefore up to on
 interval late on every platform, which is why it is the half that answers "did the pill
 meet something" rather than the half that answers "is it being pressed into it".
 
-The screen-edge half is on the frame clock on all three. It is local arithmetic against a
-work-area rectangle the frame already holds, and it is the half a press lands on: 100 ms
-of held latency would swallow a flick into the taskbar and back. Each platform caches the
-window measurement and recomposes the edge beside it every frame, so the gated half is a
-latency on the window half only and never on the geometry a press is measured against.
+The screen-edge half is recomposed on each adapter's frame path. It is local arithmetic
+against the work-area data the adapter holds; the window query remains gated. The frame
+path does not guarantee native event scheduling or a particular latency, which require
+platform runtime verification.
