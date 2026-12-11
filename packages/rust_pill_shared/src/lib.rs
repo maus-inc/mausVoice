@@ -2072,6 +2072,13 @@ pub fn may_still_arm_a_drag(arm: PressArm) -> bool {
     arm == PressArm::Eligible
 }
 
+/// Whether a held press should advertise a drag with a closed-hand cursor.
+/// An active drag owns the pointer; an unarmed press can promise a drag only
+/// while its original offer and current ability to arm both remain valid.
+pub fn held_drag_cursor(dragging: bool, pending: bool, arm: PressArm, available: bool) -> bool {
+    dragging || (pending && may_still_arm_a_drag(arm) && available)
+}
+
 /// Whether a press that the tick can no longer drag is a gesture to cancel.
 ///
 /// The tick that finds the pill undraggable used to cancel unconditionally, which
@@ -3369,6 +3376,28 @@ mod tests {
             assert!(p >= prev - 1e-12, "regressed at t={t}: {p} < {prev}");
             prev = p;
         }
+    }
+
+    #[test]
+    fn held_cursor_follows_the_press_offer_and_the_live_gesture() {
+        use PressArm::{ClickOnly, Eligible, NotOnBody};
+        assert!(held_drag_cursor(false, true, Eligible, true));
+        assert!(!held_drag_cursor(false, true, Eligible, false));
+        assert!(
+            !held_drag_cursor(false, false, Eligible, true),
+            "a refused press cannot arm again"
+        );
+        for arm in [ClickOnly, NotOnBody] {
+            assert!(
+                !held_drag_cursor(false, true, arm, true),
+                "a later idle phase cannot offer a drag to this press"
+            );
+            assert!(!held_drag_cursor(false, true, arm, false));
+        }
+        assert!(
+            held_drag_cursor(true, false, Eligible, false),
+            "an active drag retains ownership even if availability changes"
+        );
     }
 
     #[test]

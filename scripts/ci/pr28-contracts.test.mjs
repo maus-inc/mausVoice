@@ -5821,6 +5821,32 @@ describe("native gesture adapter contracts", () => {
     assert.match(dispatch, /if changed \{ ctx\.state\.stale\.set\(true\); \}/);
   });
 
+  it("uses gesture-owned held cursor eligibility on every platform", () => {
+    for (const [name, marker] of [
+      ["gtkInput", "fn refresh_drag_cursor("],
+      ["macApp", "fn set_drag_cursor("],
+      ["windowsPill", "fn cursor_at("],
+    ]) {
+      assert.match(
+        codeOf(name, marker),
+        /rust_pill_shared::held_drag_cursor\(\s*state\.dragging\.get\(\),\s*state\.long_press_active\.get\(\),\s*state\.press_arm\.get\(\),\s*(?:drag_is_available|drag_available)\(state\),?\s*\)/,
+        `${name}: the cursor must use both the original press and its current ownership`,
+      );
+    }
+    assert.match(
+      codeOf("gtkInput", "fn refresh_drag_cursor("),
+      /set_drag_cursor\([^;]*state\.pointer_down\.get\(\),\s*rust_pill_shared::held_drag_cursor\(/,
+    );
+    assert.match(
+      codeOf("macApp", "fn set_drag_cursor("),
+      /if state\.pointer_down\.get\(\) \{ if held_can_drag \{/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn cursor_at("),
+      /return if rust_pill_shared::held_drag_cursor\(/,
+    );
+  });
+
   it("uses the tested cursor-cache transition when applying the GTK cursor", () => {
     assert.match(
       codeOf("gtkInput", "fn set_drag_cursor("),

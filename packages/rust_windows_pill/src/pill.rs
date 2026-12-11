@@ -521,10 +521,15 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
     // ...unless the press cannot move anything. Recording, a transcript under review
     // and the assistant panel all refuse the drag, and a press on the body there still
     // sets `pointer_down` -- so the held arm alone promised a move the gesture would
-    // not perform. `dragging` says the gesture actually armed; before that, the cursor
-    // asks the same question the press does.
+    // not perform. The shared rule requires the original offer, current ability and
+    // a pending hold, unless the drag has already armed.
     if state.pointer_down.get() {
-        return if state.dragging.get() || drag_available(state) {
+        return if rust_pill_shared::held_drag_cursor(
+            state.dragging.get(),
+            state.long_press_active.get(),
+            state.press_arm.get(),
+            drag_available(state),
+        ) {
             IDC_SIZEALL
         } else {
             IDC_ARROW
@@ -5802,6 +5807,8 @@ mod interaction_tests {
         // The state a plain click leaves behind when `end_drag` runs: still held, and on
         // the body, so the held arm would answer `IDC_SIZEALL`.
         state.pointer_down.set(true);
+        state.long_press_active.set(true);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
         assert!(
             drag_available(&state),
             "the fixture must look draggable, or the held arm is not the one being excluded"
@@ -5823,6 +5830,25 @@ mod interaction_tests {
             state.pointer_down.get(),
             "restoring the flag is what keeps a live gesture live"
         );
+    }
+
+    #[test]
+    fn a_held_cursor_follows_the_original_offer_and_live_ownership() {
+        let state = initial_state(None, None, None, None);
+        state.pointer_down.set(true);
+        state.long_press_active.set(true);
+        // This point is intentionally off body: a click-only press does not turn
+        // into a drag by leaving the body or by returning to the idle phase.
+        let (x, y) = (10.0, 10.0);
+        state.press_arm.set(rust_pill_shared::PressArm::ClickOnly);
+        assert_eq!(unsafe { cursor_at(&state, x, y) }, IDC_ARROW);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+        assert_eq!(unsafe { cursor_at(&state, x, y) }, IDC_SIZEALL);
+        state.long_press_active.set(false);
+        assert_eq!(unsafe { cursor_at(&state, x, y) }, IDC_ARROW);
+        state.dragging.set(true);
+        state.phase.set(Phase::Recording);
+        assert_eq!(unsafe { cursor_at(&state, x, y) }, IDC_SIZEALL);
     }
 
     /// A press may only become a drag from the idle, unowned body.

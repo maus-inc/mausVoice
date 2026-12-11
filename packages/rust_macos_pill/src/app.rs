@@ -745,12 +745,6 @@ extern "C" fn mouse_entered(this: &Object, _sel: Sel, event: id) {
     });
 }
 
-/// Names the cursor for a pointer position in view coordinates. The pill body
-/// is a drag handle, so the hand is open over it, closed for the whole of a
-/// held gesture (the pointer routinely leaves the body once the window is
-/// moving under it), and the arrow elsewhere in the (rectangular, partly
-/// transparent) window.
-///
 /// Re-settle the pointer over a pill that no longer owns it.
 ///
 /// `set_drag_cursor` only runs when the pointer moves or crosses the tracking area,
@@ -800,8 +794,18 @@ unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
     // gesture would not perform.
     let draggable = drag_available(state);
     let on_body = input::is_on_pill_at(state, x, y);
-    let cursor: id = if state.pointer_down.get() && (draggable || !on_body) {
-        msg_send![class!(NSCursor), closedHandCursor]
+    let held_can_drag = rust_pill_shared::held_drag_cursor(
+        state.dragging.get(),
+        state.long_press_active.get(),
+        state.press_arm.get(),
+        drag_available(state),
+    );
+    let cursor: id = if state.pointer_down.get() {
+        if held_can_drag {
+            msg_send![class!(NSCursor), closedHandCursor]
+        } else {
+            msg_send![class!(NSCursor), arrowCursor]
+        }
     } else if on_body && draggable {
         msg_send![class!(NSCursor), openHandCursor]
     } else {

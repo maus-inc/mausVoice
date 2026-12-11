@@ -116,14 +116,19 @@ needs a design and regression test; the passing suite does not close it.
 
 ## Unresolved held-cursor policy
 
-GTK and macOS currently use current drag availability and pointer location to
-select the held hand, including an off-body hand for a click-only press. Windows
-uses current availability or active dragging. `PressArm` instead records whether
-the original press was offered a drag; an availability change can therefore
-make these cursor choices disagree with the actual gesture. The desired behavior
-on availability loss and on off-body click-only presses needs a platform-level
-policy and tests before this can be called consistent. The current GTK cursor
-unit tests intentionally assert the existing off-body behavior, not parity.
+The event-time cursor policy now uses the same ownership rule on all three
+platforms: an active drag keeps its hand, while a pending press needs its original
+`PressArm::Eligible`, a live hold and current drag availability. A click-only press
+cannot acquire a drag affordance by moving off the body or by the phase changing.
+The shared behavior test exercises each term; each adapter has a source-wiring
+contract and GTK has a cursor-choice matrix. Removing any shared term or bypassing
+each adapter's helper failed those checks. Windows and macOS were cross-compiled,
+not run natively.
+
+This does **not** yet prove that a stationary native cursor is refreshed at the
+instant availability changes. The cursor selectors run on pointer events and on
+some cancellation paths; that scheduling and safe refresh ownership still need
+platform runtime investigation.
 
 ## Review 6171938910: first fourteen findings
 
@@ -187,7 +192,7 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6188088335-7` | Reset clears `boundary_window` before resetting the rig; `bf28aec4` also handles stale cache on re-home. |
 | `6188088335-8` | GTK marks a name change stale; `cf268b86` additionally fixes count-only selector visibility changes on GTK and macOS, with a GTK owner-thread regression and macOS source contract. Windows already dirties each IPC message. |
 | `6188088335-9` | `18a1fa9f` records the default cursor when a theme lookup fails. The no-theme and retry sequence is tested through the production cache transition; reverting the transition or bypassing its call failed. No native cursor-theme run was available. |
-| `6188088335-10` | Current availability gates the GTK body affordance and existing active drags keep their hand. Press-time eligibility and off-body click-only cursor parity remain unresolved as described above; this is not a complete platform-policy disposition. |
+| `6188088335-10` | Event-time selection now follows press-time eligibility, pending hold, current availability and active-drag ownership on all three platforms. Stationary cursor refresh and native behavior remain unverified as described above. |
 | `6188088335-11` | macOS reset and forget call `settle_cursor` after cancellation rather than normal drop persistence. This is source/cross-target evidence, not an AppKit runtime test. |
 | `6188088335-12` | `5f8a28e8` selects the held sample by gesture presence, including zero, and clears samples at macOS and Windows gesture boundaries. The shared regression failed when zero was treated as missing; each native wiring mutation failed its contract. Cancels also clear samples. Native event scheduling remains unverified. |
 | `6188088335-13` | macOS caches window contact but composes screen contact in each `tick_spatial_feedback` frame outside the poll gate; this is source evidence, not a measured latency guarantee. |
