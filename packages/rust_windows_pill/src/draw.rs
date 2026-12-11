@@ -224,32 +224,6 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let (bx, by, bw, bh, fill) = paint.cols();
 
     gfx.fill_contour(&plan.outline, fill);
-    // The border follows the silhouette inset by half a pixel, so a dented pill gets
-    // an even outline rather than a rounded rectangle drawn over a shape that gave way.
-    gfx.stroke_contour(
-        &plan.outline.inset(0.5),
-        [
-            1.0,
-            1.0,
-            1.0,
-            (BORDER_ALPHA * transform.border_lift()).min(1.0),
-        ],
-        1.0,
-    );
-
-    // The ring's stroke width is constant and its alpha carries the depth: a width
-    // that grew with the contact read as a second border appearing, and 1.5px is
-    // half again as heavy as the 1px outline it sits inside.
-    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
-    if ring_alpha > 0.0 {
-        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
-        gfx.stroke_contour(
-            &plan.outline.inset(ring / 2.0 + 1.0),
-            [1.0, 1.0, 1.0, ring_alpha.min(1.0)],
-            ring,
-        );
-    }
-
     // Everything inside the pill follows the dented body, not the laid-out rect.
     // Painting the content into `rx..rx+pill_w` while the body has moved spills it
     // outside its own outline -- a sliver of waveform hanging past the pressed edge
@@ -285,6 +259,39 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         _ => {}
     }
     gfx.restore();
+
+    // The outline and the contact ring are painted *after* the interior, which is what
+    // macOS has always done. Before it, the 0.9-alpha edge gradient the recording, pause
+    // and loading paths lay over the outer 18% dimmed the very cue those paths are
+    // supposed to show -- including under reduced motion, where the contact ring is the
+    // only feedback the press gets. The body fill stays before the content, because the
+    // content is painted into it.
+    //
+    // The border follows the silhouette inset by half a pixel, so a dented pill gets
+    // an even outline rather than a rounded rectangle drawn over a shape that gave way.
+    gfx.stroke_contour(
+        &plan.outline.inset(0.5),
+        [
+            1.0,
+            1.0,
+            1.0,
+            (BORDER_ALPHA * transform.border_lift()).min(1.0),
+        ],
+        1.0,
+    );
+
+    // The ring's stroke width is constant and its alpha carries the depth: a width
+    // that grew with the contact read as a second border appearing, and 1.5px is
+    // half again as heavy as the 1px outline it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        gfx.stroke_contour(
+            &plan.outline.inset(ring / 2.0 + 1.0),
+            [1.0, 1.0, 1.0, ring_alpha.min(1.0)],
+            ring,
+        );
+    }
 
     // The click region is the body: what was painted, and nothing else. The
     // laid-out rect kept a strip that is no longer drawn looking clickable while

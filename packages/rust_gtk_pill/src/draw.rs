@@ -293,31 +293,6 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // and the border both walk the contour rather than a rounded rectangle: a shape
     // that gives way with a rectangular border drawn over it reads as a rectangle
     // moving inside a rectangle.
-    let border = inset_outline(&plan.outline, 0.5);
-    trace_contour(cr, &border);
-    cr.set_source_rgba(
-        1.0,
-        1.0,
-        1.0,
-        (BORDER_ALPHA * transform.border_lift()).min(1.0),
-    );
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
-
-    // The ring's stroke width is constant and its *alpha* carries the depth. A
-    // width that grew with the contact made the ring read as a second border
-    // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
-    // at full contact was half again as heavy as the shape it sits inside.
-    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
-    if ring_alpha > 0.0 {
-        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
-        let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
-        trace_contour(cr, &ring_outline);
-        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
-        cr.set_line_width(ring);
-        let _ = cr.stroke();
-    }
-
     // Everything inside the pill follows the dented body, not the laid-out rect.
     // Painting the content into `rx..rx+pill_w` while the body had moved would spill
     // the waveform, the gradient and the loading dots outside their own outline --
@@ -358,6 +333,41 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
         _ => {}
     }
     cr.restore().ok();
+
+    // The outline and the contact ring are painted *after* the interior, which is what
+    // macOS has always done. Before it, the 0.9-alpha edge gradient the recording, pause
+    // and loading paths lay over the outer 18% dimmed the very cue those paths exist to
+    // show -- including under reduced motion, where the contact ring is the only
+    // feedback the press gets. The body fill stays before the content, because the
+    // content is painted into it.
+    //
+    // The outline follows the silhouette inset by half a pixel, so the border is an
+    // even thickness on a dented pill instead of a rounded rectangle drawn over a
+    // shape that gives way.
+    let border = inset_outline(&plan.outline, 0.5);
+    trace_contour(cr, &border);
+    cr.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * transform.border_lift()).min(1.0),
+    );
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+
+    // The ring's stroke width is constant and its *alpha* carries the depth. A
+    // width that grew with the contact made the ring read as a second border
+    // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
+    // at full contact was half again as heavy as the shape it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
+        trace_contour(cr, &ring_outline);
+        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        cr.set_line_width(ring);
+        let _ = cr.stroke();
+    }
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 
