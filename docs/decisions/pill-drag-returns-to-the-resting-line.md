@@ -1,4 +1,4 @@
-# A held drag may reach the floor, and a spring returns it to the resting line
+# A held drag may reach the floor; release returns it to the resting line
 
 Date: 2026-12-01
 Status: accepted
@@ -27,7 +27,7 @@ through `reach * tanh(t / reach)` with `reach = EDGE_REST_GAP - EDGE_DRAG_FLOOR`
 so the map leaves the line with unit slope and approaches the floor without
 touching it; a pointer on the boundary puts the window 6.22px out.
 `edge::rest_point` is the clamped origin moved onto the line of every exposed
-edge, and it is the settle target and the target of the return.
+edge, and it is the settle target.
 
 Both gaps are conditional on there being room for them. An axis needs one gap
 per exposed side -- `2 * EDGE_REST_GAP` when both are desk edges, one when
@@ -41,41 +41,18 @@ gap at all. A pill that reaches the edge of a small work area is therefore
 correct behaviour, not a regression: verify the gaps on a display with room
 to spare.
 
-The return is a spring on an additive displacement, never on the window position.
-`DragController` carries `edge_x`/`edge_y` between the two maps, integrated by the
-critically damped `spring_integrate` at stiffness 140: the travel is under six
-pixels, so a spring sized for a longer motion covers it in a few frames and reads
-as a correction. The target is zero until the pointer stays inside the stillness
-disc for `EDGE_DWELL` 0.16s; then it becomes the distance to the resting line and
-the window eases 6.22px to 12px without crossing. Leaving the disc returns the target
-to zero and the displacement decays instead of snapping. The displacement is clamped
-at zero, so it can only move the window away from the boundary.
-
-Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to
-rest at, not a speed: a rattle stays inside it. A hand moving at about 6px/s crosses
-the disc at roughly 0.167s, just after the 0.16s dwell, so the two are close enough
-that a fast tick or a slow hand decides which happens first -- which is exactly why
-the rule is the disc and the dwell rather than a speed threshold quoted as if it
-settled the question. A release starts the settle from
-the window's own velocity, so releasing during a return continues it rather than
-stopping the window and drawing the travel again from rest.
-
-Rejected: a spring on the window position, because a spring that tracks the
-pointer lags it by `2 * zeta * v / omega`, which is the animated direct
-manipulation `engineering/motion-design.md` forbids. Rejected: keeping the 5%
-band, because a window that moves 23px on its own under a still cursor is not a
-magnet. The displacement velocity *is* folded into the release, but only as a bounded
-launch: `end_drag` adds `edge_vx`/`edge_vy` to the pointer's velocity so a release
-that interrupts a return carries it into the settle instead of stopping the window
-dead and starting the same travel again from rest, and `track_settle` then bounds
-that launch against the distance remaining to the cap. An unbounded fold is the
-rejected version -- it overshoots the resting line, which is what the bound exists
-to prevent.
+Issue #428 requires direct held manipulation. An earlier version of this decision
+introduced a dwell-triggered positional spring on an additive displacement. That
+still moved the native window under a stationary pointer and left a trailing offset
+when moving away, so the displacement spring has been removed. While held, the
+controller applies only the position-dependent drag map; a stationary pointer
+therefore produces a stationary window. A release uses the existing bounded
+critically damped settle toward the resting map. Reduced motion snaps the release.
 
 ## Consequences
 
 The last twelve pixels of hand travel now move the window 5.78px, and a release
-or a dwell brings it back to the line. The band depth, its cubic and the 23.4px
+brings it back to the line. The band depth, its cubic and the 23.4px
 grab offset are gone from the code.
 
 The footprint that decides where a dropped pill lands is the deflated one. The
@@ -96,7 +73,9 @@ spends the band, leaving the release 4px to travel, which reads as a snap.
 `edge_release_approaches_the_mapped_target_without_timeout_rebound` drives a
 release at 30, 60 and 144Hz with the pointer still and moving and with reduced
 motion on, `reduced_motion_snaps_instead_of_gliding` pins the free settle and
-`the_return_is_slow_enough_to_read` pins the frame-to-frame bound.
+`a_stationary_pointer_does_not_move_a_held_pill_at_any_edge` checks that holding
+at every side causes no drift. `opening_an_edge_to_a_seam_restores_the_direct_map`
+checks all four open seams after a hold.
 
 None of these is a capture. `docs/visual-verification/pill-harness.md` records
 what a capture can and cannot settle: the frames can hold a shape for a few

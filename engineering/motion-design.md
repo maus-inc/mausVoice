@@ -157,35 +157,11 @@ middle.) Footprint-adjusted means the pill's own extent is already subtracted, s
 is the range the pill's _origin_ may occupy, not the work area itself -- applying the
 pill's width to the check a second time is the easy mistake here.
 
-The return is the only spring in the held path, and it runs on a displacement between
-the two maps, never on the window position. Stiffness 140, critically damped, slower
-than Material 3's slow-spatial spring on purpose. Its target is zero until the pointer
-stays inside the stillness disc for `EDGE_DWELL` 0.16s; then the target becomes the
-distance to the resting line and the window eases there in 0.77s of travel. Leaving
-the disc zeroes the target, so the displacement decays instead of snapping. A stiffer spring covers the
-same distance in fewer frames and reads as a correction rather than motion.
-
-Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
-at, not a speed: a rattling hand stays inside it and the return runs once. Movement and the dwell do different jobs, which is worth
-keeping straight. Leaving the disc _before_ `EDGE_DWELL` 0.16s expires **prevents** the
-return from starting at all: the target is still zero until the dwell is up. Leaving it
-_after_ the dwell **cancels** a return already running. Both are the same stillness test,
-and neither is a speed threshold. The window for prevention is much narrower than it
-sounds. Two frames of motion is nothing -- at 60Hz
-a pointer moving 6px/s travels 0.2px in two frames. The number that matters is when it
-crosses the radius, and it has two terms that point opposite ways: 1px at 6px/s takes
-about 0.167s, which is _just longer_ than the 0.16s dwell, so at that speed the dwell
-expires before the pointer leaves the disc -- but the return only starts if a frame
-happens to land in the narrow interval between those two instants. At a 30ms tick the
-6px/s pointer is still inside at 150ms and outside by 180ms, so whether a tick observes
-the expired dwell with the pointer still inside decides it. Say the return _can_ start
-there, rather than that it does. Below roughly 6.2px/s the pointer need never leave
-before the dwell expires at all, and a return that is running is cancelled by the
-_leaving_ whenever it comes. The disc and the dwell are the whole test; there is no
-speed threshold to reason about. A release uses the settle
-spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
-velocity, so a release mid-return continues it. Reduced motion places both maps
-directly, with no spring in the held path and no glide on release.
+There is no positional spring while held: a stationary pointer leaves the native
+window stationary, and moving into free space tracks the grab offset immediately.
+The position-dependent edge map still constrains exposed edges, but open seams do
+not resist. On release, the bounded critically damped settle at
+`SETTLE_STIFFNESS` 220 moves toward `rest_point`. Reduced motion snaps the release.
 
 `node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
 drives a drag with real pointer events on a headless display, which covers the
@@ -203,7 +179,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
-- [ ] A free drag with no residual edge displacement tracks the pointer 1:1; after a dwell, the return may decay outside the edge band. Any spring runs on a displacement rather than on the window position
+- [ ] Held drags track the grab offset directly outside exposed-edge constraints; only release settling moves the native window with a spring
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion

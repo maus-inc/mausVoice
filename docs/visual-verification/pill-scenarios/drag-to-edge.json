@@ -1,6 +1,6 @@
 {
   "name": "pill-drag-to-edge",
-  "description": "Drag the pill into the left edge and let go: the grab inflate, the dwell on the boundary, and the return to the resting line, with the cursor in frame.",
+  "description": "Drag the pill into the left edge and let go: the grab inflate, the hold at the boundary, and the release settle to the resting line, with the cursor in frame.",
   "screen": {
     "width": 1280,
     "height": 800

@@ -1134,8 +1134,8 @@ const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
  *
  * The defaults are the gesture the docs describe by hand: press the pill's body,
  * hold past the 0.45s long press so the drag arms by the hold, travel at about
- * the speed a hand does, dwell on the boundary so the edge spring can take the
- * pill onto the line, then let go. A `pressHoldMs` below the long press is not a
+ * the speed a hand does, hold briefly at the boundary, then let go so release
+ * settling can move the pill to the resting line. A `pressHoldMs` below the long press is not a
  * click on its own: the first travel step crosses `DRAG_SLOP`, which arms the
  * drag too.
  */
@@ -1218,9 +1218,7 @@ const runDrag = async (drag) => {
       if (index === 1) travelAtWall = Date.now();
       await sleep(moveMs / segments);
     }
-    // Still, on the boundary: the edge spring takes the pill onto the line only
-    // after the pointer has been quiet for the dwell, so the release has to land
-    // after it.
+    // Hold still at the boundary before releasing; this also exposes held drift.
     await sleep(dwellMs);
   } catch (error) {
     gestureError = error;

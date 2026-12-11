@@ -181,9 +181,9 @@ releases with `xdotool` on the display it is capturing.
 `700`/`300`/`220`/`900`. A press becomes a drag on movement past `DRAG_SLOP` as
 well as on the hold, so `pressHoldMs` only has to clear the 0.45s long press when
 the step is testing hold-based arming: a step that travels further than 8px arms
-the drag on its own, which is what `pressHoldMs: 0` relies on. `dwellMs` has to
-clear `EDGE_DWELL`, 0.16s of stillness, or the release lands before the return
-starts. On failure the harness attempts to release the button and retries during
+the drag on its own, which is what `pressHoldMs: 0` relies on. `dwellMs` is a
+stationary hold before release; it does not trigger positional motion. Release
+starts the settle. On failure the harness attempts to release the button and retries during
 exit if it still tracks a held button. A failed release command cannot confirm the
 button is up; a confirmed release or display shutdown is needed for that guarantee.
 
