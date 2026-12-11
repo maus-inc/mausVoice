@@ -2250,6 +2250,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("resets the Windows release latch for every new press, including controls", () => {
+    const press = codeOf("windowsPill", "fn on_wm_lbuttondown(");
+    const body = press.indexOf("if input::is_on_pill_at(");
+    assert.ok(body > 0, "body hit test must exist");
+    for (const field of ["release_decided", "release_was_dragging"]) {
+      const reset = press.indexOf(`state.${field}.set(false)`);
+      assert.ok(
+        reset >= 0 && reset < body,
+        `${field} must reset before the body test`,
+      );
+    }
+  });
+
   it("answers a Windows press with the same guard the other two backends use", () => {
     // The Windows hold tick tested `assistant_active` alone, so a transcript under
     // review -- which owns the panel with no assistant session open -- was the one

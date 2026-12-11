@@ -677,6 +677,10 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             state.drag_cancelled.set(false);
             state.press_began_on_body.set(false);
             state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
+            // A fresh press supersedes a release decision left by a gesture whose
+            // button-up was lost. Controls need this reset as much as the body.
+            state.release_decided.set(false);
+            state.release_was_dragging.set(false);
             // Start long-press tracking if clicking on the pill body. The hit test
             // is laid out on the fixed canvas, so the press takes the same mapping
             // the renderer does; the stored press point stays in window pixels,
@@ -688,11 +692,6 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 }
                 state.pointer_down.set(true);
                 state.press_began_on_body.set(true);
-                // A new gesture supersedes the previous release's latch. Left standing
-                // from a drag whose release never arrived, it would make a release of
-                // *this* press read as the end of that drag and refuse the click.
-                state.release_decided.set(false);
-                state.release_was_dragging.set(false);
                 // Whether this press could have dragged when it began. The tick that
                 // discovers the pill became undraggable reads it, so a click that was
                 // never a drag -- the one that stops a take -- is not refused as one.

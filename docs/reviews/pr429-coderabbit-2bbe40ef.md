@@ -83,4 +83,10 @@ synthetic numbering. These assessments do not cover the whole review body.
 | `7636419855-24` — GIF end-code width | Fixed locally: a de Bruijn byte sequence reproduced the exact 8,445-index byte-aligned missing end code, while adjacent lengths round-tripped. The encoder now widens the end code when the last data code advances the decoder's table. The focused suite passes; lengths 1–20,000 round-tripped, and Pillow independently decoded a GIF built from the 8,445-index stream with all indices matching. |
 | `7636419855-25` — old frames after a shorter capture | Addressed locally for the documented recorders: they clear their numbered prefix before writing, and `framesIn` requires exactly the configured count. Different recorder timelines can still collide when deliberately sharing a capture directory, as noted above. |
 | `7636419855-26` — GIF duration | Addressed locally: `captureDelays` uses cumulative rounding and the regression checks a 60 Hz decimated timeline and the emitted GIF delays. |
-| `7636419855-27` — zero-padded filenames | Addressed locally: `framesIn` returns actual disk names and its tests include `000.bgra` and `edge000.bgra`. |
+| `7636419855-27` — zero-padded filenames | Addressed locally: `framesIn` requires and returns the recorders' canonical three-digit names; its tests include `000.bgra` and `edge000.bgra`. |
+
+| Finding | Assessment |
+|---|---|
+| `7636419855-0` — Windows release latch on control presses | Fixed locally by resetting both release latches on every new press before the body hit test, not during capture loss or between fallback and queued release. A source contract failed before the change and passes afterward (235 contracts); Windows MSVC cross-target Clippy passes. Actual capture-loss behavior on Windows remains unverified. |
+
+The fully paginated comments and reviews were refreshed again after these records appeared: 116 issue comments, 806 inline comments and 598 reviews, with no additional changed records relative to the prior refresh. The bot monitor still had not observed an explicit full-review completion message; the submitted review above is for remote `2bbe40ef`, not this local head.
