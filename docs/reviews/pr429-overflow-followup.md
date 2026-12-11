@@ -136,10 +136,12 @@ contract and GTK has a cursor-choice matrix. Removing any shared term or bypassi
 each adapter's helper failed those checks. Windows and macOS were cross-compiled,
 not run natively.
 
-This does **not** yet prove that a stationary native cursor is refreshed at the
-instant availability changes. The cursor selectors run on pointer events and on
-some cancellation paths; that scheduling and safe refresh ownership still need
-platform runtime investigation.
+GTK's frame path also clears its window-local cursor when a pending hold is
+refused without pointer motion. Its owner-thread transition test and frame-wiring
+contract each failed when their respective behavior was removed. macOS and Windows
+still need safe stationary-cursor refresh investigation: their cursor setters can
+change the global pointer, so a blind frame-tick update could affect another app.
+No native cursor scheduling was exercised on any platform.
 
 ## Review 6171938910: first fourteen findings
 
@@ -203,7 +205,7 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6188088335-7` | Reset clears `boundary_window` before resetting the rig; `bf28aec4` also handles stale cache on re-home. |
 | `6188088335-8` | GTK marks a name change stale; `cf268b86` additionally fixes count-only selector visibility changes on GTK and macOS, with a GTK owner-thread regression and macOS source contract. Windows already dirties each IPC message. |
 | `6188088335-9` | `18a1fa9f` records the default cursor when a theme lookup fails. The no-theme and retry sequence is tested through the production cache transition; reverting the transition or bypassing its call failed. No native cursor-theme run was available. |
-| `6188088335-10` | Event-time selection now follows press-time eligibility, pending hold, current availability and active-drag ownership on all three platforms. Stationary cursor refresh and native behavior remain unverified as described above. |
+| `6188088335-10` | Event-time selection follows press-time eligibility, pending hold, current availability and active-drag ownership on all three platforms. GTK clears its window cursor when a stationary pending hold is refused; other platforms and native behavior remain unverified as described above. |
 | `6188088335-11` | macOS reset and forget call `settle_cursor` after cancellation rather than normal drop persistence. This is source/cross-target evidence, not an AppKit runtime test. |
 | `6188088335-12` | `5f8a28e8` selects the held sample by gesture presence, including zero, and clears samples at macOS and Windows gesture boundaries. The shared regression failed when zero was treated as missing; each native wiring mutation failed its contract. Cancels also clear samples. Native event scheduling remains unverified. |
 | `6188088335-13` | macOS caches window contact but composes screen contact in each `tick_spatial_feedback` frame outside the poll gate; this is source evidence, not a measured latency guarantee. |

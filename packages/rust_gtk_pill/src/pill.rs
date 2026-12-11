@@ -538,6 +538,14 @@ fn on_quit(quit: &Rc<Cell<bool>>) {
 /// capture are parameters now, so the frame reads on its own.
 ///
 /// `ControlFlow::Break` ends the loop, which is how a `Quit` message stops it.
+/// Whether a hold just lost its drag offer without arming a drag.
+fn cancelled_hold_needs_cursor_reset(was_pending: bool, state: &PillState) -> bool {
+    was_pending
+        && !state.long_press_active.get()
+        && state.pointer_down.get()
+        && !state.dragging.get()
+}
+
 fn frame_tick(
     receiver: &Rc<RefCell<Receiver<InMessage>>>,
     state_tick: &Rc<PillState>,
@@ -566,7 +574,13 @@ fn frame_tick(
     // the drag controller share it, so a long frame slows everything
     // together instead of each measuring a different slice.
     let dt_tick = frame_dt();
+    let was_pending = state_tick.long_press_active.get();
     tick(state_tick, dt_tick);
+    if cancelled_hold_needs_cursor_reset(was_pending, state_tick) {
+        // This is a window-local cursor, so clearing it cannot change another
+        // application's pointer even if the hand left during the pending press.
+        release_drag_cursor(win_tick);
+    }
     tick_drag_frame(
         win_tick,
         state_tick,
@@ -2236,9 +2250,8 @@ fn end_gesture_latches(state: &PillState, gesture: ReleaseGesture) {
 /// leave it to the missed-release backstop, and that backstop returns early for
 /// exactly this case: `pointer_down` is already false, so there is nothing for it
 /// to catch and the closed hand stayed over the pill until the pointer moved.
-/// The frame tick does name the cursor every frame, but it declines while
-/// `pointer_down` is set, so a reset arriving mid-press is the window where
-/// nothing else would have fixed it.
+/// The held gesture's cursor is event-driven; without this cleanup a stationary
+/// pointer would not send the motion event that names it again.
 ///
 /// Deliberately not the whole of `clear_pointer_pin`: a reset has no drop to
 /// record, and running the drag teardown here is what `on_reset_position`
@@ -3856,6 +3869,37 @@ mod painted_deformation_tests {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).ok();
         std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
+    }
+
+    #[test]
+    fn a_refused_stationary_hold_needs_its_window_cursor_cleared() {
+        with_gtk(|| {
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+            state.long_press_active.set(true);
+            state.phase.set(Phase::Recording);
+            tick_long_press(&state, 0.016);
+            assert!(cancelled_hold_needs_cursor_reset(true, &state));
+            assert!(!cancelled_hold_needs_cursor_reset(false, &state));
+            state.dragging.set(true);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "arming keeps the closed hand"
+            );
+            state.dragging.set(false);
+            state.pointer_down.set(false);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "release handles its own cursor"
+            );
+            state.pointer_down.set(true);
+            state.long_press_active.set(true);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "a still-pending hold needs no reset"
+            );
+        });
     }
 
     #[test]

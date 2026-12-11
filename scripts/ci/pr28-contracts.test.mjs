@@ -5847,6 +5847,14 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("clears GTK's window cursor when a pending hold is refused without pointer motion", () => {
+    const frame = codeOf("gtkPill", "fn frame_tick(");
+    assert.match(
+      frame,
+      /let was_pending = state_tick\.long_press_active\.get\(\); tick\(state_tick, dt_tick\); if cancelled_hold_needs_cursor_reset\(was_pending, state_tick\) \{ release_drag_cursor\(win_tick\); \}/,
+    );
+  });
+
   it("uses the tested cursor-cache transition when applying the GTK cursor", () => {
     assert.match(
       codeOf("gtkInput", "fn set_drag_cursor("),
