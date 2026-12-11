@@ -505,6 +505,17 @@ impl PillState {
 rust_pill_shared::impl_ring_host!(
     PillState,
     SPRING_STIFFNESS,
+    /// The frame that clears the ring has to repaint.
+    ///
+    /// A Locate outline is a full outline on a settled, always-visible pill, and the
+    /// ring that draws it reaches alpha zero and stops moving -- at which point
+    /// nothing in `visible_motion_is_running` is true and `finish_frame` does not ask
+    /// for the frame that removes it. macOS left this as the trait's no-op default, so
+    /// the outline stayed painted. Windows raises its `dirty` flag here for the same
+    /// reason; `stale` is the flag macOS already has, and it is what the gate reads.
+    fn ring_cleared(&self) {
+        self.stale.set(true);
+    }
     fn reduced_motion(&self) -> bool {
         crate::app::reduced_motion()
     }
