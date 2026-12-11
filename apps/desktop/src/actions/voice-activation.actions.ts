@@ -6,7 +6,8 @@ import type {
   RecordedVoiceSample,
   VoiceActivationTestResult,
 } from "../repos/voice-activation.repo";
-import { getAppState } from "../store";
+import type { VoiceActivationRuntimeState } from "../state/voice-activation.state";
+import { getAppState, setAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
@@ -51,21 +52,41 @@ const isVoiceActivationEnabled = (): boolean =>
   voiceActivationPreferences()?.voiceActivationEnabled === true;
 
 /**
- * Pins the sidecar for as long as the worker runs, so a long silence cannot let
- * the idle dispose kill the process the worker posts segments to.
+ * The worker handles, read straight from the store so there is one owner for the
+ * sidecar lease, the URL the worker runs against, the restart queue and the
+ * start already in flight.
  */
-let activationLease: (() => void) | null = null;
+const runtimeState = (): VoiceActivationRuntimeState =>
+  getAppState().voiceActivationRuntime;
+
+const updateRuntimeState = (
+  patch: Partial<VoiceActivationRuntimeState>,
+): void => {
+  setAppState((state) => ({
+    voiceActivationRuntime: { ...state.voiceActivationRuntime, ...patch },
+  }));
+};
 
 /**
- * The sidecar URL the running worker was started with. The worker holds this
- * URL for its lifetime, so a sidecar replaced on a new port needs a restart to
- * pick up the new one.
+ * Pins the sidecar for as long as the worker runs, so a long silence cannot let
+ * the idle dispose kill the process the worker posts segments to. A lease
+ * already held is reused, and only the coalesced start calls this, so the check
+ * and the set cannot interleave with another acquire.
  */
-let activeSidecarUrl: string | null = null;
+const acquireActivationLease = async (): Promise<void> => {
+  if (runtimeState().leaseRelease) return;
+  const release =
+    await getLocalTranscriptionSidecarManager().acquireActivationLease();
+  updateRuntimeState({ leaseRelease: release });
+};
 
 const releaseActivationLease = (): void => {
-  activationLease?.();
-  activationLease = null;
+  const release = runtimeState().leaseRelease;
+  if (!release) return;
+  // Clear the slot before releasing, so the handle never looks live after a
+  // release that throws.
+  updateRuntimeState({ leaseRelease: null });
+  release();
 };
 
 type ActivationConfig = {
@@ -110,8 +131,6 @@ const rollbackVoiceActivation = async (): Promise<void> => {
  * Skip when the new phrases are invalid so a bad edit does not stop a working
  * worker.
  */
-let restartChain: Promise<void> = Promise.resolve();
-
 const restartVoiceActivationNow = async (): Promise<void> => {
   if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
@@ -135,8 +154,9 @@ const restartVoiceActivationNow = async (): Promise<void> => {
  * last queued restart arms the newest pair.
  */
 export const restartVoiceActivationIfEnabled = (): Promise<void> => {
-  const run = restartChain.then(restartVoiceActivationNow);
-  restartChain = run.catch(() => undefined);
+  const chain = runtimeState().restartChain ?? Promise.resolve();
+  const run = chain.then(restartVoiceActivationNow);
+  updateRuntimeState({ restartChain: run.catch(() => undefined) });
   return run;
 };
 
@@ -158,6 +178,7 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
       );
       return null;
     });
+  const activeSidecarUrl = runtimeState().sidecarUrl;
   if (!baseUrl || baseUrl === activeSidecarUrl) return;
   getLogger().warning(
     `Voice activation sidecar moved from ${activeSidecarUrl ?? "none"} to ${baseUrl}; restarting the worker`,
@@ -340,13 +361,12 @@ const prepareLocalModel = async (
 const startVoiceActivationInner = async (
   allowDownload: boolean,
 ): Promise<boolean> => {
-  const config = resolveActivationConfig();
-  if (!config) return false;
   try {
+    const config = resolveActivationConfig();
+    if (!config) return false;
     // Pin the sidecar before resolving its URL so it cannot idle-dispose
     // between prepare and start, leaving the worker on a dead port.
-    activationLease ??=
-      await getLocalTranscriptionSidecarManager().acquireActivationLease();
+    await acquireActivationLease();
     const prepared = await prepareLocalModel(allowDownload);
     // A disable may land while the sidecar URL resolves, so re-check before
     // start to avoid recognition beginning after the user turned it off.
@@ -375,7 +395,7 @@ const startVoiceActivationInner = async (
       releaseActivationLease();
       return false;
     }
-    activeSidecarUrl = prepared.sidecarUrl;
+    updateRuntimeState({ sidecarUrl: prepared.sidecarUrl });
     return true;
   } catch (error) {
     releaseActivationLease();
@@ -384,19 +404,19 @@ const startVoiceActivationInner = async (
   }
 };
 
-let startInFlight: Promise<boolean> | null = null;
-
 /**
  * Coalesces concurrent starts. Two callers that both saw no lease could each
  * acquire one and overwrite the slot, leaking the first, so a start already in
  * flight is shared instead of duplicated.
  */
 const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
-  if (startInFlight) return startInFlight;
-  startInFlight = startVoiceActivationInner(allowDownload).finally(() => {
-    startInFlight = null;
+  const inFlight = runtimeState().startInFlight;
+  if (inFlight) return inFlight;
+  const start = startVoiceActivationInner(allowDownload).finally(() => {
+    updateRuntimeState({ startInFlight: null });
   });
-  return startInFlight;
+  updateRuntimeState({ startInFlight: start });
+  return start;
 };
 
 /**
@@ -787,7 +807,7 @@ export const loadVoiceActivationSampleAudio = async (
 
 export const stopVoiceActivation = async (): Promise<void> => {
   releaseActivationLease();
-  activeSidecarUrl = null;
+  updateRuntimeState({ sidecarUrl: null });
   await getVoiceActivationRepo().stop();
 };
 

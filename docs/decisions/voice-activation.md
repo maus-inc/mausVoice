@@ -431,3 +431,20 @@ duration instead. Even with timestamps, word boundaries are approximate
 guard in `boundary.rs` absorbs the slack, so a trim clips a syllable at the edge
 rather than leaking the phrase. Hardware validation should measure how often the
 first or last dictated syllable is clipped on each model.
+
+## 2026-12-11: the worker handles live in the store
+
+The sidecar lease, the live sidecar URL, the restart queue and the start in
+flight moved out of module variables in `voice-activation.actions.ts` and into a
+`voiceActivationRuntime` slice of the app store. Three reasons drove it.
+
+- One owner. A second caller could overwrite the lease slot and leak the first
+  lease. One reader and one writer per handle removes that class.
+- Findable state. The app keeps its state in one place. A private copy in the
+  actions file is invisible to a debugger and to tests, which had to mock the
+  module and hand-build promises.
+- No second copy. A shortcut in one file gets copied into the next.
+
+The slice is not persisted. Every field starts `null`, so `INITIAL_APP_STATE`
+stays a plain snapshot that `structuredClone` can copy; the non-null values are
+live handles, so do not deep-clone the state while an operation is active.

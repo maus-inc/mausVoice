@@ -2,12 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  const state: { userPrefs: Record<string, unknown> | null } = {
-    userPrefs: null,
-  };
   const releaseLease = vi.fn();
   return {
-    state,
     releaseLease,
     invoke: vi.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve()),
     acquireLease: vi.fn(() => releaseLease),
@@ -41,7 +37,6 @@ vi.mock("../repos", () => ({
       mocks.invoke("voice_activation_sample_audio", { id }),
   }),
 }));
-vi.mock("../store", () => ({ getAppState: () => mocks.state }));
 vi.mock("../sidecars", () => ({
   getLocalTranscriptionSidecarManager: () => ({
     acquireActivationLease: mocks.acquireLease,
@@ -71,6 +66,8 @@ vi.mock("../utils/user.utils", () => ({
   loadMyEffectiveDictationLanguage: () => Promise.resolve("en"),
 }));
 
+import { getAppState, setAppState } from "../store";
+import { INITIAL_VOICE_ACTIVATION_RUNTIME_STATE } from "../state/voice-activation.state";
 import { updateUserPreferences } from "./user-actions-core";
 import { runToast } from "./toast.actions";
 import {
@@ -94,8 +91,18 @@ const enabledPrefs = {
   voiceActivationSensitivity: "balanced",
 };
 
+const setPrefs = (prefs: Record<string, unknown> | null): void => {
+  setAppState({ userPrefs: prefs as never });
+};
+
+const userPrefs = (): Record<string, unknown> =>
+  (getAppState().userPrefs ?? {}) as Record<string, unknown>;
+
 beforeEach(() => {
-  mocks.state.userPrefs = null;
+  setPrefs(null);
+  setAppState({
+    voiceActivationRuntime: { ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE },
+  });
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(() => Promise.resolve());
   mocks.acquireLease.mockClear();
@@ -113,7 +120,7 @@ beforeEach(() => {
 
 describe("restoreVoiceActivation", () => {
   it("re-arms the worker when the preference survived a restart", async () => {
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
 
     await restoreVoiceActivation();
 
@@ -130,7 +137,7 @@ describe("restoreVoiceActivation", () => {
   });
 
   it("does nothing when activation is off", async () => {
-    mocks.state.userPrefs = { ...enabledPrefs, voiceActivationEnabled: false };
+    setPrefs({ ...enabledPrefs, voiceActivationEnabled: false });
 
     await restoreVoiceActivation();
 
@@ -139,13 +146,13 @@ describe("restoreVoiceActivation", () => {
   });
 
   it("logs and keeps the preference when the start fails", async () => {
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
     mocks.invoke.mockRejectedValueOnce(new Error("boom"));
 
     await restoreVoiceActivation();
 
     expect(mocks.warning).toHaveBeenCalled();
-    expect(mocks.state.userPrefs.voiceActivationEnabled).toBe(true);
+    expect(userPrefs().voiceActivationEnabled).toBe(true);
   });
 
   it("releases the sidecar lease when a disable lands during restore", async () => {
@@ -153,7 +160,7 @@ describe("restoreVoiceActivation", () => {
     // that lands while the native start is in flight must still release the
     // lease this start acquired, or the sidecar stays pinned with no worker.
     const prefs = { ...enabledPrefs };
-    mocks.state.userPrefs = prefs;
+    setPrefs(prefs);
     let releaseStart: () => void = () => undefined;
     mocks.invoke.mockImplementation((command: unknown) =>
       command === "voice_activation_start"
@@ -181,7 +188,7 @@ describe("restoreVoiceActivation", () => {
   });
 
   it("asks the user to download a missing model instead of fetching it", async () => {
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
     mocks.getModelStatus.mockResolvedValueOnce({
       downloaded: false,
       valid: false,
@@ -199,7 +206,7 @@ describe("restoreVoiceActivation", () => {
   });
 
   it("restores a present model without asking", async () => {
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
 
     await restoreVoiceActivation();
 
@@ -215,7 +222,7 @@ describe("recoverVoiceActivationSidecar", () => {
   it("restarts the worker with the new URL when the sidecar moved ports", async () => {
     await stopVoiceActivation();
     mocks.invoke.mockClear();
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
     // Start so the worker records the URL it is using.
     await restoreVoiceActivation();
     mocks.invoke.mockClear();
@@ -233,7 +240,7 @@ describe("recoverVoiceActivationSidecar", () => {
   it("leaves the worker alone when the sidecar URL is unchanged", async () => {
     await stopVoiceActivation();
     mocks.invoke.mockClear();
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
     await restoreVoiceActivation();
     mocks.invoke.mockClear();
 
@@ -243,7 +250,7 @@ describe("recoverVoiceActivationSidecar", () => {
   });
 
   it("does nothing when activation is off", async () => {
-    mocks.state.userPrefs = { ...enabledPrefs, voiceActivationEnabled: false };
+    setPrefs({ ...enabledPrefs, voiceActivationEnabled: false });
     mocks.getBaseUrl.mockResolvedValue("http://sidecar-2");
 
     await recoverVoiceActivationSidecar();
@@ -270,7 +277,7 @@ const sampleRecord = (id: string, createdAt: number) => ({
 
 const persistPreferences = () => {
   vi.mocked(updateUserPreferences).mockImplementation((update) => {
-    update(mocks.state.userPrefs as never);
+    update(userPrefs() as never);
     return Promise.resolve();
   });
 };
@@ -296,17 +303,17 @@ describe("voice activation samples", () => {
     const samples = Array.from({ length: 10 }, (_, index) =>
       sampleRecord(`old-${index}`, index),
     );
-    mocks.state.userPrefs = {
+    setPrefs({
       voiceActivationRetainSamples: true,
       voiceActivationSamples: JSON.stringify(samples),
-    };
+    });
     persistPreferences();
     invokeForRecording();
 
     await replaceVoiceActivationSample("start", "Hey Maus", "old-3");
 
     const saved = JSON.parse(
-      (mocks.state.userPrefs as { voiceActivationSamples: string })
+      (userPrefs() as { voiceActivationSamples: string })
         .voiceActivationSamples,
     ) as { id: string }[];
     expect(saved).toHaveLength(10);
@@ -321,10 +328,10 @@ describe("voice activation samples", () => {
   });
 
   it("deletes the new clip when its descriptor cannot be saved", async () => {
-    mocks.state.userPrefs = {
+    setPrefs({
       voiceActivationRetainSamples: true,
       voiceActivationSamples: "[]",
-    };
+    });
     vi.mocked(updateUserPreferences).mockRejectedValue(new Error("disk full"));
     invokeForRecording();
 
@@ -339,13 +346,13 @@ describe("voice activation samples", () => {
 
   it("removes the descriptor before deleting the file", async () => {
     const calls: string[] = [];
-    mocks.state.userPrefs = {
+    setPrefs({
       voiceActivationRetainSamples: true,
       voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
-    };
+    });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
-      update(mocks.state.userPrefs as never);
+      update(userPrefs() as never);
       return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
@@ -357,7 +364,7 @@ describe("voice activation samples", () => {
 
     expect(calls).toEqual(["save", "voice_activation_delete_sample"]);
     expect(
-      (mocks.state.userPrefs as { voiceActivationSamples: string })
+      (userPrefs() as { voiceActivationSamples: string })
         .voiceActivationSamples,
     ).toBe("[]");
   });
@@ -366,24 +373,24 @@ describe("voice activation samples", () => {
 describe("clearVoiceActivationSamples", () => {
   it("deletes files before removing descriptors and keeps a clip added during the clear", async () => {
     const calls: string[] = [];
-    mocks.state.userPrefs = {
+    setPrefs({
       voiceActivationRetainSamples: true,
       voiceActivationSamples: JSON.stringify([
         sampleRecord("first", 0),
         sampleRecord("second", 1),
       ]),
-    };
+    });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
       // A clip committed while the clear runs must survive it.
       (
-        mocks.state.userPrefs as { voiceActivationSamples: string }
+        userPrefs() as { voiceActivationSamples: string }
       ).voiceActivationSamples = JSON.stringify([
         sampleRecord("first", 0),
         sampleRecord("second", 1),
         sampleRecord("during", 2),
       ]);
-      update(mocks.state.userPrefs as never);
+      update(userPrefs() as never);
       return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
@@ -399,7 +406,7 @@ describe("clearVoiceActivationSamples", () => {
       "save",
     ]);
     const saved = JSON.parse(
-      (mocks.state.userPrefs as { voiceActivationSamples: string })
+      (userPrefs() as { voiceActivationSamples: string })
         .voiceActivationSamples,
     ) as Array<{ id: string }>;
     expect(saved.map((entry) => entry.id)).toEqual(["during"]);
@@ -412,7 +419,7 @@ describe("a start still in flight when the user turns voice activation off", () 
   // not report itself as running, and a stop must follow it.
   it("reports the start as failed and stops the worker it started", async () => {
     const prefs = { ...enabledPrefs, voiceActivationEnabled: false };
-    mocks.state.userPrefs = prefs;
+    setPrefs(prefs);
     vi.mocked(updateUserPreferences).mockImplementation(async (apply) => {
       apply(prefs as never);
     });
@@ -458,7 +465,7 @@ describe("overlapping restarts after a phrase or sensitivity edit", () => {
   // not a user disable, so the preference must stay on and no rollback runs.
   it("keeps voice activation on when a restart overlaps a pending start", async () => {
     const prefs = { ...enabledPrefs };
-    mocks.state.userPrefs = prefs;
+    setPrefs(prefs);
     let holdFirstStart = true;
     let pending: {
       resolve: () => void;
@@ -513,7 +520,7 @@ describe("overlapping restarts after a phrase or sensitivity edit", () => {
 
 describe("setVoiceActivationPhrases", () => {
   it("rejects an overlapping pair while enabled and writes nothing", async () => {
-    mocks.state.userPrefs = enabledPrefs;
+    setPrefs(enabledPrefs);
     // The updater receives the live preferences; a rejected edit returns false
     // from it and must leave them untouched.
     const prefs: Record<string, unknown> = { ...enabledPrefs };
@@ -538,7 +545,7 @@ describe("setVoiceActivationPhrases", () => {
 describe("setVoiceActivationEnabled turning off", () => {
   it("stops the worker before it writes the preference off", async () => {
     const prefs: Record<string, unknown> = { ...enabledPrefs };
-    mocks.state.userPrefs = prefs;
+    setPrefs(prefs);
     const order: string[] = [];
     mocks.invoke.mockImplementation((command: unknown) => {
       if (command === "voice_activation_stop") order.push("stop");
@@ -559,7 +566,7 @@ describe("setVoiceActivationEnabled turning off", () => {
     // A failed stop must not leave the saved state off over a worker that is
     // still listening.
     const prefs: Record<string, unknown> = { ...enabledPrefs };
-    mocks.state.userPrefs = prefs;
+    setPrefs(prefs);
     mocks.invoke.mockImplementation((command: unknown) =>
       command === "voice_activation_stop"
         ? Promise.reject(new Error("the microphone is busy"))
@@ -574,5 +581,55 @@ describe("setVoiceActivationEnabled turning off", () => {
     );
     expect(prefs.voiceActivationEnabled).toBe(true);
     expect(updateUserPreferences).not.toHaveBeenCalled();
+  });
+});
+
+describe("worker handles in the store", () => {
+  it("records the lease and sidecar URL and clears both on stop", async () => {
+    setPrefs(enabledPrefs);
+
+    await restoreVoiceActivation();
+
+    expect(getAppState().voiceActivationRuntime.leaseRelease).toBe(
+      mocks.releaseLease,
+    );
+    expect(getAppState().voiceActivationRuntime.sidecarUrl).toBe(
+      "http://sidecar",
+    );
+
+    await stopVoiceActivation();
+
+    expect(mocks.releaseLease).toHaveBeenCalledTimes(1);
+    expect(getAppState().voiceActivationRuntime.leaseRelease).toBeNull();
+    expect(getAppState().voiceActivationRuntime.sidecarUrl).toBeNull();
+  });
+
+  it("takes one lease when two starts overlap", async () => {
+    setPrefs(enabledPrefs);
+    vi.mocked(updateUserPreferences).mockImplementation(async (apply) => {
+      apply(userPrefs() as never);
+    });
+    let releaseStart: () => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_start"
+        ? new Promise<void>((resolve) => {
+            releaseStart = resolve;
+          })
+        : Promise.resolve(),
+    );
+
+    const first = setVoiceActivationEnabled(true);
+    const second = setVoiceActivationEnabled(true);
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (
+        mocks.invoke.mock.calls.some((c) => c[0] === "voice_activation_start")
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    releaseStart();
+    await Promise.all([first, second]);
+
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(1);
   });
 });
