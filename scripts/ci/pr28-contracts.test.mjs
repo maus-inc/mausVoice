@@ -3958,16 +3958,30 @@ describe("native gesture adapter contracts", () => {
   }
 
   it("holds spring state before applying zero-time snap rules", () => {
-    for (const name of ["spring_01", "spring_px"]) {
+    // `spring_01` and `spring_signed` are one update with different ranges, so the
+    // guard they share is stated once in `spring_bounded` and both delegate to it. The
+    // two callers are asserted to delegate rather than to carry a copy, because a copy
+    // is how the guard came to be missing from the second one in the first place.
+    for (const name of ["spring_01", "spring_signed"]) {
       const body = scope("sharedSpring", `pub fn ${name}(`);
-      assert.match(
-        body,
-        /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
-      );
-      assert.ok(
-        body.indexOf("step_dt == 0.0") < body.indexOf("spring_integrate("),
-      );
+      assert.match(body, /spring_bounded\(/, `${name} no longer delegates`);
     }
+    const shared = scope("sharedSpring", "fn spring_bounded(");
+    assert.match(
+      shared,
+      /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
+    );
+    assert.ok(
+      shared.indexOf("step_dt == 0.0") < shared.indexOf("spring_integrate("),
+      "the guard has to run before the step it protects",
+    );
+    // `spring_px` keeps its own body: it works in pixels and has no range to bound.
+    const px = scope("sharedSpring", "pub fn spring_px(");
+    assert.match(
+      px,
+      /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
+    );
+    assert.ok(px.indexOf("step_dt == 0.0") < px.indexOf("spring_integrate("));
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
