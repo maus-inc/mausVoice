@@ -2067,7 +2067,6 @@ impl BoundaryRig {
         }
         self.reduced.set(false);
         let target = self.target.get();
-        self.last_seen.set(target);
         // A side change is also a *depth* change: while the dent is moving from one end
         // of an axis to the other, the spring is driven to zero so the shape goes
         // neutral on the old end before it grows on the new one. Without this the depth
@@ -2106,6 +2105,12 @@ impl BoundaryRig {
         let goal_y = if crossing_y { 0.0 } else { target.depth_y };
         spring_01(&self.depth_x, &self.depth_x_vel, goal_x, stiffness, dt);
         spring_01(&self.depth_y, &self.depth_y_vel, goal_y, stiffness, dt);
+        // The spring ignores non-positive or non-finite time. Do not acknowledge
+        // the target on such a frame: otherwise the redraw gate can see neither
+        // movement nor an unconsumed target and skip the next visible transition.
+        if dt.is_finite() && dt > 0.0 {
+            self.last_seen.set(target);
+        }
         // The lean recovers whether or not anything is engaged, so a pill that leaves a
         // boundary straightens up instead of keeping the tilt of the last move. Under
         // reduced motion it is pinned at zero: the caller zeroes the depths, and a tilt
@@ -5429,6 +5434,37 @@ mod tests {
             let influence = rig.advance(1.0, 1.0 / 60.0, true);
             assert_eq!(rig.lean(), (0.0, 0.0));
             assert_eq!((influence.depth_x, influence.depth_y), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_zero_duration_does_not_consume_an_unstepped_contact() {
+        for dt in [0.0, -1.0, f64::NAN] {
+            let mut rig = BoundaryRig::default();
+            rig.mark_painted();
+            rig.set_target(WindowContact {
+                depth_x: 0.8,
+                depth_y: 0.0,
+                toward_x: 1,
+                toward_y: 0,
+            });
+            assert!(rig.needs_frame(), "a new target must request a frame");
+            rig.advance(RENDERER_STIFFNESS, dt, false);
+            assert!(
+                rig.needs_frame(),
+                "unstepped target was forgotten for dt={dt}"
+            );
+            rig.advance(RENDERER_STIFFNESS, 1.0 / 60.0, false);
+            assert!(
+                rig.influence().depth_x > 0.0,
+                "positive time must start the spring"
+            );
+            run(&mut rig, RENDERER_STIFFNESS, 240);
+            rig.mark_painted();
+            assert!(
+                !rig.needs_frame(),
+                "settled and painted contact must stop requesting frames"
+            );
         }
     }
 

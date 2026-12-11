@@ -1,8 +1,9 @@
 //! Spring integrator shared by the three pill renderers.
 //!
 //! Every transition on the pill (expand, tooltip, panel, buttons, flash,
-//! window size) runs through one of the step functions here, so the same
-//! stiffness draws the same curve on every platform.
+//! window size) runs through one of the step functions here, so platforms share
+//! the integrator and stiffness. Sampled curves can differ with frame timing,
+//! particularly when a long frame is clamped.
 //!
 //! The continuous equation [`spring_integrate`] approximates is critically
 //! damped -- damping is `2*sqrt(stiffness)`, damping ratio 1 -- so in exact
