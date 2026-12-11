@@ -1068,8 +1068,11 @@ light and dark at 360 × 380 and 800 × 600, the new editor remained present and
 became enabled after the old completion. Without the session check it disappeared
 in all four cases. [Before and after screenshots](../assets/437-transcript-save/)
 show that fixture; the displayed success notification is simulated and no
-transcript was saved. These are not native persistence or network tests. A GIF
-of this asynchronous sequence remains outstanding.
+transcript was saved. The [preview GIF](../assets/437-transcript-save/reopened-editor.gif)
+shows the sequence with a seven-second simulated save. Its sampled frames and
+subtitle strip were inspected; capture validation passed with a warning for a
+five-second static wait, and the final caption partially overlaps the simulated
+success notification. These are not native persistence or network tests.
 
 The same fixture revealed that disabling the focused Save control briefly left
 focus on the document body; an immediate Escape did not reach Details. After a
