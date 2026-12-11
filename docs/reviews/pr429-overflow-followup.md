@@ -50,3 +50,30 @@ These rows are limited to the specific findings below; other entries in review
 | `6205851900-7` | `9b86bfcd` clears a held spring and velocity when its contributing side opens, while preserving the perpendicular spring and gradual decay at still-exposed edges. Real-dwell tests cover all four sides; mutations of each side, perpendicular preservation and zero-position velocity failed. |
 | `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked; real X11 window-manager behavior is still unverified. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
+
+## Additional individually checked findings
+
+These checks do not dispose of the rest of the scanner output. The Windows
+checks below are source contracts and cross-target Clippy, not native Direct2D
+failure injection.
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6251417973-0` | Both axis depth functions distinguish equal positive crossings from an equal zero touch. `a_pill_past_both_edges_equally_is_pressed` covers the tie. |
+| `6251417973-1` | The undipped layout rectangle is the body interaction area, in accordance with issue #428; GTK's `boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle` checks the distinction. |
+| `6251417973-2` | `9b86bfcd` clears the originating side's spring and velocity when that side opens; tests also preserve the perpendicular spring. |
+| `6251417973-3` | `reaches_pill` checks the candidate's own approach reach; `a_window_outside_its_own_reach_does_not_end_the_walk` exercises the cited geometry. |
+| `6251417973-4` | `PressArm::ClickOnly` cannot pass `may_still_arm_a_drag`; `a_click_only_press_never_arms_a_drag` checks the latch. |
+| `6251417973-9` | GTK snapshots gesture state before backend teardown, and `end_gesture_latches` applies the lost-eligibility decision in the shared teardown. An owner-thread fixture drives that decision with both eligible and click-only presses; reverting the refusal failed the test. Real event-loop scheduling and native release dispatch are not verified here. |
+| `6251417973-11` | Windows candidate enumeration rejects nonpositive width or height before accepting a window. |
+| `6251417973-15` | The text-layout failure is tallied; `2020083f` also tallies a failed `GetMetrics`, so a frame cannot be accepted after returning default metrics. The source contract was mutation-checked. |
+| `6251417973-21` | `.github/workflows/test-desktop-unit.yml` runs `pill-capture-sheet.test.mjs`. |
+| `6251417973-22` | The capture sheet composites Cairo's premultiplied channels as premultiplied values, with a partially transparent pixel regression test. |
+| `6251417973-23` | The decision record now explicitly says `paint_contact` calls `settle` and is no longer left open. |
+| `6251417973-24` | `AGENTS.md` distinguishes the compiler version from rustfmt's own version line. |
+
+Additional Windows failure paths found while checking frame acceptance are fixed in
+`d6a1a4cc` (failed `BindDC` and flame sink close) and `1ac7ae1c` (failed round
+stroke style). Their source contracts were individually reverted after green,
+observed failing, and restored. A binding error returns before `BeginDraw`,
+retaining the target-lost result for the existing rebuild path.

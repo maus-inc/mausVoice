@@ -4371,29 +4371,40 @@ mod painted_deformation_tests {
         state
     }
 
-    /// A press on a control must not inherit a body press that never finished.
-    ///
-    /// `begin_press` writes the body latches inside its `is_on_pill_at` branch, so a
-    /// press on Pause or the style selector left whatever the last body press set. The
-    /// missed-release backstop polls the live button mask and can clear the gesture
-    /// between the X server handling the release and GDK dispatching it, which leaves
-    /// `press_began_on_body` true -- and the next control release then runs the drag-slop
-    /// test against a body origin from an unrelated press. Move the pointer between the
-    /// two and the control click is discarded.
-    ///
-    /// The mutation this catches: clearing the latches inside the body branch instead
-    /// of before it.
-    /// A control press must not inherit a body press whose release never arrived.
-    ///
-    /// A body press that travelled sets `press_began_on_body`, and the missed-release
-    /// backstop can clear the gesture without GDK ever dispatching the release, so the
-    /// latch outlives the press. If the next press is on a control, `begin_press`
-    /// returns before writing any latch of its own -- and the control's release then
-    /// runs the drag-slop test against a body origin hundreds of pixels away, discarding
-    /// a click that travelled nowhere.
-    ///
-    /// The mutation this catches: clearing the latches inside the body branch, where
-    /// only a body press ever reaches them.
+    #[test]
+    fn backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses() {
+        with_gtk(backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses_on_owner);
+    }
+
+    fn backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses_on_owner() {
+        for (arm, should_click) in [
+            (rust_pill_shared::PressArm::Eligible, false),
+            (rust_pill_shared::PressArm::ClickOnly, true),
+        ] {
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_began_on_body.set(true);
+            state.press_arm.set(arm);
+            state.long_press_start_x.set(40.0);
+            state.long_press_start_y.set(40.0);
+            // The live backstop uses the same decision helper before the release
+            // is dispatched. No display or real GDK event ordering is simulated.
+            finish_pointer_gesture(&state, || panic!("an unarmed press must not flush a drag"));
+            assert!(state.release_decided.get());
+            assert_eq!(
+                rust_pill_shared::release_is_a_click(
+                    state.release_was_dragging.get(),
+                    state.drag_cancelled.get(),
+                    state.release_began_on_body.get(),
+                    (40.0, 40.0),
+                    (40.0, 40.0),
+                ),
+                should_click,
+                "release decision for {arm:?}"
+            );
+        }
+    }
+
     /// An idle body press that never moves and never loses its drag offer must
     /// still click. It is `Eligible` from the moment it opens, so the teardown's
     /// guard treats it as a refused gesture even though nothing was ever refused:
@@ -4437,6 +4448,17 @@ mod painted_deformation_tests {
         );
     }
 
+    /// A control press must not inherit a body press whose release never arrived.
+    ///
+    /// A body press that travelled sets `press_began_on_body`, and the missed-release
+    /// backstop can clear the gesture without GDK ever dispatching the release, so the
+    /// latch outlives the press. If the next press is on a control, `begin_press`
+    /// returns before writing any latch of its own -- and the control's release then
+    /// runs the drag-slop test against a body origin hundreds of pixels away, discarding
+    /// a click that travelled nowhere.
+    ///
+    /// The mutation this catches: clearing the latches inside the body branch, where
+    /// only a body press ever reaches them.
     #[test]
     fn a_control_press_does_not_inherit_a_lost_body_press() {
         with_gtk(a_control_press_does_not_inherit_a_lost_body_press_on_owner);
