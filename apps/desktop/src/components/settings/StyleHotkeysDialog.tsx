@@ -12,7 +12,14 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
@@ -32,6 +39,7 @@ import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
+import { revealFeedback } from "./reveal-feedback";
 import {
   ShortcutConflictWarning,
   type ShortcutConflictLabel,
@@ -312,7 +320,21 @@ const StyleHotkeyRowView = ({
 export const StyleHotkeysDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  const dialogSession = useRef(0);
   const open = useAppStore((state) => state.settings.styleHotkeysDialogOpen);
+
+  useLayoutEffect(() => {
+    dialogSession.current += 1;
+  }, [open]);
+  useEffect(() => {
+    if (!open) setSaveError(null);
+  }, [open]);
+  useLayoutEffect(() => {
+    if (saveError) revealFeedback(contentRef.current, feedbackRef.current);
+  }, [saveError]);
   const {
     rows,
     setRows,
@@ -353,6 +375,21 @@ export const StyleHotkeysDialog = () => {
   const save = async () => {
     if (isSaving || saveInFlight.current || conflictReloadPending) return;
     saveInFlight.current = true;
+    const session = dialogSession.current;
+    const reportSaveError = (error: unknown) => {
+      // An external close/reopen can outlive a request even though this
+      // dialog's own close controls are locked. Do not put an old error into
+      // the new session, or lose it when the original dialog is gone.
+      if (
+        dialogSession.current === session &&
+        useAppStore.getState().settings.styleHotkeysDialogOpen
+      ) {
+        setSaveError(String(error));
+      } else {
+        showErrorSnackbar(error);
+      }
+    };
+    setSaveError(null);
     setHasStyleConflict(false);
     setIsSaving(true);
     try {
@@ -389,7 +426,7 @@ export const StyleHotkeysDialog = () => {
         // The database replacement already committed in a single transaction,
         // so only the in-memory native sync failed. Surface the error and let
         // the user retry instead of silently reverting SQLite to a stale state.
-        showErrorSnackbar(error);
+        reportSaveError(error);
         return;
       }
       dismiss();
@@ -422,7 +459,7 @@ export const StyleHotkeysDialog = () => {
         setHasStyleConflict(true);
         return;
       }
-      showErrorSnackbar(error);
+      reportSaveError(error);
     } finally {
       saveInFlight.current = false;
       setIsSaving(false);
@@ -467,8 +504,18 @@ export const StyleHotkeysDialog = () => {
           </IconButton>
         </Box>
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent ref={contentRef} dividers>
         <Stack spacing={1.25}>
+          {saveError && (
+            <Alert
+              ref={feedbackRef}
+              severity="error"
+              variant="outlined"
+              sx={{ boxShadow: "none", overflowWrap: "anywhere" }}
+            >
+              {saveError}
+            </Alert>
+          )}
           <Typography
             aria-hidden
             variant="body2"

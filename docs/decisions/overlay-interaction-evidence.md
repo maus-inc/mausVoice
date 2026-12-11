@@ -1248,3 +1248,23 @@ images); keyboard retry works. This is related to the previously recorded
 transcript toast collision, but the error still needs to remain visible and
 announced. This fix does not claim to resolve that overlap or verify native
 persistence, global hotkey synchronization or screen-reader announcements.
+
+### Style-hotkey save error follow-up
+
+The collision described above is fixed for a failure belonging to the open
+Style hotkeys session: the existing error text now appears in an in-dialog alert
+instead of a global toast. It is revealed without moving focus away from Save,
+cleared on retry or close, and long unbroken text can wrap. If an external
+close/reopen happens while a request is pending, its failure is still reported
+as a global error rather than being attached to the new session. This fallback
+can still overlap a dialog and is not a global toast-position fix.
+
+[After stills and retry recording](../assets/437-style-error/) use simulated
+save failure and success. In both verified themes at 360 × 380 and 800 × 600,
+the error was visible, Save's center was hit-testable, and a pointer retry
+completed and returned focus to the opener. The recording passed capture
+validation; the screenshot and sheet were inspected. Component tests cover
+replacement and native-sync errors, retry, and failures after an external
+close/reopen; native sync and screen-reader announcements were not exercised.
+The earlier `style-toast-block` images are the before evidence. This does not
+resolve the separate delayed-transcript notification collision.
