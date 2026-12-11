@@ -5140,10 +5140,12 @@ mod cpal_impl {
             disambiguated_label, drain_late_fault, elapsed_gap_is_suspicious,
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
             seal_capture_audio, seed_only_capture, try_hosts, warm_ring, ActiveRecording,
-            CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll, RecordingError,
-            SinkMode, StreamSink, STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
+            CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll, RecorderActivity,
+            RecordingError, SinkMode, StreamSink, STALE_WARM_SILENCE, WARM_FOREVER_MS,
+            WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
+        use crate::voice_activation::boundary::KEEP_ALL;
         use std::collections::HashSet;
         use std::sync::atomic::Ordering;
         use std::sync::{Arc, Mutex};
@@ -5669,6 +5671,45 @@ mod cpal_impl {
             // plus the 200-sample seed is 700 into the buffer, absolute 5700.
             assert_eq!(sealed.audio.samples.len(), 700);
             assert_eq!(sealed.audio.trimmed_samples, 500);
+        }
+
+        #[test]
+        fn a_keep_all_stop_on_a_cold_seed_keeps_the_whole_capture() {
+            // A stop with no trim position is `KEEP_ALL`. On a cold-seed buffer
+            // the rebase adds the boundary to the buffer origin, so the sentinel
+            // must bypass it instead of overflowing and truncating the take.
+            let recording = ActiveRecording {
+                stream: None,
+                sink: None,
+                preroll_after_stop: None,
+                seed_samples: 200,
+                buffer_origin: 5_000,
+                cold_seed: true,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1200]))),
+                sample_rate: 16_000,
+                device_label: String::default(),
+                preferred: None,
+                channels: 1,
+            };
+            let sealed =
+                seal_capture_audio(&recording, None, Duration::from_millis(100), Some(KEEP_ALL));
+            assert_eq!(sealed.audio.trimmed_samples, 0);
+            assert_eq!(sealed.audio.samples.len(), 1200);
+        }
+
+        #[test]
+        fn opening_a_start_leaves_the_active_take_wake_origin() {
+            // A start rejected with `AlreadyRecording` must not relabel the take
+            // that is already recording, so opening cannot touch the origin.
+            let activity = RecorderActivity::default();
+            activity.set_wake_origin(Some(1_234));
+            activity.opening();
+            assert_eq!(activity.wake_origin(), Some(1_234));
+            activity.started(Some(16_000));
+            assert_eq!(activity.wake_origin(), Some(1_234));
+            activity.released();
+            assert_eq!(activity.wake_origin(), None);
         }
 
         #[test]
