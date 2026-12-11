@@ -68,6 +68,33 @@ const lzwShape = (indices, minCodeSize = 8) => {
 };
 
 describe("pill boundary recordings", () => {
+  it("writes the end code at the decoder width when the last data code grows it", () => {
+    // Order-two de Bruijn sequence: every adjacent byte pair is unique.
+    // At 8,445 bytes the last data code fills a decoder width boundary after
+    // two clears; its end code lands exactly at the end of a byte.
+    const a = Array(512).fill(0);
+    const sequence = [];
+    const generate = (t, period) => {
+      if (t > 2) {
+        if (2 % period === 0) {
+          for (let j = 1; j <= period; j += 1) sequence.push(a[j]);
+        }
+        return;
+      }
+      a[t] = a[t - period];
+      generate(t + 1, period);
+      for (let j = a[t - period] + 1; j < 256; j += 1) {
+        a[t] = j;
+        generate(t + 1, t);
+      }
+    };
+    generate(1, 1);
+    for (const size of [8444, 8445, 8446]) {
+      const input = Buffer.from(sequence.slice(0, size));
+      assert.deepEqual(Buffer.from(lzwDecompress(lzwCompress(input))), input);
+    }
+  });
+
   it("compresses to LZW rather than writing raw indices", () => {
     // A constant frame is the worst case for a naive dictionary, and it is
     // deliberately *not* the case that grows the code size: one entry is added

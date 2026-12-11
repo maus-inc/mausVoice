@@ -193,6 +193,11 @@ export const lzwCompress = (indices, minCodeSize = 8) => {
     prefix = suffix;
   }
   emit(prefix, codeSize);
+  // Reading the last data code gives the decoder its final dictionary entry.
+  // Unlike a loop iteration, there is no encoder insertion after this emit to
+  // widen the following code. If that entry reaches the boundary, the end code
+  // must nevertheless use the decoder's new width.
+  if (next === 1 << codeSize && codeSize < 12) codeSize += 1;
   emit(endCode, codeSize);
   if (bitCount > 0) bytes.push(bitBuffer & 0xff);
   return Buffer.from(bytes);

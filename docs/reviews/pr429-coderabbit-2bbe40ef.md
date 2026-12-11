@@ -75,3 +75,12 @@ synthetic numbering. These assessments do not cover the whole review body.
 | Share the minimum span calculation for the two edge maps | **Open maintainability improvement:** `rest_axis_between_edges` repeats the `edge_band_fits` per-edge gap calculation used by the held map. Current values agree; no runtime divergence has been shown. |
 | Use one pass over the capped stack | **Open maintainability improvement:** GTK's two X11 loops use the same query and budget guard, with `take`/`skip` over the same top-first iterator. The split is not a batching boundary; preserve the budget stop if simplified. |
 | The manifest test does not bind captions to recorded states | Addressed locally in part: the manifest test checks the exact caption/index pairs and `record_the_lean` asserts contact at selected indices. It does not independently assert every caption's full semantic claim (including lean growth/decay); that verification gap remains. |
+
+## Additional overflow assessment
+
+| Finding | Assessment |
+|---|---|
+| `7636419855-24` — GIF end-code width | Fixed locally: a de Bruijn byte sequence reproduced the exact 8,445-index byte-aligned missing end code, while adjacent lengths round-tripped. The encoder now widens the end code when the last data code advances the decoder's table. The focused suite passes; lengths 1–20,000 round-tripped, and Pillow independently decoded a GIF built from the 8,445-index stream with all indices matching. |
+| `7636419855-25` — old frames after a shorter capture | Addressed locally for the documented recorders: they clear their numbered prefix before writing, and `framesIn` requires exactly the configured count. Different recorder timelines can still collide when deliberately sharing a capture directory, as noted above. |
+| `7636419855-26` — GIF duration | Addressed locally: `captureDelays` uses cumulative rounding and the regression checks a 60 Hz decimated timeline and the emitted GIF delays. |
+| `7636419855-27` — zero-padded filenames | Addressed locally: `framesIn` returns actual disk names and its tests include `000.bgra` and `edge000.bgra`. |
