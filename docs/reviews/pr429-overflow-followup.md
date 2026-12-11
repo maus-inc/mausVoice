@@ -113,3 +113,14 @@ idempotent, the first held frame can shift even though the pointer has not moved
 `an_implicit_regrab_interrupts_settle_and_tracks_the_relatched_offset` currently
 characterizes this remapping rather than proving a jump-free edge re-grab. This
 needs a design and regression test; the passing suite does not close it.
+
+## Unresolved held-cursor policy
+
+GTK and macOS currently use current drag availability and pointer location to
+select the held hand, including an off-body hand for a click-only press. Windows
+uses current availability or active dragging. `PressArm` instead records whether
+the original press was offered a drag; an availability change can therefore
+make these cursor choices disagree with the actual gesture. The desired behavior
+on availability loss and on off-body click-only presses needs a platform-level
+policy and tests before this can be called consistent. The current GTK cursor
+unit tests intentionally assert the existing off-body behavior, not parity.
