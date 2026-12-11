@@ -969,6 +969,17 @@ describe("a whitespace-tier cut does not make the next chunk sentence-initial", 
     });
   }
 
+  it("drops a prompt opener followed by a long separator run", () => {
+    // The trim that measures the framing used a `[,\s]+$` regex, which
+    // backtracks from every start position of a separator run and goes
+    // quadratic on a dictation that opens with thousands of spaces.
+    const padding = " ".repeat(5000);
+    const output = applyFastStyle(`Can you${padding}send that file`, "prompt");
+
+    expect(output.toLowerCase()).not.toContain("can you");
+    expect(output.toLowerCase()).toContain("send that file");
+  });
+
   it("still deletes an opener that genuinely opened the dictation", () => {
     // The control, and the reason this is a boundary bug rather than a rule change. The
     // same patterns, applied to text that really does start with the marker, must still

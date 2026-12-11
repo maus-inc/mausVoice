@@ -1403,6 +1403,21 @@ const PROMPT_OPENER_RE = /^(?:hey|hi|hello)\b[,\s]*/i;
 const PROMPT_REQUEST_RE =
   /^(?:can you|could you|would you|please|I need you to|I want you to|I need|I want)\b\s*/i;
 
+/**
+ * The length of `value` once trailing commas and whitespace are dropped. A
+ * `[,\s]+$` regex backtracks from every start position of a long separator
+ * run, so a dictation that opens with thousands of spaces costs quadratic time.
+ */
+const lengthWithoutTrailingSeparators = (value: string): number => {
+  let end = value.length;
+  while (end > 0) {
+    const char = value.charAt(end - 1);
+    if (char !== "," && char.trim() !== "") break;
+    end -= 1;
+  }
+  return end;
+};
+
 /** Whether `[start, end)` sits inside one of the protected spans. */
 const isInsideSpan = (
   spans: ReadonlyArray<{ start: number; end: number }>,
@@ -1427,7 +1442,7 @@ const stripPromptFraming = (
     // a span ends at the last letter, so the coverage test reads the letters
     // alone. Trimmed as whitespace only, a dictionary "Hello" lost its comma
     // and read as uncovered, so the greeting was deleted anyway.
-    const phrase = match[0].replace(/[,\s]+$/u, "").length;
+    const phrase = lengthWithoutTrailingSeparators(match[0]);
     if (isInsideSpan(spans, removed, removed + phrase)) continue;
     removed += match[0].length;
   }
