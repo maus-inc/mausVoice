@@ -320,6 +320,8 @@ impl Gfx {
         self.content_scale
     }
 
+    /// Bind the current bitmap before drawing. A failed bind means there is no
+    /// frame to end or upload; preserve target-loss errors for the rebuild path.
     pub(crate) fn begin_frame(&mut self) -> std::result::Result<(), FrameResult> {
         self.save_stack.clear();
         self.clip_kinds.clear();

@@ -537,10 +537,10 @@ fn usable(rect: MonitorRect) -> bool {
 /// zero on both and a lower window that genuinely crosses the pill's edge is never
 /// looked at.
 ///
-/// The walk therefore skips a candidate that overlaps on neither axis and keeps
-/// going. A candidate that shares one axis is kept, which is what a real approach
-/// looks like: it is inside the band on the other, and stopping there is right
-/// because it is in front and will be the one pressed.
+/// The walk skips a candidate that overlaps on neither axis. A candidate sharing
+/// one axis must also fall within its own approach reach on the separated axis;
+/// otherwise it cannot produce contact and must not hide a qualifying window below it.
+/// A candidate overlapping on both axes is kept.
 pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
     let shares_x = overlaps_horizontally(pill, window);
     let shares_y = overlaps_vertically(pill, window);
