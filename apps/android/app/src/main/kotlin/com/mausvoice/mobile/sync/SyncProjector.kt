@@ -73,16 +73,20 @@ class SyncProjector(
     private fun projectPreferences(record: SyncRecord) {
         val payload = record.payload?.jsonObject ?: return
         val current = preferences.dictation()
+        val hasActiveTone = payload.containsKey("activeToneId")
         val activeToneId = payload.string("activeToneId")
         val tonePrompt = activeToneId
             ?.let { id -> styles.all().firstOrNull { it.id == id }?.promptTemplate }
+        if (hasActiveTone) {
+            profile.upsertFromSync(profile.current().copy(selectedToneId = activeToneId.orEmpty()))
+        }
         preferences.updateDictationFromSync(
             current.copy(
                 language = payload.string("activeDictationLanguage") ?: current.language,
                 incognito = payload.boolean("incognitoModeEnabled") ?: current.incognito,
                 reviewBeforeInsert = payload.boolean("reviewBeforeInsert") ?: current.reviewBeforeInsert,
-                stylePrompt = tonePrompt ?: current.stylePrompt,
-                postProcessingEnabled = tonePrompt != null || current.postProcessingEnabled,
+                stylePrompt = if (hasActiveTone) tonePrompt.orEmpty() else current.stylePrompt,
+                postProcessingEnabled = if (hasActiveTone) tonePrompt != null else current.postProcessingEnabled,
                 spokenCommandsEnabled = payload.boolean("spokenCommandsEnabled") ?: current.spokenCommandsEnabled,
                 autoLearnDictionaryEnabled = payload.boolean("autoLearnDictionaryEnabled")
                     ?: current.autoLearnDictionaryEnabled,
@@ -116,6 +120,13 @@ class SyncProjector(
     private fun projectStyle(record: SyncRecord) {
         if (record.deleted) {
             styles.removeFromSync(record.id)
+            if (profile.current().selectedToneId == record.id) {
+                profile.upsertFromSync(profile.current().copy(selectedToneId = ""))
+                val current = preferences.dictation()
+                preferences.updateDictationFromSync(
+                    current.copy(stylePrompt = "", postProcessingEnabled = false),
+                )
+            }
             return
         }
         val payload = record.payload?.jsonObject ?: return
