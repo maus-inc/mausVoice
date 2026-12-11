@@ -273,6 +273,10 @@ impl LinkStore {
         let mut applied = 0;
         let mut rejected = Vec::new();
         let mut tx = self.pool.begin().await.map_err(db_error)?;
+        sqlx::query("INSERT OR REPLACE INTO link_sync_suppress (id) VALUES (1)")
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
         for record in records {
             if record.group_id != group_id || !is_valid_record(record) {
                 rejected.push(record.id.clone());
@@ -301,7 +305,14 @@ impl LinkStore {
                 applied += 1;
                 continue;
             }
-            apply_term_projection(&mut tx, &record.id, &projection).await?;
+            if matches!(projection, TermProjection::NotTerm) {
+                if !super::projection::apply(&mut tx, record).await? {
+                    rejected.push(record.id.clone());
+                    continue;
+                }
+            } else {
+                apply_term_projection(&mut tx, &record.id, &projection).await?;
+            }
             let payload = record
                 .payload
                 .as_ref()
@@ -337,6 +348,10 @@ impl LinkStore {
             .map_err(db_error)?;
             applied += 1;
         }
+        sqlx::query("DELETE FROM link_sync_suppress")
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok((applied, rejected))
     }
@@ -440,6 +455,362 @@ impl LinkStore {
         Ok(written)
     }
 
+    /// Exports existing desktop rows for every sync group before a phone pairs.
+    pub async fn backfill_all(&self) -> Result<u32, String> {
+        let _write_guard = crate::db::local_data_write_gate::lock_local_data_write(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !self.has_host_identity().await? {
+            return Ok(0);
+        }
+        let origin = self.ensure_host_identity().await?;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let mut written = 0u32;
+
+        let rows = sqlx::query(
+            "SELECT id, name, bio, preferred_language, company, title, styling_mode,
+                    selected_tone_id, active_tone_ids FROM user_profiles",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Profile, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "name": row.get::<String, _>("name"),
+                "bio": row.get::<String, _>("bio"),
+                "preferredLanguage": row.try_get::<Option<String>, _>("preferred_language").unwrap_or(None),
+                "company": row.try_get::<Option<String>, _>("company").unwrap_or(None),
+                "title": row.try_get::<Option<String>, _>("title").unwrap_or(None),
+                "stylingMode": row.try_get::<Option<String>, _>("styling_mode").unwrap_or(None),
+                "selectedToneId": row.try_get::<Option<String>, _>("selected_tone_id").unwrap_or(None),
+                "activeToneIds": row.try_get::<Option<String>, _>("active_tone_ids").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Profile,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT user_id, transcription_mode, transcription_model_size, post_processing_mode,
+                    active_tone_id, language_switch_enabled, secondary_dictation_language,
+                    active_dictation_language, additional_dictation_languages,
+                    incognito_mode_enabled, incognito_mode_include_in_stats, review_before_insert,
+                    spoken_commands_enabled, auto_learn_dictionary_enabled,
+                    auto_learn_from_edits_enabled, expansion_flags FROM user_preferences",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("user_id");
+            if sync_record_exists(&mut tx, SyncGroupId::Preferences, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "transcriptionMode": row.try_get::<Option<String>, _>("transcription_mode").unwrap_or(None),
+                "transcriptionModelSize": row.try_get::<Option<String>, _>("transcription_model_size").unwrap_or(None),
+                "postProcessingMode": row.try_get::<Option<String>, _>("post_processing_mode").unwrap_or(None),
+                "activeToneId": row.try_get::<Option<String>, _>("active_tone_id").unwrap_or(None),
+                "languageSwitchEnabled": row.try_get::<Option<i64>, _>("language_switch_enabled").unwrap_or(None).unwrap_or(0) != 0,
+                "secondaryDictationLanguage": row.try_get::<Option<String>, _>("secondary_dictation_language").unwrap_or(None),
+                "activeDictationLanguage": row.try_get::<Option<String>, _>("active_dictation_language").unwrap_or(None),
+                "additionalDictationLanguages": row.try_get::<Option<String>, _>("additional_dictation_languages").unwrap_or(None),
+                "incognitoModeEnabled": row.try_get::<Option<i64>, _>("incognito_mode_enabled").unwrap_or(None).unwrap_or(0) != 0,
+                "incognitoModeIncludeInStats": row.try_get::<Option<i64>, _>("incognito_mode_include_in_stats").unwrap_or(None).unwrap_or(0) != 0,
+                "reviewBeforeInsert": row.try_get::<Option<i64>, _>("review_before_insert").unwrap_or(None).map(|value| value != 0),
+                "spokenCommandsEnabled": row.try_get::<Option<i64>, _>("spoken_commands_enabled").unwrap_or(None).unwrap_or(1) != 0,
+                "autoLearnDictionaryEnabled": row.try_get::<Option<i64>, _>("auto_learn_dictionary_enabled").unwrap_or(None).unwrap_or(1) != 0,
+                "autoLearnFromEditsEnabled": row.try_get::<Option<i64>, _>("auto_learn_from_edits_enabled").unwrap_or(None).unwrap_or(0) != 0,
+                "expansionFlags": row.try_get::<Option<String>, _>("expansion_flags").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Preferences,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, name, provider, transcription_model, post_processing_model,
+                    openrouter_config, base_url, azure_region, include_v1_path,
+                    transcription_path FROM api_keys",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Providers, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "name": row.get::<String, _>("name"),
+                "provider": row.get::<String, _>("provider"),
+                "transcriptionModel": row.try_get::<Option<String>, _>("transcription_model").unwrap_or(None),
+                "postProcessingModel": row.try_get::<Option<String>, _>("post_processing_model").unwrap_or(None),
+                "openrouterConfig": row.try_get::<Option<String>, _>("openrouter_config").unwrap_or(None),
+                "baseUrl": row.try_get::<Option<String>, _>("base_url").unwrap_or(None),
+                "azureRegion": row.try_get::<Option<String>, _>("azure_region").unwrap_or(None),
+                "includeV1Path": row.try_get::<Option<i64>, _>("include_v1_path").unwrap_or(None).map(|value| value != 0),
+                "transcriptionPath": row.try_get::<Option<String>, _>("transcription_path").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Providers,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, name, prompt_template, created_at, sort_order, category,
+                    output_length, example_input_output FROM tones",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Styles, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "name": row.get::<String, _>("name"),
+                "promptTemplate": row.get::<String, _>("prompt_template"),
+                "createdAt": row.get::<i64, _>("created_at"),
+                "sortOrder": row.get::<i64, _>("sort_order"),
+                "category": row.try_get::<Option<String>, _>("category").unwrap_or(None),
+                "outputLength": row.try_get::<Option<String>, _>("output_length").unwrap_or(None),
+                "exampleInputOutput": row.try_get::<Option<String>, _>("example_input_output").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Styles,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, transcript, timestamp, model_size, sanitized_transcript,
+                    transcription_mode, post_process_mode FROM transcriptions",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::History, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "transcript": row.get::<String, _>("transcript"),
+                "timestamp": row.get::<i64, _>("timestamp"),
+                "modelSize": row.try_get::<Option<String>, _>("model_size").unwrap_or(None),
+                "sanitizedTranscript": row.try_get::<Option<String>, _>("sanitized_transcript").unwrap_or(None),
+                "transcriptionMode": row.try_get::<Option<String>, _>("transcription_mode").unwrap_or(None),
+                "postProcessMode": row.try_get::<Option<String>, _>("post_process_mode").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::History,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query("SELECT id, title, created_at, updated_at FROM conversations")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Chat, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "recordType": "conversation",
+                "title": row.get::<String, _>("title"),
+                "createdAt": row.get::<i64, _>("created_at"),
+                "updatedAt": row.get::<i64, _>("updated_at"),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Chat,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+        let rows = sqlx::query(
+            "SELECT id, conversation_id, role, content, created_at, metadata FROM chat_messages",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Chat, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "recordType": "message",
+                "conversationId": row.get::<String, _>("conversation_id"),
+                "role": row.get::<String, _>("role"),
+                "text": row.get::<String, _>("content"),
+                "createdAt": row.get::<i64, _>("created_at"),
+                "metadata": row.try_get::<Option<String>, _>("metadata").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Chat,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT event_id, local_date, word_count, source FROM daily_word_activity_events",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("event_id");
+            if sync_record_exists(&mut tx, SyncGroupId::Usage, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "localDate": row.get::<String, _>("local_date"),
+                "wordCount": row.get::<i64, _>("word_count"),
+                "source": row.get::<String, _>("source"),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Usage,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query("SELECT id, name, created_at, tone_id FROM app_targets")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("id");
+            if sync_record_exists(&mut tx, SyncGroupId::Targets, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "name": row.get::<String, _>("name"),
+                "createdAt": row.get::<String, _>("created_at"),
+                "toneId": row.try_get::<Option<String>, _>("tone_id").unwrap_or(None),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Targets,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        let rows = sqlx::query(
+            "SELECT user_id, agent_mode, agent_max_iterations, agent_permission_timeout_ms
+             FROM user_preferences WHERE agent_mode IS NOT NULL",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for row in rows {
+            let id: String = row.get("user_id");
+            if sync_record_exists(&mut tx, SyncGroupId::Agent, &id).await? {
+                continue;
+            }
+            let payload = serde_json::json!({
+                "agentMode": row.try_get::<Option<String>, _>("agent_mode").unwrap_or(None),
+                "agentMaxIterations": row.get::<i64, _>("agent_max_iterations"),
+                "agentPermissionTimeoutMs": row.get::<i64, _>("agent_permission_timeout_ms"),
+            });
+            let seq = next_origin_seq(&mut tx, &origin).await?;
+            upsert_sync_record(
+                &mut tx,
+                SyncGroupId::Agent,
+                &id,
+                &origin,
+                seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+
+        tx.commit().await.map_err(db_error)?;
+        Ok(written)
+    }
+
     pub async fn pull(
         &self,
         group_id: SyncGroupId,
@@ -489,6 +860,21 @@ impl LinkStore {
         }
         Ok((records, next_cursor, has_more))
     }
+}
+
+async fn sync_record_exists(
+    tx: &mut Transaction<'_, sqlx::Sqlite>,
+    group_id: SyncGroupId,
+    id: &str,
+) -> Result<bool, String> {
+    let row =
+        sqlx::query("SELECT 1 FROM link_sync_records WHERE group_id = ?1 AND id = ?2 LIMIT 1")
+            .bind(group_id.as_str())
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?;
+    Ok(row.is_some())
 }
 
 async fn next_origin_seq(
@@ -724,6 +1110,7 @@ fn db_error(error: sqlx::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::preferences_queries::LOCAL_USER_ID;
     use sqlx::sqlite::SqlitePoolOptions;
 
     async fn store() -> LinkStore {
@@ -746,6 +1133,98 @@ mod tests {
             .execute(&pool)
             .await
             .expect("schema");
+        sqlx::raw_sql("CREATE TABLE link_sync_suppress (id INTEGER PRIMARY KEY CHECK (id = 1))")
+            .execute(&pool)
+            .await
+            .expect("suppress table");
+        LinkStore::new(pool)
+    }
+
+    async fn full_store() -> LinkStore {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("memory sqlite");
+        sqlx::raw_sql(
+            r#"
+            CREATE TABLE user_profiles (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, bio TEXT NOT NULL,
+                onboarded INTEGER NOT NULL DEFAULT 0, preferred_language TEXT,
+                company TEXT, title TEXT, styling_mode TEXT, selected_tone_id TEXT,
+                active_tone_ids TEXT, created_at TEXT, onboarded_at TEXT
+            );
+            CREATE TABLE user_preferences (
+                user_id TEXT PRIMARY KEY, transcription_mode TEXT,
+                transcription_model_size TEXT, post_processing_mode TEXT,
+                active_tone_id TEXT, language_switch_enabled INTEGER DEFAULT 0,
+                secondary_dictation_language TEXT, active_dictation_language TEXT,
+                additional_dictation_languages TEXT,
+                incognito_mode_enabled INTEGER DEFAULT 0,
+                incognito_mode_include_in_stats INTEGER DEFAULT 0,
+                review_before_insert INTEGER, spoken_commands_enabled INTEGER DEFAULT 1,
+                auto_learn_dictionary_enabled INTEGER DEFAULT 1,
+                auto_learn_from_edits_enabled INTEGER DEFAULT 0,
+                expansion_flags TEXT DEFAULT '{}', agent_mode TEXT,
+                agent_max_iterations INTEGER DEFAULT 20,
+                agent_permission_timeout_ms INTEGER DEFAULT 60000
+            );
+            CREATE TABLE api_keys (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL,
+                created_at INTEGER NOT NULL, salt TEXT NOT NULL, key_hash TEXT NOT NULL,
+                key_ciphertext TEXT NOT NULL, key_suffix TEXT,
+                transcription_model TEXT, post_processing_model TEXT,
+                openrouter_config TEXT, base_url TEXT, azure_region TEXT,
+                include_v1_path INTEGER DEFAULT 1, transcription_path TEXT
+            );
+            CREATE TABLE tones (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt_template TEXT NOT NULL,
+                created_at INTEGER NOT NULL, sort_order INTEGER DEFAULT 0,
+                category TEXT, output_length TEXT, example_input_output TEXT
+            );
+            CREATE TABLE transcriptions (
+                id TEXT PRIMARY KEY, transcript TEXT NOT NULL, timestamp INTEGER NOT NULL,
+                model_size TEXT, sanitized_transcript TEXT, transcription_mode TEXT,
+                post_process_mode TEXT
+            );
+            CREATE TABLE conversations (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE chat_messages (
+                id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, role TEXT NOT NULL,
+                content TEXT NOT NULL, created_at INTEGER NOT NULL, metadata TEXT
+            );
+            CREATE TABLE daily_word_activity (
+                local_date TEXT PRIMARY KEY, word_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE daily_word_activity_events (
+                event_id TEXT PRIMARY KEY, local_date TEXT NOT NULL,
+                word_count INTEGER NOT NULL, source TEXT NOT NULL
+            );
+            CREATE TABLE app_targets (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL,
+                tone_id TEXT
+            );
+            CREATE TABLE terms (
+                id TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
+                created_by_user_id TEXT, source_value TEXT NOT NULL,
+                destination_value TEXT NOT NULL, is_replacement INTEGER NOT NULL DEFAULT 0,
+                is_deleted INTEGER NOT NULL DEFAULT 0
+            );
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("portable tables");
+        sqlx::raw_sql(crate::db::LINK_V2_HOST_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .expect("link schema");
+        sqlx::raw_sql(crate::db::LINK_SYNC_CAPTURE_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .expect("capture schema");
         LinkStore::new(pool)
     }
 
@@ -1125,5 +1604,499 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert!(records[0].deleted);
         assert_eq!(records[0].deletion_seq, Some(1));
+    }
+
+    fn sync_record(group: SyncGroupId, id: &str, payload: serde_json::Value) -> SyncRecord {
+        SyncRecord {
+            group_id: group,
+            schema_version: 1,
+            id: id.to_string(),
+            origin_device_id: "phone".to_string(),
+            origin_seq: 1,
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            deleted: false,
+            deletion_seq: None,
+            payload: Some(payload),
+        }
+    }
+
+    #[tokio::test]
+    async fn capture_triggers_cover_portable_tables() {
+        let store = full_store().await;
+        store.ensure_host_identity().await.expect("identity");
+        sqlx::query(
+            "INSERT INTO user_profiles (id, name, bio, preferred_language)
+             VALUES ('user', 'Ada', 'Engineer', 'en')",
+        )
+        .execute(store.pool())
+        .await
+        .expect("profile");
+        sqlx::query(
+            "INSERT INTO api_keys (id, name, provider, created_at, salt, key_hash,
+                key_ciphertext, transcription_model)
+             VALUES ('key', 'Work', 'openai', 1, 'salt', 'hash', 'secret-cipher', 'whisper-1')",
+        )
+        .execute(store.pool())
+        .await
+        .expect("provider");
+        sqlx::query(
+            "INSERT INTO tones (id, name, prompt_template, created_at, sort_order)
+             VALUES ('tone', 'Formal', 'Be formal.', 1, 0)",
+        )
+        .execute(store.pool())
+        .await
+        .expect("tone");
+        sqlx::query("DELETE FROM tones WHERE id = 'tone'")
+            .execute(store.pool())
+            .await
+            .expect("delete tone");
+
+        let profile = sqlx::query(
+            "SELECT payload FROM link_sync_records WHERE group_id = 'profile' AND id = 'user'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .expect("profile record");
+        let profile_payload: String = profile.get("payload");
+        assert!(profile_payload.contains("Ada"));
+        assert!(profile_payload.contains("Engineer"));
+
+        let provider = sqlx::query(
+            "SELECT payload FROM link_sync_records WHERE group_id = 'providers' AND id = 'key'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .expect("provider record");
+        let provider_payload: String = provider.get("payload");
+        assert!(provider_payload.contains("whisper-1"));
+        assert!(!provider_payload.contains("secret-cipher"));
+        assert!(!provider_payload.contains("key_hash"));
+
+        let style = sqlx::query(
+            "SELECT deleted, deletion_seq FROM link_sync_records
+             WHERE group_id = 'styles' AND id = 'tone'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .expect("style record");
+        assert_eq!(style.get::<i64, _>("deleted"), 1);
+        assert!(style.get::<Option<i64>, _>("deletion_seq").is_some());
+    }
+
+    #[tokio::test]
+    async fn projection_applies_every_group() {
+        let store = full_store().await;
+        store.ensure_host_identity().await.expect("identity");
+
+        let profile = sync_record(
+            SyncGroupId::Profile,
+            "user",
+            serde_json::json!({
+                "name": "Ada",
+                "bio": "Engineer",
+                "preferredLanguage": "en",
+                "company": "Analytical Engines",
+                "selectedToneId": "tone",
+            }),
+        );
+        assert_eq!(
+            store
+                .apply_push(SyncGroupId::Profile, &[profile.clone()])
+                .await
+                .unwrap(),
+            (1, vec![])
+        );
+        store
+            .apply_push(SyncGroupId::Profile, &[profile])
+            .await
+            .expect("idempotent profile");
+        let profile_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM link_sync_records WHERE group_id = 'profile'")
+                .fetch_one(store.pool())
+                .await
+                .expect("profile count");
+        assert_eq!(
+            profile_count, 1,
+            "projection must not echo through triggers"
+        );
+        let profile_row = sqlx::query(
+            "SELECT preferred_language, company, selected_tone_id
+             FROM user_profiles WHERE id = ?1",
+        )
+        .bind(LOCAL_USER_ID)
+        .fetch_one(store.pool())
+        .await
+        .expect("local profile row");
+        assert_eq!(profile_row.get::<String, _>("preferred_language"), "en");
+        assert_eq!(
+            profile_row.get::<String, _>("company"),
+            "Analytical Engines"
+        );
+        assert_eq!(profile_row.get::<String, _>("selected_tone_id"), "tone");
+
+        let preferences = sync_record(
+            SyncGroupId::Preferences,
+            "user",
+            serde_json::json!({
+                "transcriptionMode": "local",
+                "activeDictationLanguage": "de",
+                "incognitoModeEnabled": true,
+                "reviewBeforeInsert": true,
+                "spokenCommandsEnabled": false,
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Preferences, &[preferences])
+            .await
+            .expect("preferences");
+        let row = sqlx::query(
+            "SELECT transcription_mode, active_dictation_language,
+                    incognito_mode_enabled, review_before_insert, spoken_commands_enabled
+             FROM user_preferences WHERE user_id = ?1",
+        )
+        .bind(LOCAL_USER_ID)
+        .fetch_one(store.pool())
+        .await
+        .expect("preferences row");
+        assert_eq!(row.get::<String, _>("transcription_mode"), "local");
+        assert_eq!(row.get::<String, _>("active_dictation_language"), "de");
+        assert_eq!(row.get::<i64, _>("incognito_mode_enabled"), 1);
+        assert_eq!(row.get::<i64, _>("review_before_insert"), 1);
+        assert_eq!(row.get::<i64, _>("spoken_commands_enabled"), 0);
+
+        let provider = sync_record(
+            SyncGroupId::Providers,
+            "phone-provider",
+            serde_json::json!({
+                "name": "Phone provider",
+                "provider": "openai",
+                "transcriptionModel": "whisper-1",
+                "baseUrl": "https://api.openai.com/v1",
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Providers, &[provider])
+            .await
+            .expect("provider");
+        let provider_row = sqlx::query(
+            "SELECT provider, transcription_model FROM link_provider_profiles WHERE id = 'phone-provider'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .expect("provider row");
+        assert_eq!(provider_row.get::<String, _>("provider"), "openai");
+        assert_eq!(
+            provider_row.get::<String, _>("transcription_model"),
+            "whisper-1"
+        );
+
+        let style = sync_record(
+            SyncGroupId::Styles,
+            "phone-tone",
+            serde_json::json!({
+                "name": "Phone tone",
+                "promptTemplate": "Write like a friend.",
+                "sortOrder": 3,
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Styles, &[style])
+            .await
+            .expect("style");
+        let style_row =
+            sqlx::query("SELECT name, prompt_template FROM tones WHERE id = 'phone-tone'")
+                .fetch_one(store.pool())
+                .await
+                .expect("style row");
+        assert_eq!(style_row.get::<String, _>("name"), "Phone tone");
+
+        let history = sync_record(
+            SyncGroupId::History,
+            "take-1",
+            serde_json::json!({
+                "transcript": "Hello from the phone",
+                "timestamp": 1_700_000_000_000i64,
+                "modelSize": "whisper-1",
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::History, &[history])
+            .await
+            .expect("history");
+        let history_row =
+            sqlx::query("SELECT transcript, timestamp FROM transcriptions WHERE id = 'take-1'")
+                .fetch_one(store.pool())
+                .await
+                .expect("history row");
+        assert_eq!(
+            history_row.get::<String, _>("transcript"),
+            "Hello from the phone"
+        );
+        assert_eq!(history_row.get::<i64, _>("timestamp"), 1_700_000_000_000);
+
+        let chat = vec![
+            sync_record(
+                SyncGroupId::Chat,
+                "conversation-1",
+                serde_json::json!({
+                    "recordType": "conversation",
+                    "title": "Phone chat",
+                    "createdAt": 10,
+                    "updatedAt": 20,
+                }),
+            ),
+            sync_record(
+                SyncGroupId::Chat,
+                "message-1",
+                serde_json::json!({
+                    "recordType": "message",
+                    "conversationId": "conversation-1",
+                    "role": "user",
+                    "text": "Hi",
+                    "createdAt": 11,
+                }),
+            ),
+        ];
+        store
+            .apply_push(SyncGroupId::Chat, &chat)
+            .await
+            .expect("chat");
+        let message = sqlx::query("SELECT content FROM chat_messages WHERE id = 'message-1'")
+            .fetch_one(store.pool())
+            .await
+            .expect("message");
+        assert_eq!(message.get::<String, _>("content"), "Hi");
+
+        let usage = sync_record(
+            SyncGroupId::Usage,
+            "event-1",
+            serde_json::json!({
+                "localDate": "2026-01-01",
+                "wordCount": 12,
+                "source": "live",
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Usage, &[usage.clone(), usage])
+            .await
+            .expect("usage");
+        let total: i64 = sqlx::query_scalar(
+            "SELECT word_count FROM daily_word_activity WHERE local_date = '2026-01-01'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .expect("usage total");
+        assert_eq!(total, 12, "replaying a usage event must not double count");
+
+        let target = sync_record(
+            SyncGroupId::Targets,
+            "app-1",
+            serde_json::json!({"name": "Slack", "createdAt": "2026-01-01T00:00:00Z"}),
+        );
+        store
+            .apply_push(SyncGroupId::Targets, &[target])
+            .await
+            .expect("target");
+        let target_row = sqlx::query("SELECT name FROM link_targets WHERE id = 'app-1'")
+            .fetch_one(store.pool())
+            .await
+            .expect("target row");
+        assert_eq!(target_row.get::<String, _>("name"), "Slack");
+
+        let agent = sync_record(
+            SyncGroupId::Agent,
+            "user",
+            serde_json::json!({
+                "agentMode": "local",
+                "agentMaxIterations": 8,
+                "agentPermissionTimeoutMs": 30_000,
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Agent, &[agent])
+            .await
+            .expect("agent");
+        let agent_row = sqlx::query(
+            "SELECT agent_mode, agent_max_iterations, agent_permission_timeout_ms
+             FROM user_preferences WHERE user_id = ?1",
+        )
+        .bind(LOCAL_USER_ID)
+        .fetch_one(store.pool())
+        .await
+        .expect("agent row");
+        assert_eq!(agent_row.get::<String, _>("agent_mode"), "local");
+        assert_eq!(agent_row.get::<i64, _>("agent_max_iterations"), 8);
+        assert_eq!(
+            agent_row.get::<i64, _>("agent_permission_timeout_ms"),
+            30_000
+        );
+    }
+
+    #[tokio::test]
+    async fn profile_projection_preserves_untouched_fields() {
+        let store = full_store().await;
+        store.ensure_host_identity().await.expect("identity");
+        let first = sync_record(
+            SyncGroupId::Profile,
+            "phone-profile-a",
+            serde_json::json!({
+                "name": "Ada",
+                "bio": "Engineer",
+                "preferredLanguage": "en",
+                "company": "Analytical Engines",
+                "selectedToneId": "tone",
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Profile, &[first])
+            .await
+            .expect("first profile");
+        let second = sync_record(
+            SyncGroupId::Profile,
+            "phone-profile-b",
+            serde_json::json!({
+                "name": "Ada Lovelace",
+                "bio": "",
+                "preferredLanguage": "",
+                "company": "",
+                "selectedToneId": "",
+            }),
+        );
+        store
+            .apply_push(SyncGroupId::Profile, &[second])
+            .await
+            .expect("second profile");
+        let row = sqlx::query(
+            "SELECT name, bio, preferred_language, company, selected_tone_id
+             FROM user_profiles WHERE id = ?1",
+        )
+        .bind(LOCAL_USER_ID)
+        .fetch_one(store.pool())
+        .await
+        .expect("profile row");
+        assert_eq!(row.get::<String, _>("name"), "Ada Lovelace");
+        assert_eq!(row.get::<String, _>("bio"), "");
+        assert_eq!(row.get::<String, _>("preferred_language"), "en");
+        assert_eq!(row.get::<String, _>("company"), "Analytical Engines");
+        assert_eq!(row.get::<String, _>("selected_tone_id"), "tone");
+    }
+
+    #[tokio::test]
+    async fn projection_rejects_invalid_payloads() {
+        let store = full_store().await;
+        store.ensure_host_identity().await.expect("identity");
+        let invalid = vec![
+            sync_record(
+                SyncGroupId::Profile,
+                "bad-profile",
+                serde_json::json!({"bio": "x"}),
+            ),
+            sync_record(
+                SyncGroupId::History,
+                "bad-history",
+                serde_json::json!({"timestamp": 1}),
+            ),
+            sync_record(
+                SyncGroupId::Usage,
+                "bad-usage",
+                serde_json::json!({"localDate": "01-01-2026", "wordCount": 1, "source": "live"}),
+            ),
+            sync_record(
+                SyncGroupId::Styles,
+                "bad-style",
+                serde_json::json!({"name": "Empty", "promptTemplate": ""}),
+            ),
+        ];
+        for record in invalid {
+            let (applied, rejected) = store
+                .apply_push(record.group_id, std::slice::from_ref(&record))
+                .await
+                .expect("push");
+            assert_eq!(applied, 0);
+            assert_eq!(rejected, vec![record.id]);
+        }
+        let profile_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_profiles")
+            .fetch_one(store.pool())
+            .await
+            .expect("profile count");
+        assert_eq!(profile_count, 0);
+        let history_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcriptions")
+            .fetch_one(store.pool())
+            .await
+            .expect("history count");
+        assert_eq!(history_count, 0);
+    }
+
+    #[tokio::test]
+    async fn backfill_exports_existing_rows() {
+        let store = full_store().await;
+        store.ensure_host_identity().await.expect("identity");
+        sqlx::query("INSERT INTO user_profiles (id, name, bio) VALUES ('user', 'Ada', 'Engineer')")
+            .execute(store.pool())
+            .await
+            .expect("profile");
+        sqlx::query(
+            "INSERT INTO api_keys (id, name, provider, created_at, salt, key_hash,
+                key_ciphertext) VALUES ('key', 'Work', 'openai', 1, 's', 'h', 'cipher')",
+        )
+        .execute(store.pool())
+        .await
+        .expect("provider");
+        sqlx::query(
+            "INSERT INTO tones (id, name, prompt_template, created_at) VALUES ('tone', 'Formal', 'Be formal.', 1)",
+        )
+        .execute(store.pool())
+        .await
+        .expect("tone");
+        sqlx::query(
+            "INSERT INTO transcriptions (id, transcript, timestamp) VALUES ('take', 'Hello', 1)",
+        )
+        .execute(store.pool())
+        .await
+        .expect("history");
+        sqlx::query(
+            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c', 'Chat', 1, 1)",
+        )
+        .execute(store.pool())
+        .await
+        .expect("conversation");
+        sqlx::query(
+            "INSERT INTO chat_messages (id, conversation_id, role, content, created_at)
+             VALUES ('m', 'c', 'user', 'Hi', 1)",
+        )
+        .execute(store.pool())
+        .await
+        .expect("message");
+        sqlx::query(
+            "INSERT INTO daily_word_activity_events (event_id, local_date, word_count, source)
+             VALUES ('e', '2026-01-01', 3, 'live')",
+        )
+        .execute(store.pool())
+        .await
+        .expect("usage");
+        sqlx::query(
+            "INSERT INTO app_targets (id, name, created_at) VALUES ('app', 'Slack', '2026-01-01T00:00:00Z')",
+        )
+        .execute(store.pool())
+        .await
+        .expect("target");
+
+        sqlx::query("DELETE FROM link_sync_records")
+            .execute(store.pool())
+            .await
+            .expect("clear captured records");
+        let written = store.backfill_all().await.expect("backfill");
+        assert_eq!(written, 8);
+        let (profile, _, _) = store.pull(SyncGroupId::Profile, None, 10).await.unwrap();
+        assert_eq!(profile.len(), 1);
+        let (providers, _, _) = store.pull(SyncGroupId::Providers, None, 10).await.unwrap();
+        assert_eq!(providers.len(), 1);
+        assert!(!serde_json::to_string(&providers[0].payload)
+            .unwrap()
+            .contains("cipher"));
+        let (chat, _, _) = store.pull(SyncGroupId::Chat, None, 10).await.unwrap();
+        assert_eq!(chat.len(), 2);
+        let (usage, _, _) = store.pull(SyncGroupId::Usage, None, 10).await.unwrap();
+        assert_eq!(usage.len(), 1);
     }
 }

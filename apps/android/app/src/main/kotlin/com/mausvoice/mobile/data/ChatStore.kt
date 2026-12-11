@@ -19,6 +19,7 @@ data class ChatMessage(
     val role: String,
     val text: String,
     val createdAtEpochMs: Long,
+    val conversationId: String = "phone",
 )
 
 class ChatStore(
@@ -45,6 +46,7 @@ class ChatStore(
             role = role,
             text = text,
             createdAtEpochMs = System.currentTimeMillis(),
+            conversationId = "phone",
         )
         val messages = (all() + message).takeLast(MAX_MESSAGES)
         persist(messages)
@@ -53,9 +55,11 @@ class ChatStore(
             id = message.id,
             payload = JsonObject(
                 mapOf(
+                    "recordType" to JsonPrimitive("message"),
+                    "conversationId" to JsonPrimitive(message.conversationId),
                     "role" to JsonPrimitive(message.role),
                     "text" to JsonPrimitive(message.text),
-                    "createdAtEpochMs" to JsonPrimitive(message.createdAtEpochMs),
+                    "createdAt" to JsonPrimitive(message.createdAtEpochMs),
                 ),
             ),
         )

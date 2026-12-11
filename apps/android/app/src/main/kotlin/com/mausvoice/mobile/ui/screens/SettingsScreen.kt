@@ -3,6 +3,7 @@ package com.mausvoice.mobile.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.Book
@@ -35,6 +36,8 @@ import com.mausvoice.mobile.ui.components.MvScreen
 import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvSettingsRow
 import com.mausvoice.mobile.ui.components.MvSliderRow
+import com.mausvoice.mobile.ui.components.MvTextField
+import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.providerLabel
 import com.mausvoice.mobile.ui.theme.MvSpacing
@@ -50,12 +53,55 @@ fun SettingsScreen(
     var showClearHistory by remember { mutableStateOf(false) }
     val dictation = viewModel.dictationPrefs
     val overlay = viewModel.overlayPrefs
+    var profileName by remember { mutableStateOf(viewModel.profile.name) }
+    var profileBio by remember { mutableStateOf(viewModel.profile.bio) }
+    var profileSaved by remember { mutableStateOf(false) }
 
     MvScreen(
         title = "Settings",
         eyebrow = "System",
         subtitle = "Dictation, desktop and privacy",
     ) {
+        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+            MvSectionLabel("Profile")
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    MvTextField(
+                        value = profileName,
+                        onValueChange = {
+                            profileName = it
+                            profileSaved = false
+                        },
+                        label = "Name",
+                        placeholder = "How the desktop greets you",
+                    )
+                    MvTextField(
+                        value = profileBio,
+                        onValueChange = {
+                            profileBio = it
+                            profileSaved = false
+                        },
+                        label = "Bio",
+                        placeholder = "Short context for rewrites and chat",
+                        singleLine = false,
+                        minLines = 3,
+                    )
+                    MvTextButton(
+                        text = if (profileSaved) "Saved" else "Save profile",
+                        onClick = {
+                            viewModel.saveProfile(
+                                viewModel.profile.copy(name = profileName.trim(), bio = profileBio.trim()),
+                            )
+                            profileSaved = true
+                        },
+                    )
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             MvSectionLabel("Dictation")
             MvGroup {

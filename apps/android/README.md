@@ -54,8 +54,7 @@ Version metadata comes from `-PmausvoiceVersionName` and `-PmausvoiceVersionCode
 
 - On-device transcription models.
 - Streaming interim transcripts.
-- Desktop table projection and change capture for sync groups other than dictionary and replacements.
-- Agent control, history browsing and allowlisted desktop actions over Link.
+- Arbitrary desktop tool execution over Link. Settings, history, styles, agent settings, chat and usage sync through capability-scoped groups, and tool approvals stay on the desktop.
 - A physical-device proof of keyboard layering, instrumentation tests and a signed public release.
 
 See `docs/mobile/feature-parity.md` for the full matrix.

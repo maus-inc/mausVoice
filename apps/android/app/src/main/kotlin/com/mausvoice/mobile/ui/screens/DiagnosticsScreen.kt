@@ -91,6 +91,10 @@ fun DiagnosticsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 MvDetailRow("Dictionary entries", viewModel.dictionaryCount().toString())
                 MvDetailRow("Replacement rules", viewModel.replacementCount().toString())
                 MvDetailRow("Chat messages", viewModel.chatCount().toString())
+                MvDetailRow("Styles", viewModel.styleCount().toString())
+                MvDetailRow("Provider records", viewModel.providerProfileCount().toString())
+                MvDetailRow("Desktop app names", viewModel.targetCount().toString())
+                MvDetailRow("Words recorded", viewModel.usageWordCount().toString())
                 MvDetailRow("Sync records", viewModel.syncRecordCount().toString())
             }
         }
@@ -108,6 +112,10 @@ fun DiagnosticsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     appendLine("Transcripts: ${viewModel.historyCount()}")
                     appendLine("Dictionary: ${viewModel.dictionaryCount()}")
                     appendLine("Chat messages: ${viewModel.chatCount()}")
+                    appendLine("Styles: ${viewModel.styleCount()}")
+                    appendLine("Provider records: ${viewModel.providerProfileCount()}")
+                    appendLine("Desktop app names: ${viewModel.targetCount()}")
+                    appendLine("Words recorded: ${viewModel.usageWordCount()}")
                     appendLine("Sync records: ${viewModel.syncRecordCount()}")
                 }
                 val send = Intent(Intent.ACTION_SEND).apply {

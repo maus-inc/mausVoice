@@ -1,12 +1,16 @@
 package com.mausvoice.mobile.data
 
 import android.content.Context
+import com.mausvoice.mobile.core.SyncGroupId
+import com.mausvoice.mobile.sync.SyncEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.util.UUID
 
@@ -24,7 +28,11 @@ data class TranscriptEntry(
  * Bounded local history. Incognito takes are never written, matching the
  * desktop rule that excluded content must not reach persistence or sync.
  */
-class HistoryStore(context: Context) {
+class HistoryStore(
+    context: Context,
+    private val syncEngine: SyncEngine? = null,
+    private val usage: UsageStore? = null,
+) {
     private val prefs = context.getSharedPreferences("mausvoice_history", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val _entries = MutableStateFlow(all())
@@ -36,6 +44,26 @@ class HistoryStore(context: Context) {
         val entries = (listOf(entry) + all()).take(MAX_ENTRIES)
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), entries)).apply()
         _entries.value = entries
+        syncEngine?.recordLocal(
+            group = SyncGroupId.HISTORY,
+            id = entry.id,
+            payload = JsonObject(
+                mapOf(
+                    "transcript" to JsonPrimitive(entry.text),
+                    "timestamp" to JsonPrimitive(entry.createdAtEpochMs),
+                    "modelSize" to JsonPrimitive(entry.model),
+                    "transcriptionMode" to JsonPrimitive(entry.providerId),
+                ),
+            ),
+        )
+        usage?.addLocal(
+            eventId = "${entry.id}:usage",
+            date = Instant.ofEpochMilli(entry.createdAtEpochMs)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toLocalDate()
+                .toString(),
+            wordCount = entry.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }.toLong(),
+        )
     }
 
     @Synchronized
@@ -49,10 +77,26 @@ class HistoryStore(context: Context) {
         val remaining = all().filterNot { it.id == id }
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), remaining)).apply()
         _entries.value = remaining
+        syncEngine?.deleteLocal(SyncGroupId.HISTORY, id)
+    }
+
+    @Synchronized
+    fun upsertFromSync(entry: TranscriptEntry) {
+        val entries = (listOf(entry) + all().filterNot { it.id == entry.id }).take(MAX_ENTRIES)
+        prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), entries)).apply()
+        _entries.value = entries
+    }
+
+    @Synchronized
+    fun removeFromSync(id: String) {
+        val remaining = all().filterNot { it.id == id }
+        prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), remaining)).apply()
+        _entries.value = remaining
     }
 
     @Synchronized
     fun clear() {
+        all().forEach { syncEngine?.deleteLocal(SyncGroupId.HISTORY, it.id) }
         prefs.edit().remove(KEY_ENTRIES).apply()
         _entries.value = emptyList()
     }

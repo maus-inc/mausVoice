@@ -33,9 +33,17 @@ import java.time.format.DateTimeFormatter
 private data class SyncGroupInfo(val id: String, val label: String, val detail: String)
 
 private val syncGroups = listOf(
+    SyncGroupInfo("profile", "Profile", "Name, bio, company, title and selected style."),
+    SyncGroupInfo("preferences", "Preferences", "Language, incognito and review settings."),
+    SyncGroupInfo("providers", "Providers", "Read-only names, models and endpoints from the desktop. Keys stay local."),
+    SyncGroupInfo("styles", "Styles", "Writing style names and prompt templates."),
     SyncGroupInfo("dictionary", "Dictionary", "Spoken terms and preferred spellings."),
     SyncGroupInfo("replacements", "Replacements", "Text replacements applied after transcription."),
-    SyncGroupInfo("chat", "Chat", "Assistant messages. This group stays off until you enable it."),
+    SyncGroupInfo("history", "History", "Transcript text and timestamps. Incognito takes never sync."),
+    SyncGroupInfo("chat", "Chat", "Chat messages grouped by conversation."),
+    SyncGroupInfo("usage", "Usage", "Word counts keyed by stable event ids."),
+    SyncGroupInfo("targets", "Desktop apps", "Read-only app names from the desktop. The phone cannot target them."),
+    SyncGroupInfo("agent", "Agent", "Read-only agent mode and iteration limits from the desktop. Tool permissions stay local."),
 )
 
 @Composable
@@ -147,7 +155,7 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             onClick = { viewModel.syncNow() },
         )
 
-        MvInlineNote("Dictionary and replacements sync both ways. Chat sync is opt-in and one-way for now. Profile, providers, styles, history, usage and agent records stay on the desktop.")
+        MvInlineNote("Profile, preferences, styles, dictionary, replacements, history, chat and usage sync both ways. Providers, desktop apps and agent settings are read-only on the phone. Provider keys, tool permissions and remote-control consent stay on the device that owns them.")
         MvInlineNote("If the phone and the desktop edit the same record, the newest edit wins and a deletion breaks a tie. Replaying a sync does not duplicate records.")
     }
 }

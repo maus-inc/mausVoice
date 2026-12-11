@@ -736,15 +736,22 @@ class LinkManager(
     private companion object {
         const val REMOTE_COMMAND_TIMEOUT_MS = 15_000L
         val SUPPORTED_SYNC_GROUPS = setOf(
+            SyncGroupId.PROFILE,
+            SyncGroupId.PREFERENCES,
+            SyncGroupId.PROVIDERS,
+            SyncGroupId.STYLES,
             SyncGroupId.DICTIONARY,
             SyncGroupId.REPLACEMENTS,
+            SyncGroupId.HISTORY,
             SyncGroupId.CHAT,
+            SyncGroupId.USAGE,
+            SyncGroupId.TARGETS,
+            SyncGroupId.AGENT,
         )
         val DESKTOP_SETTING_KEYS = listOf(
-            "dictation.incognito",
-            "dictation.language",
-            "dictation.stylePrompt",
-            "overlay.enabled",
+            "incognito",
+            "language",
+            "theme",
         )
     }
 

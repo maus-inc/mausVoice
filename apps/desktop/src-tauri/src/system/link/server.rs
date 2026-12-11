@@ -16,8 +16,8 @@ use super::pairing;
 use super::protocol::{
     new_id, now_iso, DevicePlatform, DictationStateMessage, InboundMessage, LinkCapability,
     LinkError, LinkErrorCode, PairApprove, PairChallenge, PairReject, PairRequest, SessionHello,
-    SessionWelcome, SettingsValue, SyncAck, SyncPage, SyncPush, TextAck, TextDeliver, TextRoute,
-    HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
+    SessionWelcome, SettingsValue, SyncAck, SyncGroupId, SyncPage, SyncPush, TextAck, TextDeliver,
+    TextRoute, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
 };
 use super::store::{LinkDevice, LinkStore};
 use super::tls::LinkTlsIdentity;
@@ -745,6 +745,39 @@ async fn pair_request(host: &LinkHost, body: &[u8]) -> Vec<u8> {
     })
 }
 
+fn group_capability(group: SyncGroupId, write: bool) -> LinkCapability {
+    match group {
+        SyncGroupId::Profile
+        | SyncGroupId::Preferences
+        | SyncGroupId::Providers
+        | SyncGroupId::Targets
+        | SyncGroupId::Agent => {
+            if write {
+                LinkCapability::SettingsWrite
+            } else {
+                LinkCapability::SettingsRead
+            }
+        }
+        SyncGroupId::Styles => LinkCapability::StylesManage,
+        SyncGroupId::Dictionary | SyncGroupId::Replacements => LinkCapability::DictionaryManage,
+        SyncGroupId::History => {
+            if write {
+                LinkCapability::HistoryWrite
+            } else {
+                LinkCapability::HistoryRead
+            }
+        }
+        SyncGroupId::Chat => LinkCapability::ChatManage,
+        SyncGroupId::Usage => {
+            if write {
+                LinkCapability::UsageWrite
+            } else {
+                LinkCapability::HistoryRead
+            }
+        }
+    }
+}
+
 fn allowed_scopes(requested: &[LinkCapability]) -> Vec<LinkCapability> {
     let mut scopes = Vec::new();
     for capability in requested {
@@ -1002,6 +1035,16 @@ async fn handle_sync_push(
         .await?;
         return Ok(());
     }
+    if !device.has(group_capability(push.group_id, true)) {
+        send_error(
+            stream,
+            Some(session_id),
+            LinkErrorCode::Forbidden,
+            "the sync group write capability is not granted",
+        )
+        .await?;
+        return Ok(());
+    }
     if push.records.len() > 200 {
         send_error(
             stream,
@@ -1084,6 +1127,16 @@ async fn handle_message(
                     Some(session_id),
                     LinkErrorCode::Forbidden,
                     "sync is not granted",
+                )
+                .await?;
+                return Ok(());
+            }
+            if !device.has(group_capability(pull.group_id, false)) {
+                send_error(
+                    stream,
+                    Some(session_id),
+                    LinkErrorCode::Forbidden,
+                    "the sync group read capability is not granted",
                 )
                 .await?;
                 return Ok(());

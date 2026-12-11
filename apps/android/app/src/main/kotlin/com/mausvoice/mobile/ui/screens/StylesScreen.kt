@@ -33,53 +33,14 @@ import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
 
-private data class StylePreset(
-    val id: String,
-    val label: String,
-    val description: String,
-    val prompt: String,
-)
-
-private val stylePresets = listOf(
-    StylePreset(
-        id = "neutral",
-        label = "Neutral",
-        description = "Clear prose that keeps the speaker's wording.",
-        prompt = "Rewrite the dictated text in clear, plain prose. Keep the speaker's meaning and wording where possible. Remove filler words and false starts. Return only the rewritten text.",
-    ),
-    StylePreset(
-        id = "concise",
-        label = "Concise",
-        description = "Shorter sentences, no filler, same meaning.",
-        prompt = "Rewrite the dictated text concisely. Keep every fact and commitment. Remove filler and repetition. Prefer short sentences. Return only the rewritten text.",
-    ),
-    StylePreset(
-        id = "formal",
-        label = "Formal",
-        description = "Professional register for work messages.",
-        prompt = "Rewrite the dictated text in a professional, formal register. Keep the meaning. Avoid slang and contractions. Return only the rewritten text.",
-    ),
-    StylePreset(
-        id = "casual",
-        label = "Casual",
-        description = "Conversational and direct.",
-        prompt = "Rewrite the dictated text in a warm, conversational tone. Keep it direct and natural. Return only the rewritten text.",
-    ),
-    StylePreset(
-        id = "email",
-        label = "Email",
-        description = "A short message with a greeting and sign-off.",
-        prompt = "Rewrite the dictated text as a short email. Add a neutral greeting and a brief sign-off. Keep the facts. Return only the email body.",
-    ),
-)
-
 @Composable
 fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val colors = mvColors()
     val initial = viewModel.dictationPrefs
+    val tones = viewModel.styles
     var selected by remember {
         mutableStateOf(
-            stylePresets.firstOrNull { it.prompt == initial.stylePrompt }?.id ?: "custom",
+            tones.firstOrNull { it.promptTemplate == initial.stylePrompt }?.id ?: "custom",
         )
     }
     var prompt by remember { mutableStateOf(initial.stylePrompt) }
@@ -87,6 +48,9 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     var saved by remember { mutableStateOf(false) }
 
     fun save() {
+        if (selected == "custom" && prompt.isNotBlank()) {
+            viewModel.saveStyle("Custom", prompt)
+        }
         viewModel.saveDictation(
             viewModel.dictationPrefs.copy(
                 stylePrompt = prompt,
@@ -104,31 +68,24 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         actions = {
             MvTextButton(
                 text = "Save",
-                onClick = {
-                    viewModel.saveDictation(
-                        viewModel.dictationPrefs.copy(
-                            stylePrompt = prompt,
-                            postProcessingEnabled = enabled,
-                        ),
-                    )
-                    saved = true
-                },
+                onClick = { save() },
             )
         },
     ) {
-        MvSectionLabel("Presets")
+        MvSectionLabel("Styles")
         MvGroup {
-            stylePresets.forEachIndexed { index, preset ->
+            tones.forEachIndexed { index, tone ->
                 if (index > 0) MvDivider()
-                val active = selected == preset.id
+                val active = selected == tone.id
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            selected = preset.id
-                            prompt = preset.prompt
+                            selected = tone.id
+                            prompt = tone.promptTemplate
                             enabled = true
                             saved = false
+                            viewModel.selectStyle(tone)
                         }
                         .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
@@ -136,13 +93,13 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = preset.label,
+                            text = tone.name,
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = preset.description,
+                            text = tone.category.ifBlank { "Synced style" },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
@@ -186,7 +143,7 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 },
             )
         }
-        MvInlineNote("The rewrite uses the chat model in Provider and model. If the rewrite fails, mausVoice inserts the raw transcript and tells you.")
+        MvInlineNote("Styles sync with the desktop. The rewrite uses the chat model in Provider and model. If the rewrite fails, mausVoice inserts the raw transcript and tells you.")
         if (saved) {
             MvInlineNote("Style saved.")
         }

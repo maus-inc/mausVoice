@@ -292,7 +292,7 @@ impl Drop for TypingSession {
 
 /// User-data tables wiped by `clear_local_data`. Extend this list when
 /// adding a table that stores user content — a missed table is a privacy leak.
-const USER_DATA_TABLES_TO_CLEAR: [&str; 20] = [
+const USER_DATA_TABLES_TO_CLEAR: [&str; 23] = [
     "daily_word_activity_events",
     "daily_word_activity",
     "chat_messages",
@@ -322,6 +322,13 @@ const USER_DATA_TABLES_TO_CLEAR: [&str; 20] = [
     "link_sync_records",
     "link_delivery_receipts",
     "link_settings",
+    // Projections of phone content. They hold provider endpoints and desktop
+    // app names, so a wipe must remove them with the rest of the link data.
+    "link_provider_profiles",
+    "link_targets",
+    // One-row guard set while a Link projection writes. A wipe must clear a
+    // stale flag or desktop capture stays suppressed after the reset.
+    "link_sync_suppress",
 ];
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
@@ -2738,6 +2745,9 @@ pub async fn link_host_start(
         .join("link");
     let config = crate::system::link::HostConfig::new(data_dir);
     let store = crate::system::link::LinkStore::new(database.pool());
+    if let Err(error) = store.backfill_all().await {
+        log::warn!("Could not export existing data for Link sync: {error}");
+    }
     if let Err(error) = store.backfill_terms().await {
         log::warn!("Could not export existing terms for Link sync: {error}");
     }

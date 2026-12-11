@@ -200,6 +200,31 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             )
         }
 
+        if (viewModel.providerProfiles.isNotEmpty()) {
+            MvSectionLabel("From desktop")
+            MvGroup {
+                viewModel.providerProfiles.forEachIndexed { index, profile ->
+                    if (index > 0) MvDivider()
+                    Column(
+                        modifier = Modifier.padding(MvSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+                    ) {
+                        Text(
+                            text = profile.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "${profile.provider} · ${profile.transcriptionModel.ifBlank { "default model" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+            }
+            MvInlineNote("These provider records came from the desktop. Their API keys stay on the desktop and are never sent to this phone.")
+        }
+
         if (saved) {
             MvInlineNote("Provider settings saved.")
         }

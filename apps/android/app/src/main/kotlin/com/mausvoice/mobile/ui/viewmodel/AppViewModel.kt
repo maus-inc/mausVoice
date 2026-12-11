@@ -14,7 +14,9 @@ import com.mausvoice.mobile.data.ChatMessage
 import com.mausvoice.mobile.data.DictationPreferences
 import com.mausvoice.mobile.data.DictionaryEntry
 import com.mausvoice.mobile.data.OverlayPreferences
+import com.mausvoice.mobile.data.PhoneProfile
 import com.mausvoice.mobile.data.RemoteControlPreferences
+import com.mausvoice.mobile.data.ToneEntry
 import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.dictation.ChatTurn
 import com.mausvoice.mobile.dictation.DictationBus
@@ -44,6 +46,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var replacements by mutableStateOf(container.replacements.all())
         private set
     var chatMessages by mutableStateOf(container.chat.all())
+        private set
+    var profile by mutableStateOf(container.profile.current())
+        private set
+    var styles by mutableStateOf(container.styles.all())
+        private set
+    var providerProfiles by mutableStateOf(container.providers.all())
+        private set
+    var desktopTargets by mutableStateOf(container.targets.all())
+        private set
+    var usageWords by mutableStateOf(container.usage.totalWords())
         private set
     var syncEnabled by mutableStateOf(container.preferences.syncEnabled)
         private set
@@ -79,6 +91,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.chat.messages.collect { chatMessages = it }
         }
+        viewModelScope.launch {
+            container.profile.profile.collect { profile = it }
+        }
+        viewModelScope.launch {
+            container.styles.tones.collect { styles = it }
+        }
+        viewModelScope.launch {
+            container.providers.profiles.collect { providerProfiles = it }
+        }
+        viewModelScope.launch {
+            container.targets.targets.collect { desktopTargets = it }
+        }
+        viewModelScope.launch {
+            container.usage.days.collect { usageWords = it.values.sum() }
+        }
     }
 
     val deviceName: String get() = container.identity.deviceName
@@ -97,6 +124,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun saveOverlay(prefs: OverlayPreferences) {
         container.preferences.updateOverlay(prefs)
         overlayPrefs = prefs
+    }
+
+    fun saveProfile(profile: PhoneProfile) {
+        container.profile.update(profile)
+        this.profile = container.profile.current()
+    }
+
+    fun saveStyle(name: String, prompt: String): ToneEntry {
+        val tone = ToneEntry(
+            id = "android-custom",
+            name = name.ifBlank { "Custom" },
+            promptTemplate = prompt,
+            sortOrder = 100,
+        )
+        container.styles.upsert(tone)
+        styles = container.styles.all()
+        return tone
+    }
+
+    fun selectStyle(tone: ToneEntry) {
+        val prefs = container.preferences.dictation().copy(
+            stylePrompt = tone.promptTemplate,
+            postProcessingEnabled = true,
+        )
+        container.preferences.updateDictation(prefs)
+        dictationPrefs = prefs
+        val current = container.profile.current()
+        container.profile.update(
+            current.copy(
+                selectedToneId = tone.id,
+                stylingMode = "tone",
+                activeToneIds = tone.id,
+            ),
+        )
+        profile = container.profile.current()
     }
 
     fun apiKey(providerId: String): String =
@@ -288,4 +350,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun chatCount(): Int = chatMessages.size
     fun syncRecordCount(): Int =
         com.mausvoice.mobile.core.SyncGroupId.entries.sumOf { container.syncStore.list(it).size }
+
+    fun styleCount(): Int = styles.size
+    fun providerProfileCount(): Int = providerProfiles.size
+    fun targetCount(): Int = desktopTargets.size
+    fun usageWordCount(): Long = usageWords
 }

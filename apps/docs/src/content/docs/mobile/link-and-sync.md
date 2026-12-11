@@ -16,9 +16,10 @@ These flows are implemented on both sides:
 - Discovery over `_mausvoice._tcp` when port 5353 is free. Manual address entry still works when another responder owns that port.
 - Pinned TLS pairing with a one-time PIN and an HMAC-SHA256 proof.
 - Phone-to-desktop text delivery with idempotent event ids.
-- Bidirectional sync for dictionary terms and replacement rules. The phone queues edits durably, the desktop projects them into `terms`, and desktop term edits flow back to the phone.
+- Bidirectional sync for all eleven groups. The phone queues edits durably, the desktop projects them into its own tables, and desktop changes flow back to the phone.
 - Remote dictation start and cancel. The desktop runs the same visible recording path a hotkey uses, and publishes `pending`, `recording`, `transcribing`, `inserting`, `done` or `error` for the command, or `cancelled` for a cancel. `post_processing` is reserved and unused in this build.
 - Settings reads and writes through the capability-scoped session.
+- Remote history, styles, agent, chat and usage control through the same scoped sync channel.
 - Device rename and revocation from the desktop settings page.
 
 The Android app never becomes the system keyboard. It uses a floating accessibility overlay to start and stop dictation and to insert text into the focused field. Your existing keyboard keeps working.
@@ -38,15 +39,28 @@ The older desktop-to-desktop remote output feature still exists for compatibilit
 
 ## Sync groups
 
-The protocol defines eleven groups: `profile`, `preferences`, `providers`, `styles`, `dictionary`, `replacements`, `history`, `chat`, `usage`, `targets` and `agent`. Only `dictionary` and `replacements` have both a phone capture path and a desktop projection path in this build. `chat` has a phone capture path and an explicit opt-in toggle, and its records reach the desktop sync store but are not projected into desktop conversations. Every other group is deferred. The phone UI offers these three groups and leaves chat off until you enable it.
+The protocol defines eleven groups: `profile`, `preferences`, `providers`, `styles`, `dictionary`, `replacements`, `history`, `chat`, `usage`, `targets` and `agent`. Every group has a capture path on the device that owns it and a projection on the other side. Providers, desktop apps and agent settings are read-only on the phone.
 
-`history`, `chat` and `usage` are append-only. The other groups use last-writer-wins with `(updatedAt, originDeviceId)`, and a deletion wins an exact tie. Every record carries a schema version, an origin sequence and a tombstone flag. The phone queue survives a restart, and its cursor is keyed by paired desktop and group.
+- `profile` carries name, bio, company, title, preferred language, styling mode and selected tones.
+- `preferences` carries portable dictation settings such as language, incognito, review-before-insert, spoken commands and auto-learn. Overlay geometry is a phone-only setting and stays on the phone.
+- `providers` carries provider names, models and endpoints. API keys never leave the device that owns them.
+- `styles` carries tone names and prompt templates.
+- `dictionary` and `replacements` carry terms and rules.
+- `history` carries transcript text, timestamp and model metadata. Incognito takes are never written to the sync store.
+- `chat` carries conversations and messages. On the desktop, conversation records create the parent row and message records reference it. The phone groups messages by conversation id and does not store conversation metadata.
+- `usage` carries word counts keyed by a stable event id, so replaying an event never double counts.
+- `targets` carries desktop app names. The phone shows them read-only and cannot target a desktop app.
+- `agent` carries agent mode, iteration limit and permission timeout. Tool permissions and approval payloads stay local.
+
+`history`, `chat` and `usage` are append-only. The other groups use last-writer-wins with `(updatedAt, originDeviceId)`, and a deletion wins an exact tie. Every record carries a schema version, an origin sequence and a tombstone flag. The phone queue survives a restart, and its cursor is keyed by paired desktop and group. Desktop writes made while projecting an inbound record are suppressed by `link_sync_suppress`, so a projected row does not echo back as a new change.
 
 These stay local and never sync:
 
 - Raw audio.
 - API keys and provider credentials.
 - TLS private keys and paired-device secrets.
+- Agent tool permissions and approval payloads.
+- Remote-control consent toggles.
 - Hotkeys, microphone routes, local model paths and GPU settings.
 - Logs, diagnostics and crash dumps.
 - Incognito records.

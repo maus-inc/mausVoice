@@ -54,6 +54,12 @@ pub enum LinkCapability {
     SettingsWrite,
     #[serde(rename = "history.read")]
     HistoryRead,
+    #[serde(rename = "history.write")]
+    HistoryWrite,
+    #[serde(rename = "chat.manage")]
+    ChatManage,
+    #[serde(rename = "usage.write")]
+    UsageWrite,
     #[serde(rename = "dictionary.manage")]
     DictionaryManage,
     #[serde(rename = "styles.manage")]
@@ -74,6 +80,9 @@ impl LinkCapability {
             Self::SettingsRead => "settings.read",
             Self::SettingsWrite => "settings.write",
             Self::HistoryRead => "history.read",
+            Self::HistoryWrite => "history.write",
+            Self::ChatManage => "chat.manage",
+            Self::UsageWrite => "usage.write",
             Self::DictionaryManage => "dictionary.manage",
             Self::StylesManage => "styles.manage",
             Self::AgentControl => "agent.control",
@@ -89,6 +98,9 @@ impl LinkCapability {
             "settings.read" => Self::SettingsRead,
             "settings.write" => Self::SettingsWrite,
             "history.read" => Self::HistoryRead,
+            "history.write" => Self::HistoryWrite,
+            "chat.manage" => Self::ChatManage,
+            "usage.write" => Self::UsageWrite,
             "dictionary.manage" => Self::DictionaryManage,
             "styles.manage" => Self::StylesManage,
             "agent.control" => Self::AgentControl,

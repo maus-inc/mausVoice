@@ -2,6 +2,10 @@ package com.mausvoice.mobile.data
 
 import android.content.Context
 import androidx.core.content.edit
+import com.mausvoice.mobile.core.SyncGroupId
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 data class OverlayPreferences(
     val enabled: Boolean = true,
@@ -26,10 +30,14 @@ data class DictationPreferences(
     val language: String = "",
     val incognito: Boolean = false,
     val reviewBeforeInsert: Boolean = false,
+    val spokenCommandsEnabled: Boolean = true,
+    val autoLearnDictionaryEnabled: Boolean = true,
+    val autoLearnFromEditsEnabled: Boolean = false,
 )
 
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("mausvoice_preferences", Context.MODE_PRIVATE)
+    var syncRecorder: ((SyncGroupId, String, JsonElement, Boolean) -> Unit)? = null
 
     var onboardingComplete: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING, false)
@@ -75,6 +83,9 @@ class AppPreferences(context: Context) {
         language = prefs.getString(KEY_LANGUAGE, "") ?: "",
         incognito = prefs.getBoolean(KEY_INCOGNITO, false),
         reviewBeforeInsert = prefs.getBoolean(KEY_REVIEW_BEFORE_INSERT, false),
+        spokenCommandsEnabled = prefs.getBoolean(KEY_SPOKEN_COMMANDS, true),
+        autoLearnDictionaryEnabled = prefs.getBoolean(KEY_AUTO_LEARN, true),
+        autoLearnFromEditsEnabled = prefs.getBoolean(KEY_AUTO_LEARN_EDITS, false),
     )
 
     fun updateDictation(update: DictationPreferences) {
@@ -88,8 +99,70 @@ class AppPreferences(context: Context) {
             putString(KEY_LANGUAGE, update.language.trim())
             putBoolean(KEY_INCOGNITO, update.incognito)
             putBoolean(KEY_REVIEW_BEFORE_INSERT, update.reviewBeforeInsert)
+            putBoolean(KEY_SPOKEN_COMMANDS, update.spokenCommandsEnabled)
+            putBoolean(KEY_AUTO_LEARN, update.autoLearnDictionaryEnabled)
+            putBoolean(KEY_AUTO_LEARN_EDITS, update.autoLearnFromEditsEnabled)
+        }
+        recordPreferences()
+    }
+
+    fun updateDictationFromSync(update: DictationPreferences) {
+        prefs.edit {
+            putString(KEY_LANGUAGE, update.language.trim())
+            putBoolean(KEY_INCOGNITO, update.incognito)
+            putBoolean(KEY_REVIEW_BEFORE_INSERT, update.reviewBeforeInsert)
+            putString(KEY_STYLE_PROMPT, update.stylePrompt)
+            putBoolean(KEY_SPOKEN_COMMANDS, update.spokenCommandsEnabled)
+            putBoolean(KEY_AUTO_LEARN, update.autoLearnDictionaryEnabled)
+            putBoolean(KEY_AUTO_LEARN_EDITS, update.autoLearnFromEditsEnabled)
         }
     }
+
+    fun applyAgentFromSync(payload: JsonObject) {
+        prefs.edit {
+            payload.string("agentMode")?.let { putString(KEY_AGENT_MODE, it) }
+            payload.long("agentMaxIterations")?.let { putLong(KEY_AGENT_MAX_ITERATIONS, it) }
+            payload.long("agentPermissionTimeoutMs")?.let { putLong(KEY_AGENT_TIMEOUT, it) }
+        }
+    }
+
+    var agentMode: String
+        get() = prefs.getString(KEY_AGENT_MODE, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_AGENT_MODE, value) }
+
+    var agentMaxIterations: Long
+        get() = prefs.getLong(KEY_AGENT_MAX_ITERATIONS, 20)
+        set(value) = prefs.edit { putLong(KEY_AGENT_MAX_ITERATIONS, value.coerceIn(1, 100)) }
+
+    var agentPermissionTimeoutMs: Long
+        get() = prefs.getLong(KEY_AGENT_TIMEOUT, 60_000)
+        set(value) = prefs.edit { putLong(KEY_AGENT_TIMEOUT, value.coerceIn(1_000, 600_000)) }
+
+    private fun recordPreferences() {
+        val dictation = dictation()
+        syncRecorder?.invoke(
+            SyncGroupId.PREFERENCES,
+            RECORD_ID,
+            JsonObject(
+                mapOf(
+                    "languageSwitchEnabled" to JsonPrimitive(dictation.language.isNotBlank()),
+                    "activeDictationLanguage" to JsonPrimitive(dictation.language),
+                    "incognitoModeEnabled" to JsonPrimitive(dictation.incognito),
+                    "reviewBeforeInsert" to JsonPrimitive(dictation.reviewBeforeInsert),
+                    "spokenCommandsEnabled" to JsonPrimitive(dictation.spokenCommandsEnabled),
+                    "autoLearnDictionaryEnabled" to JsonPrimitive(dictation.autoLearnDictionaryEnabled),
+                    "autoLearnFromEditsEnabled" to JsonPrimitive(dictation.autoLearnFromEditsEnabled),
+                ),
+            ),
+            false,
+        )
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        runCatching { this[key]?.let { (it as JsonPrimitive).content } }.getOrNull()
+
+    private fun JsonObject.long(key: String): Long? =
+        runCatching { this[key]?.let { (it as JsonPrimitive).content.toLong() } }.getOrNull()
 
     var linkManualHost: String
         get() = prefs.getString(KEY_LINK_HOST, "") ?: ""
@@ -132,12 +205,22 @@ class AppPreferences(context: Context) {
         const val KEY_LANGUAGE = "language"
         const val KEY_INCOGNITO = "incognito"
         const val KEY_REVIEW_BEFORE_INSERT = "review_before_insert"
+        const val KEY_SPOKEN_COMMANDS = "spoken_commands_enabled"
+        const val KEY_AUTO_LEARN = "auto_learn_dictionary_enabled"
+        const val KEY_AUTO_LEARN_EDITS = "auto_learn_from_edits_enabled"
+        const val KEY_AGENT_MODE = "agent_mode"
+        const val KEY_AGENT_MAX_ITERATIONS = "agent_max_iterations"
+        const val KEY_AGENT_TIMEOUT = "agent_permission_timeout_ms"
+        const val RECORD_ID = "preferences"
         const val KEY_LINK_HOST = "link_manual_host"
         const val KEY_SYNC_ENABLED = "sync_enabled"
         const val KEY_SYNC_GROUPS = "sync_groups"
         const val KEY_REMOTE_TEXT = "remote_text_delivery"
         const val KEY_REMOTE_SETTINGS = "remote_settings"
 
-        val DEFAULT_SYNC_GROUPS = setOf("dictionary", "replacements")
+        val DEFAULT_SYNC_GROUPS = setOf(
+            "profile", "preferences", "providers", "styles", "dictionary",
+            "replacements", "history", "chat", "usage", "targets", "agent",
+        )
     }
 }

@@ -506,7 +506,7 @@ private fun RemoteControlPanel(
         remote.state == DictationStateName.POST_PROCESSING ||
         remote.state == DictationStateName.INSERTING
     val remoteBusy = remoteActive || remote.state == DictationStateName.PENDING
-    val desktopIncognito = status.remoteSettings["dictation.incognito"] == "true"
+    val desktopIncognito = status.remoteSettings["incognito"] == "true"
     MvGroup {
         Column(
             modifier = Modifier.padding(MvSpacing.lg),
@@ -540,7 +540,7 @@ private fun RemoteControlPanel(
                 enabled = connected && !status.remoteSettingsPending,
                 onCheckedChange = { checked ->
                     viewModel.updateDesktopSettings(
-                        mapOf("dictation.incognito" to JsonPrimitive(checked)),
+                        mapOf("incognito" to JsonPrimitive(checked)),
                     )
                 },
             )

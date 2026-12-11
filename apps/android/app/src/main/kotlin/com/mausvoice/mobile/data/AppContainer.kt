@@ -14,13 +14,18 @@ class AppContainer(context: Context) {
     val preferences = AppPreferences(appContext)
     val secrets = AndroidSecretStore(appContext)
     val credentials = CredentialStore(secrets)
-    val history = HistoryStore(appContext)
     val syncStore = LocalSyncStore(appContext)
     val offlineQueue = OfflineChangeQueue(store = SharedPreferencesOfflineQueueStore(appContext))
     val syncEngine = SyncEngine(syncStore, offlineQueue, identity.deviceId)
+    val profile = ProfileStore(appContext, syncEngine)
+    val styles = StyleStore(appContext, syncEngine).also { it.ensureDefaults() }
+    val providers = ProviderProfileStore(appContext)
+    val targets = TargetStore(appContext)
+    val usage = UsageStore(appContext, syncEngine)
+    val history = HistoryStore(appContext, syncEngine, usage)
     val dictionary = DictionaryStore(appContext, syncEngine)
     val replacements = ReplacementStore(appContext, syncEngine)
-    val chat = ChatStore(appContext)
+    val chat = ChatStore(appContext, syncEngine)
     val provider = OpenAiCompatibleProvider()
     val linkManager = LinkManager(
         appContext,
@@ -30,8 +35,22 @@ class AppContainer(context: Context) {
         syncEngine,
         offlineQueue,
     ).also { manager ->
-        val projector = SyncProjector(dictionary, replacements, chat)
+        val projector = SyncProjector(
+            preferences,
+            profile,
+            styles,
+            providers,
+            targets,
+            usage,
+            history,
+            dictionary,
+            replacements,
+            chat,
+        )
         manager.recordProjector = projector::project
         syncEngine.onLocalChange = manager::syncNowIfConnected
+        preferences.syncRecorder = { group, id, payload, deleted ->
+            syncEngine.recordLocal(group, id, payload, deleted)
+        }
     }
 }

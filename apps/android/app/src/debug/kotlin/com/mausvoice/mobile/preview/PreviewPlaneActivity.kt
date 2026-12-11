@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -69,11 +70,13 @@ class PreviewPlaneActivity : ComponentActivity() {
         window.setBackgroundDrawable(
             ColorDrawable(if (dark) 0xFF0C0C0D.toInt() else 0xFFF5F2ED.toInt()),
         )
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
-        }
         setContent {
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
             MausVoiceTheme(darkTheme = dark) {
                 Surface(modifier = Modifier.fillMaxSize(), color = mvColors().level0) {
                     PreviewPlane(

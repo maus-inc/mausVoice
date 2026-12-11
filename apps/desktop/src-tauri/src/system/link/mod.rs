@@ -7,6 +7,7 @@
 
 pub mod mdns;
 pub mod pairing;
+pub mod projection;
 pub mod protocol;
 pub mod server;
 pub mod store;
