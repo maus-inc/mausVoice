@@ -209,5 +209,5 @@ export const recoverPendingRestoreAtStartup = (): Promise<void> => {
 // Wait for startup reconciliation before a foreground restore can claim the
 // operation lease. Otherwise a busy retry can roll back the new restore.
 export const awaitStartupRecovery = async (): Promise<void> => {
-  await startupRecovery;
+  if (startupRecovery) await startupRecovery;
 };

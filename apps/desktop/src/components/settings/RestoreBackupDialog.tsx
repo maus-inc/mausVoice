@@ -12,7 +12,6 @@ import { FileArchive, Info, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { BackupPreview } from "@maus-inc/desktop-native-apis";
-import { getIntl } from "../../i18n/intl";
 import { useAppStore } from "../../store";
 import { getBackupRepo } from "../../repos";
 import { formatBytes } from "../../utils/format-bytes.utils";
@@ -109,13 +108,6 @@ const useRestoreBackupDialog = (open: boolean) => {
     setConfirmation("");
     setCancelled(false);
     busyRef.current = false;
-    if (readRestartRequired()) {
-      setErrorMessage(
-        getIntl().formatMessage({
-          defaultMessage: "Restart mausVoice before restoring another backup.",
-        }),
-      );
-    }
   }, [open]);
 
   useBackupProgress(open, busyRef, setProgress);
@@ -186,11 +178,6 @@ const useRestoreBackupDialog = (open: boolean) => {
     if (outcome.keepGateClosed) {
       latchRestartRequired();
       setRestartRequired(true);
-      setErrorMessage(
-        intl.formatMessage({
-          defaultMessage: "Restart mausVoice to finish the restore.",
-        }),
-      );
     }
     if (outcome.status === "cancelled") {
       setCancelled(true);
@@ -264,6 +251,7 @@ const useRestoreBackupDialog = (open: boolean) => {
     confirmation,
     cancelled,
     canRestore,
+    restartRequired,
     setPassword: (value: string) => {
       setPassword(value);
       setPreview(null);
@@ -353,6 +341,11 @@ const RestoreAlerts = ({
     {controller.cancelled ? (
       <Alert severity="info" variant="outlined">
         <FormattedMessage defaultMessage="The operation was cancelled. Your current profile was kept." />
+      </Alert>
+    ) : null}
+    {controller.restartRequired ? (
+      <Alert severity="error" variant="outlined">
+        <FormattedMessage defaultMessage="Restart mausVoice before restoring another backup." />
       </Alert>
     ) : null}
     {controller.errorMessage ? (
@@ -585,7 +578,8 @@ const RestoreBackupActions = ({
   const canInspect =
     controller.archive !== null &&
     Array.from(controller.password).length >= BACKUP_MIN_PASSWORD_LENGTH &&
-    !busy;
+    !busy &&
+    !controller.restartRequired;
 
   return (
     <DialogActions>

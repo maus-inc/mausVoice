@@ -184,6 +184,34 @@ describe("RestoreBackupDialog", () => {
     await confirmRestore();
   });
 
+  it("blocks inspection while a restart is required", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      return Promise.resolve(undefined);
+    });
+    window.sessionStorage.setItem("mausvoice.restoreRestartRequired", "1");
+    openDialog();
+    render();
+
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    await setInput(
+      document.querySelector<HTMLInputElement>('input[type="password"]')!,
+      "correct horse",
+    );
+
+    expect(document.body.textContent).toContain(
+      "Restart mausVoice before restoring another backup.",
+    );
+    expect((button("Check backup") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("returns to the file step with the password intact when the file changes", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {

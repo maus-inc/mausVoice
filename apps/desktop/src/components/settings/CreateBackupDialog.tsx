@@ -202,6 +202,7 @@ const BackupSavedStatus = ({ children }: { children: ReactNode }) => {
 
 const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
   const [revealFailed, setRevealFailed] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   return (
     <Stack spacing={3}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
@@ -236,12 +237,18 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
             variant="text"
             size="small"
             startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
+            disabled={revealing}
+            aria-busy={revealing || undefined}
             onClick={() => {
+              if (revealing) return;
               setRevealFailed(false);
-              void revealItemInDir(result.path).catch((error) => {
-                getLogger().error("Failed to reveal the backup", error);
-                setRevealFailed(true);
-              });
+              setRevealing(true);
+              void revealItemInDir(result.path)
+                .catch((error) => {
+                  getLogger().error("Failed to reveal the backup", error);
+                  setRevealFailed(true);
+                })
+                .finally(() => setRevealing(false));
             }}
             sx={{ mt: 0.5, px: 0.5 }}
           >
