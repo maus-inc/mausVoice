@@ -2489,7 +2489,10 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             // `origin` by the stamp below. A frame that moved the pill more than
             // `REHOME_SLOP_PX` is exactly the frame the poll exists for, and it is also
             // the frame those two values disagree on.
-            measured_at = (pill.x, pill.y);
+            // The live origin below is the pill centre, not its top-left corner.
+            // Comparing the two different points made an unmoved 120px-wide pill
+            // look 60px stale, clearing its freshly sampled contact every frame.
+            measured_at = (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0);
             contact
         };
         state.boundary_window.set(window_contact);

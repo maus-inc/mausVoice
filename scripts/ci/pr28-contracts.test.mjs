@@ -5764,6 +5764,28 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("compares the macOS poll and live origin at the same pill centre", () => {
+    // A corner-to-centre comparison calls a stationary 120 x 32 pill stale:
+    // its x coordinates differ by 60, exceeding the 12 px re-home threshold.
+    // This checks adapter wiring; it is not a native CoreGraphics runtime test.
+    const tick = codeOf("macApp", "fn tick_spatial_feedback(");
+    assert.match(
+      tick,
+      /Some\(\(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\)\)/,
+      "live travel must use the pill centre",
+    );
+    assert.match(
+      tick,
+      /measured_at = \(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\);/,
+      "the contact measurement must be stamped at the same point as the live origin",
+    );
+    assert.match(
+      tick,
+      /note_measured_origin\(measured_at\.0, measured_at\.1\)/,
+    );
+    assert.match(tick, /note_origin\(origin_x, origin_y\)/);
+  });
+
   it("re-homes the cached contact on every backend, not only on the one that was fixed first", () => {
     // A window contact is cached and refreshed on the poll clock, so a move nothing
     // asked for -- a display change re-homing the window, an idle clamp -- leaves the
