@@ -1292,3 +1292,22 @@ native auth integration or screen-reader announcement was verified.
 button at 360 × 380 in both themes; keyboard retry remains possible. The
 `password-busy-error` stills document this separately from the pending-focus
 fix. Global toast collisions are not fixed by the change above.
+
+### Password reset error follow-up
+
+For the still-open request session the existing error text now appears in a
+revealed in-dialog alert instead of a toast, leaving the retry button exposed.
+It clears on retry or close. If the dialog is externally closed and reopened
+while the request is outstanding, failure is still reported globally and
+success no longer closes the new session. That fallback is not a general fix
+for toast collisions.
+
+[After stills and retry recording](../assets/437-password-error/) use a fixture
+address and simulated failure/success. At 360 × 380 and 800 × 600 in both
+verified themes, the alert was visible and pointer retry reached the button;
+keyboard focus stayed on it. The recording passed capture checks and its
+failure screenshot and sheet were inspected. The formatted-email React key
+warning also appeared in this harness. Tests cover failed retry and externally
+reopened sessions; no reset email was sent and native authentication and
+screen-reader announcements remain unverified. The earlier
+`password-busy-error` images document the before collision.

@@ -133,7 +133,10 @@ it("keeps the submit control focused while a reset request is pending and allows
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.changePasswordDialogOpen).toBe(true);
     await act(async () => reject(new Error("fixture failure")));
-    expect(mocks.error).toHaveBeenCalledTimes(1);
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      "Error sending password reset email: Error: fixture failure",
+    );
     expect(document.activeElement).toBe(submit);
     expect(submit.getAttribute("aria-disabled")).toBeNull();
     await act(async () => submit.click());
@@ -144,3 +147,74 @@ it("keeps the submit control focused while a reset request is pending and allows
     host.remove();
   }
 });
+
+it.each(["success", "failure"] as const)(
+  "does not change a reopened dialog when an old request ends in %s",
+  async (outcome) => {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    mocks.send.mockReset().mockImplementation(
+      () =>
+        new Promise<void>((done, fail) => {
+          resolve = done;
+          reject = fail;
+        }),
+    );
+    mocks.error.mockReset();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.changePasswordDialogOpen = true;
+      draft.auth = {
+        ...draft.auth,
+        email: "fixture@example.invalid",
+      } as NonNullable<typeof draft.auth>;
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(
+              ThemeProvider,
+              { theme },
+              createElement(ChangePasswordDialog),
+            ),
+          ),
+        ),
+      );
+      const submit = [...document.querySelectorAll("button")].find(
+        (e) => e.textContent?.trim() === "Send reset link",
+      )!;
+      act(() => submit.click());
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.changePasswordDialogOpen = false;
+        }),
+      );
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.changePasswordDialogOpen = true;
+        }),
+      );
+      await act(async () => {
+        if (outcome === "success") resolve();
+        else reject(new Error("old failure"));
+      });
+      expect(getAppState().settings.changePasswordDialogOpen).toBe(true);
+      expect(
+        document.querySelector('[role="alert"]')?.textContent ?? "",
+      ).not.toContain("old failure");
+      if (outcome === "failure")
+        expect(mocks.error).toHaveBeenCalledWith(
+          expect.stringContaining("old failure"),
+        );
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);
