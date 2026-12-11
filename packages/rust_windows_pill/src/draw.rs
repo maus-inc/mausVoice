@@ -687,23 +687,14 @@ fn tooltip_rendered_origin(pill: (f64, f64, f64, f64), blend: f64, tooltip_t: f6
     (x, y + (1.0 - tooltip_t) * 4.0 * (1.0 - 2.0 * blend))
 }
 
-/// Refresh selectors before input dispatch as well as paint. The surface can
-/// still contain the previous frame's regions while placement is advancing.
-///
-/// This is the dispatch-side entry: it edits the regions for the frame that is
-/// actually on the screen, so a click answering before the next paint still lands on
-/// the selector the user can see.
-/// The same refresh against the list being built for the frame in progress.
+/// Stage selector regions for the frame being drawn. Input uses the last
+/// successfully presented regions rather than refreshing from newer state.
 fn stage_selector_click_regions(state: &PillState) {
     let mut regions = state.click_regions_staging.borrow_mut();
     refresh_selector_regions(state, &mut regions);
 }
 
-/// The refresh itself, over whichever list the caller is maintaining.
-///
-/// Two lists because they answer two different questions: the frame being drawn wants
-/// the selector it just staged, and the frame on screen wants the selector the user can
-/// currently click. Both are spliced the same way, so the rule is written once.
+/// Replace selector entries in the staging list for the current frame.
 fn refresh_selector_regions(state: &PillState, regions: &mut Vec<ClickRegion>) {
     regions.retain(|r| {
         !matches!(

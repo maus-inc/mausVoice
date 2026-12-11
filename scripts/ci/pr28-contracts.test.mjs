@@ -1579,6 +1579,12 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /pointer_to_canvas\(/,
       "Windows: the release point is scaled before cursor_at scales it again",
     );
+    const releaseCode = codeOf("windowsPill", "fn end_drag(");
+    assert.match(
+      releaseCode,
+      /ScreenToClient\(hwnd, &mut point\);[\s\S]*?cursor_at_released\(state, point\.x as f64, point\.y as f64\)/,
+      "Windows: cursor selection must consume the converted client point",
+    );
   });
 
   it("reports the drop on macOS too, not the window the retry found", () => {
@@ -6403,6 +6409,12 @@ describe("selector transition visibility", () => {
         assert.match(input, /refresh_selector_click_regions\(state\)/);
       }
     }
+    const windowsStage = codeOf("windowsDraw", "fn refresh_selector_regions(");
+    assert.match(
+      windowsStage,
+      /state\.tooltip_opacity\(\) < 0\.01[\s\S]*?return;[\s\S]*?regions\.splice\(/,
+      "Windows: a transparent selector must not stage hit regions",
+    );
     assert.match(
       source.gtkInput,
       /placement::tooltip_opacity\(tooltip_t, blend\)/,
