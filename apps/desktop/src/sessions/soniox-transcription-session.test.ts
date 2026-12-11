@@ -179,6 +179,32 @@ describe("Soniox transcription session", () => {
     clearInterval.mockRestore();
   });
 
+  it("joins final token fragments exactly across responses and filters end markers", async () => {
+    const { session, socket } = await startSession();
+    const onSegment = vi.fn();
+    session.setInterimResultCallback(onSegment);
+    response(socket, { tokens: [{ text: "trans", is_final: true }] });
+    response(socket, {
+      tokens: [
+        { text: "cription", is_final: true },
+        { text: "<end>", is_final: true },
+      ],
+    });
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 48_000,
+    });
+    await vi.waitFor(() => expect(socket.sent).toContain(""));
+    response(socket, { tokens: [], finished: true });
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "transcription",
+    });
+    expect(onSegment).toHaveBeenCalledOnce();
+    expect(onSegment).toHaveBeenCalledWith("transcription");
+  });
+
   it("retains a partial only for interrupted-finalization recovery", async () => {
     const { session, socket } = await startSession();
     const onSegment = vi.fn();
@@ -239,6 +265,30 @@ describe("Soniox transcription session", () => {
     expect(socket.sent.some((frame) => frame instanceof ArrayBuffer)).toBe(
       false,
     );
+  });
+
+  it("clears retryable backpressure after the restored audio is sent", async () => {
+    const { session, socket } = await startSession();
+    socket.bufferedAmount = 600 * 1_024;
+    session.writeAudioChunk(new Float32Array(4_800));
+    socket.bufferedAmount = 0;
+    session.writeAudioChunk(new Float32Array(4_800));
+    expect(socket.sent.some((frame) => frame instanceof ArrayBuffer)).toBe(
+      true,
+    );
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 48_000,
+    });
+    await vi.waitFor(() => expect(socket.sent).toContain(""));
+    response(socket, { tokens: [{ text: "recovered send", is_final: true }] });
+    response(socket, { tokens: [], finished: true });
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "recovered send",
+      warnings: [],
+    });
   });
 
   it("fails closed on socket backpressure rather than growing queued audio", async () => {

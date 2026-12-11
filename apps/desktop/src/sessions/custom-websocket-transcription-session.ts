@@ -23,6 +23,7 @@ import type { StreamingTemplateContext } from "../utils/custom-streaming.utils";
 import type { FinalizationOutcome } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { refreshNativeWebSocketHostPolicy } from "../utils/native-websocket-policy.utils";
 
 type NativeSocket = Awaited<ReturnType<typeof NativeWebSocket.connect>>;
 type NativeMessage = Parameters<Parameters<NativeSocket["addListener"]>[0]>[0];
@@ -223,7 +224,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       removeReadinessAbort();
       removeReadinessAbort = () => undefined;
     };
-    const readText = () => {
+    const readCommittedText = () => {
       if (
         config.transcriptMapping.timestampPath &&
         config.transcriptMapping.finalMode === "append" &&
@@ -241,9 +242,14 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
           .join(" ")
           .slice(0, MAX_TRANSCRIPT_CHARACTERS);
       }
-      return transcript || latestInterim;
+      return transcript;
     };
+    const readText = () => readCommittedText() || latestInterim;
     const cleanup = () => {
+      // Cancellation/outer-timeout must settle the promise awaiting the provider
+      // completion event before its listener and timer are removed.
+      waitForCompletion?.("timeout");
+      waitForCompletion = null;
       const activeSocket = socket;
       socket = null;
       removeListener?.();
@@ -281,13 +287,29 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         return;
       }
       sendQueue = sendQueue
-        .then(() => activeSocket.send(payload))
+        .then(() =>
+          activeSocket === socket ? activeSocket.send(payload) : undefined,
+        )
         .catch(() => {
           setError("Custom provider could not send a WebSocket message.");
         })
         .finally(() => {
           audioQueueBytes = Math.max(0, audioQueueBytes - payloadBytes);
         });
+    };
+    const waitForSendQueue = async (timeoutMs: number): Promise<boolean> => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      return Promise.race([
+        sendQueue.then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
     };
     const extractType = (event: unknown): string | null => {
       const type = getJsonPath(event, config.transcriptMapping.eventTypePath);
@@ -341,7 +363,9 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         ? getJsonPath(event, mapping.segmentIdPath)
         : undefined;
       const id = typeof rawId === "string" ? rawId.slice(0, 256) : null;
-      if (id && seenSegmentIds.has(id)) return;
+      if (mapping.finalMode === "append" && id && seenSegmentIds.has(id)) {
+        return;
+      }
       finalSegmentCount += 1;
       if (id) seenSegmentIds.add(id);
       if (mapping.finalMode === "replace") {
@@ -408,15 +432,15 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       }
     };
 
-    const handleSocketClose = (): void => {
+    const handleSocketClose = (code = 1000): void => {
       if (!finalized) {
         setError("Custom provider closed the WebSocket during recording.");
         return;
       }
-      if (
+      const closeOnlyProtocol =
         !config.finalization.completionEventValue &&
-        !config.transcriptMapping.completionEventValue
-      ) {
+        !config.transcriptMapping.completionEventValue;
+      if (closeOnlyProtocol && code === 1000) {
         completionSeen = true;
         waitForCompletion?.("confirmed");
         return;
@@ -431,7 +455,8 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         handleTextMessage(message.data);
         return;
       }
-      if (message.type === "Close") handleSocketClose();
+      if (message.type === "Close")
+        handleSocketClose(message.data?.code ?? 1000);
     };
 
     const pump = createAudioChunkPump({
@@ -457,17 +482,18 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     const closeAfterFinalize = (
       outcome: FinalizationOutcome,
     ): FinalizationOutcome => {
-      const finalText = readText();
+      const committedText = readCommittedText();
+      const finalText = committedText || latestInterim;
       if (
         (config.transcriptMapping.finalMode === "replace" ||
           Boolean(config.transcriptMapping.timestampPath)) &&
-        finalText &&
+        committedText &&
         !callbackEmitted
       ) {
         callbackEmitted = true;
-        this.interimCallback?.(finalText);
+        this.interimCallback?.(committedText);
       }
-      if (!finalText && latestInterim) {
+      if (!committedText && latestInterim) {
         return { transcript: latestInterim, settlement: "timeout" };
       }
       return { ...outcome, transcript: finalText };
@@ -477,6 +503,15 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       transcript: readText(),
       settlement: completionSeen ? "confirmed" : "not_open",
     });
+
+    const unconfirmedOutcome = (): FinalizationOutcome => {
+      const outcome = closeAfterFinalize({
+        transcript: readText(),
+        settlement: "timeout",
+      });
+      cleanup();
+      return outcome;
+    };
 
     const throwIfSessionFailed = (): void => {
       if (!sessionError) return;
@@ -497,17 +532,19 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       }
     };
 
-    const sendFinalizationPayload = async (): Promise<void> => {
+    const sendFinalizationPayload = async (): Promise<boolean> => {
       const payload = config.finalization.payload;
-      if (payload === null) return;
+      if (payload === null) return true;
       try {
         send(JSON.stringify(renderStreamingJson(payload, context)), true);
-        await sendQueue;
+        if (await waitForSendQueue(config.connectionTimeoutMs)) return true;
+        setError("Custom provider finalization message timed out.");
       } catch {
         sessionError = new Error(
           "Custom provider finalization message could not be sent.",
         );
       }
+      return false;
     };
 
     const waitForFinalization = async (): Promise<
@@ -535,9 +572,12 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       throwIfSessionFailed();
       finalized = true;
       flushAudioTail();
-      await sendQueue;
+      if (!(await waitForSendQueue(config.connectionTimeoutMs))) {
+        setError("Custom provider audio send timed out during finalization.");
+        return unconfirmedOutcome();
+      }
       throwIfSessionFailed();
-      await sendFinalizationPayload();
+      if (!(await sendFinalizationPayload())) return unconfirmedOutcome();
       throwIfSessionFailed();
       const outcome = closeAfterFinalize({
         transcript: readText(),
@@ -573,6 +613,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         secureFetch,
         signal,
       );
+      await refreshNativeWebSocketHostPolicy();
       return connectWithTimeout(
         connectArgs.url,
         connectArgs.headers,
@@ -657,7 +698,9 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       if (shouldSendCustomInitialization(initialization)) {
         send(JSON.stringify(initialization));
       }
-      await sendQueue;
+      if (!(await waitForSendQueue(config.connectionTimeoutMs))) {
+        setError("Custom provider initialization message timed out.");
+      }
       if (sessionError) throw sessionError;
       await waitForReadiness();
       ensureSessionCurrent();

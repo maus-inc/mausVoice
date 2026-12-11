@@ -31,6 +31,8 @@ export type GladiaTranscribeAudioArgs = {
   customizations?: GladiaCustomizations;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  /** Stops follow-up job creation/polling after the owning take is cancelled. */
+  signal?: AbortSignal;
 };
 
 export type GladiaTranscribeAudioOutput = {
@@ -921,7 +923,13 @@ export const gladiaTranscribeAudio = async ({
   customizations,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
   timeoutMs = DEFAULT_POLL_TIMEOUT_MS,
+  signal,
 }: GladiaTranscribeAudioArgs): Promise<GladiaTranscribeAudioOutput> => {
+  const throwIfAborted = () => {
+    if (!signal?.aborted) return;
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  };
+  throwIfAborted();
   const polling = normalizeGladiaPollingControls(pollIntervalMs, timeoutMs);
   const client = new GladiaClient({
     apiKey: requireGladiaApiKey(apiKey),
@@ -941,7 +949,12 @@ export const gladiaTranscribeAudio = async ({
   let primaryError: unknown = null;
 
   try {
+    throwIfAborted();
     const upload = await client.uploadFile(audioFile);
+    // Gladia's SDK upload call does not accept an AbortSignal. If the take was
+    // cancelled while it was in flight, do not create or poll a paid job after
+    // the upload eventually completes.
+    throwIfAborted();
     const init = await client.createUntyped({
       audio_url: requireAudioUrl(upload),
       model: normalizeGladiaModel(model),
@@ -950,6 +963,7 @@ export const gladiaTranscribeAudio = async ({
       ...buildCustomSpelling(customizations),
     });
     jobId = requireJobId(init);
+    throwIfAborted();
     const result = await client.poll(jobId, {
       interval: polling.intervalMs,
       timeout: polling.timeoutMs,

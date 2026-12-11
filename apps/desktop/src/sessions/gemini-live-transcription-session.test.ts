@@ -69,7 +69,7 @@ const establish = async () => {
   if (!socket) throw new Error("Expected Gemini Live WebSocket");
   socket.readyState = MockWebSocket.OPEN;
   socket.onopen?.({} as Event);
-  sendEvent(socket, { setupComplete: true });
+  sendEvent(socket, { setupComplete: {} });
   await startup;
   return { session, socket };
 };
@@ -153,13 +153,48 @@ describe("Gemini Live transcription session", () => {
       }),
     ).resolves.toMatchObject({
       rawTranscript: null,
-      warnings: [expect.stringContaining("could not send captured audio")],
+      warnings: [
+        expect.stringContaining("could not send the final captured audio"),
+      ],
     });
     expect(
       socket.sent
         .map((message) => JSON.parse(message))
         .some((message) => message.realtimeInput?.audio),
     ).toBe(false);
+  });
+
+  it("clears a retried audio backpressure error when the restored audio is sent", async () => {
+    const { session, socket } = await establish();
+    socket.bufferedAmount = 600 * 1_024;
+    session.writeAudioChunk(new Float32Array(3_200));
+    socket.bufferedAmount = 0;
+    session.writeAudioChunk(new Float32Array(3_200));
+    expect(
+      socket.sent
+        .map((message) => JSON.parse(message))
+        .some((message) => message.realtimeInput?.audio),
+    ).toBe(true);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 24_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.sent.map((message) => JSON.parse(message))).toContainEqual({
+        realtimeInput: { audioStreamEnd: true },
+      }),
+    );
+    sendEvent(socket, {
+      serverContent: { inputTranscription: { text: "recovered send" } },
+    });
+    sendEvent(socket, { serverContent: { turnComplete: true } });
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "recovered send",
+      warnings: [
+        expect.stringContaining("did not report the end of the recording"),
+      ],
+    });
   });
 
   it("streams 16 kHz PCM and sends final input end before settling the turn", async () => {
@@ -202,7 +237,70 @@ describe("Gemini Live transcription session", () => {
     sendEvent(socket, { serverContent: { turnComplete: true } });
     await expect(finalizing).resolves.toMatchObject({
       rawTranscript: "final phrase",
-      warnings: [],
+      warnings: [
+        expect.stringContaining("did not report the end of the recording"),
+      ],
+    });
+  });
+
+  it("waits for late input-transcription frames after turnComplete", async () => {
+    const { session, socket } = await establish();
+    session.writeAudioChunk(new Float32Array(3_200));
+    vi.useFakeTimers();
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 24_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.sent.map((message) => JSON.parse(message))).toContainEqual({
+        realtimeInput: { audioStreamEnd: true },
+      }),
+    );
+
+    sendEvent(socket, {
+      serverContent: { inputTranscription: { text: "hello" } },
+    });
+    sendEvent(socket, { serverContent: { turnComplete: true } });
+    let settled = false;
+    void finalizing.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(settled).toBe(false);
+
+    sendEvent(socket, {
+      serverContent: { inputTranscription: { text: "world" } },
+    });
+    await vi.advanceTimersByTimeAsync(499);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "hello world",
+      warnings: [
+        expect.stringContaining("did not report the end of the recording"),
+      ],
+    });
+  });
+
+  it("does not treat model turn completion as input-transcription confirmation", async () => {
+    vi.useFakeTimers();
+    const { session, socket } = await establish();
+    session.writeAudioChunk(new Float32Array(3_200));
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 24_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.sent.map((message) => JSON.parse(message))).toContainEqual({
+        realtimeInput: { audioStreamEnd: true },
+      }),
+    );
+    sendEvent(socket, { serverContent: { turnComplete: true } });
+    await vi.runOnlyPendingTimersAsync();
+    await expect(finalizing).resolves.toMatchObject({
+      warnings: [
+        expect.stringContaining("did not report the end of the recording"),
+      ],
     });
   });
 

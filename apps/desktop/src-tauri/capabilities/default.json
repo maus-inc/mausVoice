@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window and any floating-* webview spawned via floating_window_create. The webview CSP connect-src stays the strict allow-list for in-page fetches; the http:default scope below only governs plugin-http calls (webview fetch routed through Rust, which the CSP cannot see). Note that remote.urls is a different key and must stay loopback-only: it decides which remote origins may call native commands at all.",
+  "description": "Capability for the main window and any floating-* webview spawned via floating_window_create. The webview CSP connect-src stays the strict allow-list for in-page fetches; the http:default scope below only governs plugin-http calls (webview fetch routed through Rust, which the CSP cannot see). Native WebSocket commands are explicitly granted, but the vendored Rust plugin independently enforces the approved-host policy; the renderer cannot expand that policy. Note that remote.urls is a different key and must stay loopback-only: it decides which remote origins may call native commands at all.",
   "windows": ["main", "floating-*"],
   "remote": {
     "urls": [
@@ -243,6 +243,7 @@
         }
       ]
     },
-    "websocket:default"
+    "websocket:allow-connect",
+    "websocket:allow-send"
   ]
 }

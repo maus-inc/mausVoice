@@ -174,7 +174,7 @@ describe("Speechmatics transcription session", () => {
     );
     expect(result.rawTranscript).toBe("Detected language transcript.");
     expect(result.warnings).toContain(
-      "Speechmatics Realtime could not start, so this recording used Speechmatics batch transcription.",
+      "Speechmatics streaming could not start, so this recording used its batch transcription route.",
     );
   });
 
@@ -308,7 +308,7 @@ describe("Speechmatics transcription session", () => {
 
     expect(result.rawTranscript).toBe("Recovered through batch.");
     expect(result.warnings).toContain(
-      "Speechmatics Realtime could not start, so this recording used Speechmatics batch transcription.",
+      "Speechmatics streaming could not start, so this recording used its batch transcription route.",
     );
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({ dictationLanguage: "en-US" }),

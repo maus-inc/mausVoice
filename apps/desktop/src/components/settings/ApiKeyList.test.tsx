@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   showErrorSnackbar: vi.fn(),
   getTranscriptionModels: vi.fn(() => Promise.resolve([] as string[])),
   getGenerativeTextModels: vi.fn(() => Promise.resolve([] as string[])),
+  testOpenAIRealtimeConnection: vi.fn(() => Promise.resolve(true)),
   onChange: vi.fn(),
   holdTest: false,
   releaseTest: null as null | (() => void),
@@ -32,6 +33,10 @@ vi.mock("../../actions/api-key.actions", () => ({
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.showSnackbar,
   showErrorSnackbar: mocks.showErrorSnackbar,
+}));
+
+vi.mock("../../utils/openai-realtime-test.utils", () => ({
+  testOpenAIRealtimeConnection: mocks.testOpenAIRealtimeConnection,
 }));
 
 vi.mock("../../repos", () => ({
@@ -579,6 +584,22 @@ describe("ApiKeyList", () => {
     expect(addButton).toBeDefined();
     await act(async () => addButton?.click());
 
+    const keyNameLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Key name"));
+    const keyName = document.getElementById(
+      keyNameLabel?.htmlFor ?? "",
+    ) as HTMLInputElement;
+    expect(keyName).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(keyName, "Custom speech service");
+      keyName.dispatchEvent(new Event("input", { bubbles: true }));
+      keyName.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
     const providerSelect =
       container.querySelector<HTMLElement>("[role=combobox]");
     expect(providerSelect).not.toBeNull();
@@ -621,6 +642,148 @@ describe("ApiKeyList", () => {
       ...container.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent?.trim() === "Save");
     expect(save?.disabled).toBe(true);
+  });
+
+  it("requires an effective key when an edit enables authentication", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-keyless",
+      name: "Keyless custom service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: null,
+      customStreamingConfig: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+        endpointUrl: "wss://speech.example.test/transcribe",
+        auth: { type: "none" },
+      },
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+    const section = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ].find((button) => button.textContent?.includes("2. Authentication"));
+    await act(async () => section?.click());
+    const authMethod = [
+      ...container.querySelectorAll<HTMLElement>("[role=combobox]"),
+    ].find((control) =>
+      control
+        .closest(".MuiFormControl-root")
+        ?.textContent?.includes("Authentication method"),
+    );
+    await act(async () => {
+      authMethod?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      authMethod?.click();
+    });
+    const bearer = [
+      ...document.querySelectorAll<HTMLElement>("li[role=option]"),
+    ].find((option) => option.textContent?.trim() === "Bearer authorization");
+    await act(async () => bearer?.click());
+
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    await act(async () => save?.click());
+
+    expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(
+      "Enter an API key for this authentication method.",
+    );
+    expect(mocks.updateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("validates WebSocket subprotocol auth against the key being saved", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-subprotocol",
+      name: "Custom service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "valid-key",
+      customStreamingConfig: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+        endpointUrl: "wss://speech.example.test/transcribe",
+        auth: { type: "subprotocol", protocolPrefix: "" },
+      },
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+
+    const password = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    expect(password).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(password, "bad key");
+      password?.dispatchEvent(new Event("input", { bubbles: true }));
+      password?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    await act(async () => save?.click());
+
+    expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(
+      "The API key cannot be used as a WebSocket subprotocol.",
+    );
+    expect(mocks.updateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("tests a Realtime configuration without requiring unsaved HTTP baseUrl changes", async () => {
+    const compatibleKey: SettingsApiKey = {
+      id: "key-openai-realtime-edit",
+      name: "Local Realtime server",
+      provider: "openai-compatible",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "valid-key",
+      baseUrl: "http://localhost:8080",
+      customStreamingConfig: {
+        protocol: "openai-realtime",
+        endpointUrl:
+          "wss://speech.example.test/v1/realtime?intent=transcription",
+        model: "gpt-4o-transcribe",
+        sampleRate: 24_000,
+        auth: { type: "bearer" },
+        connectionTimeoutMs: 5_000,
+      },
+    };
+    seedApiKeys([compatibleKey]);
+    await renderList("transcription", compatibleKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+    const baseUrlLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Base URL"));
+    const baseUrl = document.getElementById(
+      baseUrlLabel?.htmlFor ?? "",
+    ) as HTMLInputElement;
+    expect(baseUrl).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(baseUrl, "http://localhost:9000");
+      baseUrl.dispatchEvent(new Event("input", { bubbles: true }));
+      baseUrl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await act(async () => testButton().click());
+    expect(mocks.testOpenAIRealtimeConnection).toHaveBeenCalledOnce();
+    expect(mocks.showErrorSnackbar).not.toHaveBeenCalledWith(
+      "Save endpoint URL changes before testing them.",
+    );
   });
 
   it("shows Azure keys missing both region and baseUrl in both lists so they can be repaired or deleted", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ComponentProps } from "react";
+import { act, createElement, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,61 @@ const renderEditor = (root: Root, props: EditorProps) =>
       ),
     );
   });
+
+const renderControlledEditor = (root: Root, props: EditorProps) => {
+  const onChange = vi.fn(props.onChange);
+  const Harness = () => {
+    const [value, setValue] = useState(props.value);
+    return createElement(CustomStreamingConfigEditor, {
+      ...props,
+      value,
+      onChange: (nextValue) => {
+        onChange(nextValue);
+        setValue(nextValue);
+      },
+    });
+  };
+  act(() => {
+    root.render(
+      createElement(
+        IntlProvider,
+        { locale: "en", messages: enMessages },
+        createElement(Harness),
+      ),
+    );
+  });
+  return onChange;
+};
+
+const openSection = (container: HTMLElement, title: string) => {
+  const button = [
+    ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+  ].find((candidate) => candidate.textContent?.includes(title));
+  expect(button).toBeDefined();
+  act(() => button?.click());
+};
+
+const selectOption = (
+  container: HTMLElement,
+  label: string,
+  optionLabel: string,
+) => {
+  const control = [
+    ...container.querySelectorAll<HTMLElement>("[role=combobox]"),
+  ].find((candidate) =>
+    candidate.closest(".MuiFormControl-root")?.textContent?.includes(label),
+  );
+  expect(control).toBeDefined();
+  act(() => {
+    control?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    control?.click();
+  });
+  const option = [
+    ...document.querySelectorAll<HTMLElement>("li[role=option]"),
+  ].find((candidate) => candidate.textContent?.trim() === optionLabel);
+  expect(option).toBeDefined();
+  act(() => option?.click());
+};
 
 describe("CustomStreamingConfigEditor", () => {
   let root: Root | null = null;
@@ -94,6 +149,86 @@ describe("CustomStreamingConfigEditor", () => {
     expect(onInvalidJsonChange).toHaveBeenLastCalledWith(false);
     expect(container.textContent).not.toContain(
       "Enter valid JSON before saving",
+    );
+  });
+
+  it("stores the default name when selecting a token target", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const config = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+      auth: {
+        type: "temporary-token" as const,
+        tokenUrl: "https://auth.example.test/token",
+        tokenPath: "token",
+        tokenPayload: {},
+        tokenTarget: "bearer" as const,
+        timeoutMs: 10_000,
+      },
+    };
+    const onChange = renderControlledEditor(root, {
+      value: JSON.stringify(config),
+      onChange: vi.fn(),
+    });
+
+    openSection(container, "2. Authentication");
+    selectOption(container, "WebSocket token target", "Named header");
+    expect(
+      JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? "{}").auth.headerName,
+    ).toBe("X-Session-Token");
+
+    selectOption(container, "WebSocket token target", "Query parameter");
+    expect(
+      JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? "{}").auth.parameterName,
+    ).toBe("token");
+  });
+
+  it("clears an invalid token-payload draft when switching authentication off", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const config = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+      auth: {
+        type: "temporary-token" as const,
+        tokenUrl: "https://auth.example.test/token",
+        tokenPath: "token",
+        tokenPayload: {},
+        tokenTarget: "bearer" as const,
+        timeoutMs: 10_000,
+      },
+    };
+    const onInvalidJsonChange = vi.fn();
+    renderControlledEditor(root, {
+      value: JSON.stringify(config),
+      onChange: vi.fn(),
+      onInvalidJsonChange,
+    });
+
+    openSection(container, "2. Authentication");
+    const payloadLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) =>
+      label.textContent?.includes("Token request JSON payload"),
+    );
+    const payload = document.getElementById(
+      payloadLabel?.htmlFor ?? "",
+    ) as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(payload, "{");
+      payload.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
+
+    selectOption(container, "Authentication method", "No authentication");
+
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(false);
+    expect(container.textContent).not.toContain(
+      "Enter valid JSON before saving or testing this provider.",
     );
   });
 

@@ -65,6 +65,9 @@ patchedDependencies:
   '@gladiaio/sdk@1.1.0':
     hash: 484bbdac3e2eba49d80cd4ba9b82a110f207827d3baf7bd4ecbcd70c1ca9d4ae
     path: patches/@gladiaio__sdk@1.1.0.patch
+  '@tauri-apps/plugin-websocket@2.3.1':
+    hash: f6835e7fc8c655fa681901ed37290bc3b7095c73f0ea36a4d1d99b43deb08942
+    path: patches/@tauri-apps__plugin-websocket@2.3.1.patch
 
 importers:
 
@@ -150,7 +153,7 @@ importers:
         version: 2.3.1
       '@tauri-apps/plugin-websocket':
         specifier: 2.3.1
-        version: 2.3.1
+        version: 2.3.1(patch_hash=f6835e7fc8c655fa681901ed37290bc3b7095c73f0ea36a4d1d99b43deb08942)
       chroma-js:
         specifier: ^3.2.0
         version: 3.2.0
@@ -10032,7 +10035,7 @@ snapshots:
     dependencies:
       '@tauri-apps/api': 2.10.1
 
-  '@tauri-apps/plugin-websocket@2.3.1':
+  '@tauri-apps/plugin-websocket@2.3.1(patch_hash=f6835e7fc8c655fa681901ed37290bc3b7095c73f0ea36a4d1d99b43deb08942)':
     dependencies:
       '@tauri-apps/api': 2.10.1
 

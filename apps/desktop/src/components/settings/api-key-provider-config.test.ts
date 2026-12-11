@@ -2,14 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 // vi.mock is hoisted above module-level consts, so the fakes must be created
 // inside vi.hoisted to exist by the time the factory runs.
-const { secureFetch, createOpenAICompatibleFetch } = vi.hoisted(() => ({
+const {
+  secureFetch,
+  createOpenAICompatibleFetch,
+  testOpenAIRealtimeConnection,
+} = vi.hoisted(() => ({
   secureFetch: vi.fn(),
   createOpenAICompatibleFetch: vi.fn(() => vi.fn()),
+  testOpenAIRealtimeConnection: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("../../utils/secure-fetch.utils", () => ({
   secureFetch,
   createOpenAICompatibleFetch,
+}));
+
+vi.mock("../../utils/openai-realtime-test.utils", () => ({
+  testOpenAIRealtimeConnection,
 }));
 
 vi.mock("@maus-inc/voice-ai", async (importOriginal) => {
@@ -218,6 +227,26 @@ describe("provider test-integration transport", () => {
     expect(firstCallArgOf(spy, fnName)).toMatchObject({
       customFetch: secureFetch,
     });
+  });
+
+  it("uses Realtime testing only for the transcription context", async () => {
+    const realtimeConfig = {
+      protocol: "openai-realtime",
+      endpointUrl: "wss://speech.example.test/realtime",
+      model: "gpt-4o-transcribe",
+      sampleRate: 24_000,
+      auth: { type: "bearer" },
+      connectionTimeoutMs: 10_000,
+    };
+    const keyWithRealtime = key({ customStreamingConfig: realtimeConfig });
+    const config = getProviderFormConfig("openai-compatible", "transcription");
+    testOpenAIRealtimeConnection.mockClear();
+
+    await config.testIntegration(keyWithRealtime, "post-processing");
+    expect(testOpenAIRealtimeConnection).not.toHaveBeenCalled();
+
+    await config.testIntegration(keyWithRealtime, "transcription");
+    expect(testOpenAIRealtimeConnection).toHaveBeenCalledOnce();
   });
 
   it("openai-compatible routes through the saved-endpoint transport", async () => {

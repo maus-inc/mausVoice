@@ -7468,8 +7468,6 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-websocket"
 version = "2.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad0ea99fd0400dee12ac8a5cdf81c8b825febb6b40a2bfbdc5ebf1e1a30938f6"
 dependencies = [
  "futures-util",
  "http",
@@ -7482,6 +7480,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

@@ -7,8 +7,7 @@ import {
   shouldSendCustomInitialization,
   validateCustomWebSocketConfig,
 } from "./custom-streaming.utils";
-
-const TEST_TIMEOUT_MS = 15_000;
+import { refreshNativeWebSocketHostPolicy } from "./native-websocket-policy.utils";
 
 export const testCustomWebSocketConnection = async (
   config: CustomWebSocketTranscriptionConfig,
@@ -32,6 +31,7 @@ export const testCustomWebSocketConnection = async (
       apiKey,
       context,
     );
+    await refreshNativeWebSocketHostPolicy();
     const connection = NativeWebSocket.connect(args.url, {
       headers: args.headers,
       writeBufferSize: 0,
@@ -69,8 +69,16 @@ export const testCustomWebSocketConnection = async (
         listener.remove = null;
         resolve(result);
       };
-      const timer = setTimeout(() => finish(false), TEST_TIMEOUT_MS);
+      const timer = setTimeout(() => finish(false), config.connectionTimeoutMs);
       listener.remove = socket!.addListener((message) => {
+        if (typeof message === "string") {
+          finish(false);
+          return;
+        }
+        if (message.type === "Close") {
+          finish(false);
+          return;
+        }
         if (message.type !== "Text") return;
         try {
           const event: unknown = JSON.parse(message.data);
@@ -112,6 +120,8 @@ export const testCustomWebSocketConnection = async (
     return false;
   } finally {
     listener.remove?.();
-    await socket?.disconnect().catch(() => undefined);
+    // Do not let a stalled native writer hold the settings form open after the
+    // readiness timer has already produced a result.
+    void socket?.disconnect().catch(() => undefined);
   }
 };

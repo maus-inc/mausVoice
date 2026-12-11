@@ -406,9 +406,7 @@ const buildOpenAICompatibleTranscribeRepo = (
 const buildSpeachesTranscribeRepo = (
   prefs: ApiTranscriptionPrefs,
 ): BaseTranscribeAudioRepo => {
-  const state = getAppState();
-  const apiKeyRecord = getRec(state.apiKeyById, prefs.apiKeyId);
-  const baseUrl = apiKeyRecord?.baseUrl || "http://localhost:8000";
+  const baseUrl = prefs.baseUrl || "http://localhost:8000";
   const configuredModel = prefs.transcriptionModel;
   if (!configuredModel) {
     prefs.warnings.push("No model configured for Speaches transcription.");

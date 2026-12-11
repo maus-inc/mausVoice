@@ -151,6 +151,27 @@ describe("LocalApiKeyRepo - custom streaming configuration", () => {
     repo = new LocalApiKeyRepo();
   });
 
+  it("does not expose malformed stored streaming JSON as a saved config", async () => {
+    const wire: ApiKeyViewWire = {
+      id: "custom-ws-key",
+      name: "Local speech",
+      provider: "custom-websocket",
+      createdAt: 1000,
+      credentialStatus: "usable",
+      credentialIssue: null,
+      customStreamingConfig: JSON.stringify({
+        protocol: "custom-websocket",
+        endpointUrl: "wss://speech.example.test",
+        auth: { type: "temporary-token", tokenUrl: "http://insecure.test" },
+      }),
+    };
+    invokeMock.mockResolvedValueOnce([wire]);
+
+    const [loaded] = await repo.listApiKeys();
+
+    expect(loaded?.customStreamingConfig).toBeNull();
+  });
+
   it("serializes, reloads, and explicitly clears the saved configuration", async () => {
     const config: CustomWebSocketTranscriptionConfig = {
       ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Local speech server"),

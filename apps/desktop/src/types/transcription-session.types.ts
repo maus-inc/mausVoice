@@ -54,6 +54,8 @@ export interface TranscriptionSession {
   cleanup(): void;
   /** Whether the session exposes committed interim transcript segments to the UI. */
   supportsStreaming(): boolean;
+  /** Whether finalize() uses the complete captured stop waveform via batch transcription. */
+  readonly usesCapturedAudioForFinalize?: boolean;
   /**
    * Accepts one ordered live-audio chunk. `offset` is the chunk's absolute
    * sample index in the recording, so a session that aligns the live stream

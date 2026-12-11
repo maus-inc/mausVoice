@@ -715,6 +715,14 @@ async remoteSenderPairWithReceiver(args: RemoteSenderPairArgs) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async refreshNativeWebsocketHosts() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("refresh_native_websocket_hosts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async requestAccessibilityPermission() : Promise<Result<PermissionStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("request_accessibility_permission") };

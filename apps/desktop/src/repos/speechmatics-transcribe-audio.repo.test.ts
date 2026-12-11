@@ -61,6 +61,46 @@ describe("Speechmatics batch transcription", () => {
     expect(String(url)).not.toContain("speechmatics-secret");
   });
 
+  it("allows low-confidence automatic language identification to return its best result", async () => {
+    secureFetch.mockResolvedValueOnce(
+      jsonResponse({ id: "job-auto", status: "done", txt: "Detected speech." }),
+    );
+    const repo = new SpeechmaticsTranscribeAudioRepo("speechmatics-secret");
+
+    await expect(
+      repo.transcribeAudio({ ...input, language: "auto" }),
+    ).resolves.toMatchObject({ text: "Detected speech." });
+
+    const request = secureFetch.mock.calls[0]?.[1] as RequestInit | undefined;
+    if (!(request?.body instanceof FormData)) {
+      throw new Error("Expected a Speechmatics multipart batch request");
+    }
+    const form = request.body;
+    expect(JSON.parse(String(form.get("config")))).toEqual({
+      type: "transcription",
+      transcription_config: {
+        language: "auto",
+        language_identification_config: { low_confidence_action: "allow" },
+      },
+    });
+  });
+
+  it("times out a status poll that never returns instead of hanging past the job deadline", async () => {
+    vi.useFakeTimers();
+    secureFetch
+      .mockResolvedValueOnce(jsonResponse({ id: "job-stalled" }))
+      .mockImplementationOnce(() => new Promise<Response>(() => undefined));
+    const repo = new SpeechmaticsTranscribeAudioRepo("speechmatics-secret");
+    const pending = repo.transcribeAudio(input);
+    const rejection = expect(pending).rejects.toThrow(
+      "Speechmatics batch transcription timed out",
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(120_001);
+
+    await rejection;
+  });
+
   it("polls an accepted job and downloads its transcript after completion", async () => {
     secureFetch
       .mockResolvedValueOnce(jsonResponse({ id: "job-2" }))

@@ -6,7 +6,6 @@ import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
-import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   createStartupSettler,
@@ -91,12 +90,31 @@ const createSonioxSession = async (args: {
   let socket: WebSocket | null = null;
   let finalized = false;
   let sessionError: Error | null = null;
+  let audioSendFailure: Error | null = null;
   let storedTranscriptCharacters = 0;
-  const transcriptState = createTranscriptAccumulator();
+  let finalTranscript = "";
+  let partialTranscript = "";
+  let callbackPending = "";
   let audioPump: ReturnType<typeof createAudioChunkPump> | null = null;
   let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   const readTranscript = () =>
-    transcriptState.text().slice(0, MAX_TRANSCRIPT_CHARACTERS);
+    `${finalTranscript}${partialTranscript}`
+      .trim()
+      .slice(0, MAX_TRANSCRIPT_CHARACTERS);
+  const flushCallback = (final = false): void => {
+    const boundaries = [...callbackPending.matchAll(/(?<=\S)\s+(?=\S)|\s+$/g)];
+    const boundary = boundaries.at(-1)?.index ?? -1;
+    if (boundary >= 0) {
+      const separator = boundaries.at(-1)?.[0].length ?? 0;
+      const completeText = callbackPending.slice(0, boundary).trim();
+      callbackPending = callbackPending.slice(boundary + separator).trimStart();
+      if (completeText) onFinalTranscript(completeText);
+    }
+    if (final && callbackPending.trim()) {
+      onFinalTranscript(callbackPending.trim());
+      callbackPending = "";
+    }
+  };
 
   const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
     loggerPrefix: LOGGER_PREFIX,
@@ -117,6 +135,11 @@ const createSonioxSession = async (args: {
       if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
       keepaliveTimer = null;
       audioPump?.flushPendingSamples(true, true);
+      if (!sessionError && audioSendFailure) {
+        sessionError = new Error("Soniox could not send captured audio", {
+          cause: audioSendFailure,
+        });
+      }
     },
     send: (stop, ws) => {
       stop.armTimeout(
@@ -149,12 +172,12 @@ const createSonioxSession = async (args: {
       // Soniox accepts raw PCM16 audio in binary frames. The samples are
       // little-endian; the sample rate remains the device rate in the config.
       socket.send(convertFloat32ToPCM16(chunk));
+      audioSendFailure = null;
     },
     onError: (error) => {
-      sessionError = new Error("Soniox could not send captured audio", {
-        cause: error,
-      });
-      getLogger().warning(`[${LOGGER_PREFIX}] Audio send failed`, error);
+      audioSendFailure =
+        error instanceof Error ? error : new Error(String(error));
+      getLogger().warning(`[${LOGGER_PREFIX}] Audio send needs retry`, error);
     },
   });
 
@@ -242,24 +265,29 @@ const createSonioxSession = async (args: {
       for (const rawToken of tokens) {
         if (!rawToken || typeof rawToken !== "object") continue;
         const token = rawToken as SonioxToken;
-        if (typeof token.text !== "string") continue;
+        if (
+          typeof token.text !== "string" ||
+          /^<(?:end|fin|speaker_id_\d+)>$/i.test(token.text)
+        ) {
+          continue;
+        }
         if (token.is_final === true) finalPiece += token.text;
         else partialPiece += token.text;
       }
-      const normalizedFinalPiece = finalPiece.trim();
       if (
-        normalizedFinalPiece &&
+        finalPiece &&
         storedTranscriptCharacters < MAX_TRANSCRIPT_CHARACTERS
       ) {
-        const boundedPiece = normalizedFinalPiece.slice(
+        const boundedPiece = finalPiece.slice(
           0,
           MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
         );
-        transcriptState.appendFinal(boundedPiece);
+        finalTranscript += boundedPiece;
+        callbackPending += boundedPiece;
         storedTranscriptCharacters += boundedPiece.length;
-        onFinalTranscript(boundedPiece);
+        flushCallback();
       }
-      transcriptState.setPartial(partialPiece.trim().slice(0, 20_000));
+      partialTranscript = partialPiece.slice(0, 20_000);
     };
 
     const handleProviderResponse = (response: SonioxResponse): void => {
@@ -268,7 +296,10 @@ const createSonioxSession = async (args: {
         return;
       }
       if (Array.isArray(response.tokens)) handleTokens(response.tokens);
-      if (response.finished === true) bookkeeper.complete("confirmed");
+      if (response.finished === true) {
+        flushCallback(true);
+        bookkeeper.complete("confirmed");
+      }
     };
 
     socket.onmessage = (event) => {
@@ -349,7 +380,6 @@ export class SonioxTranscriptionSession extends BaseApiTranscriptionSession {
       sampleRate,
       signal,
       options,
-      "Soniox Realtime could not start, so this recording used Soniox batch transcription.",
     );
     await this.startupPromise;
   }

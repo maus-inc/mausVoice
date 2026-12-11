@@ -85,7 +85,6 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
       sampleRate,
       signal,
       options,
-      "Azure Speech Realtime could not start, so this recording used Azure batch transcription.",
     );
   }
 

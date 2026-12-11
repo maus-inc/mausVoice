@@ -62,8 +62,11 @@ describe("instrumentStreamingSession", () => {
     );
     expect(transcriptLog?.[1]).toMatchObject({
       provider: "deepgram",
+      takeId: expect.any(String),
       segmentCharacters: "private transcript content".length,
     });
+    const takeIds = verbose.mock.calls.map(([, fields]) => fields.takeId);
+    expect(new Set(takeIds)).toEqual(new Set([takeIds[0]]));
     expect(JSON.stringify(verbose.mock.calls)).not.toContain(
       "private transcript content",
     );

@@ -199,13 +199,43 @@ describe("OpenAI Realtime transcription session", () => {
       }),
     ).resolves.toMatchObject({
       rawTranscript: null,
-      warnings: [expect.stringContaining("could not send captured audio")],
+      warnings: [
+        expect.stringContaining("could not send the final captured audio"),
+      ],
     });
     expect(
       socket.sent
         .map((message) => JSON.parse(message))
         .some((message) => message.type === "input_audio_buffer.append"),
     ).toBe(false);
+  });
+
+  it("clears an audio-send error after the restored chunk is successfully retried", async () => {
+    const { session, socket } = await establish();
+    socket.bufferedAmount = 600 * 1_024;
+    session.writeAudioChunk(new Float32Array(2_400));
+    socket.bufferedAmount = 0;
+    session.writeAudioChunk(new Float32Array(2_400));
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 24_000,
+    });
+    await waitForCommit(socket);
+    sendEvent(socket, {
+      type: "input_audio_buffer.committed",
+      item_id: "retry-item",
+    });
+    sendEvent(socket, {
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "retry-item",
+      transcript: "retried audio",
+    });
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "retried audio",
+      warnings: [],
+    });
   });
 
   it("commits bounded audio segments during speech and exposes completed text immediately", async () => {

@@ -179,7 +179,7 @@ describe("custom streaming configuration", () => {
       ...config(),
       auth: {
         type: "temporary-token" as const,
-        tokenUrl: "https://auth.example.test/session-token",
+        tokenUrl: "https://api.deepgram.com/session-token",
         tokenPath: "data.token",
         tokenPayload: { model: "{{model}}", language: "{{language}}" },
         tokenTarget: "query" as const,
@@ -196,7 +196,7 @@ describe("custom streaming configuration", () => {
     );
 
     expect(fetcher).toHaveBeenCalledWith(
-      "https://auth.example.test/session-token",
+      "https://api.deepgram.com/session-token",
       expect.objectContaining({
         method: "POST",
         headers: {
@@ -215,29 +215,32 @@ describe("custom streaming configuration", () => {
     expect(JSON.stringify(tokenConfig)).not.toContain("short-lived-secret");
   });
 
-  it("rejects an unsupported temporary-token destination before making a request", async () => {
+  it("rejects a temporary-token issuer outside the approved HTTPS scope before making a request", async () => {
     const fetcher = vi.fn();
-    const malformedConfig = {
+    const unsupportedConfig = {
       ...config(),
       auth: {
         type: "temporary-token" as const,
         tokenUrl: "https://auth.example.test/token",
         tokenPath: "token",
         tokenPayload: {},
-        tokenTarget: "cookie" as "bearer",
+        tokenTarget: "bearer" as const,
         timeoutMs: 5_000,
       },
     };
 
+    expect(validateCustomWebSocketConfig(unsupportedConfig)).toContain(
+      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+    );
     await expect(
       resolveCustomWebSocketConnectArgs(
-        malformedConfig,
+        unsupportedConfig,
         "long-lived-api-key",
         context,
         fetcher as unknown as typeof fetch,
       ),
     ).rejects.toThrow(
-      "Choose a supported authentication method and valid field name.",
+      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -253,7 +256,7 @@ describe("custom streaming configuration", () => {
       ...config(),
       auth: {
         type: "temporary-token" as const,
-        tokenUrl: "https://auth.example.test/token",
+        tokenUrl: "https://api.deepgram.com/token",
         tokenPath: "token",
         tokenPayload: {},
         tokenTarget: "bearer" as const,
@@ -273,20 +276,31 @@ describe("custom streaming configuration", () => {
 
   it("rejects insecure temporary-token endpoints before making a request", async () => {
     const fetcher = vi.fn();
-    const issues = validateCustomWebSocketConfig({
+    const unsupported = {
       ...config(),
       auth: {
-        type: "temporary-token",
+        type: "temporary-token" as const,
         tokenUrl: "http://auth.example.test/token",
         tokenPath: "token",
         tokenPayload: {},
-        tokenTarget: "bearer",
+        tokenTarget: "bearer" as const,
         timeoutMs: 5_000,
       },
-    });
+    };
+    const issues = validateCustomWebSocketConfig(unsupported);
 
     expect(issues).toContain(
-      "Choose a supported authentication method and valid field name.",
+      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+    );
+    await expect(
+      resolveCustomWebSocketConnectArgs(
+        unsupported,
+        "long-lived-api-key",
+        context,
+        fetcher as unknown as typeof fetch,
+      ),
+    ).rejects.toThrow(
+      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -345,6 +359,68 @@ describe("custom streaming configuration", () => {
     expect(shouldSendCustomInitialization({ type: "start" })).toBe(true);
     expect(shouldSendCustomInitialization([])).toBe(true);
     expect(shouldSendCustomInitialization(false)).toBe(true);
+  });
+
+  it("rejects missing and reserved JSON paths without throwing", () => {
+    expect(parseJsonPath(undefined)).toBeNull();
+    expect(parseJsonPath(null)).toBeNull();
+    expect(parseJsonPath("type.audio")).toEqual(["type", "audio"]);
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        audio: {
+          ...config().audio,
+          mode: "base64-json",
+          jsonType: "audio",
+          jsonAudioPath: "type.data",
+        },
+      }),
+    ).toContain(
+      "Base64 JSON audio needs a message type and a safe field path.",
+    );
+  });
+
+  it("accepts valid JSON near the exact serialized byte limit", () => {
+    const payload = Array.from({ length: 128 }, () =>
+      Array.from({ length: 64 }, () => true),
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        initialization: { payload },
+      }),
+    ).toEqual([]);
+  });
+
+  it("bounds rendered initialization size before expanding repeated templates", () => {
+    const prompt = "p".repeat(4_096);
+    const initialization = Array.from({ length: 129 }, () => "{{prompt}}").join(
+      "",
+    );
+    expect(() =>
+      renderStreamingJson({ message: initialization }, { ...context, prompt }),
+    ).toThrow(
+      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
+    );
+  });
+
+  it("rejects invalid static header names and credential headers", () => {
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        headers: { "Bad Name": "x" },
+      }),
+    ).toContain(
+      "The Bad Name header name must contain only HTTP token characters.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        headers: { Authorization: "x" },
+      }),
+    ).toContain(
+      "Configure Authorization through the Authentication section so its value uses the encrypted API-key field.",
+    );
   });
 
   it("renders only approved variables in JSON data and rejects prototype paths", () => {

@@ -43,6 +43,7 @@ vi.mock("../store", () => ({ getAppState: () => ({}) }));
 vi.mock("../actions/transcribe.actions", () => ({
   transcribeAudio: vi.fn(),
 }));
+vi.mock("../actions/toast.actions", () => ({ showToast: vi.fn() }));
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => ({
     error: vi.fn(),
@@ -160,7 +161,7 @@ describe("xAI streaming transcription session", () => {
 
     expect(result.rawTranscript).toBe("Recovered through xAI batch.");
     expect(result.warnings).toContain(
-      "xAI Realtime could not start, so this recording used xAI batch transcription.",
+      "xAI streaming could not start, so this recording used its batch transcription route.",
     );
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -301,6 +302,10 @@ describe("xAI streaming transcription session", () => {
       warnings: [],
     };
     const session = new XaiTranscriptionSession("take-xai-secret");
+    const recoveredInterim: string[] = [];
+    session.setInterimResultCallback((segment) =>
+      recoveredInterim.push(segment),
+    );
     const startup = session.onRecordingStart(16_000, undefined, {
       dictationLanguage: "en-US",
       transcriptionPrefsSnapshot: prefsSnapshot,
@@ -329,6 +334,7 @@ describe("xAI streaming transcription session", () => {
 
     const result = await finalizing;
     expect(result.rawTranscript).toBe("Recovered after the stream ended.");
+    expect(recoveredInterim).toEqual(["Recovered after the stream ended."]);
     expect(result.warnings).toContain(
       "xAI Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
     );
@@ -353,6 +359,10 @@ describe("xAI streaming transcription session", () => {
       warnings: [],
     };
     const session = new XaiTranscriptionSession("take-xai-secret");
+    const recoveredInterim: string[] = [];
+    session.setInterimResultCallback((segment) =>
+      recoveredInterim.push(segment),
+    );
     const startup = session.onRecordingStart(16_000, undefined, {
       transcriptionPrefsSnapshot: prefsSnapshot,
     });
@@ -382,6 +392,7 @@ describe("xAI streaming transcription session", () => {
 
     const result = await finalizing;
     expect(result.rawTranscript).toBe("The complete recovered sentence.");
+    expect(recoveredInterim).toEqual(["sentence."]);
     expect(result.rawTranscript).not.toContain(
       "The complete recovered The complete",
     );
@@ -391,6 +402,54 @@ describe("xAI streaming transcription session", () => {
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({ transcriptionPrefsSnapshot: prefsSnapshot }),
     );
+  });
+
+  it("keeps the streamed partial transcript when same-provider recovery fails", async () => {
+    vi.mocked(transcribeAudio).mockRejectedValueOnce(
+      new Error("batch unavailable"),
+    );
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "xai" as const,
+      apiKeyId: "take-xai-key",
+      apiKeyValue: "take-xai-secret",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const session = new XaiTranscriptionSession("take-xai-secret");
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: prefsSnapshot,
+    });
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0] as MockSocketType | undefined;
+    if (!socket) throw new Error("Expected xAI WebSocket");
+    socket.readyState = MockSocket.OPEN;
+    socket.onopen?.({} as Event);
+    sendEvent(socket, { type: "transcript.created" });
+    await startup;
+    sendEvent(socket, {
+      type: "transcript.partial",
+      text: "Streamed words",
+      is_final: true,
+      speech_final: false,
+    });
+
+    const finalizing = session.finalize(
+      { samples: new Float32Array(1_600).fill(0.2), sampleRate: 16_000 },
+      { transcriptionPrefsSnapshot: prefsSnapshot },
+    );
+    await vi.waitFor(() =>
+      expect(socket.sent).toContain(JSON.stringify({ type: "audio.done" })),
+    );
+    socket.readyState = MockSocket.CLOSED;
+    socket.onclose?.({ code: 1006, reason: "network ended" } as CloseEvent);
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "Streamed words",
+      warnings: expect.arrayContaining([
+        "xAI Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
+      ]),
+    });
   });
 
   it("marks a closed stream without transcript.done as unconfirmed", async () => {

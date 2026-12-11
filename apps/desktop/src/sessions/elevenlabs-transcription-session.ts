@@ -599,7 +599,6 @@ export class ElevenLabsTranscriptionSession extends BaseApiTranscriptionSession 
       sampleRate,
       signal,
       options,
-      "ElevenLabs Realtime could not start, so this recording used ElevenLabs batch transcription.",
     );
   }
 }

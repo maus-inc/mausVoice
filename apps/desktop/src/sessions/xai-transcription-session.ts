@@ -357,7 +357,6 @@ export class XaiTranscriptionSession extends BaseApiTranscriptionSession {
       sampleRate,
       signal,
       options,
-      "xAI Realtime could not start, so this recording used xAI batch transcription.",
     );
     await this.startupPromise;
   }

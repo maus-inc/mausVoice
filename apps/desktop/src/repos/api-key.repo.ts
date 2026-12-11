@@ -8,6 +8,10 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import dayjs from "dayjs";
 import type { LocalDataWriteLease } from "../utils/local-data-write-gate";
+import {
+  buildOpenAIRealtimeConnectArgs,
+  validateCustomWebSocketConfig,
+} from "../utils/custom-streaming.utils";
 import { BaseRepo, withLocalDataWrite } from "./base.repo";
 
 type LocalApiKey = {
@@ -45,7 +49,34 @@ const parseCustomStreamingConfig = (
 ): ApiKey["customStreamingConfig"] => {
   if (!config) return null;
   try {
-    return JSON.parse(config) as ApiKey["customStreamingConfig"];
+    const parsed: unknown = JSON.parse(config);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return null;
+    if ((parsed as { protocol?: unknown }).protocol === "custom-websocket") {
+      return validateCustomWebSocketConfig(parsed).length === 0
+        ? (parsed as ApiKey["customStreamingConfig"])
+        : null;
+    }
+    if ((parsed as { protocol?: unknown }).protocol === "openai-realtime") {
+      buildOpenAIRealtimeConnectArgs(
+        parsed as Extract<
+          NonNullable<ApiKey["customStreamingConfig"]>,
+          { protocol: "openai-realtime" }
+        >,
+        "validation-key",
+        {
+          model: "",
+          language: "auto",
+          sampleRate: 24_000,
+          encoding: "pcm_s16le",
+          prompt: "",
+          keywords: [],
+          sessionId: "stored-config-validation",
+        },
+      );
+      return parsed as ApiKey["customStreamingConfig"];
+    }
+    return null;
   } catch {
     return null;
   }

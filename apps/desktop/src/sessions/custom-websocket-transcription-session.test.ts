@@ -16,8 +16,13 @@ vi.mock("@tauri-apps/plugin-websocket", () => ({
 }));
 
 vi.mock("../utils/secure-fetch.utils", () => ({ secureFetch }));
+vi.mock("../utils/native-websocket-policy.utils", () => ({
+  refreshNativeWebSocketHostPolicy: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { CustomWebSocketTranscriptionSession } from "./custom-websocket-transcription-session";
+
+const STOP_AUDIO = { samples: [] as number[], sampleRate: 16_000 };
 
 describe("CustomWebSocketTranscriptionSession", () => {
   beforeEach(() => {
@@ -65,7 +70,7 @@ describe("CustomWebSocketTranscriptionSession", () => {
       endpointUrl: "wss://speech.example.test/stream",
       auth: {
         type: "temporary-token",
-        tokenUrl: "https://auth.example.test/token",
+        tokenUrl: "https://api.deepgram.com/token",
         tokenPath: "token",
         tokenPayload: {},
         tokenTarget: "query",
@@ -118,6 +123,47 @@ describe("CustomWebSocketTranscriptionSession", () => {
     await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
   });
 
+  it("bounds a stalled initialization write before waiting for readiness", async () => {
+    socketSend.mockImplementation(() => new Promise<void>(() => undefined));
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Stalled initialization provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      connectionTimeoutMs: 1_000,
+      initialization: { payload: { type: "start" } },
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+
+    await expect(session.onRecordingStart(16_000)).rejects.toThrow(
+      "Custom provider initialization message timed out.",
+    );
+    expect(socketSend).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("bounds a stalled audio write before starting finalization waits", async () => {
+    socketSend.mockImplementation(() => new Promise<void>(() => undefined));
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Stalled audio provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      connectionTimeoutMs: 1_000,
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    session.writeAudioChunk(new Float32Array(1_600), 0);
+    await vi.waitFor(() => expect(socketSend).toHaveBeenCalledOnce());
+
+    const startedAt = Date.now();
+    const result = await session.finalize(STOP_AUDIO);
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900);
+    expect(result.warnings.join(" ")).toContain(
+      "Stalled audio provider did not report the end of the recording",
+    );
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("waits for readiness, sends audio and retains final transcript on completion", async () => {
     const config: CustomWebSocketTranscriptionConfig = {
       ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Test speech server"),
@@ -131,7 +177,7 @@ describe("CustomWebSocketTranscriptionSession", () => {
 
     await session.onRecordingStart(16_000);
     session.writeAudioChunk(new Float32Array(1_600), 0);
-    const result = await session.finalize({} as never);
+    const result = await session.finalize(STOP_AUDIO);
 
     expect(result.rawTranscript).toBe("finished words");
     expect(result.warnings).toEqual([]);
@@ -139,6 +185,40 @@ describe("CustomWebSocketTranscriptionSession", () => {
     expect(socketSend).toHaveBeenCalledWith(expect.any(Array));
     expect(socketSend).not.toHaveBeenCalledWith("{}");
     expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("accepts cumulative replace updates that reuse a segment ID", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Cumulative speech server"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      sampleRate: 16_000,
+      transcriptMapping: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().transcriptMapping,
+        finalMode: "replace",
+        segmentIdPath: "id",
+      },
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      const send = (text: string) =>
+        addListener.mock.calls[0]?.[0]({
+          type: "Text",
+          data: JSON.stringify({ type: "final", id: "live", text }),
+        });
+      send("hello");
+      send("hello world");
+      addListener.mock.calls[0]?.[0]({
+        type: "Text",
+        data: JSON.stringify({ type: "done" }),
+      });
+    });
+
+    await expect(session.finalize(STOP_AUDIO)).resolves.toMatchObject({
+      rawTranscript: "hello world",
+    });
   });
 
   it("retains a close that arrives before the finalization waiter is installed", async () => {
@@ -162,7 +242,7 @@ describe("CustomWebSocketTranscriptionSession", () => {
 
     vi.useFakeTimers();
     try {
-      const finalization = session.finalize({} as never);
+      const finalization = session.finalize(STOP_AUDIO);
       await vi.runAllTimersAsync();
       const result = await finalization;
 
@@ -173,6 +253,91 @@ describe("CustomWebSocketTranscriptionSession", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("treats abnormal close frames as unconfirmed even in close-only mode", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Unclean close provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      sampleRate: 16_000,
+      transcriptMapping: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().transcriptMapping,
+        completionEventValue: "",
+      },
+      finalization: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().finalization,
+        completionEventValue: "",
+      },
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      addListener.mock.calls[0]?.[0]({
+        type: "Text",
+        data: JSON.stringify({ type: "final", text: "partial words" }),
+      });
+      addListener.mock.calls[0]?.[0]({
+        type: "Close",
+        data: { code: 1011, reason: "server error" },
+      });
+    });
+
+    const result = await session.finalize(STOP_AUDIO);
+    expect(result.rawTranscript).toBe("partial words");
+    expect(result.warnings.join(" ")).toContain(
+      "disconnected before reporting the end of the recording",
+    );
+  });
+
+  it("keeps an interim-only hypothesis but does not confirm it as final", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Interim-only provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      sampleRate: 16_000,
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      const listener = addListener.mock.calls[0]?.[0];
+      listener?.({
+        type: "Text",
+        data: JSON.stringify({ type: "partial", text: "maybe" }),
+      });
+      listener?.({ type: "Text", data: JSON.stringify({ type: "done" }) });
+    });
+
+    const result = await session.finalize(STOP_AUDIO);
+    expect(result.rawTranscript).toBe("maybe");
+    expect(result.warnings.join(" ")).toContain(
+      "did not report the end of the recording",
+    );
+  });
+
+  it("settles a pending completion waiter when the session is cancelled", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Cancelled completion provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      sampleRate: 16_000,
+      finalization: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().finalization,
+        timeoutMs: 60_000,
+      },
+    };
+    socketSend.mockImplementation(async () => undefined);
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    const finalization = session.finalize(STOP_AUDIO);
+    await vi.waitFor(() => expect(socketSend).toHaveBeenCalled());
+    session.cancel();
+
+    await expect(finalization).resolves.toMatchObject({
+      warnings: [expect.stringContaining("did not report the end")],
+    });
   });
 
   it("orders timestamp-mapped segments before publishing the final transcript", async () => {
@@ -206,7 +371,7 @@ describe("CustomWebSocketTranscriptionSession", () => {
       });
     });
 
-    const result = await session.finalize({} as never);
+    const result = await session.finalize(STOP_AUDIO);
 
     expect(result.rawTranscript).toBe("Hello world");
     expect(liveSegments).toEqual(["Hello world"]);
@@ -234,7 +399,7 @@ describe("CustomWebSocketTranscriptionSession", () => {
       });
     }
 
-    const result = await session.finalize({} as never);
+    const result = await session.finalize(STOP_AUDIO);
 
     expect(result.rawTranscript).toBe(Array(4_096).fill("x").join(" "));
   });

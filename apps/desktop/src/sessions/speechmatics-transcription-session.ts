@@ -348,7 +348,6 @@ export class SpeechmaticsTranscriptionSession extends BaseApiTranscriptionSessio
       sampleRate,
       signal,
       options,
-      "Speechmatics Realtime could not start, so this recording used Speechmatics batch transcription.",
     );
     await this.startupPromise;
   }

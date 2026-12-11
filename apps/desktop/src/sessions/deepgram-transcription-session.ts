@@ -292,7 +292,6 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
       sampleRate,
       signal,
       options,
-      "Deepgram Realtime could not start, so this recording used Deepgram batch transcription.",
     );
     await this.startupPromise;
   }

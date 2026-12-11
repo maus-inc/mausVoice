@@ -2,9 +2,15 @@ import { getLogger } from "../utils/log.utils";
 import { supportsBatchTranscription } from "../repos/transcription-capabilities";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import {
+  batchRecoveryFailedWarning,
+  batchRecoveryTimedOutWarning,
   isUnconfirmedSettlement,
+  realtimeBatchRecoveryAttemptWarning,
+  recoveryTranscriptConflictWarning,
+  streamingStartupBatchFallbackWarning,
   unconfirmedFinalizationWarning,
 } from "./finalization-contract";
 import type { FinalizationOutcome } from "./streaming-session.utils";
@@ -53,8 +59,10 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   protected streamSession: BaseApiStreamSession | null = null;
   private batchFallback: BatchTranscriptionSession | null = null;
   private batchFallbackWarning: string | null = null;
+  private recoverySession: BatchTranscriptionSession | null = null;
   private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
   private cancellationRequested = false;
+  private lifecycleGeneration = 0;
 
   constructor(options: BaseApiTranscriptionSessionOptions) {
     this.providerLabel = options.providerLabel;
@@ -65,26 +73,61 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     return this.batchFallback !== null;
   }
 
+  get usesCapturedAudioForFinalize(): boolean {
+    return this.batchFallback !== null;
+  }
+
   /** Use the same provider's established batch path if Realtime setup fails. */
   protected async startRealtimeWithBatchFallback(
     startRealtime: () => Promise<void>,
     sampleRate: number,
     signal: AbortSignal | undefined,
     options: RecordingSessionOptions | undefined,
-    warning: string,
   ): Promise<void> {
     this.cancellationRequested = false;
+    const startupGeneration = this.lifecycleGeneration;
     this.transcriptionPrefsSnapshot = options?.transcriptionPrefsSnapshot;
     try {
       await startRealtime();
+      if (
+        signal?.aborted ||
+        this.cancellationRequested ||
+        this.lifecycleGeneration !== startupGeneration
+      ) {
+        this.cleanup();
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        throw new Error("Transcription session was cleaned up during startup");
+      }
     } catch (error) {
       if (signal?.aborted) throw getStartupAbortReason(signal);
+      if (
+        this.cancellationRequested ||
+        this.lifecycleGeneration !== startupGeneration
+      ) {
+        throw error;
+      }
       const provider = this.transcriptionPrefsSnapshot?.provider;
       if (!provider || !supportsBatchTranscription(provider)) throw error;
       const fallback = new BatchTranscriptionSession();
-      await fallback.onRecordingStart(sampleRate, signal, options);
+      try {
+        await fallback.onRecordingStart(sampleRate, signal, options);
+      } catch (startupError) {
+        fallback.cleanup();
+        throw startupError;
+      }
+      if (
+        signal?.aborted ||
+        this.cancellationRequested ||
+        this.lifecycleGeneration !== startupGeneration
+      ) {
+        fallback.cleanup();
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        throw new Error("Transcription session was cleaned up during startup");
+      }
       this.batchFallback = fallback;
-      this.batchFallbackWarning = warning;
+      this.batchFallbackWarning = streamingStartupBatchFallbackWarning(
+        this.providerLabel,
+      );
       getLogger().warning(
         `[${this.providerLabel}] Realtime setup failed; using the selected provider's batch transcription`,
       );
@@ -107,6 +150,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   }
 
   cleanup(): void {
+    this.lifecycleGeneration += 1;
     if (this.streamSession) {
       this.streamSession.cleanup();
       this.streamSession = null;
@@ -114,6 +158,8 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     this.batchFallback?.cleanup();
     this.batchFallback = null;
     this.batchFallbackWarning = null;
+    this.recoverySession?.cleanup();
+    this.recoverySession = null;
   }
 
   cancel(): void {
@@ -159,6 +205,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
       settlement === "confirmed" ||
       !prefs ||
       !supportsBatchTranscription(prefs.provider) ||
+      (prefs.provider === "openai-compatible" && !prefs.baseUrl?.trim()) ||
       !audio.sampleRate ||
       samples.length === 0
     ) {
@@ -170,27 +217,96 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
       ...options,
       transcriptionPrefsSnapshot: prefs,
     };
-    await fallback.onRecordingStart(
-      audio.sampleRate,
-      undefined,
-      fallbackOptions,
+    const recoveryWarning = realtimeBatchRecoveryAttemptWarning(
+      this.providerLabel,
     );
-    const recovered = await fallback.finalize(audio, fallbackOptions);
-    const recoveredTranscript = recovered.rawTranscript?.trim();
-    const recoveryWarning = `${this.providerLabel} Realtime did not confirm a complete transcript; the same provider's batch route was tried.`;
-    return recoveredTranscript
-      ? {
-          ...recovered,
-          warnings: [recoveryWarning, ...recovered.warnings],
-        }
-      : {
+    this.recoverySession = fallback;
+    try {
+      await fallback.onRecordingStart(
+        audio.sampleRate,
+        undefined,
+        fallbackOptions,
+      );
+      if (this.cancellationRequested || this.recoverySession !== fallback) {
+        return streamed;
+      }
+      let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+      const recovered = await Promise.race([
+        fallback.finalize(audio, fallbackOptions),
+        new Promise<null>((resolve) => {
+          recoveryTimer = setTimeout(
+            () => resolve(null),
+            FINALIZATION_BOUNDS.outerMs - 15_000,
+          );
+        }),
+      ]).finally(() => {
+        if (recoveryTimer) clearTimeout(recoveryTimer);
+      });
+      if (this.cancellationRequested) return streamed;
+      if (!recovered) {
+        return {
           ...streamed,
           warnings: [
             recoveryWarning,
+            batchRecoveryTimedOutWarning(this.providerLabel),
             ...streamed.warnings,
+          ],
+        };
+      }
+      const recoveredTranscript = recovered.rawTranscript?.trim();
+      const streamedTranscript = streamed.rawTranscript?.trim() ?? "";
+      let recoveryDeliveryWarning: string | null = null;
+      if (recoveredTranscript) {
+        // Interim delivery appends text that has already reached the focused
+        // app. When the provider's batch route replaces an incomplete stream,
+        // send only the not-yet-streamed suffix to avoid duplicating its prefix.
+        if (!streamedTranscript) {
+          this.interimCallback?.(recoveredTranscript);
+        } else if (recoveredTranscript.startsWith(streamedTranscript)) {
+          const suffix = recoveredTranscript
+            .slice(streamedTranscript.length)
+            .trim();
+          if (suffix) this.interimCallback?.(suffix);
+        } else {
+          recoveryDeliveryWarning = recoveryTranscriptConflictWarning();
+        }
+        return {
+          ...recovered,
+          warnings: [
+            recoveryWarning,
+            ...(recoveryDeliveryWarning ? [recoveryDeliveryWarning] : []),
             ...recovered.warnings,
           ],
         };
+      }
+      return {
+        ...streamed,
+        warnings: [
+          recoveryWarning,
+          ...streamed.warnings,
+          ...recovered.warnings,
+        ],
+      };
+    } catch (error) {
+      if (this.cancellationRequested) return streamed;
+      getLogger().warning(
+        `[${this.providerLabel}] Same-provider batch recovery failed`,
+        error,
+      );
+      return {
+        ...streamed,
+        warnings: [
+          recoveryWarning,
+          batchRecoveryFailedWarning(this.providerLabel),
+          ...streamed.warnings,
+        ],
+      };
+    } finally {
+      if (this.recoverySession === fallback) {
+        fallback.cleanup();
+        this.recoverySession = null;
+      }
+    }
   }
 
   private notEstablishedResult(): TranscriptionSessionResult {

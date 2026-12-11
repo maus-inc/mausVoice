@@ -289,6 +289,18 @@ const StructuredStreamingConfigEditor = ({
             disabled={disabled}
             onChange={(event) => {
               const type = event.target.value as CustomStreamingAuth["type"];
+              if (
+                config.auth.type === "temporary-token" &&
+                type !== "temporary-token"
+              ) {
+                setDrafts((previous) => {
+                  const json = { ...previous.json };
+                  const invalid = { ...previous.invalid };
+                  delete json["Token request JSON payload"];
+                  delete invalid["Token request JSON payload"];
+                  return { json, invalid };
+                });
+              }
               const auth: CustomStreamingAuth =
                 type === "header"
                   ? { type, headerName: "X-API-Key" }
@@ -350,7 +362,7 @@ const StructuredStreamingConfigEditor = ({
                 })),
               {
                 helperText: format(
-                  "The encrypted API key is appended; it is not shown in settings.",
+                  "The API key is encrypted at rest and decrypted for the WebSocket subprotocol; it is not shown in settings.",
                 ),
               },
             ),
@@ -408,6 +420,14 @@ const StructuredStreamingConfigEditor = ({
                             ...current.auth,
                             tokenTarget: event.target.value as
                               "bearer" | "header" | "query" | "subprotocol",
+                            ...(event.target.value === "header" &&
+                            !current.auth.headerName
+                              ? { headerName: "X-Session-Token" }
+                              : {}),
+                            ...(event.target.value === "query" &&
+                            !current.auth.parameterName
+                              ? { parameterName: "token" }
+                              : {}),
                           }
                         : current.auth,
                   }))
@@ -419,7 +439,7 @@ const StructuredStreamingConfigEditor = ({
                 <MenuItem value="header">{format("Named header")}</MenuItem>
                 <MenuItem value="query">{format("Query parameter")}</MenuItem>
                 <MenuItem value="subprotocol">
-                  {format("WebSocket subprotocol")}
+                  {format("WebSocket subprotocol token")}
                 </MenuItem>
               </TextField>
               {renderTokenTarget(auth, "header", (targetAuth) =>

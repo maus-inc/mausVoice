@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { SECURE_FETCH_ALLOWED_HOSTS } from "../utils/secure-fetch-allowed-hosts.utils";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // `here` is <repo>/apps/desktop/src/__tests__, so the desktop app root is two
@@ -152,6 +153,10 @@ describe("http:default capability contract", () => {
     expect(allowUrls.filter((scope) => !isApprovedHttpScope(scope))).toEqual(
       [],
     );
+  });
+
+  it("keeps temporary-token destination preflight aligned with the reviewed capability hosts", () => {
+    expect(new Set(SECURE_FETCH_ALLOWED_HOSTS)).toEqual(approvedHttpsHosts);
   });
 
   it.each([

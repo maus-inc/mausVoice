@@ -4,6 +4,7 @@ import type {
   OpenAIRealtimeCompatibleConfig,
 } from "@maus-inc/types";
 import { secureFetch } from "./secure-fetch.utils";
+import { isSecureFetchDestinationAllowed } from "./secure-fetch-allowed-hosts.utils";
 
 const MAX_ENDPOINT_LENGTH = 2_048;
 const MAX_JSON_BYTES = 64 * 1_024;
@@ -126,13 +127,14 @@ export const DEFAULT_CUSTOM_WEBSOCKET_CONFIG = (
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const addStringToBudget = (
-  value: string,
+const addSerializedValueToBudget = (
+  serialized: string,
   budget: { bytes: number },
 ): boolean => {
-  if (value.length > MAX_JSON_BYTES - budget.bytes) return false;
-  budget.bytes += new TextEncoder().encode(value).byteLength;
-  return budget.bytes <= MAX_JSON_BYTES;
+  const bytes = new TextEncoder().encode(serialized).byteLength;
+  if (bytes > MAX_JSON_BYTES - budget.bytes) return false;
+  budget.bytes += bytes;
+  return true;
 };
 
 const walkJsonArray = (
@@ -141,10 +143,10 @@ const walkJsonArray = (
   budget: { bytes: number },
 ): boolean => {
   if (entries.length > 512) return false;
-  budget.bytes += entries.length + 2;
-  if (budget.bytes > MAX_JSON_BYTES) return false;
-  for (const entry of entries) {
-    if (!walkJson(entry, depth + 1, budget)) return false;
+  if (!addSerializedValueToBudget("[]", budget)) return false;
+  for (let index = 0; index < entries.length; index += 1) {
+    if (index > 0 && !addSerializedValueToBudget(",", budget)) return false;
+    if (!walkJson(entries[index], depth + 1, budget)) return false;
   }
   return true;
 };
@@ -156,12 +158,14 @@ const walkJsonObject = (
 ): boolean => {
   const entries = Object.entries(value);
   if (entries.length > 512) return false;
-  budget.bytes += entries.length + 2;
-  if (budget.bytes > MAX_JSON_BYTES) return false;
-  for (const [key, entry] of entries) {
+  if (!addSerializedValueToBudget("{}", budget)) return false;
+  for (let index = 0; index < entries.length; index += 1) {
+    const [key, entry] = entries[index]!;
     if (
+      (index > 0 && !addSerializedValueToBudget(",", budget)) ||
       FORBIDDEN_PATH_SEGMENTS.has(key) ||
-      !addStringToBudget(key, budget) ||
+      !addSerializedValueToBudget(JSON.stringify(key), budget) ||
+      !addSerializedValueToBudget(":", budget) ||
       !walkJson(entry, depth + 1, budget)
     ) {
       return false;
@@ -176,13 +180,24 @@ const walkJson = (
   budget: { bytes: number },
 ): boolean => {
   if (depth > MAX_TEMPLATE_DEPTH) return false;
-  if (typeof value === "string") return addStringToBudget(value, budget);
-  if (value === null || typeof value === "boolean") {
-    budget.bytes += 8;
-    return budget.bytes <= MAX_JSON_BYTES;
+  if (
+    typeof value === "string" ||
+    value === null ||
+    typeof value === "boolean"
+  ) {
+    const serialized = JSON.stringify(value);
+    return (
+      typeof serialized === "string" &&
+      addSerializedValueToBudget(serialized, budget)
+    );
   }
   if (typeof value === "number") {
-    return Number.isFinite(value) && ++budget.bytes <= MAX_JSON_BYTES;
+    if (!Number.isFinite(value)) return false;
+    const serialized = JSON.stringify(value);
+    return (
+      typeof serialized === "string" &&
+      addSerializedValueToBudget(serialized, budget)
+    );
   }
   if (Array.isArray(value)) return walkJsonArray(value, depth, budget);
   if (isPlainObject(value)) return walkJsonObject(value, depth, budget);
@@ -219,8 +234,8 @@ const isWithinSerializedJsonLimit = (value: unknown): boolean => {
 const validJsonPayload = (value: unknown): boolean =>
   isWithinSerializedJsonLimit(value) && !hasCredentialField(value);
 
-export const parseJsonPath = (path: string): string[] | null => {
-  if (!path.trim()) return null;
+export const parseJsonPath = (path: unknown): string[] | null => {
+  if (typeof path !== "string" || !path.trim()) return null;
   const segments = path.split(".");
   if (
     segments.length > 12 ||
@@ -252,30 +267,64 @@ export const getJsonPath = (value: unknown, path: string): unknown => {
   return current;
 };
 
+const cancelResponseBody = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // A consumed or already-aborted response has nothing left to release.
+  }
+};
+
 const readBoundedJsonResponse = async (
   response: Response,
+  signal: AbortSignal,
 ): Promise<unknown> => {
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_JSON_BYTES) {
+    await cancelResponseBody(response);
     throw new Error("Token endpoint response exceeded 64 KiB.");
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Token endpoint returned invalid JSON.");
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
+  const readNext = async () => {
+    if (signal.aborted) throw signal.reason;
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            void reader.cancel(signal.reason).catch(() => undefined);
+            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }),
+      ]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+  };
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readNext();
+      if (signal.aborted) throw signal.reason;
       if (done) break;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_JSON_BYTES) {
-        await reader.cancel();
+        void reader.cancel().catch(() => undefined);
         throw new Error("Token endpoint response exceeded 64 KiB.");
       }
       chunks.push(value);
     }
   } finally {
-    reader.releaseLock();
+    try {
+      reader.releaseLock();
+    } catch {
+      // A pending native read may still be settling after cancellation.
+    }
   }
   const bytes = new Uint8Array(totalBytes);
   let offset = 0;
@@ -310,7 +359,9 @@ const parseEndpoint = (endpoint: string): URL | null => {
 const validHttpsEndpoint = (endpoint: string): boolean => {
   const parsed = parseEndpoint(endpoint);
   return Boolean(
-    parsed && parsed.protocol === "https:" && hasSafeEndpointComponents(parsed),
+    parsed &&
+    hasSafeEndpointComponents(parsed) &&
+    isSecureFetchDestinationAllowed(parsed),
   );
 };
 
@@ -432,21 +483,47 @@ const validateQueryParams = (
   }
 };
 
-const validateHeader = (
-  key: string,
-  auth: CustomStreamingAuth | undefined,
-): string | null => {
+const validateHeader = (key: string): string | null => {
   const normalized = key.toLowerCase();
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(key)) {
+    return `The ${key} header name must contain only HTTP token characters.`;
+  }
   if (FORBIDDEN_HEADERS.has(normalized)) {
     return `The ${key} header is managed by the WebSocket transport.`;
   }
-  if (
-    isCredentialHeader(normalized) &&
-    !(auth?.type === "header" && auth.headerName.toLowerCase() === normalized)
-  ) {
+  if (isCredentialHeader(normalized)) {
     return `Configure ${key} through the Authentication section so its value uses the encrypted API-key field.`;
   }
   return null;
+};
+
+const validateAuthQueryTarget = (
+  config: PartialCustomWebSocketConfig,
+  issues: string[],
+): void => {
+  const auth = config.auth;
+  const parameterName =
+    auth?.type === "query"
+      ? auth.parameterName
+      : auth?.type === "temporary-token" && auth.tokenTarget === "query"
+        ? auth.parameterName
+        : undefined;
+  if (!parameterName || !validQueryName(parameterName)) return;
+  const endpoint =
+    typeof config.endpointUrl === "string"
+      ? parseEndpoint(config.endpointUrl)
+      : null;
+  if (
+    endpoint?.searchParams.has(parameterName) ||
+    Object.prototype.hasOwnProperty.call(
+      config.queryParams ?? {},
+      parameterName,
+    )
+  ) {
+    issues.push(
+      "The authentication query parameter must be unique and cannot replace an endpoint parameter.",
+    );
+  }
 };
 
 const validateHeaders = (
@@ -460,7 +537,7 @@ const validateHeaders = (
     return;
   }
   for (const key of Object.keys(config.headers)) {
-    const issue = validateHeader(key, config.auth);
+    const issue = validateHeader(key);
     if (issue) issues.push(issue);
   }
 };
@@ -500,10 +577,14 @@ const validateConnectionSettings = (
 ): void => {
   if (!config.auth || !validAuth(config.auth)) {
     issues.push(
-      "Choose a supported authentication method and valid field name.",
+      config.auth?.type === "temporary-token" &&
+        !validHttpsEndpoint(config.auth.tokenUrl)
+        ? "Use an HTTPS token issuer on a host approved by mausVoice's network policy."
+        : "Choose a supported authentication method and valid field name.",
     );
   }
   validateQueryParams(config, issues);
+  validateAuthQueryTarget(config, issues);
   validateHeaders(config, issues);
   if (!isValidConnectionTimeout(config.connectionTimeoutMs)) {
     issues.push("Connection timeout must be between 1,000 and 60,000 ms.");
@@ -584,7 +665,8 @@ const validateAudio = (
     audio?.mode === "base64-json" &&
     (!audio.jsonType ||
       audio.jsonType.length > 128 ||
-      !parseJsonPath(audio.jsonAudioPath))
+      !parseJsonPath(audio.jsonAudioPath) ||
+      parseJsonPath(audio.jsonAudioPath)?.[0] === "type")
   ) {
     issues.push(
       "Base64 JSON audio needs a message type and a safe field path.",
@@ -625,8 +707,14 @@ const validateTranscriptEventNames = (
     mapping?.errorEventValue,
   ];
   for (const name of names) {
-    if (typeof name !== "string" || name.length > 128) {
-      issues.push("Event names must be no longer than 128 characters.");
+    if (
+      typeof name !== "string" ||
+      name.length > 128 ||
+      (name.length > 0 && !name.trim())
+    ) {
+      issues.push(
+        "Event names must be empty or contain non-whitespace text up to 128 characters.",
+      );
     }
   }
 };
@@ -744,32 +832,120 @@ const templatesAreValid = (value: unknown): boolean => {
   return true;
 };
 
+const MAX_RENDERED_JSON_BYTES = 256 * 1_024;
+const TEMPLATE_VARIABLE = /\{\{([^{}]+)\}\}/g;
+
+const templateValue = (
+  name: string,
+  context: StreamingTemplateContext,
+): string => {
+  switch (name) {
+    case "model":
+      return context.model;
+    case "language":
+      return context.language;
+    case "sampleRate":
+      return String(context.sampleRate);
+    case "encoding":
+      return context.encoding;
+    case "prompt":
+      return context.prompt;
+    case "keywords":
+      return context.keywords.join(", ");
+    case "sessionId":
+      return context.sessionId;
+    default:
+      throw new Error("Unsupported template variable.");
+  }
+};
+
+const addRenderedStringSize = (
+  value: string,
+  context: StreamingTemplateContext,
+  budget: { bytes: number },
+): boolean => {
+  if (!validateTemplate(value)) return false;
+  let cursor = 0;
+  let bytes = 2; // JSON quotes around the rendered string.
+  for (const match of value.matchAll(TEMPLATE_VARIABLE)) {
+    const index = match.index ?? 0;
+    const literal = value.slice(cursor, index);
+    const replacement = templateValue(match[1]!, context);
+    bytes += new TextEncoder().encode(
+      JSON.stringify(literal).slice(1, -1),
+    ).byteLength;
+    bytes += new TextEncoder().encode(
+      JSON.stringify(replacement).slice(1, -1),
+    ).byteLength;
+    if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+    cursor = index + match[0].length;
+  }
+  const trailing = value.slice(cursor);
+  bytes += new TextEncoder().encode(
+    JSON.stringify(trailing).slice(1, -1),
+  ).byteLength;
+  if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+  budget.bytes += bytes;
+  return true;
+};
+
+const measureRenderedJson = (
+  value: unknown,
+  context: StreamingTemplateContext,
+  budget: { bytes: number },
+): boolean => {
+  if (typeof value === "string")
+    return addRenderedStringSize(value, context, budget);
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
+    const serialized = JSON.stringify(value);
+    const bytes = new TextEncoder().encode(serialized ?? "").byteLength;
+    if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+    budget.bytes += bytes;
+    return true;
+  }
+  if (Array.isArray(value)) {
+    const punctuation = value.length === 0 ? 2 : value.length + 1;
+    if (punctuation > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+    budget.bytes += punctuation;
+    return value.every((entry) => measureRenderedJson(entry, context, budget));
+  }
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value);
+    const punctuation = 2;
+    if (punctuation > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+    budget.bytes += punctuation;
+    return entries.every(([key, entry], index) => {
+      if (index > 0) {
+        if (budget.bytes >= MAX_RENDERED_JSON_BYTES) return false;
+        budget.bytes += 1;
+      }
+      const keyBytes =
+        new TextEncoder().encode(JSON.stringify(key)).byteLength + 1;
+      if (keyBytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+      budget.bytes += keyBytes;
+      return measureRenderedJson(entry, context, budget);
+    });
+  }
+  return false;
+};
+
 export const renderStreamingTemplate = (
   value: string,
   context: StreamingTemplateContext,
 ): string => {
-  if (!validateTemplate(value))
-    throw new Error("Unsupported template variable.");
-  return value.replace(/\{\{([^{}]+)\}\}/g, (_match, name: string) => {
-    switch (name) {
-      case "model":
-        return context.model;
-      case "language":
-        return context.language;
-      case "sampleRate":
-        return String(context.sampleRate);
-      case "encoding":
-        return context.encoding;
-      case "prompt":
-        return context.prompt;
-      case "keywords":
-        return context.keywords.join(", ");
-      case "sessionId":
-        return context.sessionId;
-      default:
-        throw new Error("Unsupported template variable.");
-    }
-  });
+  const budget = { bytes: 0 };
+  if (!addRenderedStringSize(value, context, budget)) {
+    throw new Error(
+      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
+    );
+  }
+  return value.replace(TEMPLATE_VARIABLE, (_match, name: string) =>
+    templateValue(name, context),
+  );
 };
 
 const renderJson = (
@@ -793,7 +969,14 @@ const renderJson = (
 export const renderStreamingJson = (
   value: unknown,
   context: StreamingTemplateContext,
-): unknown => renderJson(value, context);
+): unknown => {
+  if (!measureRenderedJson(value, context, { bytes: 0 })) {
+    throw new Error(
+      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
+    );
+  }
+  return renderJson(value, context);
+};
 
 /** An empty object or null means the provider has no initialization frame. */
 export const shouldSendCustomInitialization = (payload: unknown): boolean =>
@@ -926,9 +1109,10 @@ const fetchTemporaryToken = async (
     redirect: "error",
   });
   if (!response.ok) {
+    await cancelResponseBody(response);
     throw new Error(`Token endpoint returned HTTP ${response.status}.`);
   }
-  const responseBody = await readBoundedJsonResponse(response);
+  const responseBody = await readBoundedJsonResponse(response, signal);
   const token = getJsonPath(responseBody, auth.tokenPath);
   if (typeof token !== "string" || !token.trim() || token.length > 4_096) {
     throw new Error("Token endpoint response did not contain a usable token.");
@@ -1105,7 +1289,8 @@ export const encodeCustomAudioChunk = (
   if (config.mode === "binary") return audio;
   const message: Record<string, unknown> = { type: config.jsonType };
   const path = parseJsonPath(config.jsonAudioPath);
-  if (!path) throw new Error("Base64 audio path is invalid.");
+  if (!path || path[0] === "type")
+    throw new Error("Base64 audio path is invalid.");
   let target = message;
   for (const key of path.slice(0, -1)) {
     const next: Record<string, unknown> = {};

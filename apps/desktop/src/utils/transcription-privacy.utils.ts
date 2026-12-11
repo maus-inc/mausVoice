@@ -6,6 +6,7 @@ import {
   type TranscriptionSessionKind,
 } from "../sessions";
 import type { AppState } from "../state/app.state";
+import type { TranscriptionPrefs } from "../types/transcription-prefs.types";
 import {
   getEffectiveTranscriptionMode,
   getSelectedTranscriptionProvider,
@@ -83,6 +84,27 @@ export const getTranscriptionAudioDisclosure = (
  * True when the copy should be shown at all. Local mode needs no disclosure:
  * nothing leaves the machine, so a warning there would describe a non-event.
  */
+/** Build the same disclosure from a take-start snapshot rather than live settings. */
+export const getTranscriptionAudioDisclosureForPrefs = (
+  prefs: TranscriptionPrefs,
+): TranscriptionAudioDisclosure => {
+  if (prefs.mode === "local") {
+    return { kind: "local", providerName: null, provider: null };
+  }
+  const providerName = readProviderName(prefs.provider);
+  return {
+    kind: resolveTranscriptionSessionKind({
+      mode: prefs.mode,
+      provider: prefs.provider,
+      transcriptionModel: prefs.transcriptionModel,
+      customStreamingConfig: prefs.customStreamingConfig ?? null,
+      baseUrl: prefs.baseUrl ?? null,
+    }),
+    providerName,
+    provider: providerName === null ? null : prefs.provider,
+  };
+};
+
 export const disclosureIsVisible = (
   disclosure: TranscriptionAudioDisclosure,
 ): boolean => disclosure.kind !== "local" && disclosure.providerName !== null;

@@ -403,9 +403,13 @@ export const createCurrentSegmentGuard =
     operationId: number,
     getCurrentOperationId: () => number,
     handleInterimSegment: (segment: string) => void,
+    isTakeDeliveryOpen: () => boolean = () => false,
   ) =>
   (segment: string): void => {
-    if (operationId === getCurrentOperationId()) {
+    // Before stop, the operation ID rejects callbacks from superseded starts.
+    // After stop detaches the surface, the captured take's delivery lease keeps
+    // its committed final segments alive until that take is cancelled or done.
+    if (operationId === getCurrentOperationId() || isTakeDeliveryOpen()) {
       handleInterimSegment(segment);
     }
   };

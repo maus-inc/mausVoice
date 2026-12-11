@@ -29,6 +29,7 @@ const MAX_AUDIO_BUFFER_SAMPLES = SAMPLE_RATE * 5;
 const MAX_TOKEN_LENGTH = 4_096;
 const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
+const INPUT_TRANSCRIPTION_SETTLE_MS = 500;
 export const GEMINI_LIVE_MAX_RECORDING_MS = 9 * 60 * 1_000;
 
 const redactSessionCredential = (message: string, credentials: string[]) => {
@@ -138,9 +139,14 @@ const createGeminiLiveSession = async (args: {
   let finalized = false;
   let finalizationRequested = false;
   let sessionError: Error | null = null;
+  let audioSendFailure: Error | null = null;
+  let inputTranscriptionSeen = false;
+  let turnCompleteSeen = false;
   let transcript = "";
   let interimTranscript = "";
   let audioSamplesSent = 0;
+  let inputTranscriptionSettleTimer: ReturnType<typeof setTimeout> | null =
+    null;
   let resampler: StreamingResampler | null = null;
 
   const pump = createAudioChunkPump({
@@ -171,13 +177,13 @@ const createGeminiLiveSession = async (args: {
           },
         }),
       );
+      audioSendFailure = null;
       audioSamplesSent += samples.length;
       firstAudioAt ??= performance.now();
     },
     onError: (error) => {
-      sessionError = new Error("Gemini Live could not send captured audio", {
-        cause: error,
-      });
+      audioSendFailure =
+        error instanceof Error ? error : new Error(String(error));
     },
   });
 
@@ -197,6 +203,12 @@ const createGeminiLiveSession = async (args: {
           },
         );
       }
+      if (!sessionError && audioSendFailure) {
+        sessionError = new Error(
+          "Gemini Live could not send the final captured audio",
+          { cause: audioSendFailure },
+        );
+      }
       finalized = true;
     },
     readSessionError: () => sessionError,
@@ -204,6 +216,10 @@ const createGeminiLiveSession = async (args: {
     clearSocket: () => {
       socket = null;
       ready = false;
+      if (inputTranscriptionSettleTimer !== null) {
+        clearTimeout(inputTranscriptionSettleTimer);
+        inputTranscriptionSettleTimer = null;
+      }
     },
     readText: () =>
       [transcript, interimTranscript]
@@ -324,6 +340,7 @@ const createGeminiLiveSession = async (args: {
       }
       const finalValue = serverContent?.inputTranscription?.text;
       if (typeof finalValue !== "string") return;
+      inputTranscriptionSeen = true;
       const finalText = finalValue.slice(0, MAX_TRANSCRIPT_CHARACTERS);
       interimTranscript = "";
       if (!finalText) return;
@@ -358,10 +375,30 @@ const createGeminiLiveSession = async (args: {
       serverContent: GeminiServerEvent["serverContent"],
     ): void => {
       handleTranscription(serverContent);
-      if (serverContent?.turnComplete !== true || !finalizationRequested)
+      if (serverContent?.turnComplete === true) turnCompleteSeen = true;
+      if (
+        !finalizationRequested ||
+        !turnCompleteSeen ||
+        !inputTranscriptionSeen
+      ) {
         return;
-      logFinalizationTiming();
-      bookkeeper.complete("confirmed");
+      }
+      // Gemini's input transcription is delivered independently from turn
+      // completion. Keep a short quiet window after the model turn so a final
+      // input-transcription frame that follows it is included before confirming.
+      if (inputTranscriptionSettleTimer !== null) {
+        clearTimeout(inputTranscriptionSettleTimer);
+      }
+      inputTranscriptionSettleTimer = setTimeout(() => {
+        inputTranscriptionSettleTimer = null;
+        logFinalizationTiming();
+        // Gemini does not expose a terminal marker that proves no more input
+        // transcription frames will follow turnComplete. The quiet window helps
+        // retain late text, but the stop must remain unconfirmed so the base
+        // session can attempt same-provider recovery instead of calling this
+        // transcript complete.
+        bookkeeper.complete("timeout");
+      }, INPUT_TRANSCRIPTION_SETTLE_MS);
     };
 
     activeSocket.onmessage = (event) => {
@@ -371,7 +408,11 @@ const createGeminiLiveSession = async (args: {
           handleServerError(message);
           return;
         }
-        if (message.setupComplete === true) {
+        if (
+          message.setupComplete === true ||
+          (typeof message.setupComplete === "object" &&
+            message.setupComplete !== null)
+        ) {
           handleSetupComplete();
           return;
         }
@@ -446,7 +487,6 @@ export class GeminiLiveTranscriptionSession extends BaseApiTranscriptionSession 
       sampleRate,
       signal,
       options,
-      "Gemini Live could not start, so this recording used Gemini batch transcription.",
     );
     await this.startupPromise;
   }

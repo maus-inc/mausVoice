@@ -1,6 +1,7 @@
 import { mockAssemblyAITranscription } from "../../test/helpers/assemblyai-fetch-mock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as voiceAi from "@maus-inc/voice-ai";
+import * as speachesUtils from "../utils/speaches.utils";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
 import { setAppState } from "../store";
 import {
@@ -903,6 +904,42 @@ describe("take-start transcription preferences", () => {
 
     expect(repo).toBeInstanceOf(OpenAITranscribeAudioRepo);
     expect(apiKeyId).toBe("take-openai-key");
+  });
+
+  it("uses the Speaches endpoint captured when the take began", async () => {
+    const changedState = structuredClone(INITIAL_APP_STATE);
+    changedState.settings.aiTranscription.mode = "api";
+    changedState.settings.aiTranscription.selectedApiKeyId =
+      "later-speaches-key";
+    changedState.apiKeyById["later-speaches-key"] = {
+      id: "later-speaches-key",
+      name: "Speaches",
+      provider: "speaches",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      baseUrl: "https://later.example/v1",
+    };
+    setAppState(changedState, true);
+    const request = vi
+      .spyOn(speachesUtils, "speachesTranscribeAudio")
+      .mockResolvedValue({ text: "from captured endpoint" });
+
+    const { repo } = getTranscribeAudioRepo({
+      mode: "api",
+      provider: "speaches",
+      apiKeyId: "take-speaches-key",
+      apiKeyValue: "",
+      baseUrl: "https://take.example/v1",
+      transcriptionModel: "take-model",
+      warnings: [],
+    });
+    await repo.transcribeAudio({
+      samples: createSamples(1, 16_000),
+      sampleRate: 16_000,
+    });
+
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: "https://take.example/v1" }),
+    );
   });
 });
 

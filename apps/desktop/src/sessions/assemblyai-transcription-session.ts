@@ -285,7 +285,6 @@ export class AssemblyAITranscriptionSession extends BaseApiTranscriptionSession 
       sampleRate,
       signal,
       options,
-      "AssemblyAI Realtime could not start, so this recording used AssemblyAI batch transcription.",
     );
   }
 }

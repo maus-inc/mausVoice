@@ -1,0 +1,108 @@
+diff --git a/dist-js/index.cjs b/dist-js/index.cjs
+index 65aaf61d22e6657af116e590041a945d468d8eae..7f26b4733dbcdfbf54b1dce6a54318fff7c5dcf4 100644
+--- a/dist-js/index.cjs
++++ b/dist-js/index.cjs
+@@ -6,17 +6,30 @@ var core = require('@tauri-apps/api/core');
+ // SPDX-License-Identifier: Apache-2.0
+ // SPDX-License-Identifier: MIT
+ class WebSocket {
+-    constructor(id, listeners) {
++    constructor(id, listeners, pending) {
+         this.id = id;
+         this.listeners = listeners;
++        this.pending = pending;
+     }
+     static async connect(url, config) {
+         const listeners = new Set();
++        const pending = { messages: [], bytes: 0 };
+         const onMessage = new core.Channel();
+         onMessage.onmessage = (message) => {
+-            listeners.forEach((l) => {
+-                l(message);
+-            });
++            if (listeners.size > 0) {
++                listeners.forEach((l) => l(message));
++                return;
++            }
++            const size = message.type === 'Text'
++                ? new TextEncoder().encode(message.data).byteLength
++                : message.type === 'Binary' || message.type === 'Ping' || message.type === 'Pong'
++                    ? message.data.length
++                    : 0;
++            if (pending.messages.length >= 32 || pending.bytes + size > 256 * 1024) {
++                return;
++            }
++            pending.messages.push(message);
++            pending.bytes += size;
+         };
+         if (config?.headers) {
+             config.headers = Array.from(new Headers(config.headers).entries());
+@@ -25,10 +38,13 @@ class WebSocket {
+             url,
+             onMessage,
+             config
+-        }).then((id) => new WebSocket(id, listeners));
++        }).then((id) => new WebSocket(id, listeners, pending));
+     }
+     addListener(cb) {
+         this.listeners.add(cb);
++        const queued = this.pending.messages.splice(0);
++        this.pending.bytes = 0;
++        queued.forEach((message) => cb(message));
+         return () => {
+             this.listeners.delete(cb);
+         };
+diff --git a/dist-js/index.js b/dist-js/index.js
+index b2144fa329a2ab0c9a3a6b9742afb8d9a0bc1527..b6dad39ad2b55088976499fad14691714021459e 100644
+--- a/dist-js/index.js
++++ b/dist-js/index.js
+@@ -4,17 +4,30 @@ import { Channel, invoke } from '@tauri-apps/api/core';
+ // SPDX-License-Identifier: Apache-2.0
+ // SPDX-License-Identifier: MIT
+ class WebSocket {
+-    constructor(id, listeners) {
++    constructor(id, listeners, pending) {
+         this.id = id;
+         this.listeners = listeners;
++        this.pending = pending;
+     }
+     static async connect(url, config) {
+         const listeners = new Set();
++        const pending = { messages: [], bytes: 0 };
+         const onMessage = new Channel();
+         onMessage.onmessage = (message) => {
+-            listeners.forEach((l) => {
+-                l(message);
+-            });
++            if (listeners.size > 0) {
++                listeners.forEach((l) => l(message));
++                return;
++            }
++            const size = message.type === 'Text'
++                ? new TextEncoder().encode(message.data).byteLength
++                : message.type === 'Binary' || message.type === 'Ping' || message.type === 'Pong'
++                    ? message.data.length
++                    : 0;
++            if (pending.messages.length >= 32 || pending.bytes + size > 256 * 1024) {
++                return;
++            }
++            pending.messages.push(message);
++            pending.bytes += size;
+         };
+         if (config?.headers) {
+             config.headers = Array.from(new Headers(config.headers).entries());
+@@ -23,10 +36,13 @@ class WebSocket {
+             url,
+             onMessage,
+             config
+-        }).then((id) => new WebSocket(id, listeners));
++        }).then((id) => new WebSocket(id, listeners, pending));
+     }
+     addListener(cb) {
+         this.listeners.add(cb);
++        const queued = this.pending.messages.splice(0);
++        this.pending.bytes = 0;
++        queued.forEach((message) => cb(message));
+         return () => {
+             this.listeners.delete(cb);
+         };

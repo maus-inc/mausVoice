@@ -230,6 +230,7 @@ const createOpenAIRealtimeSession = async (args: {
   let sessionUpdateSent = false;
   let finalized = false;
   let sessionError: Error | null = null;
+  let audioSendFailure: Error | null = null;
   let resampler: StreamingResampler | null = null;
   let committedItems: string[] = [];
   const completedItems = new Map<string, string>();
@@ -329,6 +330,7 @@ const createOpenAIRealtimeSession = async (args: {
         audio: convertFloat32ToBase64PCM16(samples),
       }),
     );
+    audioSendFailure = null;
     totalSamplesSent += samples.length;
     firstAudioAt ??= performance.now();
     samplesSinceCommit += samples.length;
@@ -344,12 +346,8 @@ const createOpenAIRealtimeSession = async (args: {
     isFinalizing: () => finalized,
     sendChunk: sendAudio,
     onError: (error) => {
-      sessionError = new Error(
-        "OpenAI Realtime could not send captured audio",
-        {
-          cause: error,
-        },
-      );
+      audioSendFailure =
+        error instanceof Error ? error : new Error(String(error));
     },
   });
 
@@ -367,6 +365,12 @@ const createOpenAIRealtimeSession = async (args: {
           {
             cause: error,
           },
+        );
+      }
+      if (!sessionError && audioSendFailure) {
+        sessionError = new Error(
+          "OpenAI Realtime could not send the final captured audio",
+          { cause: audioSendFailure },
         );
       }
       finalized = true;
@@ -717,7 +721,6 @@ export class OpenAIRealtimeTranscriptionSession extends BaseApiTranscriptionSess
       sampleRate,
       signal,
       options,
-      `${this.providerLabel} Realtime could not start, so this recording used batch transcription.`,
     );
     await this.startupPromise;
   }

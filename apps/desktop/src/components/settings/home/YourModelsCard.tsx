@@ -132,7 +132,9 @@ const configuredApiSummary = (
     location: locationWord(
       getProviderLocation(
         key.provider,
-        key.customStreamingConfig?.endpointUrl ?? key.baseUrl,
+        context === "transcription"
+          ? (key.customStreamingConfig?.endpointUrl ?? key.baseUrl)
+          : key.baseUrl,
       ),
       copy,
     ),

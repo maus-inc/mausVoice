@@ -28,6 +28,13 @@ import {
   finalizeStreamingSession,
   sessionMissingResult,
 } from "../utils/streaming-session.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
+import {
+  batchRecoveryFailedWarning,
+  batchRecoveryTimedOutWarning,
+  realtimeBatchRecoveryAttemptWarning,
+  streamingStartupBatchFallbackWarning,
+} from "./finalization-contract";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
@@ -64,6 +71,8 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private readyPromise: Promise<void> | null = null;
   private readyResolve: (() => void) | null = null;
   private batchFallback: BatchTranscriptionSession | null = null;
+  private recoverySession: BatchTranscriptionSession | null = null;
+  private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
 
   constructor(apiKey: string, model: string | null) {
     this.apiKey = apiKey;
@@ -89,7 +98,12 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     return this.batchFallback === null;
   }
 
+  get usesCapturedAudioForFinalize(): boolean {
+    return this.batchFallback !== null;
+  }
+
   private async startBatchFallback(
+    expectedGeneration: number,
     sampleRate: number,
     signal: AbortSignal | undefined,
     options: RecordingSessionOptions | undefined,
@@ -120,10 +134,17 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
 
     const fallback = new BatchTranscriptionSession();
     await fallback.onRecordingStart(sampleRate, signal, options);
+    if (
+      expectedGeneration !== this.generation ||
+      this.finalized ||
+      signal?.aborted
+    ) {
+      fallback.cleanup();
+      throwIfStartupAborted(signal);
+      return;
+    }
     this.batchFallback = fallback;
-    this.addWarning(
-      "Gladia Connect could not start, so this recording used Gladia batch transcription.",
-    );
+    this.addWarning(streamingStartupBatchFallbackWarning("Gladia Connect"));
     getLogger().warning(
       "[Gladia] Connect setup failed; using Gladia batch transcription",
     );
@@ -204,14 +225,24 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     }
     throwIfStartupAborted(signal);
     if (!this.session || !this.readyPromise) {
-      await this.startBatchFallback(inputSampleRate, signal, options);
+      await this.startBatchFallback(
+        generation,
+        inputSampleRate,
+        signal,
+        options,
+      );
       return;
     }
     const isReady = await this.waitForStreamReadiness(this.readyPromise);
     if (generation !== this.generation) return;
     throwIfStartupAborted(signal);
     if (!isReady) {
-      await this.startBatchFallback(inputSampleRate, signal, options);
+      await this.startBatchFallback(
+        generation,
+        inputSampleRate,
+        signal,
+        options,
+      );
     }
   }
 
@@ -221,6 +252,8 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     options?: RecordingSessionOptions,
   ): Promise<void> {
     const generation = ++this.generation;
+    this.finalized = false;
+    this.transcriptionPrefsSnapshot = options?.transcriptionPrefsSnapshot;
     this.streamReady = false;
     this.readyPromise = new Promise<void>((resolve) => {
       this.readyResolve = resolve;
@@ -270,7 +303,12 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
         if (signal?.aborted) throw getStartupAbortReason(signal);
         const message = error instanceof Error ? error.message : String(error);
         getLogger().warning(`Gladia Connect setup failed: ${message}`);
-        await this.startBatchFallback(inputSampleRate, signal, options);
+        await this.startBatchFallback(
+          generation,
+          inputSampleRate,
+          signal,
+          options,
+        );
       }
     })();
     await this.startupPromise;
@@ -416,16 +454,62 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       return streamed;
     const fallbackOptions = {
       ...options,
-      transcriptionPrefsSnapshot: options!.transcriptionPrefsSnapshot,
+      transcriptionPrefsSnapshot:
+        options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot,
     };
     const fallback = new BatchTranscriptionSession();
-    await fallback.onRecordingStart(
-      audio.sampleRate!,
-      undefined,
-      fallbackOptions,
-    );
-    const recovered = await fallback.finalize(audio, fallbackOptions);
-    return this.combineRecoveryResult(streamed, recovered);
+    const recoveryGeneration = this.generation;
+    this.recoverySession = fallback;
+    try {
+      await fallback.onRecordingStart(
+        audio.sampleRate!,
+        undefined,
+        fallbackOptions,
+      );
+      if (this.generation !== recoveryGeneration) return streamed;
+      let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+      const recovered = await Promise.race([
+        fallback.finalize(audio, fallbackOptions),
+        new Promise<null>((resolve) => {
+          recoveryTimer = setTimeout(
+            () => resolve(null),
+            FINALIZATION_BOUNDS.outerMs - 15_000,
+          );
+        }),
+      ]).finally(() => {
+        if (recoveryTimer) clearTimeout(recoveryTimer);
+      });
+      if (this.generation !== recoveryGeneration) return streamed;
+      if (!recovered) {
+        fallback.cleanup();
+        return {
+          ...streamed,
+          warnings: [
+            realtimeBatchRecoveryAttemptWarning("Gladia"),
+            ...streamed.warnings,
+            batchRecoveryTimedOutWarning("Gladia"),
+          ],
+        };
+      }
+      if (recovered.rawTranscript?.trim()) {
+        this.interimCallback?.(recovered.rawTranscript);
+      }
+      return this.combineRecoveryResult(streamed, recovered);
+    } catch (error) {
+      if (this.generation !== recoveryGeneration) return streamed;
+      getLogger().warning("Gladia batch recovery failed", error);
+      return {
+        ...streamed,
+        warnings: [
+          realtimeBatchRecoveryAttemptWarning("Gladia"),
+          ...streamed.warnings,
+          batchRecoveryFailedWarning("Gladia"),
+        ],
+      };
+    } finally {
+      fallback.cleanup();
+      if (this.recoverySession === fallback) this.recoverySession = null;
+    }
   }
 
   private shouldRecoverEmptyStream(
@@ -433,7 +517,8 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     audio: StopRecordingResponse,
     options?: RecordingSessionOptions,
   ): boolean {
-    const prefs = options?.transcriptionPrefsSnapshot;
+    const prefs =
+      options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot;
     return (
       !streamed.rawTranscript?.trim() &&
       Boolean(audio.sampleRate) &&
@@ -447,8 +532,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     streamed: TranscriptionSessionResult,
     recovered: TranscriptionSessionResult,
   ): TranscriptionSessionResult {
-    const notice =
-      "Gladia Realtime returned no usable transcript; the same provider's batch route was tried.";
+    const notice = realtimeBatchRecoveryAttemptWarning("Gladia");
     if (recovered.rawTranscript?.trim()) {
       return {
         ...recovered,
@@ -475,11 +559,13 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
 
     const activeSession = this.session;
     const batchFallback = this.batchFallback;
+    const recoverySession = this.recoverySession;
     const pump = this.pump;
     const resampler = this.resampler;
     const resolveReady = this.readyResolve;
     this.session = null;
     this.batchFallback = null;
+    this.recoverySession = null;
     this.pump = null;
     this.resampler = null;
     this.readyResolve = null;
@@ -487,6 +573,11 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.streamReady = false;
     resolveReady?.();
 
+    try {
+      recoverySession?.cleanup();
+    } catch (error) {
+      getLogger().warning(`Gladia recovery cleanup failed: ${error}`);
+    }
     try {
       batchFallback?.cleanup();
     } catch (error) {

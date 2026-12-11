@@ -137,7 +137,7 @@ describe("Deepgram provider startup cancellation", () => {
       session.finalize({ samples: new Float32Array(), sampleRate: 16_000 }),
     ).resolves.toMatchObject({
       rawTranscript: null,
-      warnings: [expect.stringContaining("Deepgram Realtime could not start")],
+      warnings: [expect.stringContaining("Deepgram streaming could not start")],
     });
     session.cleanup();
   });

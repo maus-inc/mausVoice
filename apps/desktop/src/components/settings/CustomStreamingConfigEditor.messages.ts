@@ -115,9 +115,9 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Subprotocol prefix",
   },
   apiKeyAppendHelp: {
-    id: "the_encrypted_api_key_is_appended_it_is_not_shown_in_setting",
+    id: "the_api_key_is_encrypted_at_rest_and_decrypted_for_the_webso",
     defaultMessage:
-      "The encrypted API key is appended; it is not shown in settings.",
+      "The API key is encrypted at rest and decrypted for the WebSocket subprotocol; it is not shown in settings.",
   },
   tokenExchangeWarning: {
     id: "the_saved_api_key_is_sent_as_bearer_authorization_to_this_ht",

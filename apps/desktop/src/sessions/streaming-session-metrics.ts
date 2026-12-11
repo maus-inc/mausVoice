@@ -19,10 +19,13 @@ export const instrumentStreamingSession = (
   let firstAudioChunkLogged = false;
   let firstTranscriptUpdateAt: number | null = null;
   let recordingNumber = 0;
+  let takeId = "";
+  let fallbackId = 0;
 
   const log = (event: string, started: number, fields = {}) => {
     getLogger().verbose(`[Transcription timing] ${event}`, {
       provider,
+      takeId,
       elapsedMs: Math.max(0, Math.round(performance.now() - started)),
       ...fields,
     });
@@ -31,6 +34,9 @@ export const instrumentStreamingSession = (
   const start = session.onRecordingStart.bind(session);
   session.onRecordingStart = async (...args) => {
     recordingNumber += 1;
+    takeId =
+      globalThis.crypto?.randomUUID?.() ??
+      `stream-${Math.round(performance.now())}-${recordingNumber}-${++fallbackId}`;
     const callStartedAt = performance.now();
     sessionStartedAt = callStartedAt;
     readyAt = null;
@@ -75,6 +81,7 @@ export const instrumentStreamingSession = (
         firstTranscriptUpdateAt = performance.now();
         getLogger().verbose("[Transcription timing] first_transcript_update", {
           provider,
+          takeId,
           elapsedMs: Math.max(
             0,
             Math.round(firstTranscriptUpdateAt - sessionStartedAt),

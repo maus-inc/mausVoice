@@ -38,6 +38,17 @@ import {
 } from "../../utils/speaches.utils";
 import type { ApiKeyListContext } from "./ApiKeyList";
 
+export type ApiKeyProviderTestErrorCode =
+  | "openai-realtime-test-failed"
+  | "custom-websocket-config-missing"
+  | "custom-websocket-test-failed";
+
+export class ApiKeyProviderTestError extends Error {
+  constructor(readonly code: ApiKeyProviderTestErrorCode) {
+    super(code);
+  }
+}
+
 export type ProviderFieldDescriptor = {
   key: string;
   label: ReactNode;
@@ -310,16 +321,17 @@ function getOpenAICompatibleConfig(
     defaultBaseUrl: OPENAI_COMPATIBLE_DEFAULT_URL,
     showIncludeV1Path: true,
     fields,
-    testIntegration: async (apiKey) => {
-      if (apiKey.customStreamingConfig?.protocol === "openai-realtime") {
+    testIntegration: async (apiKey, context) => {
+      if (
+        context === "transcription" &&
+        apiKey.customStreamingConfig?.protocol === "openai-realtime"
+      ) {
         const success = await testOpenAIRealtimeConnection(
           apiKey.customStreamingConfig,
           apiKey.keyFull ?? "",
         );
         if (!success) {
-          throw new Error(
-            "Realtime WebSocket test failed. Check the endpoint, authentication, and model.",
-          );
+          throw new ApiKeyProviderTestError("openai-realtime-test-failed");
         }
         return true;
       }
@@ -353,18 +365,14 @@ const CUSTOM_WEBSOCKET_CONFIG: ProviderFormConfig = {
   testIntegration: async (apiKey) => {
     const config = apiKey.customStreamingConfig;
     if (!config || config.protocol !== "custom-websocket") {
-      throw new Error(
-        "Save a valid custom WebSocket configuration before testing.",
-      );
+      throw new ApiKeyProviderTestError("custom-websocket-config-missing");
     }
     const success = await testCustomWebSocketConnection(
       config,
       apiKey.keyFull ?? "",
     );
     if (!success) {
-      throw new Error(
-        "WebSocket test failed. Check the endpoint, authentication, setup message, and ready-event mapping.",
-      );
+      throw new ApiKeyProviderTestError("custom-websocket-test-failed");
     }
     return true;
   },

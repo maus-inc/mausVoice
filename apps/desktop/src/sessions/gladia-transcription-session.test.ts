@@ -100,6 +100,42 @@ describe("GladiaTranscriptionSession", () => {
     expect(onSegment).toHaveBeenCalledWith("committed");
   });
 
+  it("finalizes a startup batch fallback from the captured waveform", async () => {
+    mocks.createSession.mockImplementationOnce(() => {
+      throw new Error("Connect startup failed");
+    });
+    vi.mocked(transcribeAudio).mockResolvedValue({
+      rawTranscript: "recovered from stop audio",
+      metadata: {},
+      warnings: [],
+    } as never);
+    const session = new GladiaTranscriptionSession("key", "solaria-1");
+    const options = {
+      transcriptionPrefsSnapshot: {
+        mode: "api" as const,
+        provider: "gladia" as const,
+        apiKeyId: "gladia-key",
+        apiKeyValue: "key",
+        transcriptionModel: "solaria-1",
+        warnings: [],
+      },
+    };
+    await session.onRecordingStart(16_000, undefined, options);
+
+    expect(session.usesCapturedAudioForFinalize).toBe(true);
+    const audio = {
+      samples: new Float32Array(16_000).fill(0.2),
+      sampleRate: 16_000,
+    };
+    await expect(session.finalize(audio, options)).resolves.toMatchObject({
+      rawTranscript: "recovered from stop audio",
+    });
+    expect(transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ samples: audio.samples, sampleRate: 16_000 }),
+    );
+    expect(session.usesCapturedAudioForFinalize).toBe(false);
+  });
+
   it("returns the provider result and exposes a pause-safe 179-minute cap", async () => {
     const session = new GladiaTranscriptionSession("key", "solaria-1");
     const started = session.onRecordingStart(16000);
@@ -196,7 +232,7 @@ describe("GladiaTranscriptionSession", () => {
     expect(transcribeAudio).toHaveBeenCalled();
     expect(result.rawTranscript).toBe("Recovered with batch.");
     expect(result.warnings).toContain(
-      "Gladia Connect could not start, so this recording used Gladia batch transcription.",
+      "Gladia Connect streaming could not start, so this recording used its batch transcription route.",
     );
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({ dictationLanguage: "fr-FR" }),
@@ -229,14 +265,14 @@ describe("GladiaTranscriptionSession", () => {
     mocks.sessionOptions?.onReady?.();
     await startup;
 
-    const result = await session.finalize(
-      { samples: new Float32Array(1_600).fill(0.2), sampleRate: 16_000 },
-      options,
-    );
+    const result = await session.finalize({
+      samples: new Float32Array(1_600).fill(0.2),
+      sampleRate: 16_000,
+    });
 
     expect(result.rawTranscript).toBe("Recovered complete transcript.");
     expect(result.warnings).toContain(
-      "Gladia Realtime returned no usable transcript; the same provider's batch route was tried.",
+      "Gladia Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
     );
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({ transcriptionPrefsSnapshot: prefs }),

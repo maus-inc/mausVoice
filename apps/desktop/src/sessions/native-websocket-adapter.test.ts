@@ -10,6 +10,9 @@ const { connect, send, disconnect, addListener } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-websocket", () => ({
   default: { connect },
 }));
+vi.mock("../utils/native-websocket-policy.utils", () => ({
+  refreshNativeWebSocketHostPolicy: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { NativeWebSocketAdapter } from "./native-websocket-adapter";
 
@@ -98,6 +101,27 @@ describe("NativeWebSocketAdapter", () => {
     expect(onclose.mock.calls[0]?.[0]).toMatchObject({
       code: 1006,
       reason: "WebSocket connection failed",
+    });
+  });
+
+  it("converts native read errors into error and abnormal close events", async () => {
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+    const onerror = vi.fn();
+    const onclose = vi.fn();
+    socket.onerror = onerror;
+    socket.onclose = onclose;
+
+    const listener = addListener.mock.calls[0]?.[0] as
+      ((message: unknown) => void) | undefined;
+    listener?.("native read failed");
+
+    expect(onerror).toHaveBeenCalledOnce();
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(onclose.mock.calls[0]?.[0]).toMatchObject({
+      code: 1006,
+      reason: "WebSocket read failed",
     });
   });
 

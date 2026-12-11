@@ -1,5 +1,6 @@
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
+import { refreshNativeWebSocketHostPolicy } from "../utils/native-websocket-policy.utils";
 
 const MAX_BUFFERED_BYTES = 512 * 1_024;
 
@@ -82,6 +83,7 @@ export class NativeWebSocketAdapter {
 
   private async connectNative(): Promise<void> {
     try {
+      await refreshNativeWebSocketHostPolicy();
       const nativeSocket = await NativeWebSocket.connect(this.url, {
         headers: this.headers,
         writeBufferSize: 0,
@@ -93,6 +95,15 @@ export class NativeWebSocketAdapter {
       if (this.connectionTimer) clearTimeout(this.connectionTimer);
       this.connectionTimer = null;
       this.removeListener = nativeSocket.addListener((message) => {
+        // tauri-plugin-websocket serializes a failed native read as a bare
+        // string, although its TypeScript declaration only lists frames.
+        // Surface that transport failure as the browser-compatible error/close
+        // pair instead of silently dropping it as an unknown message.
+        if (typeof message === "string") {
+          this.onerror?.call(this as unknown as WebSocket, new Event("error"));
+          this.finishClose(1006, "WebSocket read failed");
+          return;
+        }
         if (message.type === "Close") {
           this.finishClose(
             message.data?.code ?? 1000,

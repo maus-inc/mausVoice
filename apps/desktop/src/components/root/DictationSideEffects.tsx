@@ -187,6 +187,7 @@ import { logOnRejection } from "../../utils/promise.utils";
 import {
   getCancelTranscriptPromptMessage,
   getTranscriptionAudioDisclosure,
+  getTranscriptionAudioDisclosureForPrefs,
 } from "../../utils/transcription-privacy.utils";
 import { sendPillStageText } from "../../utils/overlay.utils";
 import {
@@ -1455,6 +1456,9 @@ type DictationTake = CancellableDictationTake & {
   /** 1-based order of the take, for logs. */
   sequence: number;
   session: TranscriptionSession;
+  /** Keeps this take's committed stream callbacks valid after surface detach. */
+  segmentDeliveryLease: { open: boolean };
+  onCancel: () => void;
   strategy: BaseStrategy;
   audio: StopRecordingResponse;
   context: Promise<StopContext>;
@@ -1677,6 +1681,9 @@ export const DictationSideEffects = () => {
 
   const strategyRef = useRef<BaseStrategy | null>(null);
   const sessionRef = useRef<TranscriptionSession | null>(null);
+  const segmentDeliveryLeasesRef = useRef(
+    new WeakMap<TranscriptionSession, { open: boolean }>(),
+  );
   const audioChunkUnlistenRef = useRef<UnlistenFn | null>(null);
   const audioIntakeRef = useRef<SessionAudioIntake | null>(null);
   const recordingOperationRef = useRef(0);
@@ -1710,6 +1717,9 @@ export const DictationSideEffects = () => {
   const audioIntakeSubscriptionFailedRef = useRef(false);
   /** Session kind of the open recording; read at stop by the empty-result handler. */
   const recordingSessionKindRef = useRef<TranscriptionSessionKind>("local");
+  const recordingAudioDisclosureRef = useRef(
+    getTranscriptionAudioDisclosure(getAppState()),
+  );
   const providerStartupRef = useRef<PendingProviderStartup | null>(null);
   const providerStartupAbortControllerRef = useRef<AbortController | null>(
     null,
@@ -2578,7 +2588,8 @@ export const DictationSideEffects = () => {
 
       if (
         recordingSessionKind === "live-streaming" &&
-        audioIntakeDiscontinuous
+        audioIntakeDiscontinuous &&
+        !take.session.usesCapturedAudioForFinalize
       ) {
         // Do not wait for a broken live provider to finalize before preserving
         // the waveform: finalize can hang, reject, or return a plausible but
@@ -2799,6 +2810,7 @@ export const DictationSideEffects = () => {
           // cancel, and a transcript that arrived too late to be typed is still
           // one they spoke.
           take.deliveryClosed = true;
+          take.segmentDeliveryLease.open = false;
           take.slot.release();
         } finally {
           takeRegistryRef.current.remove(take);
@@ -3074,10 +3086,18 @@ export const DictationSideEffects = () => {
       // received, and a start still opening has not received it yet.
       const audioIntakeDiscontinuous = captured.sealLiveAudio();
 
+      const segmentDeliveryLease = segmentDeliveryLeasesRef.current.get(
+        session,
+      ) ?? { open: false };
+      segmentDeliveryLease.open = true;
       const take: DictationTake = {
         slot: deliveryQueueRef.current.reserve(),
         sequence: ++takeSequenceRef.current,
         session,
+        segmentDeliveryLease,
+        onCancel: () => {
+          segmentDeliveryLease.open = false;
+        },
         strategy,
         audio,
         context,
@@ -3544,6 +3564,8 @@ export const DictationSideEffects = () => {
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
         const transcriptPrefs = getTranscriptionPrefs(state);
+        recordingAudioDisclosureRef.current =
+          getTranscriptionAudioDisclosureForPrefs(transcriptPrefs);
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
         let chunkAdmission: AudioChunkAdmission | null = null;
         const getChunkAdmission = () => chunkAdmission;
@@ -3551,6 +3573,8 @@ export const DictationSideEffects = () => {
           transcriptPrefs,
           getChunkAdmission,
         );
+        const segmentDeliveryLease = { open: false };
+        segmentDeliveryLeasesRef.current.set(session, segmentDeliveryLease);
         activeSession = session;
         getLogger().info(
           `Created transcription session: ${session.constructor.name}`,
@@ -3612,6 +3636,7 @@ export const DictationSideEffects = () => {
                   strategy.handleInterimSegment(segment);
                 }
               },
+              () => segmentDeliveryLease.open,
             ),
           );
         }
@@ -3897,7 +3922,7 @@ export const DictationSideEffects = () => {
     // original prompt rather than claim something was sent.
     void showToast({
       message: getCancelTranscriptPromptMessage(
-        getTranscriptionAudioDisclosure(getAppState()),
+        recordingAudioDisclosureRef.current,
         intl,
       ),
       toastType: "info",
