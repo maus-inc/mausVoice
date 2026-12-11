@@ -211,6 +211,44 @@ fn is_desktop_type(types: &[XAtom], desktop_atom: XAtom) -> bool {
 /// of a frame that happens to own a lot of windows.
 const MAX_CLIENT_CHILD_PROBES: usize = 8;
 
+/// Maximum marker-property and descendant-tree requests shared by one poll.
+/// Geometry, root enumeration and the known-client fast path retain their own bounds.
+const MAX_CLIENT_POLL_READS: usize = 128;
+
+/// A denied request makes the current poll inconclusive. Merely spending the last
+/// slot is not denial: a successful final lookup can still identify its client.
+/// When a request is denied, the walk stops instead of guessing this frame or a
+/// lower window. A pathologically crowded tree can therefore suppress one poll's
+/// cue, but cannot manufacture a boundary behind an unresolved foreground frame.
+struct ClientResolutionBudget {
+    remaining: Cell<usize>,
+    denied: Cell<bool>,
+}
+
+impl ClientResolutionBudget {
+    fn new(reads: usize) -> Self {
+        Self {
+            remaining: Cell::new(reads),
+            denied: Cell::new(false),
+        }
+    }
+
+    fn spend(&self) -> bool {
+        let remaining = self.remaining.get();
+        if remaining == 0 {
+            self.denied.set(true);
+            false
+        } else {
+            self.remaining.set(remaining - 1);
+            true
+        }
+    }
+
+    fn denied(&self) -> bool {
+        self.denied.get()
+    }
+}
+
 /// How many atoms a type query will read. `_NET_WM_WINDOW_TYPE` is a short list.
 const MAX_WINDOW_TYPE_ATOMS: c_long = 16;
 
@@ -514,6 +552,8 @@ pub(crate) fn application_window_at(
             own,
             own_frame,
             desktop_atom,
+            wm_state_atom: XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0),
+            budget: ClientResolutionBudget::new(MAX_CLIENT_POLL_READS),
             client_list: client_stacking_list(display, xdisplay, root),
         };
         let mut found = None;
@@ -538,12 +578,18 @@ pub(crate) fn application_window_at(
                 found = Some(cover);
                 break;
             }
+            if search.budget.denied() {
+                break;
+            }
         }
-        if found.is_none() {
+        if found.is_none() && !search.budget.denied() {
             for index in top_level_indices(count).skip(NEAR_WINDOW_CANDIDATES) {
                 let frame = *children.add(index as usize);
                 if let Some(cover) = search.cover_at(frame) {
                     found = Some(cover);
+                    break;
+                }
+                if search.budget.denied() {
                     break;
                 }
             }
@@ -694,10 +740,15 @@ fn client_stacking_list(
 }
 
 /// Whether `window` carries this client's `WM_STATE`, asked under an error trap.
-unsafe fn has_wm_state(display: *mut GdkDisplay, xdisplay: *mut XDisplay, window: XWindow) -> bool {
+unsafe fn has_wm_state(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+    marker: XAtom,
+    budget: &ClientResolutionBudget,
+) -> bool {
     unsafe {
-        let marker = XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0);
-        if marker == 0 {
+        if marker == 0 || !budget.spend() {
             return false;
         }
         let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
@@ -741,10 +792,12 @@ unsafe fn resolve_client(
     xdisplay: *mut XDisplay,
     frame: XWindow,
     stacking: &[XWindow],
+    marker: XAtom,
+    budget: &ClientResolutionBudget,
 ) -> XWindow {
     unsafe {
         if client_rank(frame, stacking).is_some()
-            || is_client_marker(has_wm_state(display, xdisplay, frame))
+            || is_client_marker(has_wm_state(display, xdisplay, frame, marker, budget))
         {
             return frame;
         }
@@ -786,13 +839,17 @@ unsafe fn resolve_client(
                 // Walking down from the answered child costs at most
                 // `MAX_NESTED_CLIENT_DEPTH` tree queries and only happens when the
                 // stacking list already failed to name it.
-                let nested = descend_to_client(display, xdisplay, child_under, stacking);
+                let nested =
+                    descend_to_client(display, xdisplay, child_under, stacking, marker, budget);
                 if client_rank(nested, stacking).is_some()
-                    || is_client_marker(has_wm_state(display, xdisplay, nested))
+                    || is_client_marker(has_wm_state(display, xdisplay, nested, marker, budget))
                 {
                     return nested;
                 }
             }
+        }
+        if !budget.spend() {
+            return frame;
         }
         let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
@@ -830,7 +887,7 @@ unsafe fn resolve_client(
                 client = Some(child);
                 break;
             }
-            if is_client_marker(has_wm_state(display, xdisplay, child)) {
+            if is_client_marker(has_wm_state(display, xdisplay, child, marker, budget)) {
                 client = Some(child);
                 break;
             }
@@ -839,14 +896,15 @@ unsafe fn resolve_client(
         // The same nesting problem at the top level: a child of the frame may itself be a
         // wrapper. One descent covers it, and the cap inside keeps a pathological chain
         // from costing a round trip per level.
-        let fast = client.map(|child| descend_to_client(display, xdisplay, child, stacking));
+        let fast = client
+            .map(|child| descend_to_client(display, xdisplay, child, stacking, marker, budget));
         resolve_client_fallback(
             frame,
             fast,
-            |window, out| query_client_children(display, xdisplay, window, out),
+            |window, out| query_client_children(display, xdisplay, window, out, budget),
             |window| {
                 client_rank(window, stacking).is_some()
-                    || is_client_marker(has_wm_state(display, xdisplay, window))
+                    || is_client_marker(has_wm_state(display, xdisplay, window, marker, budget))
             },
         )
     }
@@ -895,7 +953,11 @@ unsafe fn query_client_children(
     xdisplay: *mut XDisplay,
     window: XWindow,
     out: &mut [XWindow; MAX_CLIENT_CHILD_PROBES],
+    budget: &ClientResolutionBudget,
 ) -> usize {
+    if !budget.spend() {
+        return 0;
+    }
     let (mut children, mut count) = (std::ptr::null_mut(), 0);
     let valid = query_window_children(display, xdisplay, window, &mut children, &mut count);
     let n = if valid {
@@ -929,10 +991,15 @@ unsafe fn descend_to_client(
     xdisplay: *mut XDisplay,
     start: XWindow,
     stacking: &[XWindow],
+    marker: XAtom,
+    budget: &ClientResolutionBudget,
 ) -> XWindow {
     unsafe {
         let mut current = start;
         for _ in 0..MAX_NESTED_CLIENT_DEPTH {
+            if !budget.spend() {
+                return current;
+            }
             let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
             let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
             let mut guard = ErrorGuard::new(display);
@@ -958,7 +1025,7 @@ unsafe fn descend_to_client(
                     next = Some(child);
                     break;
                 }
-                if is_client_marker(has_wm_state(display, xdisplay, child)) {
+                if is_client_marker(has_wm_state(display, xdisplay, child, marker, budget)) {
                     next = Some(child);
                     break;
                 }
@@ -1083,6 +1150,8 @@ struct CandidateQuery {
     own: Option<XWindow>,
     own_frame: XWindow,
     desktop_atom: XAtom,
+    wm_state_atom: XAtom,
+    budget: ClientResolutionBudget,
     /// The manager's stacking order, front to back, or empty when it published none.
     client_list: Vec<XWindow>,
 }
@@ -1130,7 +1199,19 @@ impl CandidateQuery {
                     }
                 }
             }
-            let client = resolve_client(self.display, xdisplay, frame, &self.client_list);
+            let client = resolve_client(
+                self.display,
+                xdisplay,
+                frame,
+                &self.client_list,
+                self.wm_state_atom,
+                &self.budget,
+            );
+            // A budget-exhausted lookup is inconclusive, not permission to treat the
+            // frame as the client or to pick a lower window that it might cover.
+            if self.budget.denied() {
+                return None;
+            }
             let mut attributes = XWindowAttributes::default();
             let mut guard = ErrorGuard::new(self.display);
             let ok = XGetWindowAttributes(xdisplay, client, &mut attributes);
@@ -2765,13 +2846,150 @@ mod client_identity_tests {
             "the production lookup must invoke the bounded fallback"
         );
         assert!(
-            body.contains("query_client_children(display, xdisplay, window, out)"),
+            body.contains("query_client_children(display, xdisplay, window, out, budget)"),
             "the fallback must query the X11 tree"
         );
         assert!(
-            body.contains("has_wm_state(display, xdisplay, window)"),
+            body.contains("has_wm_state(display, xdisplay, window, marker, budget)"),
             "the fallback must work without a stacking list"
         );
+    }
+
+    #[test]
+    fn client_resolution_shares_one_budget_across_candidates() {
+        let budget = ClientResolutionBudget::new(3);
+        let calls = Cell::new(0);
+        let read = || {
+            if budget.spend() {
+                calls.set(calls.get() + 1);
+                true
+            } else {
+                false
+            }
+        };
+        // Two candidate searches share one poll budget, not a fresh budget each.
+        assert!(read());
+        assert!(read());
+        assert!(read());
+        assert!(!budget.denied(), "the last successful read is still valid");
+        assert!(!read());
+        assert!(!read());
+        assert!(budget.denied());
+        assert_eq!(calls.get(), 3, "exhaustion must stop server calls");
+
+        // Exercise the real bounded fallback repeatedly with two candidate trees.
+        // The closures represent the server operations the production callbacks wrap.
+        let budget = ClientResolutionBudget::new(5);
+        let calls = Cell::new(0);
+        for frame in [10, 20] {
+            let found = resolve_client_fallback(
+                frame,
+                None,
+                |node, out| {
+                    if !budget.spend() {
+                        return 0;
+                    }
+                    calls.set(calls.get() + 1);
+                    out[0] = node + 1;
+                    out[1] = node + 2;
+                    2
+                },
+                |_| {
+                    if budget.spend() {
+                        calls.set(calls.get() + 1);
+                    }
+                    false
+                },
+            );
+            assert_eq!(found, frame);
+        }
+        assert_eq!(calls.get(), 5, "candidate trees must share the poll limit");
+        assert!(budget.denied());
+    }
+
+    #[test]
+    fn client_resolution_budget_and_atom_are_wired_into_the_poll() {
+        let source = include_str!("x11.rs");
+        let poll = source
+            .split("pub(crate) fn application_window_at(")
+            .nth(1)
+            .unwrap()
+            .split("struct ErrorGuard")
+            .next()
+            .unwrap();
+        assert!(poll.contains("wm_state_atom: XInternAtom("));
+        assert!(poll.contains("budget: ClientResolutionBudget::new(MAX_CLIENT_POLL_READS)"));
+        let compact_poll: String = poll.split_whitespace().collect();
+        assert_eq!(
+            compact_poll
+                .matches("ifsearch.budget.denied(){break;}")
+                .count(),
+            2,
+            "both candidate passes must stop after an inconclusive search"
+        );
+        assert!(poll.contains("if found.is_none() && !search.budget.denied()"));
+        let marker = source
+            .split("unsafe fn has_wm_state(")
+            .nth(1)
+            .unwrap()
+            .split("unsafe fn resolve_client(")
+            .next()
+            .unwrap();
+        assert!(marker.contains("if marker == 0 || !budget.spend()"));
+        assert!(
+            !marker.contains("XInternAtom("),
+            "intern the marker once per poll"
+        );
+        let cover = source
+            .split("fn cover_at(&self, frame: XWindow)")
+            .nth(1)
+            .unwrap()
+            .split("fn query_root_pointer(")
+            .next()
+            .unwrap();
+        let compact_cover: String = cover.split_whitespace().collect();
+        assert!(
+            compact_cover.contains("ifself.budget.denied(){returnNone;}"),
+            "never turn an exhausted resolution into a guessed frame"
+        );
+        let resolve_call = cover
+            .split("let client = resolve_client(")
+            .nth(1)
+            .unwrap()
+            .split(");")
+            .next()
+            .unwrap();
+        assert!(resolve_call.contains("self.wm_state_atom"));
+        assert!(resolve_call.contains("&self.budget"));
+        for (start, end, request) in [
+            (
+                "unsafe fn resolve_client(",
+                "const MAX_CLIENT_TREE_NODES:",
+                "XQueryTree(",
+            ),
+            (
+                "unsafe fn query_client_children(",
+                "unsafe fn descend_to_client(",
+                "query_window_children(",
+            ),
+            (
+                "unsafe fn descend_to_client(",
+                "const MAX_NESTED_CLIENT_DEPTH:",
+                "XQueryTree(",
+            ),
+        ] {
+            let body = source
+                .split(start)
+                .nth(1)
+                .unwrap()
+                .split(end)
+                .next()
+                .unwrap();
+            assert!(
+                body.find("if !budget.spend()").unwrap() < body.find(request).unwrap(),
+                "tree query must spend before calling the server in {start}"
+            );
+        }
     }
 
     #[test]
