@@ -3724,6 +3724,37 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     } else {
         pressed
     };
+    // The origin every frame records, and the re-home test that reads it. Both come
+    // after the poll gate, which is the order that works: the gate decides what this
+    // frame measures, and the re-home decides whether the last measurement still
+    // applies. Clearing the stale window after the poll but before composition
+    // preserves this frame's live screen edge instead of resetting it away.
+    //
+    // `note_origin` above records the frame's origin, and the gate pointed
+    // `measured_at` at the origin that measurement belongs to, so this compares the
+    // two. A drag is excluded: the
+    // pointer's request is applied as the pill's origin before this runs, so every
+    // drag frame moves the pill and the reset would fire on all of them -- and
+    // `reset` invalidates the poll, which would mean a walk of the window stack per
+    // frame for a contact the drag is already animating.
+    //
+    // What this catches is the move nothing asked for: `poll_display_layout` and the
+    // `WM_DISPLAYCHANGE`/`WM_DPICHANGED` paths re-home the window, and without this
+    // the cached half kept deforming the pill from the old place, at the old depth
+    // and side, until the next poll -- up to 500 ms on the parked interval. GTK and
+    // macOS re-home on the same rule.
+    // Release settling also moves the pill deliberately after `dragging` clears.
+    // Do not reset its contact or force a window walk on every settle frame.
+    if !state.dragging.get()
+        && !state.drag_motion.borrow().is_settling()
+        && state.boundary.borrow().stale_since_poll()
+    {
+        state.boundary.borrow_mut().reset();
+        state.boundary.borrow_mut().invalidate();
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::WindowContact::NONE);
+    }
     // The screen edge the pill is parked against is a boundary too, and on Windows it
     // is usually the only one: a maximised window covers its monitor exactly, so there
     // is no window edge for the pill to be inside of. The two are composed rather than
@@ -3750,33 +3781,6 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         pill_rect.y + pill_rect.height / 2.0,
         dt,
     );
-    // The origin every frame records, and the re-home test that reads it. Both come
-    // after the poll gate, which is the order that works: the gate decides what this
-    // frame measures, and the re-home decides whether the last measurement still
-    // applies. Running the re-home first would clear the cache and then the same
-    // frame's walk would refill it from the new place, so the reset would never
-    // reach a paint.
-    //
-    // `note_origin` above records the frame's origin, and the gate pointed
-    // `measured_at` at the origin that measurement belongs to, so this compares the
-    // two. A drag is excluded: the
-    // pointer's request is applied as the pill's origin before this runs, so every
-    // drag frame moves the pill and the reset would fire on all of them -- and
-    // `reset` invalidates the poll, which would mean a walk of the window stack per
-    // frame for a contact the drag is already animating.
-    //
-    // What this catches is the move nothing asked for: `poll_display_layout` and the
-    // `WM_DISPLAYCHANGE`/`WM_DPICHANGED` paths re-home the window, and without this
-    // the cached half kept deforming the pill from the old place, at the old depth
-    // and side, until the next poll -- up to 500 ms on the parked interval. GTK and
-    // macOS re-home on the same rule.
-    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
-        state.boundary.borrow_mut().reset();
-        state.boundary.borrow_mut().invalidate();
-        state
-            .boundary_window
-            .set(rust_pill_shared::boundary::WindowContact::NONE);
-    }
     state
         .boundary
         .borrow_mut()

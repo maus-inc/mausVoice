@@ -2529,7 +2529,12 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     if let Some((origin_x, origin_y)) = travelled_from {
         state.boundary.borrow().note_origin(origin_x, origin_y);
     }
-    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
+    // Release settling also moves the pill deliberately after `dragging` clears.
+    // Do not reset its contact or force a window walk on every settle frame.
+    if !state.dragging.get()
+        && !state.drag_motion.borrow().is_settling()
+        && state.boundary.borrow().stale_since_poll()
+    {
         state.boundary.borrow_mut().reset();
         state.boundary.borrow_mut().invalidate();
         state

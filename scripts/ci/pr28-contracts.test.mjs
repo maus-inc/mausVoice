@@ -5786,6 +5786,34 @@ describe("native gesture adapter contracts", () => {
     assert.match(tick, /note_origin\(origin_x, origin_y\)/);
   });
 
+  it("composes the Windows screen edge after clearing a stale window contact", () => {
+    const frame = codeOf("windowsPill", "fn tick_crossing(");
+    const stale = frame.indexOf("stale_since_poll()");
+    const reset = frame.indexOf(".reset()", stale);
+    const clear = frame.indexOf("boundary_window.set(", reset);
+    const compose = frame.indexOf(".set_target(", clear);
+    assert.ok(
+      stale >= 0 && reset > stale && clear > reset && compose > clear,
+      "Windows must clear the stale window before composing the live edge",
+    );
+  });
+
+  it("does not mistake a native release settle for a re-home", () => {
+    // A settle moves after `dragging` becomes false. Its frame path must retain
+    // the contact rather than reset and invalidate the window poll on each move.
+    for (const [sourceName, functionName] of [
+      ["windowsPill", "fn tick_crossing("],
+      ["macApp", "fn tick_spatial_feedback("],
+    ]) {
+      const frame = codeOf(sourceName, functionName);
+      assert.match(
+        frame,
+        /!state\.dragging\.get\(\)\s*&&\s*!state\.drag_motion\.borrow\(\)\.is_settling\(\)\s*&&\s*state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
+        `${sourceName}: a settling drag must not trigger the re-home reset`,
+      );
+    }
+  });
+
   it("re-homes the cached contact on every backend, not only on the one that was fixed first", () => {
     // A window contact is cached and refreshed on the poll clock, so a move nothing
     // asked for -- a display change re-homing the window, an idle clamp -- leaves the
