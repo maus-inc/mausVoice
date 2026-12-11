@@ -154,6 +154,7 @@
     "packages/rust_pill_shared/**",
     "packages/rust_transcription/**",
     "packages/rust_windows_pill/**",
-    "packages/shared-fonts/**"
+    "packages/shared-fonts/**",
+    "patches/tauri-plugin-websocket/**"
   ]
 }
