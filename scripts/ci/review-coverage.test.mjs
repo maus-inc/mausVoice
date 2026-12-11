@@ -1825,3 +1825,63 @@ The cursor must match the accepted frame.
   );
   assert.match(report.unaddressedIssueComments[0].body, /cursor must match/);
 });
+
+test("explicit replies to a folded root remain in the surviving thread", () => {
+  const same = "The event handler drops a required release";
+  const comments = [
+    root(1, "bot[bot]", "2026-01-01T00:00:00Z", { body: same }),
+    reply(2, 1, me, "2026-01-01T00:01:00Z", "Fixed the release."),
+    root(3, "bot[bot]", "2026-01-01T00:02:00Z", { body: same }),
+    reply(4, 3, "bot[bot]", "2026-01-01T00:03:00Z", "Still not fixed."),
+  ];
+  const report = coverage({ comments, reviews: [], me });
+  assert.equal(report.roots, 1);
+  assert.equal(report.pushback.length, 1);
+  assert.equal(report.pushback[0].id, 4);
+  assert.equal(report.pushback[0].kind, "disagrees");
+});
+
+test("collapsed substantive disagreement is not discarded as analysis", () => {
+  assert.equal(
+    verdictOf("<details><summary>Finding</summary>Still not fixed.</details>"),
+    "disagrees",
+  );
+  assert.equal(
+    verdictOf(
+      "<details><summary>Analysis chain</summary>Still not fixed.</details>Thanks for the fix.",
+    ),
+    "agrees",
+  );
+});
+
+test("a review digest title answers only the named finding", () => {
+  const digest = [
+    "<li><div><strong>Drops the clip region on the pop</strong></div><div>src/a.rs, 10</div><div>alpha</div>",
+    "<li><div><strong>Leaks the reference through the cache</strong></div><div>src/a.rs, 20</div><div>beta</div>",
+    "<li><div><strong>Reads the column before the migration</strong></div><div>src/a.rs, 30</div><div>gamma</div>",
+  ].join("");
+  const reviews = [
+    {
+      id: 900,
+      body: digest,
+      user: { login: "bot[bot]" },
+      state: "COMMENTED",
+      submitted_at: "2026-12-10T08:00:00Z",
+    },
+  ];
+  const issueComments = [
+    {
+      id: 901,
+      body: "Fixed: Drops the clip region on the pop.",
+      user: { login: me },
+      created_at: "2026-12-10T09:00:00Z",
+    },
+  ];
+  const report = coverage({ comments: [], reviews, issueComments, me });
+  assert.equal(report.unaddressedReviewBodies.length, 2);
+  assert.ok(
+    report.unaddressedReviewBodies.every(
+      (entry) => !entry.excerpt.includes("Drops the clip"),
+    ),
+  );
+});

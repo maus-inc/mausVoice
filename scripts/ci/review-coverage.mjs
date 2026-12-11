@@ -516,6 +516,7 @@ function reviewBodyFindings({ comments, reviews, issueComments, me }) {
         submitted: review.submitted_at,
         excerpt: finding.title,
         where: finding.where,
+        matchText: finding.title,
         body: `${finding.title}\n\n${finding.where}\n\n${finding.detail}`.trim(),
         // The inline-linked entries are already counted from `pulls/<n>/comments`, so
         // they are reported but do not add to the total a second time.
@@ -678,7 +679,11 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
   // inferred one, and every reader below wants the union.
   const replies = repliesByParent(comments);
   for (const [rootId, list] of inferred) {
-    replies.set(rootId, [...(replies.get(rootId) ?? []), ...list]);
+    // A folded comment can itself have explicit children. Move those children
+    // with it: leaving them keyed by an ID removed from `roots` loses both human
+    // answers and reviewer pushback on that part of the surviving thread.
+    const children = list.flatMap((comment) => replies.get(comment.id) ?? []);
+    replies.set(rootId, [...(replies.get(rootId) ?? []), ...list, ...children]);
   }
 
   // A root finding is answered when *the reviewer of this PR* replied to it. A bot adding a
@@ -887,10 +892,10 @@ function looksLikeStatusPost(body) {
  * reported as `comment` rather than guessed either way.
  */
 export function verdictOf(body) {
-  const text = String(body ?? "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<details>[\s\S]*?<\/details>/g, "")
-    .toLowerCase();
+  // Keep substantive collapsed text, but exclude the known analysis sections
+  // just as the status classifier does. Stripping every details block silently
+  // turned a collapsed rejection into an inconclusive comment.
+  const text = openingOf(body).toLowerCase();
   // "I am leaving thread resolution to you or a maintainer" is not disagreement. It is
   // the reviewer's own policy for who presses the button, and the repository asks for it:
   // the finder resolves, the author does not. Counting it as pushback inflated the number
