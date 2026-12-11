@@ -716,6 +716,15 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         // The stale flag is consumed by the draw that answers it, so a paint-only
         // change costs exactly one frame and the resting pill goes quiet again.
         ctx.state.stale.set(false);
+        // Retire the reduced-motion selector jump here, beside the two records above,
+        // and not at the `needs_frame()` gate that queues the frame. The jump can be
+        // the only reason that gate is asking -- `advance` writes the blend straight to
+        // its target under reduced motion and zeroes the velocity, so nothing else
+        // says the selector moved. Retiring it when the draw was merely requested
+        // cleared the reason before the frame existed, so a draw that did not reach
+        // the surface left the selector painted on its old side while its input target
+        // had already moved. GTK records the same outcome in `record_draw_outcome`.
+        ctx.state.selector_placement.borrow().note_drawn();
     });
 }
 
@@ -1590,9 +1599,6 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
         unsafe {
             let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
         }
-        // Retire the reduced-motion selector jump only once the gate above has read it,
-        // so the frame it asked for is actually requested.
-        ctx.state.selector_placement.borrow().note_drawn();
     }
 }
 

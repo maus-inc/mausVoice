@@ -2564,20 +2564,39 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /note_drawn\(\)/,
       "advance runs before the repaint gate, so it must not retire the jump",
     );
-    // And each gated backend has to retire it after asking, or it repaints forever.
-    // Anchor on the guard itself: prose elsewhere mentions `needs_frame()` by name.
+    // And each gated backend has to retire it -- but on the *surface*, not on the
+    // queue. This contract used to require `note_drawn()` inside the `needs_frame()`
+    // guard, which is what queued the draw: a draw that then failed retired the jump
+    // it never painted, and when the jump was the only reason the gate was asking the
+    // selector stayed where it was drawn while its input target had moved. GTK records
+    // it in `record_draw_outcome`'s success arm, beside `mark_painted` and `stale`,
+    // which are the two things that already had that rule; macOS calls the host's
+    // `stale.set(true)` on its clear path instead and never retires it at queue time.
     for (const [label, src] of [
       ["gtkPill", source.gtkPill],
       ["macApp", source.macApp],
     ]) {
       const guard = /if\s+[\w.]+\s*\.\s*needs_frame\(\)\s*\{/.exec(src);
       assert.ok(guard, `${label}: the repaint guard is not recognisable`);
-      assert.match(
+      assert.doesNotMatch(
         src.slice(guard.index, guard.index + 600),
         /note_drawn\(\)/,
-        `${label}: must retire the jump once the frame is requested`,
+        `${label}: the jump must not be retired when the draw is only queued`,
       );
     }
+    const gtkOutcome = codeOf("gtkPill", "fn record_draw_outcome(");
+    assert.ok(gtkOutcome.length > 0, "gtkPill: record_draw_outcome must exist");
+    const okArm = gtkOutcome.slice(gtkOutcome.indexOf("Ok(()) =>"));
+    assert.match(
+      okArm,
+      /note_drawn\(\)/,
+      "gtkPill: a draw that reached the surface is the one that retires the jump",
+    );
+    assert.match(
+      gtkOutcome,
+      /Err\(error\) => Err\(error\)/,
+      "gtkPill: a failed draw must not retire the jump it never painted",
+    );
   });
 });
 
@@ -5527,14 +5546,20 @@ describe("native gesture adapter contracts", () => {
     assert.match(
       source.macApp,
       // The window is generous on purpose. It measures *order* -- the sample is taken
-      // before the gate -- and a comment explaining the sample sits between the two, so
-      // a tight bound fails on prose rather than on the ordering it is checking.
-      /let travelled_from = unsafe \{[\s\S]{0,1400}?is_due\(now\)/,
+      // before the gate -- and the prose between them has grown to explain both the
+      // travel sample and the two clocks the gate composes, so a tight bound fails on a
+      // comment rather than on the ordering it is checking. It only has to be smaller
+      // than the distance to any *other* `is_due` call in this file; the next one is
+      // the layout poll, thousands of characters below.
+      // `is_due_while(now, dragging)` is the gate now: a drag polls on the animating
+      // interval, so the predicate takes the gesture as well as the clock. Accept
+      // either spelling so this keeps measuring the ordering, not the arity.
+      /let travelled_from = unsafe \{[\s\S]{0,4000}?is_due(_while)?\(now/,
       "macOS samples travel inside the poll gate again",
     );
     assert.doesNotMatch(
       macTick,
-      /is_due\(now\)[^}]*travelled_from = Some/,
+      /is_due(_while)?\(now[^}]*travelled_from = Some/,
       "macOS assigns the travel origin from inside the poll gate",
     );
     // GTK and Windows were already right; pin them so the three stay together.
