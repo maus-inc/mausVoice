@@ -3358,7 +3358,9 @@ fn saved_speaches_websocket_host(base_url: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod saved_speaches_websocket_host_tests {
-    use super::saved_speaches_websocket_host;
+    use super::{
+        clear_local_data_from_database, load_native_websocket_hosts, saved_speaches_websocket_host,
+    };
 
     #[test]
     fn allows_only_secure_remote_and_loopback_saved_speaches_hosts() {
@@ -3382,6 +3384,52 @@ mod saved_speaches_websocket_host_tests {
             saved_speaches_websocket_host(Some("https://user:secret@speech.example.test")),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn loading_websocket_hosts_drops_saved_custom_hosts_after_local_data_clear() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory pool must open");
+        for migration in crate::db::migrations() {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "apply migration {} ({}): {error}",
+                        migration.version, migration.description
+                    )
+                });
+        }
+        sqlx::query(
+            "INSERT INTO api_keys \
+             (id, name, provider, created_at, salt, key_hash, key_ciphertext, custom_streaming_config) \
+             VALUES ('custom-key', 'Custom', 'custom-websocket', 1, '', '', '', ?1)",
+        )
+        .bind(r#"{"protocol":"custom-websocket","endpointUrl":"wss://configured.example.test"}"#)
+        .execute(&pool)
+        .await
+        .expect("seed saved custom endpoint");
+        let database = crate::state::OptionKeyDatabase::new(pool.clone());
+
+        let before_clear = load_native_websocket_hosts(&database)
+            .await
+            .expect("load configured destinations");
+        assert!(before_clear.contains("configured.example.test"));
+
+        clear_local_data_from_database(&pool)
+            .await
+            .expect("clear saved API keys");
+
+        let after_clear = load_native_websocket_hosts(&database)
+            .await
+            .expect("reload configured destinations");
+        assert!(!after_clear.contains("configured.example.test"));
+        assert!(after_clear.contains("api.openai.com"));
+        assert!(after_clear.contains("api.x.ai"));
     }
 }
 
@@ -3746,6 +3794,7 @@ async fn clear_local_data_from_database(
 pub async fn clear_local_data(
     app: AppHandle,
     database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
     receiver_state: State<'_, crate::state::RemoteReceiverState>,
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     ownership: State<'_, RecordingOwnerState>,
@@ -3841,6 +3890,9 @@ pub async fn clear_local_data(
         let audio_ids = clear_local_data_from_database(&pool)
             .await
             .map_err(|err| err.to_string())?;
+        // Saved custom endpoints are no longer authorized once their rows have
+        // been wiped. Keep only the built-in provider destinations in memory.
+        refresh_native_websocket_policy_after_key_change(&database, &allowed_hosts).await;
         reservations.cancel_pending();
 
         // After commit, open the managed root once, delete every filename derived
