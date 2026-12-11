@@ -313,6 +313,9 @@ fn rebase_grab_for_scale(state: &PillState, scale: f64) {
 /// one. Every frame presents the surface's own dimensions, so the next frame would
 /// resize the window back and nothing would ask for the new allocation again.
 fn retry_pending_surface(state: &PillState) {
+    if !state.surface.borrow().has_target() {
+        return;
+    }
     let Some((width, height)) = state.surface.borrow().pending() else {
         return;
     };
@@ -425,13 +428,22 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     // the pill outside its own bitmap and the pill would disappear. The canvas is
     // mapped onto the surface instead, and the same factor maps the pointer and
     // the published geometry, so all three describe the pill at one size.
-    let applied = GFX.with(|gfx| {
-        if let Some(ref mut gfx) = *gfx.borrow_mut() {
-            gfx.resize(w, h).ok().map(|()| gfx.content_scale())
-        } else {
-            None
-        }
+    let target_ready = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|state| state.surface.borrow().has_target())
     });
+    let applied = if target_ready {
+        GFX.with(|gfx| {
+            if let Some(ref mut gfx) = *gfx.borrow_mut() {
+                gfx.resize(w, h).ok().map(|()| gfx.content_scale())
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
             // Mirrored from the target rather than assumed, so a resize that was
@@ -1067,18 +1079,10 @@ fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
     GFX.with(|g| {
         STATE.with(|s| {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
-                if state.needs_redraw() {
+                if state.needs_redraw() && state.surface.borrow().has_target() {
                     if let Some(size) = draw_and_present(hwnd, gfx, state) {
                         lost_surface = Some(size);
                     }
-                    // Retire the reduced-motion selector jump only once the gate above
-                    // has read it, so the frame it asked for is actually requested.
-                    // GTK and macOS do this at their own gate; Windows did not, and
-                    // `selector_jumped()` stays true until the blend matches what was
-                    // last drawn -- so the gate reported motion on every tick and the
-                    // pill repainted at frame rate with the selector settled and nothing
-                    // moving. Issue #428 rules that out by name.
-                    state.selector_placement.borrow().note_drawn();
                 }
                 update_edit_overlay(hwnd, state);
             }
@@ -1119,6 +1123,7 @@ fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32
     // gate open, and the next tick presents again; the redraw itself is cheap next
     // to a permanently stale dent.
     if presented == Some(true) {
+        state.selector_placement.borrow().note_drawn();
         state.boundary.borrow().mark_painted();
         crate::draw::publish_staged_regions(state);
     } else {

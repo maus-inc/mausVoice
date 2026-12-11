@@ -5532,6 +5532,43 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("never uses a lost Windows target and acknowledges only a presented selector", () => {
+    const pending = codeOf("windowsPill", "fn retry_pending_surface(");
+    assert.match(
+      pending,
+      /if\s*!state\.surface\.borrow\(\)\.has_target\(\)\s*\{\s*return;/,
+      "windowsPill: do not resize a lost target on retry",
+    );
+    const dpi = codeOf("windowsPill", "unsafe fn on_wm_dpichanged(");
+    assert.match(
+      dpi,
+      /let target_ready\s*=\s*STATE\.with\([\s\S]*?surface\.borrow\(\)\.has_target\(\)[\s\S]*?let applied\s*=\s*if target_ready\s*\{[\s\S]*?gfx\.resize\(w, h\)/,
+      "windowsPill: DPI changes must defer resizing a lost target",
+    );
+    assert.match(
+      dpi,
+      /resize_refused\(\(w, h\)\)/,
+      "windowsPill: a deferred DPI size must survive for the rebuild",
+    );
+    const draw = codeOf("windowsPill", "fn draw_if_needed(");
+    assert.match(
+      draw,
+      /if state\.needs_redraw\(\) && state\.surface\.borrow\(\)\.has_target\(\)\s*\{[\s\S]*?draw_and_present\(/,
+      "windowsPill: do not draw through a target that failed to rebuild",
+    );
+    assert.doesNotMatch(
+      draw,
+      /note_drawn\(\)/,
+      "windowsPill: the redraw gate cannot acknowledge an unpresented selector",
+    );
+    const present = codeOf("windowsPill", "fn draw_and_present(");
+    assert.match(
+      present,
+      /if presented == Some\(true\)\s*\{\s*state\.selector_placement\.borrow\(\)\.note_drawn\(\)/,
+      "windowsPill: the selector jump is retired only after successful presentation",
+    );
+  });
+
   it("declares the CoreGraphics window-number key used by the macOS window walk", () => {
     const app = readRaw(pathOf.get("macApp"));
     const coreGraphics = [
