@@ -551,7 +551,7 @@ pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
     // be enough. One axis of slack is too little: the probe is the pill widened by the
     // pill's own reach, while the window's band -- and so its approach reach -- comes
     // from the *window's* shorter side and can be smaller. A 100x100 window 14px from a
-    // 120x32 pill passes a 16px probe and shares the vertical axis, yet its own reach is
+    // 120x32 pill passes the probe and shares the vertical axis, yet its own reach is
     // 12px, so `window_contact` answers zero for it. Stopping there hides the window
     // behind it, which is the one the pill was actually against.
     //
@@ -575,8 +575,9 @@ pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
 /// a window sharing the pill's vertical extent has a vertical gap of zero, so the minimum
 /// is always zero and the test always passes. That is the case this exists to reject.
 fn within_its_own_reach(pill: MonitorRect, window: MonitorRect) -> bool {
-    let reach = band(window, pill.height.min(pill.width)) * WINDOW_PROXIMITY_FRACTION;
-    if !reach.is_finite() || reach <= 0.0 {
+    let reach_x = band(window, pill.width) * WINDOW_PROXIMITY_FRACTION;
+    let reach_y = band(window, pill.height) * WINDOW_PROXIMITY_FRACTION;
+    if !reach_x.is_finite() || !reach_y.is_finite() || reach_x <= 0.0 || reach_y <= 0.0 {
         return false;
     }
     let gap_x = (pill.x - window.right())
@@ -585,7 +586,7 @@ fn within_its_own_reach(pill: MonitorRect, window: MonitorRect) -> bool {
     let gap_y = (pill.y - window.bottom())
         .max(window.y - pill.bottom())
         .max(0.0);
-    gap_x < reach && gap_y < reach
+    gap_x < reach_x && gap_y < reach_y
 }
 
 /// Whether two rectangles share any extent on the vertical axis.
@@ -874,12 +875,11 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 /// before it touches anything -- so a point probe left that arm of the model
 /// unreachable on every platform.
 ///
-/// The probe is the pill widened on both axes by the pill's shorter side times
-/// [`WINDOW_PROXIMITY_FRACTION`]. The window's own band is
-/// `max(shorter side * WINDOW_BAND_FRACTION, WINDOW_MIN_BAND)` capped by the pill's
-/// shorter side, and its approach arm measures the gap against half of that cap. Half
-/// the pill's shorter side is at least half the cap, which is as far as that arm can
-/// ever reach, so no window the model would report on falls outside this probe.
+/// The probe widens each axis by that axis's pill extent times
+/// [`WINDOW_PROXIMITY_FRACTION`]. The window's band is derived from its shorter side
+/// but capped independently by the pill's extent on the measured axis. This probe
+/// reaches the maximum possible approach on each axis, before the candidate window
+/// and its actual band are known.
 ///
 /// The converse does not hold and does not need to: a window the probe returns but
 /// that is not within the band reads zero from [`window_contact`] itself, so the cost
@@ -891,26 +891,16 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 /// handed to the picker and the pill handed to [`window_contact`] are the same
 /// rectangle by construction, which is what the approach arm needs to join up.
 pub fn window_probe(pill: MonitorRect) -> (f64, f64, f64, f64) {
-    // The probe is the pill widened by the *approach* reach, and it has to be exactly
-    // that. It used to be the pill's own short side times the fraction, which is a
-    // different quantity: a window can be smaller than the pill, so its band -- and
-    // therefore its approach reach -- is smaller than the pill's. A 120x32 pill has a
-    // 16px probe; a 100x100 window 14px away passes the probe, and `reaches_pill` accepts
-    // it because it shares the vertical axis, but its own approach reach is
-    // `max(100*0.05, 24) * 0.5` = 12px, so `window_contact` answers zero for it. The walk
-    // stops on a window that contributes nothing and never looks at the one behind it,
-    // which is the window the pill is actually against.
-    //
-    // The fix is on the *consumer* side in `reaches_pill` below, not here: the probe is
-    // one rectangle for a walk that cannot yet know each candidate's band, and shrinking
-    // it to the smallest possible reach would drop real approaches instead. This comment
-    // records why the probe cannot be the whole test.
-    let reach = pill.width.min(pill.height) * WINDOW_PROXIMITY_FRACTION;
+    // The band used by the contact model is capped by width for horizontal
+    // contact and height for vertical contact. Using the smaller extent for both
+    // loses long-axis approaches before candidate filtering can inspect them.
+    let reach_x = pill.width * WINDOW_PROXIMITY_FRACTION;
+    let reach_y = pill.height * WINDOW_PROXIMITY_FRACTION;
     (
-        pill.x - reach,
-        pill.y - reach,
-        pill.width + reach * 2.0,
-        pill.height + reach * 2.0,
+        pill.x - reach_x,
+        pill.y - reach_y,
+        pill.width + reach_x * 2.0,
+        pill.height + reach_y * 2.0,
     )
 }
 
@@ -2909,6 +2899,46 @@ pub const PILL_TRANSFORM_MAX: f64 = 1.5;
 mod tests {
     use super::*;
 
+    /// The approach band is capped independently by each pill extent. A wide or
+    /// tall pill can therefore feel a large window farther away on its long axis
+    /// than half its short axis. Both picker filters must let that contact through.
+    #[test]
+    fn long_axis_approaches_reach_the_native_pickers() {
+        let monitor = rect(0.0, 0.0, 3000.0, 3000.0);
+        let cases = [
+            (
+                rect(500.0, 500.0, 120.0, 32.0),
+                rect(638.0, 400.0, 800.0, 800.0),
+                true,
+            ),
+            (
+                rect(500.0, 500.0, 32.0, 120.0),
+                rect(400.0, 638.0, 800.0, 800.0),
+                false,
+            ),
+        ];
+        for (pill, window, horizontal) in cases {
+            let contact = window_contact(pill, Some(WindowCover::of(window)), monitor);
+            assert!(
+                if horizontal {
+                    contact.depth_x > 0.0
+                } else {
+                    contact.depth_y > 0.0
+                },
+                "fixture must be a real approach: {contact:?}"
+            );
+            let (x, y, w, h) = window_probe(pill);
+            assert!(
+                window.x < x + w && window.right() > x && window.y < y + h && window.bottom() > y,
+                "probe must include an approach the contact model can feel"
+            );
+            assert!(
+                reaches_pill(pill, window),
+                "candidate filter must retain a real approach"
+            );
+        }
+    }
+
     /// The probe the native pickers ask about reaches the approaching window, and it
     /// is built from the same pill the contact model measures.
     ///
@@ -2922,13 +2952,13 @@ mod tests {
     fn the_probe_reaches_a_window_before_the_pill_touches_it() {
         let pill = MonitorRect::without_id(500.0, 500.0, 120.0, 32.0);
         let (px, py, pw, ph) = window_probe(pill);
-        // The band is capped by the shorter side, so the probe grows by that side's
-        // fraction on every edge and the pill itself sits inside it unchanged.
-        let reach = 32.0 * WINDOW_PROXIMITY_FRACTION;
-        assert!((px - (pill.x - reach)).abs() < 1e-12);
-        assert!((py - (pill.y - reach)).abs() < 1e-12);
-        assert!((pw - (pill.width + reach * 2.0)).abs() < 1e-12);
-        assert!((ph - (pill.height + reach * 2.0)).abs() < 1e-12);
+        // Each band has its own axis cap, so the broad-phase probe does too.
+        let reach_x = pill.width * WINDOW_PROXIMITY_FRACTION;
+        let reach_y = pill.height * WINDOW_PROXIMITY_FRACTION;
+        assert!((px - (pill.x - reach_x)).abs() < 1e-12);
+        assert!((py - (pill.y - reach_y)).abs() < 1e-12);
+        assert!((pw - (pill.width + reach_x * 2.0)).abs() < 1e-12);
+        assert!((ph - (pill.height + reach_y * 2.0)).abs() < 1e-12);
 
         let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
         // A window starting 4 px past the pill's right edge: the pill's centre
@@ -2953,7 +2983,7 @@ mod tests {
 
         // A window clear of the probe is never returned, so over-reaching costs a
         // query rather than inventing a contact.
-        let clear = rect(pill.x + pill.width + reach + 50.0, 400.0, 200.0, 300.0);
+        let clear = rect(pill.x + pill.width + reach_x + 50.0, 400.0, 200.0, 300.0);
         assert!(
             px + pw < clear.x,
             "a window past the probe is not asked about"
@@ -4440,7 +4470,7 @@ mod tests {
     ///
     /// The probe is the pill widened by the *pill's* reach, but a window's band comes
     /// from the *window's* shorter side and can be smaller. A 100x100 window 14px from a
-    /// 120x32 pill passes the 16px probe and shares the vertical axis -- and its own
+    /// 120x32 pill passes the probe and shares the vertical axis -- and its own
     /// reach is `max(100*0.05, 24) * 0.5` = 12px, so `window_contact` answers zero for
     /// it. Stopping there hid the window behind it, which is the one the pill was
     /// actually against.

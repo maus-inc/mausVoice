@@ -33,8 +33,8 @@ persists can still appear one poll late, which is the intended cost of not askin
 frame rate: the spring is already animating toward a target the next read will correct.
 
 The region queried is the pill's own rectangle expanded on both axes by
-`window_probe` (`packages/rust_pill_shared/src/boundary.rs`), half the pill's smaller
-extent being the reach. It is deliberately not the pill's centre point: a window that
+`window_probe` (`packages/rust_pill_shared/src/boundary.rs`), using half the pill's
+extent on each axis as that axis's reach. It is deliberately not the pill's centre point: a window that
 only touches the edge of the pill, or that the pill is a few pixels short of, would be
 invisible to a centre query and the approach response documented below could never
 start. The expanded rectangle lets the pill select a nearby window before its centre
