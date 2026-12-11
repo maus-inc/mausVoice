@@ -5808,6 +5808,14 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("uses the tested cursor-cache transition when applying the GTK cursor", () => {
+    assert.match(
+      codeOf("gtkInput", "fn set_drag_cursor("),
+      /update_drag_cursor\(/,
+      "the GTK cursor path must use the cache transition",
+    );
+  });
+
   it("uses the held-request ownership guard when measuring a GTK screen edge", () => {
     assert.match(
       codeOf("gtkPill", "fn screen_edge_contact("),

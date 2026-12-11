@@ -168,30 +168,35 @@ pub(crate) fn forget_drag_cursor() {
 /// only over the painted body, or anywhere at all while the pill is held.
 fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool, draggable: bool) {
     let wanted = drag_cursor_for(on_body, held, draggable);
-    if DRAG_CURSOR.with(Cell::get) == wanted {
+    DRAG_CURSOR.with(|cache| {
+        update_drag_cursor(
+            cache,
+            wanted,
+            |name| gdk::Cursor::from_name(&gdk_window.display(), name),
+            |cursor| gdk_window.set_cursor(cursor),
+        );
+    });
+}
+
+/// Cache only the cursor actually installed on the window.
+fn update_drag_cursor<C>(
+    cache: &Cell<DragCursorKind>,
+    wanted: DragCursorKind,
+    lookup: impl FnOnce(&str) -> Option<C>,
+    apply: impl FnOnce(Option<&C>),
+) {
+    if cache.get() == wanted {
         return;
     }
-    let Some(name) = wanted.name() else {
-        gdk_window.set_cursor(None);
-        DRAG_CURSOR.with(|state| state.set(wanted));
-        return;
-    };
-    match gdk::Cursor::from_name(&gdk_window.display(), name) {
-        Some(cursor) => {
-            gdk_window.set_cursor(Some(&cursor));
-            // Recorded only once the window has it. A theme without the name
-            // returns no cursor, and recording it anyway would leave the
-            // previous cursor on the window while every later update returned
-            // early on the cache.
-            DRAG_CURSOR.with(|state| state.set(wanted));
-        }
-        None => {
-            // No such cursor in this theme: show the default rather than the
-            // last one, and leave the cache alone so a later theme can still
-            // supply the name rather than being skipped as already applied.
-            gdk_window.set_cursor(None);
-        }
-    }
+    let cursor = wanted.name().and_then(lookup);
+    apply(cursor.as_ref());
+    // A failed lookup installs the default, so recording the old cursor would
+    // incorrectly skip a later attempt to restore it.
+    cache.set(if cursor.is_some() {
+        wanted
+    } else {
+        DragCursorKind::None
+    });
 }
 
 /// Whether a press on the body could become a drag right now.
@@ -274,6 +279,50 @@ mod cursor_tests {
             DragCursorKind::Grabbing,
             "a finger resting on the pill before it arms should still see a closed hand"
         );
+    }
+
+    #[test]
+    fn a_failed_theme_lookup_does_not_leave_the_old_cursor_cached() {
+        let cache = Cell::new(DragCursorKind::None);
+        let mut applied = Vec::new();
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grab,
+            |_| Some("grab"),
+            |c| applied.push(c.copied()),
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| None::<&str>,
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(
+            cache.get(),
+            DragCursorKind::None,
+            "failure installed the default cursor"
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grab,
+            |_| Some("grab"),
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(applied, [Some("grab"), None, Some("grab")]);
+        // A missing grabbing cursor must also be retried when the theme changes.
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| None::<&str>,
+            |c| applied.push(c.copied()),
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| Some("grabbing"),
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(applied.last(), Some(&Some("grabbing")));
     }
 
     #[test]
