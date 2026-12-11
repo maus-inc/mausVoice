@@ -4479,19 +4479,28 @@ mod typing_geometry_tests {
         );
 
         // And the same request, mirrored, names the floor rather than the ceiling.
-        let requested = (500.0, floor_min_y);
-        let contact = rust_pill_shared::boundary::requested_edge_pressure(
-            requested,
+        //
+        // The resting request is *one gap inside* the clamp's floor, not the floor
+        // itself. At the floor the pill's centre sits `EDGE_REST_GAP / 2` from the
+        // work area's edge, so the depth is already `1.0` -- the clamp stops the
+        // window a gap short of where the measurement would put it, which is what
+        // makes a press read as travel the boundary refused. Both assertions here
+        // used to expect `PRESS_BOTTOM`, so the "must not press" case never tested
+        // anything: whatever the first one did, the second asserted the same thing.
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+        let at_rest = floor_min_y + gap;
+        let resting = rust_pill_shared::boundary::requested_edge_pressure(
+            (500.0, at_rest),
             (fx, offset_y),
             (pw / 2.0, ph / 2.0),
             work,
         );
         assert_eq!(
-            contact.in_bottom_up_y().axes().1 .1,
-            rust_pill_shared::boundary::PRESS_BOTTOM,
-            "a pill resting on the floor must not press it: {contact:?}"
+            resting.in_bottom_up_y().axes().1,
+            (0.0, 0),
+            "a pill resting one gap inside the floor must not press it: {resting:?}"
         );
-        let pressed = (500.0, floor_min_y - 12.0);
+        let pressed = (500.0, floor_min_y);
         let contact = rust_pill_shared::boundary::requested_edge_pressure(
             pressed,
             (fx, offset_y),
@@ -4501,7 +4510,7 @@ mod typing_geometry_tests {
         assert_eq!(
             contact.in_bottom_up_y().axes().1 .1,
             rust_pill_shared::boundary::PRESS_BOTTOM,
-            "and a pill pushed 12 points lower must press its bottom end: {contact:?}"
+            "and a pill pushed onto the floor must press its bottom end: {contact:?}"
         );
         let _ = win_w;
     }
