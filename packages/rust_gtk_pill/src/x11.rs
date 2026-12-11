@@ -2732,13 +2732,27 @@ mod cover_verdict_tests {
     /// still passed -- the assertion measured a comment's position, not the lookup's.
     #[test]
     fn the_client_lookup_prefers_the_stacking_list_before_the_tree_walk() {
+        // The region before the first `#[cfg(test)]` -- the production half. Searching
+        // the whole file let both `find`s match the string literals in *this* test, so
+        // deleting either production call still left two "found" offsets in source
+        // order and the assertion passed on its own text. The probe that found that:
+        // remove both production spellings from a copy, and the searches still matched
+        // lines in the test.
+        // Only lines whose *code* is the call, never the string literals below that
+        // name it. Searching the whole file let both `find`s match this test's own
+        // arguments: delete either production call and two "found" offsets remain, in
+        // source order, so the assertion passed on its own text. A read-only probe
+        // showed exactly that -- with both production spellings removed in memory the
+        // searches matched lines inside this test and still satisfied `lookup < tree`.
         let source = include_str!("x11.rs");
-        let lookup = source
-            .find("let mapped = XTranslateCoordinates(")
-            .expect("the nested lookup call must still be in this file");
-        let tree = source
-            .find("let queried = XQueryTree(")
-            .expect("the tree walk must still be in this file");
+        let line_of = |needle: &str| {
+            source
+                .lines()
+                .position(|line| line.trim_start().starts_with(needle))
+                .unwrap_or_else(|| panic!("{needle} must still be a call in this file"))
+        };
+        let lookup = line_of("let mapped = XTranslateCoordinates(");
+        let tree = line_of("let queried = XQueryTree(");
         assert!(
             lookup < tree,
             "the stacking-list lookup must be *called* before the tree is listed"
