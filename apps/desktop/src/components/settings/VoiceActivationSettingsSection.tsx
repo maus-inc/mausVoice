@@ -86,6 +86,7 @@ import {
   settingGlyphProps,
 } from "./setting-row-chassis";
 import { ConfirmDialog } from "../common/ConfirmDialog";
+import { progressBarSx } from "../common/progress-bar.styles";
 import { SegmentedControl } from "../common/SegmentedControl";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
@@ -1754,14 +1755,14 @@ const SetupStep = ({
   >
     {done ? (
       <CircleCheck
-        size={22}
-        strokeWidth={1.9}
+        {...settingGlyphProps}
+        aria-hidden
         color="var(--app-palette-chrome)"
       />
     ) : (
       <Circle
-        size={22}
-        strokeWidth={1.9}
+        {...settingGlyphProps}
+        aria-hidden
         color="var(--app-palette-text-disabled)"
       />
     )}
@@ -1849,7 +1850,7 @@ const SetupChecklist = ({
           variant="determinate"
           aria-labelledby="voice-activation-setup-heading"
           value={(completed / total) * 100}
-          sx={{ mt: 1, height: 6, borderRadius: 3 }}
+          sx={{ mt: 1, ...progressBarSx }}
         />
       </Stack>
       <SetupStep
@@ -2225,7 +2226,12 @@ const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
   // not left unsaved behind a start edit that made the pair valid first.
   const savePair = () => {
     if (!pairValid) return;
-    if (startDraft === startPhrase && stopDraft === stopPhrase) return;
+    if (startDraft === startPhrase && stopDraft === stopPhrase) {
+      // The saved pair is valid and unchanged, so a stale save error no longer
+      // applies and must not keep activation blocked.
+      setSaveError(null);
+      return;
+    }
     savePhrase(() => setVoiceActivationPhrases(startDraft, stopDraft));
   };
 

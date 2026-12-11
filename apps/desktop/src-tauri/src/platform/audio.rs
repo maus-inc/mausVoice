@@ -18,6 +18,12 @@ use crate::platform::Recorder;
 /// can never leak into another take.
 static PENDING_STOP_BOUNDARY: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
 
+/// Serialises tests that read or clear the process-wide stop boundary, so a
+/// recorder test that starts a take cannot clear the slot between a boundary
+/// test's set and take.
+#[cfg(test)]
+pub(crate) static STOP_BOUNDARY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Records where a voice-triggered stop wants the recording to end, in
 /// capture-rate sample units, on the capture stream `generation`.
 pub fn set_pending_stop_boundary(sample: u64, generation: u64) {
@@ -3739,38 +3745,67 @@ mod cpal_impl {
     /// caller waiting for it. A panicked or wedged worker therefore remains
     /// conservatively active until physical teardown has actually completed.
     /// Zero is idle, MAX is opening/unknown, and other values encode rate + 1.
-    #[derive(Default)]
-    struct RecorderActivity(AtomicU64);
+    struct RecorderActivity {
+        state: AtomicU64,
+        /// The wake boundary this take was started from, or `NO_WAKE_ORIGIN`
+        /// for a manual take. The worker binds a deferred stop to the take that
+        /// produced it, so a manual take is not stopped by a stale wake's stop.
+        wake_origin: AtomicU64,
+    }
+
+    impl Default for RecorderActivity {
+        fn default() -> Self {
+            Self {
+                state: AtomicU64::new(0),
+                wake_origin: AtomicU64::new(Self::NO_WAKE_ORIGIN),
+            }
+        }
+    }
 
     impl RecorderActivity {
         const UNKNOWN: u64 = u64::MAX;
+        const NO_WAKE_ORIGIN: u64 = u64::MAX;
 
         fn opening(&self) {
-            self.0.store(Self::UNKNOWN, Ordering::SeqCst);
+            self.state.store(Self::UNKNOWN, Ordering::SeqCst);
+            self.wake_origin
+                .store(Self::NO_WAKE_ORIGIN, Ordering::SeqCst);
         }
 
         fn started(&self, sample_rate: Option<u32>) {
-            self.0.store(
+            self.state.store(
                 sample_rate.map_or(Self::UNKNOWN, |rate| u64::from(rate) + 1),
                 Ordering::SeqCst,
             );
         }
 
         fn released(&self) {
-            self.0.store(0, Ordering::SeqCst);
+            self.state.store(0, Ordering::SeqCst);
+            self.wake_origin
+                .store(Self::NO_WAKE_ORIGIN, Ordering::SeqCst);
         }
 
         fn is_recording(&self) -> bool {
-            self.0.load(Ordering::SeqCst) != 0
+            self.state.load(Ordering::SeqCst) != 0
         }
 
         fn sample_rate(&self) -> Option<u32> {
-            let value = self.0.load(Ordering::SeqCst);
+            let value = self.state.load(Ordering::SeqCst);
             if value == 0 || value == Self::UNKNOWN {
                 None
             } else {
                 Some((value - 1) as u32)
             }
+        }
+
+        fn set_wake_origin(&self, origin: Option<u64>) {
+            self.wake_origin
+                .store(origin.unwrap_or(Self::NO_WAKE_ORIGIN), Ordering::SeqCst);
+        }
+
+        fn wake_origin(&self) -> Option<u64> {
+            let value = self.wake_origin.load(Ordering::SeqCst);
+            (value != Self::NO_WAKE_ORIGIN).then_some(value)
         }
     }
 
@@ -3899,6 +3934,7 @@ mod cpal_impl {
             self.worker
                 .call(move |recorder| {
                     activity.opening();
+                    activity.set_wake_origin(keep_from_sample);
                     let result = recorder.start_recording_with_trim(
                         level_callback,
                         chunk_callback,
@@ -3985,6 +4021,10 @@ mod cpal_impl {
             self.worker.failed.load(Ordering::SeqCst)
                 || self.activity.is_recording()
                 || capture_cleanup_uncertain()
+        }
+
+        fn wake_origin(&self) -> Option<u64> {
+            self.activity.wake_origin()
         }
 
         fn current_sample_rate(&self) -> Option<u32> {
@@ -6669,6 +6709,9 @@ mod cpal_impl {
 
         #[test]
         fn a_press_and_a_warm_open_complete_on_the_shared_worker() {
+            let _guard = crate::platform::audio::STOP_BOUNDARY_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             use crate::platform::{Recorder, WarmCapture};
             let manager = std::sync::Arc::new(super::RecordingManager::new());
             let (tx, rx) = std::sync::mpsc::channel();
@@ -6748,10 +6791,13 @@ mod cpal_impl {
 
         #[test]
         fn a_stop_boundary_from_another_stream_is_dropped() {
+            let _guard = crate::platform::audio::STOP_BOUNDARY_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // A stop boundary is taken only for the generation it was set on. A
             // replacement stream must not apply the old stream's boundary to its
-            // pre-roll. The static is process-wide, so clear it first and rely on
-            // no other test touching it.
+            // pre-roll. The static is process-wide, so the lock keeps a recorder
+            // test from clearing it mid-assertion.
             super::super::clear_pending_stop_boundary();
             super::super::set_pending_stop_boundary(1_600, 7);
             assert_eq!(super::super::take_pending_stop_boundary(7), Some(1_600));

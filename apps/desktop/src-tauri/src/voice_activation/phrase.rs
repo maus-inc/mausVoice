@@ -253,20 +253,9 @@ fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
     Some((begin, end))
 }
 
-/// Locate a phrase in the recogniser's timed tokens and return its start and end
-/// in seconds relative to the segment.
-///
-/// The recogniser reports subword pieces, so the phrase is matched against the
-/// normalized token text with word boundaries preserved. The matched character
-/// range maps to the first and last token's timestamps. `None` means the tokens
-/// do not contain the phrase, and the caller falls back to the text position
-/// estimate.
-pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Option<(f32, f32)> {
-    let phrase = normalize_phrase(phrase);
-    if phrase.is_empty() {
-        return None;
-    }
-
+/// Builds the normalised text for a token run and the char-to-token map used to
+/// recover token timestamps from a character span.
+fn build_token_text(tokens: &[VoiceActivationToken]) -> (String, Vec<usize>) {
     let mut text = String::new();
     let mut token_map: Vec<usize> = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
@@ -282,21 +271,72 @@ pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Opti
         text.push_str(&normalized);
         token_map.extend(map);
     }
+    (text, token_map)
+}
 
-    let span = find_timed_span(&text, &phrase).or_else(|| {
+/// Maps a character span over the built text onto the token timestamps it covers.
+fn token_span(
+    tokens: &[VoiceActivationToken],
+    token_map: &[usize],
+    span: (usize, usize),
+) -> Option<(f32, f32)> {
+    let (start_char, end_char) = span;
+    let first = tokens.get(*token_map.get(start_char)?)?;
+    let last = tokens.get(*token_map.get(end_char.saturating_sub(1))?)?;
+    Some((first.start, last.end.max(first.start)))
+}
+
+/// Locate a phrase in the recogniser's timed tokens and return its start and end
+/// in seconds relative to the segment.
+///
+/// The recogniser reports subword pieces, so the phrase is matched against the
+/// normalized token text with word boundaries preserved. The matched character
+/// range maps to the first and last token's timestamps. `None` means the tokens
+/// do not contain the phrase, and the caller falls back to the text position
+/// estimate.
+pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Option<(f32, f32)> {
+    let phrase = normalize_phrase(phrase);
+    if phrase.is_empty() {
+        return None;
+    }
+    let (text, token_map) = build_token_text(tokens);
+    let span = timed_spans(&text, &phrase).into_iter().next().or_else(|| {
         phrase
             .chars()
             .any(is_cjk)
             .then(|| cjk_compact_span(&text, &phrase))
             .flatten()
     });
-    let (start_char, end_char) = span?;
-    let first = tokens.get(*token_map.get(start_char)?)?;
-    let last = tokens.get(*token_map.get(end_char.saturating_sub(1))?)?;
-    Some((first.start, last.end.max(first.start)))
+    token_span(tokens, &token_map, span?)
 }
 
-fn find_timed_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
+/// Like `phrase_span_tokens`, but returns the first span that starts at or after
+/// `min_start_seconds`, so a stop phrase that follows the wake in the same
+/// segment is found even when an earlier stop precedes the wake.
+pub fn phrase_span_tokens_after(
+    tokens: &[VoiceActivationToken],
+    phrase: &str,
+    min_start_seconds: f32,
+) -> Option<(f32, f32)> {
+    let phrase = normalize_phrase(phrase);
+    if phrase.is_empty() {
+        return None;
+    }
+    let (text, token_map) = build_token_text(tokens);
+    let mut spans = timed_spans(&text, &phrase);
+    if spans.is_empty() && phrase.chars().any(is_cjk) {
+        if let Some(span) = cjk_compact_span(&text, &phrase) {
+            spans.push(span);
+        }
+    }
+    spans
+        .into_iter()
+        .filter_map(|span| token_span(tokens, &token_map, span))
+        .find(|span| span.0 >= min_start_seconds)
+}
+
+fn timed_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
     let mut search_from = 0;
     while let Some(offset) = text[search_from..].find(phrase) {
         let start = search_from + offset;
@@ -306,11 +346,11 @@ fn find_timed_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
         let before_ok = start == 0 || before == Some(' ') || before.is_some_and(is_cjk);
         let after_ok = after.is_none_or(|character| character == ' ' || is_cjk(character));
         if before_ok && after_ok {
-            return Some((text[..start].chars().count(), text[..end].chars().count()));
+            spans.push((text[..start].chars().count(), text[..end].chars().count()));
         }
         search_from = end;
     }
-    None
+    spans
 }
 
 fn is_cjk(character: char) -> bool {

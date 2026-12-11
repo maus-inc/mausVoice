@@ -1,8 +1,9 @@
 # Voice activation: keyword-spotting engine evaluation (issue 415)
 
 Status: partial. This record covers one open-vocabulary keyword spotter, run offline on
-the sandbox CPU with one synthetic-free test voice. It does not decide the production
-engine on its own, and it does not replace the hardware measurements the spec requires.
+the sandbox CPU with one synthetic neural test voice. No real-speaker corpus was tested.
+It does not decide the production engine on its own, and it does not replace the hardware
+measurements the spec requires.
 
 ## What was tested
 

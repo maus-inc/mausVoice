@@ -110,11 +110,12 @@ export type TranscribeAudioInput = {
   dictationLanguage?: string;
   /** Preserve the recording's filter snapshot when retrying streamed audio. */
   hallucinationFilterEnabled?: boolean;
-  /** True only for a recording started by voice activation, so phrase trimming
-   *  never touches manual dictation, imported audio or batch sessions. */
+  /** Carried for the finalize-time phrase trim so a voice take's transcript is
+   *  trimmed once at delivery. `transcribeAudio` does not read it and never
+   *  trims phrases itself. */
   activationOrigin?: boolean;
-  /** Phrases the voice-activated take was armed with. Present only for a take
-   *  voice activation started, so the trim matches what the worker detected. */
+  /** Phrases the voice-activated take was armed with, carried for the same
+   *  finalize-time trim. `transcribeAudio` does not read it. */
   activationPhrases?: VoiceActivationPhrases | null;
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
@@ -348,8 +349,6 @@ export const transcribeAudio = async (
     `Transcription complete in ${Math.round(transcribeDuration)}ms (${rawTranscript.length} raw chars, ${sanitizedTranscript.length} sanitized chars, mode=${transcribeOutput.metadata?.transcriptionMode ?? "unknown"})`,
   );
 
-  const deliveredTranscript = sanitizedTranscript;
-
   const metadata = buildTranscriptionMetadata({
     transcribeOutput,
     state,
@@ -362,7 +361,7 @@ export const transcribeAudio = async (
 
   return {
     rawTranscript,
-    sanitizedTranscript: deliveredTranscript,
+    sanitizedTranscript,
     warnings: dedup(warnings),
     metadata,
     segments: transcribeOutput.segments ?? null,

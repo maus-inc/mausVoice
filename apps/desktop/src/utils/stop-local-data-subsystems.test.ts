@@ -123,3 +123,27 @@ it("does not authorize a wipe on partial audio before device release", async () 
     invoke.mock.calls.filter(([command]) => command === "discard_recording"),
   ).toHaveLength(2);
 });
+
+it("still stops the recording and reports the failure when voice activation stop fails", async () => {
+  await startRecording();
+  const failure = new Error("voice stop failed");
+  stopVoiceActivation.mockRejectedValue(failure);
+  invoke.mockResolvedValue(new ArrayBuffer(4));
+  await expect(stopLocalDataSubsystems()).rejects.toBe(failure);
+  expect(invoke.mock.calls.map(([command]) => command)).toContain(
+    "stop_recording",
+  );
+});
+
+it("reports the voice activation error when the recording stop also fails", async () => {
+  await startRecording();
+  const voiceFailure = new Error("voice stop failed");
+  const recordingFailure = new Error("recording stop failed");
+  stopVoiceActivation.mockRejectedValue(voiceFailure);
+  invoke.mockImplementation((command: string) =>
+    command === "stop_recording"
+      ? Promise.reject(recordingFailure)
+      : Promise.resolve(new ArrayBuffer(4)),
+  );
+  await expect(stopLocalDataSubsystems()).rejects.toBe(voiceFailure);
+});

@@ -321,6 +321,9 @@ type VoiceActivationPayload = {
   accepted?: boolean;
 };
 
+const declineWake = (): void =>
+  logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+
 const beginVoiceTake = (
   payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
@@ -335,7 +338,7 @@ const beginVoiceTake = (
   // Tell the worker to release the wake in both rejection cases. Otherwise it
   // would adopt this manual take and later stop or trim audio it does not own.
   if (!controller) {
-    logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+    declineWake();
     return;
   }
   // A start that lands while a take is running or the controller is still
@@ -343,7 +346,7 @@ const beginVoiceTake = (
   // leaving the refs set would make the next manual dictation inherit a stale
   // wake boundary and phrase trimming.
   if (controller.isActive || controller.isStopping) {
-    logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+    declineWake();
     return;
   }
   cueRef.current = payload.cue === "start" ? "start" : null;
@@ -3732,11 +3735,18 @@ export const DictationSideEffects = () => {
       // The guard runs before the attempt opens: a start it refuses admitted
       // nothing, and opening an attempt first took the live recording's trace
       // away from the stop that recording is about to run.
-      assertDictationStartAvailable(
-        hasActiveTakeRef.current,
-        stopGateRef.current.isHeld(),
-        { current: state.activeRecordingMode, requested: mode },
-      );
+      try {
+        assertDictationStartAvailable(
+          hasActiveTakeRef.current,
+          stopGateRef.current.isHeld(),
+          { current: state.activeRecordingMode, requested: mode },
+        );
+      } catch (error) {
+        // A refused voice start must decline the wake, or the worker stalls in
+        // WakeDetected and later wakes are blocked.
+        if (voiceActivated) declineWake();
+        throw error;
+      }
       lifecycleLogRef.current.beginAttempt();
       lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       // Assign only once admission succeeds. A competing start that the guard
@@ -4123,10 +4133,7 @@ export const DictationSideEffects = () => {
         // the controller resets to idle. Otherwise the worker stays in
         // WakeDetected and times out to unavailable, blocking later wakes.
         if (voiceTake.activated) {
-          logOnRejection(
-            declineVoiceActivationWake(),
-            "voice activation decline",
-          );
+          declineWake();
           throw new Error("dictation is locked");
         }
         return;
@@ -4135,10 +4142,7 @@ export const DictationSideEffects = () => {
         getLogger().info("Dictation blocked: review is pending");
         playAlertSound();
         if (voiceTake.activated) {
-          logOnRejection(
-            declineVoiceActivationWake(),
-            "voice activation decline",
-          );
+          declineWake();
           throw new Error("paste review pending");
         }
         return;

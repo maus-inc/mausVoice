@@ -423,6 +423,11 @@ pub trait Recorder: Send + Sync {
         None
     }
     fn is_recording(&self) -> bool;
+    /// The wake boundary this take was started from, or `None` for a manual
+    /// take. The voice worker uses it to bind a deferred stop to its take.
+    fn wake_origin(&self) -> Option<u64> {
+        None
+    }
     /// Provide audio captured after the wake phrase but before the recorder
     /// starts, on the capture timeline at `sample_rate`. `generation` identifies
     /// the sink the samples came from, so a replacement at the same rate still

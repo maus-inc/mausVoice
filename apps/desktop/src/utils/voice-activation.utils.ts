@@ -212,7 +212,22 @@ const escapeRegExp = (value: string): string =>
 const phrasePattern = (phrase: string): string | null => {
   const normalized = normalizePhrase(phrase);
   if (!normalized) return null;
-  return normalized.split(" ").map(escapeRegExp).join(WORD_GAP);
+  const words = normalized.split(" ").filter(Boolean);
+  return words
+    .map((word) => {
+      const chars = [...word];
+      return chars
+        .map((character, index) => {
+          if (index === 0) return escapeRegExp(character);
+          // Inside a CJK run, allow optional whitespace between characters so a
+          // spaced transcript is trimmed the same way phraseDetected accepts it.
+          return isCjk(chars[index - 1]) && isCjk(character)
+            ? `\\s*${escapeRegExp(character)}`
+            : escapeRegExp(character);
+        })
+        .join("");
+    })
+    .join(WORD_GAP);
 };
 
 export type VoiceActivationTrim = {

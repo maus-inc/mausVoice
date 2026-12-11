@@ -279,7 +279,6 @@ type PreparedModel = { sidecarUrl: string; model: string };
  */
 const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   const sidecar = getLocalTranscriptionSidecarManager();
-  const sidecarUrl = await sidecar.getBaseUrl();
   const modelStatus = await sidecar.getModelStatus({
     model: VOICE_ACTIVATION_MODEL,
     preferGpu: false,
@@ -305,6 +304,9 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
       return null;
     }
   }
+  // Read the URL after the last sidecar request: a request can dispose and
+  // retry the runtime, so an earlier URL may point at a dead port.
+  const sidecarUrl = await sidecar.getBaseUrl();
   return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
@@ -387,7 +389,12 @@ export const restoreVoiceActivation = async (): Promise<void> => {
     );
     return null;
   });
-  if (modelStatus && (!modelStatus.downloaded || !modelStatus.valid)) {
+  if (!modelStatus) {
+    // Status unknown after a failed lookup. Do not start, because the start path
+    // downloads a missing model, and an unrequested download is not allowed.
+    return;
+  }
+  if (!modelStatus.downloaded || !modelStatus.valid) {
     runToast(
       showToast({
         message: getIntl().formatMessage({
