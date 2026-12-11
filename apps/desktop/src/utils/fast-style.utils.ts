@@ -1514,6 +1514,30 @@ const stripPromptFraming = (
   return removed === 0 ? text : text.slice(removed);
 };
 
+/**
+ * The text a transform works on, and the spans that describe it. A prepared
+ * input keeps the caller's spans, moved by the trim; a raw one is cleaned, so
+ * the caller's ranges no longer describe it.
+ */
+const prepareInput = (
+  raw: string,
+  prepared: boolean,
+  startsSentence: boolean,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): { text: string; spans: ReadonlyArray<{ start: number; end: number }> } => {
+  if (!prepared) {
+    return { text: cleanDictation(raw, startsSentence), spans };
+  }
+  const preparedText = assertWithinChunkSize(raw);
+  return {
+    text: preparedText.trim(),
+    spans: rebaseSpans(
+      spans,
+      preparedText.length - preparedText.trimStart().length,
+    ),
+  };
+};
+
 const toPrompt = (
   raw: string,
   isFinal = true,
@@ -1521,21 +1545,13 @@ const toPrompt = (
   prepared = false,
   spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  const preparedText = prepared ? assertWithinChunkSize(raw) : "";
-  let text = prepared
-    ? preparedText.trim()
-    : cleanDictation(raw, startsSentence);
-  if (prepared) {
-    spans = rebaseSpans(
-      spans,
-      preparedText.length - preparedText.trimStart().length,
-    );
-  }
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  let text = input.text;
   // Both are anchored to `^` and both DELETE, and `PROMPT_REQUEST_RE` is the one that
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
   if (startsSentence) {
-    text = stripPromptFraming(text, spans);
+    text = stripPromptFraming(text, input.spans);
   }
 
   // Every sentence is kept. Condensing the request must not drop a constraint
@@ -1602,16 +1618,12 @@ const toBullets = (
   prepared = false,
   spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  const preparedText = prepared ? assertWithinChunkSize(raw) : "";
-  const text = prepared
-    ? preparedText.trim()
-    : cleanDictation(raw, startsSentence);
-  // The cleaning path rewrites the text before this point, so the caller's
-  // ranges no longer describe it. The quotes, code and links it carries are
-  // still protected, and those are found on the text in hand.
-  const protectedSpans = prepared
-    ? rebaseSpans(spans, preparedText.length - preparedText.trimStart().length)
-    : findProtectedSpans(text);
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  const text = input.text;
+  // The cleaning path rewrites the text, so the quotes, code and links it
+  // carries are protected from the text in hand. A prepared input keeps the
+  // caller's ranges, moved by the trim.
+  const protectedSpans = prepared ? input.spans : findProtectedSpans(text);
 
   const sentences = splitIntoSentenceRanges(text);
   if (sentences.length === 0) return text;
