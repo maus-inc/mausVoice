@@ -1224,3 +1224,27 @@ checks the same focus, guarded submission, failure and retry paths. The dark
 500 × 600 recording passed the capture checks; its sampled busy frame, stills
 and captions were inspected. Native hotkey registration, real shortcut writes
 and screen-reader announcements were not exercised by this fixture.
+
+## Style-hotkey saving focus
+
+The Style hotkeys Save likewise lost focus when the pending operation disabled
+it. It now remains focusable and reports `aria-disabled` and `aria-busy` while
+saving, with disabled styling and pointer interaction blocked. The existing
+synchronous in-flight guard continues to prevent duplicate replacements and
+closing while saving. Load-error and conflict-reload restrictions remain.
+
+The [before/after stills and GIF](../assets/437-style-busy/) use a synthetic
+replacement and native-sync result, not a database write or registered shortcut.
+Keyboard and pointer starts were checked in both verified themes at 360 × 380
+and 800 × 600. Duplicate Enter and Escape were blocked while saving; a simulated
+failure kept focus and allowed keyboard retry, and simulated success restored
+focus to the opener. The regression test failed before the change; focused
+component tests now cover the pending lock, conflict-reload guard and retry. The
+500 × 600 recording passed validation and its encoded pending frame was inspected.
+
+**Open issue:** on simulated failure at 800 × 600 the global error toast overlaps
+and intercepts the center of Save in both themes (the two `style-toast-block`
+images); keyboard retry works. This is related to the previously recorded
+transcript toast collision, but the error still needs to remain visible and
+announced. This fix does not claim to resolve that overlap or verify native
+persistence, global hotkey synchronization or screen-reader announcements.

@@ -100,25 +100,40 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
     ).toBeTruthy();
     act(() => hotkey.focus());
     expect(getAppState().isRecordingHotkey).toBe(true);
+    const save = button("Save");
     act(() => {
-      button("Save").click();
-      button("Save").click();
+      save.focus();
+      save.click();
+      save.click();
       button("Cancel").click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
     expect(hotkey.getAttribute("aria-disabled")).toBe("true");
     expect(hotkey.tabIndex).toBe(-1);
-    expect(button("Save").getAttribute("aria-busy")).toBe("true");
-    expect(button("Save").querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(save);
+    expect(save.querySelector('[role="progressbar"]')).not.toBeNull();
+    act(() => {
+      save.click();
+      save.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
     expect(getAppState().isRecordingHotkey).toBe(false);
     await act(async () => {
       reject(new Error("failed"));
     });
     expect(mocks.error).toHaveBeenCalledTimes(1);
     expect(hotkey.getAttribute("aria-disabled")).toBeNull();
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(save);
     await act(async () => {
-      button("Save").click();
+      save.click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(2);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
@@ -227,7 +242,13 @@ it.each(["failure", "superseded"] as const)(
         await act(async () => button("Try again").click());
         expect(mocks.load).toHaveBeenCalledTimes(2);
       }
-      expect(button("Save").disabled).toBe(true);
+      const pendingSave = button("Save");
+      expect(
+        pendingSave.disabled ||
+          pendingSave.getAttribute("aria-disabled") === "true",
+      ).toBe(true);
+      act(() => pendingSave.click());
+      expect(mocks.replace).toHaveBeenCalledTimes(1);
       expect(document.body.textContent).toContain("Set hotkey");
 
       await act(async () => {

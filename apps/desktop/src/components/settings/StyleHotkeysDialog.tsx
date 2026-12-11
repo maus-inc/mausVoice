@@ -533,12 +533,19 @@ export const StyleHotkeysDialog = () => {
           variant="contained"
           onClick={() => void save()}
           disabled={
-            isSaving ||
-            isInitialLoading ||
-            hasLoadError ||
-            conflictReloadPending
+            !isSaving &&
+            (isInitialLoading || hasLoadError || conflictReloadPending)
           }
+          aria-disabled={isSaving || undefined}
           aria-busy={isSaving || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSaving ? (
             <BusyButtonLabel>
