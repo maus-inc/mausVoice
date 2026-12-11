@@ -1135,9 +1135,9 @@ Details' Close button until the toast went away. At 360 × 380, the button cente
 remained hit-testable in both schemes, though the toast overlapped the footer.
 The toast was not repositioned in this pass: it is shared application chrome,
 and changing its location or suppressing save feedback would affect more than
-this editor. Escape and the toast's close control provide other routes, but this
-is an unresolved pointer-obstruction finding, not a successful native check. No
-real transcript was written by this fixture.
+this editor. Escape and the toast's close control provided other routes. The
+later Transcript save feedback follow-up addresses this specific collision; it
+is not a native check. No real transcript was written by this fixture.
 
 ## History delete and Undo notification
 
@@ -1242,7 +1242,7 @@ focus to the opener. The regression test failed before the change; focused
 component tests now cover the pending lock, conflict-reload guard and retry. The
 500 × 600 recording passed validation and its encoded pending frame was inspected.
 
-**Open issue:** on simulated failure at 800 × 600 the global error toast overlaps
+**Earlier finding, resolved below:** on simulated failure at 800 × 600 the global error toast overlaps
 and intercepts the center of Save in both themes (the two `style-toast-block`
 images); keyboard retry works. This is related to the previously recorded
 transcript toast collision, but the error still needs to remain visible and
@@ -1288,7 +1288,7 @@ the harness emitted a React key warning for the formatted email. Neither this
 fixture nor the personal preview sends an email, and no actual email delivery,
 native auth integration or screen-reader announcement was verified.
 
-**Open issue:** a simulated reset failure toast covers the center of the retry
+**Earlier finding, resolved below:** a simulated reset failure toast covers the center of the retry
 button at 360 × 380 in both themes; keyboard retry remains possible. The
 `password-busy-error` stills document this separately from the pending-focus
 fix. Global toast collisions are not fixed by the change above.
