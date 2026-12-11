@@ -1,5 +1,5 @@
 import { Box, Stack, Typography } from "@mui/material";
-import { type ReactNode, useId, useState } from "react";
+import { type FocusEvent, type ReactNode, useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { ElasticSlider } from "./ElasticSlider";
 
@@ -72,8 +72,37 @@ export const SettingSlider = ({
   // the one way the number and the thumb could disagree.
   const [display, setDisplay] = useState(value);
 
+  const keepContextVisible = (event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (
+      !(target instanceof HTMLInputElement) ||
+      target.type !== "range" ||
+      !target.matches(":focus-visible")
+    ) {
+      return;
+    }
+    const content = event.currentTarget.closest(".MuiDialogContent-root");
+    if (
+      content &&
+      event.currentTarget.getBoundingClientRect().height + 4 <=
+        content.getBoundingClientRect().height
+    ) {
+      // When the whole setting fits, keep its heading and live value alongside
+      // the focused thumb. If it cannot fit, leave the browser's focus scroll
+      // alone so the control itself is not pushed out of view.
+      event.currentTarget.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
+  };
+
   return (
-    <Stack spacing={1}>
+    <Stack
+      spacing={1}
+      onFocusCapture={keepContextVisible}
+      sx={{ scrollMarginBlock: "2px" }}
+    >
       <Stack
         direction="row"
         spacing={2}

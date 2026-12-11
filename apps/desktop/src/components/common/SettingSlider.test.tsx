@@ -66,3 +66,60 @@ it("names the slider, describes it, and keeps the bubble off the helper text", (
     host.remove();
   }
 });
+
+it("keeps the heading and value with keyboard focus only when the setting fits", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <div className="MuiDialogContent-root">
+            <SettingSlider
+              title="Volume"
+              description="A description"
+              value={0.35}
+              onCommit={() => {}}
+            />
+          </div>
+        </IntlProvider>,
+      ),
+    );
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const content = slider.closest<HTMLElement>(".MuiDialogContent-root")!;
+    const label = document.getElementById(
+      slider.getAttribute("aria-labelledby")!,
+    )!;
+    const section = label.parentElement!.parentElement!;
+    const scroll = vi.fn();
+    section.scrollIntoView = scroll;
+    const sectionRect = vi
+      .spyOn(section, "getBoundingClientRect")
+      .mockReturnValue({ height: 140 } as DOMRect);
+    vi.spyOn(content, "getBoundingClientRect").mockReturnValue({
+      height: 180,
+    } as DOMRect);
+    const matches = vi.spyOn(slider, "matches").mockReturnValue(true);
+    act(() => slider.focus());
+    expect(scroll).toHaveBeenCalledWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+
+    act(() => slider.blur());
+    scroll.mockClear();
+    sectionRect.mockReturnValue({ height: 200 } as DOMRect);
+    act(() => slider.focus());
+    expect(scroll).not.toHaveBeenCalled();
+
+    act(() => slider.blur());
+    sectionRect.mockReturnValue({ height: 140 } as DOMRect);
+    matches.mockReturnValue(false);
+    act(() => slider.focus());
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

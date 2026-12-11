@@ -1152,3 +1152,31 @@ removed, Undo disappeared, and focus moved to the next row's Play audio button
 in the same four cases. When focus was moved to Import audio before expiry, it
 remained there instead. The fixture does not verify native durable deletion or
 restart recovery.
+
+## Audio slider keyboard context in short windows
+
+At 360 × 380, keyboard Tab reached the Pill click volume thumb but the browser
+scrolled its heading and 35% readout above the visible dialog content. The slider
+now scrolls its whole setting into view on keyboard-visible focus when the
+setting fits in the dialog's content area. When it does not fit, it leaves the
+browser's focus scrolling alone rather than pushing the thumb out of view.
+Pointer focus does not invoke this adjustment.
+
+In the Chromium preview, Tab kept the heading, description, value and thumb
+visible in verified light and dark themes at 360 × 380. The
+[before and after screenshots](../assets/437-audio-focus/) show the state;
+“before” suppresses only the new scroll call, not the issue-base build. Pointer
+dragging in both themes changed the value from 35% to 15% without changing the
+content's scroll position. Home, End and ArrowLeft reached 5%, 50%, 45% on the
+first slider and 0%, 100%, 95% on the second; both values survived closing and
+reopening in the preview, and disabling feedback disabled only the first slider.
+Those checks also passed at 800 × 600 in both themes.
+
+At 360 × 300 and at 360 × 380 with 125% CSS zoom, the full setting did not fit:
+the thumb remained visible when reached with Tab, but its heading was still
+outside the content viewport. This is a measured limitation, not a native OS
+scaling or screen-reader test. The unit test verifies the fit and pointer guards;
+removing the focus handler made that test fail. An attempted GIF capture showed
+the intended interaction, but its caption OCR validation failed at the short
+viewport, so it is not included as validated evidence. No native audio output or
+persistence across an app restart was tested.
