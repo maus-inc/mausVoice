@@ -272,28 +272,29 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.stroke();
     }
 
-    // What was painted is what can be clicked. This is `paint.body()`, which is
-    // the silhouette the draw above filled, and not the content rect the interior
-    // is laid out against -- that one is what a press pulls inward on the axis
-    // that gave way, so using it here shrank the clickable pill to the side away
-    // from the pointer, leaving the pressed strip painted but dead. GTK and
-    // Windows already register the body rect; this was the one platform still on
-    // the content rect.
-    // ...and the rectangle is not the whole answer. It is the bounding box of the
-    // *deformed* silhouette: a full press moves it to `(44.49, 38.4, 115.51, 35.2)` from
-    // `(40, 40, 120, 32)`, turning the rounded, transparent corners of a capsule into
-    // clickable ones and withdrawing them again as the depth eases. A click there
-    // dispatched a pill action on pixels nothing painted. The outline is what was drawn,
-    // so it is what answers; the rect above stays as the cheap reject in front of it --
-    // a box around a shape contains the shape, so it never refuses a real click.
-    let (body_x, body_y, body_w, body_h) = paint.body();
+    // Keep anticipation paint-only for dispatch, while retaining the actual
+    // boundary-deformed contour (including its non-clickable transparent corners).
+    let dip = if state.long_press_active.get() {
+        rust_pill_shared::press_dip(state.long_press_elapsed.get(), state.inflate_t.get())
+    } else {
+        0.0
+    };
+    let hit_outline = rust_pill_shared::boundary::body_hit_outline(
+        transform,
+        pill_position(state, ww, wh),
+        expand_t,
+        state.inflate_t.get(),
+        dip,
+        &plan,
+    );
+    let (body_x, body_y, body_w, body_h) = hit_outline.bounds_rect();
     state.click_regions.borrow_mut().push(ClickRegion::body(
         body_x,
         body_y,
         body_w,
         body_h,
         ClickAction::Pill,
-        plan.outline.clone(),
+        hit_outline,
     ));
 }
 

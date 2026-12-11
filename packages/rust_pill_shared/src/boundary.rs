@@ -2317,6 +2317,38 @@ pub fn frame_for<T: BodyRenderer>(
     )
 }
 
+/// Contour used for body dispatch. Anticipation is paint-only: restore the
+/// pre-dip layout before applying the same seam, contact, and lean transform.
+/// The result is still a contour, not its rectangle, so transparent corners do
+/// not become click targets. Outside the dip, reuse the painted silhouette.
+pub fn body_hit_outline(
+    transform: PillTransform,
+    painted_layout: (f64, f64, f64, f64),
+    expand_t: f64,
+    inflate: f64,
+    dip: f64,
+    painted: &BodyPlan,
+) -> crate::contour::Contour {
+    if !(dip > 0.0 && dip < 1.0) {
+        return painted.outline.clone();
+    }
+    let (x, y, width, height) = painted_layout;
+    let undipped_width = width / (1.0 - dip);
+    let undipped_height = height / (1.0 - dip);
+    transform
+        .body_plan(
+            BodyLayout {
+                x: x + (width - undipped_width) / 2.0,
+                y: y + (height - undipped_height) / 2.0,
+                width: undipped_width,
+                height: undipped_height,
+                expand_t,
+            },
+            inflate,
+        )
+        .outline
+}
+
 /// The four numbers a renderer draws with, in the order every draw helper takes them.
 ///
 /// Open-coded as `let (bx, by, bw, bh) = plan.content.rect(); let fill = plan.fill;` in
@@ -5729,6 +5761,43 @@ mod tests {
     /// drops below the floor of `1.0` once the pill is under 0.8 px wide. The layout
     /// never asks for that, which is exactly why it needs a test rather than a
     /// convention: this is the paint path, and a panic there takes the pill down.
+    #[test]
+    fn body_hit_outline_removes_only_the_anticipation_dip() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let mut rig = BoundaryRig::default();
+        rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        assert!(rig.influence().depth_x > 0.3);
+        let transform = pill_transform((0.94, 1.0), rig.influence()).with_lean(0.3, -0.2);
+        let original = (40.0, 40.0, 120.0, 32.0);
+        let dip = crate::PRESS_DIP;
+        let drawn = (
+            original.0 + original.2 * dip / 2.0,
+            original.1 + original.3 * dip / 2.0,
+            original.2 * (1.0 - dip),
+            original.3 * (1.0 - dip),
+        );
+        let painted = body_plan_for(transform, drawn, 1.0, 0.0, false).unwrap();
+        let expected = body_plan_for(transform, original, 1.0, 0.0, false).unwrap();
+        let hit = body_hit_outline(transform, drawn, 1.0, 0.0, dip, &painted);
+        for (actual, wanted) in hit.points().iter().zip(expected.outline.points()) {
+            assert!(
+                (actual.0 - wanted.0).abs() < 1e-9 && (actual.1 - wanted.1).abs() < 1e-9,
+                "hit geometry must retain seam, contact and lean: {actual:?} vs {wanted:?}"
+            );
+        }
+        let (x, y, _, _) = hit.bounds_rect();
+        assert!(
+            !hit.contains(x + 0.1, y + 0.1),
+            "bounding-box corners stay transparent"
+        );
+        assert_eq!(
+            body_hit_outline(transform, drawn, 1.0, 0.0, 0.0, &painted),
+            painted.outline,
+            "without a dip dispatch uses exactly the painted shape"
+        );
+    }
+
     #[test]
     fn a_sub_pixel_pill_clamps_instead_of_panicking() {
         for (w, h) in [(0.0, 0.0), (0.5, 0.5), (0.79, 0.4)] {

@@ -2145,20 +2145,26 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // why the *decision* half below is a function of the state alone. A test can build
     // a `PillState`; it cannot build a window. Splitting here keeps the assertion on the
     // half that decides, instead of on a search of this function's source text.
-    let gesture = snapshot_release_gesture(state);
-    if gesture.was_dragging {
-        // Flush the final held sample through the backend before ending. This
-        // also arms sub-frame drags and re-grabs that never reached a tick.
+    finish_pointer_gesture(state, || {
+        // Flush the final held sample before clearing the gesture.
         let now = drag_clock_now();
         tick_drag_frame(window, state, state.backend.get(), now, 0.0);
         state.drag_motion.borrow_mut().end_drag(now);
-    }
-    end_gesture_latches(state, gesture);
+    });
     // The hand is only held while the pill is. Every path that ends a gesture
     // runs through here, including the frame-tick backstop that no release
     // event reaches, so the cursor cannot be left closed. The next motion, or
     // a release that knows where it landed, names it again.
     release_drag_cursor(window);
+}
+
+/// Capture the live gesture before the backend can flush or clear it.
+fn finish_pointer_gesture(state: &PillState, flush_drag: impl FnOnce()) {
+    let gesture = snapshot_release_gesture(state);
+    if gesture.was_dragging {
+        flush_drag();
+    }
+    end_gesture_latches(state, gesture);
 }
 
 /// Clears the gesture latches, recording the release's decision first.
@@ -2171,7 +2177,7 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
 /// formatting, not the behaviour: adding a `dragging` write above the snapshot would
 /// leave it passing while breaking the release.
 ///
-/// The decision is taken from `gesture`, which [`clear_pointer_pin`] captures before
+/// The decision is taken from `gesture`, which [`finish_pointer_gesture`] captures before
 /// calling this, and written to the `release_*` latches *before* the live
 /// `press_began_on_body` is cleared. Clearing the latch first is the bug this exists
 /// to prevent: the missed-release backstop can run between the X server handling the
@@ -4395,25 +4401,83 @@ mod painted_deformation_tests {
         );
     }
 
-    /// The latch reset has to happen *before* `begin_press` decides whether the press is
-    /// on the body, which is what makes it apply to control presses at all.
-    ///
-    /// Testing `clear_press_latches` alone cannot catch the regression that matters --
-    /// moving the call inside the body branch -- because the helper would still clear
-    /// correctly when called. This is a source assertion because the alternative is
-    /// building a `gtk::Window` and a `gtk::Entry`, which needs a display the test
-    /// environment does not have.
-    ///
-    /// The release reads the decision a teardown snapshotted, not a latch that
-    /// teardown cleared.
-    ///
-    /// Two assertions, because the bug this replaces passed a test that had only
-    /// one. The behavioural half drives the real `snapshot_release_gesture` and
-    /// proves it reports the drag the press armed; the source half proves the
-    /// teardown *calls* that snapshot before it clears anything. The earlier test
-    /// re-implemented the snapshot inline with the flags copied before clearing --
-    /// an order production did not have -- so it asserted its own copy and passed
-    /// while every flick ran as a click.
+    /// Dispatch must retain the pre-dip contour, not only the compositor input box.
+    #[test]
+    fn press_anticipation_does_not_remove_the_body_release_target() {
+        let state = recording_state();
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+        let (w, h) = (state.draw_width.get(), state.draw_height.get());
+        let (x, y, width, height) = draw::pill_hit_box(&state, w, h);
+        let point = (x + width / 2.0, y + height - 0.1);
+        let (_, painted, _) = rust_pill_shared::boundary::body_paint_for(
+            state.as_ref(),
+            draw::pill_position(&state, w, h),
+            state.expand_t.get(),
+        )
+        .unwrap();
+        assert!(
+            !painted.outline.contains(point.0, point.1),
+            "fixture must lie in the undipped strip: point={point:?}, hit={:?}, draw={:?}, body={:?}", draw::pill_hit_box(&state, w, h), draw::pill_position(&state, w, h), painted.outline.bounds_rect()
+        );
+        let _ = paint(&state);
+        let regions = state.click_regions.borrow();
+        assert!(
+            regions.iter().any(
+                |region| matches!(region.action, crate::state::ClickAction::Pill)
+                    && region.contains(point.0, point.1)
+            ),
+            "a release in the press-dip strip must still dispatch to the pill"
+        );
+    }
+
+    #[test]
+    fn pointer_teardown_preserves_drag_decision_before_backend_flush() {
+        for end in [(10.0, 10.0), (200.0, 200.0)] {
+            let state = initial_state(Backend::X11, None);
+            state.press_began_on_body.set(true);
+            state.dragging.set(true);
+            state.drag_cancelled.set(false);
+            let flushed = Cell::new(false);
+            finish_pointer_gesture(&state, || {
+                assert!(
+                    state.dragging.get(),
+                    "the backend receives the live held drag"
+                );
+                flushed.set(true);
+                // Simulate a backend that clears the live flag during its flush.
+                state.dragging.set(false);
+            });
+            assert!(flushed.get());
+            assert!(
+                state.release_was_dragging.get(),
+                "the snapshot precedes the flush"
+            );
+            assert!(state.release_began_on_body.get());
+            assert!(!rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (10.0, 10.0),
+                end,
+            ));
+        }
+        let control = initial_state(Backend::X11, None);
+        control.press_began_on_body.set(false);
+        control.dragging.set(false);
+        finish_pointer_gesture(&control, || panic!("a control press has no drag to flush"));
+        assert!(!control.release_was_dragging.get());
+        assert!(!control.release_began_on_body.get());
+        assert!(rust_pill_shared::release_is_a_click(
+            false,
+            false,
+            false,
+            (10.0, 10.0),
+            (200.0, 200.0)
+        ));
+    }
+
+    /// The queued release reads the snapshot rather than the cleared live flags.
     #[test]
     fn a_backstop_before_the_release_keeps_the_click_decision() {
         let state = initial_state(Backend::X11, None);
@@ -4481,30 +4545,8 @@ mod painted_deformation_tests {
             (200.0, 200.0),
         ));
 
-        // And the ordering the copy would hide, driven through the teardown's own
-        // latch transition rather than asserted against its source text.
-        //
-        // This used to `include_str!("pill.rs")` and compare the byte offsets of the
-        // snapshot call and the `dragging` clear. That pinned the spelling and the
-        // layout: a `cargo fmt` that moved the clear, or a second `dragging` write
-        // added above the snapshot, changed the answer without changing what the
-        // release decides -- and a real regression written in a shape the string
-        // search still matched would have passed. The GTK entry point itself cannot be
-        // called here (`release_drag_cursor` needs a real toplevel), so the ordering
-        // lives in `end_gesture_latches`, which everything the teardown does to the
-        // latches goes through.
-        //
-        // What is *not* covered: a `dragging.set(false)` inserted into
-        // `clear_pointer_pin` above its own snapshot call. The function needs a
-        // `gtk::Window`, so nothing in this suite can reach it, and I am not going to
-        // claim a source search covers it -- the search this test replaced is exactly
-        // why. The honest position is that the split makes the mistake harder (the
-        // clearing half is a function of the state, the window-dependent half is four
-        // lines in one place) and that the gap stays open until there is a harness that
-        // can build a toplevel.
-        //
-        // The snapshot is taken while the flags are still live, then the transition
-        // runs for real.
+        // Exercise the latch transition itself as well. The separate teardown test
+        // drives the production snapshot and flush ordering without a GTK window.
         let state = initial_state(Backend::X11, None);
         state.press_began_on_body.set(true);
         state.dragging.set(true);

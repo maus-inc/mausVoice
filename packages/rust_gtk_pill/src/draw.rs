@@ -371,32 +371,29 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 
-    // The click region follows the body exactly -- `paint.body()`, not the content
-    // rectangle the interior is laid out against.
-    //
-    // It used to be the union of the laid-out rect and the body, which is the worst of
-    // both: a strip of pill that is no longer painted stayed clickable on one side,
-    // while the pressed side -- the part under the user's attention -- could fall
-    // outside it. The body rect is what was drawn, so it is what can be clicked; the
-    // content rect is a press-shaped subset of it, and using that instead made a press
-    // shrink the clickable pill to the side away from the pointer. Nothing else moves:
-    // the deformation is paint-only, so an undeformed pill gets the layout rect back
-    // unchanged, and there the two rectangles are equal.
-    let (body_x, body_y, body_w, body_h) = paint.body();
-    // ...and the rectangle is not the whole answer. It is the bounding box of the
-    // *deformed* silhouette: a full press moves it to `(44.49, 38.4, 115.51, 35.2)` from
-    // `(40, 40, 120, 32)`, turning the rounded, transparent corners of a capsule into
-    // clickable ones and withdrawing them again as the depth eases. A click there
-    // dispatched a pill action on pixels nothing painted. The outline is what was drawn,
-    // so it is what answers; the rect above stays as the cheap reject in front of it --
-    // a box around a shape contains the shape, so it never refuses a real click.
+    // Keep anticipation paint-only for dispatch, while retaining the actual
+    // boundary-deformed contour (including its non-clickable transparent corners).
+    let dip = if state.long_press_active.get() {
+        rust_pill_shared::press_dip(state.long_press_elapsed.get(), state.inflate_t.get())
+    } else {
+        0.0
+    };
+    let hit_outline = rust_pill_shared::boundary::body_hit_outline(
+        transform,
+        pill_position(state, ww, wh),
+        expand_t,
+        state.inflate_t.get(),
+        dip,
+        &plan,
+    );
+    let (body_x, body_y, body_w, body_h) = hit_outline.bounds_rect();
     state.click_regions.borrow_mut().push(ClickRegion::body(
         body_x,
         body_y,
         body_w,
         body_h,
         ClickAction::Pill,
-        plan.outline.clone(),
+        hit_outline,
     ));
 }
 

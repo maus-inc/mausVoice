@@ -2774,7 +2774,7 @@ describe("pill body hit region", () => {
         `${label}: a region with a shape must ask it, not just its rectangle`,
       );
     }
-    // And each backend registers the body with the outline it just painted.
+    // Each backend uses the shared anticipation-aware contour for dispatch.
     for (const [label, file] of [
       ["gtk", "packages/rust_gtk_pill/src/draw.rs"],
       ["macos", "packages/rust_macos_pill/src/draw.rs"],
@@ -2783,8 +2783,8 @@ describe("pill body hit region", () => {
       const draw = read(file);
       assert.match(
         draw,
-        /ClickRegion::body\([\s\S]{0,200}plan\.outline\.clone\(\)/,
-        `${label}: the body region is registered without the silhouette it painted`,
+        /body_hit_outline\([\s\S]*?ClickRegion::body\([\s\S]{0,200}hit_outline/,
+        `${label}: the body region must use the shared deformed hit contour`,
       );
     }
   });
@@ -5532,6 +5532,20 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("sends GTK pointer teardown through the snapshot-before-flush transition", () => {
+    const teardown = codeOf("gtkPill", "fn clear_pointer_pin(");
+    const transition = teardown.indexOf("finish_pointer_gesture(state,");
+    assert.ok(
+      transition >= 0,
+      "gtkPill: pointer teardown must use the tested gesture transition",
+    );
+    assert.doesNotMatch(
+      teardown.slice(0, transition),
+      /(?:dragging|press_began_on_body)\.set\(false\)/,
+      "gtkPill: the live gesture must not be cleared before its snapshot",
+    );
+  });
+
   it("never uses a lost Windows target and acknowledges only a presented selector", () => {
     const pending = codeOf("windowsPill", "fn retry_pending_surface(");
     assert.match(
@@ -5797,8 +5811,7 @@ describe("native gesture adapter contracts", () => {
     // A press pulls the content rect inward on the axis that gave way. A hit region
     // built from it shrinks away from the edge the pointer is on: the strip between
     // the content rect and the painted silhouette stays visible but dispatches
-    // nothing. The body rect is the footprint the user can see, so both renderers that
-    // register a body click region must read `paint.body()` and not `bx..bh`.
+    // nothing. The click bounds must be the hit contour's footprint, not `bx..bh`.
     for (const platform of ["gtk", "windows"]) {
       // `scope` rather than an offset slice: the shared `read()` collapses whitespace, so
       // `indexOf("\n}\n")` is always -1 and the "body" was the rest of the module. A
@@ -5807,8 +5820,8 @@ describe("native gesture adapter contracts", () => {
       const body = scope(`${platform}Draw`, "fn draw_pill(");
       assert.match(
         body,
-        /let \(body_x, body_y, body_w, body_h\) = paint\.body\(\);/,
-        `${platform}: the click region does not read the body rect`,
+        /let \(body_x, body_y, body_w, body_h\) = hit_outline\.bounds_rect\(\);/,
+        `${platform}: the click region does not read the contour bounds`,
       );
       assert.match(
         body,
