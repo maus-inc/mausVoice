@@ -4515,6 +4515,13 @@ mod painted_deformation_tests {
             baseline,
             "paint-only boundary pressure changed the registered interaction rectangle"
         );
+        let (x, y, w, h) = baseline;
+        let (ox, oy) = state.content_offset();
+        assert!(crate::input::is_on_pill_at(
+            &state,
+            ox + x + w / 2.0,
+            oy + y + h / 2.0
+        ));
     }
 
     #[test]
