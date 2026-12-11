@@ -71,34 +71,14 @@ pub fn spring_signed(
     stiffness: f64,
     dt: f64,
 ) {
-    let step_dt = clamp_dt(dt);
-    if !target.is_finite() || step_dt == 0.0 {
-        return;
-    }
-    let target = target.clamp(-1.0, 1.0);
-    let v = value.get();
-    let vel = velocity.get();
-    if v == target && vel == 0.0 {
-        return;
-    }
-    let (new_v, new_vel) = spring_integrate(v, vel, target, stiffness, step_dt);
-    if (new_v - target).abs() < SNAP_01_POS && new_vel.abs() < SNAP_01_VEL {
-        value.set(target);
-        velocity.set(0.0);
-    } else {
-        value.set(new_v.clamp(-1.0, 1.0));
-        velocity.set(if !(-1.0..=1.0).contains(&new_v) {
-            0.0
-        } else {
-            new_vel
-        });
-    }
+    spring_bounded(value, velocity, target, stiffness, dt, -1.0, 1.0);
 }
 
 /// One spring step in pure form: `(value, velocity)` after `dt` seconds
 /// toward `target` with the given stiffness. Substepped and dt-clamped; the
 /// [`Cell`]-based step functions below wrap this with rest detection,
-/// snapping, and (for [`spring_01`]) range clamping.
+/// snapping and range clamping -- `spring_01` and `spring_signed` both run
+/// [`spring_bounded`] with their own range.
 pub fn spring_integrate(
     value: f64,
     velocity: f64,
@@ -138,11 +118,34 @@ pub fn spring_integrate(
 /// transition stops dead at the edge instead of pressing past it. A
 /// non-finite target leaves the state untouched: nothing can converge to it.
 pub fn spring_01(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness: f64, dt: f64) {
+    spring_bounded(value, velocity, target, stiffness, dt, 0.0, 1.0);
+}
+
+/// The bounded spring both of the above run.
+///
+/// `spring_01` and `spring_signed` are the same update with a different range, and
+/// stating the range is all `lo .. hi` here does. They were two copies, so the finite
+/// target guard, the already-settled short circuit, the snap thresholds and the
+/// out-of-range velocity reset each had to be changed in two places -- and the copy in
+/// `spring_signed` was added later, which is how that kind of drift starts.
+///
+/// The clamping is on the *value* and the velocity reset, never on the target: a target
+/// outside the range is clamped first, so the spring integrates toward the nearest
+/// reachable point rather than oscillating against a wall.
+fn spring_bounded(
+    value: &Cell<f64>,
+    velocity: &Cell<f64>,
+    target: f64,
+    stiffness: f64,
+    dt: f64,
+    lo: f64,
+    hi: f64,
+) {
     let step_dt = clamp_dt(dt);
     if !target.is_finite() || step_dt == 0.0 {
         return;
     }
-    let target = target.clamp(0.0, 1.0);
+    let target = target.clamp(lo, hi);
     let v = value.get();
     let vel = velocity.get();
     if v == target && vel == 0.0 {
@@ -153,8 +156,8 @@ pub fn spring_01(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness
         value.set(target);
         velocity.set(0.0);
     } else {
-        value.set(new_v.clamp(0.0, 1.0));
-        velocity.set(if !(0.0..=1.0).contains(&new_v) {
+        value.set(new_v.clamp(lo, hi));
+        velocity.set(if !(lo..=hi).contains(&new_v) {
             0.0
         } else {
             new_vel
