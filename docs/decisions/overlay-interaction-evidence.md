@@ -246,8 +246,9 @@ After clicking each thumb to focus it, Right changed pill volume from 20% to
 25%, and Left changed dim from 50% to 45%; the focused dim thumb showed its
 ring. Captures are `audio-webkit-dark-{disabled,hover,keys}.png`. This did not
 check native audio output. The sysroot archive passed its manifest checksum.
-The full vendor manifest had four failures for font-configuration symlinks that resolve to host
-files, so the complete vendor payload was not verified.
+The full vendor manifest failed on four font-configuration symlinks against the host files;
+a subsequent isolated-root check passed after supplying targets matching the manifest. This
+is not a verification of the host-resolved toolchain used in the earlier native tests.
 
 The same WebKitGTK preview opened Add term in dark mode. The empty glossary
 form showed a disabled Add action. Switching to replacement displayed the two
@@ -860,10 +861,14 @@ A subsequent complete download of the `vendor/sandbox-toolchain` branch was
 reassembled and checked against its full manifest. Every listed file was readable,
 and the sysroot and Cargo-vendor archives matched, but four font-configuration
 symlinks under `system/tools/etc/fonts/conf.d/` failed their checksums because
-they resolve to host paths. The vendor instructions require the entire manifest
-to pass, so this does not qualify as a verified toolchain. Native Tauri
-verification remains blocked; neither the browser preview nor the earlier
-socket-level tests substitute for an end-to-end native restart and rollback check.
+they resolve to host paths. A later full `sha256sum -c` in an isolated root
+passed after supplying font targets matching the manifest: two from fontconfig
+2.15.0 and two independently located by their manifest hashes. The other absolute
+symlink targets were copied from the host and checked by the same manifest. This
+confirms the listed bytes in that isolated context, not the host-resolved payload
+used by the earlier tests or the provenance of the manifest itself. Native Tauri
+end-to-end verification remains outstanding; neither the browser preview nor the
+earlier socket-level tests substitute for a native restart and rollback check.
 
 ## Add term draft protection
 
