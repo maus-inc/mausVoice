@@ -856,9 +856,14 @@ library Clippy passed. These runs used the extracted sysroot with known vendor
 integrity failures and placeholder transcription sidecars, and did not exercise
 the complete Tauri command, settings rollback, or a companion device.
 
-Native Tauri verification remains blocked by those integrity failures; neither
-the browser preview nor these socket-level tests substitute for an end-to-end
-native restart and rollback check.
+A subsequent complete download of the `vendor/sandbox-toolchain` branch was
+reassembled and checked against its full manifest. Every listed file was readable,
+and the sysroot and Cargo-vendor archives matched, but four font-configuration
+symlinks under `system/tools/etc/fonts/conf.d/` failed their checksums because
+they resolve to host paths. The vendor instructions require the entire manifest
+to pass, so this does not qualify as a verified toolchain. Native Tauri
+verification remains blocked; neither the browser preview nor the earlier
+socket-level tests substitute for an end-to-end native restart and rollback check.
 
 ## Add term draft protection
 
