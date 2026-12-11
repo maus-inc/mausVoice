@@ -124,3 +124,31 @@ make these cursor choices disagree with the actual gesture. The desired behavior
 on availability loss and on off-body click-only presses needs a platform-level
 policy and tests before this can be called consistent. The current GTK cursor
 unit tests intentionally assert the existing off-body behavior, not parity.
+
+## Review 6171938910: first fourteen findings
+
+These are individual assessments of the cited findings, not a disposition of the
+rest of the review. A source-wiring contract does not establish native runtime behavior.
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6171938910-0` | `spring.rs` states that frame timing can differ and long steps clamp; `0e655976` makes the substep comparison explicitly conditional on staying within the clamp. |
+| `6171938910-1` | `body_rect` orders its clamp bounds, including subpixel and invalid dimensions; `a_sub_pixel_pill_clamps_instead_of_panicking` covers small extents. |
+| `6171938910-2` | The proposed deformed hit rectangle conflicts with issue #428. The current model keeps the undipped layout hit rectangle separate from painted shape and saved position. |
+| `6171938910-3` | `WindowContact::calm` and `reduced_motion_never_deforms_but_still_reports_the_contact` retain static indication without shape motion; `0e655976` makes this explicit in the module header. |
+| `6171938910-4` | `window_contact_only` computes `band_x` from width and `band_y` from height; `each_axis_caps_its_band_with_its_own_extent` covers the cited asymmetry. |
+| `6171938910-5` | `the_deeper_boundary_owns_the_axis_and_the_two_never_sum` gives the tied screen contact the opposite sign and asserts that the window wins. |
+| `6171938910-6` | `BoundaryRig::advance` retains the painted side as depth decays; `a_contact_that_ends_eases_out_instead_of_snapping_out` checks the first release frame and eventual rest. |
+| `6171938910-7` | `free_axis` tapers the bulge. `3aa1a3ab` adds a two-axis real contact-to-body regression; replacing the taper with the old switch made the x width jump from 128.4 to 119.9928 and failed it. |
+| `6171938910-8` | The screen-edge side convention names the floor `PRESS_BOTTOM`; `3aa1a3ab` checks composition through the body transform. Reversing the vertical edge signs made the top move and failed the test. |
+| `6171938910-9` | The earlier timing discrepancy is superseded: all adapters now recompose edge contact on their frame paths. `0e655976` removes a contradictory old paragraph; it does not claim native scheduling or latency was measured. |
+| `6171938910-10` | The held dwell return this finding described was removed by `29224d44` to meet issue #428. The manual guide now asks reviewers to look for held drift. |
+| `6171938910-11` | The held stillness disc and its return were removed by `29224d44`; the motion guide describes release-only settling instead. |
+| `6171938910-12` | The checklist now distinguishes free 1:1 tracking from exposed-edge constraints and restricts the positional spring to release, as issue #428 requires. |
+| `6171938910-13` | The decision documents both intervals, invalidation and missed transient windows; it now also notes that a held drag selects the shorter interval. |
+
+The sibling re-home inspection also found that Windows and macOS were still treating
+a moving release settle as an unsolicited re-home. `7f10cbb3` adds settle exclusions
+and moves the Windows stale-window reset before live edge composition. Source-wiring
+contracts failed when each platform exclusion was removed, and cross-target Clippy
+passed; native fling scheduling and paint behavior have not been exercised.

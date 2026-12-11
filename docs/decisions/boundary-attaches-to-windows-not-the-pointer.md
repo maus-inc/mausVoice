@@ -22,7 +22,7 @@ destination is polled.
 
 "Throttled" is not one fixed interval, and the record should say so. `is_due` spends
 `WINDOW_POLL_SECONDS` between reads at rest and the shorter animation interval while a
-depth spring is still moving, and `invalidate()` can bring the next read forward to the
+depth spring is still moving or a drag is held, and `invalidate()` can bring the next read forward to the
 very next frame. The rate is therefore a ceiling on how *often* the question is asked,
 not a schedule it keeps.
 
@@ -45,7 +45,7 @@ Drag staleness is fixed where it happens rather than by shortening the interval:
 
 There are **two** intervals, not one, and the distinction is the whole reason the slow
 one can stay slow. `BoundaryRig::is_due` answers from `WINDOW_POLL_SECONDS_ANIMATING`
-(0.1 s, ten reads a second) while the shape is still moving, and from
+(0.1 s, ten reads a second) while the shape is still moving or a drag is held, and from
 `WINDOW_POLL_SECONDS` -- the same half-second interval `layout` uses -- otherwise. A pill
 sitting still is the common case and the query buys nothing there, so it is read slowly;
 a pill whose shape is still settling has a reason to look now, and answering that from a
