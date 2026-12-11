@@ -937,6 +937,16 @@ fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
     ) {
         return;
     }
+    // A press that was never offered a drag cannot acquire one by moving. The
+    // `drag_available` test below asks what the pill can do *now*, which is a different
+    // question: a press that opened on a recording or paused body is `ClickOnly`, and if
+    // the take ends under that press the phase is Idle again and the movement arm would
+    // take it. The click the user was making -- the one that stops or resumes the take --
+    // would be swallowed by a drag they never asked for. The tick's hold arm refuses
+    // this case; this arm has to ask the same question or the two disagree.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
     if drag_available(state) {
         arm_drag(state);
         return;

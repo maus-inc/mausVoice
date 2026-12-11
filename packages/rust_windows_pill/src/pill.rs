@@ -4083,6 +4083,16 @@ fn tick_long_press(state: &PillState, dt: f64) {
         )
     };
 
+    // A press that was never offered a drag cannot acquire one by waiting or by
+    // moving. The `drag_available` guard above refuses while the phase is *currently*
+    // blocking, so a press that opened during a take and had the take end under it
+    // would fall through to here and arm -- swallowing the click the user was making,
+    // which for a body press during a take is the click that stops it. The arm records
+    // what the press was offered, which is the question this asks. macOS and GTK ask it
+    // in the same place; this crate was the one without it.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
     if moved || elapsed >= LONG_PRESS_DURATION {
         arm_drag(hwnd, state);
     }

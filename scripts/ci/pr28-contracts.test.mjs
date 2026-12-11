@@ -2149,6 +2149,34 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // GTK reaches the arm from the motion event rather than the frame clock, so
     // its entry point is its own; it must arm through the shared function.
     assert.match(codeOf("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    // Every route into the arm must ask what the press was *offered*, not merely what
+    // the pill can do now. A press that opened on a recording body is ClickOnly; if the
+    // take ends under it, `drag_available` is true again and the arm takes a press whose
+    // click stops or resumes the take. macOS asked this in its tick -- which gates both
+    // of its routes, movement and hold -- and GTK's motion route and Windows' tick did
+    // not, so a press that travelled during a take swallowed its own click.
+    //
+    // GTK needs it in the motion route as well as the tick: those are two functions, and
+    // the tick's guard cannot see a press that armed from movement before it ran.
+    for (const [name, marker] of [
+      ["gtkPill", "fn arm_drag_if_moved("],
+      ["macPill", "fn tick_long_press("],
+      ["windowsPill", "fn tick_long_press("],
+    ]) {
+      assert.match(
+        codeOf(name, marker),
+        /may_still_arm_a_drag\(/,
+        `${name}: the movement arm can take a press that was never offered a drag`,
+      );
+    }
+    // Windows gates movement and the hold in one `moved || elapsed` arm, so the guard
+    // has to sit in front of *that* expression. Anywhere else in the tick leaves the
+    // movement route armed.
+    assert.match(
+      codeOf("windowsPill", "fn tick_long_press("),
+      /may_still_arm_a_drag\(state\.press_arm\.get\(\)\) \{ return; \} if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
+      "windowsPill: the slop arm can take a press that was never offered a drag",
+    );
     // And the motion handler has to reach it. GTK arms from the pointer motion
     // event rather than the frame clock, so the movement route lives in another
     // function entirely -- deleting this one call silences the movement arm on
