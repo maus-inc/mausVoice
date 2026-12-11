@@ -585,8 +585,14 @@ fn overlaps_horizontally(pill: MonitorRect, window: MonitorRect) -> bool {
 
 /// The engagement band on one axis. Measured against the window's shorter side
 /// so the band is a property of the window being crossed, then floored so a
-/// small window still has a range, then capped at the pill's own extent on that
-/// axis so full engagement is reachable at all.
+/// small window still has a range, then capped at the pill's own extent **on
+/// that axis** so full engagement is reachable at all.
+///
+/// `pill_extent` must therefore be the pill's extent along the axis this band is
+/// used on, not its smaller side: capping both axes at `min(width, height)`
+/// capped the horizontal band of a 120 x 32 pill at 32 px, so a horizontal
+/// crossing reached full pressure 8 px short of the documented 40 px band while
+/// the vertical axis got the band it was described as having.
 fn band(window: MonitorRect, pill_extent: f64) -> f64 {
     let reference = window.width.min(window.height);
     // Order matters: the floor comes first and the pill's own extent caps it after,
@@ -1434,9 +1440,14 @@ fn window_contact_only(
     {
         return WindowContact::NONE;
     }
-    let band = band(window, pill.width.min(pill.height));
-    let (depth_x, toward_x) = horizontal_depth(pill, window, band);
-    let (depth_y, toward_y) = vertical_depth(pill, window, band);
+    // One band per axis, each capped by the pill's extent on the axis it governs.
+    // A single band capped at `min(width, height)` gave the horizontal axis the
+    // vertical axis's budget: a 120 x 32 pill crossing a tall window on x reached
+    // full pressure at 32 px instead of the 40 px band the axis is documented with.
+    let band_x = band(window, pill.width);
+    let band_y = band(window, pill.height);
+    let (depth_x, toward_x) = horizontal_depth(pill, window, band_x);
+    let (depth_y, toward_y) = vertical_depth(pill, window, band_y);
     WindowContact {
         depth_x,
         depth_y,
@@ -3563,17 +3574,97 @@ mod tests {
             Some(WindowCover::of(crossing_left_edge(4.0).1)),
             MONITOR,
         );
+        // The band on this window is its shorter side (600) at `WINDOW_BAND_FRACTION`,
+        // which is 30 px and above the 24 px floor; the 48 px wide pill does not cap it.
+        //
+        // That 30 px is the number the fix is about. The band used to be capped at
+        // `min(pill.width, pill.height)` for both axes, so on this fixture it was the
+        // pill's 24 px height, and full pressure arrived 6 px inside the band the
+        // horizontal axis is documented with.
+        let band_px = (600.0 * WINDOW_BAND_FRACTION).max(WINDOW_MIN_BAND);
+        let half_contact = window_contact(
+            crossing_left_edge(band_px / 2.0).0,
+            Some(WindowCover::of(crossing_left_edge(band_px / 2.0).1)),
+            MONITOR,
+        );
         let deep_contact = window_contact(
-            crossing_left_edge(24.0).0,
-            Some(WindowCover::of(crossing_left_edge(24.0).1)),
+            crossing_left_edge(band_px).0,
+            Some(WindowCover::of(crossing_left_edge(band_px).1)),
             MONITOR,
         );
         let shallow = shallow_contact.influence();
+        let half = half_contact.influence();
         let deep = deep_contact.influence();
-        assert!(deep.scale_x < shallow.scale_x);
-        assert!(deep.lift > shallow.lift);
-        // The band is WINDOW_MIN_BAND on a window this size, so 24 px is full.
-        assert!((deep.lift - 1.0).abs() < 1e-9);
+        assert!(half.scale_x < shallow.scale_x);
+        assert!(deep.scale_x < half.scale_x);
+        assert!(deep.lift > half.lift && half.lift > shallow.lift);
+        // `lift` is the raw depth, so it is the discriminator for the band itself. The
+        // curve starts at the touch ceiling rather than zero -- `approach_at_touch`, so a
+        // pill that was glowing just before it arrived does not go dark on contact -- which
+        // is why half the band reads as `ceil + (1 - ceil) / 2` and not 0.5.
+        let ceil = approach_at_touch();
+        assert!((deep.lift - 1.0).abs() < 1e-9, "a full band is full");
+        assert!(
+            (half.lift - (ceil + (1.0 - ceil) / 2.0)).abs() < 1e-9,
+            "half the band continues the touch curve, got {}",
+            half.lift
+        );
+        // The squeeze the user actually sees is `press_engagement` of that depth, so it
+        // is a different curve through the same knot: assert it moved rather than that it
+        // landed on a share of the lift.
+        assert!(
+            half.scale_x < shallow.scale_x && deep.scale_x < half.scale_x,
+            "the squeeze must follow the band monotonically"
+        );
+    }
+
+    /// Each axis owns its own band, capped by the pill's extent on that axis.
+    ///
+    /// Both axes used to be capped at `min(pill.width, pill.height)`, so the horizontal
+    /// band of a wide, short pill was the pill's *height*. A 120 x 32 pill crossing a
+    /// tall window on x therefore reached full pressure at 32 px while the same crossing
+    /// on y had the band it was documented with -- the axis being crossed did not decide
+    /// how much travel it took.
+    #[test]
+    fn each_axis_caps_its_band_with_its_own_extent() {
+        // The window's shorter side at the band fraction is 40 px, which is above the
+        // floor, so the band the geometry asks for is 40 px on both axes until the pill
+        // caps it.
+        let window = rect(600.0, 300.0, 800.0, 800.0);
+        // Wide and short, and wider than the 40 px band: 200 x 24. The horizontal axis
+        // therefore owns the whole 40 px band and the vertical axis is capped by the
+        // pill's 24 px height, so the two caps are 40 and 24 and a crossing between them
+        // tells the two rules apart.
+        let pill = rect(0.0, 700.0, 200.0, 24.0);
+        assert!(
+            (band(window, pill.width) - 40.0).abs() < 1e-9,
+            "the horizontal band must be the window's band, got {}",
+            band(window, pill.width)
+        );
+        assert!(
+            (band(window, pill.height) - 24.0).abs() < 1e-9,
+            "the vertical band must be the pill's height, got {}",
+            band(window, pill.height)
+        );
+        // A crossing of exactly the horizontal band is full pressure on x.
+        let full = rect(600.0 - 200.0 + 40.0, 700.0, 200.0, 24.0);
+        let contact = window_contact(full, Some(WindowCover::of(window)), MONITOR);
+        assert!(
+            (contact.depth_x - 1.0).abs() < 1e-9,
+            "a full horizontal band must be full pressure on x, got {}",
+            contact.depth_x
+        );
+        // A crossing between the two caps is the discriminator. Under the fixed rule it is
+        // 36 of 40 px; under the old shared cap it was 36 of the pill's 24 px height, so it
+        // saturated. 24 px itself could not tell them apart -- it is inside both caps.
+        let between = rect(600.0 - 200.0 + 36.0, 700.0, 200.0, 24.0);
+        let contact = window_contact(between, Some(WindowCover::of(window)), MONITOR);
+        assert!(
+            contact.depth_x < 1.0,
+            "36 px is not a full horizontal band on a 200 x 24 pill, got {} \
+             (the old cap was the pill's 24 px height on both axes)",
+            contact.depth_x
+        );
     }
 
     #[test]
