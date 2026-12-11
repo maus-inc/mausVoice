@@ -1477,4 +1477,17 @@ describe("engine review findings", () => {
       applyLocalStyle("use `Notes\nmore` here and ship it", profile).text,
     ).toBe("Notes\n- Use `Notes\nmore` here\n\nActions\n- [ ] Ship it");
   });
+  it("keeps a URL whole when it infers a question mark", () => {
+    // A period inside a URL is not a sentence boundary. Inferring the question
+    // mark on the first span must not land inside the address.
+    const out = run("can you check https://example.com/docs today");
+    expect(out).toContain("https://example.com/docs");
+    expect(out).not.toContain("example.com?");
+  });
+
+  it("keeps a code span's calendar word in the speaker's case", () => {
+    // The final calendar pass runs over the formatted text, so it has to skip
+    // the spans the correction rules marked protected.
+    expect(run("run `echo monday`")).toContain("`echo monday`");
+  });
 });
