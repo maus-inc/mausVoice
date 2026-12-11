@@ -16,10 +16,60 @@ import {
  * produced a file that decoded to a solid colour while its header still read
  * correctly, which is exactly the failure a size check cannot see.
  */
+/**
+ * The shape of the code stream an input produces: the widest code size it
+ * reaches and how many times the dictionary is reset.
+ *
+ * Mirrors the encoder's bookkeeping on purpose. The encoder cannot report this
+ * about itself without changing its output, and asserting on the decoded result
+ * cannot see *how* it got there: a stream that stops growing at 10 bits still
+ * round-trips. Counting the emitted codes instead is off by the entries the
+ * encoder adds for codes it has not emitted yet, which is the same trap the
+ * decoder's `next` counter documents.
+ */
+const lzwShape = (indices, minCodeSize = 8) => {
+  const clearCode = 1 << minCodeSize;
+  const endCode = clearCode + 1;
+  let codeSize = minCodeSize + 1;
+  let next = endCode + 1;
+  let maxCodeSize = codeSize;
+  let resets = 0;
+  let dictionary = new Map();
+  let prefix = indices[0];
+  for (let i = 1; i < indices.length; i += 1) {
+    const suffix = indices[i];
+    const key = (prefix << 8) | suffix;
+    const found = dictionary.get(key);
+    if (found !== undefined) {
+      prefix = found;
+      continue;
+    }
+    if (next < 4096) {
+      dictionary.set(key, next);
+      next += 1;
+      if (next > 1 << codeSize && codeSize < 12) {
+        codeSize += 1;
+        maxCodeSize = Math.max(maxCodeSize, codeSize);
+      }
+    } else {
+      resets += 1;
+      dictionary = new Map();
+      next = endCode + 1;
+      codeSize = minCodeSize + 1;
+    }
+    prefix = suffix;
+  }
+  return { maxCodeSize, resets };
+};
+
 describe("pill boundary recordings", () => {
   it("compresses to LZW rather than writing raw indices", () => {
-    // A constant stream is the case a naive dictionary handles worst: every
-    // pair is new until the table fills, then the code size has to grow.
+    // A constant frame is the worst case for a naive dictionary, and it is
+    // deliberately *not* the case that grows the code size: one entry is added
+    // per emitted code and this run emits 184 of them, so `next` ends at 442
+    // and the width never leaves 9 bits. The growth and the dictionary reset
+    // are exercised by the round-trip test below, which is written to reach
+    // them; this test only has to prove the stream is compressed at all.
     const pixels = CAPTURE_WIDTH * CAPTURE_HEIGHT;
     const data = lzwCompress(Buffer.alloc(pixels, 7));
     assert.ok(data.length > 0);
@@ -56,6 +106,16 @@ describe("pill boundary recordings", () => {
       encoded.length * 8 > pixels * 2,
       "stream stayed inside 9-bit codes",
     );
+    // And it has to reach the *end* of the width ladder and the dictionary
+    // reset, which the size assertion above cannot see: a stream that grew to
+    // 10 bits and stopped would satisfy every check so far. Walking the same
+    // bookkeeping the encoder uses is the only way to assert that from the
+    // output alone, and it is measured here rather than described in a comment:
+    // this input takes the width all the way to 12 and resets four times. The
+    // comment that used to sit on the constant-frame test above claimed *that*
+    // stream filled the table and grew the width; it never did, and the decoder
+    // could have got the reset path wrong with every test still green.
+    assert.deepEqual(lzwShape(indices), { maxCodeSize: 12, resets: 4 });
   });
 
   it("writes the header and the trailer the format defines", () => {
