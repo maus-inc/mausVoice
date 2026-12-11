@@ -37,6 +37,7 @@ const RECORDINGS = [
     source: "target/deform",
     output: "docs/assets/pill-window-boundary-recording.gif",
     prefix: "",
+    frames: 96,
     // One in every two frames: the capture runs at 60fps and the motion reads
     // better at 30 than at the double rate a GIF player is asked to trust.
     stride: 2,
@@ -45,31 +46,30 @@ const RECORDINGS = [
     source: "target/edge",
     output: "docs/assets/pill-screen-edge-recording.gif",
     prefix: "edge",
+    frames: 82,
     stride: 2,
   },
 ];
 
-/**
- * Frame files in recording order, ignoring anything the test did not write.
- *
- * A capture directory is not emptied between runs, so a previous run's frames
- * are still there. Frames are numbered from zero in one contiguous run, so the
- * recording is the longest prefix that starts at zero: a leftover frame from an
- * earlier, longer capture can then never be spliced onto the end of a shorter
- * one, which would put a still image from a different gesture into the clip.
- */
-const framesIn = (dir, prefix) => {
-  const present = new Set(
-    readdirSync(dir)
-      .map((name) => name.replace(prefix, ""))
-      .filter((name) => /^\d+\.bgra$/.test(name))
-      .map((name) => Number(name.slice(0, -".bgra".length))),
+/** Require the complete, exact sequence produced by a fresh capture. */
+export const framesIn = (dir, prefix, expected) => {
+  const names = readdirSync(dir).filter((name) => {
+    if (!name.startsWith(prefix)) return false;
+    return /^\d+\.bgra$/.test(name.slice(prefix.length));
+  });
+  const wanted = Array.from(
+    { length: expected },
+    (_, index) => `${prefix}${String(index).padStart(3, "0")}.bgra`,
   );
-  const ordered = [];
-  for (let index = 0; present.has(index); index += 1) {
-    ordered.push(`${prefix}${index}.bgra`);
+  if (
+    names.length !== wanted.length ||
+    wanted.some((name) => !names.includes(name))
+  ) {
+    throw new Error(
+      `incomplete or stale capture in ${dir}: expected ${expected} numbered frames`,
+    );
   }
-  return ordered;
+  return wanted;
 };
 
 /**
@@ -351,7 +351,16 @@ const imageBlock = (indices) => {
  * needs. Written by hand rather than through a library so a re-record is one
  * script and no additional dependency in the workspace.
  */
-export const encodeGif = (frames, { delay = 3 } = {}) => {
+/** Quantize cumulative source time, not each frame independently. */
+export const captureDelays = (count, stride, fps = 60) =>
+  Array.from(
+    { length: count },
+    (_, index) =>
+      Math.round(((index + 1) * stride * 100) / fps) -
+      Math.round((index * stride * 100) / fps),
+  );
+
+export const encodeGif = (frames, { delay = 3, delays } = {}) => {
   const parts = [];
   parts.push(Buffer.from("GIF89a"));
   parts.push(
@@ -387,12 +396,22 @@ export const encodeGif = (frames, { delay = 3 } = {}) => {
       0,
     ]),
   );
-  for (const frame of frames) {
+  for (const [index, frame] of frames.entries()) {
+    const frameDelay = delays?.[index] ?? delay;
     parts.push(
       // Packed 0x04 is disposal method 1, "do not dispose": each frame is a
       // full paint of the canvas, so leaving the previous frame in place is
       // what keeps consecutive frames from flashing the background through.
-      Buffer.from([0x21, 0xf9, 4, 0x04, delay & 0xff, delay >> 8, 0, 0]),
+      Buffer.from([
+        0x21,
+        0xf9,
+        4,
+        0x04,
+        frameDelay & 0xff,
+        frameDelay >> 8,
+        0,
+        0,
+      ]),
     );
     parts.push(imageBlock(frame));
   }
@@ -413,12 +432,7 @@ const main = () => {
   let wrote = 0;
   for (const recording of RECORDINGS) {
     const dir = join(ROOT, recording.source);
-    const names = framesIn(dir, recording.prefix);
-    if (names.length === 0) {
-      throw new Error(
-        `no frames in ${recording.source}; run the capture test named in this file's header first`,
-      );
-    }
+    const names = framesIn(dir, recording.prefix, recording.frames);
     const indices = [];
     names.forEach((name, position) => {
       if (position % recording.stride !== 0) return;
@@ -428,8 +442,8 @@ const main = () => {
     // kept frame stands for `stride` source frames. A fixed delay meant a
     // decimated clip played at the wrong speed: sixty frames became a GIF that
     // ran its sixty-frame gesture in the time of twenty.
-    const delay = Math.round((recording.stride * 100) / 60);
-    const gif = encodeGif(indices, { delay });
+    const delays = captureDelays(indices.length, recording.stride);
+    const gif = encodeGif(indices, { delays });
     const output = join(ROOT, recording.output);
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, gif);

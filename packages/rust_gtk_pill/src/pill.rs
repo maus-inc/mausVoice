@@ -3783,6 +3783,40 @@ mod painted_deformation_tests {
         total / 255.0
     }
 
+    /// Start a recording without retaining frames from a previous, longer run.
+    fn clear_capture_frames(dir: &std::path::Path, prefix: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let number = name
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(".bgra"));
+            if entry.file_type()?.is_file()
+                && number.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capture_cleanup_removes_only_its_numbered_frames() {
+        let dir = std::env::temp_dir().join(format!("maus-capture-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["000.bgra", "096.bgra", "edge000.bgra", "notes.txt"] {
+            std::fs::write(dir.join(name), b"old").unwrap();
+        }
+        clear_capture_frames(&dir, "").unwrap();
+        assert!(!dir.join("000.bgra").exists());
+        assert!(!dir.join("096.bgra").exists());
+        assert!(dir.join("edge000.bgra").exists());
+        assert!(dir.join("notes.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Writes one painted frame to `PILL_CAPTURE_DIR` so the deformation can be
     /// looked at without a compositor.
     ///
@@ -3974,6 +4008,9 @@ mod painted_deformation_tests {
     /// test does nothing.
     #[test]
     fn record_the_deformation() {
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "").expect("clear window capture");
+        }
         // This runs whether or not a capture directory is set: `dump` writes nothing
         // when `PILL_CAPTURE_DIR` is unset, but the timeline and its assertions are
         // the gate. An earlier version returned early here, so CI validated nothing
@@ -4692,9 +4729,10 @@ mod painted_deformation_tests {
     /// from the other.
     #[test]
     fn record_the_screen_edge_press() {
-        if std::env::var_os("PILL_CAPTURE_DIR").is_none() {
+        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
             return;
-        }
+        };
+        clear_capture_frames(std::path::Path::new(&dir), "edge").expect("clear edge capture");
         use rust_pill_shared::boundary::{
             compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
         };

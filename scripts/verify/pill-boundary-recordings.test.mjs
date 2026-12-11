@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CAPTURE_HEIGHT,
   CAPTURE_WIDTH,
+  captureDelays,
   encodeGif,
+  framesIn,
   lzwCompress,
   lzwDecompress,
   PAPER,
@@ -116,6 +121,41 @@ describe("pill boundary recordings", () => {
     // stream filled the table and grew the width; it never did, and the decoder
     // could have got the reset path wrong with every test still green.
     assert.deepEqual(lzwShape(indices), { maxCodeSize: 12, resets: 4 });
+  });
+
+  it("rejects missing and stale numbered frames instead of mixing captures", () => {
+    const dir = mkdtempSync(join(tmpdir(), "maus-recording-"));
+    try {
+      for (const name of ["000.bgra", "001.bgra", "edge000.bgra"]) {
+        writeFileSync(join(dir, name), "");
+      }
+      assert.deepEqual(framesIn(dir, "", 2), ["000.bgra", "001.bgra"]);
+      assert.throws(() => framesIn(dir, "", 3), /incomplete or stale/);
+      writeFileSync(join(dir, "002.bgra"), "old");
+      assert.throws(() => framesIn(dir, "", 2), /incomplete or stale/);
+      assert.deepEqual(framesIn(dir, "edge", 1), ["edge000.bgra"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves the duration of a decimated 60 Hz capture in the GIF", () => {
+    const delays = captureDelays(48, 2);
+    assert.deepEqual(delays.slice(0, 3), [3, 4, 3]);
+    assert.equal(
+      delays.reduce((sum, value) => sum + value, 0),
+      160,
+    );
+    const frame = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT, 0);
+    const gif = encodeGif([frame, frame, frame], { delays });
+    const marker = Buffer.from([0x21, 0xf9, 4, 4]);
+    const written = [];
+    let at = 0;
+    while ((at = gif.indexOf(marker, at)) !== -1) {
+      written.push(gif.readUInt16LE(at + 4));
+      at += marker.length;
+    }
+    assert.deepEqual(written, [3, 4, 3]);
   });
 
   it("writes the header and the trailer the format defines", () => {
