@@ -2130,8 +2130,10 @@ fn probe_meets_bounds(probe: (f64, f64, f64, f64), bounds: CGRect) -> bool {
 /// a point taken from the frame alone would name a window the pill is not over.
 ///
 /// The list is ordered front to back, so the first ordinary window meeting the probe
-/// is the one on top. Windows in a non-zero layer, any window of this process, and
-/// entries whose bounds cannot be read are skipped.
+/// is the one on top. Windows in a non-zero layer, the pill's own window, and entries
+/// whose bounds cannot be read are skipped. The exclusion is by window id rather than
+/// by owner process: the pill runs inside the desktop process, so a pid test also threw
+/// away the settings window, which is a surface a person can meet.
 ///
 /// `probe` is the pill widened by the approach band, not the single point it used to
 /// be -- see the caller. A point only ever returned a window the pill already sat
@@ -2145,6 +2147,7 @@ fn probe_meets_bounds(probe: (f64, f64, f64, f64), bounds: CGRect) -> bool {
 unsafe fn foreground_window_at(
     probe: (f64, f64, f64, f64),
     pill: rust_pill_shared::edge::MonitorRect,
+    own_window: i32,
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
     let (probe_x, probe_y, probe_w, probe_h) = probe;
     if !probe_x.is_finite() || !probe_y.is_finite() || !probe_w.is_finite() || !probe_h.is_finite()
@@ -2162,7 +2165,7 @@ unsafe fn foreground_window_at(
     }
     // The probe arrives already in the window list's top-down screen space, so it is
     // used as-is. Adding the window frame back in here would offset it twice.
-    let own_pid = std::process::id() as i32;
+
     let mut found = None;
     let count = unsafe { CFArrayGetCount(list) };
     for index in 0..count {
@@ -2173,7 +2176,8 @@ unsafe fn foreground_window_at(
         if !is_boundary_window(
             unsafe { window_layer(dict) },
             unsafe { window_owner(dict) },
-            own_pid,
+            unsafe { window_number(dict) },
+            own_window,
         ) {
             continue;
         }
@@ -2241,8 +2245,13 @@ unsafe fn number_at(dict: id, key: *const c_void) -> Option<i32> {
 /// Screen-sized windows are not rejected here. A maximised window legitimately spans
 /// the monitor on one axis, and the desktop is rejected by owner name through
 /// [`DESKTOP_OWNER_NAMES`] rather than by extent.
-fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
-    layer == NORMAL_WINDOW_LAYER && owner > 0 && owner != own_pid
+fn is_boundary_window(layer: i32, owner: i32, number: i32, own_window: i32) -> bool {
+    // The pill's own window is excluded by number, not by owner process. The pill runs
+    // inside the desktop process, so excluding its pid excluded every window mausVoice
+    // owns -- including the settings window, which sits on the desktop like any other
+    // application window and is a surface a person can genuinely push the pill against.
+    // A window-id exclusion names the one window that must not meet itself.
+    layer == NORMAL_WINDOW_LAYER && owner > 0 && number != own_window
 }
 
 /// Window-owner names that belong to the desktop rather than to an application.
@@ -2291,6 +2300,13 @@ unsafe fn window_layer(dict: id) -> i32 {
 
 unsafe fn window_owner(dict: id) -> i32 {
     unsafe { number_at(dict, kCGWindowOwnerPID) }.unwrap_or(-1)
+}
+
+/// The window's own server id, which names one window rather than a process.
+///
+/// `-1` when the entry carries none, which no real window id can be.
+unsafe fn window_number(dict: id) -> i32 {
+    unsafe { number_at(dict, kCGWindowNumber) }.unwrap_or(-1)
 }
 
 /// The window's bounds, or `None` when the entry carries none this call can
@@ -2403,9 +2419,15 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             // reduced-motion branch was fixed for. This is also why the walk is not
             // skipped under the preference: it is the measurement being kept, and
             // `calm()` is what decides how much of it becomes geometry.
+            // The pill's own window number, asked of AppKit once per walk.
+            // `-[NSWindow windowNumber]` answers the same id `kCGWindowNumber` carries,
+            // so the window the list reports for the pill is the one skipped -- and no
+            // other window of this process is. Negative is AppKit's "not on screen",
+            // which no list entry matches, so the exclusion simply does nothing then.
+            let own_window: i32 = msg_send![window, windowNumber];
             let contact = rust_pill_shared::boundary::window_contact(
                 pill_rect,
-                foreground_window_at(probe, pill_rect),
+                foreground_window_at(probe, pill_rect, own_window),
                 monitor,
             );
             // Recorded from the rect the walk actually measured against, not read from
@@ -4480,13 +4502,13 @@ mod typing_geometry_tests {
 
     #[test]
     fn only_layer_zero_application_windows_are_boundaries() {
-        const OWN: i32 = 4242;
+        const PILL: i32 = 77;
         // Ordinary application window.
-        assert!(is_boundary_window(0, 900, OWN));
+        assert!(is_boundary_window(0, 900, 4242, PILL));
         // Menu bar (`NSMainMenuWindowLevel`), the Dock, a floating panel, the
         // wallpaper -- all real windows, none of them an edge to meet.
         for layer in [-1, 1, 20, 25, -2147483623] {
-            assert!(!is_boundary_window(layer, 900, OWN), "layer {layer}");
+            assert!(!is_boundary_window(layer, 900, 4242, PILL), "layer {layer}");
         }
     }
 
@@ -4515,12 +4537,19 @@ mod typing_geometry_tests {
     #[test]
     fn a_pill_window_and_an_unattributable_entry_are_not_boundaries() {
         const OWN: i32 = 4242;
-        // The pill's own process: measuring it would make the pill meet itself.
-        assert!(!is_boundary_window(0, OWN, OWN));
+        const PILL: i32 = 77;
+        const SETTINGS: i32 = 78;
+        // The pill's own window: measuring it would make the pill meet itself.
+        assert!(!is_boundary_window(0, OWN, PILL, PILL));
         // `window_owner` answers -1 when the entry carries no owner pid; an entry
         // that cannot be attributed to an application is not one to deform against.
-        assert!(!is_boundary_window(0, -1, OWN));
-        assert!(!is_boundary_window(0, 0, OWN));
+        assert!(!is_boundary_window(0, -1, PILL, PILL));
+        assert!(!is_boundary_window(0, 0, PILL, PILL));
+        // But another window from this same process is an ordinary window. The pill
+        // runs inside the desktop process, so excluding its pid also threw away the
+        // settings window -- a surface a person can push the pill against, and one that
+        // stopped responding the moment the pill window was excluded by process.
+        assert!(is_boundary_window(0, OWN, SETTINGS, PILL));
     }
 
     #[test]
