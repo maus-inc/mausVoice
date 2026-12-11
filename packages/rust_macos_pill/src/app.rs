@@ -2127,6 +2127,7 @@ extern "C" {
     /// every use, and that cast is exactly what a real type error hides behind:
     /// an `id` that was not a `CFString` would have compiled just as silently.
     static kCGWindowOwnerPID: *const c_void;
+    static kCGWindowNumber: *const c_void;
     static kCGWindowLayer: *const c_void;
     static kCGWindowBounds: *const c_void;
     static kCGWindowOwnerName: *const c_void;

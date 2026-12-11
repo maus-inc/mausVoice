@@ -286,9 +286,6 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x / s - ox;
     let y = y / s - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
-
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }

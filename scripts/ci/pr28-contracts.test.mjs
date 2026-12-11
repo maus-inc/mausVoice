@@ -5532,6 +5532,27 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("declares the CoreGraphics window-number key used by the macOS window walk", () => {
+    const app = readRaw(pathOf.get("macApp"));
+    const coreGraphics = [
+      ...app.matchAll(
+        /#\[link\(name = "CoreGraphics", kind = "framework"\)\]\s*extern "C"\s*\{([^}]*)\}/g,
+      ),
+    ];
+    assert.ok(
+      coreGraphics.some((block) =>
+        /^\s*static\s+kCGWindowNumber\s*:\s*\*const\s+c_void\s*;/m.test(
+          block[1],
+        ),
+      ),
+      "macApp: the window-number key must be declared in a CoreGraphics extern block",
+    );
+    assert.match(
+      codeOf("macApp", "unsafe fn window_number("),
+      /number_at\(dict,\s*kCGWindowNumber\)/,
+    );
+  });
+
   it("measures parked edge pressure against the arrangement that exists now", () => {
     // The parked edge mask used to be written only by an *active-drag* placement, so the
     // mask described the arrangement the last drag ended in and it stayed that way for
