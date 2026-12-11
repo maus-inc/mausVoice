@@ -1,7 +1,12 @@
+import { getIntl } from "../i18n/intl";
+
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 /** A short human size for backup file and archive totals. */
-export const formatBytes = (bytes: number): string => {
+export const formatBytes = (
+  bytes: number,
+  locale = getIntl().locale,
+): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   let value = bytes;
   let unitIndex = 0;
@@ -15,5 +20,9 @@ export const formatBytes = (bytes: number): string => {
     unitIndex += 1;
     digits = value >= 100 || unitIndex === 0 ? 0 : 1;
   }
-  return `${value.toFixed(digits)} ${UNITS[unitIndex]}`;
+  const formatted = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+  return `${formatted} ${UNITS[unitIndex]}`;
 };

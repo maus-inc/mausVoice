@@ -64,16 +64,12 @@ const applyBrowserState = (
 };
 
 const recordApplied = async (state: RestoreProgress): Promise<void> => {
-  try {
-    // Record the commit point in the browser snapshot before the native marker
-    // changes. A restart then agrees with the native side about which state is
-    // live, whether it happens before or after the marker write.
-    markBrowserStateRecoveryCommitted();
-    await getBackupRepo().markRestoreApplied();
-    state.markApplied = true;
-  } catch (error) {
-    getLogger().error("Failed to record the applied restore", error);
-  }
+  // Record the commit point in the browser snapshot before the native marker
+  // changes. A restart then agrees with the native side about which state is
+  // live, whether it happens before or after the marker write.
+  markBrowserStateRecoveryCommitted();
+  await getBackupRepo().markRestoreApplied();
+  state.markApplied = true;
 };
 
 const abortProfile = async (): Promise<{ ok: boolean; error?: unknown }> => {
@@ -115,6 +111,14 @@ const handleBrowserAppliedFailure = async (
 ): Promise<RestoreBackupOutcome> => {
   const abort = await abortProfile();
   if (!abort.ok) {
+    try {
+      markBrowserStateRecoveryPending();
+    } catch (markError) {
+      getLogger().error(
+        "Failed to keep the browser-state recovery snapshot",
+        markError,
+      );
+    }
     return {
       status: "failed",
       reason: RESTORED_NOT_FINISHED,

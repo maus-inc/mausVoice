@@ -1645,12 +1645,15 @@ class PreviewRuntime {
 
   private async createPreviewBackup(args: WireRecord): Promise<unknown> {
     this.backupCancelled = false;
+    const request = asRecord(args.request ?? {});
+    const includeModels = request.includeModels !== false;
     await this.runPreviewBackupStages(
       "backup_create",
-      PREVIEW_BACKUP_CREATE_STAGES,
+      includeModels
+        ? PREVIEW_BACKUP_CREATE_STAGES
+        : PREVIEW_BACKUP_CREATE_STAGES.filter(([stage]) => stage !== "models"),
       "The backup was cancelled.",
     );
-    const request = asRecord(args.request ?? {});
     return {
       path:
         typeof request.destination === "string"
@@ -1658,7 +1661,7 @@ class PreviewRuntime {
           : PREVIEW_BACKUP_ARCHIVE_PATH,
       sizeBytes: 1_284_112_384,
       counts: PREVIEW_BACKUP_COUNTS,
-      included: PREVIEW_BACKUP_INCLUDED,
+      included: { ...PREVIEW_BACKUP_INCLUDED, models: includeModels },
       warnings: ["2 recordings could not be found and were skipped."],
     };
   }

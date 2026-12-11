@@ -10,4 +10,9 @@ describe("formatBytes", () => {
     expect(formatBytes(12 * 1024 * 1024)).toBe("12.0 MB");
     expect(formatBytes(3 * 1024 * 1024 * 1024)).toBe("3.0 GB");
   });
+
+  it("follows the active locale's decimal separator", () => {
+    expect(formatBytes(1536, "de-DE")).toBe("1,5 KB");
+    expect(formatBytes(1536, "en-US")).toBe("1.5 KB");
+  });
 });

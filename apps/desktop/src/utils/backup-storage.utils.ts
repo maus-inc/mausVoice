@@ -30,6 +30,21 @@ const EXCLUDED_KEYS = new Set([
 const isExcluded = (key: string): boolean =>
   EXCLUDED_KEYS.has(key) || key.startsWith("mp_") || key.startsWith("__mpq_");
 
+export type BackupValidationCode =
+  | "store-invalid-json"
+  | "store-not-object"
+  | "settings-invalid-json"
+  | "settings-not-object"
+  | "settings-non-text"
+  | "settings-unexpected-key";
+
+export class BackupValidationError extends Error {
+  constructor(readonly code: BackupValidationCode) {
+    super(code);
+    this.name = "BackupValidationError";
+  }
+}
+
 export class BackupStorageReadError extends Error {
   constructor(
     readonly field: "preferences" | "settings",
@@ -74,21 +89,31 @@ export const readApplicationStorage = (): string | null => {
 };
 
 const parsePersistedState = (raw: string): void => {
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BackupValidationError("store-invalid-json");
+  }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("The restored store is not an object.");
+    throw new BackupValidationError("store-not-object");
   }
 };
 
 const parseObject = (raw: string): Record<string, string> => {
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BackupValidationError("settings-invalid-json");
+  }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("The restored settings are not an object.");
+    throw new BackupValidationError("settings-not-object");
   }
   const result: Record<string, string> = Object.create(null);
   for (const [key, value] of Object.entries(parsed)) {
     if (typeof value !== "string") {
-      throw new TypeError("The restored settings contain a non-text value.");
+      throw new BackupValidationError("settings-non-text");
     }
     result[key] = value;
   }
@@ -344,7 +369,7 @@ const validateRestoredBrowserState = (input: {
       : {};
   for (const key of Object.keys(entries)) {
     if (isExcluded(key) || !isAppOwnedStorageKey(key)) {
-      throw new Error("The restored settings contain an unexpected key.");
+      throw new BackupValidationError("settings-unexpected-key");
     }
   }
   return entries;

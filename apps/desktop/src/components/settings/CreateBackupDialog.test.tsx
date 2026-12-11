@@ -114,6 +114,19 @@ describe("CreateBackupDialog", () => {
     });
   };
 
+  it("bounds the password fields at the native character limit", () => {
+    openDialog();
+    render();
+
+    const passwords = document.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    expect(passwords).toHaveLength(2);
+    for (const input of passwords) {
+      expect(input.maxLength).toBe(1024);
+    }
+  });
+
   it("requires a destination and matching passwords before creating", async () => {
     mocks.invoke.mockImplementation((command: string) =>
       command === "backup_pick_destination"

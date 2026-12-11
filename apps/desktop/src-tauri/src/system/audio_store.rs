@@ -202,6 +202,17 @@ pub(crate) fn open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Re
     )?))
 }
 
+/// Open one file below `parent` without following a link at the leaf.
+pub(crate) fn open_file_no_follow(
+    parent: &Dir,
+    name: impl AsRef<Path>,
+) -> io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let target = parent.open_with(name, &options)?;
+    into_proved_std_file(target, false, "read")
+}
+
 /// Create `name` under `parent` if it is absent, then open it link-free. The
 /// post-open check is the one that matters: a component that was replaced with
 /// a link between the `create_dir` and the `open` — or one that was already

@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose, Engine as _};
@@ -108,13 +108,12 @@ impl StorageRepo {
         };
         let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
         let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .follow(FollowSymlinks::No);
+        options.write(true).create(true).follow(FollowSymlinks::No);
         let target = dir.open_with(name, &options)?;
-        audio_store::into_proved_std_file(target, false, "write")
+        let mut target = audio_store::into_proved_std_file(target, false, "write")?;
+        target.set_len(0)?;
+        target.seek(SeekFrom::Start(0))?;
+        Ok(target)
     }
 
     /// Uploads bytes below the held storage capability, creating parent directories as needed.

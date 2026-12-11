@@ -2,6 +2,7 @@ import { IconButton, InputAdornment, TextField } from "@mui/material";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type Ref } from "react";
 import { useIntl } from "react-intl";
+import { BACKUP_MAX_PASSWORD_LENGTH } from "./backup-dialog.utils";
 
 export type BackupPasswordFieldProps = {
   value: string;
@@ -54,6 +55,7 @@ export const BackupPasswordField = ({
       helperText={helperText}
       error={error}
       slotProps={{
+        htmlInput: { maxLength: BACKUP_MAX_PASSWORD_LENGTH },
         input: {
           endAdornment: (
             <InputAdornment position="end">

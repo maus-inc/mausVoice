@@ -12,14 +12,14 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::{
     app_version, emit_progress, io_context, now_rfc3339, operation_id, platform_name,
-    validate_password, BackupCounts, BackupCountsView, BackupCreateResult, BackupError,
-    BackupManifest, BackupOperationState, BackupResult, DatabaseInfo, EntryRecord,
-    IncludedCategories, MissingRecording, PortableCredential, PortableCredentialIssue,
-    PortableCredentials, RecordingRecord, StagingDir, ASSETS_PREFIX, BACKUP_EXTENSION,
-    BACKUP_FORMAT, BACKUP_FORMAT_VERSION, BACKUP_MIN_RESTORE_VERSION, CREDENTIALS_ENTRY,
-    DATABASE_ENTRY, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY, MANIFEST_ENTRY,
-    MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MAX_SINGLE_ENTRY_BYTES, MAX_UNCOMPRESSED_BYTES,
-    MODELS_PREFIX, RECORDINGS_PREFIX,
+    portable_credential_problem, validate_password, BackupCounts, BackupCountsView,
+    BackupCreateResult, BackupError, BackupManifest, BackupOperationState, BackupResult,
+    DatabaseInfo, EntryRecord, IncludedCategories, MissingRecording, PortableCredential,
+    PortableCredentialIssue, PortableCredentials, RecordingRecord, StagingDir, ASSETS_PREFIX,
+    BACKUP_EXTENSION, BACKUP_FORMAT, BACKUP_FORMAT_VERSION, BACKUP_MIN_RESTORE_VERSION,
+    CREDENTIALS_ENTRY, DATABASE_ENTRY, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
+    MANIFEST_ENTRY, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MAX_SINGLE_ENTRY_BYTES,
+    MAX_UNCOMPRESSED_BYTES, MODELS_PREFIX, RECORDINGS_PREFIX,
 };
 use crate::db::local_data_write_gate;
 use crate::domain::{ApiKeyCredentialIssue, ApiKeyCredentialStatus};
@@ -54,6 +54,7 @@ struct PlannedEntry {
 
 enum EntrySource {
     File(PathBuf),
+    FileHandle { file: std::fs::File, size: u64 },
     ManagedAudio(OsString),
     ManagedStorage(PathBuf),
     Bytes(Vec<u8>),
@@ -65,6 +66,7 @@ struct ProgressEmitter {
     stage: String,
     processed: u64,
     total: u64,
+    next_report: u64,
 }
 
 impl ProgressEmitter {
@@ -81,6 +83,9 @@ impl ProgressEmitter {
 
     fn report(&mut self, processed: u64) {
         self.processed = processed;
+        if processed < self.next_report && processed < self.total {
+            return;
+        }
         emit_progress(
             &self.app,
             &self.operation,
@@ -88,6 +93,7 @@ impl ProgressEmitter {
             self.processed,
             self.total,
         );
+        self.next_report = processed.saturating_add(super::archive::PROGRESS_STEP_BYTES);
     }
 }
 
@@ -100,6 +106,13 @@ pub async fn create_backup(
     let _guard = state.begin("create")?;
     validate_password(&request.password)?;
     let destination = normalize_destination(&request.destination)?;
+    let selected = Path::new(request.destination.trim());
+    if selected != destination.as_path() && destination.exists() {
+        return Err(BackupError::InvalidInput(
+            "A backup already exists at the .mvbackup path for that name. Choose another name so the existing file is not replaced without confirmation."
+                .to_string(),
+        ));
+    }
     if super::restore::has_pending_restore(app)? {
         return Err(BackupError::Busy(
             "A restored profile is still waiting to finish. Restart mausVoice before creating a backup."
@@ -392,6 +405,20 @@ async fn collect_credentials(pool: &SqlitePool) -> BackupResult<PortableCredenti
         );
         match (inspection.status, inspection.key_full) {
             (ApiKeyCredentialStatus::Usable, Some(secret)) => {
+                if let Some(reason) = portable_credential_problem(
+                    &provider,
+                    base_url.as_deref(),
+                    azure_region.as_deref(),
+                    &secret,
+                ) {
+                    unrecoverable.push(PortableCredentialIssue {
+                        id,
+                        name,
+                        provider,
+                        reason: reason.to_string(),
+                    });
+                    continue;
+                }
                 credentials.push(PortableCredential {
                     id,
                     name,
@@ -544,20 +571,14 @@ fn normalized_asset_path(relative: &str) -> Option<String> {
         .then_some(normalized)
 }
 
-fn validate_entries(
-    app: &AppHandle,
-    entries: &[PlannedEntry],
-) -> BackupResult<(u64, cap_std::fs::Dir, StorageRepo)> {
-    let managed_audio = audio_store::open_managed_audio_dir(app)
-        .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
-    let storage = StorageRepo::new(app)
-        .map_err(|error| io_context("Could not open the managed assets folder", error))?;
+fn validate_portable_entry_names(entries: &[PlannedEntry]) -> BackupResult<()> {
     if entries.len() > MAX_ARCHIVE_ENTRIES {
         return Err(BackupError::Unsupported(
             "This profile has more files than the backup format supports.".to_string(),
         ));
     }
-    let mut seen_folded = HashSet::new();
+    let mut seen_files = HashSet::new();
+    let mut seen_directories = HashSet::new();
     for entry in entries {
         if super::validate_entry_path(&entry.entry_path).is_err() {
             return Err(BackupError::Unsupported(format!(
@@ -565,13 +586,41 @@ fn validate_entries(
                 entry.entry_path
             )));
         }
-        if !seen_folded.insert(folded_entry_key(&entry.entry_path)) {
+        let key = folded_entry_key(&entry.entry_path);
+        let components: Vec<&str> = key.split('/').collect();
+        let mut prefix = String::new();
+        for component in components.iter().take(components.len().saturating_sub(1)) {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(component);
+            if seen_files.contains(&prefix) {
+                return Err(BackupError::Unsupported(format!(
+                    "A file and a folder in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {}",
+                    entry.entry_path
+                )));
+            }
+            seen_directories.insert(prefix.clone());
+        }
+        if seen_directories.contains(&key) || !seen_files.insert(key) {
             return Err(BackupError::Unsupported(format!(
                 "Two files in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {}",
                 entry.entry_path
             )));
         }
     }
+    Ok(())
+}
+
+fn validate_entries(
+    app: &AppHandle,
+    entries: &[PlannedEntry],
+) -> BackupResult<(u64, cap_std::fs::Dir, StorageRepo)> {
+    validate_portable_entry_names(entries)?;
+    let managed_audio = audio_store::open_managed_audio_dir(app)
+        .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
+    let storage = StorageRepo::new(app)
+        .map_err(|error| io_context("Could not open the managed assets folder", error))?;
     let mut total = 0u64;
     for entry in entries {
         let size = entry_size(entry, &managed_audio, &storage);
@@ -597,6 +646,7 @@ fn entry_size(
 ) -> u64 {
     match &entry.source {
         EntrySource::File(path) => std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
+        EntrySource::FileHandle { size, .. } => *size,
         EntrySource::ManagedAudio(name) => {
             audio_store::managed_file_size(managed_audio, name).unwrap_or(0)
         }
@@ -641,6 +691,14 @@ fn write_entries(
                 let base = emitter.processed;
                 let mut report = |processed: u64| emitter.report(base + processed);
                 super::archive::copy_into_zip(path, zip, &cancelled, &mut report)?
+            }
+            EntrySource::FileHandle { file, .. } => {
+                let base = emitter.processed;
+                let mut report = |processed: u64| emitter.report(base + processed);
+                let file = file
+                    .try_clone()
+                    .map_err(|error| io_context("Could not read a model file", error))?;
+                super::archive::copy_reader_into_zip(file, zip, &cancelled, &mut report)?
             }
             EntrySource::ManagedAudio(name) => {
                 let file = audio_store::open_managed_file_for_read(managed_audio, name)
@@ -806,7 +864,7 @@ fn finalize_archive(
         ));
     }
     let _ = std::fs::remove_file(&verify_path);
-    if let Err(error) = state.check_cancelled() {
+    if let Err(error) = state.check_cancelled().and_then(|_| state.begin_commit()) {
         let _ = std::fs::remove_file(&temp_destination);
         return Err(error);
     }
@@ -863,6 +921,7 @@ fn write_archive(
         stage: "preparing".to_string(),
         processed: 0,
         total,
+        next_report: super::archive::PROGRESS_STEP_BYTES,
     };
     let (written, recording_records) = write_entries(
         &entries,
@@ -1022,20 +1081,29 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
 }
 
 fn collect_models(app: &AppHandle) -> BackupResult<Vec<PlannedEntry>> {
-    let root = paths::models_dir(app)
+    let root = paths::models_dir_path(app)
         .map_err(|error| io_context("Could not resolve the models folder", error))?;
+    let parent = root
+        .parent()
+        .ok_or_else(|| BackupError::Io("The models folder has no parent folder.".to_string()))?;
+    let parent_dir = cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())
+        .map_err(|error| io_context("Could not open the models parent folder", error))?;
+    let models_dir =
+        match audio_store::open_dir_no_follow(&parent_dir, root.file_name().unwrap_or_default()) {
+            Ok(dir) => dir,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io_context("Could not open the models folder", error)),
+        };
     let mut entries = Vec::new();
-    let read_dir = match std::fs::read_dir(&root) {
-        Ok(read_dir) => read_dir,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
-        Err(error) => return Err(io_context("Could not list the models folder", error)),
-    };
-    for entry in read_dir {
+    for entry in models_dir
+        .entries()
+        .map_err(|error| io_context("Could not list the models folder", error))?
+    {
         let entry = entry.map_err(|error| io_context("Could not list the models folder", error))?;
         let file_type = entry
             .file_type()
             .map_err(|error| io_context("Could not inspect a model file", error))?;
-        if file_type.is_symlink() || !file_type.is_file() {
+        if !file_type.is_file() {
             continue;
         }
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
@@ -1048,9 +1116,15 @@ fn collect_models(app: &AppHandle) -> BackupResult<Vec<PlannedEntry>> {
         if lower.ends_with(".download") || lower.ends_with(".part") || lower.ends_with(".tmp") {
             continue;
         }
+        let file = audio_store::open_file_no_follow(&models_dir, &name)
+            .map_err(|error| io_context("Could not read a model file", error))?;
+        let size = file
+            .metadata()
+            .map_err(|error| io_context("Could not inspect a model file", error))?
+            .len();
         entries.push(PlannedEntry {
             entry_path: format!("{MODELS_PREFIX}{name}"),
-            source: EntrySource::File(entry.path()),
+            source: EntrySource::FileHandle { file, size },
             compress: false,
             recording_id: None,
         });
@@ -1064,17 +1138,13 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
     let parent = destination.parent().ok_or_else(|| {
         BackupError::InvalidInput("The backup destination has no parent folder.".to_string())
     })?;
-    let name = destination
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("backup");
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     Ok(parent.join(format!(
-        ".{name}.part-{}-{stamp}-{sequence}",
+        ".mausvoice-backup-{}-{stamp}-{sequence}.part",
         std::process::id()
     )))
 }
@@ -1082,8 +1152,46 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
 #[cfg(not(target_os = "windows"))]
 #[cfg(test)]
 mod tests {
-    use super::{folded_entry_key, normalize_destination, normalized_asset_path};
-    use crate::system::backup::replace_file;
+    use super::{
+        folded_entry_key, normalize_destination, normalized_asset_path, temporary_destination,
+        validate_portable_entry_names, EntrySource, PlannedEntry,
+    };
+    use crate::system::backup::{replace_file, BackupError};
+
+    #[test]
+    fn temporary_name_does_not_reuse_the_destination_basename() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join(format!("{}.mvbackup", "a".repeat(250)));
+        let temporary = temporary_destination(&destination).unwrap();
+        assert_eq!(temporary.parent(), Some(dir.path()));
+        let name = temporary.file_name().unwrap().to_string_lossy();
+        assert!(name.len() < 100, "{name}");
+    }
+
+    #[test]
+    fn rejects_a_file_that_also_appears_as_a_folder() {
+        let entries = vec![
+            PlannedEntry {
+                entry_path: "assets/Theme".to_string(),
+                source: EntrySource::Bytes(Vec::new()),
+                compress: false,
+                recording_id: None,
+            },
+            PlannedEntry {
+                entry_path: "assets/theme/logo.png".to_string(),
+                source: EntrySource::Bytes(Vec::new()),
+                compress: false,
+                recording_id: None,
+            },
+        ];
+        match validate_portable_entry_names(&entries) {
+            Err(BackupError::Unsupported(message)) => {
+                assert!(message.contains("file and a folder"), "{message}");
+            }
+            Err(other) => panic!("expected a portable-name rejection, got {other:?}"),
+            Ok(()) => panic!("expected a portable-name rejection"),
+        }
+    }
 
     #[test]
     fn destination_gains_the_backup_extension_when_missing() {

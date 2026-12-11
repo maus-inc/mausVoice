@@ -86,22 +86,34 @@ export const storeRestoreCredentialNotice = (issues: string[]): void => {
   }
 };
 
-const readRestoreCredentialNotice = (): string[] => {
-  if (typeof localStorage === "undefined") return [];
+type RestoreCredentialNotice = { issues: string[]; raw: string | null };
+
+const readRestoreCredentialNotice = (): RestoreCredentialNotice => {
+  if (typeof localStorage === "undefined") return { issues: [], raw: null };
   try {
     const raw = localStorage.getItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) return { issues: [], raw: null };
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((issue): issue is string => typeof issue === "string");
+    if (!Array.isArray(parsed)) return { issues: [], raw: null };
+    return {
+      issues: parsed.filter(
+        (issue): issue is string => typeof issue === "string",
+      ),
+      raw,
+    };
   } catch (error) {
     getLogger().error("Failed to read the restore credential notice", error);
-    return [];
+    return { issues: [], raw: null };
   }
 };
 
-const clearRestoreCredentialNotice = (): void => {
+const clearRestoreCredentialNotice = (expected: string | null): void => {
   try {
+    if (
+      localStorage.getItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY) !== expected
+    ) {
+      return;
+    }
     localStorage.removeItem(RESTORE_CREDENTIAL_NOTICE_STORAGE_KEY);
   } catch (error) {
     getLogger().error("Failed to clear the restore credential notice", error);
@@ -109,7 +121,7 @@ const clearRestoreCredentialNotice = (): void => {
 };
 
 const showRestoreCredentialNotice = (): void => {
-  const issues = readRestoreCredentialNotice();
+  const { issues, raw } = readRestoreCredentialNotice();
   if (issues.length === 0) return;
   void showToast({
     message: getIntl().formatMessage(
@@ -122,7 +134,7 @@ const showRestoreCredentialNotice = (): void => {
     toastType: "error",
     duration: 10_000,
   })
-    .then(clearRestoreCredentialNotice)
+    .then(() => clearRestoreCredentialNotice(raw))
     .catch((error) => {
       getLogger().error("Failed to show the restore credential notice", error);
     });
@@ -182,6 +194,7 @@ const finishBrowserState = (outcome: string): boolean => {
           markError,
         );
       }
+      showRestartRequired();
     }
   }
   return reload;

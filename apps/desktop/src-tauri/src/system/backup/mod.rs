@@ -15,12 +15,14 @@ pub mod restore;
 
 pub use restore::recover_interrupted_restore;
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::system::crypto::{credential_metadata_is_valid, provider_allows_empty_key};
 
 pub const BACKUP_FORMAT: &str = "mausvoice-backup";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
@@ -324,7 +326,6 @@ const OPERATION_CANCELLING: u8 = 4;
 #[derive(Default)]
 pub struct BackupOperationState {
     phase: AtomicU8,
-    cancelled: AtomicBool,
     operation: AtomicU64,
 }
 
@@ -349,7 +350,6 @@ impl BackupOperationState {
             .map_err(|_| {
                 BackupError::Busy("Another backup or restore is already running.".to_string())
             })?;
-        self.cancelled.store(false, Ordering::Release);
         self.operation.fetch_add(1, Ordering::AcqRel);
         self.phase.store(OPERATION_RUNNING, Ordering::Release);
         Ok(BackupOperationGuard { state: self })
@@ -362,19 +362,14 @@ impl BackupOperationState {
             Ordering::AcqRel,
             Ordering::Acquire,
         ) {
-            Ok(_) => {
-                self.cancelled.store(true, Ordering::Release);
-                true
-            }
+            Ok(_) => true,
             Err(OPERATION_CANCELLING) => true,
             Err(_) => false,
         }
     }
 
     pub fn check_cancelled(&self) -> BackupResult<()> {
-        if self.cancelled.load(Ordering::Acquire)
-            || self.phase.load(Ordering::Acquire) == OPERATION_CANCELLING
-        {
+        if self.phase.load(Ordering::Acquire) == OPERATION_CANCELLING {
             return Err(BackupError::Cancelled);
         }
         Ok(())
@@ -405,7 +400,6 @@ impl BackupOperationState {
 
 impl Drop for BackupOperationGuard<'_> {
     fn drop(&mut self) {
-        self.state.cancelled.store(false, Ordering::Release);
         self.state.phase.store(OPERATION_IDLE, Ordering::Release);
     }
 }
@@ -435,6 +429,63 @@ pub static BACKUP_OPERATION: std::sync::LazyLock<BackupOperationState> =
 
 pub fn operation_id(state: &BackupOperationState) -> String {
     state.id().to_string()
+}
+
+/// A stored credential that restore would refuse is reported at creation time,
+/// so a backup never promises a key it cannot install.
+pub(crate) fn portable_credential_problem(
+    provider: &str,
+    base_url: Option<&str>,
+    azure_region: Option<&str>,
+    secret: &str,
+) -> Option<&'static str> {
+    let provider = provider.trim();
+    if provider.is_empty() || provider.len() > 128 || provider.chars().any(char::is_control) {
+        return Some("The stored key has invalid metadata.");
+    }
+    let base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
+    if base_url.is_some_and(|url| url.len() > 2048 || url.chars().any(char::is_control)) {
+        return Some("The stored endpoint is not valid.");
+    }
+    let azure_region = azure_region
+        .map(str::trim)
+        .filter(|region| !region.is_empty());
+    if azure_region.is_some_and(|region| region.len() > 128 || region.chars().any(char::is_control))
+    {
+        return Some("The stored Azure region is not valid.");
+    }
+    let empty_key_allowed = secret.is_empty() && provider_allows_empty_key(provider);
+    if secret.is_empty() && !empty_key_allowed {
+        return Some("The stored key has no value.");
+    }
+    if secret.len() > 16_384 || secret.chars().any(char::is_control) || secret.trim() != secret {
+        return Some("The stored key has an invalid value.");
+    }
+    if !credential_metadata_is_valid(provider, base_url, azure_region) {
+        return Some("The stored endpoint is not valid.");
+    }
+    None
+}
+
+/// A rename is durable only after the parent directory entry is synced on
+/// Unix. Windows already asks for write-through in `replace_file`.
+pub fn sync_parent_dir(path: &Path) -> BackupResult<()> {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().ok_or_else(|| {
+            BackupError::Io("The published file has no parent folder.".to_string())
+        })?;
+        let directory = std::fs::File::open(parent)
+            .map_err(|error| io_context("Could not open the parent folder", error))?;
+        directory
+            .sync_all()
+            .map_err(|error| io_context("Could not flush the parent folder", error))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }
 
 pub fn validate_password(password: &str) -> BackupResult<()> {
@@ -602,6 +653,9 @@ pub fn is_safe_component(component: &str) -> bool {
         || component.contains('\\')
         || component.contains('\0')
         || component.contains(':')
+        || component
+            .chars()
+            .any(|character| matches!(character, '<' | '>' | '"' | '|' | '?' | '*'))
         || component.len() > 255
         || component.ends_with('.')
         || component.ends_with(' ')
@@ -616,10 +670,14 @@ pub fn is_safe_component(component: &str) -> bool {
         .next()
         .unwrap_or_default()
         .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$" | "CONIN$" | "CONOUT$"
+    ) || (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(
+            stem.get(3..),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        );
     !reserved
 }
 
@@ -668,8 +726,9 @@ pub fn validate_entry_path(path: &str) -> BackupResult<Vec<&str>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        frontend_payload_problem, validate_entry_path, validate_password, FRONTEND_STATE_ENTRY,
-        FRONTEND_STORAGE_ENTRY, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
+        frontend_payload_problem, is_safe_component, portable_credential_problem,
+        validate_entry_path, validate_password, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
+        MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
     };
 
     #[test]
@@ -738,6 +797,32 @@ mod tests {
         assert!(validate_password(&"a".repeat(MAX_PASSWORD_CHARS)).is_ok());
         assert!(validate_password(&"a".repeat(MAX_PASSWORD_CHARS + 1)).is_err());
         assert!(validate_password(&"a".repeat(1025)).is_err());
+    }
+
+    #[test]
+    fn portable_names_reject_windows_reserved_characters_and_devices() {
+        assert!(!is_safe_component("invoice?.png"));
+        assert!(!is_safe_component("invoice*.png"));
+        assert!(!is_safe_component("COM¹.txt"));
+        assert!(!is_safe_component("LPT³.log"));
+        assert!(!is_safe_component("CON.txt"));
+        assert!(!is_safe_component("NUL"));
+        assert!(is_safe_component("invoice-2026.png"));
+        assert!(is_safe_component("COM10.txt"));
+    }
+
+    #[test]
+    fn credentials_that_restore_would_refuse_are_reported_at_creation() {
+        let long_url = format!("https://example.test/{}", "a".repeat(2048));
+        assert_eq!(
+            portable_credential_problem("openai", Some(&long_url), None, "sk-test"),
+            Some("The stored endpoint is not valid.")
+        );
+        assert_eq!(
+            portable_credential_problem("openai", None, None, ""),
+            Some("The stored key has no value.")
+        );
+        assert!(portable_credential_problem("openai", None, None, "sk-test").is_none());
     }
 
     #[test]

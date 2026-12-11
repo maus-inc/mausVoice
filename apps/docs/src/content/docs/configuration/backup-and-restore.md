@@ -7,6 +7,20 @@ sidebar:
 
 Open **Settings → Privacy and data → Backup and restore** to create or restore a portable profile. A backup is one file with the `.mvbackup` extension. The file is encrypted with a password you choose, and the same file works on macOS, Windows, and Linux.
 
+## Supported platforms
+
+The same `.mvbackup` file restores on every platform that CI builds and ships an installer for:
+
+| Platform | CI verification |
+| --- | --- |
+| macOS (universal) | `Build Desktop (macOS)` in `.github/workflows/build-desktop.yml` |
+| Windows x64 | `Build Desktop (Windows (x64))` in `.github/workflows/build-desktop.yml` |
+| Windows ARM64 | `Build Desktop (Windows (ARM64))` in `.github/workflows/build-desktop.yml` |
+| Linux x64 | `Build Desktop (Linux (x64))` in `.github/workflows/build-desktop.yml` |
+| Linux ARM64 | `Build Desktop (Linux (ARM64))` in `.github/workflows/build-desktop.yml` |
+
+A platform that has no installer job is not a supported restore target.
+
 ## What a backup contains
 
 A backup carries the local profile:

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use age::secrecy::SecretString;
@@ -16,7 +16,7 @@ use super::{
 
 /// Progress is reported in coarse steps so a multi-gigabyte model backup does
 /// not flood the event channel.
-const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Pin scrypt on both sides. The age default calibrates to about one second on
 /// the writing machine, so a fast machine can pick a factor our reader rejects.
@@ -66,7 +66,10 @@ pub fn encrypt_file(
 ) -> BackupResult<()> {
     let mut source = File::open(input)
         .map_err(|error| io_context("Could not open the archive payload", error))?;
-    let destination = File::create(output)
+    let destination = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
         .map_err(|error| io_context("Could not create the backup file", error))?;
     let mut recipient = age::scrypt::Recipient::new(SecretString::from(password.to_owned()));
     recipient.set_work_factor(SCRYPT_WORK_FACTOR);
@@ -107,9 +110,12 @@ pub fn decrypt_file(
     total: u64,
     cancelled: &dyn Fn() -> bool,
     report: &mut dyn FnMut(u64, u64),
-) -> BackupResult<()> {
+) -> BackupResult<String> {
     let source =
         File::open(input).map_err(|error| io_context("Could not open the backup file", error))?;
+    let mut digest_source = source
+        .try_clone()
+        .map_err(|error| io_context("Could not read the backup file", error))?;
     let decryptor = age::Decryptor::new(std::io::BufReader::new(source)).map_err(|_| {
         BackupError::Unsupported("This file is not a mausVoice backup archive.".to_string())
     })?;
@@ -164,10 +170,28 @@ pub fn decrypt_file(
     destination
         .flush()
         .map_err(|error| io_context("Could not flush the decrypted staging file", error))?;
-    Ok(())
+    digest_source
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| io_context("Could not rewind the backup file", error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        if cancelled() {
+            return Err(BackupError::Cancelled);
+        }
+        let read = digest_source
+            .read(&mut buffer)
+            .map_err(|error| io_context("Could not read the backup file", error))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 pub fn read_manifest(zip_path: &Path) -> BackupResult<BackupManifest> {
+    reject_duplicate_central_names(zip_path)?;
     let file = File::open(zip_path)
         .map_err(|error| io_context("Could not open the decrypted archive", error))?;
     let mut archive = ZipArchive::new(file).map_err(|_| {
@@ -255,7 +279,109 @@ fn declared_entries(manifest: &BackupManifest) -> BackupResult<(DeclaredEntries<
     Ok((declared, declared_total))
 }
 
+/// ZIP 2.4.2 keys entries by name, so a repeated central-directory record is
+/// dropped before `ZipArchive` can report it. Read the central directory first
+/// and reject a repeated name from the raw records.
+fn reject_duplicate_central_names(zip_path: &Path) -> BackupResult<()> {
+    let mut file = File::open(zip_path)
+        .map_err(|error| io_context("Could not open the decrypted archive", error))?;
+    let file_len = file
+        .metadata()
+        .map_err(|error| io_context("Could not inspect the decrypted archive", error))?
+        .len();
+    let tail_len = file_len.min(66_000);
+    file.seek(SeekFrom::Start(file_len - tail_len))
+        .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+    let mut tail = vec![0u8; tail_len as usize];
+    file.read_exact(&mut tail)
+        .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+    if tail.len() < 22 {
+        return Ok(());
+    }
+    let mut eocd = None;
+    for position in (0..=tail.len().saturating_sub(22)).rev() {
+        if &tail[position..position + 4] == b"PK\x05\x06" {
+            let comment_len =
+                u16::from_le_bytes([tail[position + 20], tail[position + 21]]) as usize;
+            if position + 22 + comment_len == tail.len() {
+                eocd = Some(position);
+                break;
+            }
+        }
+    }
+    let Some(eocd) = eocd else {
+        return Ok(());
+    };
+    let eocd_offset = file_len - tail_len + eocd as u64;
+    let read_u16 =
+        |bytes: &[u8], offset: usize| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as u64;
+    let read_u32 = |bytes: &[u8], offset: usize| {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as u64
+    };
+    let mut entries = read_u16(&tail, eocd + 10);
+    let mut directory_offset = read_u32(&tail, eocd + 16);
+    if entries == u16::MAX as u64 || directory_offset == u32::MAX as u64 {
+        if eocd_offset < 20 {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(eocd_offset - 20))
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+        let mut locator = [0u8; 20];
+        file.read_exact(&mut locator)
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+        if &locator[..4] != b"PK\x06\x07" {
+            return Ok(());
+        }
+        let zip64_offset = u64::from_le_bytes(locator[8..16].try_into().unwrap());
+        file.seek(SeekFrom::Start(zip64_offset))
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+        let mut zip64 = [0u8; 56];
+        file.read_exact(&mut zip64)
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+        if &zip64[..4] != b"PK\x06\x06" {
+            return Ok(());
+        }
+        entries = u64::from_le_bytes(zip64[32..40].try_into().unwrap());
+        directory_offset = u64::from_le_bytes(zip64[48..56].try_into().unwrap());
+    }
+    if entries > (MAX_ARCHIVE_ENTRIES + 1) as u64 {
+        return Err(BackupError::Unsupported(
+            "The archive contains too many files.".to_string(),
+        ));
+    }
+    file.seek(SeekFrom::Start(directory_offset))
+        .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+    let mut seen = HashSet::new();
+    for _ in 0..entries {
+        let mut header = [0u8; 46];
+        if file.read_exact(&mut header).is_err() || &header[..4] != b"PK\x01\x02" {
+            return Ok(());
+        }
+        let name_len = u16::from_le_bytes([header[28], header[29]]) as usize;
+        let extra_len = u16::from_le_bytes([header[30], header[31]]) as u64;
+        let comment_len = u16::from_le_bytes([header[32], header[33]]) as u64;
+        let mut name = vec![0u8; name_len];
+        file.read_exact(&mut name)
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+        let name = String::from_utf8_lossy(&name).into_owned();
+        if !seen.insert(name) {
+            return Err(BackupError::Unsupported(
+                "The archive contains the same file twice.".to_string(),
+            ));
+        }
+        file.seek(SeekFrom::Current((extra_len + comment_len) as i64))
+            .map_err(|error| io_context("Could not read the decrypted archive", error))?;
+    }
+    Ok(())
+}
+
 fn open_archive(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
+    reject_duplicate_central_names(zip_path)?;
     let file = File::open(zip_path)
         .map_err(|error| io_context("Could not open the decrypted archive", error))?;
     let archive = ZipArchive::new(file).map_err(|_| {
@@ -349,6 +475,11 @@ fn copy_entry_to_staging(
             report(state.processed, state.declared_total);
             state.next_report = state.processed + PROGRESS_STEP_BYTES;
         }
+    }
+    if entry_processed != declared_size {
+        return Err(BackupError::Unsupported(format!(
+            "The archive entry {name} is smaller than its manifest entry."
+        )));
     }
     let actual_hash = format!("{:x}", hasher.finalize());
     if actual_hash != declared_hash {
@@ -751,12 +882,96 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_scan_ignores_a_file_too_small_for_an_end_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tiny.zip");
+        std::fs::write(&path, b"PK").unwrap();
+        assert!(reject_duplicate_central_names(&path).is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_names_in_the_raw_central_directory() {
+        fn push_u16(bytes: &mut Vec<u8>, value: u16) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicate.zip");
+        let name = b"media/recordings/same.wav";
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0x0403_4b50);
+        push_u16(&mut bytes, 20);
+        push_u16(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 5);
+        push_u32(&mut bytes, 5);
+        push_u16(&mut bytes, name.len() as u16);
+        push_u16(&mut bytes, 0);
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(b"audio");
+        let directory_offset = bytes.len() as u32;
+        for _ in 0..2 {
+            push_u32(&mut bytes, 0x0201_4b50);
+            push_u16(&mut bytes, 20);
+            push_u16(&mut bytes, 20);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 5);
+            push_u32(&mut bytes, 5);
+            push_u16(&mut bytes, name.len() as u16);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(name);
+        }
+        let directory_size = bytes.len() as u32 - directory_offset;
+        push_u32(&mut bytes, 0x0605_4b50);
+        push_u16(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u16(&mut bytes, 2);
+        push_u16(&mut bytes, 2);
+        push_u32(&mut bytes, directory_size);
+        push_u32(&mut bytes, directory_offset);
+        push_u16(&mut bytes, 0);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            super::reject_duplicate_central_names(&path),
+            Err(BackupError::Unsupported(_))
+        ));
+    }
+
+    #[test]
     fn rejects_a_symlink_entry() {
-        let (_dir, zip_path, manifest) = fixture(&[]);
+        let (_dir, zip_path, mut manifest) = fixture(&[]);
+        let target = "target";
+        manifest.entries.push(crate::system::backup::EntryRecord {
+            path: "media/recordings/evil.wav".to_string(),
+            size: target.len() as u64,
+            sha256: crate::system::backup::sha256_hex(target.as_bytes()),
+        });
+        manifest
+            .recordings
+            .push(crate::system::backup::RecordingRecord {
+                transcription_id: None,
+                entry: "media/recordings/evil.wav".to_string(),
+                size: target.len() as u64,
+                sha256: crate::system::backup::sha256_hex(target.as_bytes()),
+            });
         let file = File::create(&zip_path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
-        zip.add_symlink("media/recordings/evil.wav", "target", options)
+        zip.add_symlink("media/recordings/evil.wav", target, options)
             .unwrap();
         zip.start_file(MANIFEST_ENTRY, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -764,7 +979,12 @@ mod tests {
             .unwrap();
         zip.finish().unwrap();
         let result = extract_fixture(&zip_path, &manifest);
-        assert!(matches!(result, Err(BackupError::Unsupported(_))));
+        match result {
+            Err(BackupError::Unsupported(message)) => {
+                assert!(message.contains("symbolic link"), "{message}");
+            }
+            other => panic!("expected a symlink rejection, got {other:?}"),
+        }
     }
 
     #[test]

@@ -17,9 +17,7 @@ use crate::db::local_data_write_gate;
 use crate::db::open::open_app_database_readonly_verified;
 use crate::state::OptionKeyDatabase;
 use crate::system::audio_store;
-use crate::system::crypto::{
-    credential_metadata_is_valid, protect_api_key, provider_allows_empty_key,
-};
+use crate::system::crypto::{protect_api_key, provider_allows_empty_key};
 use crate::system::paths;
 use crate::system::storage_repo::StorageRepo;
 
@@ -41,9 +39,8 @@ pub async fn inspect_backup(
         .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
     let staging = StagingDir::create(app, "backup-inspect")?;
-    let (_zip_path, manifest) =
+    let (_zip_path, manifest, archive_sha256) =
         decrypt_archive(app, &staging, archive, password, state, &operation)?;
-    let archive_sha256 = super::sha256_file_cancellable(Path::new(archive), state)?;
     preview_from_manifest(&manifest, &metadata, archive_sha256)
 }
 
@@ -131,7 +128,7 @@ fn decrypt_archive(
     password: &str,
     state: &'static BackupOperationState,
     operation: &str,
-) -> BackupResult<(PathBuf, BackupManifest)> {
+) -> BackupResult<(PathBuf, BackupManifest, String)> {
     let archive_path = PathBuf::from(archive);
     let metadata = std::fs::metadata(&archive_path)
         .map_err(|error| io_context("Could not open the selected backup", error))?;
@@ -151,7 +148,7 @@ fn decrypt_archive(
     let mut report = |processed: u64, _total: u64| {
         emit_progress(app, operation, "decrypting", processed, metadata.len())
     };
-    super::archive::decrypt_file(
+    let archive_sha256 = super::archive::decrypt_file(
         &archive_path,
         &zip_path,
         password,
@@ -162,7 +159,7 @@ fn decrypt_archive(
 
     emit_progress(app, operation, "validating", 0, metadata.len());
     let manifest = super::archive::read_manifest(&zip_path)?;
-    Ok((zip_path, manifest))
+    Ok((zip_path, manifest, archive_sha256))
 }
 
 fn decrypt_and_extract(
@@ -170,6 +167,7 @@ fn decrypt_and_extract(
     staging: &StagingDir,
     archive: &str,
     password: &str,
+    expected_sha256: Option<&str>,
     state: &'static BackupOperationState,
     operation: &str,
 ) -> BackupResult<(
@@ -178,7 +176,17 @@ fn decrypt_and_extract(
     Option<String>,
     Option<String>,
 )> {
-    let (zip_path, manifest) = decrypt_archive(app, staging, archive, password, state, operation)?;
+    let (zip_path, manifest, archive_sha256) =
+        decrypt_archive(app, staging, archive, password, state, operation)?;
+    if let Some(expected) = expected_sha256 {
+        if !archive_sha256.eq_ignore_ascii_case(expected) {
+            let _ = std::fs::remove_file(&zip_path);
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
+    }
     if !manifest.included.database {
         return Err(BackupError::Unsupported(
             "This backup does not contain a database.".to_string(),
@@ -210,9 +218,9 @@ fn decrypt_and_extract(
                 "The portable credentials in this backup are not valid.".to_string(),
             )
         })?;
-        if parsed.version > 1 {
+        if parsed.version != 1 {
             return Err(BackupError::Unsupported(
-                "This backup uses a newer credential format than this version of mausVoice supports."
+                "This backup uses a credential format this version of mausVoice does not support."
                     .to_string(),
             ));
         }
@@ -337,19 +345,17 @@ pub async fn restore_backup(
                 .to_string(),
         ));
     }
-    if let Some(expected) = expected_archive_sha256.as_deref() {
-        let actual = super::sha256_file_cancellable(Path::new(&archive), state)?;
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Err(BackupError::InvalidInput(
-                "The selected backup changed after it was inspected. Inspect it again before restoring."
-                    .to_string(),
-            ));
-        }
-    }
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
-    let (manifest, credentials, frontend_state, application_storage) =
-        decrypt_and_extract(&app, &staging, &archive, &password, state, &operation)?;
+    let (manifest, credentials, frontend_state, application_storage) = decrypt_and_extract(
+        &app,
+        &staging,
+        &archive,
+        &password,
+        expected_archive_sha256.as_deref(),
+        state,
+        &operation,
+    )?;
     let payload = staging.path().join("payload");
     let staged_db = payload.join(DATABASE_ENTRY);
 
@@ -596,7 +602,8 @@ fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> Ba
         file.sync_all()
             .map_err(|error| io_context("Could not flush the restore marker", error))?;
     }
-    super::replace_file(&temp, &path, "Could not replace the restore marker")
+    super::replace_file(&temp, &path, "Could not replace the restore marker")?;
+    super::sync_parent_dir(&path)
 }
 
 fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
@@ -1205,44 +1212,17 @@ where
             .as_deref()
             .map(str::trim)
             .filter(|url| !url.is_empty());
-        if base_url.is_some_and(|url| url.len() > 2048 || url.chars().any(char::is_control)) {
-            issues.push(format!(
-                "{name} ({provider}): The stored endpoint is not valid. Re-enter this key after restoring."
-            ));
-            continue;
-        }
         let azure_region = credential
             .azure_region
             .as_deref()
             .map(str::trim)
             .filter(|region| !region.is_empty());
-        if azure_region
-            .is_some_and(|region| region.len() > 128 || region.chars().any(char::is_control))
-        {
-            issues.push(format!(
-                "{name} ({provider}): The stored Azure region is not valid. Re-enter this key after restoring."
-            ));
-            continue;
-        }
         let empty_key_allowed = credential.secret.is_empty() && provider_allows_empty_key(provider);
-        if credential.secret.is_empty() && !empty_key_allowed {
-            issues.push(format!(
-                "{name} ({provider}): The stored key has no value. Re-enter this key after restoring."
-            ));
-            continue;
-        }
-        if credential.secret.len() > 16_384
-            || credential.secret.chars().any(char::is_control)
-            || credential.secret.trim() != credential.secret
+        if let Some(reason) =
+            super::portable_credential_problem(provider, base_url, azure_region, &credential.secret)
         {
             issues.push(format!(
-                "{name} ({provider}): The stored key has an invalid value. Re-enter this key after restoring."
-            ));
-            continue;
-        }
-        if !credential_metadata_is_valid(provider, base_url, azure_region) {
-            issues.push(format!(
-                "{name} ({provider}): The stored endpoint is not valid. Re-enter this key after restoring."
+                "{name} ({provider}): {reason} Re-enter this key after restoring."
             ));
             continue;
         }

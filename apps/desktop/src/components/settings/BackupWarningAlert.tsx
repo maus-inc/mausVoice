@@ -1,5 +1,6 @@
 import { Alert } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
+import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 type BackupWarningAlertProps = {
@@ -20,6 +21,7 @@ export const BackupWarningAlert = ({
   <Alert
     severity="warning"
     variant="outlined"
+    icon={<TriangleAlert size={22} strokeWidth={1.9} />}
     sx={[
       {
         "&.MuiAlert-root": {

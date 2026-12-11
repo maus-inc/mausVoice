@@ -228,27 +228,25 @@ describe("restoreBackupProfile", () => {
     expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
-  it("rolls both sides back when finalizing the restore fails", async () => {
+  it("rolls both sides back when the commit record cannot be written", async () => {
     const rollback = vi.fn();
     mocks.repo.restore.mockResolvedValue(restored);
     mocks.apply.mockReturnValue(rollback);
     mocks.repo.markRestoreApplied.mockRejectedValue(
       new Error("Could not record the restore."),
     );
-    mocks.repo.completeRestore.mockRejectedValue(
-      new Error("Could not complete the restore."),
-    );
 
     const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
 
     expect(outcome).toEqual({
       status: "reloaded",
-      message: "Could not complete the restore.",
+      message: "Could not record the restore.",
       keepGateClosed: true,
     });
     expect(mocks.storeFailureNotice).toHaveBeenCalledWith(
-      "Could not complete the restore.",
+      "Could not record the restore.",
     );
+    expect(mocks.repo.completeRestore).not.toHaveBeenCalled();
     expect(mocks.repo.abortRestore).toHaveBeenCalledOnce();
     expect(rollback).toHaveBeenCalledOnce();
     expect(release).not.toHaveBeenCalled();

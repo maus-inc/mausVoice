@@ -3828,12 +3828,7 @@ pub async fn backup_pick_destination() -> Option<String> {
         .add_filter("mausVoice backup", &["mvbackup"])
         .save_file()
         .await
-        .map(|handle| {
-            let raw = handle.path().to_string_lossy().to_string();
-            crate::system::backup::create::normalize_destination(&raw)
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or(raw)
-        })
+        .map(|handle| handle.path().to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -4016,6 +4011,9 @@ pub fn backup_mark_restore_applied(app: AppHandle) -> Result<(), String> {
 pub async fn backup_complete_restore(app: AppHandle) -> Result<(), String> {
     let _guard = crate::system::backup::BACKUP_OPERATION
         .begin("complete")
+        .map_err(|error| error.to_string())?;
+    crate::system::backup::BACKUP_OPERATION
+        .begin_commit()
         .map_err(|error| error.to_string())?;
     let complete_app = app.clone();
     run_backup_task(move || async move {

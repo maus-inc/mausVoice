@@ -104,6 +104,34 @@ describe("backup restore startup recovery", () => {
     ).toBeNull();
   });
 
+  it("does not clear a newer credential notice when the older toast resolves", async () => {
+    localStorage.setItem(
+      "__mausvoice-restore-credential-notice",
+      JSON.stringify(["Older key issue."]),
+    );
+    let resolveToast!: () => void;
+    mocks.showToast.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveToast = resolve;
+      }),
+    );
+    vi.stubGlobal("window", { location: { reload: vi.fn() } });
+    mocks.recoverPendingRestore.mockResolvedValue("none");
+
+    await recoverPendingRestoreAtStartup();
+    localStorage.setItem(
+      "__mausvoice-restore-credential-notice",
+      JSON.stringify(["Newer key issue."]),
+    );
+    resolveToast();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(localStorage.getItem("__mausvoice-restore-credential-notice")).toBe(
+      JSON.stringify(["Newer key issue."]),
+    );
+  });
+
   it("keeps the credential notice when the toast fails", async () => {
     localStorage.setItem(
       "__mausvoice-restore-credential-notice",
