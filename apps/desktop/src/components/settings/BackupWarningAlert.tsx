@@ -7,6 +7,12 @@ type BackupWarningAlertProps = {
   sx?: SxProps<Theme>;
 };
 
+const toSxArray = (sx?: SxProps<Theme>) => {
+  if (Array.isArray(sx)) return sx;
+  if (sx) return [sx];
+  return [];
+};
+
 export const BackupWarningAlert = ({
   children,
   sx,
@@ -24,7 +30,7 @@ export const BackupWarningAlert = ({
           boxShadow: "none",
         },
       },
-      ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
+      ...toSxArray(sx),
     ]}
   >
     {children}

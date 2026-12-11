@@ -165,9 +165,7 @@ const handleBrowserRollbackFailure = async (
   return failedWithMessage(abort.error ?? error, true);
 };
 
-const handleUnappliedFailure = async (
-  error: unknown,
-): Promise<RestoreBackupOutcome> => {
+const handleUnappliedFailure = (error: unknown): RestoreBackupOutcome => {
   const message = backupErrorMessage(error);
   if (message.toLowerCase().includes("automatic rollback also failed")) {
     getLogger().error("Failed to restore a backup", error);
