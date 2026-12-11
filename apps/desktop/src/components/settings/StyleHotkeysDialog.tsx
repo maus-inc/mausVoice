@@ -337,19 +337,16 @@ const useStyleSaveFeedback = (open: boolean) => {
   const beginSave = () => {
     const session = dialogSession.current;
     setSaveError(null);
-    return (error: unknown) => {
-      // An external close/reopen can outlive a request even though this
-      // dialog's own close controls are locked. Do not put an old error into
-      // the new session, or lose it when the original dialog is gone.
-      if (
-        dialogSession.current === session &&
-        useAppStore.getState().settings.styleHotkeysDialogOpen
-      ) {
-        setSaveError(String(error));
-      } else {
-        showErrorSnackbar(error);
-      }
+    // A close/reopen can be triggered outside this dialog while its controls
+    // are locked. Results belong to the session that started the request.
+    const isCurrent = () =>
+      dialogSession.current === session &&
+      useAppStore.getState().settings.styleHotkeysDialogOpen;
+    const reportSaveError = (error: unknown) => {
+      if (isCurrent()) setSaveError(String(error));
+      else showErrorSnackbar(error);
     };
+    return { isCurrent, reportSaveError };
   };
   return { saveError, contentRef, feedbackRef, beginSave };
 };
@@ -417,6 +414,46 @@ const StyleLoadFeedback = ({
   </>
 );
 
+const recoverStyleConflict = async ({
+  error,
+  isCurrent,
+  reportSaveError,
+  draft,
+}: {
+  error: unknown;
+  isCurrent: () => boolean;
+  reportSaveError: (error: unknown) => void;
+  draft: Pick<
+    ReturnType<typeof useStyleHotkeyDraft>,
+    | "editedToneIds"
+    | "setSnapshot"
+    | "setRows"
+    | "setConflictReloadPending"
+    | "setHasStyleConflict"
+  >;
+}) => {
+  const loaded = await loadHotkeys({ notifyOnError: false });
+  if (!isCurrent()) {
+    reportSaveError(error);
+    return;
+  }
+  if (!loaded || useAppStore.getState().settings.hotkeysStatus !== "success") {
+    draft.setConflictReloadPending(true);
+    return;
+  }
+  draft.editedToneIds.current.clear();
+  draft.setSnapshot(snapshotStyleHotkeys());
+  draft.setRows((current) =>
+    current.map((row) => ({
+      ...row,
+      keys:
+        getHotkeyCombosForAction(useAppStore.getState(), row.actionName)[0] ??
+        [],
+    })),
+  );
+  draft.setHasStyleConflict(true);
+};
+
 export const StyleHotkeysDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
@@ -463,7 +500,7 @@ export const StyleHotkeysDialog = () => {
   const save = async () => {
     if (isSaving || saveInFlight.current || conflictReloadPending) return;
     saveInFlight.current = true;
-    const reportSaveError = beginSave();
+    const { isCurrent, reportSaveError } = beginSave();
     setHasStyleConflict(false);
     setIsSaving(true);
     try {
@@ -503,34 +540,33 @@ export const StyleHotkeysDialog = () => {
         reportSaveError(error);
         return;
       }
-      dismiss();
+      if (isCurrent()) dismiss();
     } catch (error) {
       if (String(error).includes("STYLE_HOTKEYS_CHANGED")) {
+        const conflictMessage = intl.formatMessage({
+          defaultMessage:
+            "Your style shortcuts changed in another window. Review them and save again.",
+        });
+        if (!isCurrent()) {
+          reportSaveError(conflictMessage);
+          return;
+        }
         // Another window saved the group first. Reload what it wrote and
         // re-snapshot, so the user edits the shortcuts that actually exist
         // instead of silently overwriting them on the next save.
         // The dialog presents its own retry state if this refresh fails.
-        const loaded = await loadHotkeys({ notifyOnError: false });
-        if (
-          !loaded ||
-          useAppStore.getState().settings.hotkeysStatus !== "success"
-        ) {
-          setConflictReloadPending(true);
-          return;
-        }
-        editedToneIds.current.clear();
-        setSnapshot(snapshotStyleHotkeys());
-        setRows((current) =>
-          current.map((row) => ({
-            ...row,
-            keys:
-              getHotkeyCombosForAction(
-                useAppStore.getState(),
-                row.actionName,
-              )[0] ?? [],
-          })),
-        );
-        setHasStyleConflict(true);
+        await recoverStyleConflict({
+          error: conflictMessage,
+          isCurrent,
+          reportSaveError,
+          draft: {
+            editedToneIds,
+            setSnapshot,
+            setRows,
+            setConflictReloadPending,
+            setHasStyleConflict,
+          },
+        });
         return;
       }
       reportSaveError(error);

@@ -620,3 +620,130 @@ it("shows a native sync failure inside the current dialog and permits retry", as
     container.remove();
   }
 });
+
+it.each(["replace", "sync"] as const)(
+  "does not close a reopened dialog when an earlier %s succeeds",
+  async (stage) => {
+    let resolve!: () => void;
+    const deferred = () =>
+      new Promise<void>((done) => {
+        resolve = done;
+      });
+    mocks.replace.mockReset().mockImplementation(async () => {
+      if (stage === "replace") await deferred();
+      return [];
+    });
+    mocks.sync.mockReset().mockImplementation(async () => {
+      if (stage === "sync") await deferred();
+    });
+    mocks.error.mockReset();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.styleHotkeysDialogOpen = true;
+      draft.settings.hotkeysStatus = "success";
+      draft.tones.status = "success";
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(StyleHotkeysDialog),
+          ),
+        ),
+      );
+      const save = requireElement(
+        [...document.querySelectorAll("button")].find(
+          (element) => element.textContent?.trim() === "Save",
+        ),
+        "Save",
+      );
+      await act(async () => save.click());
+      expect(resolve).toBeDefined();
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = false;
+        }),
+      );
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = true;
+        }),
+      );
+      await act(async () => resolve());
+      expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+      expect(mocks.sync).toHaveBeenCalledTimes(1);
+      expect(mocks.error).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  },
+);
+
+it("does not apply an earlier conflict reload to a reopened editor", async () => {
+  let finish!: (value: boolean) => void;
+  mocks.replace
+    .mockReset()
+    .mockRejectedValue(new Error("STYLE_HOTKEYS_CHANGED"));
+  mocks.load.mockReset().mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(StyleHotkeysDialog),
+        ),
+      ),
+    );
+    const save = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === "Save",
+      ),
+      "Save",
+    );
+    await act(async () => save.click());
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.styleHotkeysDialogOpen = false;
+      }),
+    );
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.styleHotkeysDialogOpen = true;
+      }),
+    );
+    await act(async () => finish(true));
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    expect(document.body.textContent).not.toContain(
+      "Your style shortcuts changed in another window",
+    );
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Your style shortcuts changed in another window. Review them and save again.",
+    );
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});

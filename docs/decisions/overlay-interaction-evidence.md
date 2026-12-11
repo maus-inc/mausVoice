@@ -1336,3 +1336,23 @@ and pointer checks do not establish native persistence or screen-reader
 announcements. The lifecycle test now uses the project's FormatJS test shim:
 without it the previous success fixture threw a missing-message-ID exception,
 which was caught as a save error and did not actually test the success path.
+
+## Style-hotkey session ownership
+
+A deferred component test found that an old successful replacement or native
+sync could close a Style hotkeys dialog reopened externally while the save was
+pending. The completion now closes only the session that started it; a late
+conflict reload likewise cannot overwrite the reopened editor. The committed
+replacement still updates shared state and syncs to native. If an old conflict
+must be reported outside its original session, the existing translated conflict
+message is shown globally rather than inserting a stale error in the new dialog.
+
+The [before/after images and recording](../assets/437-style-session/) simulate
+both an externally triggered close/reopen and a delayed save; the normal dialog
+controls themselves remain locked while saving. Both verified schemes at 360 ×
+380 and 800 × 600 showed the simulated old success closing the reopened dialog
+before the change and leaving it usable afterward. The recording passed
+validation; its close/reopen frames and final still were inspected. Deferred
+component tests cover completion at replacement and sync, plus conflict reload;
+the success tests failed before the guard. These fixtures do not verify a real
+database transaction, native hotkey registration or external window lifecycle.
