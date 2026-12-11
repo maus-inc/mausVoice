@@ -2748,6 +2748,28 @@ describe("the window-boundary feature is switchable", () => {
   });
 });
 
+describe("GTK paint fixture ownership", () => {
+  it("creates and paints the fixture only on the GTK owner thread", () => {
+    const create = codeOf("gtkPill", "fn recording_state()");
+    const paint = codeOf("gtkPill", "fn paint(state: &PillState)");
+    assert.match(
+      create,
+      /assert_gtk_owner\(\)/,
+      "fixture creation must assert owner thread",
+    );
+    assert.match(
+      paint,
+      /assert_gtk_owner\(\)/,
+      "painting must assert owner thread",
+    );
+    assert.doesNotMatch(
+      paint,
+      /as \*const PillState|with_gtk\(/,
+      "a non-Send state must not cross threads as an address",
+    );
+  });
+});
+
 describe("pill body hit region", () => {
   it("registers the undeformed layout rectangle on every backend", () => {
     for (const [label, marker] of [

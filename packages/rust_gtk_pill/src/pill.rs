@@ -3550,45 +3550,19 @@ mod painted_deformation_tests {
         stride: usize,
     }
 
-    // A `Vec` of bytes has no interior mutability and nothing else holds it: the
-    // pixels are produced on the GTK thread and moved out once. That is the whole
-    // reason this is sound, and it is why the surface itself does not travel.
-    unsafe impl Send for RawPixels {}
-
-    /// One painted frame, rendered the way the overlay renders it.
-    ///
-    /// The three readers below -- the silhouette, the ink total and the PNG dump --
-    /// all need exactly this, and keeping three copies of it let the capture path and
-    /// the assertion path drift apart. The ratio of frames to code is the reason the
-    /// setup lives here once.
+    /// Paint on the same GTK owner thread that created and advanced the fixture.
     fn paint(state: &PillState) -> RawPixels {
+        assert_gtk_owner();
         let (width, height) = (DICTATION_WINDOW_WIDTH, DICTATION_WINDOW_HEIGHT);
-        // `PillState` is a tree of `Cell` and `RefCell`, so it is not `Send` and
-        // cannot be handed to the thread that initialised GTK. The state each test
-        // allocated outlives the test, so its address travels instead and is read
-        // back on the far side. No `Rc` is cloned and nothing is mutated across the
-        // hop: the calling test is blocked until the frame is painted.
-        let address = state as *const PillState as usize;
-        with_gtk(move || {
-            let state = unsafe { &*(address as *const PillState) };
-            let mut surface =
-                cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
-            {
-                // `data` below takes a mutable borrow, so the context cannot keep
-                // holding one to the surface: it is dropped before the pixels are
-                // read, which is the same reason the context is scoped here.
-                let cr = cairo::Context::new(&surface).expect("ctx");
-                // No backdrop: the overlay clears itself to transparent with
-                // `Operator::Source`, so coverage is read from the alpha channel.
-                // That is what the window server sees too -- there is no plate
-                // behind it.
-                crate::draw::draw_all(&cr, state);
-                drop(cr);
-            }
-            let stride = surface.stride() as usize;
-            let pixels = surface.data().expect("surface pixels").to_vec();
-            RawPixels { pixels, stride }
-        })
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("ctx");
+            crate::draw::draw_all(&cr, state);
+        }
+        let stride = surface.stride() as usize;
+        let pixels = surface.data().expect("surface pixels").to_vec();
+        RawPixels { pixels, stride }
     }
 
     /// The body carries the monitor-crossing scale exactly once.
@@ -3604,6 +3578,10 @@ mod painted_deformation_tests {
     /// difference exists only in the surface.
     #[test]
     fn a_seam_crossing_squeezes_the_body_once_not_twice() {
+        with_gtk(a_seam_crossing_squeezes_the_body_once_not_twice_on_owner);
+    }
+
+    fn a_seam_crossing_squeezes_the_body_once_not_twice_on_owner() {
         let state = recording_state();
         let resting = painted_silhouette(&state).2;
         let hit_rect = || {
@@ -3668,7 +3646,7 @@ mod painted_deformation_tests {
         assert!(
             (painted - bw).abs() <= 2.0,
             "painted width {painted} must match body_rect's {bw}; applying the \
-             crossing transform a second time would paint {:.1}",
+         crossing transform a second time would paint {:.1}",
             bw * transform.crossing_x
         );
         assert!(
@@ -3817,6 +3795,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn capture_cleanup_removes_only_its_numbered_frames() {
+        with_gtk(capture_cleanup_removes_only_its_numbered_frames_on_owner);
+    }
+
+    fn capture_cleanup_removes_only_its_numbered_frames_on_owner() {
         let dir = std::env::temp_dir().join(format!("maus-capture-cleanup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["000.bgra", "096.bgra", "edge000.bgra", "notes.txt"] {
@@ -3867,6 +3849,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn dump_the_deformation_states() {
+        with_gtk(dump_the_deformation_states_on_owner);
+    }
+
+    fn dump_the_deformation_states_on_owner() {
         let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
             return;
         };
@@ -3898,6 +3884,10 @@ mod painted_deformation_tests {
     /// cheaper than looking at the GIF.
     #[test]
     fn the_recorded_sequence_moves_and_returns_to_rest() {
+        with_gtk(the_recorded_sequence_moves_and_returns_to_rest_on_owner);
+    }
+
+    fn the_recorded_sequence_moves_and_returns_to_rest_on_owner() {
         let state = recording_state();
         let mut widths = Vec::new();
         let step = |state: &Rc<PillState>| {
@@ -3962,6 +3952,10 @@ mod painted_deformation_tests {
     /// apart, so this asserts the edge that does not move.
     #[test]
     fn the_recorded_press_holds_the_far_edge() {
+        with_gtk(the_recorded_press_holds_the_far_edge_on_owner);
+    }
+
+    fn the_recorded_press_holds_the_far_edge_on_owner() {
         let state = recording_state();
         let frame = |state: &Rc<PillState>| {
             state
@@ -4021,6 +4015,10 @@ mod painted_deformation_tests {
     /// test does nothing.
     #[test]
     fn record_the_deformation() {
+        with_gtk(record_the_deformation_on_owner);
+    }
+
+    fn record_the_deformation_on_owner() {
         if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
             clear_capture_frames(std::path::Path::new(&dir), "").expect("clear window capture");
         }
@@ -4138,6 +4136,10 @@ mod painted_deformation_tests {
     /// produce.
     #[test]
     fn record_the_lean() {
+        with_gtk(record_the_lean_on_owner);
+    }
+
+    fn record_the_lean_on_owner() {
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
         // Where the window's left edge sits, in the same coordinates as the pill's
@@ -4248,6 +4250,17 @@ mod painted_deformation_tests {
         );
     }
 
+    thread_local! {
+        static GTK_TEST_OWNER: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn assert_gtk_owner() {
+        assert!(
+            GTK_TEST_OWNER.with(Cell::get),
+            "GTK fixture must stay on its owner thread"
+        );
+    }
+
     /// Runs `body` on the one thread that may touch GTK.
     ///
     /// `gtk::init()` records the calling thread in a thread-local, and a second
@@ -4257,8 +4270,8 @@ mod painted_deformation_tests {
     /// tests cannot each initialise GTK themselves.
     ///
     /// The first caller initialises GTK on a thread it starts itself, and every
-    /// caller after that hands the work to that same thread. Separate tests still
-    /// build their own states; only the GTK calls cross over.
+    /// caller after that hands the entire test to that same thread. Fixtures are
+    /// created, mutated, painted and dropped there; only Send results cross over.
     fn with_gtk<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
         use std::sync::{mpsc, Mutex, OnceLock};
         /// One unit of work for the GTK thread.
@@ -4267,6 +4280,7 @@ mod painted_deformation_tests {
         let sender = OWNER.get_or_init(|| {
             let (sender, receiver) = mpsc::channel::<Job>();
             std::thread::spawn(move || {
+                GTK_TEST_OWNER.with(|owner| owner.set(true));
                 // Only this thread calls `gtk::init`, and only once.
                 if gtk::init().is_ok() {
                     crate::font::install_embedded_satoshi();
@@ -4280,12 +4294,22 @@ mod painted_deformation_tests {
         let (tx, rx) = mpsc::channel();
         let handle = sender.lock().expect("gtk owner");
         let job = Box::new(move || {
-            let _ = tx.send(body());
+            let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)));
         });
         let sent = handle.send(job);
         drop(handle);
         sent.expect("gtk owner is alive");
-        rx.recv().expect("gtk owner answered")
+        match rx.recv().expect("gtk owner answered") {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    #[test]
+    fn fixture_owner_is_enforced_and_a_panic_does_not_kill_the_worker() {
+        assert!(std::panic::catch_unwind(assert_gtk_owner).is_err());
+        assert!(std::panic::catch_unwind(|| with_gtk(|| panic!("fixture panic"))).is_err());
+        with_gtk(assert_gtk_owner);
     }
 
     /// A backend with no window introspection leaves the contact at rest.
@@ -4303,6 +4327,10 @@ mod painted_deformation_tests {
     /// did - the mistake `probe_meets_bounds` already documents.
     #[test]
     fn a_backend_without_window_introspection_leaves_the_contact_at_rest() {
+        with_gtk(a_backend_without_window_introspection_leaves_the_contact_at_rest_on_owner);
+    }
+
+    fn a_backend_without_window_introspection_leaves_the_contact_at_rest_on_owner() {
         for scale in [1.0, 2.0, 0.0, f64::NAN, f64::INFINITY] {
             assert!(
                 !window_introspection_available(Backend::PlainWayland, scale),
@@ -4331,7 +4359,7 @@ mod painted_deformation_tests {
     }
 
     fn recording_state() -> Rc<PillState> {
-        with_gtk(|| ());
+        assert_gtk_owner();
         let state = initial_state(Backend::X11, None);
         // No GTK allocation happens in a unit test, so seed the canvas the way the
         // allocate handler would for a dictation window.
@@ -4373,7 +4401,10 @@ mod painted_deformation_tests {
     /// stationary tap is for.
     #[test]
     fn a_stationary_idle_body_tap_is_a_click() {
-        with_gtk(|| ());
+        with_gtk(a_stationary_idle_body_tap_is_a_click_on_owner);
+    }
+
+    fn a_stationary_idle_body_tap_is_a_click_on_owner() {
         let state = initial_state(Backend::X11, None);
 
         // The press as `arm_body_press` leaves it on an idle pill.
@@ -4408,7 +4439,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn a_control_press_does_not_inherit_a_lost_body_press() {
-        with_gtk(|| ());
+        with_gtk(a_control_press_does_not_inherit_a_lost_body_press_on_owner);
+    }
+
+    fn a_control_press_does_not_inherit_a_lost_body_press_on_owner() {
         let state = initial_state(Backend::X11, None);
 
         // A body press that travelled, whose release GDK never delivered.
@@ -4454,6 +4488,10 @@ mod painted_deformation_tests {
     /// Dispatch must retain the pre-dip contour, not only the compositor input box.
     #[test]
     fn press_anticipation_does_not_remove_the_body_release_target() {
+        with_gtk(press_anticipation_does_not_remove_the_body_release_target_on_owner);
+    }
+
+    fn press_anticipation_does_not_remove_the_body_release_target_on_owner() {
         let state = recording_state();
         state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
@@ -4467,9 +4505,9 @@ mod painted_deformation_tests {
         )
         .unwrap();
         assert!(
-            !painted.outline.contains(point.0, point.1),
-            "fixture must lie in the undipped strip: point={point:?}, hit={:?}, draw={:?}, body={:?}", draw::pill_hit_box(&state, w, h), draw::pill_position(&state, w, h), painted.outline.bounds_rect()
-        );
+        !painted.outline.contains(point.0, point.1),
+        "fixture must lie in the undipped strip: point={point:?}, hit={:?}, draw={:?}, body={:?}", draw::pill_hit_box(&state, w, h), draw::pill_position(&state, w, h), painted.outline.bounds_rect()
+    );
         let _ = paint(&state);
         let regions = state.click_regions.borrow();
         assert!(
@@ -4483,6 +4521,12 @@ mod painted_deformation_tests {
 
     #[test]
     fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle() {
+        with_gtk(
+            boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner,
+        );
+    }
+
+    fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner() {
         use rust_pill_shared::boundary::{
             compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
         };
@@ -4526,6 +4570,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn pointer_teardown_preserves_drag_decision_before_backend_flush() {
+        with_gtk(pointer_teardown_preserves_drag_decision_before_backend_flush_on_owner);
+    }
+
+    fn pointer_teardown_preserves_drag_decision_before_backend_flush_on_owner() {
         for end in [(10.0, 10.0), (200.0, 200.0)] {
             let state = initial_state(Backend::X11, None);
             state.press_began_on_body.set(true);
@@ -4573,6 +4621,10 @@ mod painted_deformation_tests {
     /// The queued release reads the snapshot rather than the cleared live flags.
     #[test]
     fn a_backstop_before_the_release_keeps_the_click_decision() {
+        with_gtk(a_backstop_before_the_release_keeps_the_click_decision_on_owner);
+    }
+
+    fn a_backstop_before_the_release_keeps_the_click_decision_on_owner() {
         let state = initial_state(Backend::X11, None);
         // A body press that armed a drag and then travelled past the slop.
         state.press_began_on_body.set(true);
@@ -4666,7 +4718,7 @@ mod painted_deformation_tests {
         assert!(
             state.release_was_dragging.get(),
             "the teardown cleared `dragging` before snapshotting it, so a travelled \
-             body press will click at its endpoint"
+         body press will click at its endpoint"
         );
         assert!(
             state.release_began_on_body.get(),
@@ -4705,6 +4757,10 @@ mod painted_deformation_tests {
     /// the body branch actually sets the latches.
     #[test]
     fn a_control_press_does_not_inherit_the_previous_body_press() {
+        with_gtk(a_control_press_does_not_inherit_the_previous_body_press_on_owner);
+    }
+
+    fn a_control_press_does_not_inherit_the_previous_body_press_on_owner() {
         let state = initial_state(Backend::X11, None);
         // A body press that armed, then a gesture that was torn down without the
         // release reaching `finish_release` -- the missed-release backstop's case.
@@ -4722,7 +4778,7 @@ mod painted_deformation_tests {
         assert!(
             !state.press_began_on_body.get(),
             "a control press inherited the body press's latch, so its release will run \
-             the slop test against the wrong origin and be discarded"
+         the slop test against the wrong origin and be discarded"
         );
         assert!(
             !state.release_decided.get(),
@@ -4749,7 +4805,10 @@ mod painted_deformation_tests {
     /// returning `pill_position`.
     #[test]
     fn the_press_dip_does_not_shrink_the_clickable_pill() {
-        with_gtk(|| ());
+        with_gtk(the_press_dip_does_not_shrink_the_clickable_pill_on_owner);
+    }
+
+    fn the_press_dip_does_not_shrink_the_clickable_pill_on_owner() {
         let state = initial_state(Backend::X11, None);
         state.alloc_width.set(DICTATION_WINDOW_WIDTH as f64);
         state.alloc_height.set(DICTATION_WINDOW_HEIGHT as f64);
@@ -4785,6 +4844,10 @@ mod painted_deformation_tests {
     /// from the other.
     #[test]
     fn record_the_screen_edge_press() {
+        with_gtk(record_the_screen_edge_press_on_owner);
+    }
+
+    fn record_the_screen_edge_press_on_owner() {
         let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
             return;
         };
@@ -4834,6 +4897,10 @@ mod painted_deformation_tests {
     /// corner case hid it, because a corner has a horizontal component.
     #[test]
     fn a_vertical_press_alone_deforms_the_body() {
+        with_gtk(a_vertical_press_alone_deforms_the_body_on_owner);
+    }
+
+    fn a_vertical_press_alone_deforms_the_body_on_owner() {
         use rust_pill_shared::boundary::{
             compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
         };
@@ -4867,6 +4934,10 @@ mod painted_deformation_tests {
     /// vertical one.
     #[test]
     fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it() {
+        with_gtk(a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it_on_owner);
+    }
+
+    fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it_on_owner() {
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let pill = (120.0, 32.0);
         // Root pixels, unscaled -- the same line the drag map settles the window on.
@@ -4934,6 +5005,10 @@ mod painted_deformation_tests {
     /// have cleared it.
     #[test]
     fn the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale() {
+        with_gtk(the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale_on_owner);
+    }
+
+    fn the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale_on_owner() {
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let gap = rust_pill_shared::edge::EDGE_REST_GAP;
         for scale in [1.0, 2.0, 3.0] {
@@ -4968,6 +5043,10 @@ mod painted_deformation_tests {
     /// not pressing, and the same pill measured from the window origin is.
     #[test]
     fn the_x11_centre_scales_the_offset_and_the_pill_before_measuring() {
+        with_gtk(the_x11_centre_scales_the_offset_and_the_pill_before_measuring_on_owner);
+    }
+
+    fn the_x11_centre_scales_the_offset_and_the_pill_before_measuring_on_owner() {
         let scale = 1.5;
         let work = (0.0, 0.0, 1920.0, 1040.0);
         let footprint = (120.0, 32.0);
@@ -5050,6 +5129,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn the_resting_pill_paints_its_own_layout_and_is_left_alone() {
+        with_gtk(the_resting_pill_paints_its_own_layout_and_is_left_alone_on_owner);
+    }
+
+    fn the_resting_pill_paints_its_own_layout_and_is_left_alone_on_owner() {
         let state = recording_state();
         let (_, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
@@ -5092,6 +5175,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
+        with_gtk(meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis_on_owner);
+    }
+
+    fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis_on_owner() {
         use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
         let state = recording_state();
         let (rx, _, pw, ph) =
@@ -5136,6 +5223,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn a_pill_in_a_corner_compresses_on_both_axes() {
+        with_gtk(a_pill_in_a_corner_compresses_on_both_axes_on_owner);
+    }
+
+    fn a_pill_in_a_corner_compresses_on_both_axes_on_owner() {
         use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
         let state = recording_state();
         let (_, _, pw, ph) =
@@ -5189,6 +5280,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn the_press_lands_harder_on_the_side_that_met_the_window() {
+        with_gtk(the_press_lands_harder_on_the_side_that_met_the_window_on_owner);
+    }
+
+    fn the_press_lands_harder_on_the_side_that_met_the_window_on_owner() {
         // The property that makes the shape read as a dent. The silhouette width is
         // nearly the same either way, so a test that only measured width would pass
         // on a purely symmetric shape and prove nothing; what is measured here is how
@@ -5252,6 +5347,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn the_contact_ring_carries_depth_by_alpha_not_by_width() {
+        with_gtk(the_contact_ring_carries_depth_by_alpha_not_by_width_on_owner);
+    }
+
+    fn the_contact_ring_carries_depth_by_alpha_not_by_width_on_owner() {
         // The ring used to fatten to 1.5px, half again as heavy as the pill's own
         // 1px outline, which read as a second border appearing. Its width is now
         // fixed and its opacity carries the depth, so a shallow contact is a faint
@@ -5306,6 +5405,10 @@ mod painted_deformation_tests {
     /// contact is what makes the wiring itself the subject.
     #[test]
     fn reduced_motion_reaches_the_paint_transform() {
+        with_gtk(reduced_motion_reaches_the_paint_transform_on_owner);
+    }
+
+    fn reduced_motion_reaches_the_paint_transform_on_owner() {
         use rust_pill_shared::boundary::WindowContact;
         let state = recording_state();
         state
@@ -5355,6 +5458,10 @@ mod painted_deformation_tests {
     /// property that was actually wrong.
     #[test]
     fn the_contact_ring_outshines_the_border_it_sits_inside() {
+        with_gtk(the_contact_ring_outshines_the_border_it_sits_inside_on_owner);
+    }
+
+    fn the_contact_ring_outshines_the_border_it_sits_inside_on_owner() {
         let lifted_border = BORDER_ALPHA * (1.0 + rust_pill_shared::boundary::WINDOW_BORDER_LIFT);
         let ring = rust_pill_shared::boundary::CONTACT_RING_ALPHA;
         assert!(
@@ -5365,6 +5472,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn a_press_paints_more_ink_than_rest() {
+        with_gtk(a_press_paints_more_ink_than_rest_on_owner);
+    }
+
+    fn a_press_paints_more_ink_than_rest_on_owner() {
         let state = recording_state();
         let rest = painted_ink(&state);
         state
@@ -5386,6 +5497,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn reduced_motion_still_paints_the_contact_on_screen() {
+        with_gtk(reduced_motion_still_paints_the_contact_on_screen_on_owner);
+    }
+
+    fn reduced_motion_still_paints_the_contact_on_screen_on_owner() {
         // The regression this is here for: the rig used to reset itself under
         // reduced motion, which threw the measurement away, so every renderer
         // painted an untouched pill and the border/ring indication described in
@@ -5417,6 +5532,10 @@ mod painted_deformation_tests {
 
     #[test]
     fn reduced_motion_paints_the_undeformed_pill() {
+        with_gtk(reduced_motion_paints_the_undeformed_pill_on_owner);
+    }
+
+    fn reduced_motion_paints_the_undeformed_pill_on_owner() {
         let state = recording_state();
         let (_, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
@@ -5453,6 +5572,10 @@ mod painted_deformation_tests {
     /// be a test of cairo rather than of this rule.
     #[test]
     fn a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for() {
+        with_gtk(a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for_on_owner);
+    }
+
+    fn a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for_on_owner() {
         let state = recording_state();
         // Ask for a shape the rig has not painted yet, so `mark_painted` is
         // observable: a fresh rig is due a paint, one that believes it has painted
