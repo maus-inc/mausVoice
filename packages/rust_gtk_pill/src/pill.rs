@@ -2641,7 +2641,10 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
     // reading them together keeps them on one display.
     let work = state.parked_work.get().unwrap_or_else(|| {
         pill_monitor(window, state).map_or((mx, my, mw, mh), |monitor| {
-            let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
+            // The identity is not wanted here: this reads three numbers to measure
+            // screen-edge pressure every frame, so asking for the rectangle without
+            // formatting a display name keeps a `format!` and a hash off the frame path.
+            let area = x11::work_area_geometry(&monitor, x11::x11_root_scale(window), None);
             (area.x, area.y, area.width, area.height)
         })
     });
@@ -2843,13 +2846,7 @@ fn edge_pressure(
     // as far from the edge on a 2x display: the pill then reported half pressure while
     // the pointer was still outside the rubber band, on a line the pill could never
     // reach. The parameter is gone rather than ignored, so a future caller cannot
-    // reintroduce that by passing what it has to hand. The drag map is handed
-    // physical bounds (`logical_rect_to_physical` on the work area) and applies
-    // `EDGE_REST_GAP` to them verbatim, so the resting line it settles on is
-    // `EDGE_REST_GAP` root pixels inside the edge at any scale. Multiplying by the
-    // scale here put the pressure line twice as far from the edge on a 2x display:
-    // the pill then reported half pressure while the pointer was still outside the
-    // rubber band, on a line the pill could never reach.
+    // reintroduce that by passing what it has to hand.
     let gap = rust_pill_shared::edge::EDGE_REST_GAP;
     if !gap.is_finite() || gap <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;

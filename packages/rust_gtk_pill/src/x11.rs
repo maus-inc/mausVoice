@@ -1605,13 +1605,29 @@ pub(crate) fn work_area_rect(
     monitor: &gdk::Monitor,
     scale: f64,
 ) -> rust_pill_shared::edge::MonitorRect {
+    work_area_geometry(monitor, scale, monitor_display_id(monitor))
+}
+
+/// The same rectangle with the identity the caller already decided on.
+///
+/// Split out because the identity is not free: `monitor_display_id` formats the
+/// manufacturer, the model and the physical size into a string and hashes it. The frame
+/// tick reads the work area every frame to measure screen-edge pressure and then uses
+/// three numbers from it, so it was paying for a `format!` per frame to build an id it
+/// threw away. Callers that do keep the id still get it, from the same function, so the
+/// two cannot disagree about the rectangle.
+pub(crate) fn work_area_geometry(
+    monitor: &gdk::Monitor,
+    scale: f64,
+    id: Option<u64>,
+) -> rust_pill_shared::edge::MonitorRect {
     let work = crate::pill::logical_rect_to_physical(&monitor.workarea(), scale);
     rust_pill_shared::edge::MonitorRect {
         x: work.x,
         y: work.y,
         width: work.width,
         height: work.height,
-        id: monitor_display_id(monitor),
+        id,
     }
 }
 
