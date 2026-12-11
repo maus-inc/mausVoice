@@ -2423,7 +2423,14 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // was a whole interaction the user had and the shape never showed. GTK already
     // composes the two on different clocks; this is the same split.
     let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
-    if state.boundary.borrow().is_due(now) {
+    // A drag counts as a reason to look now, not only a moving shape: a pill
+    // travelling inside a window measures no contact, so no spring moves and the
+    // parked interval would apply to a pill crossing a window at speed.
+    if state
+        .boundary
+        .borrow()
+        .is_due_while(now, state.dragging.get())
+    {
         state.boundary.borrow().note_poll(now);
         // The origin this measurement belongs to, captured from the same rect the walk
         // measures. Filled in by the block below, which has to compute that rect anyway.

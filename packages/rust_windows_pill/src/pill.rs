@@ -3614,7 +3614,14 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         .boundary
         .borrow()
         .note_origin(pill_rect.x, pill_rect.y);
-    if state.boundary.borrow().is_due(now) {
+    // A drag counts as a reason to look now, not only a moving shape: a pill
+    // travelling inside a window measures no contact, so no spring moves and the
+    // parked interval would apply to a pill crossing a window at speed.
+    if state
+        .boundary
+        .borrow()
+        .is_due_while(now, state.dragging.get())
+    {
         state.boundary.borrow().note_poll(now);
         // The origin this measurement belongs to: `note_origin` above records where the
         // pill is on every frame, and pointing at it here is what lets the re-home test

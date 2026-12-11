@@ -2680,7 +2680,15 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
     // round-trip, so it is gated: only its answer is polled, and the shape it
     // produces still springs at frame rate.
     let now = drag_clock_now();
-    if state.boundary.borrow().is_due(now) {
+    // A drag is a reason to look now even when nothing has deformed yet, which is
+    // what `animating()` cannot see: a pill travelling inside a window measures no
+    // contact, so no spring is moving and the parked interval would apply to a pill
+    // crossing a window at speed.
+    if state
+        .boundary
+        .borrow()
+        .is_due_while(now, state.dragging.get())
+    {
         state.boundary.borrow().note_poll(now);
         if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh)) {
             state.boundary_window.set(contact);

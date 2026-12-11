@@ -1763,6 +1763,22 @@ impl BoundaryRig {
     /// pays for a window-server round trip 29 times out of 30. See
     /// [`WINDOW_POLL_SECONDS`].
     pub fn is_due(&self, now: f64) -> bool {
+        self.is_due_while(now, false)
+    }
+
+    /// [`Self::is_due`], told whether a gesture is moving the pill right now.
+    ///
+    /// A drag that has not yet met anything measures no contact, so no spring starts
+    /// and `animating()` stays false -- and the parked interval then applies to a pill
+    /// travelling across the desk at speed. A window crossed entirely between two
+    /// slow polls is never seen: the pill enters it and is fully inside by the next
+    /// read, so neither the approach cue nor the dent appears for that pass, and the
+    /// screen-edge and lean paths cannot recover a window contact they never measured.
+    ///
+    /// The caller knows this and the rig does not, because "a hand is moving the pill"
+    /// is a property of the gesture, not of the shape: the rig's own `animating()`
+    /// deliberately answers about springs so a parked pill stops polling.
+    pub fn is_due_while(&self, now: f64, dragging: bool) -> bool {
         if !now.is_finite() {
             return false;
         }
@@ -1778,7 +1794,9 @@ impl BoundaryRig {
         // the slow interval. A pill whose shape is still moving has a reason to look
         // now, and answering from a measurement made half a second ago is exactly the
         // lag that reads as a dropped frame.
-        let interval = if self.animating() {
+        // A drag is a reason to look now, for the same reason a moving shape is: the
+        // pill is somewhere new and the measurement is about to be wrong.
+        let interval = if dragging || self.animating() {
             WINDOW_POLL_SECONDS_ANIMATING
         } else {
             WINDOW_POLL_SECONDS
@@ -4732,6 +4750,34 @@ mod tests {
         let t = pill_transform((1.0, 1.0), wide);
         assert_eq!(t.lift, 1.0);
         assert_eq!(t.contact, 0.0);
+    }
+
+    /// A drag shortens the interval even when nothing has deformed yet.
+    ///
+    /// This is the case `animating()` cannot see: a pill travelling inside a window
+    /// measures no contact, so no spring is moving, and the parked interval would
+    /// apply to a pill crossing a window at speed. A window entered and left between
+    /// two parked polls is never seen at all.
+    #[test]
+    fn a_drag_polls_on_the_animating_interval_before_anything_deforms() {
+        let rig = BoundaryRig::new();
+        rig.note_poll(0.0);
+        // A moment that is past the animating interval but well inside the parked
+        // one: a still pill would not be read yet, and a drag must be.
+        let mid = WINDOW_POLL_SECONDS_ANIMATING * 1.5;
+        assert!(
+            mid < WINDOW_POLL_SECONDS,
+            "fixture assumption: the two intervals must differ"
+        );
+        assert!(!rig.is_due(mid), "a parked pill must not re-read this soon");
+        assert!(
+            rig.is_due_while(mid, true),
+            "a drag must re-read before the parked interval expires, or it can cross \
+             a whole window between two polls and never see it"
+        );
+        // And the plain form still answers the old way, so nothing that has no
+        // gesture to report changes behaviour.
+        assert!(!rig.is_due(mid));
     }
 
     /// `is_due` and `note_poll` must agree about what a timestamp is.
