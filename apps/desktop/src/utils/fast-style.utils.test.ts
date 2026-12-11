@@ -2241,6 +2241,13 @@ describe("fast style review findings", () => {
     expect(applyFastStyle("ship it; check the logs", "bullets")).toBe(
       "- Ship it\n- Check the logs",
     );
+    // Collapsed whitespace used to shift the semicolon check off the quote.
+    expect(applyFastStyle('say          "red; blue" now', "bullets")).toBe(
+      '- Say "red; blue" now',
+    );
+    expect(
+      applyFastStyleFormatting('say          "red; blue" now', "bullets"),
+    ).toBe('- Say "red; blue" now');
   });
 
   it("keeps the request framing off a dictionary term it would cut", () => {
@@ -2277,6 +2284,14 @@ describe("fast style review findings", () => {
     expect(applyFastStyle("It broke, I mean, it broke loudly.", "prompt")).toBe(
       "It broke loudly.",
     );
+    // A tab or a newline is the same separator, and dropping it joined the two
+    // sentences into one.
+    expect(
+      applyFastStyle(
+        "We shipped.\tIt broke, I mean, It broke loudly.",
+        "prompt",
+      ),
+    ).toBe("We shipped.\tIt broke loudly.");
   });
 
   it("restores only the markers the notes pass parked", () => {

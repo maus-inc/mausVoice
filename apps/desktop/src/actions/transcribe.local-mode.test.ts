@@ -346,6 +346,26 @@ describe("local-only post-processing", () => {
     expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
   });
 
+  it("reports a style the registry could not load as unavailable", async () => {
+    // The user-defined read failed, so the registry holds built-in styles only.
+    // The named style may still exist, and the local branch must not claim it
+    // was deleted.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "local";
+      draft.tones.userTonesComplete = false;
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "we shipped the release today",
+      toneId: "cloud-style",
+    });
+
+    expect(result.transcript).toBe("we shipped the release today");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe(
+      "unavailable",
+    );
+  });
+
   it("returns verbatim text untouched in local mode", async () => {
     seed(() => undefined);
 

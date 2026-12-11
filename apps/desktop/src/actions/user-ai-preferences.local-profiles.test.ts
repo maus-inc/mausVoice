@@ -493,35 +493,30 @@ it("keeps an app assignment when a tone read lands during the delete", async () 
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 
-it("clears the saved selection when a second delete starts from a stale store", async () => {
-  let releaseFirst: () => void = () => {};
-  const firstGate = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
-  // The first delete is still in flight when the second edit reads the store.
-  mocks.save.mockImplementationOnce(async (value) => {
-    await firstGate;
-    return value;
-  });
-
-  const first = setLocalStyleProfiles({ builtIn: {}, custom: [] });
-  // The store no longer holds the profile, and the stored row still does.
+it("clears the saved selection a delete finds only in the stored row", async () => {
+  const id = localProfileToneId(profile.id);
+  // The settings slice no longer holds the profile, so the first edit removes
+  // nothing and its write keeps the selection.
   produceAppState((draft) => {
     draft.settings.localStyleProfiles = { builtIn: {}, custom: [] };
   });
-  mocks.get.mockResolvedValue({
-    ...createDefaultPreferences(),
-    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
-  });
-  const second = setLocalStyleProfiles((current) => current);
-  releaseFirst();
-  await Promise.all([first, second]);
+  await setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  expect(mocks.save.mock.calls.at(-1)?.[0]?.activeToneId).toBe(id);
 
-  // The second write removed the profile from the row it replaced, so the saved
-  // selection and the app target were cleared even though the store had already
-  // dropped it.
+  // The saved row still holds the profile and the selection that names it, so
+  // only the diff against that row can remove them.
+  produceAppState((draft) => {
+    draft.userPrefs = {
+      ...(draft.userPrefs ?? createDefaultPreferences()),
+      localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+      activeToneId: id,
+    };
+  });
+  await setLocalStyleProfiles({ builtIn: {}, custom: [] });
+
+  expect(mocks.save).toHaveBeenCalledTimes(2);
   expect(mocks.save.mock.calls.at(-1)?.[0]?.activeToneId).toBeNull();
-  expect(mocks.clearAssignments).toHaveBeenCalled();
+  expect(mocks.clearAssignments).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the saved selection when the tone read was partial", async () => {

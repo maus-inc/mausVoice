@@ -821,12 +821,21 @@ const reportMissingStyle = (
   failed: boolean,
   customProfileId: string | null,
   toneMissing: boolean,
+  toneReadComplete: boolean,
 ): void => {
   if (!reportUnsupported) return;
   // A style id that no longer resolves was deleted between the take and this
   // run, and a custom profile can also lose the style it was built on. Neither
   // is a prompt style that needs a provider, so both say the style is gone.
-  const missingStyle = toneMissing || customProfileId ? "profile" : "style";
+  // A tone read that failed leaves the registry without the user's styles, so
+  // absence is not proof of deletion and the report says the style could not
+  // be loaded instead, matching the provider branch.
+  let missingStyle: NonNullable<
+    PostProcessMetadata["postProcessUnsupportedLocalReason"]
+  >;
+  if (toneMissing && !toneReadComplete) missingStyle = "unavailable";
+  else if (toneMissing || customProfileId) missingStyle = "profile";
+  else missingStyle = "style";
   markLocalModeUnsupported(metadata, failed ? "error" : missingStyle);
   getLogger().warning(
     failed
@@ -907,6 +916,7 @@ const buildFastLocalStyle = ({
       failed,
       customProfileId,
       tone === null,
+      state.tones.userTonesComplete !== false,
     );
     return null;
   }

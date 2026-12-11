@@ -344,5 +344,10 @@ describe("spoken address review findings", () => {
     // address pass had just built.
     expect(normalizeSpokenForms("Visit oneam dot com")).toBe("Visit oneam.com");
     expect(normalizeSpokenForms("Call at one am")).toBe("Call at 1 AM");
+    // The address pass accepts a combining mark in the label, so the pass that
+    // protects the joined host has to accept the same alphabet.
+    expect(normalizeSpokenForms("Visit oneam\u0301 dot com")).toBe(
+      "Visit oneam\u0301.com",
+    );
   });
 });

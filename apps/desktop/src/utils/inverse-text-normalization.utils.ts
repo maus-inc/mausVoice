@@ -1366,10 +1366,13 @@ const applyCardinalRules = (text: string): string => {
 /**
  * A joined address, or an email, as it reads after the address pass. The last
  * label is letters only, so a decimal such as `3.5` is not mistaken for a host
- * and keeps its number rules.
+ * and keeps its number rules. The label alphabet matches the one the address
+ * pass accepts, combining marks included, and the boundaries are lookarounds
+ * for the same reason `SPOKEN_DOMAIN_RE` uses them: `\b` is ASCII-only and
+ * would start the match inside an accented label.
  */
 const JOINED_ADDRESS_RE =
-  /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}\b|\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}\b/gu;
+  /(?<![\p{L}\p{N}\p{M}._%+-])[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])|(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
 
 /**
  * Applies `rewrite` to the prose only. A host or an email is not a number, a

@@ -667,6 +667,10 @@ const SELF_CORRECTION_DETERMINERS: ReadonlySet<string> = new Set([
   "their",
 ]);
 
+/** The whitespace a match begins with, kept so two sentences stay apart. */
+const leadingWhitespace = (text: string): string =>
+  /^\s*/u.exec(text)?.[0] ?? "";
+
 /**
  * What is left of a precise self-correction once the abandoned phrase and the
  * marker are gone.
@@ -715,7 +719,7 @@ export const selfCorrectionHead = (
     // The repeated clause is the whole lead-in, so the match began with the
     // separator in front of it. Dropping that separator joined "We shipped."
     // to the correction that replaced the next sentence.
-    return window.startsWith(" ") ? " " : "";
+    return leadingWhitespace(window);
   }
   const words = lead.trimEnd().split(/\s+/);
   const head =
@@ -726,7 +730,7 @@ export const selfCorrectionHead = (
   // The abandoned clause was the whole lead-in after a sentence, so the match
   // began with the separator in front of it. Dropping that separator joined
   // "We shipped." to the correction that replaced the next sentence.
-  return window.startsWith(" ") ? " " : "";
+  return leadingWhitespace(window);
 };
 
 const CONTRACTION_MAP: Record<string, string> = {
@@ -869,20 +873,30 @@ export const ensureSentencePunctuation = (
   return `${trimmed.replace(/[,;:]$/u, "")}.`;
 };
 
-const splitIntoSentences = (text: string): string[] => {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return [];
-  if (!CONTAINS_TERMINATOR_RE.test(normalized)) return [normalized];
-  const spans = findProtectedSpans(normalized);
-  const sentences: string[] = [];
+type SentenceRange = { start: number; end: number };
+
+/**
+ * Sentence ranges into `text` itself. A caller that holds spans into the same
+ * string needs the real offsets, so this keeps them instead of returning
+ * rewritten sentences.
+ */
+const splitIntoSentenceRanges = (text: string): SentenceRange[] => {
+  const body = text.trim();
+  if (!body) return [];
+  const leading = text.length - text.trimStart().length;
+  if (!CONTAINS_TERMINATOR_RE.test(body)) {
+    return [{ start: leading, end: leading + body.length }];
+  }
+  const spans = findProtectedSpans(body);
+  const cuts: Array<{ start: number; end: number }> = [];
   let start = 0;
-  for (const match of normalized.matchAll(SENTENCE_SPLIT_RE)) {
+  for (const match of body.matchAll(SENTENCE_SPLIT_RE)) {
     // The mark is the terminator itself. A quoted one counts only when the
     // quote closes on it and a capital follows, and a mark inside code or a URL
     // never counts, so the splitter asks the same question the sentence spans
     // do.
     if (
-      !endsSentenceAt(normalized, match.index, spans, {
+      !endsSentenceAt(body, match.index, spans, {
         requireCapitalAfter: true,
       })
     ) {
@@ -891,13 +905,26 @@ const splitIntoSentences = (text: string): string[] => {
     // The closers belong to the sentence their mark ended, so the slice stops
     // after them and before the space that follows.
     const space = match.groups?.space.length ?? 1;
-    const end = match.index + match[0].length - space;
-    sentences.push(normalized.slice(start, end).trim());
+    cuts.push({ start, end: match.index + match[0].length - space });
     start = match.index + match[0].length;
   }
-  sentences.push(normalized.slice(start).trim());
-  return sentences.filter(Boolean);
+  cuts.push({ start, end: body.length });
+  return cuts
+    .map(({ start: from, end: to }) => {
+      const slice = body.slice(from, to);
+      const lead = slice.length - slice.trimStart().length;
+      const trimmed = slice.trim();
+      if (!trimmed) return null;
+      const at = leading + from + lead;
+      return { start: at, end: at + trimmed.length };
+    })
+    .filter((range): range is SentenceRange => range !== null);
 };
+
+const splitIntoSentences = (text: string): string[] =>
+  splitIntoSentenceRanges(text).map(({ start, end }) =>
+    text.slice(start, end).replace(/\s+/g, " ").trim(),
+  );
 
 /**
  * Sentence count under the same definition the transforms split on: a text
@@ -1586,17 +1613,19 @@ const toBullets = (
     ? rebaseSpans(spans, preparedText.length - preparedText.trimStart().length)
     : findProtectedSpans(text);
 
-  const sentences = splitIntoSentences(text);
+  const sentences = splitIntoSentenceRanges(text);
   if (sentences.length === 0) return text;
 
+  const normalize = (value: string): string =>
+    value.replace(/\s+/g, " ").trim();
   const ideas: string[] = [];
-  let sentenceStart = 0;
-  for (const s of sentences) {
-    const at = text.indexOf(s, sentenceStart);
-    sentenceStart = at === -1 ? sentenceStart : at + s.length;
-    const parts = splitAtUnprotectedSemicolons(s, at, protectedSpans);
+  for (const { start, end } of sentences) {
+    // The ranges index the text that owns the protected spans, so a run of
+    // spaces cannot shift the semicolon check onto the wrong character.
+    const sentence = text.slice(start, end);
+    const parts = splitAtUnprotectedSemicolons(sentence, start, protectedSpans);
     for (const p of parts) {
-      const trimmed = stripEdgePunctuation(p);
+      const trimmed = stripEdgePunctuation(normalize(p));
       // An idea is anything with a letter or a digit in it. A length threshold
       // cannot decide this: at 2 characters it drops "no", and because the
       // fallback below only applies when EVERY fragment was short, one longer
@@ -1608,7 +1637,10 @@ const toBullets = (
     }
   }
 
-  const source = ideas.length > 0 ? ideas : sentences;
+  const source =
+    ideas.length > 0
+      ? ideas
+      : sentences.map(({ start, end }) => normalize(text.slice(start, end)));
 
   const bullets = source.map((idea) => {
     let out = idea.trim().replace(/^[•\-*]\s*/u, "");
