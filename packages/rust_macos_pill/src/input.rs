@@ -290,15 +290,8 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
         return false;
     }
 
-    // The painted body is the authority, not the laid-out strip. `mouse_down` dispatches
-    // through the `ClickAction::Pill` region for exactly this reason: the layout bounds
-    // keep a strip that is no longer drawn looking live while the pressed side can fall
-    // outside them. A press on the squeezed-away strip opened a gesture on pixels nothing
-    // painted, and a press on the body's pressed side passed here and then found no
-    // region to dispatch to, so it did nothing at all.
-    //
-    // GTK and Windows were both moved onto this rule; macOS was the last one asking the
-    // layout where the pill was instead of the frame it drew.
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
     let regions = state.click_regions.borrow();
     let on_body = regions
         .iter()

@@ -44,7 +44,7 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
     // crossing transform here as well multiplied the seam squish in twice, so a
     // pill crossing a display seam over-deformed and its painted bounds disagreed
-    // with `body_rect` -- which the click region and the platform re-home both read.
+    // with `body_rect`. Hit testing separately retains the layout footprint.
     draw_pill(cr, state, ww, wh);
 
     if state.flash_blue_active.get() {
@@ -371,29 +371,15 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 
-    // Keep anticipation paint-only for dispatch, while retaining the actual
-    // boundary-deformed contour (including its non-clickable transparent corners).
-    let dip = if state.long_press_active.get() {
-        rust_pill_shared::press_dip(state.long_press_elapsed.get(), state.inflate_t.get())
-    } else {
-        0.0
-    };
-    let hit_outline = rust_pill_shared::boundary::body_hit_outline(
-        transform,
-        pill_position(state, ww, wh),
-        expand_t,
-        state.inflate_t.get(),
-        dip,
-        &plan,
-    );
-    let (body_x, body_y, body_w, body_h) = hit_outline.bounds_rect();
-    state.click_regions.borrow_mut().push(ClickRegion::body(
+    // Boundary deformation is paint-only. Keep the same undipped layout
+    // rectangle used by the native input shape and by click dispatch.
+    let (body_x, body_y, body_w, body_h) = pill_hit_box(state, ww, wh);
+    state.click_regions.borrow_mut().push(ClickRegion::rect(
         body_x,
         body_y,
         body_w,
         body_h,
         ClickAction::Pill,
-        hit_outline,
     ));
 }
 

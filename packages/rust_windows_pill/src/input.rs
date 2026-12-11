@@ -286,12 +286,8 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
         return false;
     }
 
-    // The painted body is the authority, not the laid-out rectangle. `handle_click`
-    // dispatches through the `ClickAction::Pill` region for exactly this reason: the
-    // layout bounds keep a strip that is no longer drawn looking live while the pressed
-    // side can fall outside them. Arming a drag from the layout bounds while clicks go by
-    // the painted region meant a press on a squeezed-away strip armed a drag the user
-    // could not see, and a press on the body's pressed side did nothing at all.
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
     let regions = state.click_regions.borrow();
     let on_body = regions
         .iter()

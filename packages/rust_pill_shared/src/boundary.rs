@@ -10,14 +10,8 @@
 //! native window and the saved position are untouched, and selection state never sees
 //! it.
 //!
-//! The *hit region* is a different question, and one this module used to answer
-//! wrongly. It is derived from the silhouette that is actually painted, so a deformed
-//! body has a deformed hit region: the free axis bulges past the laid-out rectangle
-//! and the press region includes that strip, while the dented axis shrinks and the
-//! region shrinks with it. That is the behaviour to want -- the pill must not paint a
-//! bulge the pointer cannot click, nor accept clicks on pixels it no longer covers --
-//! but it does mean "paint-only" describes the window, not the pointer. The saved
-//! position and the window frame stay exactly where they were.
+//! Interaction keeps the undeformed layout rectangle, independently of the painted
+//! silhouette. Boundary deformation changes neither hit geometry nor saved placement.
 //!
 //! The platforms differ only in where the window rectangle comes from and whether
 //! they can supply one. A platform that cannot -- Wayland owns placement and exposes
@@ -1065,13 +1059,8 @@ pub struct BodyPlan {
     /// rather than three: a press dents one side and bulges the free axis here, and
     /// every platform paints the same silhouette from the same samples.
     pub outline: crate::contour::Contour,
-    /// The painted body rectangle: the hit region for the pill body.
-    ///
-    /// This is [`crate::contour::Contour::bounds`] of [`Self::outline`], not the
-    /// rectangle the contour was sampled from. The difference only shows on a deformed
-    /// frame, where the free axis bulges past the sampled rectangle: a hit region built
-    /// from that rectangle leaves the bulge visible but not clickable. At rest the two
-    /// coincide, so an idle pill's hit region is unchanged.
+    /// Bounds of the painted silhouette. Interaction retains the original layout
+    /// rectangle rather than tracking this paint-only deformation.
     pub body: (f64, f64, f64, f64),
     /// The rectangle the pill's *content* may occupy: the part of the body rectangle
     /// inside [`Self::outline`]'s axis-aligned bounds. An axis budget, not a
@@ -1559,9 +1548,7 @@ pub struct BoundaryRig {
     /// The feature is on by default and the user can turn it off, at which point the
     /// pill has to look exactly as it did before the feature existed. That is more
     /// than "draw nothing": every channel has to read as an identity, or the body plan
-    /// would still be built from a deformed contour and the hit region, the click
-    /// dispatch and the platform re-home -- which all read the same plan -- would keep
-    /// a shape nothing painted.
+    /// would still be built from a deformed contour after the user switched it off.
     ///
     /// So the flag is applied at the three reads that carry the feature out of this
     /// rig -- [`Self::influence`], [`Self::lean`] and the redraw gate through
@@ -1987,8 +1974,8 @@ impl BoundaryRig {
     /// Current paint state, suitable for the renderer whether or not a frame has
     /// been advanced since the last one.
     pub fn influence(&self) -> BoundaryInfluence {
-        // Off is the identity, not merely "undrawn": `body_plan_for` builds the body
-        // from this, and the hit region and the re-home both read that body.
+        // Off is the identity, not merely "undrawn": `body_plan_for` builds
+        // the painted body from this influence.
         if !self.enabled.get() {
             return BoundaryInfluence::at_rest();
         }
@@ -2317,36 +2304,17 @@ pub fn frame_for<T: BodyRenderer>(
     )
 }
 
-/// Contour used for body dispatch. Anticipation is paint-only: restore the
-/// pre-dip layout before applying the same seam, contact, and lean transform.
-/// The result is still a contour, not its rectangle, so transparent corners do
-/// not become click targets. Outside the dip, reuse the painted silhouette.
-pub fn body_hit_outline(
-    transform: PillTransform,
-    painted_layout: (f64, f64, f64, f64),
-    expand_t: f64,
-    inflate: f64,
-    dip: f64,
-    painted: &BodyPlan,
-) -> crate::contour::Contour {
+/// Undo the brief paint-only press dip for the body interaction rectangle.
+/// Boundary, seam and lean transforms never enter this calculation: interaction
+/// retains the pre-existing layout footprint independently of the painted contour.
+pub fn undipped_body_rect(layout: (f64, f64, f64, f64), dip: f64) -> (f64, f64, f64, f64) {
     if !(dip > 0.0 && dip < 1.0) {
-        return painted.outline.clone();
+        return layout;
     }
-    let (x, y, width, height) = painted_layout;
-    let undipped_width = width / (1.0 - dip);
-    let undipped_height = height / (1.0 - dip);
-    transform
-        .body_plan(
-            BodyLayout {
-                x: x + (width - undipped_width) / 2.0,
-                y: y + (height - undipped_height) / 2.0,
-                width: undipped_width,
-                height: undipped_height,
-                expand_t,
-            },
-            inflate,
-        )
-        .outline
+    let (x, y, width, height) = layout;
+    let w = width / (1.0 - dip);
+    let h = height / (1.0 - dip);
+    (x + (width - w) / 2.0, y + (height - h) / 2.0, w, h)
 }
 
 /// The four numbers a renderer draws with, in the order every draw helper takes them.
@@ -2378,13 +2346,8 @@ impl BodyPaint {
 
     /// The painted body's contour bounds, distinct from the content rectangle.
     ///
-    /// Deliberately not `cols`. `x`/`y`/`width`/`height` are the *content* rectangle,
-    /// which is what the interior is laid out against and which a press pulls inward on
-    /// the axis that gave way. Using it for the hit region made a press shrink the
-    /// clickable pill: the strip between the content rect and the silhouette stayed
-    /// painted but stopped dispatching, and on a deformed frame that strip is the side
-    /// the pointer is on. The body bounds are the one value here that is not the content
-    /// rect; hit testing separately excludes the brief anticipation dip.
+    /// Unlike `cols`, these bounds describe the painted contour rather than
+    /// the rectangle used for content layout. They are not interaction bounds.
     pub fn body(&self) -> (f64, f64, f64, f64) {
         self.body
     }
@@ -2443,7 +2406,7 @@ macro_rules! impl_body_renderer {
         /// application window edge gets one push/pop around one body instead of two,
         /// with two origins to keep in agreement. The scales multiply by design: that is
         /// what `pill_transform` is for. The native window and saved position do not move;
-        /// body hit testing follows the resulting contour (issue #428).
+        /// body hit testing stays on the undeformed layout (issue #428).
         pub(crate) fn $fn(state: &$ty) -> $crate::boundary::PillTransform {
             let boundary = $crate::boundary::BodyRenderer::boundary_rig(state).borrow();
             let (lean_x, lean_y) = boundary.lean();
@@ -2556,7 +2519,7 @@ pub struct PillTransform {
     /// one screen. That transform reproduces the seam exactly for a surface that has
     /// not been scaled yet, and applying it to the body as well scaled the seam
     /// twice: an over-deformed pill whose painted bounds no longer matched
-    /// `body_rect`, which the click region and the platform re-home both read.
+    /// `body_rect`, the painted geometry.
     ///
     /// The window deformation is the opposite shape: it must leave the far edge
     /// exactly where the layout put it, so it cannot be expressed as a transform
@@ -2716,7 +2679,7 @@ impl PillTransform {
     /// separately, and only one of them did: the rectangle gated its local copies of
     /// the depths and the contour was handed the transform's ungated pair, so a
     /// reduced-motion frame painted a capsule dented by up to `CONTOUR_DENT` while the
-    /// rectangle that the click region reads had not moved at all.
+    /// painted body rectangle had not moved at all.
     fn engaged_depths(&self) -> (f64, f64) {
         let engaged = self.press_x > 0.0 || self.press_y > 0.0;
         let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
@@ -2747,14 +2710,9 @@ impl PillTransform {
 
     /// Every answer the pill body needs before a platform can draw it.
     ///
-    /// Collected here because the three renderers were computing it identically and
-    /// drifting apart is the failure mode that matters: the rectangle is read by the
-    /// click region and by the platform re-home while the radius is read by the fill,
-    /// the border and the contact ring, so a renderer that got one of them right and
-    /// the other wrong painted a pill whose clickable area did not match its outline.
-    /// Nesting the crossing transform around the body is the same bug from the other
-    /// side -- `body_rect` has already applied it, so a caller must not re-apply it,
-    /// which is why the plan carries the rect rather than a transform to push.
+    /// Shared by all three renderers so fill, border and contact ring use the
+    /// same deformation. The crossing transform is already applied here and must
+    /// not be applied again to the body.
     pub fn body_plan(&self, laid_out: BodyLayout, inflate: f64) -> BodyPlan {
         let BodyLayout {
             x,
@@ -2785,14 +2743,8 @@ impl PillTransform {
             bh,
             radius,
         );
-        // The hit region is the silhouette's own bounds, not the rectangle the contour
-        // was sampled from. The contour bulges past that rectangle on the free axis -- a
-        // full horizontal press on a 120x32 pill laid out at `(40, 40)` puts the
-        // rectangle's top at 38.88 while the contour reaches 37.168 -- so a hit region
-        // built from the rectangle leaves that visible strip visible-but-unclickable:
-        // the press falls through to whatever is behind the pill. At rest the contour's
-        // bounds and the rectangle are the same numbers, which is what keeps an idle
-        // pill's hit region exactly where it always was.
+        // Measure the painted bounds, including any free-axis bulge. Interaction
+        // stays on the undeformed layout and does not use these bounds.
         let body = outline.bounds_rect();
         BodyPlan {
             content: content_within(&outline, bx, by, bw, bh),
@@ -5756,13 +5708,7 @@ mod tests {
     }
 
     #[test]
-    fn body_hit_outline_removes_only_the_anticipation_dip() {
-        let (pill, window) = crossing_left_edge(24.0);
-        let mut rig = BoundaryRig::default();
-        rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
-        run(&mut rig, RENDERER_STIFFNESS, 10);
-        assert!(rig.influence().depth_x > 0.3);
-        let transform = pill_transform((0.94, 1.0), rig.influence()).with_lean(0.3, -0.2);
+    fn interaction_rect_undoes_the_press_dip_without_boundary_geometry() {
         let original = (40.0, 40.0, 120.0, 32.0);
         let dip = crate::PRESS_DIP;
         let drawn = (
@@ -5771,25 +5717,14 @@ mod tests {
             original.2 * (1.0 - dip),
             original.3 * (1.0 - dip),
         );
-        let painted = body_plan_for(transform, drawn, 1.0, 0.0, false).unwrap();
-        let expected = body_plan_for(transform, original, 1.0, 0.0, false).unwrap();
-        let hit = body_hit_outline(transform, drawn, 1.0, 0.0, dip, &painted);
-        for (actual, wanted) in hit.points().iter().zip(expected.outline.points()) {
-            assert!(
-                (actual.0 - wanted.0).abs() < 1e-9 && (actual.1 - wanted.1).abs() < 1e-9,
-                "hit geometry must retain seam, contact and lean: {actual:?} vs {wanted:?}"
-            );
+        let restored = undipped_body_rect(drawn, dip);
+        for (actual, expected) in [restored.0, restored.1, restored.2, restored.3]
+            .into_iter()
+            .zip([original.0, original.1, original.2, original.3])
+        {
+            assert!((actual - expected).abs() < 1e-9);
         }
-        let (x, y, _, _) = hit.bounds_rect();
-        assert!(
-            !hit.contains(x + 0.1, y + 0.1),
-            "bounding-box corners stay transparent"
-        );
-        assert_eq!(
-            body_hit_outline(transform, drawn, 1.0, 0.0, 0.0, &painted),
-            painted.outline,
-            "without a dip dispatch uses exactly the painted shape"
-        );
+        assert_eq!(undipped_body_rect(original, 0.0), original);
     }
 
     /// A pill narrower than the clamp's floor must not panic the draw pass.
@@ -5823,8 +5758,8 @@ mod tests {
     /// `calm()` keeps the depths on purpose -- they carry the border lift and the ring
     /// -- and `body_rect` gates its *local* copies on the scales. `body_plan` used to
     /// pass the transform's ungated depths straight to `contour`, so a reduced-motion
-    /// frame painted up to `CONTOUR_DENT` of dent while the rectangle the click region
-    /// reads had not moved: the shape changed in a step, on the axis nobody had
+    /// frame painted up to `CONTOUR_DENT` of dent while the painted body rectangle
+    /// had not moved: the shape changed in a step, on the axis nobody had
     /// measured, under a preference that exists to remove exactly that.
     ///
     /// This starts from a real press rather than from a hand-built influence, because
@@ -5868,13 +5803,7 @@ mod tests {
         assert_eq!((plan.width, plan.height), (lay_out.width, lay_out.height));
     }
 
-    /// The click region is the body, not the content rectangle.
-    ///
-    /// Pressing a side pulls the content rect inward on that axis, and a hit region
-    /// built from it shrinks away from the very edge the pointer is on: the strip
-    /// between the content rect and the painted silhouette stays visible but stops
-    /// dispatching. `paint()` therefore carries both rectangles, and `body()` is what a
-    /// click region reads. This compares them on a pressed frame, where they differ.
+    /// A painted contour and its content rectangle remain distinct under pressure.
     #[test]
     fn a_pressed_frame_carries_the_body_rect_apart_from_the_content_rect() {
         // A press on the left side of the pill, through the same route a renderer takes:
@@ -5895,25 +5824,14 @@ mod tests {
             body_w < 120.0,
             "the press did not narrow the body: {body_w}"
         );
-        // The body rect is the silhouette's footprint, which is what the user can see.
-        // It is measured from the contour and not from the rectangle the contour was
-        // sampled from: the free axis bulges *outside* that rectangle, so a hit region
-        // built from the rectangle leaves the bulge visible and unclickable.
+        // The body bounds measure the painted silhouette, not interaction.
         assert_eq!(
             (body_x, body_y, body_w, body_h),
             plan.outline.bounds_rect(),
-            "the hit region must be the contour's own footprint"
+            "painted body bounds must be the contour's own footprint"
         );
         assert_eq!(paint.x, plan.content.rect().0, "the content rect moved");
-        // A press narrows the content rect further, on the axis that gave way. The two
-        // are equal at rest, so a hit region built from the content rect would shrink
-        // by this much and leave a painted strip that dispatches nothing -- on the side
-        // the pointer is on.
-        // The rectangle the contour was sampled from is the wrong hit region on *both*
-        // axes, in opposite directions, which is why this is measured from the contour.
-        // On the free axis the bulge reaches past the rectangle (the pill is painted
-        // where the rectangle says it is not); on the pressed axis the dent pulls inside
-        // it, so the rectangle would also claim a strip that is not painted.
+        // The free-axis bulge extends beyond the contour's sampled rectangle.
         assert!(
             body_y < plan.y - 1e-6 && body_y + body_h > plan.y + plan.height + 1e-6,
             "the free axis must bulge past the sampled rectangle: bounds top {body_y} \
@@ -5930,18 +5848,17 @@ mod tests {
             plan.x,
             plan.x + plan.width
         );
-        // What the hit region must contain is everything the pill draws, so the content
-        // rect has to sit inside it on both axes.
+        // Content must fit within the painted contour bounds.
         assert!(
             paint.x >= body_x && paint.y >= body_y,
-            "content starts outside the hit region: content ({}, {}) vs body ({body_x}, {body_y})",
+            "content starts outside painted bounds: content ({}, {}) vs body ({body_x}, {body_y})",
             paint.x,
             paint.y
         );
         assert!(
             paint.x + paint.width <= body_x + body_w + 1e-9
                 && paint.y + paint.height <= body_y + body_h + 1e-9,
-            "content runs past the hit region: content ({}, {}) {:?} vs body ({body_x}, \
+            "content runs past painted bounds: content ({}, {}) {:?} vs body ({body_x}, \
              {body_y}) {body_w}x{body_h}",
             paint.x,
             paint.y,
@@ -6380,9 +6297,7 @@ mod feature_toggle_tests {
 
     #[test]
     fn switching_off_restores_the_exact_body_the_feature_had_not_touched() {
-        // The end-to-end claim, not just the influence: the body rectangle, the painted
-        // outline and the hit region all come off the same plan, so "off" has to make
-        // that plan identical to the one a rig that never saw a contact builds.
+        // The painted plan after switching off must match one that never saw contact.
         let laid_out = (40.0, 40.0, 120.0, 32.0);
         let plan_for = |rig: &BoundaryRig| {
             let (lean_x, lean_y) = rig.lean();

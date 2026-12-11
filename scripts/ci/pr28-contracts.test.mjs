@@ -2749,48 +2749,24 @@ describe("the window-boundary feature is switchable", () => {
 });
 
 describe("pill body hit region", () => {
-  it("tests the painted silhouette, not the deformed bounding box", () => {
-    // `bounds_rect()` is the axis-aligned box around the *deformed* contour, so it is a
-    // superset of the silhouette: on a 120x32 pill a full press on x moves it to
-    // `(44.49, 38.4, 115.51, 35.2)` from `(40, 40, 120, 32)`, turning rounded
-    // unreachable corners into clickable ones and withdrawing them again as the depth
-    // eases. A rectangular hit region built from it dispatches clicks on pixels nothing
-    // painted, so the body region carries the outline and the rectangle is only a
-    // cheap superset reject.
-    const contour = read("packages/rust_pill_shared/src/contour.rs");
-    assert.match(
-      contour,
-      /pub fn contains\(&self, x: f64, y: f64\) -> bool/,
-      "the contour has to be able to answer for a point itself",
-    );
-    for (const [label, file] of [
-      ["gtk", "packages/rust_gtk_pill/src/state.rs"],
-      ["macos", "packages/rust_macos_pill/src/state.rs"],
-      ["windows", "packages/rust_windows_pill/src/state.rs"],
+  it("registers the undeformed layout rectangle on every backend", () => {
+    for (const [label, marker] of [
+      ["gtk", "pill_hit_box"],
+      ["windows", "undipped_body_rect"],
+      ["macos", "undipped_body_rect"],
     ]) {
-      const state = read(file);
-      assert.match(
-        state,
-        /shape: Option<rust_pill_shared::contour::Contour>/,
-        `${label}: the region has to carry the painted shape`,
-      );
-      assert.match(
-        state,
-        /Some\(shape\) => shape\.contains\(px, py\)/,
-        `${label}: a region with a shape must ask it, not just its rectangle`,
-      );
-    }
-    // Each backend uses the shared anticipation-aware contour for dispatch.
-    for (const label of ["gtk", "macos", "windows"]) {
-      const draw = scope(
+      const draw = codeOf(
         `${label === "macos" ? "mac" : label}Draw`,
         "fn draw_pill(",
       );
       assert.match(
         draw,
-        /body_hit_outline\([\s\S]*?ClickRegion::body\([\s\S]{0,200}hit_outline/,
-        `${label}: the body region must use the shared deformed hit contour`,
+        new RegExp(
+          `let \\(body_x, body_y, body_w, body_h\\) = (?:rust_pill_shared::boundary::)?${marker}\\([\\s\\S]*?;[\\s\\S]*?ClickRegion::rect\\(\\s*body_x,\\s*body_y,\\s*body_w,\\s*body_h,\\s*ClickAction::Pill`,
+        ),
+        `${label}: body dispatch must retain the layout rectangle`,
       );
+      assert.doesNotMatch(draw, /body_hit_outline|ClickRegion::body/);
     }
   });
 });
@@ -4038,7 +4014,7 @@ describe("native gesture adapter contracts", () => {
       }
       // The body must NOT. `PillTransform::body_rect` already applies the crossing
       // scale about the laid-out centre, so wrapping the body too applied it twice:
-      // the pill painted narrower than the rectangle the click region and the
+      // the pill painted narrower than the body rectangle the
       // platform re-home read. Painting it flat keeps one source of truth for where
       // the body is.
       assert.ok(
@@ -5478,13 +5454,8 @@ describe("native gesture adapter contracts", () => {
     assert.match(fixture, /edge_work: None/);
   });
 
-  it("hit-tests the painted body on every backend, not the laid-out rectangle", () => {
-    // The layout keeps a strip that a pressed pill no longer draws and the pressed side
-    // can fall outside it, so a hit test built on the layout disagrees with the dispatcher
-    // in both directions: a press on pixels nothing painted opened a gesture, and a press
-    // on the body's pressed side passed the test and then found no region to dispatch to.
-    // GTK and Windows were fixed first; macOS was the last one asking the layout where the
-    // pill was instead of the frame it drew.
+  it("uses the registered body region for press eligibility on every backend", () => {
+    // Press eligibility and click dispatch must consult the same registered region.
     for (const [name, file] of [
       ["gtkPill's input", source.gtkInput],
       ["windows input", source.windowsInput],
@@ -5848,35 +5819,6 @@ describe("native gesture adapter contracts", () => {
         );
       }
     }
-  });
-
-  it("registers the click region from the body, not the tightened content rect", () => {
-    // A press pulls the content rect inward on the axis that gave way. A hit region
-    // built from it shrinks away from the edge the pointer is on: the strip between
-    // the content rect and the painted silhouette stays visible but dispatches
-    // nothing. The click bounds must be the hit contour's footprint, not `bx..bh`.
-    for (const platform of ["gtk", "windows"]) {
-      // `scope` rather than an offset slice: the shared `read()` collapses whitespace, so
-      // `indexOf("\n}\n")` is always -1 and the "body" was the rest of the module. A
-      // matching line in any later function would have satisfied these assertions while
-      // `draw_pill` itself built the click region from the wrong rectangle.
-      const body = scope(`${platform}Draw`, "fn draw_pill(");
-      assert.match(
-        body,
-        /let \(body_x, body_y, body_w, body_h\) = hit_outline\.bounds_rect\(\);/,
-        `${platform}: the click region does not read the contour bounds`,
-      );
-      assert.match(
-        body,
-        /ClickRegion::body\(\s*body_x,\s*body_y,\s*body_w,\s*body_h,/,
-        `${platform}: the click region is built from the content rect`,
-      );
-    }
-    // The shared crate is where the distinction is made, so it is asserted there too.
-    assert.match(
-      source.sharedBoundary,
-      /pub fn body\(&self\) -> \(f64, f64, f64, f64\)/,
-    );
   });
 
   it("reads the release latch before the teardown that rewrites it", () => {

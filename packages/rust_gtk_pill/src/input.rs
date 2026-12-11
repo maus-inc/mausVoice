@@ -75,19 +75,8 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
         return false;
     }
 
-    // The painted body is the authority, and this used to be a second opinion.
-    //
-    // `pill_hit_box` is the *undeformed* pill: it deliberately excludes the press dip,
-    // with a good reason -- a clickable area that shrinks by a pixel a side rejects a
-    // release near the edge. But `handle_click` dispatches through the `ClickAction::Pill`
-    // region, which is `paint.body()`, the *deformed* rectangle. When a recording pill
-    // dents on the right, a click inside the undeformed right edge passed this test and
-    // then found no region to dispatch to, so the click did nothing: the two halves
-    // disagreed about where the pill was.
-    //
-    // The dip is paint-only and starts under the cursor, so honouring the painted body
-    // costs nothing at the edge -- the pixels it gives up are ones the pointer is already
-    // on. One rectangle, the one that dispatches, is the honest answer for both.
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
     let regions = state.click_regions.borrow();
     let on_body = regions
         .iter()

@@ -301,32 +301,24 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         );
     }
 
-    // Keep anticipation paint-only for dispatch, while retaining the actual
-    // boundary-deformed contour (including its non-clickable transparent corners).
+    // Boundary deformation is paint-only; retain the layout interaction
+    // rectangle, excluding the brief press anticipation dip.
     let dip = if state.long_press_active.get() {
         rust_pill_shared::press_dip(state.long_press_elapsed.get(), state.inflate_t.get())
     } else {
         0.0
     };
-    let hit_outline = rust_pill_shared::boundary::body_hit_outline(
-        transform,
-        pill_position(state, ww, wh),
-        expand_t,
-        state.inflate_t.get(),
-        dip,
-        &plan,
-    );
-    let (body_x, body_y, body_w, body_h) = hit_outline.bounds_rect();
+    let (body_x, body_y, body_w, body_h) =
+        rust_pill_shared::boundary::undipped_body_rect(pill_position(state, ww, wh), dip);
     state
         .click_regions_staging
         .borrow_mut()
-        .push(ClickRegion::body(
+        .push(ClickRegion::rect(
             body_x,
             body_y,
             body_w,
             body_h,
             ClickAction::Pill,
-            hit_outline,
         ));
 }
 

@@ -144,29 +144,13 @@ impl Contour {
 
     /// Whether a point lies inside the silhouette.
     ///
-    /// The hit region cannot be the bounding rectangle. A press deforms the contour, and
-    /// `bounds_rect` is the *axis-aligned box around the deformed shape*, so it is a
-    /// superset of what was painted and the error is always in one direction: the box
-    /// dispatches clicks on transparent area. On a 120x32 pill at rest the box and the
-    /// silhouette agree within a pixel; under a full press it moves to
-    /// `(44.49, 38.4, 115.51, 35.2)`, and the corners of that box -- which a capsule
-    /// never fills -- become clickable. The box also slides and resizes every frame as
-    /// the depth eases, so the area a click is tested against is not the area the user
-    /// is looking at.
-    ///
-    /// It does not lose painted pixels: an axis-aligned box of a shape contains that
-    /// shape, so no point of the silhouette falls outside its own bounds. The defect is
-    /// clickable transparency, not a dead strip.
-    ///
-    /// So the question has to be asked of the shape. Ray casting: an odd number of edges
+    /// Ray casting: an odd number of edges
     /// crossed by a ray from the point counts as inside, which needs no winding rule and
-    /// no allocation -- 256 samples a frame, on the path that is asserted not to
-    /// allocate.
+    /// no allocation over the fixed-size sample array.
     ///
     /// The boundary is undefined for a point exactly on an edge, and is not worth
     /// pinning: the pill is a rounded silhouette and the question there is a subpixel
-    /// one. Points at rest inside the capsule are well inside it, and the strip this
-    /// exists to reject is well outside.
+    /// one. Points well inside or outside the capsule have unambiguous results.
     pub fn contains(&self, x: f64, y: f64) -> bool {
         if !x.is_finite() || !y.is_finite() {
             return false;
@@ -256,14 +240,8 @@ impl Contour {
         (min_x, min_y, max_x, max_y)
     }
 
-    /// [`Self::bounds`] as the `(x, y, width, height)` rectangle the hit regions use.
-    ///
-    /// The hit region is the silhouette, so this is the rectangle a renderer registers
-    /// as clickable: the contour bulges past the rectangle it was sampled from on the
-    /// free axis, and a hit region built from that rectangle would leave the bulge
-    /// visible but not clickable. A degenerate contour (no points) reports a zero
-    /// rectangle rather than the infinities `bounds` would hand back from its
-    /// `min`/`max` seed, so a caller can never register an infinite click target.
+    /// [`Self::bounds`] as `(x, y, width, height)` for painted geometry.
+    /// Degenerate contours report a zero rectangle rather than infinite bounds.
     pub fn bounds_rect(&self) -> (f64, f64, f64, f64) {
         let (min_x, min_y, max_x, max_y) = self.bounds();
         if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
@@ -342,11 +320,9 @@ struct CapsuleSample {
 
 /// Build the silhouette for one frame.
 ///
-/// `x`, `y`, `w`, `h` and `radius` are the body the renderers already compute, so the
-/// contour sits in the same box the hit region and the platform re-home read. The
-/// contour never leaves that box by more than the bulge it is entitled to: deformation
-/// changes the shape, not the footprint, which is what keeps a paint-time effect from
-/// moving the clickable area.
+/// `x`, `y`, `w`, `h` and `radius` describe the deformed body from which the
+/// silhouette is sampled. The contour can bulge beyond that body; interaction
+/// remains on the independent, undeformed layout rectangle.
 pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64) -> Contour {
     if !(w.is_finite() && h.is_finite()) {
         return Contour {

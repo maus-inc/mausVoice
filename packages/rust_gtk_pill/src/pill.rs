@@ -3597,8 +3597,7 @@ mod painted_deformation_tests {
     /// laid-out centre itself, so the body must be painted outside the crossing
     /// transform. It used to be painted *inside* it as well, which multiplied the
     /// seam squish in twice: the painted pill came out narrower than `body_rect`
-    /// said, and `body_rect` is what the click region and the platform re-home both
-    /// read.
+    /// said. Interaction remains on the undeformed layout rectangle.
     ///
     /// Written against painted pixels, not against the transform, because both
     /// versions computed the correct scale and only one applied it once -- the
@@ -3607,6 +3606,15 @@ mod painted_deformation_tests {
     fn a_seam_crossing_squeezes_the_body_once_not_twice() {
         let state = recording_state();
         let resting = painted_silhouette(&state).2;
+        let hit_rect = || {
+            let regions = state.click_regions.borrow();
+            let region = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            (region.x, region.y, region.w, region.h)
+        };
+        let resting_hit = hit_rect();
 
         // A real crossing: two side-by-side displays, and the pill carried from the
         // left one to the right one at a speed inside the trigger band. Poking the
@@ -3652,6 +3660,11 @@ mod painted_deformation_tests {
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
         let (_, _, bw, _) = transform.body_rect(rx, ry, pw, ph);
         let painted = painted_silhouette(&state).2;
+        assert_eq!(
+            hit_rect(),
+            resting_hit,
+            "crossing deformation must not change hit geometry"
+        );
         assert!(
             (painted - bw).abs() <= 2.0,
             "painted width {painted} must match body_rect's {bw}; applying the \
@@ -4465,6 +4478,42 @@ mod painted_deformation_tests {
                     && region.contains(point.0, point.1)
             ),
             "a release in the press-dip strip must still dispatch to the pill"
+        );
+    }
+
+    #[test]
+    fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle() {
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        let body = || {
+            let _ = paint(&state);
+            let regions = state.click_regions.borrow();
+            let region = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            (region.x, region.y, region.w, region.h)
+        };
+        let baseline = body();
+        let rest_paint = painted_silhouette(&state);
+        settle(
+            &state,
+            compose_contact(
+                WindowContact::NONE,
+                EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, 0.0),
+            ),
+        );
+        let pressed_paint = painted_silhouette(&state);
+        assert_ne!(
+            rest_paint, pressed_paint,
+            "fixture must actually deform the visible contour"
+        );
+        assert_eq!(
+            body(),
+            baseline,
+            "paint-only boundary pressure changed the registered interaction rectangle"
         );
     }
 
