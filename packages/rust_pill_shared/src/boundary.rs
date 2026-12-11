@@ -2003,11 +2003,10 @@ impl BoundaryRig {
 
     /// Store the newest window measurement.
     ///
-    /// Separate from [`Self::advance`] because the measurement is throttled (see
-    /// [`WINDOW_POLL_SECONDS`]) while the spring is not: the target changes twice
-    /// a second, the shape it pulls toward is recomputed every frame. Clamping
-    /// happens here so a measurement cannot bank depth that `advance` would then
-    /// have to spend frames unwinding.
+    /// Separate from [`Self::advance`] because application-window measurement is
+    /// throttled while screen-edge contact is recomposed on the frame path. The shape
+    /// spring advances each frame. Clamping here prevents a measurement from banking
+    /// depth that `advance` would then have to spend frames unwinding.
     pub fn set_target(&mut self, target: WindowContact) {
         if !target.depth_x.is_finite() || !target.depth_y.is_finite() {
             self.target.set(WindowContact::NONE);
@@ -2024,10 +2023,9 @@ impl BoundaryRig {
     /// Advance one frame toward the stored target.
     ///
     /// `stiffness` is the platform's own spring stiffness, so the boundary
-    /// follows at the speed the rest of the pill's transitions use. Reduced
-    /// motion snaps to rest instead of easing: the elastic behaviour is what the
-    /// preference switches off, and there is no partial version of it that is
-    /// still worth animating.
+    /// follows at the speed the rest of the pill's transitions use. Reduced motion
+    /// snaps the contact indication to its target while keeping the silhouette at
+    /// rest: the preference switches off the elastic shape transition.
     pub fn advance(&mut self, stiffness: f64, dt: f64, reduced_motion: bool) -> BoundaryInfluence {
         if reduced_motion {
             // The contact is still known, and still worth showing: the preference
@@ -4939,6 +4937,59 @@ mod tests {
         assert!(
             (y + h / 2.0 - 21.0).abs() < 1e-9,
             "and stay centred on the pill"
+        );
+    }
+
+    #[test]
+    fn a_floor_press_keeps_the_top_fixed_and_insets_the_bottom() {
+        // Drive the screen-edge side through composition and the body transform.
+        // A floor touches the bottom, not the top as a window-bottom crossing does.
+        let edge = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
+        let contact = compose_contact(WindowContact::NONE, edge);
+        let transform = pill_transform((1.0, 1.0), contact.influence());
+        let (_, y, _, height) = transform.body_rect(40.0, 5.0, 120.0, 32.0);
+        assert_eq!(y, 5.0, "floor pressure must hold the top edge fixed");
+        assert!(height < 32.0, "the bottom edge must move inward");
+    }
+
+    #[test]
+    fn a_second_press_joins_the_existing_bulge_continuously() {
+        // A full press on one axis has already grown the perpendicular axis.
+        // The first tiny engagement of that other axis must not remove the
+        // whole bulge on one frame. Exercise the real contact-to-body path on
+        // both axes rather than testing the taper helper in isolation.
+        let body = |depth_x, depth_y| {
+            pill_transform(
+                (1.0, 1.0),
+                WindowContact {
+                    depth_x,
+                    depth_y,
+                    toward_x: PRESS_RIGHT,
+                    toward_y: PRESS_BOTTOM,
+                }
+                .influence(),
+            )
+            .body_rect(0.0, 0.0, 120.0, 32.0)
+        };
+        let at_touch = approach_at_touch();
+        let tiny_press = at_touch + (1.0 - at_touch) * 0.001;
+        let first_x = body(at_touch, 1.0);
+        let next_x = body(tiny_press, 1.0);
+        assert!(first_x.2 > 120.0, "fixture must start with an x bulge");
+        assert!(
+            (next_x.2 - first_x.2).abs() < 0.1,
+            "a tiny x press abruptly removed the x bulge: {} -> {}",
+            first_x.2,
+            next_x.2
+        );
+        let first_y = body(1.0, at_touch);
+        let next_y = body(1.0, tiny_press);
+        assert!(first_y.3 > 32.0, "fixture must start with a y bulge");
+        assert!(
+            (next_y.3 - first_y.3).abs() < 0.1,
+            "a tiny y press abruptly removed the y bulge: {} -> {}",
+            first_y.3,
+            next_y.3
         );
     }
 
