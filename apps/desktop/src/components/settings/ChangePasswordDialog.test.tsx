@@ -11,6 +11,14 @@ import { getAppState, produceAppState, setAppState } from "../../store";
 import { theme } from "../../theme";
 import { ChangePasswordDialog } from "./ChangePasswordDialog";
 
+const mocks = vi.hoisted(() => ({ send: vi.fn(), error: vi.fn() }));
+vi.mock("../../repos", () => ({
+  getAuthRepo: () => ({ sendPasswordResetRequest: mocks.send }),
+}));
+vi.mock("../../actions/app.actions", () => ({
+  showErrorSnackbar: mocks.error,
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");
@@ -63,4 +71,76 @@ describe("ChangePasswordDialog", () => {
       host.remove();
     }
   });
+});
+
+it("keeps the submit control focused while a reset request is pending and allows retry", async () => {
+  let reject!: (error: Error) => void;
+  mocks.send
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    )
+    .mockResolvedValueOnce(undefined);
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.changePasswordDialogOpen = true;
+    draft.auth = {
+      ...draft.auth,
+      email: "fixture@example.invalid",
+    } as NonNullable<typeof draft.auth>;
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(ChangePasswordDialog),
+          ),
+        ),
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const submit = [...dialog.querySelectorAll("button")].find(
+      (e) => e.textContent?.trim() === "Send reset link",
+    )!;
+    act(() => {
+      submit.focus();
+      submit.click();
+      submit.click();
+    });
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(submit.disabled).toBe(false);
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    expect(submit.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(submit);
+    act(() => {
+      submit.click();
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.changePasswordDialogOpen).toBe(true);
+    await act(async () => reject(new Error("fixture failure")));
+    expect(mocks.error).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(submit);
+    expect(submit.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => submit.click());
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(getAppState().settings.changePasswordDialogOpen).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

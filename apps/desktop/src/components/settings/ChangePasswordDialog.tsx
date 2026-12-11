@@ -82,8 +82,16 @@ export const ChangePasswordDialog = () => {
         <Button
           onClick={() => void handleSubmit()}
           variant="contained"
-          disabled={isSending}
-          aria-busy={isSending}
+          aria-disabled={isSending || undefined}
+          aria-busy={isSending || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSending ? (
             <BusyButtonLabel>

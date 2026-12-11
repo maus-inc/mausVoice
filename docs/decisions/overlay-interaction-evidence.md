@@ -1268,3 +1268,27 @@ replacement and native-sync errors, retry, and failures after an external
 close/reopen; native sync and screen-reader announcements were not exercised.
 The earlier `style-toast-block` images are the before evidence. This does not
 resolve the separate delayed-transcript notification collision.
+
+## Change password pending focus
+
+A synthetic standalone component harness found that submitting a reset request
+natively disabled both controls and moved focus outside the dialog paper. The
+pending submit button now keeps focus with `aria-disabled` and `aria-busy`,
+muted styling and blocked pointer events; the existing synchronous guard still
+prevents duplicate requests and dismissal. The focused component regression
+failed before this change and passes afterward.
+
+[Before/after screenshots and a recording](../assets/437-password-busy/) use a
+fixture address and simulated delayed request. Keyboard success and failure,
+keyboard retry and pointer success passed in verified light and dark at 360 ×
+380 and 800 × 600. Duplicate Enter and Escape did not submit or dismiss while
+pending; success returned focus to the harness opener. The 500 × 600 recording
+passed capture validation and its pending screenshot and sheet were inspected;
+the harness emitted a React key warning for the formatted email. Neither this
+fixture nor the personal preview sends an email, and no actual email delivery,
+native auth integration or screen-reader announcement was verified.
+
+**Open issue:** a simulated reset failure toast covers the center of the retry
+button at 360 × 380 in both themes; keyboard retry remains possible. The
+`password-busy-error` stills document this separately from the pending-focus
+fix. Global toast collisions are not fixed by the change above.
