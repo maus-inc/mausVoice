@@ -28,6 +28,7 @@ import {
   EXTENDED_INACTIVITY_RESUME_MS,
   SUSPEND_GAP_THRESHOLD_MS,
   SUSPEND_HEARTBEAT_INTERVAL_MS,
+  VISIBLE_SUSPEND_GAP_THRESHOLD_MS,
   notifyDesktopResume,
   subscribeToDesktopResume,
 } from "./desktop-lifecycle";
@@ -101,13 +102,34 @@ describe("desktop-lifecycle", () => {
     vi.advanceTimersByTime(SUSPEND_HEARTBEAT_INTERVAL_MS);
     expect(listener).not.toHaveBeenCalled();
 
-    // Forward wall-clock jump while timer is frozen models OS sleep/suspend.
+    // Forward wall-clock jump while visible catches short OS sleep on macOS/Linux.
     vi.setSystemTime(
-      Date.now() + SUSPEND_HEARTBEAT_INTERVAL_MS + SUSPEND_GAP_THRESHOLD_MS,
+      Date.now() +
+        SUSPEND_HEARTBEAT_INTERVAL_MS +
+        VISIBLE_SUSPEND_GAP_THRESHOLD_MS,
     );
     vi.advanceTimersByTime(SUSPEND_HEARTBEAT_INTERVAL_MS);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledWith("suspend-gap");
+
+    // Background timer throttling while hidden stays below SUSPEND_GAP_THRESHOLD_MS.
+    setVisibilityState("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.setSystemTime(
+      Date.now() +
+        SUSPEND_HEARTBEAT_INTERVAL_MS +
+        VISIBLE_SUSPEND_GAP_THRESHOLD_MS,
+    );
+    vi.advanceTimersByTime(SUSPEND_HEARTBEAT_INTERVAL_MS);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Full suspend gap while hidden still triggers suspend-gap resume.
+    vi.setSystemTime(
+      Date.now() + SUSPEND_HEARTBEAT_INTERVAL_MS + SUSPEND_GAP_THRESHOLD_MS,
+    );
+    vi.advanceTimersByTime(SUSPEND_HEARTBEAT_INTERVAL_MS);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenLastCalledWith("suspend-gap");
 
     unsubscribe();
   });

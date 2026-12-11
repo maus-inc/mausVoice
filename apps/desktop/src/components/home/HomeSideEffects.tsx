@@ -156,8 +156,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     }
     const existing = resumePromiseRef.current;
     if (
-      existing &&
-      existing.rangeKey === rangeKey &&
+      existing?.rangeKey === rangeKey &&
       existing.clearGeneration === clearGeneration
     ) {
       return existing.promise;

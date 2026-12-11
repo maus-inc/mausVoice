@@ -9,16 +9,24 @@ import { getLogger } from "./log.utils";
 export const DESKTOP_RESUME_EVENT = "desktop_resume";
 
 /**
- * Interval for the lightweight suspend-gap watchdog. Sixty seconds keeps timer
- * overhead negligible while bounding worst-case wake detection latency when
- * native OS resume events are unavailable.
+ * Interval for the lightweight suspend-gap watchdog. Fifteen seconds keeps timer
+ * overhead negligible while bounding wake detection latency on macOS and Linux
+ * where native `desktop_resume` IPC events are not yet emitted.
  */
-export const SUSPEND_HEARTBEAT_INTERVAL_MS = 60_000;
+export const SUSPEND_HEARTBEAT_INTERVAL_MS = 15_000;
 
 /**
- * Extra wall-clock jump beyond `SUSPEND_HEARTBEAT_INTERVAL_MS` required to
- * classify a timer wake as a genuine OS/WebView suspend rather than normal
- * background timer throttling, which browsers cap far below two minutes.
+ * Extra wall-clock jump beyond `SUSPEND_HEARTBEAT_INTERVAL_MS` required when
+ * the document stayed `visible` for the entire interval. Visible WebViews do
+ * not throttle timers by 15s while awake, so this catches short macOS/Linux
+ * sleeps without requiring native wake events.
+ */
+export const VISIBLE_SUSPEND_GAP_THRESHOLD_MS = 15_000;
+
+/**
+ * Extra wall-clock jump beyond `SUSPEND_HEARTBEAT_INTERVAL_MS` required when
+ * the document was `hidden` at any point during the interval, preventing false
+ * positives from background WebView timer throttling (typically up to 60s).
  */
 export const SUSPEND_GAP_THRESHOLD_MS = 2 * 60_000;
 
@@ -42,6 +50,10 @@ let visibilityCleanup: (() => void) | null = null;
 let suspendTimer: number | undefined;
 let hiddenAtMs: number | null = null;
 let lastTickAtMs: number | null = null;
+let hiddenDuringTick = false;
+
+const isDocumentHidden = (): boolean =>
+  typeof document !== "undefined" && document.visibilityState === "hidden";
 
 const hasTauriEventInternals = (): boolean => {
   if (typeof window === "undefined") return false;
@@ -60,14 +72,19 @@ const scheduleSuspendCheck = (generation: number): void => {
   if (typeof window === "undefined") return;
   clearSuspendTimer();
   lastTickAtMs = Date.now();
+  hiddenDuringTick = isDocumentHidden();
   suspendTimer = window.setTimeout(() => {
     if (generation !== watcherGeneration || listeners.size === 0) {
       return;
     }
     const nowMs = Date.now();
     const elapsedMs = lastTickAtMs === null ? 0 : nowMs - lastTickAtMs;
+    const gapThresholdMs =
+      hiddenDuringTick || isDocumentHidden()
+        ? SUSPEND_GAP_THRESHOLD_MS
+        : VISIBLE_SUSPEND_GAP_THRESHOLD_MS;
     scheduleSuspendCheck(generation);
-    if (elapsedMs >= SUSPEND_HEARTBEAT_INTERVAL_MS + SUSPEND_GAP_THRESHOLD_MS) {
+    if (elapsedMs >= SUSPEND_HEARTBEAT_INTERVAL_MS + gapThresholdMs) {
       notifyDesktopResume("suspend-gap");
     }
   }, SUSPEND_HEARTBEAT_INTERVAL_MS);
@@ -98,12 +115,11 @@ const startLifecycleWatchers = (): void => {
   }
 
   if (typeof document !== "undefined") {
-    hiddenAtMs = document.visibilityState === "hidden" ? Date.now() : null;
+    hiddenAtMs = isDocumentHidden() ? Date.now() : null;
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        if (hiddenAtMs === null) {
-          hiddenAtMs = Date.now();
-        }
+        hiddenDuringTick = true;
+        hiddenAtMs ??= Date.now();
         return;
       }
       if (document.visibilityState === "visible" && hiddenAtMs !== null) {
@@ -136,6 +152,7 @@ const stopLifecycleWatchers = (): void => {
   clearSuspendTimer();
   hiddenAtMs = null;
   lastTickAtMs = null;
+  hiddenDuringTick = false;
 };
 
 /**
@@ -146,7 +163,7 @@ export const notifyDesktopResume = (
   source: DesktopResumeSource = "manual",
 ): void => {
   if (listeners.size === 0) return;
-  if (suspendTimer !== undefined) {
+  if (source !== "suspend-gap" && suspendTimer !== undefined) {
     scheduleSuspendCheck(watcherGeneration);
   }
   for (const listener of Array.from(listeners)) {
