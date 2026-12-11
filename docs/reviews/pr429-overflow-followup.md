@@ -19,7 +19,7 @@ contracts and unit tests are not substitutes for a native X11, Windows, or macOS
 | `7582867070-7` | `native-pill.md` describes depth as engagement that may be positive before geometric contact. |
 | `7582867070-8` | The guide describes both axis overlap and candidate-specific reach. `8fb55fe4` additionally fixes the broad probe and candidate filter to use the corresponding pill extent on each axis. |
 | `7582867070-9` | The design brief specifies 22px for `settingGlyphProps`. |
-| `7582867070-11` | The decision records the 1px disc and 0.16s dwell and says a 6px/s drift crosses just after the dwell; it does not promise a speed threshold. `2381a122` also corrects the return-interruption prose. |
+| `7582867070-11` | The earlier stillness-disc decision has been superseded: `29224d44` removes the held positional spring because issue #428 requires direct held tracking. The decision record now documents the release-only settle. |
 | `7582867070-14` | The harness guide distinguishes an open hand over a draggable body from an arrow off it after release. |
 | `7582867070-15` | The guide calls release and retry best-effort, not proof of a successful release. |
 | `7582867070-16` | `pr28-contracts.test.mjs` scopes its opacity check to Windows `refresh_selector_regions`; removing the guard failed the contract in the prior mutation run. |
@@ -47,7 +47,7 @@ These rows are limited to the specific findings below; other entries in review
 |---|---|
 | `6205851900-0` | The requested contour hit bounds conflict with issue #428's unchanged interaction-bounds requirement. `2a0529c2` instead keeps the undipped interaction rectangle and tests it independently of the deformed paint. |
 | `6205851900-6` | `60011a89` leaves an unstepped contact target pending when `dt` is zero, negative or non-finite. The new test failed before the fix and passes after a positive step and eventual settlement. |
-| `6205851900-7` | `9b86bfcd` clears a held spring and velocity when its contributing side opens, while preserving the perpendicular spring and gradual decay at still-exposed edges. Real-dwell tests cover all four sides; mutations of each side, perpendicular preservation and zero-position velocity failed. |
+| `6205851900-7` | The earlier spring-clearing fix was superseded by `29224d44`, which removes the held positional spring altogether. `opening_an_edge_to_a_seam_restores_the_direct_map` checks all four sides after a long hold. Native seam crossings remain unverified. |
 | `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked; real X11 window-manager behavior is still unverified. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
 
@@ -61,7 +61,7 @@ failure injection.
 |---|---|
 | `6251417973-0` | Both axis depth functions distinguish equal positive crossings from an equal zero touch. `a_pill_past_both_edges_equally_is_pressed` covers the tie. |
 | `6251417973-1` | The undipped layout rectangle is the body interaction area, in accordance with issue #428; GTK's `boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle` checks the distinction. |
-| `6251417973-2` | `9b86bfcd` clears the originating side's spring and velocity when that side opens; tests also preserve the perpendicular spring. |
+| `6251417973-2` | `29224d44` removes held positional spring state, so there is no residual spring or velocity when an edge opens. A shared-controller test exercises all four open sides after a long hold. |
 | `6251417973-3` | `reaches_pill` checks the candidate's own approach reach; `a_window_outside_its_own_reach_does_not_end_the_walk` exercises the cited geometry. |
 | `6251417973-4` | `PressArm::ClickOnly` cannot pass `may_still_arm_a_drag`; `a_click_only_press_never_arms_a_drag` checks the latch. |
 | `6251417973-9` | GTK snapshots gesture state before backend teardown, and `end_gesture_latches` applies the lost-eligibility decision in the shared teardown. An owner-thread fixture drives that decision with both eligible and click-only presses; reverting the refusal failed the test. Real event-loop scheduling and native release dispatch are not verified here. |
@@ -104,3 +104,12 @@ measurement stamp without changing the poll deadline, and `bf28aec4` clears GTK'
 cached window contact before composing the current screen edge. The reset and GTK
 fixtures were mutation-checked; the GTK frame-order contract was also checked with a
 reordered reset. These do not substitute for a real display/window-manager run.
+
+## Unresolved edge re-grab observation
+
+An implicit re-grab during release settling inside the exposed-edge band applies
+`drag_point` again to the current displayed origin. Since the edge map is not
+idempotent, the first held frame can shift even though the pointer has not moved.
+`an_implicit_regrab_interrupts_settle_and_tracks_the_relatched_offset` currently
+characterizes this remapping rather than proving a jump-free edge re-grab. This
+needs a design and regression test; the passing suite does not close it.
