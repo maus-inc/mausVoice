@@ -2,8 +2,8 @@
 //!
 //! When the pill crosses onto another monitor it receives a short, speed-scaled
 //! spring impulse along the boundary normal. It compresses and expands smoothly,
-//! then settles without bounce. The effect is paint only: hit regions, saved
-//! positions, and selection state never see it.
+//! then settles without bounce. The native window and saved position do not move;
+//! body hit testing follows the deformed contour, while selection state is unchanged.
 //!
 //! The platform owns monitor identity and passes the full bounds of the monitor
 //! containing the pill CENTER (never the transparent host window, which can

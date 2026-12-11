@@ -2376,15 +2376,15 @@ impl BodyPaint {
         (self.x, self.y, self.width, self.height, self.fill)
     }
 
-    /// The painted body rectangle, for the click region.
+    /// The painted body's contour bounds, distinct from the content rectangle.
     ///
     /// Deliberately not `cols`. `x`/`y`/`width`/`height` are the *content* rectangle,
     /// which is what the interior is laid out against and which a press pulls inward on
     /// the axis that gave way. Using it for the hit region made a press shrink the
     /// clickable pill: the strip between the content rect and the silhouette stayed
     /// painted but stopped dispatching, and on a deformed frame that strip is the side
-    /// the pointer is on. The hit region is the body the user can see, so it is the one
-    /// number this struct carries that is not the content rect.
+    /// the pointer is on. The body bounds are the one value here that is not the content
+    /// rect; hit testing separately excludes the brief anticipation dip.
     pub fn body(&self) -> (f64, f64, f64, f64) {
         self.body
     }
@@ -2442,8 +2442,8 @@ macro_rules! impl_body_renderer {
         /// as two nested ones, so a pill crossing a monitor seam while it straddles an
         /// application window edge gets one push/pop around one body instead of two,
         /// with two origins to keep in agreement. The scales multiply by design: that is
-        /// what `pill_transform` is for. Nothing here moves the pill, which is why hit
-        /// regions and saved positions are unaffected (issue #428).
+        /// what `pill_transform` is for. The native window and saved position do not move;
+        /// body hit testing follows the resulting contour (issue #428).
         pub(crate) fn $fn(state: &$ty) -> $crate::boundary::PillTransform {
             let boundary = $crate::boundary::BodyRenderer::boundary_rig(state).borrow();
             let (lean_x, lean_y) = boundary.lean();
@@ -6455,9 +6455,33 @@ mod feature_toggle_tests {
         settled(&mut rig);
         rig.set_enabled(false);
 
-        let painted = pill_transform(seam, rig.influence());
+        struct Renderer {
+            rig: std::cell::RefCell<BoundaryRig>,
+            crossing: std::cell::RefCell<crate::deform::CrossingDeform>,
+        }
+        impl BodyRenderer for Renderer {
+            fn boundary_rig(&self) -> &std::cell::RefCell<BoundaryRig> {
+                &self.rig
+            }
+            fn crossing_deform(&self) -> &std::cell::RefCell<crate::deform::CrossingDeform> {
+                &self.crossing
+            }
+            fn inflate(&self) -> f64 {
+                0.0
+            }
+            fn typing(&self) -> bool {
+                false
+            }
+        }
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
-        // The window half is gone from the transform; the crossing half is still in it.
-        assert_eq!((painted.scale_x, painted.scale_y), (seam.0, seam.1));
+        let state = Renderer {
+            rig: std::cell::RefCell::new(rig),
+            crossing: std::cell::RefCell::new(crossing),
+        };
+        // Drive the same prologue the platform renderers use, not a separate transform.
+        let (painted, plan) = frame_for(&state, (40.0, 40.0, 120.0, 32.0), 0.0).unwrap();
+        assert_eq!((painted.scale_x, painted.scale_y), seam);
+        assert!((plan.width - 120.0 * seam.0).abs() < 1e-9);
+        assert!((plan.height - 32.0 * seam.1).abs() < 1e-9);
     }
 }
