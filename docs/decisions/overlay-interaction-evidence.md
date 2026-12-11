@@ -1083,4 +1083,9 @@ In verified light and dark at both sizes, Close received focus and Escape closed
 the dialog while the synthetic save was pending. Component tests cover focus
 and the no-steal case. The [busy-state screenshots](../assets/437-transcript-busy/)
 compare the same fixture with and without the focus call. The [keyboard-save GIF](../assets/437-transcript-busy/keyboard-save.gif) uses
-the same simulated delay. No native save or screen-reader session was exercised.
+the same simulated delay. A mouse click on Save also focused Close in the same
+four delayed-preview cases, and Escape closed Details. An immediately resolved
+synthetic save likewise left Close focused and Escape working in those cases.
+Saving unchanged text returned focus to Edit without starting the save, and
+Escape closed Details in the same four cases. No native save or screen-reader
+session was exercised.
