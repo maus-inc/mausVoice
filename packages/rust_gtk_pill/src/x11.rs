@@ -492,7 +492,7 @@ pub(crate) fn application_window_at(
     unsafe {
         let root = XDefaultRootWindow(xdisplay);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
-        if !query_root_children(display, xdisplay, root, &mut children, &mut count) {
+        if !query_window_children(display, xdisplay, root, &mut children, &mut count) {
             return None;
         }
         let desktop_atom = XInternAtom(
@@ -599,11 +599,10 @@ impl Drop for ErrorGuard {
     }
 }
 
-/// The root's children, bottom of the stack first, under an error trap.
+/// A window's children, bottom of the stack first, under an error trap.
 ///
-/// Also the one place `XQueryTree` is called for the walk, so the child array is
-/// freed by the caller that allocates it rather than by two branches.
-fn query_root_children(
+/// The caller owns the Xlib child array, including on a failed query.
+fn query_window_children(
     display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
     root: XWindow,
@@ -834,10 +833,76 @@ unsafe fn resolve_client(
         // The same nesting problem at the top level: a child of the frame may itself be a
         // wrapper. One descent covers it, and the cap inside keeps a pathological chain
         // from costing a round trip per level.
-        client
-            .map(|child| descend_to_client(display, xdisplay, child, stacking))
-            .unwrap_or(frame)
+        let fast = client.map(|child| descend_to_client(display, xdisplay, child, stacking));
+        resolve_client_fallback(
+            frame,
+            fast,
+            |window, out| query_client_children(display, xdisplay, window, out),
+            |window| {
+                client_rank(window, stacking).is_some()
+                    || is_client_marker(has_wm_state(display, xdisplay, window))
+            },
+        )
     }
+}
+
+// A single bounded breadth-first walk catches wrappers away from the frame origin
+// without allowing an uncooperative window tree to monopolize the GTK event loop.
+const MAX_CLIENT_TREE_NODES: usize = 32;
+
+fn resolve_client_fallback(
+    frame: XWindow,
+    fast: Option<XWindow>,
+    mut children_of: impl FnMut(XWindow, &mut [XWindow; MAX_CLIENT_CHILD_PROBES]) -> usize,
+    mut is_client: impl FnMut(XWindow) -> bool,
+) -> XWindow {
+    if let Some(client) = fast {
+        return client;
+    }
+    let mut queue = [(0, 0usize); MAX_CLIENT_TREE_NODES];
+    queue[0] = (frame, 0);
+    let (mut read, mut len) = (0, 1);
+    while read < len {
+        let (node, depth) = queue[read];
+        read += 1;
+        if depth >= MAX_NESTED_CLIENT_DEPTH {
+            continue;
+        }
+        let mut children = [0; MAX_CLIENT_CHILD_PROBES];
+        let count = children_of(node, &mut children).min(children.len());
+        for child in children.into_iter().take(count) {
+            if len == MAX_CLIENT_TREE_NODES {
+                return frame;
+            }
+            if is_client(child) {
+                return child;
+            }
+            queue[len] = (child, depth + 1);
+            len += 1;
+        }
+    }
+    frame
+}
+
+unsafe fn query_client_children(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+    out: &mut [XWindow; MAX_CLIENT_CHILD_PROBES],
+) -> usize {
+    let (mut children, mut count) = (std::ptr::null_mut(), 0);
+    let valid = query_window_children(display, xdisplay, window, &mut children, &mut count);
+    let n = if valid {
+        let n = (count as usize).min(out.len());
+        out[..n].copy_from_slice(std::slice::from_raw_parts(children, n));
+        n
+    } else {
+        0
+    };
+    if !children.is_null() {
+        XFree(children.cast());
+    }
+    n
 }
 
 /// Follows a `frame -> wrapper -> client` chain down to the window that is a client.
@@ -2544,6 +2609,86 @@ mod boundary_window_tests {
 #[cfg(test)]
 mod client_identity_tests {
     use super::*;
+
+    #[test]
+    fn offset_unmarked_wrappers_are_searched_for_the_client() {
+        let children = |node, out: &mut [XWindow; MAX_CLIENT_CHILD_PROBES]| {
+            let list: &[XWindow] = match node {
+                10 => &[11, 12],
+                12 => &[13],
+                13 => &[14],
+                _ => &[],
+            };
+            out[..list.len()].copy_from_slice(list);
+            list.len()
+        };
+        assert_eq!(
+            resolve_client_fallback(10, None, children, |id| id == 14),
+            14,
+            "a nested client behind an unmarked offset wrapper must be found"
+        );
+        assert_eq!(
+            resolve_client_fallback(10, None, children, |_| false),
+            10,
+            "without a listed or marked client, retain the original frame"
+        );
+        assert_eq!(
+            resolve_client_fallback(
+                10,
+                Some(99),
+                |_, _| panic!("fast path queried children"),
+                |_| false
+            ),
+            99
+        );
+    }
+
+    #[test]
+    fn client_fallback_is_wired_to_the_x11_tree_and_marker() {
+        let source = include_str!("x11.rs");
+        let body = source
+            .split("unsafe fn resolve_client(")
+            .nth(1)
+            .unwrap()
+            .split("const MAX_CLIENT_TREE_NODES:")
+            .next()
+            .unwrap();
+        assert!(
+            body.contains("resolve_client_fallback("),
+            "the production lookup must invoke the bounded fallback"
+        );
+        assert!(
+            body.contains("query_client_children(display, xdisplay, window, out)"),
+            "the fallback must query the X11 tree"
+        );
+        assert!(
+            body.contains("has_wm_state(display, xdisplay, window)"),
+            "the fallback must work without a stacking list"
+        );
+    }
+
+    #[test]
+    fn client_search_has_a_global_node_limit() {
+        let mut queries = 0;
+        let found = resolve_client_fallback(
+            1,
+            None,
+            |node, out| {
+                queries += 1;
+                for (i, child) in out.iter_mut().enumerate() {
+                    *child = node * 8 + i as XWindow + 1;
+                }
+                out.len()
+            },
+            |_| false,
+        );
+        assert_eq!(found, 1);
+        assert!(queries <= MAX_CLIENT_TREE_NODES);
+        assert!(
+            queries > 1,
+            "fixture must traverse wrappers rather than stop at the root"
+        );
+    }
 
     #[test]
     fn a_window_marking_itself_is_the_client() {
