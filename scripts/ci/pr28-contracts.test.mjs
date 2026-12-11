@@ -5486,10 +5486,25 @@ describe("native gesture adapter contracts", () => {
       /state\.release_was_dragging\.set\(was_dragging\);/,
       "windowsPill: end_drag must latch the armed state before it clears it",
     );
-    assert.match(
-      source.windowsPill,
-      /let was_dragging = if state\.release_decided\.get\(\) \{/,
-      "windowsPill: the release must prefer the latch to a live `dragging`",
+    // And the latch has to be *read before* the teardown that rewrites it. This is a
+    // second end for a gesture the backstop already finished, so `dragging` is false by
+    // then and `end_drag` would latch that false over the true the backstop wrote. The
+    // assertion is on the order, not on a spelling: the first version pinned the exact
+    // line that read it afterwards and passed while the bug was live.
+    const release = codeOf("windowsPill", "unsafe fn on_wm_lbuttonup(");
+    const latchRead = release.indexOf("release_decided.get()");
+    const teardown = release.indexOf("end_drag(hwnd, state, true)");
+    assert.ok(
+      latchRead !== -1,
+      "windowsPill: the release no longer reads the latch",
+    );
+    assert.ok(
+      teardown !== -1,
+      "windowsPill: the release no longer ends the drag",
+    );
+    assert.ok(
+      latchRead < teardown,
+      "windowsPill: the release must read the latch before end_drag rewrites it",
     );
     assert.match(
       source.macApp,
@@ -5658,6 +5673,44 @@ describe("native gesture adapter contracts", () => {
     assert.match(
       source.sharedBoundary,
       /pub fn body\(&self\) -> \(f64, f64, f64, f64\)/,
+    );
+  });
+
+  it("reads the release latch before the teardown that rewrites it", () => {
+    // `end_drag` latches `release_was_dragging` from the live `dragging` flag on every
+    // call. The release handler calls it a second time for a gesture the frame tick's
+    // backstop already ended, so by then `dragging` is false: reading the latch after
+    // that call read a `false` the call itself had just written, discarding the `true`
+    // the backstop latched. A movement-armed drag then read as a stationary press, and
+    // with the pointer back inside the slop the release dispatched a body click.
+    const release = codeOf("windowsPill", "unsafe fn on_wm_lbuttonup(");
+    assert.ok(
+      release.length > 0,
+      "windowsPill: the release handler must still exist",
+    );
+    const read = release.indexOf("release_decided.get()");
+    const end = release.indexOf("end_drag(hwnd, state, true)");
+    assert.ok(
+      read !== -1,
+      "windowsPill: the release no longer reads the latch",
+    );
+    assert.ok(end !== -1, "windowsPill: the release no longer ends the drag");
+    assert.ok(
+      read < end,
+      "windowsPill: the release reads the latch after end_drag rewrote it, so an earlier end is lost and the drag clicks",
+    );
+
+    // macOS reads its latch before its teardown for the same reason.
+    const mac = codeOf("macPill", 'extern "C" fn mouse_up(');
+    const macRead = mac.indexOf("release_decided.get()");
+    const macEnd = mac.indexOf("end_drag(");
+    assert.ok(
+      macRead !== -1 && macEnd !== -1,
+      "macPill: the release path moved",
+    );
+    assert.ok(
+      macRead < macEnd,
+      "macPill: the release reads the latch after end_drag rewrote it",
     );
   });
 

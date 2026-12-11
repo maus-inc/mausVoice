@@ -757,19 +757,26 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // points differ by 20, which the slop test reads as a flick and answers
             // by suppressing a click that still landed on the body.
             let release_screen = screen_point(hwnd, x, y).unwrap_or((x, y));
+            // The latch has to be read *before* this call, not after it. `end_drag`
+            // writes `release_was_dragging` from the live `dragging` flag every time it
+            // runs, and this call is the second end for a gesture the frame tick's
+            // release backstop already ended: by then `dragging` is false, so reading
+            // the latch afterwards read a `false` this very call had just written and
+            // discarded the `true` the backstop latched. A movement-armed drag that
+            // ended that way was then treated as a stationary press, and because the
+            // pointer had returned inside the slop the release dispatched a body click
+            // -- starting or stopping a take at the end of a drag. macOS reads its
+            // latch before `end_drag` for the same reason.
+            let latched = if state.release_decided.get() {
+                Some(state.release_was_dragging.get())
+            } else {
+                None
+            };
             // End any drag: persists the drop position and releases the
             // pointer capture. Returns whether a drag was in progress so
             // we can suppress the click that would otherwise follow.
             let ended = end_drag(hwnd, state, true);
-            // `end_drag` latched the armed state before it cleared it, so an earlier
-            // end -- the frame tick's release backstop, or a capture change -- is read
-            // as the drag it was rather than as a stationary press. The latch is
-            // consumed here, in the one place a release is decided.
-            let was_dragging = if state.release_decided.get() {
-                state.release_was_dragging.get()
-            } else {
-                ended
-            };
+            let was_dragging = latched.unwrap_or(ended);
             state.release_decided.set(false);
             state.release_was_dragging.set(false);
             // Cancel any in-progress long press
