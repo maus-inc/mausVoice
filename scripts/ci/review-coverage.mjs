@@ -538,6 +538,11 @@ function issueCommentFindings(issueComments, me) {
   // other entries disappeared from the open count. Each named finding gets its own
   // synthetic id so it can be answered, and left open, on its own.
   return findings.flatMap((comment) => {
+    // Bots can replace an issue-comment summary in place, preserving its id and
+    // creation time. An answer to the old body cannot attest to the new one.
+    // Conservatively reopen after any edit: GitHub does not provide the prior
+    // body here to distinguish a substantive change from a formatting edit.
+    const currentRevision = comment.updated_at ?? comment.created_at;
     const named = findingsInReviewBody(comment.body);
     if (named.length < 2) {
       return [
@@ -551,8 +556,7 @@ function issueCommentFindings(issueComments, me) {
           responded: issueComments.some(
             (later) =>
               later.user?.login === me &&
-              String(later.created_at ?? "") >
-                String(comment.created_at ?? "") &&
+              String(later.created_at ?? "") > String(currentRevision ?? "") &&
               namesTheNote(later.body, comment, findings),
           ),
         },
@@ -573,7 +577,7 @@ function issueCommentFindings(issueComments, me) {
       responded: issueComments.some(
         (later) =>
           later.user?.login === me &&
-          String(later.created_at ?? "") > String(entry.submitted ?? "") &&
+          String(later.created_at ?? "") > String(currentRevision ?? "") &&
           namesTheNote(later.body, entry, entries),
       ),
     }));

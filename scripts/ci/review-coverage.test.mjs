@@ -724,6 +724,68 @@ test("a later comment that names the note marks it followed up", () => {
   assert.equal(openFindings(report), 0);
 });
 
+test("an edited issue comment requires an answer to the current revision", () => {
+  const author = { login: "review-bot" };
+  const human = { login: "Owie6789" };
+  const created = "2026-12-01T00:00:00Z";
+  const answered = "2026-12-01T01:00:00Z";
+  const edited = "2026-12-01T02:00:00Z";
+  const afterEdit = "2026-12-01T03:00:00Z";
+  const bodies = [
+    { body: "Finding: the probe uses a stale monitor", id: "900" },
+    {
+      body: [
+        "<li><div><strong>Drops the clip region on the pop</strong></div><div>src/a.rs, 10</div><div>alpha</div>",
+        "<li><div><strong>Leaks the reference through the cache</strong></div><div>src/a.rs, 20</div><div>beta</div>",
+      ].join(""),
+      id: "900-0",
+    },
+  ];
+  for (const { body, id } of bodies) {
+    const note = {
+      id: 900,
+      user: author,
+      created_at: created,
+      updated_at: edited,
+      body,
+    };
+    const answer = {
+      id: 901,
+      user: human,
+      created_at: answered,
+      body: `Fixed #${id}.`,
+    };
+    const report = (issueComments) =>
+      coverage({ comments: [], reviews: [], issueComments, me: "Owie6789" });
+    const prior = report([note, answer]);
+    assert.ok(
+      prior.unaddressedIssueComments.some(
+        (finding) => String(finding.id) === id,
+      ),
+      `an answer before the edit cannot close ${id}`,
+    );
+    assert.ok(openFindings(prior) > 0, "the gate sees the edited finding");
+    const current = report([
+      note,
+      answer,
+      { ...answer, id: 902, created_at: afterEdit },
+    ]);
+    assert.ok(
+      !current.unaddressedIssueComments.some(
+        (finding) => String(finding.id) === id,
+      ),
+      `an answer after the edit can close ${id}`,
+    );
+    const unedited = report([{ ...note, updated_at: undefined }, answer]);
+    assert.ok(
+      !unedited.unaddressedIssueComments.some(
+        (finding) => String(finding.id) === id,
+      ),
+      `creation time still works when updated_at is absent for ${id}`,
+    );
+  }
+});
+
 test("one answer does not close every note that preceded it", () => {
   // Two findings arrive, one human comment answers the first. "Any later comment
   // from me" marked both answered and `unaddressedIssueComments` came back empty
