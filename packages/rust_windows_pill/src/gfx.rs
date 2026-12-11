@@ -320,7 +320,7 @@ impl Gfx {
         self.content_scale
     }
 
-    pub(crate) fn begin_frame(&mut self) {
+    pub(crate) fn begin_frame(&mut self) -> std::result::Result<(), FrameResult> {
         self.save_stack.clear();
         self.clip_kinds.clear();
         self.layer_masks.clear();
@@ -333,7 +333,9 @@ impl Gfx {
                 right: self.width,
                 bottom: self.height,
             };
-            self.rt.BindDC(self.hdc, &rect).ok();
+            self.rt
+                .BindDC(self.hdc, &rect)
+                .map_err(|error| frame_outcome(false, Err(error.code().0)))?;
             self.rt.BeginDraw();
             // A surface that followed a scale change is smaller than the canvas
             // the renderer lays out on, so the canvas is mapped onto it. Nothing
@@ -344,6 +346,7 @@ impl Gfx {
                 Matrix3x2::scale(self.content_scale as f32, self.content_scale as f32);
             self.rt.SetTransform(&self.current_transform);
         }
+        Ok(())
     }
 
     /// Ends the layer the clip stack names and releases the mask D2D borrowed for
@@ -1124,7 +1127,10 @@ impl Gfx {
             });
 
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            sink.Close().ok();
+            if sink.Close().is_err() {
+                self.frame_incomplete.skip();
+                return;
+            }
 
             let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
                 .iter()

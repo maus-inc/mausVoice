@@ -6046,6 +6046,31 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("does not draw or publish when the Direct2D target cannot bind", () => {
+    // This source contract checks wiring, not a native device failure. The existing
+    // frame-outcome unit test separately distinguishes target loss from failure.
+    const begin = codeOf("windowsGfx", "pub(crate) fn begin_frame(");
+    const draw = codeOf("windowsDraw", "pub(crate) fn draw_all(");
+    assert.match(
+      begin,
+      /BindDC\(self\.hdc, &rect\)[\s\S]*?map_err\(\|error\|\s*frame_outcome\(false, Err\(error\.code\(\)\.0\)\)\)\?/,
+    );
+    assert.ok(begin.indexOf("BindDC(") < begin.indexOf("BeginDraw()"));
+    assert.match(
+      draw,
+      /if let Err\(outcome\) = gfx\.begin_frame\(\) \{\s*return outcome;\s*\}/,
+    );
+    assert.ok(draw.indexOf("return outcome;") < draw.indexOf("gfx.clear()"));
+  });
+
+  it("counts a flame path that fails to close as an incomplete frame", () => {
+    const flame = codeOf("windowsGfx", "pub(crate) fn fill_flame_tongue(");
+    assert.match(
+      flame,
+      /if sink\.Close\(\)\.is_err\(\) \{\s*self\.frame_incomplete\.skip\(\);\s*return;\s*\}/,
+    );
+  });
+
   it("rejects a frame when DirectWrite text metrics cannot be read", () => {
     // The Windows adapter cannot run in this Linux test. Pin the fallible API's
     // production branch, not a duplicate helper: an error must reach the same
