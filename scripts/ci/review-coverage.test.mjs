@@ -9,6 +9,7 @@ import { describe, it, test } from "node:test";
 import {
   coverage,
   findingsInReviewBody,
+  formatFinding,
   openFindings,
   shouldFail,
   verdictOf,
@@ -170,6 +171,9 @@ test("a neutral follow-up does not bury the disagreement before it", () => {
     "disagrees",
     "the disagreement stands until a human answers it again",
   );
+  assert.equal(report.pushback[0].id, 3);
+  assert.equal(report.pushback[0].author, "bot[bot]");
+  assert.match(report.pushback[0].excerpt, /finding remains/);
 });
 
 test("the CLI runs when it is the entry point, through a symlink", () => {
@@ -1714,4 +1718,55 @@ describe("findings inside a review body", () => {
     assert.equal(found[0].inline, true);
     assert.equal(found[0].title, "Name it.");
   });
+});
+
+test("a full 80-character opening distinguishes findings sharing only the first 40", () => {
+  const shared = "The resize handler reads the stale width after the frame ";
+  const first = `${shared}on the initial render and then records a stale value.`;
+  const second = `${shared}on a later retry and then records a stale value.`;
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    me,
+    issueComments: [
+      {
+        id: 501,
+        user: { login: "bot[bot]" },
+        created_at: "2026-01-01T00:00:00Z",
+        body: first,
+      },
+      {
+        id: 502,
+        user: { login: "bot[bot]" },
+        created_at: "2026-01-01T00:00:01Z",
+        body: second,
+      },
+      {
+        id: 503,
+        user: { login: me },
+        created_at: "2026-01-02T00:00:00Z",
+        body: `Fixed: ${first.slice(0, 80)}`,
+      },
+    ],
+  });
+  assert.deepEqual(
+    report.unaddressedIssueComments.map((item) => item.id),
+    [502],
+  );
+});
+
+test("the text report identifies a digest finding and its location", () => {
+  const text = formatFinding({
+    kind: "review-body-finding",
+    id: "123-4",
+    author: "reviewer",
+    where: "src/pill.rs, lines 9–10",
+    excerpt: "Check the release.",
+  });
+  assert.match(
+    text,
+    /NOT FOLLOWED UP #123-4 reviewer src\/pill\.rs, lines 9–10/,
+  );
+  assert.match(text, /Check the release/);
+  assert.doesNotMatch(text, /undefined/);
 });

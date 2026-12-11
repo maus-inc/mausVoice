@@ -328,9 +328,7 @@ function sharedWithSibling(text, note, siblings) {
   return siblings.some((other) => {
     if (other === note || other.id === note.id) return false;
     const otherHead = strippedBody(other.body ?? "").toLowerCase();
-    return (
-      otherHead.startsWith(needle.slice(0, 40)) || otherHead.startsWith(needle)
-    );
+    return otherHead.startsWith(needle);
   });
 }
 
@@ -618,17 +616,25 @@ function pushbackFindings(roots, replies, me) {
     // reported `agrees`, and `openFindings` scores zero -- the gate passed on a thread
     // whose last word was a rejection. The reviewer still holds the finding open, so
     // any disagree in the slice decides it; only when there is none does an agreement.
-    const verdicts = since.map((comment) => verdictOf(comment.body));
+    const classified = since.map((comment) => ({
+      comment,
+      kind: verdictOf(comment.body),
+    }));
+    const selected = [...classified]
+      .reverse()
+      .find((entry) => entry.kind === "disagrees") ??
+      classified.find((entry) => entry.kind === "agrees") ?? {
+        comment: last,
+        kind: "comment",
+      };
     pushback.push({
-      kind: verdicts.includes("disagrees")
-        ? "disagrees"
-        : (verdicts.find((kind) => kind !== "comment") ?? "comment"),
-      id: last.id,
+      kind: selected.kind,
+      id: selected.comment.id,
       answers: root.id,
-      author: last.user?.login ?? "unknown",
+      author: selected.comment.user?.login ?? "unknown",
       path: root.path ?? null,
       line: root.line ?? null,
-      excerpt: firstLine(last.body),
+      excerpt: firstLine(selected.comment.body),
     });
   }
   return pushback;
@@ -1020,7 +1026,7 @@ export function shouldFail(report, maxOpen) {
 }
 
 /** One `UNANSWERED` or pushback line per finding. */
-function printFinding(item) {
+export function formatFinding(item) {
   const label = {
     unanswered: "UNANSWERED",
     disagrees: "PUSHBACK  ",
@@ -1028,9 +1034,14 @@ function printFinding(item) {
     comment: "INCONCLUSIVE",
     "issue-comment": "NOT FOLLOWED UP",
     "review-body": "NOT FOLLOWED UP",
+    "review-body-finding": "NOT FOLLOWED UP",
   }[item.kind];
-  const place = `${item.author} ${item.path ?? "?"}:${item.line ?? "?"}`;
-  process.stdout.write(`\n  ${label} ${place}\n    ${item.excerpt}\n`);
+  const location = item.where ?? `${item.path ?? "?"}:${item.line ?? "?"}`;
+  return `\n  ${label} #${item.id} ${item.author} ${location}\n    ${item.excerpt}\n`;
+}
+
+function printFinding(item) {
+  process.stdout.write(formatFinding(item));
 }
 
 function printReport(repo, pr, me, comments, reviews, report) {
