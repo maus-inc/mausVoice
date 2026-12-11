@@ -1115,3 +1115,16 @@ The [inspected screenshots](../assets/437-zoom-review/) show Profile and Text
 insertion in dark and Style hotkeys in light at the smaller size. This is a
 CSS-zoom default-state geometry and dismissal check, not native operating-system
 scaling or an audit of every nested control.
+
+### Success notification over Details
+
+In a separate Chromium hit-test with a synthetic three-second save, Details was
+closed and reopened before the first save completed. At 800 × 600 in verified
+light and dark, the resulting bottom-right success toast covered the center of
+Details' Close button until the toast went away. At 360 × 380, the button center
+remained hit-testable in both schemes, though the toast overlapped the footer.
+The toast was not repositioned in this pass: it is shared application chrome,
+and changing its location or suppressing save feedback would affect more than
+this editor. Escape and the toast's close control provide other routes, but this
+is an unresolved pointer-obstruction finding, not a successful native check. No
+real transcript was written by this fixture.
