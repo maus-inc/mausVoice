@@ -49,6 +49,7 @@ import {
   releaseArtifactDir,
   resolveArtifactDir,
   safeName,
+  validateHeldDuration,
 } from "./lib/harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -1193,6 +1194,9 @@ const runDrag = async (drag) => {
   // The pill picks the pointer up on a motion event: a press delivered on a
   // pointer that never moved shows no hover state and no press dip.
   await sleep(120);
+  // Include both subprocess calls in the bound; this conservatively brackets the
+  // time the X server could have held the button, rather than trusting sleep totals.
+  const pressedAt = performance.now();
   run("mousedown", "1");
   buttonDown = true;
   heldButton = { display: DISPLAY, xdo };
@@ -1225,22 +1229,34 @@ const runDrag = async (drag) => {
     // arriving mid-gesture can still release it.
     heldButton = null;
   }
+  const heldMs = performance.now() - pressedAt;
   if (gestureError) fail(gestureError.message);
+  try {
+    validateHeldDuration(heldMs, drag.maxHeldMs);
+  } catch (error) {
+    fail(error.message);
+  }
   await sleep(settleMs);
+  return heldMs;
 };
 
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
-  if (step.drag) await runDrag(step.drag);
+  const heldMs = step.drag ? await runDrag(step.drag) : undefined;
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
   const hold = holdFor(step);
   if (hold) await sleep(hold);
   const endMs = Date.now() - context.started;
-  context.segments.push({ caption: step.caption ?? "", startMs, endMs });
+  context.segments.push({
+    caption: step.caption ?? "",
+    startMs,
+    endMs,
+    ...(heldMs === undefined ? {} : { heldMs }),
+  });
   // Sample stills inside the step, never at its edge: a frame on the boundary
   // carries the next segment's caption and makes the screenshot contradict the
   // thing it is filed under. `sampleAt` moves the point, because the interesting

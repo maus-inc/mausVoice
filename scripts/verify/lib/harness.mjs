@@ -280,3 +280,23 @@ export const listBundled = ({ dir, noun, say, log, fail }) => {
   }
   log("");
 };
+
+/** Fail closed when a movement-only gesture lasted long enough to arm by holding. */
+export const validateHeldDuration = (heldMs, maximumMs) => {
+  if (maximumMs === undefined) return;
+  if (
+    !Number.isFinite(maximumMs) ||
+    maximumMs <= 0 ||
+    !Number.isFinite(heldMs) ||
+    heldMs < 0
+  ) {
+    throw new Error(
+      "drag.maxHeldMs and the measured hold must be finite positive durations",
+    );
+  }
+  if (heldMs >= maximumMs) {
+    throw new Error(
+      `drag held for ${heldMs.toFixed(1)}ms; must be less than ${maximumMs}ms`,
+    );
+  }
+};
