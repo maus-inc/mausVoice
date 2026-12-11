@@ -313,9 +313,18 @@ export const MicrophoneDialog = () => {
         </Button>
         <Button
           onClick={save}
-          disabled={!hasChanges || saving}
+          disabled={!hasChanges && !saving}
+          aria-disabled={saving || undefined}
           aria-busy={saving || undefined}
           variant="contained"
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {saving ? (
             <BusyButtonLabel>

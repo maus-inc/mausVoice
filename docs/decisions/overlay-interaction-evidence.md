@@ -1356,3 +1356,20 @@ validation; its close/reopen frames and final still were inspected. Deferred
 component tests cover completion at replacement and sync, plus conflict reload;
 the success tests failed before the guard. These fixtures do not verify a real
 database transaction, native hotkey registration or external window lifecycle.
+
+## Microphone preference pending focus
+
+While a microphone preference write is pending, Save now retains keyboard
+focus and exposes its busy and disabled state without becoming a natively
+disabled button. The existing synchronous guard still prevents duplicate
+writes; unchanged preferences remain natively disabled. A deferred component
+regression covers focus, duplicate submission, dismissal and retry after error.
+
+[Before and after screenshots](../assets/437-microphone-busy/) show the pending
+state in both verified schemes at 360 × 380 and 800 × 600. In Chromium preview,
+a simulated five-second write caused focus to leave the dialog before the
+change; afterward it remained on Save, and repeated Enter and Escape did not
+start another write or dismiss the dialog. The stills do not by themselves show
+focus ownership: that was checked through the active element. This fixture does
+not exercise native device discovery, preference persistence or a screen reader;
+no recording was captured for this change.

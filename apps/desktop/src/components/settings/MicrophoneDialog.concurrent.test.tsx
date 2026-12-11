@@ -77,15 +77,20 @@ it("locks a pending preference write against duplicate saves and dismissal, then
       ),
     );
     act(() => button("Select microphone").click());
+    const saveButton = button("Save changes");
     act(() => {
-      button("Save changes").click();
-      button("Save changes").click();
+      saveButton.focus();
+      saveButton.click();
+      saveButton.click();
       button("Close").click();
     });
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.microphoneDialogOpen).toBe(true);
     expect(button("Close").hasAttribute("disabled")).toBe(true);
     expect(button("Finish test").hasAttribute("disabled")).toBe(false);
+    expect(saveButton.disabled).toBe(false);
+    expect(saveButton.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(saveButton);
     expect(button("Save changes").getAttribute("aria-busy")).toBe("true");
     expect(
       button("Save changes").querySelector('[role="progressbar"]'),
@@ -112,6 +117,8 @@ it("locks a pending preference write against duplicate saves and dismissal, then
     expect(document.body.textContent).toContain(
       "Failed to save microphone preference",
     );
+    expect(document.activeElement).toBe(saveButton);
+    expect(saveButton.getAttribute("aria-disabled")).toBeNull();
     let resolve!: () => void;
     mocks.save.mockImplementationOnce(
       () =>
