@@ -179,7 +179,10 @@ release predicate compares endpoints; after the pointer returns, the body click 
 still fire. The frame tick can also end the hold before a later motion event, so
 checking only while `long_press_active` is true would not cover the full gesture.
 Windows and macOS need the same examination rather than assuming the GTK fix is
-sufficient. Stationary click-only presses must continue to work.
+sufficient. On macOS the view registers `mouseMoved:` but no `mouseDragged:`
+handler; AppKit's pressed-motion delivery therefore needs particular attention,
+including whether a tick can observe the excursion before it returns. Stationary
+click-only presses must continue to work.
 
 ## Unresolved held-cursor policy
 
