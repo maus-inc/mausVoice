@@ -335,14 +335,14 @@ export const SettingsRowDemo = () => {
                 settingKey="preview_create_backup"
                 title="Create a backup"
                 description="Save your history, recordings, preferences, dictionary, writing styles and stored API keys as one encrypted file."
-                icon={<HardDriveDownload {...settingGlyphProps} />}
+                icon={<HardDriveUpload {...settingGlyphProps} />}
                 onClick={() => undefined}
               />
               <SettingRow
                 settingKey="preview_restore_profile"
                 title="Restore from a backup"
                 description="Replace this computer's profile with one from an encrypted backup file."
-                icon={<HardDriveUpload {...settingGlyphProps} />}
+                icon={<HardDriveDownload {...settingGlyphProps} />}
                 onClick={() => undefined}
               />
             </SettingGroup>

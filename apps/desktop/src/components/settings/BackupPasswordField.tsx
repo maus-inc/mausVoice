@@ -54,7 +54,6 @@ export const BackupPasswordField = ({
       helperText={helperText}
       error={error}
       slotProps={{
-        htmlInput: { maxLength: 1024 },
         input: {
           endAdornment: (
             <InputAdornment position="end">
