@@ -274,7 +274,7 @@ const phrasePattern = (phrase: string): string | null => {
     const previousChars = [...words[index - 1]];
     const nextChars = [...words[index]];
     const gap =
-      isCjk(previousChars[previousChars.length - 1]) && isCjk(nextChars[0])
+      isCjk(previousChars.at(-1) ?? "") && isCjk(nextChars[0])
         ? String.raw`\s*`
         : WORD_GAP;
     pattern += gap + encoded[index];
