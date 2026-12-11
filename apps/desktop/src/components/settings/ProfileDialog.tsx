@@ -365,9 +365,18 @@ export const ProfileDialog = () => {
             </Button>
             <Button
               type="submit"
-              disabled={!canSave}
+              disabled={!canSave && !saving}
               variant="contained"
+              aria-disabled={saving || undefined}
               aria-busy={saving || undefined}
+              sx={{
+                '&[aria-disabled="true"]': {
+                  color: "action.disabled",
+                  backgroundColor: "action.disabledBackground",
+                  boxShadow: "none",
+                  pointerEvents: "none",
+                },
+              }}
             >
               {saving ? (
                 <FormattedMessage defaultMessage="Saving..." />

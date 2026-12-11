@@ -1180,3 +1180,26 @@ removing the focus handler made that test fail. An attempted GIF capture showed
 the intended interaction, but its caption OCR validation failed at the short
 viewport, so it is not included as validated evidence. No native audio output or
 persistence across an app restart was tested.
+
+## Profile saving focus
+
+In the account preview, starting a delayed name save with the keyboard disabled
+all of Edit profile's controls, including the focused Save button. Chromium
+then moved focus out of the dialog in the tested wider case. Save now remains
+focusable and is marked busy and unavailable while the existing synchronous
+in-flight guard rejects repeat submissions. Cancel and dismissal remain blocked
+while the write is pending, as before. The button retains the muted pending
+appearance and a visible keyboard focus ring.
+
+The [before/after screenshots and recording](../assets/437-profile-busy/) use
+a synthetic delayed save, not a real profile write. In verified light and dark
+at 360 × 380 and 800 × 600, keyboard Enter and pointer activation retained
+focus on the pending button; a second Enter did not start another save and
+Escape did not close the pending dialog. A simulated failure left focus on Save
+and allowed a successful retry; a simulated success restored focus to the
+profile opener. The component test also checks the busy semantics, duplicate
+submission guard, failure and retry. The test failed on the old native-disabled
+button. The 500 × 600 dark recording passed capture validation with a 3.7-second
+static-hold warning; its sampled busy frame, stills and captions were inspected.
+These are browser-preview checks, not native focus, screen-reader or durable
+profile persistence tests.

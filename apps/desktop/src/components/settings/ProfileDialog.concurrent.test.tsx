@@ -23,7 +23,7 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { requireElement } from "../../../test/helpers/dom";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import { ProfileDialog } from "./ProfileDialog";
 
 ensureUiHarness();
@@ -73,18 +73,37 @@ it("ignores duplicate submissions before pending state renders and allows retry"
       document.querySelector('[role="dialog"] form'),
       "form",
     );
+    const save = requireElement(
+      form.querySelector<HTMLButtonElement>('button[type="submit"]'),
+      "Save",
+    );
     const submit = () =>
       form.dispatchEvent(
         new Event("submit", { bubbles: true, cancelable: true }),
       );
     act(() => {
+      save.focus();
       submit();
       submit();
     });
     expect(mocks.setUserName).toHaveBeenCalledTimes(1);
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(save);
+    act(() => {
+      save.click();
+      save.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.setUserName).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.profileDialogOpen).toBe(true);
     await act(async () => {
       reject(new Error("failed"));
     });
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(save);
     await act(async () => {
       submit();
     });
