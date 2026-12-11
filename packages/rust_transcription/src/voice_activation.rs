@@ -10,6 +10,7 @@
 //! the desktop never has to link an ONNX runtime just to listen for a phrase.
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -130,6 +131,7 @@ pub struct VoiceActivationSession {
     model: WhisperModel,
     model_path: PathBuf,
     language: Option<String>,
+    hallucination_filter_enabled: bool,
     vad: VoiceActivityDetector,
     last_activity: Instant,
     profile: VadProfile,
@@ -151,6 +153,7 @@ impl VoiceActivationSession {
         model_path: PathBuf,
         language: Option<String>,
         sensitivity: Sensitivity,
+        hallucination_filter_enabled: bool,
         vad_model: &Path,
     ) -> Result<Self, String> {
         if !model.is_onnx() {
@@ -168,6 +171,7 @@ impl VoiceActivationSession {
             model,
             model_path,
             language,
+            hallucination_filter_enabled,
             vad,
             last_activity: Instant::now(),
             profile,
@@ -235,6 +239,11 @@ impl VoiceActivationSession {
         while let Some(segment) = self.vad.front() {
             let start_sample = base.saturating_add(segment.start().max(0) as u64);
             let end_sample = start_sample.saturating_add(segment.n().max(0) as u64);
+            if should_skip_silent_segment(self.hallucination_filter_enabled, segment.samples()) {
+                self.vad.pop();
+                self.samples_since_flush = 0;
+                continue;
+            }
             match crate::onnx_inference::transcribe_timed(
                 self.model,
                 &self.model_path,
@@ -302,6 +311,18 @@ fn build_detector(profile: VadProfile, vad_model: &Path) -> Result<VoiceActivity
     };
     VoiceActivityDetector::create(&config, 30.0)
         .ok_or_else(|| "failed to create the voice activity detector".to_string())
+}
+
+/// Whether a closed VAD segment is too quiet to transcribe. This is the same
+/// near-silence gate the batch transcription path applies, so a streaming
+/// detection session and a one-shot clip reject a quiet room the same way.
+fn should_skip_silent_segment(enabled: bool, samples: &[f32]) -> bool {
+    enabled
+        && crate::transcription::is_near_silent(
+            samples,
+            NonZeroU32::new(16_000).expect("16 kHz is non-zero"),
+            crate::transcription::SILENCE_RMS_THRESHOLD,
+        )
 }
 
 #[derive(Clone, Default)]
@@ -449,7 +470,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{sha256_hex, Sensitivity};
+    use super::{sha256_hex, should_skip_silent_segment, Sensitivity};
 
     #[test]
     fn sensitivity_defaults_to_balanced() {
@@ -483,5 +504,17 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn silent_segments_are_skipped_only_when_the_filter_is_enabled() {
+        let quiet = vec![0.0_f32; 16_000];
+        let mut speech = vec![0.0_f32; 16_000];
+        for (index, sample) in speech.iter_mut().enumerate() {
+            *sample = (index as f32 * 0.2).sin() * 0.3;
+        }
+        assert!(should_skip_silent_segment(true, &quiet));
+        assert!(!should_skip_silent_segment(true, &speech));
+        assert!(!should_skip_silent_segment(false, &quiet));
     }
 }

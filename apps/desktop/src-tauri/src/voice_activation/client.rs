@@ -128,6 +128,7 @@ struct CreateStreamRequest<'a> {
     sample_rate: u32,
     language: &'a str,
     sensitivity: Sensitivity,
+    hallucination_filter_enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +235,10 @@ impl VoiceActivationClient {
                 sample_rate: 16_000,
                 language: &self.language,
                 sensitivity,
+                // The armed detector must reject a quiet room the same way the
+                // batch phrase test does, so a noise floor cannot fabricate a
+                // wake or stop phrase.
+                hallucination_filter_enabled: true,
             })
             .send()
             .await

@@ -444,19 +444,20 @@ full-amplitude 2 kHz is attenuated below 0.1 RMS, a 1 kHz passband tone survives
 above 0.6 RMS, and DC is preserved. The worker, the phrase-test clip path, and
 the cold wake-seed path all use it.
 
-### Trade-off: the streaming path relies on Silero VAD, not the energy gate
+### The streaming and batch paths apply the same near-silence gate
 
 The batch transcription endpoint applies a near-silence energy gate
 (`hallucination_filter_enabled` then `is_near_silent`). The streaming detection
-endpoint does not; it relies on Silero VAD, which only emits a segment when it
-detects speech, a stronger gate than the energy check. The residual risk is a
-Silero false positive on music or noise. The default model is SenseVoice, a CTC
-model, which is far less prone to the fabricated-sentence behaviour of Whisper's
-autoregressive decoder, so the exposure is small. A phantom-phrase filter is not
-added because it is language specific; the sensitivity profiles and the wake
-guard cover the common cases. See
+endpoint used to rely on Silero VAD alone, which left an asymmetry: a quiet
+segment the detector still emitted went straight to the recogniser. The
+streaming request now carries the same `hallucination_filter_enabled` flag (the
+desktop sends `true`), and `VoiceActivationSession` skips a closed VAD segment
+that `is_near_silent` reports as too quiet before transcribing it. Both paths
+now reject a quiet room the same way, with Silero VAD still the first gate. A
+phantom-phrase filter is not added because it is language specific, and the
+exact-phrase match already rejects unrelated text. See
 https://dev.to/ji_ai/whisper-hallucinates-on-silence-187-phantom-transcripts-in-a-week-4pdh
-for why VAD plus a phantom filter removes more than VAD alone.
+for why a second gate after VAD removes more than VAD alone.
 
 ### Limitation: the trim precision depends on the model's timestamps
 

@@ -782,6 +782,8 @@ struct CreateVoiceActivationStreamRequest {
     sample_rate: u32,
     language: Option<String>,
     sensitivity: Sensitivity,
+    #[serde(default = "default_hallucination_filter_enabled")]
+    hallucination_filter_enabled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -834,6 +836,7 @@ async fn create_voice_activation_stream(
             model_path,
             request.language,
             request.sensitivity,
+            request.hallucination_filter_enabled,
             &vad_model,
         )
     })
