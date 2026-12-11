@@ -1365,9 +1365,8 @@ fn stick_on_new_assistant_content(
 
 fn clear_flash(state: &PillState) {
     rust_pill_shared::flash_banner::FlashHost::clear_flash(state);
-    // A finished toast has no region worth honouring. Bumping rather than zeroing keeps
-    // the counter monotonic, so a region stamped with the previous generation can never be
-    // revived by an unrelated reset.
+    // A finished toast has no region worth honouring. Bumping rather than zeroing
+    // invalidates regions from the preceding generation, including across resets.
     state
         .flash_generation
         .set(state.flash_generation.get().wrapping_add(1));

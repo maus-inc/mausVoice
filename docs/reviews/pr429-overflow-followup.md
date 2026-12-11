@@ -161,6 +161,15 @@ The query-failure fallback cannot guarantee first-frame continuity; an origin
 already past the floor is also constrained rather than preserved, since both
 requirements cannot hold there.
 
+## Review `6245352667`: selected follow-up
+
+`6245352667-14` is covered in the current Windows source by a local toast
+generation stamped into the staged action region and checked alongside the token
+at dispatch. Replacing a toast increments the generation even if the new action
+has the same token. The wrap and clear-path comments have been corrected; this is
+source inspection, not a native failed-upload test. The other findings in this
+review still need individual assessment.
+
 ## Unresolved click-only excursion
 
 `6245352667-4` needs a behavior fix and platform-specific verification. A body

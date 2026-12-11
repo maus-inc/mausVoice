@@ -182,9 +182,8 @@ fn submit_send_button(state: &PillState) {
 /// replaced between the paint that registered the region and the click that lands
 /// on it, and reading the token at dispatch time answered the *current* banner:
 /// a click on banner A's still-visible button sent banner B's action and dismissed
-/// B before the user had seen it. The token identifies the banner, so a region whose
-/// banner is no longer the one on screen does nothing at all -- clearing the current
-/// banner here would be the same mistake in the other direction.
+/// B before the user had seen it. The token and local generation identify the banner;
+/// a region from an older banner does nothing rather than clearing the current one.
 fn dismiss_flash(state: &PillState, token: String, generation: u64, reject: bool) {
     // The generation has to match as well as the token. A token comparison alone cannot
     // tell the presented toast from the one it replaced when both carry the same action,
