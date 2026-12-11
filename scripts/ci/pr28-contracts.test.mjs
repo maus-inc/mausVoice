@@ -296,6 +296,7 @@ const PATHS = [
   ["macInput", "packages/rust_macos_pill/src/input.rs"],
   ["gtkDraw", "packages/rust_gtk_pill/src/draw.rs"],
   ["windowsDraw", "packages/rust_windows_pill/src/draw.rs"],
+  ["windowsInput", "packages/rust_windows_pill/src/input.rs"],
   ["windowsGfx", "packages/rust_windows_pill/src/gfx.rs"],
   ["recording", "apps/desktop/src-tauri/src/domain/recording.rs"],
   ["audioChunks", "apps/desktop/src/sessions/audio-chunk-events.ts"],
@@ -5437,6 +5438,26 @@ describe("native gesture adapter contracts", () => {
       )[1]
       .split("drag.end_drag(")[0];
     assert.match(fixture, /edge_work: None/);
+  });
+
+  it("hit-tests the painted body on every backend, not the laid-out rectangle", () => {
+    // The layout keeps a strip that a pressed pill no longer draws and the pressed side
+    // can fall outside it, so a hit test built on the layout disagrees with the dispatcher
+    // in both directions: a press on pixels nothing painted opened a gesture, and a press
+    // on the body's pressed side passed the test and then found no region to dispatch to.
+    // GTK and Windows were fixed first; macOS was the last one asking the layout where the
+    // pill was instead of the frame it drew.
+    for (const [name, file] of [
+      ["gtkPill's input", source.gtkInput],
+      ["windows input", source.windowsInput],
+      ["macOS input", source.macInput],
+    ]) {
+      assert.match(
+        file,
+        /ClickAction::Pill\) && region\.contains\(x, y\)/,
+        `${name}: is_on_pill_at does not ask the Pill region the frame registered`,
+      );
+    }
   });
 
   it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
