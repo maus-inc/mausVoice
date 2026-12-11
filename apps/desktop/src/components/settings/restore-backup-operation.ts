@@ -110,6 +110,7 @@ const handleNativeOnlyFailure = async (
 };
 
 const handleBrowserAppliedFailure = async (
+  error: unknown,
   rollbackBrowser: (() => void) | null,
 ): Promise<RestoreBackupOutcome> => {
   const abort = await abortProfile();
@@ -138,7 +139,7 @@ const handleBrowserAppliedFailure = async (
       keepGateClosed: true,
     };
   }
-  return reloaded();
+  return reloaded(backupErrorMessage(error));
 };
 
 const handleBrowserRollbackFailure = async (
@@ -195,7 +196,7 @@ const handleRestoreFailure = async (
   }
   if (state.browserApplied && !state.markApplied) {
     getLogger().error("Failed to finalize the restored profile", error);
-    return handleBrowserAppliedFailure(rollbackBrowser);
+    return handleBrowserAppliedFailure(error, rollbackBrowser);
   }
   if (state.browserApplied) {
     getLogger().error("Failed to finalize the restored profile", error);

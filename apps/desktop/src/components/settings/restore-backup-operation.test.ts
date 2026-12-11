@@ -241,7 +241,14 @@ describe("restoreBackupProfile", () => {
 
     const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
 
-    expect(outcome).toEqual({ status: "reloaded", keepGateClosed: true });
+    expect(outcome).toEqual({
+      status: "reloaded",
+      message: "Could not complete the restore.",
+      keepGateClosed: true,
+    });
+    expect(mocks.storeFailureNotice).toHaveBeenCalledWith(
+      "Could not complete the restore.",
+    );
     expect(mocks.repo.abortRestore).toHaveBeenCalledOnce();
     expect(rollback).toHaveBeenCalledOnce();
     expect(release).not.toHaveBeenCalled();
