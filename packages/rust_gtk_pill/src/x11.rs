@@ -95,8 +95,7 @@ extern "C" {
     ) -> c_int;
 }
 
-/// The leading fields of `XWindowAttributes`, which is all a boundary query
-/// reads.
+/// The complete `XWindowAttributes` layout; a boundary query reads only some fields.
 ///
 /// Xlib writes the **whole** struct, whatever this declaration's size: it was
 /// compiled against the real `Xlib.h` and fills every field by offset, so a

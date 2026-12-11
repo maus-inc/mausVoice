@@ -152,3 +152,23 @@ a moving release settle as an unsolicited re-home. `7f10cbb3` adds settle exclus
 and moves the Windows stale-window reset before live edge composition. Source-wiring
 contracts failed when each platform exclusion was removed, and cross-target Clippy
 passed; native fling scheduling and paint behavior have not been exercised.
+
+## Review 6171938910: remaining findings
+
+| Finding | Assessment and evidence |
+|---|---|
+| `6171938910-14` | `pr28-contracts.test.mjs` scopes movement-to-arm checks to the Windows and macOS movement gates and the GTK motion handler and arm function. These are source-wiring checks, not native event tests. |
+| `6171938910-15` | GTK `arm_drag_if_moved` asks `drag_available`, which requires idle and `!owns_panel`; it also respects the press-time `PressArm`. |
+| `6171938910-16` | Reset, forget and common teardown clear the request. `653d3ff0` additionally rejects finite requests when not dragging; the owner-thread behavior test and contact-path wiring check each failed when their respective guard was removed. Native dispatch ordering is not established. |
+| `6171938910-17` | The frame fallback calls `work_area_geometry(..., None)`, which converts the work rectangle without formatting a monitor ID. |
+| `6171938910-18` | GTK computes the requested centre from the content offset plus the painted pill offset and scaled footprint. `the_x11_centre_scales_the_offset_and_the_pill_before_measuring` exercises a nonzero offset at 1.5x. |
+| `6171938910-19` | Rejected: issue #428 requires the interaction rectangle to stay independent of paint deformation; the undipped layout hit rectangle is deliberate. Cursor behavior across eligibility changes remains separately unresolved. |
+| `6171938910-20` | The decision explains both the seam and body-following outline transforms; the latter means the old claim that overlays do not follow a window dent is no longer current. |
+| `6171938910-21` | `containment_survives_a_negative_origin_and_an_overflowing_extent` uses a positive origin and an extent beyond `c_int::MAX`, with inside and outside assertions. |
+| `6171938910-22` | `XWindowAttributes` declares the full struct through `screen`, and the ABI test checks offsets and total size. Its heading now says complete layout; Xlib still needs runtime ABI coverage on supported systems. |
+| `6171938910-23` | `cover_verdict` passes `attributes.class` to `is_boundary_window`; `an_input_only_window_is_not_a_window_edge` contrasts the same geometry as input-only and drawing. Real X11 window-manager traversal remains unverified. |
+| `6171938910-24` | The requested deformed hit rectangle conflicts with issue #428. Windows draw comments describe its layout interaction rectangle separately from painted geometry. |
+| `6171938910-25` | Windows `draw_pill` restores the content clip before stroking the outline and contact ring. This is source inspection and cross-compilation, not native visual verification. |
+| `6171938910-26` | The undipped layout strip is deliberate under issue #428 rather than a hit-test bug; no claim of native cursor parity is made. |
+| `6171938910-27` | The proposed changed hit rectangle conflicts with issue #428; GTK registers the undeformed interaction footprint and paints from the body plan. |
+| `6171938910-28` | `rect_meets_probe` is called by the Windows candidate callback and directly exercised by its predicate tests, including far edges. Native enumeration remains unverified. |
