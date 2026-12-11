@@ -1,15 +1,17 @@
-import { invoke } from "@tauri-apps/api/core";
 import type { BackupRestoreResult } from "@maus-inc/desktop-native-apis";
 import { getBackupRepo } from "../../repos";
 import {
   applyRestoredBrowserState,
   clearBrowserStateRecoverySnapshot,
+  hasPendingBrowserStateRecovery,
   isBrowserStateRollbackError,
+  markBrowserStateRecoveryCommitted,
   markBrowserStateRecoveryPending,
 } from "../../utils/backup-storage.utils";
 import {
   awaitStartupRecovery,
   storeRestoreCredentialNotice,
+  storeRestoreFailureNotice,
 } from "../../utils/backup-events.utils";
 import { beginLocalDataRestore } from "../../utils/local-data-write-gate";
 import { getIntl } from "../../i18n/intl";
@@ -31,19 +33,11 @@ type RestoreProgress = {
   restoredNative: boolean;
   browserApplied: boolean;
   markApplied: boolean;
+  gateAcquired: boolean;
   subsystemsStopped: boolean;
 };
 
 const RESTORED_NOT_FINISHED = "restored-not-finished";
-const RESTORE_FAILURE_NOTICE_KEY = "__mausvoice-restore-failure";
-
-const storeRestoreFailureNotice = (message: string): void => {
-  try {
-    sessionStorage.setItem(RESTORE_FAILURE_NOTICE_KEY, message);
-  } catch (error) {
-    getLogger().error("Failed to store the restore failure notice", error);
-  }
-};
 
 const reloadWindow = (): void => {
   window.location.reload();
@@ -71,11 +65,12 @@ const applyBrowserState = (
 
 const recordApplied = async (state: RestoreProgress): Promise<void> => {
   try {
+    // Record the commit point in the browser snapshot before the native marker
+    // changes. A restart then agrees with the native side about which state is
+    // live, whether it happens before or after the marker write.
+    markBrowserStateRecoveryCommitted();
     await getBackupRepo().markRestoreApplied();
     state.markApplied = true;
-    // The native profile is now committed. A restart keeps it, so the previous
-    // browser state must not be restored over the new one.
-    clearBrowserStateRecoverySnapshot();
   } catch (error) {
     getLogger().error("Failed to record the applied restore", error);
   }
@@ -91,17 +86,10 @@ const abortProfile = async (): Promise<{ ok: boolean; error?: unknown }> => {
   }
 };
 
-const restartKeyListener = async (): Promise<void> => {
-  try {
-    await invoke("restart_key_listener");
-  } catch (error) {
-    getLogger().error("Failed to restart the key listener", error);
-  }
-};
-
-const reloaded = (): RestoreBackupOutcome => {
+const reloaded = (failureNotice?: string): RestoreBackupOutcome => {
+  if (failureNotice) storeRestoreFailureNotice(failureNotice);
   reloadWindow();
-  return { status: "reloaded", keepGateClosed: true };
+  return { status: "reloaded", message: failureNotice, keepGateClosed: true };
 };
 
 const failedWithMessage = (
@@ -117,7 +105,7 @@ const handleNativeOnlyFailure = async (
   error: unknown,
 ): Promise<RestoreBackupOutcome> => {
   const abort = await abortProfile();
-  if (abort.ok) return reloaded();
+  if (abort.ok) return reloaded(backupErrorMessage(error));
   return failedWithMessage(abort.error ?? error, true);
 };
 
@@ -178,7 +166,6 @@ const handleBrowserRollbackFailure = async (
 
 const handleUnappliedFailure = async (
   error: unknown,
-  state: RestoreProgress,
 ): Promise<RestoreBackupOutcome> => {
   const message = backupErrorMessage(error);
   if (message.toLowerCase().includes("automatic rollback also failed")) {
@@ -187,7 +174,6 @@ const handleUnappliedFailure = async (
     // finish recovery. Leave the listener stopped until that restart.
     return { status: "failed", message, keepGateClosed: true };
   }
-  if (state.subsystemsStopped) await restartKeyListener();
   if (isBackupCancellation(message)) {
     return { status: "cancelled", keepGateClosed: false };
   }
@@ -219,28 +205,42 @@ const handleRestoreFailure = async (
       keepGateClosed: true,
     };
   }
-  return handleUnappliedFailure(error, state);
+  return handleUnappliedFailure(error);
 };
 
 export const restoreBackupProfile = async (
   archive: string,
   password: string,
   expected?: { sizeBytes: number; modifiedMs: number; sha256: string },
+  isCancelled: () => boolean = () => false,
 ): Promise<RestoreBackupOutcome> => {
   const state: RestoreProgress = {
     restoredNative: false,
     browserApplied: false,
     markApplied: false,
+    gateAcquired: false,
     subsystemsStopped: false,
   };
   let release: (() => void) | null = null;
   let rollbackBrowser: (() => void) | null = null;
   let keepGateClosed = false;
   let failureNotice: string | null = null;
+  const throwIfCancelled = (): void => {
+    if (isCancelled()) throw new Error("The restore was cancelled.");
+  };
   try {
     await awaitStartupRecovery();
+    throwIfCancelled();
+    if (hasPendingBrowserStateRecovery()) {
+      throw new Error(
+        "A previous restore still needs to finish. Restart mausVoice before restoring again.",
+      );
+    }
     release = await beginLocalDataRestore();
+    state.gateAcquired = true;
+    throwIfCancelled();
     await stopSubsystems(state);
+    throwIfCancelled();
     const result = await getBackupRepo().restore(archive, password, expected);
     state.restoredNative = true;
     rollbackBrowser = applyBrowserState(result);
@@ -272,10 +272,10 @@ export const restoreBackupProfile = async (
   } finally {
     if (!keepGateClosed) {
       release?.();
-      if (state.subsystemsStopped && state.restoredNative) {
-        // A native replacement needs a reload so the renderer rebuilds against
-        // the profile that is now live. Failures before that point restart the
-        // key listener in place and keep the dialog feedback visible.
+      if (state.gateAcquired || state.subsystemsStopped) {
+        // Closing the gate tears down the linked session, and stopping local
+        // data also stops the native listener. Only a reload rebuilds both, so
+        // every failure or cancellation after gate admission reloads.
         if (failureNotice) storeRestoreFailureNotice(failureNotice);
         reloadWindow();
       }

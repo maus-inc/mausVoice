@@ -179,6 +179,13 @@ pub fn provider_allows_empty_key(provider: &str) -> bool {
     matches!(provider, "ollama" | "speaches" | "openai-compatible")
 }
 
+fn provider_reads_base_url(provider: &str) -> bool {
+    matches!(
+        provider,
+        "ollama" | "speaches" | "openai-compatible" | "azure"
+    )
+}
+
 fn is_valid_http_endpoint(raw: Option<&str>) -> bool {
     let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
         return false;
@@ -203,7 +210,10 @@ pub fn inspect_api_key_credential(
     azure_region: Option<&str>,
 ) -> CredentialInspection {
     let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
-    if trimmed_base_url.is_some() && !is_valid_http_endpoint(trimmed_base_url) {
+    if provider_reads_base_url(provider)
+        && trimmed_base_url.is_some()
+        && !is_valid_http_endpoint(trimmed_base_url)
+    {
         return CredentialInspection {
             key_full: None,
             status: ApiKeyCredentialStatus::InvalidFormat,
@@ -271,7 +281,10 @@ pub fn credential_metadata_is_valid(
     azure_region: Option<&str>,
 ) -> bool {
     let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
-    if trimmed_base_url.is_some() && !is_valid_http_endpoint(trimmed_base_url) {
+    if provider_reads_base_url(provider)
+        && trimmed_base_url.is_some()
+        && !is_valid_http_endpoint(trimmed_base_url)
+    {
         return false;
     }
     validate_provider_structure(provider, String::new(), base_url, azure_region)
@@ -403,17 +416,61 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_restored_endpoint_with_a_non_http_scheme() {
+    fn checks_a_restored_endpoint_only_for_providers_that_read_it() {
         assert!(!credential_metadata_is_valid(
             "openai-compatible",
             Some("file:///etc/passwd"),
             None,
         ));
-        assert!(!credential_metadata_is_valid(
+        assert!(credential_metadata_is_valid(
             "openai",
             Some("file:///etc/passwd"),
             None,
         ));
+        assert!(credential_metadata_is_valid(
+            "groq",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn ignores_base_url_for_providers_that_do_not_read_it() {
+        let key = protect_api_key("gsk_valid_key");
+        let inspection = inspect_api_key_credential(
+            "groq",
+            &key.salt_b64,
+            &key.ciphertext_b64,
+            Some("file:///etc/passwd"),
+            None,
+        );
+
+        assert_eq!(inspection.status, ApiKeyCredentialStatus::Usable);
+        assert_eq!(inspection.key_full.as_deref(), Some("gsk_valid_key"));
+    }
+
+    #[test]
+    fn rejects_an_invalid_base_url_for_providers_that_read_it() {
+        let empty = protect_api_key("");
+        for provider in ["ollama", "speaches"] {
+            let inspection = inspect_api_key_credential(
+                provider,
+                &empty.salt_b64,
+                &empty.ciphertext_b64,
+                Some("file:///etc/passwd"),
+                None,
+            );
+            assert_eq!(
+                inspection.status,
+                ApiKeyCredentialStatus::InvalidFormat,
+                "{provider}"
+            );
+            assert_eq!(
+                inspection.issue,
+                Some(ApiKeyCredentialIssue::MissingEndpoint),
+                "{provider}"
+            );
+        }
     }
 
     #[test]

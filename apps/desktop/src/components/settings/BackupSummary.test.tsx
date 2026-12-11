@@ -75,6 +75,15 @@ describe("BackupSummary", () => {
     );
   });
 
+  it("draws warnings as a dashed outline without a filled surface", () => {
+    renderSummary();
+
+    const alert = container?.querySelector<HTMLElement>('[role="alert"]');
+    const style = window.getComputedStyle(alert!);
+    expect(style.borderStyle).toBe("dashed");
+    expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  });
+
   it("groups the counts under history, library and setup", () => {
     renderSummary();
 

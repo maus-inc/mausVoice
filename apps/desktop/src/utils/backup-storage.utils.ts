@@ -30,14 +30,27 @@ const EXCLUDED_KEYS = new Set([
 const isExcluded = (key: string): boolean =>
   EXCLUDED_KEYS.has(key) || key.startsWith("mp_") || key.startsWith("__mpq_");
 
+export class BackupStorageReadError extends Error {
+  constructor(
+    readonly field: "preferences" | "settings",
+    cause: unknown,
+  ) {
+    super(
+      field === "preferences"
+        ? "Unable to read the saved preferences for the backup."
+        : "Unable to read the saved settings for the backup.",
+      { cause },
+    );
+    this.name = "BackupStorageReadError";
+  }
+}
+
 /** The persisted Zustand slice exactly as the store wrote it. */
 export const readPersistedLocalState = (): string | null => {
   try {
     return localStorage.getItem(LOCAL_STATE_STORAGE_KEY);
   } catch (error) {
-    throw new Error("Unable to read the saved preferences for the backup.", {
-      cause: error,
-    });
+    throw new BackupStorageReadError("preferences", error);
   }
 };
 
@@ -56,9 +69,7 @@ export const readApplicationStorage = (): string | null => {
     }
     return Object.keys(entries).length > 0 ? JSON.stringify(entries) : null;
   } catch (error) {
-    throw new Error("Unable to read the saved settings for the backup.", {
-      cause: error,
-    });
+    throw new BackupStorageReadError("settings", error);
   }
 };
 
@@ -86,6 +97,8 @@ const parseObject = (raw: string): Record<string, string> => {
 
 type BrowserStateSnapshot = {
   entries: Map<string, string>;
+  previewLocalState: string | null;
+  legacyLocalState: string | null;
   clearLatch: string | null;
   pendingDeletes: string | null;
   restoreOnStartup?: boolean;
@@ -107,6 +120,8 @@ const collectBrowserState = (): BrowserStateSnapshot => {
   }
   return {
     entries,
+    previewLocalState: localStorage.getItem(PREVIEW_LOCAL_STATE_STORAGE_KEY),
+    legacyLocalState: localStorage.getItem(LEGACY_LOCAL_STATE_STORAGE_KEY),
     clearLatch: localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
     pendingDeletes: localStorage.getItem(PENDING_DELETE_STORAGE_KEY),
   };
@@ -124,6 +139,18 @@ const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
     }
   }
   for (const [key, value] of snapshot.entries) localStorage.setItem(key, value);
+  if (snapshot.previewLocalState !== null) {
+    localStorage.setItem(
+      PREVIEW_LOCAL_STATE_STORAGE_KEY,
+      snapshot.previewLocalState,
+    );
+  }
+  if (snapshot.legacyLocalState !== null) {
+    localStorage.setItem(
+      LEGACY_LOCAL_STATE_STORAGE_KEY,
+      snapshot.legacyLocalState,
+    );
+  }
   if (snapshot.clearLatch !== null) {
     localStorage.setItem(
       LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
@@ -137,6 +164,8 @@ const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
 
 type StoredBrowserStateSnapshot = {
   entries: [string, string][];
+  previewLocalState: string | null;
+  legacyLocalState: string | null;
   clearLatch: string | null;
   pendingDeletes: string | null;
   restoreOnStartup: boolean;
@@ -146,6 +175,8 @@ const serializeBrowserState = (
   snapshot: BrowserStateSnapshot,
 ): StoredBrowserStateSnapshot => ({
   entries: [...snapshot.entries],
+  previewLocalState: snapshot.previewLocalState,
+  legacyLocalState: snapshot.legacyLocalState,
   clearLatch: snapshot.clearLatch,
   pendingDeletes: snapshot.pendingDeletes,
   restoreOnStartup: snapshot.restoreOnStartup === true,
@@ -190,6 +221,8 @@ const parseBrowserState = (raw: string): BrowserStateSnapshot => {
   const stored = parseSnapshotObject(raw);
   return {
     entries: parseSnapshotEntries(stored.entries),
+    previewLocalState: optionalSnapshotString(stored.previewLocalState),
+    legacyLocalState: optionalSnapshotString(stored.legacyLocalState),
     clearLatch: optionalSnapshotString(stored.clearLatch),
     pendingDeletes: optionalSnapshotString(stored.pendingDeletes),
     restoreOnStartup: stored.restoreOnStartup === true,
@@ -230,6 +263,20 @@ export const markBrowserStateRecoveryPending = (): boolean => {
   writeBrowserStateRecoverySnapshot({
     ...snapshot,
     restoreOnStartup: true,
+  });
+  return true;
+};
+
+/**
+ * Record that the native profile has reached its commit point, so a restart
+ * keeps the imported browser state instead of restoring the previous one.
+ */
+export const markBrowserStateRecoveryCommitted = (): boolean => {
+  const snapshot = readBrowserStateRecoverySnapshot();
+  if (snapshot === null) return false;
+  writeBrowserStateRecoverySnapshot({
+    ...snapshot,
+    restoreOnStartup: false,
   });
   return true;
 };

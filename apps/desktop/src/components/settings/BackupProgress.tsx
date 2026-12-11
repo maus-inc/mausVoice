@@ -35,6 +35,13 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
   const percent = Number.isFinite(ratio)
     ? Math.min(100, Math.max(0, Math.round(ratio * 100)))
     : undefined;
+  const percentLabel =
+    percent === undefined
+      ? undefined
+      : intl.formatNumber(percent / 100, {
+          style: "percent",
+          maximumFractionDigits: 0,
+        });
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -55,7 +62,7 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
         <span>
           <BackupStageLabel stage={state.stage} />
         </span>
-        {percent !== undefined ? <span>{percent}%</span> : null}
+        {percentLabel !== undefined ? <span>{percentLabel}</span> : null}
       </Typography>
       <LinearProgress
         variant={percent === undefined ? "indeterminate" : "determinate"}

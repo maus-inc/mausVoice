@@ -70,6 +70,19 @@ describe("PrivacyDataSettingsPage backup rows", () => {
     expect(row("Restore from a backup")).toBeDefined();
   });
 
+  it("points the backup row outward and the restore row inward", () => {
+    render();
+
+    expect(
+      row("Create a backup")?.querySelector(".lucide-hard-drive-upload"),
+    ).not.toBeNull();
+    expect(
+      row("Restore from a backup")?.querySelector(
+        ".lucide-hard-drive-download",
+      ),
+    ).not.toBeNull();
+  });
+
   it("opens the create dialog from its row", () => {
     render();
     act(() => {

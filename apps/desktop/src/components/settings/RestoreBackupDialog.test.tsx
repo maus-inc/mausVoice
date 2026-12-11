@@ -140,6 +140,10 @@ describe("RestoreBackupDialog", () => {
     mocks.releaseLocalDataGate.mockReset();
     mocks.listen.mockResolvedValue(() => undefined);
     mocks.invoke.mockResolvedValue(undefined);
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload: vi.fn() },
+    });
   });
 
   afterEach(() => {
@@ -318,7 +322,45 @@ describe("RestoreBackupDialog", () => {
       );
     });
     expect(mocks.releaseLocalDataGate).not.toHaveBeenCalled();
-    expect(mocks.invoke).not.toHaveBeenCalledWith("restart_key_listener");
+    expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
+  it("reports a cancellation the backend rejects", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_inspect") {
+        return new Promise(() => undefined);
+      }
+      if (command === "backup_cancel") {
+        return Promise.reject(new Error("cancel failed"));
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    await setInput(
+      document.querySelector<HTMLInputElement>('input[type="password"]')!,
+      "correct horse",
+    );
+    await act(async () => button("Check backup")?.click());
+    await vi.waitFor(() => {
+      expect(button("Cancel operation")).toBeTruthy();
+    });
+    await act(async () => button("Cancel operation")?.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "mausVoice could not cancel the restore. It is still running.",
+      );
+    });
   });
 
   it("releases the browser gate when the restore fails cleanly", async () => {
@@ -344,6 +386,6 @@ describe("RestoreBackupDialog", () => {
       expect(document.body.textContent).toContain("The password is incorrect.");
     });
     expect(mocks.releaseLocalDataGate).toHaveBeenCalledTimes(1);
-    expect(mocks.invoke).toHaveBeenCalledWith("restart_key_listener");
+    expect(window.location.reload).toHaveBeenCalledOnce();
   });
 });

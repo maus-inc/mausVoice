@@ -182,6 +182,46 @@ describe("CreateBackupDialog", () => {
     });
   });
 
+  it("reports a cancellation the backend rejects", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_create") {
+        return new Promise(() => undefined);
+      }
+      if (command === "backup_cancel") {
+        return Promise.reject(new Error("cancel failed"));
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    const passwords = document.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
+    await act(async () => button("Create backup")?.click());
+    await vi.waitFor(() => {
+      expect(button("Cancel backup")).toBeTruthy();
+    });
+    await act(async () => button("Cancel backup")?.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "mausVoice could not cancel the backup. It is still running.",
+      );
+    });
+  });
+
   it("shows the saved path and clears the password after a successful create", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {

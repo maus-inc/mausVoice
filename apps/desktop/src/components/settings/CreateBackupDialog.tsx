@@ -29,6 +29,7 @@ import {
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
+import { BackupWarningAlert } from "./BackupWarningAlert";
 import { BackupDialogShell } from "./BackupDialogShell";
 import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
@@ -117,6 +118,18 @@ const useCreateBackupDialog = (open: boolean) => {
   const canCreate =
     !busy && destination !== null && passwordLongEnough && passwordsMatch;
 
+  const cancel = async () => {
+    const cancelled = await cancelBackupOperation();
+    if (!cancelled) {
+      setErrorMessage(
+        intl.formatMessage({
+          defaultMessage:
+            "mausVoice could not cancel the backup. It is still running.",
+        }),
+      );
+    }
+  };
+
   const create = async () => {
     if (!canCreate || busyRef.current || destination === null) return;
     busyRef.current = true;
@@ -172,7 +185,7 @@ const useCreateBackupDialog = (open: boolean) => {
     reset,
     chooseDestination,
     create,
-    cancel: cancelBackupOperation,
+    cancel,
   };
 };
 
@@ -267,18 +280,18 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
         <BackupSummary counts={result.counts} included={result.included} />
       </BackupDialogSection>
       {!result.included.frontend ? (
-        <Alert severity="warning" variant="outlined">
+        <BackupWarningAlert>
           <FormattedMessage defaultMessage="This backup does not include browser preferences. Your database and files are still in the backup." />
-        </Alert>
+        </BackupWarningAlert>
       ) : null}
       {result.warnings.length > 0 ? (
-        <Alert severity="warning" variant="outlined">
+        <BackupWarningAlert>
           <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
             {result.warnings.map((warning, index) => (
               <li key={`${index}-${warning}`}>{warning}</li>
             ))}
           </Stack>
-        </Alert>
+        </BackupWarningAlert>
       ) : null}
     </Stack>
   );

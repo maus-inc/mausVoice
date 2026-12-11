@@ -43,7 +43,7 @@ pub async fn inspect_backup(
     let staging = StagingDir::create(app, "backup-inspect")?;
     let (_zip_path, manifest) =
         decrypt_archive(app, &staging, archive, password, state, &operation)?;
-    let archive_sha256 = super::sha256_file(Path::new(archive))?;
+    let archive_sha256 = super::sha256_file_cancellable(Path::new(archive), state)?;
     preview_from_manifest(&manifest, &metadata, archive_sha256)
 }
 
@@ -338,7 +338,7 @@ pub async fn restore_backup(
         ));
     }
     if let Some(expected) = expected_archive_sha256.as_deref() {
-        let actual = super::sha256_file(Path::new(&archive))?;
+        let actual = super::sha256_file_cancellable(Path::new(&archive), state)?;
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(BackupError::InvalidInput(
                 "The selected backup changed after it was inspected. Inspect it again before restoring."
@@ -544,11 +544,13 @@ pub async fn complete_restore(app: &AppHandle) -> BackupResult<()> {
             "The restore marker has an unknown phase.".to_string(),
         ));
     }
-    local_data_write_gate::complete_local_data_restore()
-        .await
-        .map_err(|error| BackupError::Busy(error.to_string()))?;
+    if crate::db::local_data_write_gate::is_local_data_restore_pending() {
+        local_data_write_gate::complete_local_data_restore()
+            .await
+            .map_err(|error| BackupError::Busy(error.to_string()))?;
+    }
     let _ = tokio::fs::remove_dir_all(&recovery).await;
-    let _ = remove_restore_marker(app);
+    remove_restore_marker(app)?;
     Ok(())
 }
 
@@ -988,25 +990,31 @@ where
             .await;
         audio_store::write_managed_file(&audio_dir, std::ffi::OsStr::new(name), source)
             .map_err(|error| io_context("Could not restore a recording", error))?;
-        if let Some(id) = &recording.transcription_id {
-            if !seen_ids.insert(id.as_str()) {
-                return Err(BackupError::Unsupported(
-                    "The archive lists the same recording twice.".to_string(),
-                ));
+        match &recording.transcription_id {
+            Some(id) => {
+                if !seen_ids.insert(id.as_str()) {
+                    return Err(BackupError::Unsupported(
+                        "The archive lists the same recording twice.".to_string(),
+                    ));
+                }
+                let id = id.clone();
+                let destination = destination_root.join(name).to_string_lossy().to_string();
+                let updated =
+                    sqlx::query("UPDATE transcriptions SET audio_path = ?1 WHERE id = ?2")
+                        .bind(destination)
+                        .bind(&id)
+                        .execute(&pool)
+                        .await
+                        .map_err(|error| {
+                            BackupError::Io(format!(
+                                "Could not relink a restored recording: {error}"
+                            ))
+                        })?;
+                if updated.rows_affected() == 0 {
+                    orphaned += 1;
+                }
             }
-            let id = id.clone();
-            let destination = destination_root.join(name).to_string_lossy().to_string();
-            let updated = sqlx::query("UPDATE transcriptions SET audio_path = ?1 WHERE id = ?2")
-                .bind(destination)
-                .bind(&id)
-                .execute(&pool)
-                .await
-                .map_err(|error| {
-                    BackupError::Io(format!("Could not relink a restored recording: {error}"))
-                })?;
-            if updated.rows_affected() == 0 {
-                orphaned += 1;
-            }
+            None => orphaned += 1,
         }
     }
     Ok(orphaned)
@@ -1356,7 +1364,12 @@ async fn rollback_restore(
 /// A folder that did not exist before the restore is removed instead, because
 /// everything in it came from the archive.
 fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
-    if !recovery.exists() {
+    let recovery_present = match std::fs::symlink_metadata(recovery) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return false,
+    };
+    if !recovery_present {
         if !absent_marker.exists() {
             return true;
         }
@@ -1493,5 +1506,31 @@ mod tests {
 
         assert!(!rollback_dir(&recovery, &current, &marker));
         assert!(marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_restores_a_recovery_entry_that_is_a_broken_symlink() {
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        symlink("../missing-profile", &recovery).unwrap();
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("new.txt"), b"new").unwrap();
+
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
+        assert_eq!(
+            std::fs::read_link(&current).unwrap(),
+            Path::new("../missing-profile")
+        );
+        assert!(!current.join("new.txt").exists());
+        assert!(std::fs::symlink_metadata(&recovery).is_err());
     }
 }

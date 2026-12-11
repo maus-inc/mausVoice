@@ -23,6 +23,7 @@ import {
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
+import { BackupWarningAlert } from "./BackupWarningAlert";
 import { BackupDialogShell } from "./BackupDialogShell";
 import { ConsequenceList } from "./ConsequenceList";
 import { useBackupProgress } from "./useBackupProgress";
@@ -78,6 +79,65 @@ const PLATFORM_LABELS = new Map([
 const formatPlatform = (preview: BackupPreview): string =>
   PLATFORM_LABELS.get(preview.sourcePlatform) ?? preview.sourcePlatform;
 
+const canRestoreBackup = (
+  preview: BackupPreview | null,
+  archive: string | null,
+  confirmation: string,
+  restoring: boolean,
+  restartRequired: boolean,
+): boolean =>
+  !restoring &&
+  preview !== null &&
+  !restartRequired &&
+  preview.included.database &&
+  preview.databaseSchemaSupported &&
+  archive !== null &&
+  confirmation.trim().toLowerCase() === CONFIRMATION_PHRASE;
+
+const restoreOutcomeView = (
+  outcome: RestoreBackupOutcome,
+  intl: IntlShape,
+): {
+  latchRestart: boolean;
+  cancelled: boolean;
+  errorMessage: string | null;
+} => {
+  const latchRestart = outcome.keepGateClosed === true;
+  if (outcome.status === "cancelled") {
+    return { latchRestart, cancelled: true, errorMessage: null };
+  }
+  if (outcome.reason === "restored-not-finished") {
+    return {
+      latchRestart,
+      cancelled: false,
+      errorMessage: intl.formatMessage({
+        defaultMessage:
+          "The restored profile is in place, but mausVoice could not finish. Restart mausVoice to continue.",
+      }),
+    };
+  }
+  if (outcome.reason === "browser-rollback-failed") {
+    return {
+      latchRestart,
+      cancelled: false,
+      errorMessage: intl.formatMessage({
+        defaultMessage:
+          "The previous profile was restored, but this window could not restore its settings. Restart mausVoice.",
+      }),
+    };
+  }
+  return {
+    latchRestart,
+    cancelled: false,
+    errorMessage:
+      outcome.message ??
+      intl.formatMessage({
+        defaultMessage:
+          "The restore did not finish. Try again or restart mausVoice.",
+      }),
+  };
+};
+
 const useRestoreBackupDialog = (open: boolean) => {
   const intl = useIntl();
   const [archive, setArchive] = useState<string | null>(null);
@@ -91,6 +151,7 @@ const useRestoreBackupDialog = (open: boolean) => {
   const [cancelled, setCancelled] = useState(false);
   const [restartRequired, setRestartRequired] = useState(readRestartRequired);
   const busyRef = useRef(false);
+  const cancelRequestedRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
@@ -162,46 +223,33 @@ const useRestoreBackupDialog = (open: boolean) => {
     }
   };
 
-  const canRestore =
-    !restoring &&
-    preview !== null &&
-    !restartRequired &&
-    preview.included.database &&
-    preview.databaseSchemaSupported &&
-    archive !== null &&
-    confirmation.trim().toLowerCase() === CONFIRMATION_PHRASE;
+  const canRestore = canRestoreBackup(
+    preview,
+    archive,
+    confirmation,
+    restoring,
+    restartRequired,
+  );
 
   const applyOutcome = (outcome: RestoreBackupOutcome) => {
-    if (outcome.status === "reloaded") {
-      return;
-    }
-    if (outcome.keepGateClosed) {
+    if (outcome.status === "reloaded") return;
+    const view = restoreOutcomeView(outcome, intl);
+    if (view.latchRestart) {
       latchRestartRequired();
       setRestartRequired(true);
     }
-    if (outcome.status === "cancelled") {
-      setCancelled(true);
-    } else if (outcome.reason === "restored-not-finished") {
+    if (view.cancelled) setCancelled(true);
+    if (view.errorMessage) setErrorMessage(view.errorMessage);
+  };
+
+  const cancel = async () => {
+    cancelRequestedRef.current = true;
+    const cancelled = await cancelBackupOperation();
+    if (!cancelled) {
       setErrorMessage(
         intl.formatMessage({
           defaultMessage:
-            "The restored profile is in place, but mausVoice could not finish. Restart mausVoice to continue.",
-        }),
-      );
-    } else if (outcome.reason === "browser-rollback-failed") {
-      setErrorMessage(
-        intl.formatMessage({
-          defaultMessage:
-            "The previous profile was restored, but this window could not restore its settings. Restart mausVoice.",
-        }),
-      );
-    } else if (outcome.message) {
-      setErrorMessage(outcome.message);
-    } else {
-      setErrorMessage(
-        intl.formatMessage({
-          defaultMessage:
-            "The restore did not finish. Try again or restart mausVoice.",
+            "mausVoice could not cancel the restore. It is still running.",
         }),
       );
     }
@@ -216,6 +264,7 @@ const useRestoreBackupDialog = (open: boolean) => {
     ) {
       return;
     }
+    cancelRequestedRef.current = false;
     busyRef.current = true;
     setRestoring(true);
     setErrorMessage(null);
@@ -223,11 +272,16 @@ const useRestoreBackupDialog = (open: boolean) => {
     setProgress({ stage: "restoring", processedBytes: 0, totalBytes: 0 });
     try {
       applyOutcome(
-        await restoreBackupProfile(archive, password, {
-          sizeBytes: preview.archiveSizeBytes,
-          modifiedMs: preview.archiveModifiedMs,
-          sha256: preview.archiveSha256,
-        }),
+        await restoreBackupProfile(
+          archive,
+          password,
+          {
+            sizeBytes: preview.archiveSizeBytes,
+            modifiedMs: preview.archiveModifiedMs,
+            sha256: preview.archiveSha256,
+          },
+          () => cancelRequestedRef.current,
+        ),
       );
     } catch (error) {
       getLogger().error("Failed to restore a backup", error);
@@ -269,7 +323,7 @@ const useRestoreBackupDialog = (open: boolean) => {
     chooseArchive,
     inspect,
     restore,
-    cancel: cancelBackupOperation,
+    cancel,
     close,
   };
 };
@@ -300,23 +354,23 @@ const RestorePreview = ({
         </BackupInlineNote>
       ) : null}
       {preview.compatibilityWarnings.length > 0 ? (
-        <Alert severity="warning" variant="outlined">
+        <BackupWarningAlert>
           <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
             {preview.compatibilityWarnings.map((warning, index) => (
               <li key={`${index}-${warning}`}>{warning}</li>
             ))}
           </Stack>
-        </Alert>
+        </BackupWarningAlert>
       ) : null}
       {preview.credentialIssues.length > 0 ? (
-        <Alert severity="warning" variant="outlined">
+        <BackupWarningAlert>
           <FormattedMessage defaultMessage="These stored keys cannot be carried over. You will need to enter them again after restoring." />
           <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
             {preview.credentialIssues.map((issue, index) => (
               <li key={`${index}-${issue}`}>{issue}</li>
             ))}
           </Stack>
-        </Alert>
+        </BackupWarningAlert>
       ) : null}
       <Divider />
       <ConfirmationField

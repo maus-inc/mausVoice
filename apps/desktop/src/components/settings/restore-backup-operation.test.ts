@@ -11,11 +11,14 @@ const mocks = vi.hoisted(() => ({
   apply: vi.fn(),
   clearSnapshot: vi.fn(),
   markSnapshot: vi.fn(),
+  markCommitted: vi.fn(),
+  hasPendingSnapshot: vi.fn(),
   begin: vi.fn(),
   stop: vi.fn(),
-  invoke: vi.fn(),
   storeCredentialNotice: vi.fn(),
+  storeFailureNotice: vi.fn(),
   awaitStartupRecovery: vi.fn().mockResolvedValue(undefined),
+  reload: vi.fn(),
 }));
 
 vi.mock("../../repos", () => ({
@@ -32,6 +35,10 @@ vi.mock("../../utils/backup-storage.utils", async (importOriginal) => {
       mocks.clearSnapshot(...args),
     markBrowserStateRecoveryPending: (...args: unknown[]) =>
       mocks.markSnapshot(...args),
+    markBrowserStateRecoveryCommitted: (...args: unknown[]) =>
+      mocks.markCommitted(...args),
+    hasPendingBrowserStateRecovery: (...args: unknown[]) =>
+      mocks.hasPendingSnapshot(...args),
   };
 });
 
@@ -45,17 +52,14 @@ vi.mock("../../utils/local-data-write-gate", async (importOriginal) => ({
 vi.mock("../../utils/backup-events.utils", () => ({
   storeRestoreCredentialNotice: (...args: unknown[]) =>
     mocks.storeCredentialNotice(...args),
+  storeRestoreFailureNotice: (...args: unknown[]) =>
+    mocks.storeFailureNotice(...args),
   awaitStartupRecovery: (...args: unknown[]) =>
     mocks.awaitStartupRecovery(...args),
 }));
 
 vi.mock("../../utils/stop-local-data-subsystems", () => ({
   stopLocalDataSubsystems: (...args: unknown[]) => mocks.stop(...args),
-}));
-
-vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
-  invoke: (...args: unknown[]) => mocks.invoke(...args),
 }));
 
 import { BrowserStateRollbackError } from "../../utils/backup-storage.utils";
@@ -96,19 +100,25 @@ describe("restoreBackupProfile", () => {
     mocks.apply.mockReset();
     mocks.clearSnapshot.mockReset();
     mocks.markSnapshot.mockReset();
+    mocks.markCommitted.mockReset();
+    mocks.hasPendingSnapshot.mockReset();
     mocks.begin.mockReset();
     mocks.stop.mockReset();
-    mocks.invoke.mockReset();
     mocks.storeCredentialNotice.mockReset();
+    mocks.storeFailureNotice.mockReset();
+    mocks.reload.mockReset();
+    vi.stubGlobal("window", { location: { reload: mocks.reload } });
     mocks.begin.mockResolvedValue(release);
     mocks.stop.mockResolvedValue(undefined);
     mocks.repo.markRestoreApplied.mockResolvedValue(undefined);
     mocks.repo.completeRestore.mockResolvedValue(undefined);
     mocks.repo.abortRestore.mockResolvedValue(undefined);
-    mocks.invoke.mockResolvedValue(undefined);
+    mocks.markCommitted.mockReturnValue(true);
+    mocks.hasPendingSnapshot.mockReturnValue(false);
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -138,9 +148,13 @@ describe("restoreBackupProfile", () => {
       localState: restored.frontendState,
       applicationStorage: restored.applicationStorage,
     });
+    expect(mocks.markCommitted).toHaveBeenCalledOnce();
     expect(mocks.repo.markRestoreApplied).toHaveBeenCalledOnce();
     expect(mocks.repo.completeRestore).toHaveBeenCalledOnce();
-    expect(mocks.clearSnapshot).toHaveBeenCalledTimes(2);
+    expect(mocks.clearSnapshot).toHaveBeenCalledOnce();
+    expect(mocks.markCommitted.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.repo.markRestoreApplied.mock.invocationCallOrder[0],
+    );
     expect(mocks.storeCredentialNotice).toHaveBeenCalledWith([]);
     expect(rollback).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
@@ -173,8 +187,8 @@ describe("restoreBackupProfile", () => {
       keepGateClosed: false,
     });
     expect(mocks.repo.restore).not.toHaveBeenCalled();
-    expect(mocks.invoke).toHaveBeenCalledWith("restart_key_listener");
     expect(release).toHaveBeenCalledOnce();
+    expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
   it("reopens browser writes when the native restore fails cleanly", async () => {
@@ -188,8 +202,8 @@ describe("restoreBackupProfile", () => {
       keepGateClosed: false,
     });
     expect(mocks.repo.abortRestore).not.toHaveBeenCalled();
-    expect(mocks.invoke).toHaveBeenCalledWith("restart_key_listener");
     expect(release).toHaveBeenCalledOnce();
+    expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
   it("rolls the native profile back and reloads when browser state fails", async () => {
@@ -200,10 +214,18 @@ describe("restoreBackupProfile", () => {
 
     const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
 
-    expect(outcome).toEqual({ status: "reloaded", keepGateClosed: true });
+    expect(outcome).toEqual({
+      status: "reloaded",
+      message: "The restored store is not an object.",
+      keepGateClosed: true,
+    });
     expect(mocks.repo.abortRestore).toHaveBeenCalledOnce();
     expect(mocks.repo.completeRestore).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
+    expect(mocks.storeFailureNotice).toHaveBeenCalledWith(
+      "The restored store is not an object.",
+    );
+    expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
   it("rolls both sides back when finalizing the restore fails", async () => {
@@ -291,8 +313,42 @@ describe("restoreBackupProfile", () => {
     const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
 
     expect(outcome).toEqual({ status: "cancelled", keepGateClosed: false });
-    expect(mocks.invoke).toHaveBeenCalledWith("restart_key_listener");
     expect(release).toHaveBeenCalledOnce();
+    expect(mocks.reload).toHaveBeenCalledOnce();
+  });
+
+  it("stops before the native restore when cancelled during setup", async () => {
+    let cancelled = false;
+    mocks.stop.mockImplementation(async () => {
+      cancelled = true;
+    });
+
+    const outcome = await restoreBackupProfile(
+      "/tmp/backup.mvbackup",
+      "pw",
+      undefined,
+      () => cancelled,
+    );
+
+    expect(outcome).toEqual({ status: "cancelled", keepGateClosed: false });
+    expect(mocks.repo.restore).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(mocks.reload).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to overwrite a pending browser-state recovery snapshot", async () => {
+    mocks.hasPendingSnapshot.mockReturnValue(true);
+
+    const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
+
+    expect(outcome).toEqual({
+      status: "failed",
+      message:
+        "A previous restore still needs to finish. Restart mausVoice before restoring again.",
+      keepGateClosed: false,
+    });
+    expect(mocks.begin).not.toHaveBeenCalled();
+    expect(mocks.repo.restore).not.toHaveBeenCalled();
   });
 
   it("does not stop subsystems when the write gate cannot be acquired", async () => {

@@ -223,7 +223,7 @@ export default function PrivacyDataSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Save your history, recordings, preferences, dictionary, writing styles and stored API keys as one encrypted file." />
           }
-          icon={<HardDriveDownload {...settingGlyphProps} />}
+          icon={<HardDriveUpload {...settingGlyphProps} />}
           onClick={() => openDialog("createBackupDialogOpen")}
         />
         <SettingRow
@@ -232,7 +232,7 @@ export default function PrivacyDataSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Replace this computer's profile with one from an encrypted backup file." />
           }
-          icon={<HardDriveUpload {...settingGlyphProps} />}
+          icon={<HardDriveDownload {...settingGlyphProps} />}
           onClick={() => openDialog("restoreBackupDialogOpen")}
         />
       </SettingGroup>

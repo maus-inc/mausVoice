@@ -128,18 +128,26 @@ const showRestoreCredentialNotice = (): void => {
     });
 };
 
-const RESTORE_FAILURE_NOTICE_KEY = "__mausvoice-restore-failure";
+const RESTORE_FAILURE_NOTICE_STORAGE_KEY = "__mausvoice-restore-failure";
+
+export const storeRestoreFailureNotice = (message: string): void => {
+  try {
+    sessionStorage.setItem(RESTORE_FAILURE_NOTICE_STORAGE_KEY, message);
+  } catch (error) {
+    getLogger().error("Failed to store the restore failure notice", error);
+  }
+};
 
 const showRestoreFailureNotice = (): void => {
   if (typeof sessionStorage === "undefined") return;
-  const message = sessionStorage.getItem(RESTORE_FAILURE_NOTICE_KEY);
+  const message = sessionStorage.getItem(RESTORE_FAILURE_NOTICE_STORAGE_KEY);
   if (!message) return;
   void showToast({
     message,
     toastType: "error",
     duration: 10_000,
   })
-    .then(() => sessionStorage.removeItem(RESTORE_FAILURE_NOTICE_KEY))
+    .then(() => sessionStorage.removeItem(RESTORE_FAILURE_NOTICE_STORAGE_KEY))
     .catch((error) => {
       getLogger().error("Failed to show the restore failure notice", error);
     });

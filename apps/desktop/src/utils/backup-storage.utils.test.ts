@@ -7,12 +7,17 @@ import {
   clearBrowserStateRecoverySnapshot,
   hasPendingBrowserStateRecovery,
   isBrowserStateRollbackError,
+  markBrowserStateRecoveryCommitted,
   markBrowserStateRecoveryPending,
   readApplicationStorage,
   readPersistedLocalState,
   restoreBrowserStateFromRecoverySnapshot,
 } from "./backup-storage.utils";
-import { LOCAL_STATE_STORAGE_KEY } from "./local-storage.utils";
+import {
+  LEGACY_LOCAL_STATE_STORAGE_KEY,
+  LOCAL_STATE_STORAGE_KEY,
+  PREVIEW_LOCAL_STATE_STORAGE_KEY,
+} from "./local-storage.utils";
 import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "./local-data-write-gate";
 
 describe("backup browser storage", () => {
@@ -133,6 +138,45 @@ describe("backup browser storage", () => {
     expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
       '{"state":{"old":true}}',
+    );
+  });
+
+  it("records the commit point without discarding the previous state", () => {
+    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: null,
+    });
+
+    expect(hasPendingBrowserStateRecovery()).toBe(true);
+    expect(markBrowserStateRecoveryCommitted()).toBe(true);
+    expect(hasPendingBrowserStateRecovery()).toBe(false);
+    expect(
+      localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY),
+    ).not.toBeNull();
+    expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"state":{"old":true}}',
+    );
+  });
+
+  it("puts back the preview and legacy store keys on rollback", () => {
+    localStorage.setItem(PREVIEW_LOCAL_STATE_STORAGE_KEY, '{"preview":true}');
+    localStorage.setItem(LEGACY_LOCAL_STATE_STORAGE_KEY, '{"legacy":true}');
+
+    const rollback = applyRestoredBrowserState({
+      localState: '{"state":{"new":true}}',
+      applicationStorage: null,
+    });
+
+    expect(localStorage.getItem(PREVIEW_LOCAL_STATE_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LEGACY_LOCAL_STATE_STORAGE_KEY)).toBeNull();
+    rollback();
+    expect(localStorage.getItem(PREVIEW_LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"preview":true}',
+    );
+    expect(localStorage.getItem(LEGACY_LOCAL_STATE_STORAGE_KEY)).toBe(
+      '{"legacy":true}',
     );
   });
 

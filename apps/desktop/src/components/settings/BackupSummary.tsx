@@ -1,4 +1,4 @@
-import { Alert, Box, Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { HardDrive } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -6,6 +6,7 @@ import type {
   BackupCountsView,
   BackupIncludedView,
 } from "@maus-inc/desktop-native-apis";
+import { BackupWarningAlert } from "./BackupWarningAlert";
 
 type SummaryRow = {
   key: string;
@@ -193,12 +194,12 @@ export const BackupSummary = ({
         </Typography>
       </Stack>
       {counts.missingRecordings > 0 ? (
-        <Alert severity="warning" variant="outlined" sx={{ py: 0.5 }}>
+        <BackupWarningAlert sx={{ py: 0.5 }}>
           <FormattedMessage
             defaultMessage="{count, plural, one {# recording was already missing when this backup was made.} other {# recordings were already missing when this backup was made.}}"
             values={{ count: counts.missingRecordings }}
           />
-        </Alert>
+        </BackupWarningAlert>
       ) : null}
     </Stack>
   );

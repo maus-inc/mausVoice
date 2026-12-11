@@ -464,7 +464,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_lower(Sha256::digest(bytes).as_slice())
 }
 
-pub fn sha256_file(path: &std::path::Path) -> BackupResult<String> {
+fn sha256_file_with_check(
+    path: &std::path::Path,
+    check: impl Fn() -> BackupResult<()>,
+) -> BackupResult<String> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)
@@ -472,6 +475,7 @@ pub fn sha256_file(path: &std::path::Path) -> BackupResult<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
+        check()?;
         let read = file
             .read(&mut buffer)
             .map_err(|error| io_context("Could not read the backup archive", error))?;
@@ -480,7 +484,19 @@ pub fn sha256_file(path: &std::path::Path) -> BackupResult<String> {
         }
         hasher.update(&buffer[..read]);
     }
+    check()?;
     Ok(hex_lower(hasher.finalize().as_slice()))
+}
+
+pub fn sha256_file(path: &std::path::Path) -> BackupResult<String> {
+    sha256_file_with_check(path, || Ok(()))
+}
+
+pub fn sha256_file_cancellable(
+    path: &std::path::Path,
+    state: &BackupOperationState,
+) -> BackupResult<String> {
+    sha256_file_with_check(path, || state.check_cancelled())
 }
 
 pub fn platform_name() -> String {
@@ -666,6 +682,21 @@ mod tests {
             super::sha256_file(&path).unwrap(),
             super::sha256_hex(&bytes)
         );
+    }
+
+    #[test]
+    fn sha256_file_stops_when_the_operation_is_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive.mvbackup");
+        std::fs::write(&path, vec![0u8; 200_000]).unwrap();
+        let state = super::BackupOperationState::default();
+        let _guard = state.begin("restore").expect("operation starts");
+        assert!(state.cancel());
+
+        assert!(matches!(
+            super::sha256_file_cancellable(&path, &state),
+            Err(super::BackupError::Cancelled)
+        ));
     }
 
     #[test]
