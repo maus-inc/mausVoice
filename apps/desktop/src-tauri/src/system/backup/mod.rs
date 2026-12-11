@@ -319,6 +319,7 @@ const OPERATION_IDLE: u8 = 0;
 const OPERATION_STARTING: u8 = 1;
 const OPERATION_RUNNING: u8 = 2;
 const OPERATION_COMMITTING: u8 = 3;
+const OPERATION_CANCELLING: u8 = 4;
 
 #[derive(Default)]
 pub struct BackupOperationState {
@@ -355,15 +356,25 @@ impl BackupOperationState {
     }
 
     pub fn cancel(&self) -> bool {
-        if self.phase.load(Ordering::Acquire) != OPERATION_RUNNING {
-            return false;
+        match self.phase.compare_exchange(
+            OPERATION_RUNNING,
+            OPERATION_CANCELLING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                self.cancelled.store(true, Ordering::Release);
+                true
+            }
+            Err(OPERATION_CANCELLING) => true,
+            Err(_) => false,
         }
-        self.cancelled.store(true, Ordering::Release);
-        true
     }
 
     pub fn check_cancelled(&self) -> BackupResult<()> {
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.cancelled.load(Ordering::Acquire)
+            || self.phase.load(Ordering::Acquire) == OPERATION_CANCELLING
+        {
             return Err(BackupError::Cancelled);
         }
         Ok(())
@@ -373,15 +384,18 @@ impl BackupOperationState {
     /// profile to the frontend. A cancel that arrived earlier is still visible
     /// through `check_cancelled`, which the caller checks first.
     pub fn begin_commit(&self) -> BackupResult<()> {
-        self.phase
-            .compare_exchange(
-                OPERATION_RUNNING,
-                OPERATION_COMMITTING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .map(|_| ())
-            .map_err(|_| BackupError::Busy("The operation is already finishing.".to_string()))
+        match self.phase.compare_exchange(
+            OPERATION_RUNNING,
+            OPERATION_COMMITTING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => Ok(()),
+            Err(OPERATION_CANCELLING) => Err(BackupError::Cancelled),
+            Err(_) => Err(BackupError::Busy(
+                "The operation is already finishing.".to_string(),
+            )),
+        }
     }
 
     fn id(&self) -> u64 {
@@ -670,6 +684,20 @@ mod tests {
         assert!(state.check_cancelled().is_err());
         drop(guard);
         assert!(!state.cancel());
+    }
+
+    #[test]
+    fn cancel_and_commit_cannot_both_win() {
+        let state = super::BackupOperationState::default();
+        let guard = state.begin("restore").expect("operation starts");
+        state.begin_commit().expect("commit starts");
+        assert!(!state.cancel());
+        drop(guard);
+
+        let guard = state.begin("restore").expect("operation restarts");
+        assert!(state.cancel());
+        assert!(state.begin_commit().is_err());
+        drop(guard);
     }
 
     #[test]
