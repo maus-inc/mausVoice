@@ -40,11 +40,12 @@ pub(crate) struct ClickRegion {
     pub(crate) w: f64,
     pub(crate) h: f64,
     pub(crate) action: ClickAction,
-    /// The painted silhouette, when this region is the pill body.
+    /// The boundary-deformed hit silhouette, when this region is the pill body.
+    /// The brief press anticipation dip is excluded so releases remain clickable.
     ///
     /// The body's rectangle is the bounding box of the *deformed* contour, so on a
     /// pressed frame it covers transparent corners the capsule never fills. That box is
-    /// still a superset of what was painted, so the rect stays as the cheap reject --
+    /// still a superset of the hit contour, so the rect stays as the cheap reject --
     /// failing it still means "not the body" -- and the outline answers the question the
     /// rectangle cannot.
     /// Every other region is a real rectangle a control is drawn in, so it carries
@@ -65,7 +66,7 @@ impl ClickRegion {
         }
     }
 
-    /// The pill body, tested against the silhouette that was actually painted.
+    /// The pill body, tested against its deformed contour without the press dip.
     pub(crate) fn body(
         x: f64,
         y: f64,
