@@ -101,24 +101,31 @@ const createSonioxSession = async (args: {
     `${finalTranscript}${partialTranscript}`
       .trim()
       .slice(0, MAX_TRANSCRIPT_CHARACTERS);
-  const flushCallback = (final = false): void => {
+  const findLastCallbackBoundary = (
+    text: string,
+  ): { index: number; length: number } | null => {
     let boundary: { index: number; length: number } | null = null;
-    for (let index = 0; index < callbackPending.length;) {
-      if (!/\s/u.test(callbackPending[index] ?? "")) {
+    const isWhitespaceAt = (index: number) => /\s/u.test(text[index] ?? "");
+    for (let index = 0; index < text.length;) {
+      if (!isWhitespaceAt(index)) {
         index += 1;
         continue;
       }
       const start = index;
-      while (/\s/u.test(callbackPending[index] ?? "")) index += 1;
+      while (isWhitespaceAt(index)) index += 1;
       const endsAtWordBoundary =
         start > 0 &&
-        index < callbackPending.length &&
-        !/\s/u.test(callbackPending[start - 1] ?? "") &&
-        !/\s/u.test(callbackPending[index] ?? "");
-      if (endsAtWordBoundary || index === callbackPending.length) {
+        index < text.length &&
+        !isWhitespaceAt(start - 1) &&
+        !isWhitespaceAt(index);
+      if (endsAtWordBoundary || index === text.length) {
         boundary = { index: start, length: index - start };
       }
     }
+    return boundary;
+  };
+  const flushCallback = (final = false): void => {
+    const boundary = findLastCallbackBoundary(callbackPending);
     if (boundary) {
       const completeText = callbackPending.slice(0, boundary.index).trim();
       callbackPending = callbackPending
