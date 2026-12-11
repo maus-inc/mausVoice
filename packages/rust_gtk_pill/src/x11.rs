@@ -98,12 +98,18 @@ extern "C" {
 /// The leading fields of `XWindowAttributes`, which is all a boundary query
 /// reads.
 ///
-/// Xlib measures the real struct, so only the prefix up to the last field read
-/// has to match. The order here is the one `Xlib.h` declares: `x`, `y`,
-/// `width`, `height` first, then the backing-store and class fields. `map_state`
-/// is what says whether the window is viewable, and it sits after the bitfields
-/// Xlib packs into two `int`s, which is why those are spelled out rather than
-/// skipped.
+/// Xlib writes the **whole** struct, whatever this declaration's size: it was
+/// compiled against the real `Xlib.h` and fills every field by offset, so a
+/// declaration shorter than the real one is an out-of-bounds write, not a
+/// harmless prefix. This type is therefore the complete struct, and the
+/// `size_of` assertion below pins it against the header. The order here is the
+/// one `Xlib.h` declares: `x`, `y`, `width`, `height` first, then the
+/// backing-store and class fields. `map_state` is what says whether the window
+/// is viewable, and it sits after the bitfields Xlib packs into two `int`s,
+/// which is why those are spelled out rather than skipped.
+///
+/// Reading only some of these fields is fine. Declaring only some of them is
+/// not, and an earlier version of this comment said it was.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct XWindowAttributes {
@@ -2471,6 +2477,25 @@ mod boundary_window_tests {
         // A corrupt extent must not wrap around into a false hit.
         let absurd = (0, 0, c_int::MAX, c_int::MAX);
         assert!(!rect_contains(absurd, (1e12, 1.0)));
+        // ...and the extent has to be tested *added to a positive origin*. With the
+        // origin at zero the sum is `c_int::MAX` itself and cannot overflow, so the
+        // case above passes even if the endpoint is computed with `+`: it was a fixture
+        // that could not fail on the thing it is named for. An origin of 1 takes the sum
+        // past `c_int::MAX`, which is the overflow the saturating add exists to stop.
+        //
+        // Saturating leaves the endpoint at `c_int::MAX`, so a point just inside it is
+        // still a hit -- the window is enormous and the answer is honest -- and a point
+        // past it is not. Wrapping would have made the endpoint negative and inverted
+        // both answers.
+        let positive_origin = (1, 1, c_int::MAX, c_int::MAX);
+        assert!(
+            rect_contains(positive_origin, (c_int::MAX as f64 - 1.0, 1.0)),
+            "a point just inside the saturated endpoint is inside the window"
+        );
+        assert!(
+            !rect_contains(positive_origin, (c_int::MAX as f64 + 1.0, 1.0)),
+            "the saturated endpoint must not wrap to a smaller one"
+        );
     }
 
     /// A probe that only touches a window still selects it.
