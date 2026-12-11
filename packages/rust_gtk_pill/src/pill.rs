@@ -2800,6 +2800,12 @@ fn clear_stale_window_contact(state: &PillState) {
     state.boundary.borrow_mut().invalidate();
 }
 
+/// Return a finite request only while its drag owns it.
+fn held_edge_request(state: &PillState) -> Option<(f64, f64)> {
+    let request = state.x11_drag_requested.get();
+    (state.dragging.get() && request.0.is_finite() && request.1.is_finite()).then_some(request)
+}
+
 /// How far the pill is pressed into an exposed monitor edge.
 ///
 /// A held pill is stopped short of an exposed edge and gives up nothing to a hard
@@ -2832,10 +2838,9 @@ fn screen_edge_contact(
     if !scale.is_finite() || scale <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     }
-    let (request_x, request_y) = state.x11_drag_requested.get();
-    if !request_x.is_finite() || !request_y.is_finite() {
+    let Some((request_x, request_y)) = held_edge_request(state) else {
         return rust_pill_shared::boundary::EdgeContact::NONE;
-    }
+    };
     // The drawn pill, in root pixels, measured the way the renderer draws it: the
     // canvas is several times the pill and would report a press while the pill is
     // still far from anything.
@@ -4433,6 +4438,25 @@ mod painted_deformation_tests {
                 "release decision for {arm:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_screen_edge_request_belongs_only_to_its_held_drag() {
+        with_gtk(|| {
+            let state = initial_state(Backend::X11, None);
+            // Simulate a stale finite sample that survived an abnormal teardown.
+            state.x11_drag_requested.set((12.0, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+            state.dragging.set(true);
+            assert_eq!(held_edge_request(&state), Some((12.0, 34.0)));
+            state.x11_drag_requested.set((f64::NAN, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+            state.x11_drag_requested.set((12.0, f64::INFINITY));
+            assert_eq!(held_edge_request(&state), None);
+            state.dragging.set(false);
+            state.x11_drag_requested.set((12.0, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+        });
     }
 
     #[test]

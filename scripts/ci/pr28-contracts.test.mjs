@@ -5786,6 +5786,14 @@ describe("native gesture adapter contracts", () => {
     assert.match(tick, /note_origin\(origin_x, origin_y\)/);
   });
 
+  it("uses the held-request ownership guard when measuring a GTK screen edge", () => {
+    assert.match(
+      codeOf("gtkPill", "fn screen_edge_contact("),
+      /held_edge_request\(state\)/,
+      "the real contact path must use the gesture-owned request",
+    );
+  });
+
   it("composes the Windows screen edge after clearing a stale window contact", () => {
     const frame = codeOf("windowsPill", "fn tick_crossing(");
     const stale = frame.indexOf("stale_since_poll()");
