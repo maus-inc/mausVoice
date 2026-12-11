@@ -30,7 +30,7 @@ const localProfileToTone = (
 });
 
 /** Whether a tone was synthesized here for a local profile. */
-export const isLocalProfileTone = (tone: Tone | undefined): boolean =>
+const isLocalProfileTone = (tone: Tone | undefined): boolean =>
   tone !== undefined && tone.localProfileId !== undefined;
 
 /**

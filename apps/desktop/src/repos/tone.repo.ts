@@ -67,6 +67,8 @@ export abstract class BaseToneRepo extends BaseRepo {
    * but the result is then incomplete: a style missing from it was not proved
    * gone, and callers that clear assignments on a missing style need to know.
    */
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async listTonesWithStatus(): Promise<{
     tones: Tone[];
     userTonesComplete: boolean;
@@ -84,18 +86,8 @@ export abstract class BaseToneRepo extends BaseRepo {
     }
   }
 
-  async listTones(): Promise<Tone[]> {
-    return (await this.listTonesWithStatus()).tones;
-  }
-
-  async getTone(id: string): Promise<Tone | null> {
-    const systemTone = getSystemToneById(id);
-    if (systemTone) {
-      return systemTone;
-    }
-    return this.getToneInternal(id);
-  }
-
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async upsertTone(tone: Tone, lease?: LocalDataWriteLease): Promise<Tone> {
     if (tone.isSystem) {
       throw new Error("System tones cannot be modified.");
@@ -103,6 +95,8 @@ export abstract class BaseToneRepo extends BaseRepo {
     return this.upsertToneInternal(tone, lease);
   }
 
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async deleteTone(id: string, lease?: LocalDataWriteLease): Promise<void> {
     if (getSystemToneById(id)) {
       throw new Error("System tones cannot be deleted.");
