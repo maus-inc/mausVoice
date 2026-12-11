@@ -38,38 +38,13 @@
 
 use std::f64::consts::PI;
 
-/// How many points one contour carries.
-///
-/// Even and a multiple of four, so every quadrant gets the same samples and the four
-/// axis extremes are always hit exactly. At the smallest pill (32px tall) a sample
-/// step is about 2px along the cap, which is below the visible curvature of a 16px
-/// arc and keeps the whole path a fixed 48-segment walk on every platform.
-///
-/// What that density actually costs at rest is measured, not assumed: the path is
-/// chords between samples, so each chord cuts inside the true capsule, and at 120x32
-/// the worst point is 1.03px in -- 0.96px at 600x400 and 0.43px at 200x100. A rounded
-/// rectangle would be exact already; the contour is kept because the *deformed* pill
-/// needs it, and one geometry serves both so the two cannot disagree about where the
-/// body is.
-///
-/// `a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule` bounds it at 1.05px,
-/// which is just above the 1.03px measured here rather than a round number: the test is
-/// a regression gate on this density, not a claim of sub-pixel exactness, and 1.03px
-/// *is* over a pixel. Tightening it to 1.0 would fail the current geometry; loosening
-/// it would let the count drop unnoticed. At 32 samples the worst chord is 2.15px, so
-/// the distance between the measurement and the failure is what the assertion buys.
-///
-/// The count is 256 rather than the 48 this started at: at 48 the worst chord at rest
-/// cuts 1.03px inside the true capsule -- over a pixel of flat facet on a 32px-tall
-/// pill, visible on the cap as a polygon edge, and the old test bounded it at 1.05px
-/// rather than fixing it. 256 brings the same measurement to 0.057px at 120x32 and
-/// 0.114px at 240x64 -- under half a pixel at both 1x and 2x, which is the finest any
-/// antialiasing can express. 128 was measured too and is not enough at 2x: 0.38px.
-///
-/// The cost is a fixed stack array on a path built once per frame, not once per pixel:
-/// 256 points is 4KiB against the 768 bytes 48 used, and the frame-path allocation test
-/// measures the walk that consumes it rather than its size. The count cannot be derived
-/// from the radius at the call site, because it sizes an array in the struct.
+/// Number of samples in the fixed contour array. A multiple of four includes
+/// all four axis extremes. At 256 samples the measured worst rest-capsule
+/// chord error is 0.057px at 120x32 and 0.114px at 240x64. The former 48-sample
+/// contour cut 1.03px inside the 120x32 capsule; 128 was measured at 0.38px at
+/// 2x. The fixed 256-point array occupies 4KiB and requires no heap allocation.
+/// `a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule` tests the
+/// sampled geometry; frame-path allocation tests exercise its construction.
 pub const CONTOUR_SAMPLES: usize = 256;
 
 /// The most a pressed side dents, as a fraction of the body's half-extent on that

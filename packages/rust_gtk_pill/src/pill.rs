@@ -3836,10 +3836,9 @@ mod painted_deformation_tests {
     /// order. The comment here said PNG, which cost a round of confusion and is
     /// worth being exact about.
     ///
-    /// Set `PILL_CAPTURE_DIR` to the directory to write into. Only *these two
-    /// tests* are skipped when it is unset, which is what CI does: every
-    /// assertion they make elsewhere in this module still runs, and the painted
-    /// measurements above are the gate. This helper is the picture.
+    /// Set `PILL_CAPTURE_DIR` to write frames. When it is unset this helper
+    /// skips file output; callers may still run their timeline assertions, while
+    /// recording-only callers can choose to return early.
     fn dump(state: &PillState, name: &str) {
         let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
             return;
