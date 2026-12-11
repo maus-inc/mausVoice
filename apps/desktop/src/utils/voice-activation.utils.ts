@@ -222,7 +222,7 @@ const phrasePattern = (phrase: string): string | null => {
           // Inside a CJK run, allow optional whitespace between characters so a
           // spaced transcript is trimmed the same way phraseDetected accepts it.
           return isCjk(chars[index - 1]) && isCjk(character)
-            ? `\\s*${escapeRegExp(character)}`
+            ? String.raw`\s*${escapeRegExp(character)}`
             : escapeRegExp(character);
         })
         .join("");
