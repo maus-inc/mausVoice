@@ -3824,9 +3824,9 @@ their PR-level risk notes. Nothing in the index above could see those, and neith
 `review-coverage.mjs` until this round; the checker now fetches both and reports them as
 `issueComments` / `unaddressedIssueComments`.
 
-At the earlier `90f09b6d` triage, six substantive bodies were identified (the historical
-"29 findings" total was an arithmetic error: the breakdown below sums to 35). Their
-then-current dispositions are recorded below, not a verdict on later reviews:
+At the earlier `90f09b6d` triage, six substantive bodies were identified. The former
+"29 findings" total was inconsistent with the breakdown below. Their then-current
+dispositions are recorded below, not a verdict on later reviews:
 `7308444504` (CodeAnt Nitpicks), `7308460859` (CodeAnt PR Risk, 3 findings),
 `7381840403` (CodeRabbit overflow for `35381f28`, 14 findings), `7410043395` (CodeRabbit
 overflow for `8ec72c8e`, 11 findings), `7424997452` (CodeRabbit overflow for `b2d4c737`,
