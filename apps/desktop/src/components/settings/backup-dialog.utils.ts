@@ -35,8 +35,7 @@ export const isBackupCancellation = (message: string): boolean =>
 
 export const cancelBackupOperation = async (): Promise<boolean> => {
   try {
-    await getBackupRepo().cancel();
-    return true;
+    return await getBackupRepo().cancel();
   } catch (error) {
     getLogger().error("Failed to cancel the backup operation", error);
     return false;

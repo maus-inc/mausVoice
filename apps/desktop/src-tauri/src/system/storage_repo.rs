@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose, Engine as _};
@@ -72,30 +72,60 @@ impl StorageRepo {
         clear_storage_data_at(&app_data)
     }
 
+    /// Opens each parent component from a held handle, optionally creating
+    /// missing ones, so a link swapped into the path cannot redirect a read or
+    /// write outside the managed storage root.
+    fn open_parent_dir(&self, parent: &Path, create: bool) -> io::Result<Dir> {
+        let mut components = parent.components();
+        let first = components.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Storage path has no parent")
+        })?;
+        let open = |dir: &Dir, name: &std::ffi::OsStr| {
+            if create {
+                audio_store::create_or_open_dir_no_follow(dir, name)
+            } else {
+                audio_store::open_dir_no_follow(dir, name)
+            }
+        };
+        let mut dir = open(&self.base_dir, first.as_os_str())?;
+        for component in components {
+            dir = open(&dir, component.as_os_str())?;
+        }
+        Ok(dir)
+    }
+
+    fn open_target_for_write(&self, relative_path: &str) -> io::Result<std::fs::File> {
+        let target_path = self.resolve_relative_path(relative_path)?;
+        let name = target_path.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Storage path has no file")
+        })?;
+        let parent = target_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let parent_dir = match parent {
+            Some(parent) => Some(self.open_parent_dir(parent, true)?),
+            None => None,
+        };
+        let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .follow(FollowSymlinks::No);
+        let target = dir.open_with(name, &options)?;
+        audio_store::into_proved_std_file(target, false, "write")
+    }
+
     /// Uploads bytes below the held storage capability, creating parent directories as needed.
     pub fn upload_data(&self, relative_path: &str, data: &[u8]) -> io::Result<()> {
-        let target_path = self.resolve_relative_path(relative_path)?;
-        if let Some(parent) = target_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                self.base_dir.create_dir_all(parent)?;
-            }
-        }
-        self.base_dir.write(target_path, data)
+        let mut target = self.open_target_for_write(relative_path)?;
+        target.write_all(data)
     }
 
     /// Copies a file into the storage capability without holding it in memory.
     pub fn copy_file_in(&self, relative_path: &str, source: &mut std::fs::File) -> io::Result<()> {
-        let target_path = self.resolve_relative_path(relative_path)?;
-        if let Some(parent) = target_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                self.base_dir.create_dir_all(parent)?;
-            }
-        }
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).follow(FollowSymlinks::No);
-        let target = self.base_dir.open_with(target_path, &options)?;
-        let mut target = audio_store::into_proved_std_file(target, false, "write")?;
-        target.set_len(0)?;
+        let mut target = self.open_target_for_write(relative_path)?;
         io::copy(source, &mut target)?;
         Ok(())
     }
@@ -115,9 +145,20 @@ impl StorageRepo {
     /// Open one stored file for reading without following a link.
     pub fn open_file_for_read(&self, relative_path: &str) -> io::Result<std::fs::File> {
         let target_path = self.resolve_relative_path(relative_path)?;
+        let name = target_path.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Storage path has no file")
+        })?;
+        let parent = target_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let parent_dir = match parent {
+            Some(parent) => Some(self.open_parent_dir(parent, false)?),
+            None => None,
+        };
+        let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
-        let file = self.base_dir.open_with(target_path, &options)?;
+        let file = dir.open_with(name, &options)?;
         audio_store::into_proved_std_file(file, false, "read")
     }
 
@@ -127,8 +168,9 @@ impl StorageRepo {
 
     /// Reads stored bytes and returns a data URL for the local file.
     pub fn get_download_url(&self, relative_path: &str) -> io::Result<String> {
-        let target_path = self.resolve_relative_path(relative_path)?;
-        let bytes = self.base_dir.read(target_path)?;
+        let mut file = self.open_file_for_read(relative_path)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
         let encoded = general_purpose::STANDARD.encode(&bytes);
         Ok(format!("data:application/octet-stream;base64,{encoded}"))
     }
@@ -150,7 +192,7 @@ fn list_files_in(dir: &Dir, prefix: &Path, files: &mut Vec<PathBuf>) -> io::Resu
             ));
         }
         if file_type.is_dir() {
-            let child = dir.open_dir(&name)?;
+            let child = audio_store::open_dir_no_follow(dir, &name)?;
             list_files_in(&child, &relative, files)?;
         } else if file_type.is_file() {
             files.push(relative);
@@ -268,6 +310,20 @@ mod tests {
             .get_download_url("user/app-icons/editor.png")
             .expect("download should succeed");
         assert_eq!(url, "data:application/octet-stream;base64,AQID");
+
+        repo.upload_data("user/app-icons/editor.png", &[4])
+            .expect("shorter upload should replace the file");
+        let url = repo
+            .get_download_url("user/app-icons/editor.png")
+            .expect("download should succeed");
+        assert_eq!(url, "data:application/octet-stream;base64,BA==");
+    }
+
+    #[test]
+    fn reading_does_not_create_missing_parents() {
+        let (root, repo) = test_repo();
+        assert!(repo.open_file_for_read("missing/file.bin").is_err());
+        assert!(!root.0.join(STORAGE_DIR_NAME).join("missing").exists());
     }
 
     #[test]
@@ -282,6 +338,26 @@ mod tests {
 
         let copied = root.0.join(STORAGE_DIR_NAME).join("nested/copied.bin");
         assert_eq!(fs::read(copied).expect("copied file"), b"restored");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_symlinked_parent_when_writing() {
+        use std::os::unix::fs::symlink;
+
+        let (root, repo) = test_repo();
+        let storage = root.0.join(STORAGE_DIR_NAME);
+        let outside = root.0.join("outside");
+        fs::create_dir_all(&outside).expect("failed to create outside directory");
+        symlink(&outside, storage.join("linked")).expect("failed to create parent symlink");
+        let source_path = root.0.join("source.bin");
+        fs::write(&source_path, b"restored").expect("failed to write source fixture");
+        let mut source = fs::File::open(&source_path).expect("failed to open source fixture");
+
+        assert!(repo.upload_data("linked/escape.bin", b"escape").is_err());
+        assert!(repo.copy_file_in("linked/copied.bin", &mut source).is_err());
+        assert!(!outside.join("escape.bin").exists());
+        assert!(!outside.join("copied.bin").exists());
     }
 
     #[test]

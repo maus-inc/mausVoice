@@ -187,7 +187,7 @@ pub(crate) fn into_proved_std_file(
 /// Windows opens a reparse point itself in no-follow mode, so its generic file
 /// type can still look like a directory: the native reparse bit has to be read
 /// before the handle is turned into a directory capability.
-fn open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Result<Dir> {
+pub(crate) fn open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Result<Dir> {
     let mut options = OpenOptions::new();
     options
         .read(true)
@@ -206,7 +206,10 @@ fn open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Result<Dir> {
 /// post-open check is the one that matters: a component that was replaced with
 /// a link between the `create_dir` and the `open` — or one that was already
 /// there — is only visible on the handle.
-fn create_or_open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Result<Dir> {
+pub(crate) fn create_or_open_dir_no_follow(
+    parent: &Dir,
+    name: impl AsRef<Path>,
+) -> io::Result<Dir> {
     if let Err(err) = parent.create_dir(name.as_ref()) {
         if err.kind() != io::ErrorKind::AlreadyExists {
             return Err(err);

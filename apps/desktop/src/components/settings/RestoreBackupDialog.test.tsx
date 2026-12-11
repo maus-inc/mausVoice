@@ -325,6 +325,44 @@ describe("RestoreBackupDialog", () => {
     expect(window.location.reload).not.toHaveBeenCalled();
   });
 
+  it("reports a cancellation the backend declines", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      if (command === "backup_inspect") {
+        return new Promise(() => undefined);
+      }
+      if (command === "backup_cancel") {
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    await setInput(
+      document.querySelector<HTMLInputElement>('input[type="password"]')!,
+      "correct horse",
+    );
+    await act(async () => button("Check backup")?.click());
+    await vi.waitFor(() => {
+      expect(button("Cancel operation")).toBeTruthy();
+    });
+    await act(async () => button("Cancel operation")?.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "mausVoice could not cancel the restore. It is still running.",
+      );
+    });
+  });
+
   it("reports a cancellation the backend rejects", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {
