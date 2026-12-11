@@ -21,7 +21,7 @@
       "holdMs": 800
     },
     {
-      "caption": "Pressed and held, so the drag arms",
+      "caption": "Drag the pill to the left edge and release",
       "label": "02-armed",
       "sampleAt": 0.25,
       "drag": {

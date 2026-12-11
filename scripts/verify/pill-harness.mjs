@@ -1450,19 +1450,16 @@ const recordDeliveredTimeline = ({ outDir, facts, segments }) => {
   mkdirSync(gifFramesDir, { recursive: true });
   for (const stale of readdirSync(gifFramesDir))
     rmSync(join(gifFramesDir, stale));
-  // The GIF is a `fps=` resample of these frames, so resampling them the same
-  // way reproduces the frame the reviewer sees at each index. Demuxing the GIF
-  // instead does not work: ffmpeg decodes it at a fixed rate and hands back more
-  // frames than the file has.
+  // Decode the delivered GIF on a regular time grid. Optimized GIF frames can
+  // carry unequal delays, so their frame numbers are not timestamps. Reading
+  // the GIF itself also checks the output rather than its pre-encode source.
   const result = spawnSync(tool("ffmpeg"), [
     "-hide_banner",
     "-loglevel",
     "error",
     "-y",
-    "-framerate",
-    String(facts.captureFps),
     "-i",
-    join(outDir, "frames", "f%06d.png"),
+    join(outDir, file),
     "-vf",
     `fps=${gifFps}`,
     "-q:v",
@@ -1479,25 +1476,22 @@ const recordDeliveredTimeline = ({ outDir, facts, segments }) => {
   const extracted = readdirSync(gifFramesDir).filter((name) =>
     name.endsWith(".jpg"),
   ).length;
-  // gifsicle merges identical consecutive frames into one with a longer delay,
-  // so the delivered clip holds fewer frames than the resampled sequence. The
-  // sequence is what the timeline indexes: a merged frame shows exactly the
-  // pixels of the frame it was merged from.
-  if (extracted < gifFrames) {
-    fail(
-      `${file} reports ${gifFrames} frames but only ${extracted} were extracted`,
-      1,
-    );
-  }
+  // The optimized GIF's frame count is unrelated to the size of this time
+  // grid. A zero-sample decode, however, cannot verify any caption.
+  if (extracted === 0) fail(`no frames could be sampled from ${file}`, 1);
   return {
     ...facts,
     gif: { file, fps: gifFps, frames: gifFrames, sampledFrames: extracted },
-    timeline: segments.map((segment) => ({
-      action: "subtitle",
-      text: segment.caption,
-      startFrame: Math.round((segment.startMs / 1000) * gifFps),
-      endFrame: Math.round((segment.endMs / 1000) * gifFps),
-    })),
+    timeline: segments.map((segment) => {
+      const endFrame = Math.round((segment.endMs / 1000) * gifFps);
+      return {
+        action: "subtitle",
+        text: segment.caption,
+        startFrame: Math.round((segment.startMs / 1000) * gifFps),
+        endFrame,
+        captionEndFrame: endFrame,
+      };
+    }),
   };
 };
 

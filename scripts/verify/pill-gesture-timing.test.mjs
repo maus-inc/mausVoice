@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "node:test";
 import { movementStillAt, validateHeldDuration } from "./lib/harness.mjs";
 
@@ -98,4 +109,193 @@ it("selects the still after movement and before release, excluding setup and set
     () => movementStillAt(999, 1400, 1000),
     /no measured moving-held interval/,
   );
+});
+
+it("samples bounded native captions before the blank tail without changing browser subtitles", async () => {
+  const { subtitleSampleFrame } =
+    await import("../../.agents/skills/ui-capture/scripts/subtitle-timing.mjs");
+  // The native capture paints the last caption only through frame 95; the
+  // remaining frames are an intentionally blank tail.
+  assert.equal(
+    subtitleSampleFrame({ startFrame: 84, captionEndFrame: 96 }, 126, 126),
+    91,
+  );
+  // Browser subtitle actions persist until replaced. Their endFrame describes
+  // only the action, not the end of the caption's visible lifetime.
+  assert.equal(
+    subtitleSampleFrame({ startFrame: 84, endFrame: 85 }, 126, 126),
+    106,
+  );
+  assert.equal(
+    subtitleSampleFrame({ startFrame: 24, captionEndFrame: 100 }, 84, 126),
+    55,
+  );
+  assert.equal(
+    subtitleSampleFrame({ startFrame: 8, captionEndFrame: 9 }, 24, 126),
+    8,
+  );
+});
+
+it("supplies the native caption's end separately from an action duration", () => {
+  const source = readFileSync(
+    new URL("./pill-harness.mjs", import.meta.url),
+    "utf8",
+  );
+  const timeline = source.slice(
+    source.indexOf("const recordDeliveredTimeline ="),
+    source.indexOf("const writeStills ="),
+  );
+  assert.match(
+    timeline,
+    /const endFrame = Math\.round\(\(segment\.endMs \/ 1000\) \* gifFps\)/,
+  );
+  assert.match(timeline, /captionEndFrame:\s*endFrame/);
+  const validator = readFileSync(
+    new URL(
+      "../../.agents/skills/ui-capture/scripts/validate.mjs",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(validator, /subtitleSampleFrame\(s, nextStart, totalFrames\)/);
+});
+
+it("samples the delivered GIF over time instead of compressed frame numbers", async () => {
+  const { uniformFrameIndices } =
+    await import("../../.agents/skills/ui-capture/scripts/subtitle-timing.mjs");
+  assert.deepEqual(uniformFrameIndices(148, 4), [0, 49, 98, 147]);
+  assert.deepEqual(uniformFrameIndices(2, 4), [0, 1]);
+  assert.deepEqual(uniformFrameIndices(1, 4), [0]);
+  const harness = readFileSync(
+    new URL("./pill-harness.mjs", import.meta.url),
+    "utf8",
+  );
+  const delivered = harness.slice(
+    harness.indexOf("const recordDeliveredTimeline ="),
+    harness.indexOf("const writeStills ="),
+  );
+  assert.match(delivered, /"-i",\s*join\(outDir, file\)/);
+  assert.doesNotMatch(delivered, /join\(outDir, "frames", "f%06d\.png"\)/);
+  const validator = readFileSync(
+    new URL(
+      "../../.agents/skills/ui-capture/scripts/validate.mjs",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(validator, /fps=\$\{samplingFps\},select=/);
+  assert.match(validator, /caption-frames-stale/);
+  assert.match(validator, /caption-frame-missing/);
+});
+
+it("refuses wrong, missing and stale caption samples at the validator entry point", () => {
+  const root = mkdtempSync(join(tmpdir(), "pill-caption-validation-"));
+  try {
+    const bin = join(root, "bin");
+    const capture = join(root, "capture");
+    const frames = join(capture, "gif-frames");
+    mkdirSync(bin);
+    mkdirSync(frames, { recursive: true });
+    const tool = (name, program) => {
+      const path = join(bin, name);
+      writeFileSync(path, `#!${process.execPath}\n${program}`);
+      chmodSync(path, 0o755);
+    };
+    // The stand-ins control only media I/O. The real validator still chooses
+    // the sample, checks it exists, compares the returned text and sets exit.
+    tool(
+      "ffmpeg",
+      `
+      const fs = require('fs');
+      const a = process.argv.slice(2);
+      if (a.includes('-version') || a.includes('--version')) process.exit(0);
+      fs.appendFileSync(process.env.CAPTURE_TEST_CALLS, JSON.stringify(a) + '\\n');
+      if (a.includes('null')) { console.log('pblack:99 YAVG=1'); process.exit(0); }
+      const input = a[a.indexOf('-i') + 1];
+      const output = a[a.length - 1];
+      fs.writeFileSync(output, input.endsWith('.jpg') ? fs.readFileSync(input) : 'image');
+      console.log('ok');
+    `,
+    );
+    tool(
+      "ffprobe",
+      `
+      const a = process.argv.slice(2);
+      if (a.includes('-version') || a.includes('--version')) process.exit(0);
+      console.log(a.includes('json')
+        ? JSON.stringify({streams:[{width:640,height:436,nb_frames:30,avg_frame_rate:'30/1',duration:1}]})
+        : '0.02');
+    `,
+    );
+    tool(
+      "tesseract",
+      `
+      const fs = require('fs');
+      if (process.argv.includes('-version') || process.argv.includes('--version')) process.exit(0);
+      console.log(fs.readFileSync(process.argv[2], 'utf8'));
+    `,
+    );
+    const gif = join(capture, "out.gif");
+    writeFileSync(gif, "gif");
+    utimesSync(gif, new Date(1_000), new Date(1_000));
+    writeFileSync(
+      join(capture, "timeline.json"),
+      JSON.stringify({
+        gif: { sampledFrames: 30 },
+        timeline: [
+          {
+            action: "subtitle",
+            text: "Parked on the resting line",
+            startFrame: 5,
+            captionEndFrame: 10,
+          },
+        ],
+      }),
+    );
+    const sample = join(frames, "f000008.jpg");
+    writeFileSync(sample, "Parked on the resting line");
+    const calls = join(root, "ffmpeg-calls.ndjson");
+    const validate = () =>
+      spawnSync(
+        process.execPath,
+        [
+          new URL(
+            "../../.agents/skills/ui-capture/scripts/validate.mjs",
+            import.meta.url,
+          ).pathname,
+          capture,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            CAPTURE_TEST_CALLS: calls,
+          },
+        },
+      );
+
+    const valid = validate();
+    assert.equal(valid.status, 0, valid.stderr + valid.stdout);
+    assert.match(readFileSync(calls, "utf8"), /fps=30,select=/);
+    writeFileSync(sample, "Wrong caption");
+    const wrong = validate();
+    assert.equal(wrong.status, 1, wrong.stderr + wrong.stdout);
+    assert.match(wrong.stdout, /FAIL caption-text/);
+    rmSync(sample);
+    const missing = validate();
+    assert.equal(missing.status, 1, missing.stderr + missing.stdout);
+    assert.match(missing.stdout, /FAIL caption-frame-missing/);
+    writeFileSync(sample, "Parked on the resting line");
+    utimesSync(
+      gif,
+      new Date(Date.now() + 10_000),
+      new Date(Date.now() + 10_000),
+    );
+    const stale = validate();
+    assert.equal(stale.status, 1, stale.stderr + stale.stdout);
+    assert.match(stale.stdout, /FAIL caption-frames-stale/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

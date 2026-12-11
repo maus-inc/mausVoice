@@ -110,6 +110,14 @@ Artifacts land beside the browser captures, under `.qa-artifacts/`, which is
 ignored. A recording is not committed; it reaches the pull request through the
 pin-and-delete flow in `docs/visual-verification/README.md` section 4.
 
+For caption validation, the harness decodes the delivered GIF on a regular time
+grid and records each caption's end in `timeline.json`. This matters when the
+last caption ends before the blank tail, and when GIF optimization merges still
+frames into longer holds. Missing or stale GIF samples fail the caption check
+when OCR is available. The inspection sheet and subtitle strip also sample the
+GIF by time rather than compressed frame number. They cannot prove behavior on
+a real window manager or on macOS and Windows.
+
 Options: `--out DIR`, `--width PX`. `PILL_DISPLAY` chooses the X display number,
 default `99`.
 
@@ -160,7 +168,9 @@ payloads with messages, streaming, and permissions.
 `record` drives the pill with stdin messages, and a gesture the pointer has to
 make, such as dragging the pill into a screen edge, is not a message. A step
 takes a `drag` object for that: the harness presses, holds, travels, dwells and
-releases with `xdotool` on the display it is capturing.
+releases with `xdotool` on the display it is capturing. Its caption covers the
+whole step, including the release and settle, so it must describe the whole
+gesture rather than say the button is held throughout.
 
 ```json
 {
