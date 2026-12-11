@@ -93,8 +93,6 @@ export const PillEdgePicture = () => (
         height={restHeight}
         rx={restHeight / 2}
       />
-      {/* Held at the edge: the one dimension that changes, and why. The rest is
-          in `PILL_EDGE_PICTURE_LAYOUT` above. */}
       <rect
         x={padding + restWidth + gap}
         y={padding}
