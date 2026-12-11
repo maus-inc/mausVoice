@@ -267,18 +267,22 @@ clears the seed, because it belongs to the device the press is leaving.
   sessions, which never call `transcribeAudio`. The trim is idempotent, so the
   local and batch paths that already trimmed keep the same text.
 
-### Stop phrase in live chunks (#432)
+### Stop phrase in live chunks
 
-Kept as is. Withholding chunks until the stop boundary is known would add the
-stop-detection latency to every streaming take. The final transcript is
-trimmed, and only interim text can show the phrase. Tracked in #432.
+Kept as is, and the decision is final. The detector closes a VAD segment about
+0.25 s after a pause (Balanced `min_silence_duration`), so the stop phrase is
+recognised on the natural pause that follows it, before the next batch.
+Withholding chunks until the stop boundary is known would add that latency to
+every streaming take for a case the pause already covers. The final transcript
+is trimmed, so the phrase never reaches the delivered text; only interim text
+can show it.
 
-### Audio-thread tap (#433)
+### Audio-thread tap
 
-Kept as is. The tap mutex is uncontended in normal operation, the `Arc` clone is
-an atomic increment, and the per-block `Vec` is what moves ownership to the
-worker. A lock-free slot needs a dependency or unsafe code, and a preallocated
-ring is a larger change. Tracked in #433.
+Kept as is, and the decision is final. The tap mutex is uncontended in normal
+operation, the `Arc` clone is an atomic increment, and the per-block `Vec` is
+what moves ownership to the worker. A lock-free slot needs a dependency or
+unsafe code, and a preallocated ring is a larger change for no measured gain.
 
 ### Retained sample storage
 

@@ -1200,10 +1200,10 @@ fn publish<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_stop_boundary, capture_is_excluded, map_device, phrase_span_seconds, plan_gap,
-        process_segment, prune_maps, should_recover, CaptureTimeline, ChunkMap, Effect,
-        FailureCounter, GapPlan, Sensitivity, UnavailableReason, VaEvent, VaState,
-        VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
+        accepted_stop_boundary, capture_is_excluded, guard_window_is_silent, map_device,
+        phrase_span_seconds, plan_gap, process_segment, prune_maps, should_recover,
+        CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, Sensitivity, UnavailableReason,
+        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -1212,6 +1212,28 @@ mod tests {
 
     fn guard() -> Duration {
         Duration::from_millis(400)
+    }
+
+    #[test]
+    fn the_guard_window_counts_as_silent_only_when_quiet_and_covered() {
+        let mut quiet = DetectionRing::new(1_000, 1.0);
+        quiet.push(&[0.0_f32; 400], 0);
+        assert!(guard_window_is_silent(&quiet, 400, 400));
+
+        let mut loud = DetectionRing::new(1_000, 1.0);
+        let speech: Vec<f32> = (0..400)
+            .map(|index| (index as f32 * 0.5).sin() * 0.5)
+            .collect();
+        loud.push(&speech, 0);
+        assert!(!guard_window_is_silent(&loud, 400, 400));
+
+        assert!(!guard_window_is_silent(&quiet, 400, 0));
+        assert!(!guard_window_is_silent(&quiet, 100, 400));
+
+        let mut holed = DetectionRing::new(1_000, 1.0);
+        holed.push(&[0.0_f32; 100], 0);
+        holed.push(&[0.0_f32; 100], 300);
+        assert!(!guard_window_is_silent(&holed, 400, 400));
     }
 
     #[test]
