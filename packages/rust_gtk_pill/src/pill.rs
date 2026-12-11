@@ -695,9 +695,6 @@ fn frame_tick(
     // forever. Issue #428 rules out the second one by name.
     if state_tick.needs_frame() {
         da.queue_draw();
-        // Retire the reduced-motion selector jump only once the gate above has read it,
-        // so the frame it asked for is actually requested.
-        state_tick.selector_placement.borrow().note_drawn();
     }
     ControlFlow::Continue
 }
@@ -733,6 +730,15 @@ fn record_draw_outcome(
         Ok(()) => {
             state.boundary.borrow().mark_painted();
             state.stale.set(false);
+            // Retired here, on the surface, not in the tick that asked for the frame.
+            // `note_drawn` is what makes the reduced-motion selector jump stop asking
+            // for frames, and the tick used to call it as soon as it had queued the
+            // draw. A draw that then failed -- Cairo reports it through this status --
+            // retired the jump without painting it, and since the jump may be the only
+            // reason the gate was asking, the selector stayed where it was drawn while
+            // its input target had already moved. Retiring on success means a failed
+            // paint keeps the reason standing and the next tick asks again.
+            state.selector_placement.borrow().note_drawn();
             Ok(())
         }
         Err(error) => Err(error),
@@ -5316,6 +5322,24 @@ mod painted_deformation_tests {
             "the fixture must be owed a paint, or the assertion below says nothing"
         );
         state.stale.set(true);
+        // Make a reduced-motion selector jump pending, which is the third thing a
+        // successful draw retires. A jump is `blend != last_blend`, and reduced
+        // motion assigns the target outright, so one advance with no headroom above
+        // the pill leaves the selector below and the jump standing until a draw
+        // retires it.
+        state.selector_placement.borrow_mut().advance(
+            &rust_pill_shared::placement::PlacementFrame {
+                space_above: 0.0,
+                tooltip_h: 40.0,
+                reduced_motion: true,
+                stiffness: 300.0,
+                dt: 1.0 / 60.0,
+            },
+        );
+        assert!(
+            state.selector_placement.borrow().jumped(),
+            "the fixture must have a jump pending, or the assertion below says nothing"
+        );
 
         let outcome = record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state);
         assert!(outcome.is_err(), "a failed draw must report its error");
@@ -5327,11 +5351,24 @@ mod painted_deformation_tests {
             state.stale.get(),
             "the flag that asked for this frame must survive a draw that failed"
         );
+        // The reduced-motion selector jump is the third thing a draw retires, and it
+        // is the same rule: the tick used to call `note_drawn` as soon as it had
+        // queued the draw, so a frame that never reached the surface retired the jump
+        // and -- when the jump was the only reason the gate was asking -- parked the
+        // selector where it had not been painted.
+        assert!(
+            state.selector_placement.borrow().jumped(),
+            "a failed draw must not retire the selector jump it never painted"
+        );
 
-        // And the success path still does both, so the test cannot pass by never
-        // consuming anything: a successful draw records the shape and clears the
-        // request.
+        // And the success path still does all three, so the test cannot pass by
+        // never consuming anything: a successful draw records the shape, clears the
+        // request, and retires the jump.
         assert!(record_draw_outcome(Ok(()), &state).is_ok());
+        assert!(
+            !state.selector_placement.borrow().jumped(),
+            "the draw that painted the jump is the one that retires it"
+        );
         assert!(
             !state.boundary.borrow().needs_paint(),
             "a frame that did reach the surface is the record the gate reads"
