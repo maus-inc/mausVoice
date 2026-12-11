@@ -8,8 +8,11 @@
 //! with the hand and gives less and less of it. While held, the window stays
 //! on that map; after release it settles back to the resting line.
 //!
-//! Both maps are pure functions of position, never of speed. They are not
-//! integrators, so they are frame-rate independent by construction: no
+//! Both maps are functions of position, never of speed. A press that begins
+//! inside the band anchors its held map to the displayed origin, so re-grabbing
+//! during release does not remap that origin and jump. For a given press, the
+//! map has no time-dependent state. The maps are not integrators, so they are
+//! frame-rate independent by construction: no
 //! substeps, stall clamping, or snap thresholds. An earlier field compressed
 //! its pull on a fast fling, keyed to the pointer's speed. That made the map
 //! depend on history rather than position, and two defects followed. A held
@@ -18,8 +21,8 @@
 //! the grab point slid out from under the cursor. A slow drag and a fast fling
 //! to the same pointer position also landed the pill in two different places.
 //! Both break the contract that the pill follows the pointer, so the
-//! resistance is distance only and every approach to the same point maps to one
-//! origin.
+//! resistance is distance only and every approach to the same point within a
+//! gesture maps to one origin.
 //!
 //! The maps run on the window origin against bounds already adjusted for the
 //! visible pill footprint; an origin on a bound places the pill edge at the
@@ -636,12 +639,7 @@ fn drag_axis_between_edges(pos: f64, min: f64, max: f64, ease_min: bool, ease_ma
     // "which edge is nearer" flips on a sub-pixel move, which throws the window
     // across the work area. Where the room is not there, the hard clamp is the
     // honest answer -- the same trade [`rest_axis_between_edges`] makes.
-    let needed = match (ease_min, ease_max) {
-        (true, true) => 2.0 * EDGE_REST_GAP,
-        (true, false) | (false, true) => EDGE_REST_GAP,
-        (false, false) => 0.0,
-    };
-    if max - min < needed {
+    if !edge_band_fits(min, max, ease_min, ease_max) {
         return pos.clamp(min, max);
     }
     let from_min = pos - min;
@@ -653,6 +651,15 @@ fn drag_axis_between_edges(pos: f64, min: f64, max: f64, ease_min: bool, ease_ma
         (false, true) => drag_side(pos, max, 1.0),
         (false, false) => pos,
     }
+}
+
+fn edge_band_fits(min: f64, max: f64, low: bool, high: bool) -> bool {
+    let needed = match (low, high) {
+        (true, true) => 2.0 * EDGE_REST_GAP,
+        (true, false) | (false, true) => EDGE_REST_GAP,
+        (false, false) => 0.0,
+    };
+    max - min >= needed
 }
 
 /// The held-drag target for a clamped window origin: free in the middle of the
@@ -674,6 +681,65 @@ pub fn drag_point(
         drag_axis_between_edges(x, min_x, max_x, work.edges.left, work.edges.right),
         drag_axis_between_edges(y, min_y, max_y, work.edges.top, work.edges.bottom),
     )
+}
+
+/// Map a held request while preserving an already-displayed grab inside an edge band.
+///
+/// Away from the grabbed edge, tracking is direct until the normal map resumes;
+/// toward it, a position-only curve starts at the displayed origin and approaches
+/// the same floor. A new press outside a band uses the ordinary map unchanged.
+pub(crate) fn drag_point_from(
+    x: f64,
+    y: f64,
+    bounds: (f64, f64, f64, f64),
+    work: Option<EdgeWork>,
+    origin: Option<(f64, f64)>,
+) -> (f64, f64) {
+    let (Some(work), Some((ox, oy))) = (work.filter(EdgeWork::active), origin) else {
+        return drag_point(x, y, bounds, work);
+    };
+    let (min_x, min_y, max_x, max_y) = bounds;
+    (
+        drag_axis_from(x, ox, min_x, max_x, work.edges.left, work.edges.right),
+        drag_axis_from(y, oy, min_y, max_y, work.edges.top, work.edges.bottom),
+    )
+}
+
+fn drag_axis_from(pos: f64, origin: f64, min: f64, max: f64, low: bool, high: bool) -> f64 {
+    let fallback = || drag_axis_between_edges(pos, min, max, low, high);
+    if !pos.is_finite() || !origin.is_finite() || !min.is_finite() || !max.is_finite() || max <= min
+    {
+        return fallback();
+    }
+    if !edge_band_fits(min, max, low, high) {
+        return fallback();
+    }
+    if low
+        && origin >= min + EDGE_DRAG_FLOOR
+        && origin < min + EDGE_REST_GAP
+        && pos <= min + EDGE_REST_GAP
+    {
+        return drag_from_low_edge(pos, origin, min);
+    }
+    if high
+        && origin <= max - EDGE_DRAG_FLOOR
+        && origin > max - EDGE_REST_GAP
+        && pos >= max - EDGE_REST_GAP
+    {
+        return -drag_from_low_edge(-pos, -origin, -max);
+    }
+    fallback()
+}
+
+fn drag_from_low_edge(pos: f64, origin: f64, edge: f64) -> f64 {
+    if pos >= origin {
+        return pos;
+    }
+    let reach = origin - edge - EDGE_DRAG_FLOOR;
+    if reach <= 0.0 {
+        return origin;
+    }
+    origin - reach * ((origin - pos) / reach).tanh()
 }
 
 #[cfg(test)]
@@ -713,6 +779,82 @@ mod tests {
         );
     }
     const DIM: f64 = 1920.0;
+
+    #[test]
+    fn a_regrab_map_is_monotone_and_gives_open_seams_direct_tracking() {
+        let bounds = (0.0, 0.0, 1000.0, 800.0);
+        let mut work = EdgeWork::all(1000.0, 800.0);
+        let origin = Some((8.0, 400.0));
+        let mut last = f64::NEG_INFINITY;
+        for step in 0..=1000 {
+            let x = f64::from(step) / 10.0;
+            let mapped = drag_point_from(x, 400.0, bounds, Some(work), origin).0;
+            assert!(
+                mapped >= last - 1e-12,
+                "reversed at {x}: {last} -> {mapped}"
+            );
+            assert!(mapped >= EDGE_DRAG_FLOOR, "crossed floor at {x}: {mapped}");
+            if x >= 8.0 {
+                assert!(
+                    (mapped - x).abs() < 1e-9,
+                    "free travel must preserve the grab"
+                );
+            }
+            last = mapped;
+        }
+        work.edges.left = false;
+        for x in [0.0, 4.0, 8.0, 12.0, 50.0] {
+            assert_eq!(drag_point_from(x, 400.0, bounds, Some(work), origin).0, x);
+        }
+        assert_eq!(
+            drag_point_from(0.0, 400.0, bounds, None, origin),
+            (0.0, 400.0)
+        );
+        // A normal rest-line press retains the ordinary map.
+        let rest_origin = Some((EDGE_REST_GAP, 400.0));
+        let work = Some(EdgeWork::all(1000.0, 800.0));
+        for x in [0.0, 4.0, 8.0, 12.0, 50.0] {
+            assert_eq!(
+                drag_point_from(x, 400.0, bounds, work, rest_origin),
+                drag_point(x, 400.0, bounds, work)
+            );
+        }
+        // A narrow axis cannot support the two edge gaps and stays hard-clamped.
+        let narrow = (0.0, 0.0, 8.0, 800.0);
+        assert_eq!(
+            drag_point_from(2.0, 400.0, narrow, work, Some((7.0, 400.0))).0,
+            2.0
+        );
+    }
+
+    #[test]
+    fn a_regrab_can_start_at_the_floor_and_on_a_negative_origin_monitor() {
+        let bounds = (-1600.0, -900.0, -600.0, -100.0);
+        let work = Some(EdgeWork::all(1000.0, 800.0));
+        for gap in [
+            EDGE_DRAG_FLOOR,
+            EDGE_DRAG_FLOOR + 1e-9,
+            8.0,
+            EDGE_REST_GAP - 1e-9,
+        ] {
+            let origin = (-1600.0 + gap, -500.0);
+            let held = drag_point_from(origin.0, origin.1, bounds, work, Some(origin));
+            assert_eq!(
+                held, origin,
+                "the displayed origin {origin:?} must not be remapped"
+            );
+            let pressed = drag_point_from(-1600.0, origin.1, bounds, work, Some(origin));
+            assert!(pressed.0 >= -1600.0 + EDGE_DRAG_FLOOR);
+        }
+        // When an external move or a changed work area already put the origin
+        // past the floor, holding both continuity and the floor is impossible.
+        // The normal hard constraint takes precedence over that invalid anchor.
+        let invalid = (-1595.0, -500.0);
+        assert_eq!(
+            drag_point_from(invalid.0, invalid.1, bounds, work, Some(invalid)),
+            drag_point(invalid.0, invalid.1, bounds, work)
+        );
+    }
 
     #[test]
     fn the_drag_map_leaves_the_resting_line_with_unit_slope() {

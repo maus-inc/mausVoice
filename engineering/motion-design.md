@@ -146,7 +146,10 @@ maps and `drag.rs` holds one spring.
 `drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
 where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
 unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
-puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
+puts the window 6.2px out for a press starting at the resting line. A press that
+begins inside this band anchors its own position-only map to the displayed origin:
+movement away follows the grab offset, and movement toward the edge approaches the
+same floor. This prevents a jump when a new press interrupts release settling.
 `rest_point` is where a pill belongs: at least 12px from each exposed edge, _when the axis has
 room for it_. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
 exposed edges needs at least 24px of _footprint-adjusted origin span_, and below that the

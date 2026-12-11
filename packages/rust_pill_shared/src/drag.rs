@@ -4,9 +4,10 @@
 //! elapsed time, and the allowed range for the window top-left from the monitor work
 //! area. The controller answers with the window position for that frame.
 //!
-//! While held, the position-only [`crate::edge::drag_point`] maps the pointer and grab
-//! offset directly, except for a position-dependent rubber band at exposed edges.
-//! There is no time-dependent positional spring while held; open seams do not resist.
+//! While held, the pointer and grab offset map directly except for a position-dependent
+//! rubber band at exposed edges. A press already inside that band anchors the map to
+//! its displayed origin, preventing a re-grab jump without a held positional spring.
+//! Open seams do not resist.
 //!
 //! Release runs a separate settle. Platforms own work-area bounds, applying the output
 //! and persisting the drop; this module owns samples, release velocity and the shared
@@ -17,7 +18,7 @@
 //! does not expand or shrink that region.
 
 use crate::edge::{
-    drag_point, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
+    drag_point_from, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
 };
 
 /// One pointer observation. `time` is seconds on a monotonic clock; platforms
@@ -209,6 +210,7 @@ pub struct DragController {
     sample_len: usize,
     grab_dx: f64,
     grab_dy: f64,
+    grab_origin: Option<(f64, f64)>,
     window_x: f64,
     window_y: f64,
     release_anchor: Option<(f64, f64)>,
@@ -259,6 +261,7 @@ impl DragController {
             sample_len: 0,
             grab_dx: 0.0,
             grab_dy: 0.0,
+            grab_origin: None,
             window_x: 0.0,
             window_y: 0.0,
             release_anchor: None,
@@ -336,6 +339,7 @@ impl DragController {
     /// (reset-position command) or otherwise moves the window itself.
     pub fn reset(&mut self) {
         self.phase = DragPhase::Idle;
+        self.grab_origin = None;
         self.sample_len = 0;
         self.release_anchor = None;
         self.release_vx = 0.0;
@@ -347,10 +351,10 @@ impl DragController {
         self.launch_vy = 0.0;
     }
 
-    /// Arm a drag. The grab offset is the pointer position minus the window
-    /// origin at the arm moment; holding it fixed keeps the grabbed point
-    /// under the cursor. Arming mid-settle cancels the settle immediately, so
-    /// a new drag never fights the previous release.
+    /// Arm a drag using the press-time offset and the displayed window origin.
+    /// The offset stays fixed for direct tracking. The origin anchors an existing
+    /// edge-band position so a new press does not remap it. Arming mid-settle
+    /// cancels the settle immediately, so a new drag never fights the release.
     pub fn begin_drag(
         &mut self,
         grab_dx: f64,
@@ -371,6 +375,7 @@ impl DragController {
         self.phase = DragPhase::Held;
         self.grab_dx = grab_dx;
         self.grab_dy = grab_dy;
+        self.grab_origin = Some((window_x, window_y));
         self.window_x = window_x;
         self.window_y = window_y;
         self.sample_len = 0;
@@ -381,6 +386,16 @@ impl DragController {
         self.settle_elapsed = 0.0;
         self.launch_vx = 0.0;
         self.launch_vy = 0.0;
+    }
+
+    /// Arm without a known window origin. The pointer still tracks its grab
+    /// offset, but the edge map cannot preserve an origin that was not observed.
+    pub fn begin_drag_without_origin(&mut self, grab_dx: f64, grab_dy: f64, now: f64) {
+        if !grab_dx.is_finite() || !grab_dy.is_finite() {
+            return;
+        }
+        self.begin_drag(grab_dx, grab_dy, 0.0, 0.0, now);
+        self.grab_origin = None;
     }
 
     /// Rebase the latched grab offset onto a new surface scale.
@@ -498,6 +513,7 @@ impl DragController {
                     self.seam_tracker.reset();
                     self.grab_dx = frame.pointer_x - self.window_x;
                     self.grab_dy = frame.pointer_y - self.window_y;
+                    self.grab_origin = Some((self.window_x, self.window_y));
                     self.phase = DragPhase::Held;
                     self.settle_target = None;
                     self.track_held(frame)
@@ -533,7 +549,7 @@ impl DragController {
             requested = (cx, cy);
             let bounds = frame.bounds;
             let boxed = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
-            let (mx, my) = drag_point(cx, cy, boxed, frame.edge_work);
+            let (mx, my) = drag_point_from(cx, cy, boxed, frame.edge_work, self.grab_origin);
 
             (mx, my)
         } else {
@@ -737,6 +753,7 @@ impl DragController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edge::drag_point;
 
     const FRAME_DT: f64 = 1.0 / 60.0;
 
@@ -950,12 +967,264 @@ mod tests {
         frame.now += FRAME_DT;
         let grabbed = drag.advance(&frame);
         assert_eq!(grabbed.phase, DragPhase::Held);
-        let mapped = drag_point(settling.x, 500.0, boxed(&frame), frame.edge_work);
-        assert_eq!((grabbed.x, grabbed.y), mapped);
+        assert!(
+            (grabbed.x - settling.x).abs() < 1e-9,
+            "implicit re-grab jumped from {} to {}",
+            settling.x,
+            grabbed.x
+        );
+        assert_eq!(grabbed.y, settling.y);
         frame.pointer_x = 100.0;
         frame.now += FRAME_DT;
         let moved = drag.advance(&frame);
         assert!((moved.x - (100.0 + settling.x)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_edge_band_press_preserves_its_origin_and_initial_movement() {
+        let bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 800.0,
+        };
+        // Each origin is already inside the exposed edge's 6..12px band.
+        for (origin, outward, inward) in [
+            ((8.0, 400.0), (1.0, 0.0), (-1.0, 0.0)),
+            ((992.0, 400.0), (-1.0, 0.0), (1.0, 0.0)),
+            ((500.0, 8.0), (0.0, 1.0), (0.0, -1.0)),
+            ((500.0, 792.0), (0.0, -1.0), (0.0, 1.0)),
+        ] {
+            for reduced in [false, true] {
+                let grab = (17.0, 9.0);
+                let mut drag = DragController::new();
+                drag.begin_drag(grab.0, grab.1, origin.0, origin.1, 0.0);
+                let mut frame = held_frame(origin.0 + grab.0, origin.1 + grab.1, 0.0);
+                frame.bounds = bounds;
+                frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+                frame.reduced_motion = reduced;
+                for _ in 0..30 {
+                    frame.now += FRAME_DT;
+                    let held = drag.advance(&frame);
+                    assert!(
+                        (held.x - origin.0).abs() < 1e-9 && (held.y - origin.1).abs() < 1e-9,
+                        "stationary re-grab {origin:?} jumped to ({}, {})",
+                        held.x,
+                        held.y
+                    );
+                }
+                frame.pointer_x += outward.0;
+                frame.pointer_y += outward.1;
+                frame.now += FRAME_DT;
+                let moved = drag.advance(&frame);
+                assert!(
+                    (moved.x - origin.0 - outward.0).abs() < 1e-9
+                        && (moved.y - origin.1 - outward.1).abs() < 1e-9,
+                    "initial movement away from {origin:?} lost the grab offset: {moved:?}"
+                );
+                // Once back in free space the original press offset still holds.
+                frame.pointer_x += outward.0 * 100.0;
+                frame.pointer_y += outward.1 * 100.0;
+                frame.now += FRAME_DT;
+                let free = drag.advance(&frame);
+                assert!(
+                    (free.x - (origin.0 + outward.0 * 101.0)).abs() < 1e-9
+                        && (free.y - (origin.1 + outward.1 * 101.0)).abs() < 1e-9,
+                    "free tracking after {origin:?} lost the press offset: {free:?}"
+                );
+                // Pushing toward the boundary stays on the exposed side of the floor.
+                frame.pointer_x = origin.0 + grab.0 + inward.0 * 100.0;
+                frame.pointer_y = origin.1 + grab.1 + inward.1 * 100.0;
+                frame.now += FRAME_DT;
+                let pressed = drag.advance(&frame);
+                assert!(
+                    pressed.x >= 6.0
+                        && pressed.x <= 994.0
+                        && pressed.y >= 6.0
+                        && pressed.y <= 794.0,
+                    "pressed beyond the floor: {pressed:?}"
+                );
+                assert!(pressed.requested.0.is_finite() && pressed.requested.1.is_finite());
+                let held_position = (pressed.x, pressed.y);
+                for _ in 0..10 {
+                    frame.now += FRAME_DT;
+                    let still = drag.advance(&frame);
+                    assert_eq!(
+                        (still.x, still.y),
+                        held_position,
+                        "no positional spring while held"
+                    );
+                }
+                drag.end_drag(frame.now);
+                frame.held = false;
+                frame.now += FRAME_DT;
+                let released = drag.advance(&frame);
+                assert!(released.requested.0.is_nan() && released.requested.1.is_nan());
+            }
+        }
+    }
+
+    #[test]
+    fn movement_before_arming_is_preserved_at_each_edge() {
+        for (origin, delta) in [
+            ((8.0, 400.0), (1.0, 0.0)),
+            ((992.0, 400.0), (-1.0, 0.0)),
+            ((500.0, 8.0), (0.0, 1.0)),
+            ((500.0, 792.0), (0.0, -1.0)),
+        ] {
+            let mut drag = DragController::new();
+            let grab = (17.0, 9.0);
+            drag.begin_drag(grab.0, grab.1, origin.0, origin.1, 0.0);
+            let mut frame = held_frame(
+                origin.0 + grab.0 + delta.0,
+                origin.1 + grab.1 + delta.1,
+                FRAME_DT,
+            );
+            frame.bounds = DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1000.0,
+                max_y: 800.0,
+            };
+            frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+            let out = drag.advance(&frame);
+            assert!(
+                (out.x - origin.0 - delta.0).abs() < 1e-9
+                    && (out.y - origin.1 - delta.1).abs() < 1e-9,
+                "movement before the first frame was lost at {origin:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_regrabbed_edge_that_opens_to_a_seam_stops_resisting() {
+        for (side, origin, requested) in [
+            (0, (8.0, 400.0), (0.0, 400.0)),
+            (1, (992.0, 400.0), (1000.0, 400.0)),
+            (2, (500.0, 8.0), (500.0, 0.0)),
+            (3, (500.0, 792.0), (500.0, 800.0)),
+        ] {
+            let mut drag = DragController::new();
+            drag.begin_drag(0.0, 0.0, origin.0, origin.1, 0.0);
+            let mut frame = held_frame(requested.0, requested.1, 0.0);
+            frame.bounds = DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1000.0,
+                max_y: 800.0,
+            };
+            let mut work = EdgeWork::all(1000.0, 800.0);
+            frame.edge_work = Some(work);
+            let pressed = drag.advance(&frame);
+            assert_ne!(
+                (pressed.x, pressed.y),
+                requested,
+                "fixture must resist before opening"
+            );
+            match side {
+                0 => work.edges.left = false,
+                1 => work.edges.right = false,
+                2 => work.edges.top = false,
+                _ => work.edges.bottom = false,
+            }
+            frame.edge_work = Some(work);
+            frame.now += FRAME_DT;
+            let open = drag.advance(&frame);
+            assert_eq!(
+                (open.x, open.y),
+                requested,
+                "seam {side} retained edge resistance"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_interrupting_settle_preserves_the_edge_origin() {
+        let mut drag = DragController::default();
+        drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1920.0,
+            max_y: 1080.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1920.0, 1080.0));
+        drag.advance(&frame);
+        drag.end_drag(frame.now);
+        frame.held = false;
+        frame.now += FRAME_DT;
+        let settling = drag.advance(&frame);
+        assert!(drag.interrupt_settle());
+        // The press was at the same screen coordinate as before; the actual
+        // displayed origin, not a newly mapped one, determines the grab offset.
+        drag.begin_drag(
+            frame.pointer_x - settling.x,
+            0.0,
+            settling.x,
+            settling.y,
+            frame.now,
+        );
+        frame.held = true;
+        frame.now += FRAME_DT;
+        let held = drag.advance(&frame);
+        assert!(
+            (held.x - settling.x).abs() < 1e-9,
+            "press interrupted at {} but armed at {}",
+            settling.x,
+            held.x
+        );
+        frame.pointer_x += 20.0;
+        frame.now += FRAME_DT;
+        let moved = drag.advance(&frame);
+        assert!(
+            (moved.x - settling.x - 20.0).abs() < 1e-9,
+            "pre-arm motion must reach free space without an offset"
+        );
+    }
+
+    #[test]
+    fn regrabbed_edge_release_still_settles_to_its_resting_line() {
+        for (origin, pointer, expected) in [
+            ((8.0, 400.0), (0.0, 400.0), (12.0, 400.0)),
+            ((992.0, 400.0), (1000.0, 400.0), (988.0, 400.0)),
+            ((500.0, 8.0), (500.0, 0.0), (500.0, 12.0)),
+            ((500.0, 792.0), (500.0, 800.0), (500.0, 788.0)),
+        ] {
+            let mut drag = DragController::new();
+            drag.begin_drag(0.0, 0.0, origin.0, origin.1, 0.0);
+            let mut frame = held_frame(origin.0, origin.1, 0.0);
+            frame.bounds = DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1000.0,
+                max_y: 800.0,
+            };
+            frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+            drag.advance(&frame);
+            frame.pointer_x = pointer.0;
+            frame.pointer_y = pointer.1;
+            for _ in 0..20 {
+                frame.now += FRAME_DT;
+                drag.advance(&frame);
+            }
+            drag.end_drag(frame.now);
+            frame.held = false;
+            let mut settled = None;
+            for _ in 0..150 {
+                frame.now += FRAME_DT;
+                let out = drag.advance(&frame);
+                if out.settled {
+                    settled = Some((out.x, out.y));
+                    break;
+                }
+            }
+            assert_eq!(
+                settled,
+                Some(expected),
+                "release from {origin:?} must park on its resting line"
+            );
+        }
     }
 
     #[test]

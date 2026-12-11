@@ -105,25 +105,26 @@ cached window contact before composing the current screen edge. The reset and GT
 fixtures were mutation-checked; the GTK frame-order contract was also checked with a
 reordered reset. These do not substitute for a real display/window-manager run.
 
-## Unresolved edge re-grab observation
+## Edge re-grab continuity
 
-An implicit re-grab during release settling inside the exposed-edge band applies
-`drag_point` again to the current displayed origin. Since the edge map is not
-idempotent, the first held frame can shift even though the pointer has not moved.
-`an_implicit_regrab_interrupts_settle_and_tracks_the_relatched_offset` currently
-characterizes this remapping rather than proving a jump-free edge re-grab.
+The original non-idempotent edge map shifted both explicit and implicit re-grabs:
+temporary red tests measured 6.4577465695 to 7.6341163300 with a stationary
+pointer, including after the real `interrupt_settle()` press path. The controller
+now anchors an edge-band press to its displayed origin with a position-only map;
+tracking away keeps the original grab offset and pushing toward the edge still
+approaches its floor. The ordinary map remains unchanged for a press outside the
+band. GTK X11 queries the live client origin instead of passing zero; an unknown
+origin explicitly falls back to the unanchored map.
 
-Temporary discriminating tests also reproduced the defect in explicit arming and
-in the press path used by the adapters: `interrupt_settle()` followed by
-`begin_drag()` and a stationary pointer. Each shifted the x origin from
-6.4577465695 to 7.6341163300. These red experiments were restored, not committed
-as passing tests. GTK X11 arms lazily with a zero placeholder origin, so a fix that
-uses the arm origin must also handle its actual root-space position and the
-`UNAPPLIED_ORIGIN` sentinel. A simple inverse-map offset preserves the first frame
-but changes the grab point in free space; a gesture-dependent correction would
-also change the current single position-map contract. A fix needs tests for first
-movement, release, all edges, open seams and platform origin handling, not merely
-a one-frame bypass. The passing suite does not close this finding.
+Shared tests cover explicit and implicit re-grab, movement before arming, all four
+edges and open seams, no held drift, release settling and the allocation-free frame
+path. Removing the map, either anchor, the floor, the opposite-edge branch, the seam
+guard, the X11 unknown-origin handling or any platform's origin wiring each failed
+its respective test. Native AppKit, Windows and X11/window-manager execution is
+still unavailable; this evidence does not prove native scheduling or geometry.
+The query-failure fallback cannot guarantee first-frame continuity; an origin
+already past the floor is also constrained rather than preserved, since both
+requirements cannot hold there.
 
 ## Unresolved held-cursor policy
 

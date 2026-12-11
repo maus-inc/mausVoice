@@ -5847,6 +5847,42 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("arms Windows and macOS with the displayed origin and the press offset", () => {
+    const windows = codeOf("windowsPill", "fn arm_drag(");
+    assert.match(
+      windows,
+      /let \(mut grab_x, mut grab_y\) = state\.drag_grab\.get\(\)/,
+    );
+    assert.match(
+      windows,
+      /begin_drag\( grab_x, grab_y, rect\.left as f64, rect\.top as f64, now,? \)/,
+    );
+    const mac = codeOf("macApp", "fn arm_drag(");
+    assert.match(mac, /let \(gx, gy\) = state\.drag_grab\.get\(\)/);
+    assert.match(mac, /begin_drag\(gx, gy, origin\.x, origin\.y, now\)/);
+  });
+
+  it("arms X11 with the live root-space origin or an explicitly unknown origin", () => {
+    const tick = codeOf("gtkX11", "fn tick_drag_frame(");
+    assert.match(
+      tick,
+      /arm_x11_motion\(&mut motion, grab, live_toplevel_origin\(window\), now\)/,
+    );
+    const origin = codeOf("gtkX11", "fn live_toplevel_origin(");
+    assert.match(origin, /toplevel_xid\(window\)\?/);
+    assert.match(origin, /window_rect\(display, xdisplay, xid, root\)/);
+    const arm = codeOf("gtkX11", "fn arm_x11_motion(");
+    assert.match(arm, /if let Some\(\(x, y\)\) = origin/);
+    assert.match(
+      arm,
+      /motion\.begin_drag\(grab\.0, grab\.1, f64::from\(x\), f64::from\(y\), now\)/,
+    );
+    assert.match(
+      arm,
+      /motion\.begin_drag_without_origin\(grab\.0, grab\.1, now\)/,
+    );
+  });
+
   it("clears GTK's window cursor when a pending hold is refused without pointer motion", () => {
     const frame = codeOf("gtkPill", "fn frame_tick(");
     assert.match(

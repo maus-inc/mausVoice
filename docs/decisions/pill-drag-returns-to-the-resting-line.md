@@ -5,8 +5,8 @@ Status: accepted
 
 ## Context
 
-The held path carries no velocity, so one pointer position maps to one window
-origin. Its first shape was a 5% band on each axis with a monotone cubic inside
+The held path carries no velocity, so within one gesture a pointer position
+maps to one window origin. Its first shape was a 5% band on each axis with a monotone cubic inside
 it, which stopped the window `EDGE_REST_GAP` 12px from the edge and moved nothing
 for the last twelve pixels of pointer travel. The drag read as a wall: on a
 1920px axis the window sat at exactly 12.000px for every pointer position from 0
@@ -28,6 +28,20 @@ so the map leaves the line with unit slope and approaches the floor without
 touching it; a pointer on the boundary puts the window 6.22px out.
 `edge::rest_point` is the clamped origin moved onto the line of every exposed
 edge, and it is the settle target.
+
+A new press can begin between the floor and resting line, for example when it
+interrupts a release. Reapplying the ordinary map to that displayed origin would
+move the pill before the pointer moves. For that gesture the controller anchors
+the map at the displayed origin: motion away from the edge follows the original
+grab offset, while motion toward the edge uses a position-only curve from that
+origin toward the same floor. The anchor is per gesture, so two presses that begin
+at different origins can map the same pointer position differently; within one
+press the answer is independent of time. Open seams remove the resistance. X11
+queries the client origin in root pixels when arming; if the query fails it uses
+the original unanchored map rather than treating a fabricated zero as an origin.
+If an external move or work-area change has already put the origin past the floor,
+continuity and the floor cannot both be preserved: the normal edge constraint
+wins rather than anchoring an out-of-range position.
 
 Both gaps are conditional on there being room for them. An axis needs one gap
 per exposed side -- `2 * EDGE_REST_GAP` when both are desk edges, one when
@@ -51,8 +65,8 @@ critically damped settle toward the resting map. Reduced motion snaps the releas
 
 ## Consequences
 
-The last twelve pixels of hand travel now move the window 5.78px, and a release
-brings it back to the line. The band depth, its cubic and the 23.4px
+For a press starting at the resting line, the last twelve pixels of hand travel
+move the window 5.78px, and a release brings it back to the line. The band depth, its cubic and the 23.4px
 grab offset are gone from the code.
 
 The footprint that decides where a dropped pill lands is the deflated one. The
@@ -75,7 +89,10 @@ release at 30, 60 and 144Hz with the pointer still and moving and with reduced
 motion on, `reduced_motion_snaps_instead_of_gliding` pins the free settle and
 `a_stationary_pointer_does_not_move_a_held_pill_at_any_edge` checks that holding
 at every side causes no drift. `opening_an_edge_to_a_seam_restores_the_direct_map`
-checks all four open seams after a hold.
+checks all four open seams after a hold. The edge-band re-grab tests cover all
+four sides, movement before the first held frame, open seams, release to the
+resting line and allocation-free advancement. X11 origin selection has a synthetic
+fixture and a source-wiring check, not a live window-manager test.
 
 None of these is a capture. `docs/visual-verification/pill-harness.md` records
 what a capture can and cannot settle: the frames can hold a shape for a few

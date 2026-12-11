@@ -1332,6 +1332,19 @@ fn toplevel_xid(window: &gtk::Window) -> Option<XWindow> {
     }
 }
 
+/// The live client origin in root pixels, not the last requested move. A
+/// window manager can reposition the surface independently of that cache.
+fn live_toplevel_origin(window: &gtk::Window) -> Option<(c_int, c_int)> {
+    let xid = toplevel_xid(window)?;
+    let display = gdk_display_for_window(window);
+    let xdisplay = xdisplay_for_window(window);
+    if xdisplay.is_null() {
+        return None;
+    }
+    let root = unsafe { XDefaultRootWindow(xdisplay) };
+    window_rect(display, xdisplay, xid, root)
+}
+
 /// Current root-pointer position in physical pixels.
 fn root_pointer(window: &gtk::Window) -> (c_int, c_int) {
     query_root_pointer(xdisplay_for_window(window))
@@ -1625,6 +1638,19 @@ pub(crate) fn physical_grab_offset(press: (f64, f64), surface_scale: i32) -> (f6
     (press.0 * scale, press.1 * scale)
 }
 
+fn arm_x11_motion(
+    motion: &mut rust_pill_shared::drag::DragController,
+    grab: (f64, f64),
+    origin: Option<(c_int, c_int)>,
+    now: f64,
+) {
+    if let Some((x, y)) = origin {
+        motion.begin_drag(grab.0, grab.1, f64::from(x), f64::from(y), now);
+    } else {
+        motion.begin_drag_without_origin(grab.0, grab.1, now);
+    }
+}
+
 /// GTK 3 X11 uses one screen-wide device scale for monitor geometry and the
 /// toplevel surface, so all root-space conversions must share this factor.
 pub(crate) fn x11_root_scale(window: &gtk::Window) -> f64 {
@@ -1686,8 +1712,8 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
         // A re-grab while the previous release still settles re-arms here too;
         // begin_drag cancels the running settle, so the new drag never fights
         // it with a stale grab offset.
-        let (grab_x, grab_y) = state.drag_press_offset.get();
-        motion.begin_drag(grab_x, grab_y, 0.0, 0.0, now);
+        let grab = state.drag_press_offset.get();
+        arm_x11_motion(&mut motion, grab, live_toplevel_origin(window), now);
     }
     let was_settling = motion.is_settling();
     let output = motion.advance(&DragFrame {
@@ -2456,6 +2482,57 @@ pub(crate) fn force_keyboard_focus(window: &gtk::Window) {
 #[cfg(test)]
 mod press_scale_tests {
     use super::*;
+
+    #[test]
+    fn x11_arming_uses_real_origin_and_does_not_treat_a_missing_origin_as_zero() {
+        let grab = (80.0, 30.0);
+        let bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 1000.0,
+        };
+        let mut motion = rust_pill_shared::drag::DragController::new();
+        arm_x11_motion(&mut motion, grab, Some((8, 400)), 0.0);
+        let mut frame = DragFrame {
+            pointer_x: 88.0,
+            pointer_y: 430.0,
+            now: 0.02,
+            dt: 0.02,
+            bounds,
+            held: true,
+            reduced_motion: false,
+            edge_work: Some(rust_pill_shared::edge::EdgeWork::all(1000.0, 1000.0)),
+        };
+        let out = motion.advance(&frame);
+        assert_eq!(
+            (out.x, out.y),
+            (8.0, 400.0),
+            "the stationary first frame must retain the real window origin"
+        );
+        frame.pointer_x += 1.0;
+        let out = motion.advance(&frame);
+        assert_eq!(out.x, 9.0, "the first movement must not be discarded");
+
+        let mut unknown = rust_pill_shared::drag::DragController::new();
+        arm_x11_motion(&mut unknown, grab, None, 0.0);
+        frame.bounds.min_x = -8.0;
+        frame.pointer_x = grab.0;
+        frame.pointer_y = grab.1 + 400.0;
+        let out = unknown.advance(&frame);
+        let boxed = (
+            frame.bounds.min_x,
+            frame.bounds.min_y,
+            frame.bounds.max_x,
+            frame.bounds.max_y,
+        );
+        let expected = rust_pill_shared::edge::drag_point(0.0, 400.0, boxed, frame.edge_work);
+        assert_eq!(
+            (out.x, out.y),
+            expected,
+            "an unavailable origin cannot anchor the map to a fabricated zero"
+        );
+    }
 
     #[test]
     fn first_frame_uses_the_physical_grab_captured_on_the_press_surface() {

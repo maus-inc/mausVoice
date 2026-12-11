@@ -158,6 +158,28 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
 }
 
 #[test]
+fn an_edge_band_regrab_advances_without_allocating() {
+    let mut drag = DragController::new();
+    drag.begin_drag(0.0, 0.0, 8.0, 500.0, 0.0);
+    let first = drag.advance(&frame(8.0, 500.0, FRAME_DT, true));
+    assert_eq!((first.x, first.y), (8.0, 500.0));
+    let allocations = allocations_during(|| {
+        for step in 0..120 {
+            let x = match step % 3 {
+                0 => 8.0,
+                1 => 0.0,
+                _ => 20.0,
+            };
+            drag.advance(&frame(x, 500.0, (step + 2) as f64 * FRAME_DT, true));
+        }
+    });
+    assert_eq!(
+        allocations, 0,
+        "edge-band re-grab allocated {allocations} times"
+    );
+}
+
+#[test]
 fn refilling_the_neighbor_list_reuses_its_allocation() {
     let current = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
     let topology = [
