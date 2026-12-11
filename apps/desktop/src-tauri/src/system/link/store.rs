@@ -1956,7 +1956,6 @@ mod tests {
             "phone-profile-b",
             serde_json::json!({
                 "name": "Ada Lovelace",
-                "bio": "",
                 "preferredLanguage": "",
                 "company": "",
                 "selectedToneId": "",
@@ -1975,10 +1974,25 @@ mod tests {
         .await
         .expect("profile row");
         assert_eq!(row.get::<String, _>("name"), "Ada Lovelace");
-        assert_eq!(row.get::<String, _>("bio"), "");
+        assert_eq!(row.get::<String, _>("bio"), "Engineer");
         assert_eq!(row.get::<String, _>("preferred_language"), "en");
         assert_eq!(row.get::<String, _>("company"), "Analytical Engines");
         assert_eq!(row.get::<String, _>("selected_tone_id"), "tone");
+        let cleared = sync_record(
+            SyncGroupId::Profile,
+            "phone-profile-c",
+            serde_json::json!({"name": "Ada Lovelace", "bio": ""}),
+        );
+        store
+            .apply_push(SyncGroupId::Profile, &[cleared])
+            .await
+            .expect("cleared profile");
+        let row = sqlx::query("SELECT bio FROM user_profiles WHERE id = ?1")
+            .bind(LOCAL_USER_ID)
+            .fetch_one(store.pool())
+            .await
+            .expect("cleared profile row");
+        assert_eq!(row.get::<String, _>("bio"), "");
     }
 
     #[tokio::test]

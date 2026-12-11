@@ -44,7 +44,8 @@ async fn project_profile(
     let Some(name) = short_text(payload, "name").filter(|value| !value.is_empty()) else {
         return Ok(false);
     };
-    let bio = optional_text(payload, "bio", MAX_TEXT).unwrap_or_default();
+    let bio = optional_text(payload, "bio", MAX_TEXT);
+    let bio_present = i64::from(bio.is_some());
     sqlx::query(
         "INSERT INTO user_profiles (
             id, name, bio, preferred_language, company, title, styling_mode,
@@ -52,7 +53,7 @@ async fn project_profile(
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
          ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
-            bio = excluded.bio,
+            bio = CASE WHEN ?10 = 1 THEN excluded.bio ELSE bio END,
             preferred_language = COALESCE(excluded.preferred_language, preferred_language),
             company = COALESCE(excluded.company, company),
             title = COALESCE(excluded.title, title),
@@ -62,13 +63,14 @@ async fn project_profile(
     )
     .bind(LOCAL_USER_ID)
     .bind(name)
-    .bind(bio)
+    .bind(bio.unwrap_or_default())
     .bind(non_empty_opt(payload, "preferredLanguage"))
     .bind(non_empty_opt(payload, "company"))
     .bind(non_empty_opt(payload, "title"))
     .bind(non_empty_opt(payload, "stylingMode"))
     .bind(non_empty_opt(payload, "selectedToneId"))
     .bind(non_empty_opt(payload, "activeToneIds"))
+    .bind(bio_present)
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
