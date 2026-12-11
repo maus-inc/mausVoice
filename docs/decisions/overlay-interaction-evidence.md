@@ -924,8 +924,10 @@ failed when the old narrow layouts were restored, then passed with the fix.
 
 [Before and after screenshots](https://github.com/maus-inc/mausVoice/tree/0544a37f750554c3897e5b0a908e7e397acae71d/docs/assets/437-narrow-review)
 show the preview at both sizes and schemes. These are not native Tauri captures.
-A style-hotkey GIF is linked below; a GIF of the default insertion rows remains
-outstanding.
+A style-hotkey GIF is linked below. The [default insertion GIF](../assets/437-default-insertion/default-insertion.gif)
+shows both menus opening and closing in the 500px preview without changing a
+setting. Its sampled frames, named stills and subtitle strip were inspected;
+caption, click-position, motion and smoothness checks passed.
 
 As a separate synthetic layout probe, the visible DOM text was temporarily
 replaced with a longer French sentence and a 110-character unbroken style name.
