@@ -1203,3 +1203,24 @@ button. The 500 × 600 dark recording passed capture validation with a 3.7-secon
 static-hold warning; its sampled busy frame, stills and captions were inspected.
 These are browser-preview checks, not native focus, screen-reader or durable
 profile persistence tests.
+
+## Dictation language saving focus
+
+A separate delayed-save check found the same loss of a usable focus target in
+Dictation language: its focused Save became natively disabled and Chromium
+moved focus outside the dialog paper. While the save is pending, Save now stays
+focusable with `aria-disabled` and `aria-busy`; its existing in-flight guard
+still rejects repeated saves and its existing close guard blocks dismissal.
+The pending button remains muted, with the normal visible keyboard focus ring.
+
+The [before/after images and GIF](../assets/437-language-busy/) use a synthetic
+save rather than writing shortcuts. Keyboard and pointer starts were checked in
+verified light and dark at 360 × 380 and 800 × 600. While pending, focus stayed
+on Save, a second Enter did not start another operation, and Escape left the
+dialog open. A simulated failure displayed the existing partial-save warning,
+kept focus on Save and allowed a retry; simulated success restored focus to the
+opening row. The concurrent component test failed before the change and now
+checks the same focus, guarded submission, failure and retry paths. The dark
+500 × 600 recording passed the capture checks; its sampled busy frame, stills
+and captions were inspected. Native hotkey registration, real shortcut writes
+and screen-reader announcements were not exercised by this fixture.

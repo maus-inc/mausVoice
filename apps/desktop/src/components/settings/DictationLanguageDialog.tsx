@@ -458,8 +458,16 @@ export const DictationLanguageDialog = () => {
         <Button
           variant="contained"
           onClick={() => void handleSave()}
-          disabled={isSaving}
+          aria-disabled={isSaving || undefined}
           aria-busy={isSaving}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSaving ? (
             <BusyButtonLabel>
