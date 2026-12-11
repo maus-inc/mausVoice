@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dwell_on_one_edge_cannot_push_the_window_past_the_other() {
+    fn a_long_hold_on_one_edge_cannot_push_the_window_past_the_other() {
         // A long hold at one edge must not weaken the opposite edge's floor.
         let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);

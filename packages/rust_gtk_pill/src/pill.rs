@@ -2813,9 +2813,8 @@ fn clear_stale_window_contact(state: &PillState) {
 /// fight the crossing deformation.
 ///
 /// The measurement comes from the pointer's request, not from where the pill ended up.
-/// `drag_point` refuses the last of the travel and the dwell springs the pill onto the
-/// resting line, so a pressure read from the applied position is near zero at best and
-/// exactly zero once it settles -- strongest press, no response.
+/// `drag_point` refuses part of the travel inside the exposed-edge band, so a
+/// pressure read from the applied position understates how hard the pointer presses.
 fn screen_edge_contact(
     window: &gtk::Window,
     state: &PillState,

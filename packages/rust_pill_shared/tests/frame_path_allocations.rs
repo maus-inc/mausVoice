@@ -126,14 +126,9 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
             x -= 9.0;
             drag.advance(&frame(x, 500.0, now, true));
         }
-        // Release *while the edge return is still running*, not after it. The dwell
-        // used to run 60 frames, which parked the pill on its resting line with zero
-        // pointer velocity and a settle target equal to where it already was -- so the
-        // first free frame could answer `Idle` and the whole `Settling` path, where an
-        // allocation would actually appear, went unmeasured.
-        //
-        // Ten frames is past `EDGE_DWELL` (0.16s), so the return spring is moving, and
-        // the fling velocity below keeps the settle alive across several frames.
+        // Hold at the edge before release. Held position stays on the drag map;
+        // release still has a correction to the resting line, so the measurement
+        // covers the settling path as well as held tracking.
         for _ in 0..10 {
             now += FRAME_DT;
             drag.advance(&frame(-40.0, 500.0, now, true));
