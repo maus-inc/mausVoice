@@ -119,6 +119,15 @@ impl DragBounds {
     }
 }
 
+/// Discard a spring contribution when its originating side becomes an open seam.
+fn clear_open_edge(value: &mut f64, velocity: &mut f64, min_exposed: bool, max_exposed: bool) {
+    let side = if *value == 0.0 { *velocity } else { *value };
+    if (side > 0.0 && !min_exposed) || (side < 0.0 && !max_exposed) {
+        *value = 0.0;
+        *velocity = 0.0;
+    }
+}
+
 fn collapsed_value(min: f64, max: f64, min_exposed: bool, max_exposed: bool, current: f64) -> f64 {
     match (!min_exposed, !max_exposed) {
         (true, false) => min,
@@ -756,7 +765,24 @@ impl DragController {
             // only. Cleared here rather than decayed because there is no edge left
             // for it to give back to; ending a dwell against a live edge still
             // eases, which is the decay below.
-            if !frame.edge_work.is_some_and(|work| work.active()) {
+            if let Some(work) = frame.edge_work.filter(|work| work.active()) {
+                // Positive displacement pushes away from a minimum edge, negative
+                // from a maximum edge. If that edge has opened into a monitor seam,
+                // its spring can no longer move the held pill or seed release speed.
+                // A zero value can still have velocity, whose sign names its side.
+                clear_open_edge(
+                    &mut self.edge_x,
+                    &mut self.edge_vx,
+                    work.edges.left,
+                    work.edges.right,
+                );
+                clear_open_edge(
+                    &mut self.edge_y,
+                    &mut self.edge_vy,
+                    work.edges.top,
+                    work.edges.bottom,
+                );
+            } else {
                 self.edge_x = 0.0;
                 self.edge_y = 0.0;
                 self.edge_vx = 0.0;
@@ -1241,6 +1267,122 @@ mod tests {
             frame.bounds.max_x,
             frame.bounds.max_y,
         )
+    }
+
+    #[test]
+    fn opening_one_edge_clears_only_its_held_displacement() {
+        // Exercise all four sides through a real dwell, not hand-seeded spring state.
+        for (side, pointer) in [
+            (0, (0.0, 400.0)),
+            (1, (1000.0, 400.0)),
+            (2, (500.0, 0.0)),
+            (3, (500.0, 800.0)),
+        ] {
+            let mut drag = DragController::new();
+            drag.begin_drag(0.0, 0.0, pointer.0, pointer.1, 0.0);
+            let mut frame = held_frame(pointer.0, pointer.1, 0.0);
+            frame.bounds = DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1000.0,
+                max_y: 800.0,
+            };
+            frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+            for _ in 0..60 {
+                frame.now += FRAME_DT;
+                drag.advance(&frame);
+            }
+            let displacement = if side < 2 { drag.edge_x } else { drag.edge_y };
+            assert!(
+                displacement.abs() > 1.0,
+                "fixture did not dwell at side {side}"
+            );
+
+            // Resuming movement at the still-exposed edge must retain the gradual
+            // spring decay, rather than resetting every time the pointer moves.
+            let mut still_exposed = drag.clone();
+            let mut moving = frame;
+            if side < 2 {
+                moving.pointer_x += if side == 0 { 2.0 } else { -2.0 };
+            } else {
+                moving.pointer_y += if side == 2 { 2.0 } else { -2.0 };
+            }
+            moving.now += FRAME_DT;
+            still_exposed.advance(&moving);
+            let retained = if side < 2 {
+                still_exposed.edge_x
+            } else {
+                still_exposed.edge_y
+            };
+            assert!(
+                retained.abs() > 0.1,
+                "an exposed edge should decay gradually"
+            );
+
+            let mut work = frame.edge_work.unwrap();
+            match side {
+                0 => work.edges.left = false,
+                1 => work.edges.right = false,
+                2 => work.edges.top = false,
+                _ => work.edges.bottom = false,
+            }
+            frame.edge_work = Some(work);
+            frame.now += FRAME_DT;
+            let mapped =
+                crate::edge::drag_point(pointer.0, pointer.1, boxed(&frame), frame.edge_work);
+            let out = drag.advance(&frame);
+            let actual = if side < 2 { out.x } else { out.y };
+            let expected = if side < 2 { mapped.0 } else { mapped.1 };
+            assert!(
+                (actual - expected).abs() < 1e-9,
+                "opening side {side} retained stale displacement: {actual} versus {expected}"
+            );
+            let (value, velocity) = if side < 2 {
+                (drag.edge_x, drag.edge_vx)
+            } else {
+                (drag.edge_y, drag.edge_vy)
+            };
+            assert_eq!(
+                (value, velocity),
+                (0.0, 0.0),
+                "the opened side cannot contribute a release velocity"
+            );
+        }
+
+        // At a corner, opening the left side must not erase the top spring.
+        let mut corner = DragController::new();
+        corner.begin_drag(0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut frame = held_frame(0.0, 0.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 800.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+        for _ in 0..60 {
+            frame.now += FRAME_DT;
+            corner.advance(&frame);
+        }
+        assert!(corner.edge_x > 1.0 && corner.edge_y > 1.0);
+        let mut still_closed = corner.clone();
+        frame.now += FRAME_DT;
+        still_closed.advance(&frame);
+        let mut work = frame.edge_work.unwrap();
+        work.edges.left = false;
+        frame.edge_work = Some(work);
+        corner.advance(&frame);
+        assert_eq!((corner.edge_x, corner.edge_vx), (0.0, 0.0));
+        assert_eq!(
+            (corner.edge_y, corner.edge_vy),
+            (still_closed.edge_y, still_closed.edge_vy),
+            "opening one edge must not discard the perpendicular spring"
+        );
+
+        // A spring exactly on the map can still carry release velocity.
+        let (mut value, mut velocity) = (0.0, -2.0);
+        clear_open_edge(&mut value, &mut velocity, true, false);
+        assert_eq!((value, velocity), (0.0, 0.0));
     }
 
     #[test]
