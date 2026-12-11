@@ -1947,6 +1947,10 @@ impl BoundaryRig {
         // re-deformed a third of a second later with nothing under it.
         self.target.set(WindowContact::NONE);
         self.last_seen.set(WindowContact::NONE);
+        // The measurement's position belongs to the forgotten contact too. Keeping
+        // it makes a failed follow-up read repeatedly look stale and can re-arm the
+        // expensive poll on every frame until another measurement succeeds.
+        self.measured_at.set((f64::NAN, f64::NAN));
         // The lean goes with it. `reset` is what a re-home calls, and the jump across a
         // re-home is a displacement the next travel sample would otherwise read as
         // movement -- the pill would tilt into a jump it never made. The travel origin
@@ -5140,6 +5144,28 @@ mod tests {
         rig.note_measured_origin(1698.0, 500.0);
         rig.note_origin(1700.0, 500.0);
         assert!(!rig.stale_since_poll());
+    }
+
+    #[test]
+    fn reset_forgets_the_old_contact_stamp_without_suppressing_a_new_one() {
+        let mut rig = BoundaryRig::default();
+        rig.note_poll(10.0);
+        rig.note_measured_origin(100.0, 100.0);
+        rig.note_origin(200.0, 100.0);
+        assert!(rig.stale_since_poll(), "the old sample must be stale first");
+        rig.reset();
+        assert!(
+            !rig.stale_since_poll(),
+            "a forgotten sample cannot remain stale"
+        );
+        assert!(!rig.is_due(10.01), "reset alone must not re-arm the poll");
+        // A successful later poll must still be able to track a new re-home.
+        rig.note_measured_origin(200.0, 100.0);
+        rig.note_origin(300.0, 100.0);
+        assert!(
+            rig.stale_since_poll(),
+            "a later sample must track its own origin"
+        );
     }
 
     /// The stamp names the frame the walk measured, not the frame that asked.
