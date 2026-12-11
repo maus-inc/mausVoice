@@ -109,6 +109,27 @@ pub(crate) fn free_axis(depth: f64) -> f64 {
     }
 }
 
+/// Which end of an axis anchors the body, given how hard that axis is pressed.
+///
+/// A contact reports its side from the moment it is detected, but the shape only
+/// starts to give way at [`approach_at_touch`]. Between the two an axis is *named*
+/// and not *pressed*: it contributes no squeeze, so on that axis the body is only
+/// growing -- the bulge the other axis pushes into the free room -- and centring that
+/// growth is the only answer that does not move a body nothing is pressing. Anchoring
+/// it on the named side moved one end by half the bulge for a press that had not
+/// happened yet.
+///
+/// Read from the *press* rather than the scale so the answer joins the geometry it
+/// describes: `engaged_depths` already zeroes both depths for a reduced-motion frame,
+/// and this returns the unnamed answer there for the same reason.
+fn anchor_toward(toward: i8, press: f64) -> i8 {
+    if press > 0.0 {
+        toward
+    } else {
+        0
+    }
+}
+
 /// How often a renderer re-reads the application window.
 ///
 /// The query is an IPC round-trip to the window server -- on macOS
@@ -2621,12 +2642,23 @@ impl PillTransform {
         let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, (h * 1.25).max(1.0));
         // A named side keeps the far end where the layout put it; an unnamed axis
         // grows about the centre, which is symmetric by nature.
-        let x = match self.toward_x {
+        //
+        // The name only governs an axis that is actually being *squeezed*. A contact
+        // names a side as soon as it is detected -- well below the touch line -- so a
+        // shallow approach on one axis names it while contributing no press
+        // engagement at all. That axis then has no squeeze of its own (`squeeze_*` is
+        // zero) and is only the axis the *other* one bulges into, and anchoring that
+        // bulge on a side moved the body by half of it without anything pressing that
+        // way. Measured: a full horizontal press gives a 32 px pill a centred 2.24 px
+        // vertical bulge, and adding a 0.04 top contact -- an approach, `press_y` is
+        // still 0 -- moved the body's top edge 1.12 px upward. The side is a fact
+        // about the press, so it is read from the press.
+        let x = match anchor_toward(self.toward_x, dx) {
             t if t > 0 => rx,
             t if t < 0 => rx + (w - bw),
             _ => rx - (bw - w) / 2.0,
         };
-        let y = match self.toward_y {
+        let y = match anchor_toward(self.toward_y, dy) {
             t if t > 0 => ry,
             t if t < 0 => ry + (h - bh),
             _ => ry - (bh - h) / 2.0,
@@ -4882,6 +4914,82 @@ mod tests {
         assert!(
             (y + h / 2.0 - 21.0).abs() < 1e-9,
             "and stay centred on the pill"
+        );
+    }
+
+    /// A side that only carries a cue must not anchor the bulge the other axis grows.
+    ///
+    /// A contact names its side as soon as it is detected, but `press_engagement` holds
+    /// the shape still until the pill is past the touch line, so a shallow approach on
+    /// one axis names it and presses it by exactly nothing. The *other* axis bulges into
+    /// that free room. Anchoring the bulge on the named-but-unpressed side moved the
+    /// body for a press that had not happened: a full horizontal press centred a 2.24 px
+    /// vertical bulge on a 32 px pill, and adding a 0.04 top contact -- an approach,
+    /// `press_y` is still 0 -- walked the top edge 1.12 px upward.
+    ///
+    /// A standalone approach test cannot catch it, because an approach alone deforms
+    /// nothing at all; the bulge has to come from somewhere else.
+    #[test]
+    fn a_side_that_only_carries_a_cue_does_not_anchor_the_perpendicular_bulge() {
+        // A full horizontal press, built through the real model: a hand-built
+        // `PillTransform` with depths and no scales describes a frame nothing renders.
+        let only_x = pill_transform(
+            (1.0, 1.0),
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: PRESS_RIGHT,
+                toward_y: 0,
+            }
+            .influence(),
+        );
+        let centred = only_x.body_rect(40.0, 5.0, 120.0, 32.0);
+
+        // The same press with a shallow top contact, which names `toward_y` without
+        // engaging it. Under `approach_at_touch` this is below the touch line.
+        let with_cue = pill_transform(
+            (1.0, 1.0),
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.04,
+                toward_x: PRESS_RIGHT,
+                toward_y: PRESS_BOTTOM,
+            }
+            .influence(),
+        );
+        assert_eq!(
+            with_cue.press_y, 0.0,
+            "the fixture is only meaningful if the cue does not press"
+        );
+        let cued = with_cue.body_rect(40.0, 5.0, 120.0, 32.0);
+        assert_eq!(
+            (centred.1, centred.3),
+            (cued.1, cued.3),
+            "a cue-only top side walked the bulge it does not press"
+        );
+
+        // And the side is still honoured where it does press, or the fix would have
+        // thrown away the far-edge rule that makes a press read as a press.
+        // Half-pressed on the vertical axis, so it still has free room to bulge into:
+        // the corner case is fully engaged on both axes and bulges on neither.
+        let pressing = pill_transform(
+            (1.0, 1.0),
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.5,
+                toward_x: PRESS_RIGHT,
+                toward_y: PRESS_BOTTOM,
+            }
+            .influence(),
+        );
+        let (_, y, _, h) = pressing.body_rect(40.0, 5.0, 120.0, 32.0);
+        assert!(
+            h > 32.0,
+            "the vertical axis still bulges into the free horizontal room"
+        );
+        assert_eq!(
+            y, 5.0,
+            "a pressed top side still keeps the far edge where the layout put it"
         );
     }
 
