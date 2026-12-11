@@ -858,6 +858,9 @@ impl Gfx {
                     },
                     None,
                 )
+                .map_err(|_| {
+                    self.frame_incomplete.skip();
+                })
                 .ok()
         }
     }

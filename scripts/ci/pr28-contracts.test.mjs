@@ -6063,6 +6063,14 @@ describe("native gesture adapter contracts", () => {
     assert.ok(draw.indexOf("return outcome;") < draw.indexOf("gfx.clear()"));
   });
 
+  it("rejects a frame when a round stroke style cannot be created", () => {
+    const style = codeOf("windowsGfx", "fn round_stroke_style(");
+    assert.match(
+      style,
+      /CreateStrokeStyle\([\s\S]*?\.map_err\(\|_\|\s*\{\s*self\.frame_incomplete\.skip\(\);\s*\}\)\s*\.ok\(\)/,
+    );
+  });
+
   it("counts a flame path that fails to close as an incomplete frame", () => {
     const flame = codeOf("windowsGfx", "pub(crate) fn fill_flame_tongue(");
     assert.match(
