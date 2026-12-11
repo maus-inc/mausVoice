@@ -536,6 +536,11 @@ pub(crate) fn application_window_at(
         let own_frame = root_child_for(root, own?, |child| query_parent(display, xdisplay, child))?;
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
         if !query_window_children(display, xdisplay, root, &mut children, &mut count) {
+            // The caller owns any Xlib allocation, even when the query also
+            // reported an error and the result cannot be inspected.
+            if !children.is_null() {
+                XFree(children.cast());
+            }
             return None;
         }
         let desktop_atom = XInternAtom(
@@ -2852,6 +2857,30 @@ mod client_identity_tests {
         assert!(
             body.contains("has_wm_state(display, xdisplay, window, marker, budget)"),
             "the fallback must work without a stacking list"
+        );
+    }
+
+    #[test]
+    fn failed_root_tree_query_frees_any_xlib_array() {
+        let source = include_str!("x11.rs");
+        let poll = source
+            .split("pub(crate) fn application_window_at(")
+            .nth(1)
+            .unwrap()
+            .split("let desktop_atom =")
+            .next()
+            .unwrap();
+        let failure = poll
+            .split("if !query_window_children(")
+            .nth(1)
+            .unwrap()
+            .split("return None;")
+            .next()
+            .unwrap();
+        assert!(failure.contains("if !children.is_null()"));
+        assert!(
+            failure.contains("XFree(children.cast())"),
+            "an error may still hand ownership of an array to the caller"
         );
     }
 
