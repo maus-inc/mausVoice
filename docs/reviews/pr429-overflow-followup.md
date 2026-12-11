@@ -77,3 +77,30 @@ Additional Windows failure paths found while checking frame acceptance are fixed
 stroke style). Their source contracts were individually reverted after green,
 observed failing, and restored. A binding error returns before `BeginDraw`,
 retaining the target-lost result for the existing rebuild path.
+
+### Further checks on review `6251417973`
+
+| Finding | Assessment and evidence |
+|---|---|
+| `-5` | `e3b2f566` replaces the canvas-width approximation with `pill_position` and the shared `window_contact`, asserting the requested contact at rest, first touch, press, hold and departure. Reverting the footprint and suppressing departure each failed their respective tests. The seven-plate PNG was regenerated twice, byte-identically; this is a synthetic contact, not a live window-manager capture. |
+| `-6` | The X11 source contract now anchors on the `XTranslateCoordinates` call rather than the surrounding prose, and compares it with `XQueryTree`; it remains a source-order check, not a stubbed X server or native behavioral test. |
+| `-7` | GTK's edge-pressure fixture checks the fixed root-pixel gap at scales 1, 2 and 3 and checks that a full press remains reachable. |
+| `-8` | `tick_crossing_frame` excludes both a live drag and `drag_motion.is_settling()` from re-home invalidation. This is source and unit evidence, not a live window-manager timing run. |
+| `-10` | Both unheld Windows body cursor arms require `drag_available` as well as a body hit. This was source-inspected and cross-compiled, not exercised with a native cursor. |
+| `-12` | The macOS `needs_frame` gate uses the shared selector-jump flag, which `draw_rect` retires only after the draw callback. This is cross-target/source evidence, not an AppKit runtime test. |
+| `-13` | Both macOS movement and hold arming paths consult the press-time `may_still_arm_a_drag` latch. |
+| `-14` | The poll stamps the rect it actually measured. `4ed6652f` additionally fixes the coordinate used by that stamp: it now matches the live pill-centre sample rather than comparing the corner to the centre. Reverting the stamp failed the source contract; native AppKit remains untested. |
+| `-16`, `-18` | The native-pill guide specifies one-axis overlap plus the separated-axis reach and the per-axis pill-extent cap. |
+| `-17` | The guide now names the `Window Server` owner-name exclusion, and the code retains ordinary Finder windows. |
+| `-19` | The documented regeneration command supplies the GTK manifest path. |
+| `-20` | The decision record describes `outline_follows_body` for both boundary and crossing deformation. |
+| `-25` | `review-coverage.mjs` catches both `gh` identification calls and exits 2 for an unreadable repository or user. |
+| `-26` | The contour fidelity fixtures include `240 x 64` alongside the other sizes. |
+| `-27` | The `isBareApproval` doc describes its closed phrase allowlist and length cap, not the removed substance test. |
+| `-28` | Windows click dispatch uses published regions and mapping from the last accepted upload; it does not refresh selector regions from a rejected frame. |
+
+Related re-home checks found two additional defects: `25744c7a` clears the forgotten
+measurement stamp without changing the poll deadline, and `bf28aec4` clears GTK's
+cached window contact before composing the current screen edge. The reset and GTK
+fixtures were mutation-checked; the GTK frame-order contract was also checked with a
+reordered reset. These do not substitute for a real display/window-manager run.
