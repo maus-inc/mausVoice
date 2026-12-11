@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import type { IntlShape } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { saveCorrectedTranscript } from "../../actions/auto-learn.actions";
@@ -106,6 +112,12 @@ export const useFinalTranscriptEditor = ({
   const [finalDraft, setFinalDraft] = useState("");
   const [isSavingFinal, setIsSavingFinal] = useState(false);
   const finalDraftRef = useRef<HTMLTextAreaElement | null>(null);
+  const saveInFlight = useRef(false);
+  const editorSession = useRef(0);
+
+  useLayoutEffect(() => {
+    editorSession.current += 1;
+  }, [open, transcriptionId]);
 
   useEffect(() => {
     if (isEditingFinal) finalDraftRef.current?.focus();
@@ -127,7 +139,7 @@ export const useFinalTranscriptEditor = ({
   };
 
   const handleSaveFinal = async () => {
-    if (!transcriptionId) {
+    if (!transcriptionId || saveInFlight.current) {
       return;
     }
 
@@ -138,18 +150,23 @@ export const useFinalTranscriptEditor = ({
       return;
     }
 
+    saveInFlight.current = true;
+    const session = editorSession.current;
     setIsSavingFinal(true);
     try {
       const outcome = await saveCorrectedTranscript({
         transcriptionId,
         correctedText: finalDraft,
       });
-      cancelEditingFinal();
+      // A save may finish after this dialog has been closed and reopened for
+      // another transcript. Its result must not discard the newer editor.
+      if (editorSession.current === session) cancelEditingFinal();
       const { message, mode } = describeDictionaryOutcome(intl, outcome);
       showSnackbar(message, { mode });
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      saveInFlight.current = false;
       setIsSavingFinal(false);
     }
   };

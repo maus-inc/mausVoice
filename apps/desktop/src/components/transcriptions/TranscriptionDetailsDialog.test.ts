@@ -18,6 +18,11 @@ vi.mock("../../repos", () => ({
   getTranscriptionRepo: () => ({}),
 }));
 
+const saveMocks = vi.hoisted(() => ({ save: vi.fn() }));
+vi.mock("../../actions/auto-learn.actions", () => ({
+  saveCorrectedTranscript: saveMocks.save,
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-intl")>();
   return {
@@ -120,6 +125,69 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
       ),
     );
     expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
+  });
+
+  it("keeps a keyboard target when the focused Save becomes disabled", async () => {
+    saveMocks.save.mockReset().mockImplementation(() => new Promise(() => {}));
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      Array.from(document.querySelectorAll("button")).find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = button("Save");
+    act(() => {
+      save.focus();
+      save.click();
+    });
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
+    expect(save.disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Close"));
+    act(() =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
+  });
+
+  it("does not move focus when a save starts from another control", async () => {
+    saveMocks.save.mockReset().mockImplementation(() => new Promise(() => {}));
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      Array.from(document.querySelectorAll("button")).find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const retranscribe = button("Retranscribe");
+    await act(async () => {
+      retranscribe.focus();
+      button("Save").click();
+    });
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(retranscribe);
   });
 
   it("renders the persisted post-processing model", async () => {

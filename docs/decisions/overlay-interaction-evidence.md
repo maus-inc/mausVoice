@@ -1047,3 +1047,37 @@ persistence.
 With three draft rows in the same matrix, removing the primary row promoted the
 next row (Auto-detect), retained the third (Español), and focused Add language.
 The dialog was closed without saving; native shortcut reassignment was not tested.
+
+## Transcription details: pending save and reopened editor
+
+A deferred-save regression found that two Save activations before the disabled
+render started two correction writes. It also found that a save finishing after
+Details was closed and reopened could close the new editor. A synchronous guard
+now allows one save at a time, and the completion only closes the editor session
+that started it. A reopened editor stays disabled until the earlier operation
+finishes; on failure its draft remains available and the guard permits retry.
+The original persistence operation and its success/error notifications are not
+cancelled by closing the dialog.
+
+The component-level regression failed separately for duplicate writes and for
+the stale completion before the fix. It now checks both, plus failure and retry;
+25 focused tests, lint and TypeScript checks passed. A Chromium preview fixture
+replaced the save operation with a delayed synthetic success, then closed and
+reopened Details and started a new editor before the delay ended. In verified
+light and dark at 360 × 380 and 800 × 600, the new editor remained present and
+became enabled after the old completion. Without the session check it disappeared
+in all four cases. [Before and after screenshots](../assets/437-transcript-save/)
+show that fixture; the displayed success notification is simulated and no
+transcript was saved. These are not native persistence or network tests. A GIF
+of this asynchronous sequence remains outstanding.
+
+The same fixture revealed that disabling the focused Save control briefly left
+focus on the document body; an immediate Escape did not reach Details. After a
+short delay MUI moved focus to the dialog container and Escape worked. When Save
+owned focus at submission, the dialog now moves focus to Close without scrolling
+the busy editor out of view. It does not move focus if another control owned it.
+In verified light and dark at both sizes, Close received focus and Escape closed
+the dialog while the synthetic save was pending. Component tests cover focus
+and the no-steal case. The [busy-state screenshots](../assets/437-transcript-busy/)
+compare the same fixture with and without the focus call. The [keyboard-save GIF](../assets/437-transcript-busy/keyboard-save.gif) uses
+the same simulated delay. No native save or screen-reader session was exercised.

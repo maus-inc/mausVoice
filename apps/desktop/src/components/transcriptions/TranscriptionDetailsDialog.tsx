@@ -17,7 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   closeTranscriptionDetailsDialog,
@@ -52,6 +52,9 @@ export const TranscriptionDetailsDialog = () => {
   const intl = useIntl();
   const finalLabelId = useId();
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const focusCloseOnSave = useRef(false);
   const wasEditingFinal = useRef(false);
   const open = useAppStore((state) => state.transcriptions.detailsDialogOpen);
   const transcription = useAppStore((state) => {
@@ -126,6 +129,17 @@ export const TranscriptionDetailsDialog = () => {
     cancelEditingFinal,
     handleSaveFinal,
   } = editor;
+
+  useLayoutEffect(() => {
+    if (!isSavingFinal || !focusCloseOnSave.current) return;
+    focusCloseOnSave.current = false;
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === saveButtonRef.current
+    ) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [isSavingFinal]);
 
   useEffect(() => {
     if (
@@ -234,7 +248,12 @@ export const TranscriptionDetailsDialog = () => {
                             <CheckRoundedIcon />
                           )
                         }
-                        onClick={handleSaveFinal}
+                        ref={saveButtonRef}
+                        onClick={(event) => {
+                          focusCloseOnSave.current =
+                            document.activeElement === event.currentTarget;
+                          void handleSaveFinal();
+                        }}
                         disabled={
                           isSavingFinal || finalDraft.trim().length === 0
                         }
@@ -457,7 +476,7 @@ export const TranscriptionDetailsDialog = () => {
         >
           <FormattedMessage defaultMessage="Retranscribe" />
         </Button>
-        <Button onClick={closeTranscriptionDetailsDialog}>
+        <Button ref={closeButtonRef} onClick={closeTranscriptionDetailsDialog}>
           <FormattedMessage defaultMessage="Close" />
         </Button>
       </DialogActions>
