@@ -157,11 +157,7 @@ const createGeminiLiveSession = async (args: {
     canSend: () => ready && socket?.readyState === WebSocket.OPEN,
     isFinalizing: () => finalized,
     sendChunk: (samples) => {
-      if (
-        !socket ||
-        socket.readyState !== WebSocket.OPEN ||
-        samples.length === 0
-      ) {
+      if (socket?.readyState !== WebSocket.OPEN || samples.length === 0) {
         return;
       }
       if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {

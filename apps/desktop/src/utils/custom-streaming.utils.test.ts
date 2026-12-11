@@ -126,6 +126,22 @@ describe("custom streaming configuration", () => {
     expect(
       validateCustomWebSocketConfig({
         ...config(),
+        headers: { "X-Client_Secret": "plaintext-secret" },
+      }),
+    ).toContain(
+      "Configure X-Client_Secret through the Authentication section so its value uses the encrypted API-key field.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        queryParams: { "refresh_access-token": "plaintext-secret" },
+      }),
+    ).toContain(
+      "Configure authentication query parameters through the Authentication section.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
         initialization: {
           payload: { options: { api_key: "plaintext-secret" } },
         },

@@ -47,12 +47,34 @@ const CREDENTIAL_QUERY_KEYS = new Set([
   "key",
   "token",
 ]);
-const credentialSegment =
-  /(?:^|[-_])(?:access[-_]?token|api[-_]?key|auth(?:orization)?|bearer|client[-_]?secret|credential|jwt|password|secret|token)(?:$|[-_])/i;
+const CREDENTIAL_SEGMENTS = new Set([
+  "auth",
+  "authorization",
+  "bearer",
+  "credential",
+  "jwt",
+  "password",
+  "secret",
+  "token",
+]);
+const CREDENTIAL_SEGMENT_PAIRS = new Set([
+  "access-token",
+  "api-key",
+  "client-secret",
+]);
+const hasCredentialSegment = (name: string): boolean => {
+  const segments = name.toLowerCase().split(/[-_]/);
+  return (
+    segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
+    segments.some((segment, index) =>
+      CREDENTIAL_SEGMENT_PAIRS.has(`${segment}-${segments[index + 1] ?? ""}`),
+    )
+  );
+};
 const isCredentialHeader = (name: string): boolean =>
-  CREDENTIAL_HEADERS.has(name.toLowerCase()) || credentialSegment.test(name);
+  CREDENTIAL_HEADERS.has(name.toLowerCase()) || hasCredentialSegment(name);
 const isCredentialQueryKey = (name: string): boolean =>
-  CREDENTIAL_QUERY_KEYS.has(name.toLowerCase()) || credentialSegment.test(name);
+  CREDENTIAL_QUERY_KEYS.has(name.toLowerCase()) || hasCredentialSegment(name);
 const TEMPLATE_VARIABLES = new Set([
   "model",
   "language",
@@ -502,12 +524,12 @@ const validateAuthQueryTarget = (
   issues: string[],
 ): void => {
   const auth = config.auth;
-  const parameterName =
-    auth?.type === "query"
-      ? auth.parameterName
-      : auth?.type === "temporary-token" && auth.tokenTarget === "query"
-        ? auth.parameterName
-        : undefined;
+  let parameterName: string | undefined;
+  if (auth?.type === "query") {
+    parameterName = auth.parameterName;
+  } else if (auth?.type === "temporary-token" && auth.tokenTarget === "query") {
+    parameterName = auth.parameterName;
+  }
   if (!parameterName || !validQueryName(parameterName)) return;
   const endpoint =
     typeof config.endpointUrl === "string"
@@ -515,10 +537,7 @@ const validateAuthQueryTarget = (
       : null;
   if (
     endpoint?.searchParams.has(parameterName) ||
-    Object.prototype.hasOwnProperty.call(
-      config.queryParams ?? {},
-      parameterName,
-    )
+    Object.hasOwn(config.queryParams ?? {}, parameterName)
   ) {
     issues.push(
       "The authentication query parameter must be unique and cannot replace an endpoint parameter.",

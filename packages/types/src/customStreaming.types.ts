@@ -79,7 +79,7 @@ export type CustomWebSocketTranscriptionConfig = {
     errorMessagePath: string;
   };
   finalization: {
-    payload: unknown | null;
+    payload: unknown;
     completionEventValue: string;
     timeoutMs: number;
   };

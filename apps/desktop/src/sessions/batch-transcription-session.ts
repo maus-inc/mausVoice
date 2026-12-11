@@ -43,7 +43,9 @@ type PretranscriptionOptions = {
   /** The language the recording was started in, not the one live now. */
   dictationLanguage?: string | null;
   /** Pins fallback requests to the provider selected when this take began. */
-  transcriptionPrefsSnapshot?: RecordingSessionOptions["transcriptionPrefsSnapshot"];
+  transcriptionPrefsSnapshot?: NonNullable<
+    RecordingSessionOptions["transcriptionPrefsSnapshot"]
+  >;
   /** Which transcript field represents a span; mirrors the session's whole-recording path. */
   selectText: (result: TranscribeAudioResult) => string;
 };

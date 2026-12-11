@@ -135,7 +135,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     this.cancelled = false;
     const generation = ++this.generation;
     const config = this.savedConfig;
-    if (!config || config.protocol !== "custom-websocket") {
+    if (config?.protocol !== "custom-websocket") {
       throw new Error(
         "Save an advanced custom WebSocket configuration before selecting this provider.",
       );

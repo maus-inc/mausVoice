@@ -364,7 +364,7 @@ const CUSTOM_WEBSOCKET_CONFIG: ProviderFormConfig = {
   ],
   testIntegration: async (apiKey) => {
     const config = apiKey.customStreamingConfig;
-    if (!config || config.protocol !== "custom-websocket") {
+    if (config?.protocol !== "custom-websocket") {
       throw new ApiKeyProviderTestError("custom-websocket-config-missing");
     }
     const success = await testCustomWebSocketConnection(

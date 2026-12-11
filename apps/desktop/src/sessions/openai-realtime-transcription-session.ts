@@ -295,7 +295,7 @@ const createOpenAIRealtimeSession = async (args: {
   };
 
   const sendCommit = () => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (socket?.readyState !== WebSocket.OPEN) return false;
     try {
       socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
       commitRequestCount += 1;
@@ -314,11 +314,7 @@ const createOpenAIRealtimeSession = async (args: {
   };
 
   const sendAudio = (samples: Float32Array) => {
-    if (
-      !socket ||
-      socket.readyState !== WebSocket.OPEN ||
-      samples.length === 0
-    ) {
+    if (socket?.readyState !== WebSocket.OPEN || samples.length === 0) {
       return;
     }
     if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {

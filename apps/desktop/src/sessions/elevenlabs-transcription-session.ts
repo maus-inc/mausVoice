@@ -275,7 +275,7 @@ const startElevenLabsStreaming = async (
     };
 
     const flushPendingSamples = (force = false) => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (ws?.readyState !== WebSocket.OPEN) return;
       if (force && pendingSampleCountRef.value === 0) {
         // A forced flush with nothing queued still sends the closing commit. It
         // carries no audio and asks the server to commit its partial.

@@ -159,8 +159,10 @@ const inferClearOverride = (
 
 const serializeOpenRouterConfig = (
   config: UpdateApiKeyPayload["openRouterConfig"],
-): string | null | undefined =>
-  config === undefined ? undefined : config ? JSON.stringify(config) : null;
+): string | null | undefined => {
+  if (config === undefined) return undefined;
+  return config ? JSON.stringify(config) : null;
+};
 
 const serializeStreamingConfig = (
   config: UpdateApiKeyPayload["customStreamingConfig"],

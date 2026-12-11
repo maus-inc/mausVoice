@@ -187,8 +187,7 @@ const createSonioxSession = async (args: {
     canSend: () => socket?.readyState === WebSocket.OPEN,
     isFinalizing: () => finalized,
     sendChunk: (chunk) => {
-      if (!chunk.length || !socket || socket.readyState !== WebSocket.OPEN)
-        return;
+      if (!chunk.length || socket?.readyState !== WebSocket.OPEN) return;
       if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
         throw new Error("Soniox audio socket backpressure limit exceeded");
       }
