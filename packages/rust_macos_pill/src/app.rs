@@ -1210,12 +1210,10 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
             *ctx.state.pending_levels.borrow_mut() = levels;
         }
         InMessage::StyleInfo { count, name } => {
-            ctx.state.style_count.set(count);
-            // GTK sets its stale bit here for the same reason: a settled pill with a
-            // visible style selector has no motion term running, so replacing the name
-            // without asking for a frame leaves the old one on screen until something
-            // else repaints. Only a real change is worth a frame.
-            let changed = *ctx.state.style_name.borrow() != name;
+            let count_changed = ctx.state.style_count.replace(count) != count;
+            // The count controls selector visibility just as the name controls its
+            // text. Either can change while every motion term is settled.
+            let changed = count_changed || *ctx.state.style_name.borrow() != name;
             *ctx.state.style_name.borrow_mut() = name;
             if changed {
                 ctx.state.stale.set(true);

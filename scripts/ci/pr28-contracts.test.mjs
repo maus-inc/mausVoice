@@ -5808,6 +5808,19 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("requests a macOS frame when the style count changes without a name change", () => {
+    const dispatch = codeOf("macApp", "fn apply_message(");
+    assert.match(
+      dispatch,
+      /count_changed = ctx\.state\.style_count\.replace\(count\) != count/,
+    );
+    assert.match(
+      dispatch,
+      /changed = count_changed \|\| \*ctx\.state\.style_name\.borrow\(\) != name/,
+    );
+    assert.match(dispatch, /if changed \{ ctx\.state\.stale\.set\(true\); \}/);
+  });
+
   it("uses the tested cursor-cache transition when applying the GTK cursor", () => {
     assert.match(
       codeOf("gtkInput", "fn set_drag_cursor("),

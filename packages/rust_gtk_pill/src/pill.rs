@@ -112,12 +112,11 @@ fn on_levels(levels: Vec<f32>, state_tick: &Rc<PillState>) {
 
 /// Applies `InMessage::StyleInfo`.
 fn on_style_info(count: u32, name: String, state_tick: &Rc<PillState>) {
-    state_tick.style_count.set(count);
+    let count_changed = state_tick.style_count.replace(count) != count;
     let mut current = state_tick.style_name.borrow_mut();
-    if *current != name {
-        // The tooltip shows this name, and a name-only change moves no spring, so
-        // `needs_frame()` stays false and the gate would skip the frame that shows
-        // it. Marking the surface stale is what asks for that frame.
+    if count_changed || *current != name {
+        // Both values control whether and what the selector paints. Either may
+        // change with every spring settled, so request the frame explicitly.
         state_tick.stale.set(true);
     }
     *current = name;
@@ -3857,6 +3856,32 @@ mod painted_deformation_tests {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).ok();
         std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
+    }
+
+    #[test]
+    fn style_count_only_changes_request_a_frame() {
+        with_gtk(|| {
+            let state = recording_state();
+            on_style_info(2, "Same style".into(), &state);
+            state.stale.set(false);
+            on_style_info(1, "Same style".into(), &state);
+            assert!(
+                state.stale.get(),
+                "removing the selector must request paint even when its name is unchanged"
+            );
+            state.stale.set(false);
+            on_style_info(2, "Same style".into(), &state);
+            assert!(
+                state.stale.get(),
+                "restoring the selector must request paint"
+            );
+            state.stale.set(false);
+            on_style_info(2, "Same style".into(), &state);
+            assert!(
+                !state.stale.get(),
+                "identical metadata does not require a frame"
+            );
+        });
     }
 
     #[test]
