@@ -202,10 +202,17 @@ also failed when excursion tracking was restricted to an active long press. The
 fixture calls the production movement handler; it does not prove event delivery by
 an X11 window manager or Wayland compositor.
 
-Windows and macOS need separate examination rather than assuming the GTK fix is
-sufficient. On macOS the view registers `mouseMoved:` but no `mouseDragged:`
-handler; AppKit's pressed-motion delivery therefore needs particular attention,
-including whether a tick can observe the excursion before it returns.
+Windows has the same source-level gap: `WM_MOUSEMOVE` calls `arm_drag_if_moved`,
+but that helper returns for click-only presses or inactive long-press tracking
+without recording the excursion, and release checks only the endpoints. A
+click-only out-and-back can therefore still click; a fix must use event-time
+coordinates in a stable space and preserve ordinary clicks. Win32 delivery and
+capture have not been tested natively.
+
+On macOS the view registers `mouseMoved:` but no `mouseDragged:` handler, and its
+movement helper likewise returns without latching click-only travel. AppKit's
+pressed-motion delivery needs particular attention, including whether a tick can
+observe the excursion before it returns. Native behavior has not been verified.
 
 ## Unresolved held-cursor policy
 
