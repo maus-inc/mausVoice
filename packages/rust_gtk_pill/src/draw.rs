@@ -195,12 +195,6 @@ fn pill_position_scaled(
 
 /// Corner radius for the pill at its *current* size.
 ///
-/// Derived from the live geometry rather than `expand_t` so the radius can
-/// never drift away from the width/height animation: the corners stay exactly
-/// half of the shortest side (a true capsule) on every frame, capped at the
-/// expanded design radius so a drag-inflated pill does not over-round.
-/// Corner radius for the pill at its *current* size.
-///
 /// The cap scales with the drag-inflate amount so the corners stay true
 /// semicircles while the pill grows: a fixed 16px cap made an inflated pill
 /// read as a rounded rectangle ("button"). At rest (`inflate = 0`) this is

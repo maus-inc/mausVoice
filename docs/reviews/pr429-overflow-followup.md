@@ -46,10 +46,32 @@ These rows are limited to the specific findings below; other entries in review
 | Finding | Assessment and evidence |
 |---|---|
 | `6205851900-0` | The requested contour hit bounds conflict with issue #428's unchanged interaction-bounds requirement. `2a0529c2` instead keeps the undipped interaction rectangle and tests it independently of the deformed paint. |
+| `6205851900-1` | `a_screen_edge_dents_the_end_that_faces_it` checks the painted left and right ends against screen edges; window contact keeps its separate sign convention. |
+| `6205851900-2` | `a_side_change_passes_through_neutral` checks that a fully engaged dent decays before the opposite side takes over. |
+| `6205851900-3` | Both depth functions start penetration at `approach_at_touch`; tests cover exact touch and small penetration. |
+| `6205851900-4` | `reaches_pill` checks candidate-specific reach before the walk stops; `a_window_outside_its_own_reach_does_not_end_the_walk` exercises the reported gap. Native window-manager behavior remains unverified. |
+| `6205851900-5` | `BodyPlan::content` and `content_within` now describe an axis budget, not containment; the platform interior passes clip to the contour. |
 | `6205851900-6` | `60011a89` leaves an unstepped contact target pending when `dt` is zero, negative or non-finite. The new test failed before the fix and passes after a positive step and eventual settlement. |
 | `6205851900-7` | The earlier spring-clearing fix was superseded by `29224d44`, which removes the held positional spring altogether. `opening_an_edge_to_a_seam_restores_the_direct_map` checks all four sides after a long hold. Native seam crossings remain unverified. |
+| `6205851900-8` | `29224d44` removed the held spring and its per-axis integration. The current `track_held` tracks the position map directly; final-head Sonar complexity remains to be checked. |
+| `6205851900-9` | GTK uses the unscaled root-pixel gap; `the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale` checks rest and full pressure at scales 1, 2 and 3. |
+| `6205851900-10` | `held_edge_request` returns a finite request only for an active drag; `a_screen_edge_request_belongs_only_to_its_held_drag` covers release and invalid points. |
 | `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked; real X11 window-manager behavior is still unverified. |
+| `6205851900-12` | The macOS `StyleInfo` handler marks the frame stale when either name or count changes. Source and cross-target checks do not prove an AppKit repaint. |
 | `6205851900-13` | Windows records both endpoints in screen coordinates and retains the release client point for hit dispatch. A further review found that a failed conversion fell back to client coordinates, potentially mixing spaces; it now records an unknown endpoint and the shared predicate refuses an unmeasurable body click while preserving control clicks. The shared regression failed before the fix, and mutations to each Windows conversion fallback failed the source-wiring contract. Windows was cross-compiled, not run natively. |
+| `6205851900-14` | Windows reads and clears `press_began_on_body` on button-up independently of `pointer_down`, and resets it on the next press. This was source-inspected, not exercised in a Windows event loop. |
+| `6205851900-15` | `cursor_at` gates the unheld body cursor on `drag_available` and the held cursor on the shared ownership rule. The stationary Windows cursor refresh limitation is recorded below. |
+| `6205851900-16` | Windows stages hit regions and publishes them only after `EndDraw` and `UpdateLayeredWindow` succeed; failure keeps the old regions and requests retry. Native failure injection remains unverified. |
+| `6205851900-17` | A parked Windows pill refreshes topology and derives a stateless `drag_region` edge mask before measuring pressure. This is source/cross-target evidence, not a hotplug test. |
+| `6205851900-18`, `-19` | Windows tallies a skipped clip or contour, rejects an incomplete frame after `EndDraw`, and retries rather than uploading it. The outdated `clip_contour` comment has been corrected. Native Direct2D failure injection remains unverified. |
+| `6205851900-20` | GTK, macOS and Windows clip their interior passes to the shared outline; attached ring and flash passes remain separate. This is source inspection, not a native visual comparison. |
+| `6205851900-21`, `-22` | The window-boundary decision documents the expanded probe and both polling intervals separately from per-frame spring integration. |
+| `6205851900-23`, `-24` | The far-edge decision describes crossing and attached-overlay transforms and the continuous free-axis taper. Its conflicting body-transform wording was corrected during this follow-up. |
+| `6205851900-25` | The held stillness-disc behavior was superseded by the release-only positional spring required by issue #428; the motion guide now describes direct held tracking. |
+| `6205851900-26` | The motion guide states the per-exposed-side gap and the footprint-adjusted small-span hard-clamp exception. |
+| `6205851900-27` | Two malformed fences in the historical index are closed on their own lines. The archive test checks fenced blocks and numbered headings and exercises both malformed forms; it is not a general Markdown parser. The index remains a truncated historical aid. |
+| `6205851900-28` | The body-region contract scopes its assertions to each backend's `draw_pill` via `codeOf`; it now checks the undeformed rectangle mandated by issue #428. |
+| `6205851900-29` | The allocation test asserts that the release spends at least one measured frame in `Settling` and completes within a bound. |
 | `6205851900-30` | `b728696d` moves fixture construction, mutation, painting and destruction onto the GTK owner thread. Owner assertions and worker panic handling have regression tests. |
 
 ## Additional individually checked findings

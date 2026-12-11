@@ -56,10 +56,10 @@ rect. The seam is a property of where the pill sits on the desktop, so it anchor
 layout; the contact is a property of what the pill is touching, so it anchors to the far
 edge.
 
-The renderers push no surface transform for a *window contact* at all: anything it
-scaled would scale the already-correct rectangle. `paint_pill_attached` is therefore not a
-no-op, but it is narrower than it looks, and the distinction matters because "it does
-nothing" is how the seam transform would quietly get deleted.
+The renderers push no extra surface transform around the **body** for a window contact:
+the body rectangle already carries that deformation. `paint_pill_attached` transforms
+attached overlays instead, so it is not a no-op; confusing the two passes could delete
+the overlay transform or scale the body twice.
 
 What it still applies is a transform, and this paragraph used to say it applied only the
 **monitor seam**. That was wrong at this head, and wrong in the direction that gets code

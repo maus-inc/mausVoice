@@ -191,7 +191,8 @@ After `set_target(contact)` in the poll block, `note_measured_origin()` must be 
 ```suggestion
  state.boundary.borrow_mut().set_target(contact);
  state.boundary.borrow().note_measured_origin();
- }```
+ }
+```
 
 > **Maintainer reply:** Not a defect here: those two call sites do not use the re-home check.
 
@@ -1865,6 +1866,7 @@ The doc comment says "Inset by the contact ring plus the border... so the answer
 /// it in, and only on the axis that gave way. A pill too small to hold the
 /// intersection is clamped to a bare point at its own centre rather than a
 /// negative width, because a negative size draws backwards on two backends.
+```
 
 **Disposition:** Verified addressed at `ef52e869`: `boundary.rs:977` now reads "No border inset is subtracted, because the content already ran to the edge of the capsule before this existed" -- the reviewer's own suggested wording, and it matches what the function does (`outline.bounds()` only, no inset).
 

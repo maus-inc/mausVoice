@@ -493,10 +493,9 @@ impl Gfx {
     /// reason; this is the same clip, expressed as a Direct2D geometric layer because
     /// the geometry is a path rather than a rounded rectangle.
     ///
-    /// A geometry that cannot be built is *skipped* rather than fatal, exactly as
-    /// `clip_rounded_rect` does: the draw pass runs every frame, and a failed clip
-    /// must leave the pop balanced instead of taking the frame down. The caller keeps
-    /// painting in that case, so the worst outcome is one frame with square corners.
+    /// A geometry that cannot be built records a skipped clip, exactly as
+    /// `clip_rounded_rect` does. The matching restore stays balanced, and the
+    /// incomplete frame is rejected after `EndDraw` rather than presented unclipped.
     pub(crate) fn clip_contour(&mut self, outline: &rust_pill_shared::contour::Contour) {
         let points = outline.points();
         if points.len() < 3 {
