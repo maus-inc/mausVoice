@@ -5,8 +5,8 @@
 //! into that gap, because the pointer can reach the boundary and the window has
 //! to keep following it, until the window is [`EDGE_DRAG_FLOOR`] from the edge.
 //! The last pixels of that travel are a rubber band, so the pill keeps moving
-//! with the hand and gives less and less of it. When the hand stops, or lets
-//! go, the window springs back to the resting line.
+//! with the hand and gives less and less of it. While held, the window stays
+//! on that map; after release it settles back to the resting line.
 //!
 //! Both maps are pure functions of position, never of speed. They are not
 //! integrators, so they are frame-rate independent by construction: no
@@ -31,7 +31,7 @@
 //! pill fully on-screen.
 
 /// Resting gap from each exposed work-area edge, in logical pixels. This is
-/// where the window belongs and where the drag spring puts it back.
+/// where the window belongs and where the release settle puts it back.
 pub const EDGE_REST_GAP: f64 = 12.0;
 /// Closest a held drag may travel to a work-area edge, in logical pixels. The
 /// pointer can reach the boundary, so the window has to be allowed nearer than
@@ -583,8 +583,7 @@ pub fn rest_axis(pos: f64, min: f64, max: f64) -> f64 {
 ///
 /// [`drag_point`] is the held map and this is the resting map. The held map can
 /// travel to [`EDGE_DRAG_FLOOR`] from a worked edge, this one stops at
-/// [`EDGE_REST_GAP`], and the distance between them is the displacement the
-/// drag gives back when the hand stops or lets go.
+/// [`EDGE_REST_GAP`]; on release the settle covers the distance between them.
 pub fn rest_point(
     x: f64,
     y: f64,
@@ -659,9 +658,8 @@ fn drag_axis_between_edges(pos: f64, min: f64, max: f64, ease_min: bool, ease_ma
 /// The held-drag target for a clamped window origin: free in the middle of the
 /// work area, and soft against an enabled edge, where it may travel to
 /// [`EDGE_DRAG_FLOOR`] from the boundary. [`rest_point`] is the resting map,
-/// which stops at [`EDGE_REST_GAP`]; the difference between the two is the
-/// displacement a drag's spring smooths and, on a dwell or a release, gives
-/// back.
+/// which stops at [`EDGE_REST_GAP`]; after release the settle moves between
+/// the displayed held position and the resting target.
 pub fn drag_point(
     x: f64,
     y: f64,
