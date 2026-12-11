@@ -5461,7 +5461,19 @@ describe("native gesture adapter contracts", () => {
       "macOS assigns the travel origin from inside the poll gate",
     );
     // GTK and Windows were already right; pin them so the three stay together.
-    assert.match(source.gtkPill, /note_travel\(cx, cy, dt\)/);
+    //
+    // GTK passes a chosen pair rather than the raw `cx, cy`, because `cx` is NaN on
+    // Wayland: the compositor exposes no root position, so the sample was dropped and
+    // a Wayland drag never leaned at all while the pill visibly moved. The drag's own
+    // draw offset is the only measurement of that travel the backend has, so it stands
+    // in when the root position is not finite. What is pinned here is that the call
+    // still happens on the frame path with the frame's `dt`.
+    assert.match(source.gtkPill, /note_travel\(lean_x, lean_y, dt\)/);
+    assert.match(
+      source.gtkPill,
+      /let \(lean_x, lean_y\) = if cx\.is_finite\(\) && cy\.is_finite\(\) \{[\s\S]{0,200}?drag_draw_offset_x\.get\(\)/,
+      "gtkPill: the lean falls back to nothing on Wayland, where there is no root position",
+    );
     assert.match(
       source.windowsPill,
       /note_travel\(pill_rect\.x, pill_rect\.y, dt\)/,
