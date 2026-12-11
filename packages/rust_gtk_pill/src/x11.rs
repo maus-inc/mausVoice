@@ -491,6 +491,11 @@ pub(crate) fn application_window_at(
     }
     unsafe {
         let root = XDefaultRootWindow(xdisplay);
+        // Resolving an arbitrary marked descendant is not enough to identify our
+        // frame: a sibling can win the fast path before the pill's wrapper is
+        // visited. Trace our own parent chain once and reject that root child
+        // before resolving any candidate. Fail closed if the chain vanished.
+        let own_frame = root_child_for(root, own?, |child| query_parent(display, xdisplay, child))?;
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
         if !query_window_children(display, xdisplay, root, &mut children, &mut count) {
             return None;
@@ -507,6 +512,7 @@ pub(crate) fn application_window_at(
             probe,
             pill: (pill.x, pill.y, pill.width, pill.height),
             own,
+            own_frame,
             desktop_atom,
             client_list: client_stacking_list(display, xdisplay, root),
         };
@@ -1011,6 +1017,53 @@ fn window_rect(
     Some((left, top))
 }
 
+/// The root child containing `own`, bounded even for a corrupt parent chain.
+fn root_child_for(
+    root: XWindow,
+    own: XWindow,
+    mut parent_of: impl FnMut(XWindow) -> Option<XWindow>,
+) -> Option<XWindow> {
+    if own == 0 || own == root {
+        return None;
+    }
+    let mut child = own;
+    for _ in 0..32 {
+        let parent = parent_of(child)?;
+        if parent == root {
+            return Some(child);
+        }
+        if parent == 0 || parent == child {
+            return None;
+        }
+        child = parent;
+    }
+    None
+}
+
+/// Query one parent and always free the returned child array, including on error.
+unsafe fn query_parent(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+) -> Option<XWindow> {
+    let (mut root, mut parent) = (0, 0);
+    let (mut children, mut count) = (std::ptr::null_mut(), 0);
+    let mut guard = ErrorGuard::new(display);
+    let ok = XQueryTree(
+        xdisplay,
+        window,
+        &mut root,
+        &mut parent,
+        &mut children,
+        &mut count,
+    );
+    let errors = guard.finish();
+    if !children.is_null() {
+        XFree(children.cast());
+    }
+    (ok != 0 && errors == 0).then_some(parent)
+}
+
 /// The state one candidate needs to answer whether it is the boundary.
 struct CandidateQuery {
     /// The GDK display the trap needs. Kept alongside the Xlib connection
@@ -1028,6 +1081,7 @@ struct CandidateQuery {
     /// pill, so the walk needs the pill to tell it from a real approach.
     pill: (f64, f64, f64, f64),
     own: Option<XWindow>,
+    own_frame: XWindow,
     desktop_atom: XAtom,
     /// The manager's stacking order, front to back, or empty when it published none.
     client_list: Vec<XWindow>,
@@ -1036,6 +1090,9 @@ struct CandidateQuery {
 impl CandidateQuery {
     /// This root child's cover, or `None` when it is not the boundary at `point`.
     fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
+        if frame == self.own_frame {
+            return None;
+        }
         let xdisplay = self.xdisplay;
         unsafe {
             // The frame's own rectangle is one attributes read and one translate -- the
@@ -2609,6 +2666,56 @@ mod boundary_window_tests {
 #[cfg(test)]
 mod client_identity_tests {
     use super::*;
+
+    #[test]
+    fn root_child_identifies_own_frame_even_with_unmarked_wrappers() {
+        let parent = |child| match child {
+            14 => Some(13),
+            13 => Some(12),
+            12 => Some(10),
+            10 => Some(1),
+            _ => None,
+        };
+        assert_eq!(root_child_for(1, 14, parent), Some(10));
+        assert_eq!(root_child_for(1, 10, parent), Some(10));
+        assert_eq!(root_child_for(1, 1, parent), None);
+        assert_eq!(root_child_for(1, 14, |_| None), None);
+        let mut calls = 0;
+        assert_eq!(
+            root_child_for(1, 2, |node| {
+                calls += 1;
+                Some(node + 1)
+            }),
+            None
+        );
+        assert_eq!(
+            calls, 32,
+            "a corrupt chain cannot monopolize the event loop"
+        );
+    }
+
+    #[test]
+    fn own_frame_is_rejected_before_client_fast_paths() {
+        let source = include_str!("x11.rs");
+        let application = source
+            .split("pub(crate) fn application_window_at(")
+            .nth(1)
+            .unwrap()
+            .split("struct ErrorGuard")
+            .next()
+            .unwrap();
+        assert!(application.contains("root_child_for(root, own?"));
+        assert!(application.contains("query_parent(display, xdisplay, child)"));
+        let cover = source
+            .split("fn cover_at(&self, frame: XWindow)")
+            .nth(1)
+            .unwrap()
+            .split("let client = resolve_client(")
+            .next()
+            .unwrap();
+        assert!(cover.contains("if frame == self.own_frame"));
+        assert!(cover.contains("return None;"));
+    }
 
     #[test]
     fn offset_unmarked_wrappers_are_searched_for_the_client() {
