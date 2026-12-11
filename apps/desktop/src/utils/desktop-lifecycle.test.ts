@@ -179,4 +179,22 @@ describe("desktop-lifecycle", () => {
     notifyDesktopResume("manual");
     expect(healthy).toHaveBeenCalledTimes(1);
   });
+
+  it("tracks duplicate callback subscriptions independently across unsubscribes", () => {
+    const shared = vi.fn();
+    const unsubFirst = subscribeToDesktopResume(shared);
+    const unsubSecond = subscribeToDesktopResume(shared);
+
+    notifyDesktopResume("manual");
+    expect(shared).toHaveBeenCalledTimes(2);
+
+    unsubFirst();
+    unsubFirst();
+    notifyDesktopResume("manual");
+    expect(shared).toHaveBeenCalledTimes(3);
+
+    unsubSecond();
+    notifyDesktopResume("manual");
+    expect(shared).toHaveBeenCalledTimes(3);
+  });
 });

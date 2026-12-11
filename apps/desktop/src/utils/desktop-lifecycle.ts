@@ -42,8 +42,9 @@ export type DesktopResumeSource =
 
 export type DesktopResumeListener = (source: DesktopResumeSource) => void;
 
-const listeners = new Set<DesktopResumeListener>();
+const listeners = new Map<number, DesktopResumeListener>();
 
+let nextListenerId = 0;
 let watcherGeneration = 0;
 let unlistenNativeResume: UnlistenFn | null = null;
 let visibilityCleanup: (() => void) | null = null;
@@ -166,7 +167,7 @@ export const notifyDesktopResume = (
   if (source !== "suspend-gap" && suspendTimer !== undefined) {
     scheduleSuspendCheck(watcherGeneration);
   }
-  for (const listener of Array.from(listeners)) {
+  for (const listener of Array.from(listeners.values())) {
     try {
       listener(source);
     } catch (error) {
@@ -184,14 +185,15 @@ export const notifyDesktopResume = (
 export const subscribeToDesktopResume = (
   listener: DesktopResumeListener,
 ): (() => void) => {
+  const listenerId = ++nextListenerId;
   const wasEmpty = listeners.size === 0;
-  listeners.add(listener);
+  listeners.set(listenerId, listener);
   if (wasEmpty) {
     startLifecycleWatchers();
   }
 
   return () => {
-    if (!listeners.delete(listener)) return;
+    if (!listeners.delete(listenerId)) return;
     if (listeners.size === 0) {
       stopLifecycleWatchers();
     }
