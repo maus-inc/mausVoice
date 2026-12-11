@@ -104,8 +104,8 @@ an early return was removed. The return moved into shared layout: Windows'
 returns `None`. `draw_pill` returns on that `None` before painting or registering
 its body hit region. `the_body_frame_pairs_the_plan_with_the_transform_that_built_it`
 checks the shared typing case. This is a source and shared-unit disposition, not
-a native Windows typing-panel test; other findings in this review still need
-individual assessment.
+a native Windows typing-panel test. The individual current-tree assessments for
+all findings in this review are in `pr429-review-6214892814.md`.
 
 ## Additional individually checked findings
 
