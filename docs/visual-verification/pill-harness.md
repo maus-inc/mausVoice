@@ -183,15 +183,17 @@ well as on the hold, so `pressHoldMs` only has to clear the 0.45s long press whe
 the step is testing hold-based arming: a step that travels further than 8px arms
 the drag on its own, which is what `pressHoldMs: 0` relies on. `dwellMs` has to
 clear `EDGE_DWELL`, 0.16s of stillness, or the release lands before the return
-starts. The button is released on the failure path too, so an aborted run cannot
-leave it down.
+starts. On failure the harness attempts to release the button and retries during
+exit if it still tracks a held button. A failed release command cannot confirm the
+button is up; a confirmed release or display shutdown is needed for that guarantee.
 
 A scenario that drives the pointer also wants `"cursor": true`. The capture is
 `x11grab`, whose `-draw_mouse` has to be on for the cursor to be in the frames at
 all, because the cursor is not part of the root window. With it on, the stills
-either side of a release show the closed hand while the button is down and the
-arrow once it is up, which is the cursor rule in two frames and not something a
-unit test can show.
+either side of a release show the closed hand while the button is down. After
+release, the cursor is an open hand over a draggable body and an arrow off it;
+the edge scenario is designed to release off the body. These cursor states are
+visible in the frames and are not something a unit test can show.
 
 ```sh
 node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json

@@ -49,7 +49,7 @@ The distinction the model keeps is the one issue #428 draws. A **monitor** edge 
 
 ### What a boundary query is
 
-A renderer asks one question per poll, not per frame: *what is at this probe, and how much has the pill crossed it?* `window_probe` widens the pill by the approach band on both axes, and the platform adapter returns the single nearest covering window as a `WindowCover`, or `None`. `window_contact` turns that into a `WindowContact`: a depth and a side per axis, where the depth is how far the pill has crossed the line and zero before it touches.
+A renderer asks one question per poll, not per frame: *what window can the pill engage at this probe?* `window_probe` widens the pill on both axes, and the platform adapter returns a covering window as a `WindowCover`, or `None`. `window_contact` turns that into a `WindowContact`: an engagement depth and a side per axis. Depth can be positive before geometric contact, then grows as the pill crosses the line.
 
 The band is `WINDOW_BAND_FRACTION`, 5% of the window's shorter side, floored at `WINDOW_MIN_BAND` 24px so a small utility window still has a usable range, then capped at the pill's extent **on the axis that band governs** so full engagement is reachable at all - a 120x32 pill facing a tall window gets 40px of horizontal band (5% of 800, under its 120px width) and 32px of vertical band (capped by its 32px height). Capping both axes at the pill's smaller side was a defect this document used to describe: it gave the horizontal axis the vertical axis's budget, so a side crossing reached full pressure 8px inside the band it is meant to have. It is measured against the *window* rather than in the edge system's fixed pixels, because a window is usually much smaller than a display.
 
@@ -57,7 +57,7 @@ A window that only reaches the probe is not a boundary. `reaches_pill` asks whet
 
 ### Approach before contact
 
-The depth a contact reports is by construction zero until the pill touches the line, so on its own it could not make a boundary "subtle at a distance". `WINDOW_PROXIMITY_FRACTION` is the half of the band in front of the line over which the far edge starts to feel the pill, worth at most `WINDOW_PROXIMITY_CEIL`, 6% of a full press, at the moment of contact. At first touch that is below the threshold where the silhouette changes shape: the border and ring brighten and the shape only gives way as the pill crosses. That is the line between "aware of the window" and "behaving like a hard edge".
+The engagement depth includes a small approach response before the pill touches the line. `WINDOW_PROXIMITY_FRACTION` is the half of the band in front of the line over which the far edge starts to feel the pill, worth at most `WINDOW_PROXIMITY_CEIL`, 6% of a full press, at the moment of contact. At first touch that is below the threshold where the silhouette changes shape: the border and ring brighten and the shape only gives way as the pill crosses. That is the line between "aware of the window" and "behaving like a hard edge".
 
 `WINDOW_BORDER_LIFT` (0.6) and `WINDOW_CONTACT_RING_PX` (1.5 px at `CONTACT_RING_ALPHA` 0.62) are the two channels that carry the approach, and they are exactly the channels reduced motion keeps - see below.
 
