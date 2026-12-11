@@ -2708,6 +2708,44 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
             state.boundary.borrow().note_measured_origin(cx, cy);
         }
     }
+    state.boundary.borrow().note_origin(cx, cy);
+    // A pill that has been re-homed refuses the old window's shape: the boundary
+    // belonged to the place it used to be, and keeping it painted something the
+    // user is no longer touching.
+    //
+    // Measured against where the pill was when the window was last *read*, not
+    // against the previous frame. Both this check and `note_origin` used to run
+    // every frame, so a drag -- which moves the pill every frame by definition --
+    // looked like a re-home on every frame and reset the contact continuously,
+    // which is why the deformation never survived being dragged along an edge.
+    //
+    // A drag is excluded for the same reason: the pointer's request is *applied*
+    // as the pill's new origin before this runs, so a drag travel of a few pixels
+    // a frame crosses the slop every frame, and the reset then fires on every
+    // frame of a drag along an edge along with the measurement it forces. What the
+    // check is for is a move the renderer did not ask for -- a re-home, a clamp, a
+    // display change -- and a drag is the renderer asking.
+    //
+    // Invalidating the poll is right for a re-home: a pill
+    // that jumped needs the new place measured now, not at the end of an interval.
+    // That is also why a drag must not reach it. Called every frame it would make
+    // the poll due every frame, and each one stamps the origin the last reset
+    // landed on -- a walk of the window stack per frame, for a shape the drag is
+    // already animating.
+    //
+    // The release settle is excluded for the same reason the drag is. After a fling,
+    // `tick_drag_frame` keeps moving the pill while `dragging` is already false, so a
+    // test on `dragging` alone let a settle travel past the slop and reset the boundary
+    // pose mid-ease -- and invalidation makes the next frame run a window
+    // walk to measure a place the pill was about to leave. Every further settle frame
+    // that travelled could repeat it. Nothing about a drop the renderer is animating is
+    // a move nobody asked for.
+    if !drag
+        && !state.drag_motion.borrow().is_settling()
+        && state.boundary.borrow().stale_since_poll()
+    {
+        clear_stale_window_contact(state);
+    }
     // The screen edge is read every frame, not on the poll. It is local arithmetic
     // with no IPC behind it, and it depends on where the pill is *now*: during a
     // drag the pill moves at frame rate, so a shape that only updated on the poll
@@ -2725,7 +2763,6 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
             state.boundary_window.get(),
             screen_edge_contact(window, state, work),
         ));
-    state.boundary.borrow().note_origin(cx, cy);
     // The same position again, with the frame's dt, so the rig can measure how fast the
     // pill is travelling and lean the silhouette into the move. Doing it with the origin
     // it just recorded keeps one definition of "where the pill is" in the frame.
@@ -2747,48 +2784,20 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
         )
     };
     state.boundary.borrow().note_travel(lean_x, lean_y, dt);
-    // A pill that has been re-homed refuses the old window's shape: the boundary
-    // belonged to the place it used to be, and keeping it painted something the
-    // user is no longer touching.
-    //
-    // Measured against where the pill was when the window was last *read*, not
-    // against the previous frame. Both this check and `note_origin` used to run
-    // every frame, so a drag -- which moves the pill every frame by definition --
-    // looked like a re-home on every frame and reset the contact continuously,
-    // which is why the deformation never survived being dragged along an edge.
-    //
-    // A drag is excluded for the same reason: the pointer's request is *applied*
-    // as the pill's new origin before this runs, so a drag travel of a few pixels
-    // a frame crosses the slop every frame, and the reset then fires on every
-    // frame of a drag along an edge along with the measurement it forces. What the
-    // check is for is a move the renderer did not ask for -- a re-home, a clamp, a
-    // display change -- and a drag is the renderer asking.
-    //
-    // The `reset` here invalidates the poll, which is right for a re-home: a pill
-    // that jumped needs the new place measured now, not at the end of an interval.
-    // That is also why a drag must not reach it. Called every frame it would make
-    // the poll due every frame, and each one stamps the origin the last reset
-    // landed on -- a walk of the window stack per frame, for a shape the drag is
-    // already animating.
-    //
-    // The release settle is excluded for the same reason the drag is. After a fling,
-    // `tick_drag_frame` keeps moving the pill while `dragging` is already false, so a
-    // test on `dragging` alone let a settle travel past the slop and reset the boundary
-    // pose mid-ease -- and `reset` invalidates the poll, so the next frame ran a window
-    // walk to measure a place the pill was about to leave. Every further settle frame
-    // that travelled could repeat it. Nothing about a drop the renderer is animating is
-    // a move nobody asked for.
-    if !drag
-        && !state.drag_motion.borrow().is_settling()
-        && state.boundary.borrow().stale_since_poll()
-    {
-        state.boundary.borrow_mut().reset();
-        state.boundary.borrow_mut().invalidate();
-    }
     state
         .boundary
         .borrow_mut()
         .advance(SPRING_STIFFNESS, dt, rm);
+}
+
+/// Forget the sampled window when a re-home invalidates its geometry.
+/// Screen-edge pressure is composed afterwards from this frame's work area.
+fn clear_stale_window_contact(state: &PillState) {
+    state
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
+    state.boundary.borrow_mut().reset();
+    state.boundary.borrow_mut().invalidate();
 }
 
 /// How far the pill is pressed into an exposed monitor edge.
@@ -4401,6 +4410,50 @@ mod painted_deformation_tests {
                 ),
                 should_click,
                 "release decision for {arm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rehome_forgets_the_window_but_keeps_the_current_screen_edge() {
+        with_gtk(rehome_forgets_the_window_but_keeps_the_current_screen_edge_on_owner);
+    }
+
+    fn rehome_forgets_the_window_but_keeps_the_current_screen_edge_on_owner() {
+        use rust_pill_shared::boundary::{compose_contact, EdgeContact, WindowContact};
+        let state = initial_state(Backend::X11, None);
+        let old = WindowContact::on_axes(0.8, 0.0);
+        state.boundary_window.set(old);
+        state.boundary.borrow().note_poll(10.0);
+        state.boundary.borrow_mut().set_target(old);
+        state
+            .boundary
+            .borrow_mut()
+            .advance(SPRING_STIFFNESS, 0.016, true);
+
+        clear_stale_window_contact(&state);
+        assert_eq!(state.boundary_window.get(), WindowContact::NONE);
+        assert!(
+            state.boundary.borrow().is_due(10.01),
+            "re-home must force a new poll"
+        );
+        let edge = EdgeContact {
+            depth_max_y: 0.6,
+            ..EdgeContact::NONE
+        };
+        // The production frame composes after clearing; its source contract checks
+        // that ordering. Test the resulting target with the real shared rig.
+        for _ in 0..2 {
+            let target = compose_contact(state.boundary_window.get(), edge);
+            state.boundary.borrow_mut().set_target(target);
+            let painted = state
+                .boundary
+                .borrow_mut()
+                .advance(SPRING_STIFFNESS, 0.016, true);
+            assert_eq!(painted.depth_x, 0.0, "the old window must not reappear");
+            assert_eq!(
+                painted.depth_y, 0.6,
+                "the live screen edge must survive the reset"
             );
         }
     }

@@ -5844,17 +5844,23 @@ describe("native gesture adapter contracts", () => {
         /!(?:drag|state\.dragging\.get\(\))[\s\S]{0,200}?state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
         `${name} re-homes during a drag, which would reset the contact every frame`,
       );
-      // And the stale contact is dropped with it, or the next frame paints the old
-      // place's depth on the new one. The two backends that cache it in
-      // `boundary_window` clear it between the reset and the next poll; GTK derives
-      // the contact inside the gate and never caches it, so its reset is the whole
-      // measurement and there is nothing left to clear.
+      // Every backend caches the window half. Resetting only the rig leaves the
+      // old value able to repopulate it when the next poll has no measurement.
       if (name === "GTK") {
-        assert.match(
-          text,
-          /stale_since_poll\(\)[\s\S]{0,200}?\.reset\(\)[\s\S]{0,200}?\.invalidate\(\)/,
-          `${name} re-homes without resetting and invalidating the contact`,
+        const frame = codeOf("gtkPill", "fn tick_crossing_frame(");
+        const reset = frame.indexOf("clear_stale_window_contact(state)");
+        const compose = frame.indexOf("set_target(");
+        assert.ok(
+          reset > frame.indexOf("stale_since_poll()") && reset < compose,
+          "GTK must clear a stale window before composing the live screen edge",
         );
+        const clear = codeOf("gtkPill", "fn clear_stale_window_contact(");
+        assert.match(
+          clear,
+          /boundary_window\.set\(rust_pill_shared::boundary::WindowContact::NONE\)/,
+        );
+        assert.match(clear, /\.reset\(\)/);
+        assert.match(clear, /\.invalidate\(\)/);
       } else {
         assert.match(
           text,
