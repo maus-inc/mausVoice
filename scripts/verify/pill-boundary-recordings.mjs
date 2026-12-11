@@ -346,11 +346,6 @@ const imageBlock = (indices) => {
   return Buffer.concat([header, imageData(indices)]);
 };
 
-/**
- * A 256-entry colour table, a global one, and the two loops the pill's motion
- * needs. Written by hand rather than through a library so a re-record is one
- * script and no additional dependency in the workspace.
- */
 /** Quantize cumulative source time, not each frame independently. */
 export const captureDelays = (count, stride, fps = 60) =>
   Array.from(
@@ -360,6 +355,11 @@ export const captureDelays = (count, stride, fps = 60) =>
       Math.round((index * stride * 100) / fps),
   );
 
+/**
+ * A 256-entry colour table, a global one, and the two loops the pill's motion
+ * needs. Written by hand rather than through a library so a re-record is one
+ * script and no additional dependency in the workspace.
+ */
 export const encodeGif = (frames, { delay = 3, delays } = {}) => {
   const parts = [];
   parts.push(Buffer.from("GIF89a"));
