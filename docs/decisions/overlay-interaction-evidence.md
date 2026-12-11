@@ -1038,3 +1038,9 @@ shows adding and removing a row, then Tab and Shift+Tab returning to Add languag
 Its sampled frames and subtitle strip were inspected; click-position, caption OCR,
 motion and smoothness validation passed. No settings were saved and native
 shortcut capture or persistence were not tested.
+
+In a separate preview pass at the same two sizes and verified schemes, End in
+Language 2's open menu reached Cantonese and Enter selected it. Focus returned
+to that select; Escape then closed the dialog and returned focus to the opener.
+The change was not saved, and this does not test native language recognition or
+persistence.
