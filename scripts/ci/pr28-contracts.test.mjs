@@ -5786,6 +5786,28 @@ describe("native gesture adapter contracts", () => {
     assert.match(tick, /note_origin\(origin_x, origin_y\)/);
   });
 
+  it("treats a live zero-pressure edge sample as a sample on native adapters", () => {
+    for (const [name, marker] of [
+      ["windowsPill", "fn tick_crossing("],
+      ["macApp", "fn tick_spatial_feedback("],
+    ]) {
+      assert.match(
+        codeOf(name, marker),
+        /select_edge_contact\(\s*state\.dragging\.get\(\)\.then\(\|\| state\.drag_edge_contact\.get\(\)\)/,
+        `${name}: live zero pressure must not fall back to the parked geometry`,
+      );
+    }
+    for (const name of ["macApp", "windowsPill"]) {
+      for (const marker of ["fn arm_drag(", "fn end_drag("]) {
+        assert.match(
+          codeOf(name, marker),
+          /drag_edge_contact\.set\(rust_pill_shared::boundary::EdgeContact::NONE\)/,
+          `${name} ${marker}: a previous sample must not survive a gesture boundary`,
+        );
+      }
+    }
+  });
+
   it("uses the held-request ownership guard when measuring a GTK screen edge", () => {
     assert.match(
       codeOf("gtkPill", "fn screen_edge_contact("),

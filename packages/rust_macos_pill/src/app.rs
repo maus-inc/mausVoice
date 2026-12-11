@@ -1611,9 +1611,9 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
 /// release would pin hover open until the next click.
 /// Ends the gesture and tears down any active drag.
 ///
-/// Persists the dropped window position when a drag was in progress, then
-/// clears the drag and gesture flags, so a missed `mouseUp:` caught by the
-/// frame-tick backstop does not strand the pill at its old position.
+/// Starts release settling when a drag was in progress, then clears the gesture
+/// flags. The settled frame persists the drop, including when the frame-tick
+/// backstop catches a missed `mouseUp:`.
 fn end_drag(state: &PillState, _window: id, now: f64) {
     // Record the armed state before anything clears it. The release backstop runs on a
     // timer and can reach here before AppKit dispatches `mouseUp:`; a release that then
@@ -1627,6 +1627,9 @@ fn end_drag(state: &PillState, _window: id, now: f64) {
         state.drag_motion.borrow_mut().end_drag(now);
     }
     state.dragging.set(false);
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
@@ -2574,19 +2577,12 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
         // version measured from the pointer's request rather than from the eased
         // origin. Outside a drag nothing is being pressed, so the applied rectangle is
         // the right -- and only -- answer.
-        // Only while the gesture is live. `dragging` is cleared by `end_drag` and
-        // by every cancellation, and the sample is not, so reading it
-        // unconditionally kept the held pressure alive after the hand was up.
-        let pressed = if state.dragging.get() {
-            state.drag_edge_contact.get()
-        } else {
-            rust_pill_shared::boundary::EdgeContact::NONE
-        };
-        if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
-            edge_pressure_for(pill_rect, work, state.parked_edge_mask.get())
-        } else {
-            pressed
-        }
+        // A zero-pressure held sample is still a live sample. Only an absent
+        // gesture falls back to the parked geometry.
+        rust_pill_shared::boundary::select_edge_contact(
+            state.dragging.get().then(|| state.drag_edge_contact.get()),
+            || edge_pressure_for(pill_rect, work, state.parked_edge_mask.get()),
+        )
     };
     state
         .boundary
@@ -3000,6 +2996,10 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
 /// the pushing hand that crosses the drag slop. One function means the two
 /// cannot disagree about what arming a drag does.
 fn arm_drag(state: &PillState, window: id) {
+    // The first frame may not find a placement; never reuse the previous gesture's press.
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     // Enter drag mode directly (skip balloon pop for snappy interaction).
@@ -3523,9 +3523,9 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
     });
     // The pointer's request, before the clamp and the ease had their say. Screen-edge
     // pressure is the travel the boundary refused, and the applied origin cannot
-    // report it: the ease is clamped at the resting line, so the window stops moving
-    // while the hand keeps pushing and a measurement of the window reads zero at full
-    // press. Measured here, where the work area and the request are the same space.
+    // report it: the position-dependent map resists part of the requested travel,
+    // so an applied-window measurement understates the press. Measured here, where
+    // the work area and the request are in the same space.
     state.drag_requested.set(output.requested);
     // Masked by the same edges the clamp obeys, so a press the drag is allowed to
     // carry across a shared monitor seam is not reported as travel the edge

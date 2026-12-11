@@ -1177,6 +1177,15 @@ impl EdgeContact {
     }
 }
 
+/// A live drag sample is authoritative even when its pressure is zero.
+/// Only a missing live gesture may fall back to the parked geometry.
+pub fn select_edge_contact(
+    held: Option<EdgeContact>,
+    parked: impl FnOnce() -> EdgeContact,
+) -> EdgeContact {
+    held.unwrap_or_else(parked)
+}
+
 /// Pressure against one axis of a work area, from the pill's centre.
 ///
 /// The arithmetic every adapter needs, kept here so the three platforms cannot
@@ -3406,6 +3415,23 @@ mod tests {
             work_area_pressure((960.0, 520.0), half, work, 0.0),
             EdgeContact::NONE
         );
+    }
+
+    #[test]
+    fn a_live_zero_pressure_sample_is_not_a_missing_sample() {
+        let parked = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
+        let held = EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, 0.0);
+        assert_eq!(
+            select_edge_contact(Some(EdgeContact::NONE), || parked),
+            EdgeContact::NONE
+        );
+        assert_eq!(
+            select_edge_contact(Some(held), || panic!(
+                "live sample must not read parked geometry"
+            )),
+            held
+        );
+        assert_eq!(select_edge_contact(None, || parked), parked);
     }
 
     #[test]

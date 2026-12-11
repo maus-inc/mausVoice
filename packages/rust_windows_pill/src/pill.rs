@@ -3707,23 +3707,16 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     }
     // While a drag is live the pressure comes from the drag frame's own measurement,
     // which is taken from the pointer's request before the clamp and the ease moved
-    // the window. Measuring the applied rectangle here reads zero at full press: the
-    // ease is clamped at the resting line, so the window stops moving while the hand
-    // keeps pushing. Outside a drag nothing is being pressed, so the applied
-    // rectangle is the right answer.
+    // the window. The edge map resists part of the requested travel, so the applied
+    // rectangle understates the hand's pressure. Outside a drag, the applied
+    // rectangle is the available parked measurement.
     // Only while the gesture is live: `dragging` is cleared by `end_drag`, and
     // the release settle that follows has no pointer request to re-measure from,
     // so the sample is the held pressure and nothing else.
-    let pressed = if state.dragging.get() {
-        state.drag_edge_contact.get()
-    } else {
-        rust_pill_shared::boundary::EdgeContact::NONE
-    };
-    let edge = if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
-        edge_pressure_for(pill_rect, work_rect, state.parked_edge_mask.get())
-    } else {
-        pressed
-    };
+    let edge = rust_pill_shared::boundary::select_edge_contact(
+        state.dragging.get().then(|| state.drag_edge_contact.get()),
+        || edge_pressure_for(pill_rect, work_rect, state.parked_edge_mask.get()),
+    );
     // The origin every frame records, and the re-home test that reads it. Both come
     // after the poll gate, which is the order that works: the gate decides what this
     // frame measures, and the re-home decides whether the last measurement still
@@ -4267,6 +4260,10 @@ fn tick_long_press(state: &PillState, dt: f64) {
 /// the pushing hand that crosses the drag slop. One function means the two
 /// cannot disagree about what arming a drag does.
 fn arm_drag(hwnd: HWND, state: &PillState) {
+    // A failed first placement must not reuse the preceding gesture's sample.
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     // Enter drag mode directly (skip balloon pop for snappy interaction).
