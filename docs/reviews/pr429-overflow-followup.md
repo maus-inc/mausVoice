@@ -111,8 +111,19 @@ An implicit re-grab during release settling inside the exposed-edge band applies
 `drag_point` again to the current displayed origin. Since the edge map is not
 idempotent, the first held frame can shift even though the pointer has not moved.
 `an_implicit_regrab_interrupts_settle_and_tracks_the_relatched_offset` currently
-characterizes this remapping rather than proving a jump-free edge re-grab. This
-needs a design and regression test; the passing suite does not close it.
+characterizes this remapping rather than proving a jump-free edge re-grab.
+
+Temporary discriminating tests also reproduced the defect in explicit arming and
+in the press path used by the adapters: `interrupt_settle()` followed by
+`begin_drag()` and a stationary pointer. Each shifted the x origin from
+6.4577465695 to 7.6341163300. These red experiments were restored, not committed
+as passing tests. GTK X11 arms lazily with a zero placeholder origin, so a fix that
+uses the arm origin must also handle its actual root-space position and the
+`UNAPPLIED_ORIGIN` sentinel. A simple inverse-map offset preserves the first frame
+but changes the grab point in free space; a gesture-dependent correction would
+also change the current single position-map contract. A fix needs tests for first
+movement, release, all edges, open seams and platform origin handling, not merely
+a one-frame bypass. The passing suite does not close this finding.
 
 ## Unresolved held-cursor policy
 
