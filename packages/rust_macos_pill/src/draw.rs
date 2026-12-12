@@ -864,9 +864,15 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
         // rectangle rather than the laid-out one.
+        let token = match button {
+            BannerButton::Action => state.flash_action.borrow().clone(),
+            BannerButton::Reject => state.flash_reject_action.borrow().clone(),
+        };
+        let Some(token) = token else { continue };
+        let generation = state.flash_generation.get();
         let action = match button {
-            BannerButton::Action => ClickAction::FlashAction,
-            BannerButton::Reject => ClickAction::FlashReject,
+            BannerButton::Action => ClickAction::FlashAction { token, generation },
+            BannerButton::Reject => ClickAction::FlashReject { token, generation },
         };
         register_scaled_click(
             state, rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale, action,

@@ -1277,6 +1277,10 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
             reject_action,
             reject_action_label,
         } => {
+            ctx.state
+                .flash_generation
+                .set(ctx.state.flash_generation.get().wrapping_add(1));
+            ctx.state.stale.set(true);
             *ctx.state.flash_message.borrow_mut() = message;
             ctx.state
                 .flash_is_error
@@ -2020,6 +2024,10 @@ fn update_hover(view: id, ctx: &AppContext) {
 
 fn clear_flash(state: &PillState) {
     rust_pill_shared::flash_banner::FlashHost::clear_flash(state);
+    state
+        .flash_generation
+        .set(state.flash_generation.get().wrapping_add(1));
+    state.stale.set(true);
 }
 
 fn ns_rect_to_monitor_rect(frame: NSRect) -> rust_pill_shared::edge::MonitorRect {
@@ -4386,6 +4394,7 @@ unsafe fn setup(
         cancel_velocity: Cell::new(0.0),
         flash_message: RefCell::new(String::new()),
         flash_visible: Cell::new(false),
+        flash_generation: Cell::new(0),
         flash_t: Cell::new(0.0),
         flash_velocity: Cell::new(0.0),
         flash_timer: Cell::new(0.0),

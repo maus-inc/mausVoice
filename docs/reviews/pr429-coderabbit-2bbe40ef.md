@@ -131,7 +131,7 @@ contract rejected removing the click guard; macOS submit tests for stale text an
 failed delivery compile under arm64 all-target Clippy, but could not run here.
 AppKit draw callbacks are not compositor presentation acknowledgements: partial
 clipping, field-editor focus and native event/presentation timing remain unverified.
-Toast replacement ownership is a separate, still-open path.
+A separate toast fix stamps the drawn action token and local generation on each button and refuses a mismatched replacement, even when it reuses a token. The shared policy test rejected removing the generation check, and a source contract rejected bypassing it; native toast timing remains unverified.
 
 ## Local continuation checks
 

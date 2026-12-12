@@ -4538,6 +4538,37 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("binds macOS toast actions to the drawn token and generation", () => {
+    const message = rustBody("macApp", "fn apply_message(");
+    assert.match(
+      message,
+      /InMessage::Toast\s*\{[\s\S]*?flash_generation\.set\(ctx\.state\.flash_generation\.get\(\)\.wrapping_add\(1\)\)/,
+    );
+    assert.match(
+      rustBody("macApp", "fn clear_flash("),
+      /flash_generation\.set\(state\.flash_generation\.get\(\)\.wrapping_add\(1\)\)/,
+    );
+    const draw = rustBody("macDraw", "fn draw_flash_message(");
+    assert.match(draw, /state\.flash_generation\.get\(\)/);
+    assert.match(
+      draw,
+      /ClickAction::FlashAction\s*\{\s*token,\s*generation\s*\}/,
+    );
+    assert.match(
+      draw,
+      /ClickAction::FlashReject\s*\{\s*token,\s*generation\s*\}/,
+    );
+    const dismiss = rustBody("macInput", "fn dismiss_flash(");
+    assert.match(
+      dismiss,
+      /if\s*!rust_pill_shared::flash_banner::is_current_action\([\s\S]*?\)\s*\{\s*return\s*;/,
+    );
+    assert.match(
+      dismiss,
+      /drop\(current\)[\s\S]*?flash_banner::dismiss_flash\(/,
+    );
+  });
+
   it("binds Windows panel input and the native editor to the accepted owner and frame", () => {
     const change = codeOf("windowsPill", "fn on_assistant_state(");
     assert.match(change, /let previous_owner = state\.panel_identity\(\)/);

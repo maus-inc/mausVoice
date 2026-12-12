@@ -29,8 +29,14 @@ pub(crate) enum ClickAction {
     ReviewEdit(String),
     ReviewCancel(String),
     SendButton,
-    FlashAction,
-    FlashReject,
+    FlashAction {
+        token: String,
+        generation: u64,
+    },
+    FlashReject {
+        token: String,
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +176,8 @@ pub(crate) struct PillState {
     // Flash message / toast
     pub(crate) flash_message: RefCell<String>,
     pub(crate) flash_visible: Cell<bool>,
+    /// Distinguishes replacement toasts, including those reusing an action token.
+    pub(crate) flash_generation: Cell<u64>,
     pub(crate) flash_t: Cell<f64>,
     pub(crate) flash_velocity: Cell<f64>,
     pub(crate) flash_timer: Cell<f64>,

@@ -101,7 +101,7 @@ fn has_flash_action_at(state: &PillState, x: f64, y: f64) -> bool {
     regions.iter().any(|r| {
         matches!(
             r.action,
-            ClickAction::FlashAction | ClickAction::FlashReject
+            ClickAction::FlashAction { .. } | ClickAction::FlashReject { .. }
         ) && r.contains(x, y)
     })
 }
@@ -292,7 +292,21 @@ fn submit_send_button(state: &PillState) {
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) {
+    let current = if reject {
+        state.flash_reject_action.borrow()
+    } else {
+        state.flash_action.borrow()
+    };
+    if !rust_pill_shared::flash_banner::is_current_action(
+        generation,
+        state.flash_generation.get(),
+        token,
+        current.as_deref(),
+    ) {
+        return;
+    }
+    drop(current);
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -359,8 +373,12 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+        ClickAction::FlashAction { token, generation } => {
+            dismiss_flash(state, token, *generation, false)
+        }
+        ClickAction::FlashReject { token, generation } => {
+            dismiss_flash(state, token, *generation, true)
+        }
     }
 }
 
