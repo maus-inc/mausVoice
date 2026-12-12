@@ -1503,3 +1503,26 @@ an invalid invite, the inline error and editing to clear it; it passed motion,
 caption OCR and click-position checks, and its sampled frames were inspected.
 It does not show a successful real pairing. Other global notifications can still
 overlap dialogs.
+
+## Manual trusted-device save failure
+
+A Chromium preview fixture injected a failed manual trusted-device write. At
+800 × 600, the error toast intercepted Save's center in both verified schemes;
+at 360 × 380 the center remained hit-testable for the short synthetic error.
+The failure now appears as an alert inside the form, leaving Save focused and
+hit-testable. It tells the user to check trusted devices because the multi-step
+edit can fail after an earlier write has already succeeded. Editing clears the
+message. It does not report the raw error, which could contain sensitive device
+or connection details.
+
+The [before and after screenshots](../assets/437-manual-pair-error/) cover both
+schemes and sizes. The dark short after and wider before/after and the light
+wider after were visually inspected; hit-testing was repeated after the final
+refactor. A deferred component test checks retained draft and focus, no duplicate
+global notification, editing, and retry; its alert assertion failed on the old
+implementation. The [recording](../assets/437-manual-pair-error/simulated-failure.gif)
+uses an injected failure and synthetic form values, and passed motion, caption
+OCR and click-position validation; its sampled frames and final still were
+inspected. These fixtures do not prove native persistence, recovery from a
+partially completed rename, actual device communication, or screen-reader output.
+Other global notifications can still overlap dialogs.

@@ -240,6 +240,7 @@
   "could_not_copy_the_reviewed_text_the_review_remains_open_so": "검토한 텍스트를 복사하지 못했습니다. 다시 시도할 수 있도록 검토 화면을 열어 둡니다.",
   "could_not_copy_transcript_try_again": "전사 내용을 복사할 수 없습니다. 다시 시도할까요?",
   "could_not_dismiss_this_notice_right_now_try_again": "지금은 이 알림을 닫을 수 없습니다. 다시 시도하세요.",
+  "could_not_finish_saving_check_your_trusted_devices_before_tr": "저장을 완료하지 못했습니다. 다시 시도하기 전에 신뢰할 수 있는 기기를 확인하세요.",
   "could_not_import_your_voquill_data": "Voquill 데이터를 가져올 수 없습니다",
   "could_not_load_provider_settings": "제공업체 설정을 불러올 수 없습니다.",
   "could_not_load_shortcuts": "단축키를 불러올 수 없습니다",

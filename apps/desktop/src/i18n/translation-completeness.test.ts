@@ -263,10 +263,14 @@ describe("i18n catalogs", () => {
     "translates the pairing failure guidance in %s",
     (locale) => {
       const locales = loadLocales();
-      const key = "could_not_pair_check_the_invite_and_receiver_then_try_again";
-      expect(locales[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy();
-      if (locale !== "en")
-        expect(locales[locale][key]).not.toBe(locales.en[key]);
+      for (const key of [
+        "could_not_pair_check_the_invite_and_receiver_then_try_again",
+        "could_not_finish_saving_check_your_trusted_devices_before_tr",
+      ]) {
+        expect(locales[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy();
+        if (locale !== "en")
+          expect(locales[locale][key]).not.toBe(locales.en[key]);
+      }
     },
   );
 

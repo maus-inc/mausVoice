@@ -225,6 +225,7 @@ it("blocks duplicate manual saves and dismissal until a failed write can be retr
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    const notificationsBeforeFailure = getAppState().snackbarCounter;
     await act(async () => {
       rejectWrite?.(new Error("write failed"));
       await Promise.resolve();
@@ -233,6 +234,16 @@ it("blocks duplicate manual saves and dismissal until a failed write can be retr
     expect(document.activeElement).toBe(save);
     expect(save.getAttribute("aria-disabled")).toBeNull();
     expect(inputs[0].disabled).toBe(false);
+    expect(pair.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not finish saving. Check your trusted devices before trying again.",
+    );
+    expect(pair.textContent).not.toContain("write failed");
+    expect(getAppState().snackbarCounter).toBe(notificationsBeforeFailure);
+    act(() => {
+      setter.call(inputs[0], "Corrected device");
+      inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(pair.querySelector('[role="alert"]')).toBeNull();
     write.mockImplementationOnce(async (device) => device);
     await act(async () => {
       save.click();

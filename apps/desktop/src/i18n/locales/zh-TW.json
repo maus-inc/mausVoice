@@ -240,6 +240,7 @@
   "could_not_copy_the_reviewed_text_the_review_remains_open_so": "無法複製已審閱的文字。審閱畫面會保持開啟，方便您重試。",
   "could_not_copy_transcript_try_again": "無法複製文字稿。要再試一次嗎？",
   "could_not_dismiss_this_notice_right_now_try_again": "目前無法關閉此通知，請再試一次。",
+  "could_not_finish_saving_check_your_trusted_devices_before_tr": "無法完成儲存。請在重試前檢查您的受信任裝置。",
   "could_not_import_your_voquill_data": "無法匯入您的 Voquill 資料",
   "could_not_load_provider_settings": "無法載入供應商設定。",
   "could_not_load_shortcuts": "無法載入快捷鍵",

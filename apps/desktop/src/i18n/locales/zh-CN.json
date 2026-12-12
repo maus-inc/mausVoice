@@ -240,6 +240,7 @@
   "could_not_copy_the_reviewed_text_the_review_remains_open_so": "无法复制已审核的文本。审核界面会保持打开，方便你重试。",
   "could_not_copy_transcript_try_again": "无法复制转录文本。要重试吗？",
   "could_not_dismiss_this_notice_right_now_try_again": "目前无法关闭此通知，请重试。",
+  "could_not_finish_saving_check_your_trusted_devices_before_tr": "无法完成保存。重试前请检查您的受信任设备。",
   "could_not_import_your_voquill_data": "无法导入你的 Voquill 数据",
   "could_not_load_provider_settings": "无法加载提供商设置。",
   "could_not_load_shortcuts": "无法加载快捷键",

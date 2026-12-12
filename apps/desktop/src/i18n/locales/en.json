@@ -240,6 +240,7 @@
   "could_not_copy_the_reviewed_text_the_review_remains_open_so": "Could not copy the reviewed text. The review remains open so you can retry.",
   "could_not_copy_transcript_try_again": "Could not copy transcript. Try again?",
   "could_not_dismiss_this_notice_right_now_try_again": "Could not dismiss this notice right now. Try again.",
+  "could_not_finish_saving_check_your_trusted_devices_before_tr": "Could not finish saving. Check your trusted devices before trying again.",
   "could_not_import_your_voquill_data": "Could not import your Voquill data",
   "could_not_load_provider_settings": "Could not load provider settings.",
   "could_not_load_shortcuts": "Could not load shortcuts",

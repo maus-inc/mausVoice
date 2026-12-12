@@ -21,6 +21,7 @@ import type {
 } from "@maus-inc/types";
 import {
   ChangeEvent,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -247,6 +248,52 @@ const RemoteTargetDetails = ({
   );
 };
 
+const PairDeviceFeedback = ({
+  validationError,
+  saveError,
+  role,
+  errorRef,
+}: {
+  validationError: boolean;
+  saveError: boolean;
+  role: RemoteDeviceRole;
+  errorRef: RefObject<HTMLDivElement | null>;
+}) => {
+  if (saveError) {
+    return (
+      <Alert ref={errorRef} severity="error">
+        <FormattedMessage defaultMessage="Could not finish saving. Check your trusted devices before trying again." />
+      </Alert>
+    );
+  }
+  if (!validationError) return null;
+  return (
+    <Alert ref={errorRef} severity="error">
+      {role === "receiver" ? (
+        <FormattedMessage defaultMessage="Name, device ID, receiver address, and shared secret are required." />
+      ) : (
+        <FormattedMessage defaultMessage="Name, device ID, and shared secret are required." />
+      )}
+    </Alert>
+  );
+};
+
+const usePairFeedbackReveal = (
+  validationError: boolean,
+  saveError: boolean,
+) => {
+  const errorRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (saveError) revealFeedback(contentRef.current, errorRef.current);
+  }, [saveError]);
+  useEffect(() => {
+    if (validationError)
+      errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [validationError]);
+  return { errorRef, contentRef };
+};
+
 const PairDeviceDialog = ({
   open,
   editingDeviceId,
@@ -254,6 +301,7 @@ const PairDeviceDialog = ({
   addressLabel,
   addressHelperText,
   validationError,
+  saveError,
   saving,
   onChange,
   onSave,
@@ -265,17 +313,17 @@ const PairDeviceDialog = ({
   addressLabel: string;
   addressHelperText: string;
   validationError: boolean;
+  saveError: boolean;
   saving: boolean;
   onChange: (patch: Partial<PairForm>) => void;
   onSave: () => void;
   onClose: () => void;
 }) => {
   const intl = useIntl();
-  const errorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (validationError)
-      errorRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [validationError]);
+  const { contentRef, errorRef } = usePairFeedbackReveal(
+    validationError,
+    saveError,
+  );
   return (
     <Dialog
       open={open}
@@ -291,7 +339,7 @@ const PairDeviceDialog = ({
           <FormattedMessage defaultMessage="Add trusted device" />
         )}
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent ref={contentRef} dividers>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
           <TextField
             label={intl.formatMessage({ defaultMessage: "Device name" })}
@@ -364,15 +412,12 @@ const PairDeviceDialog = ({
             fullWidth
             disabled={saving}
           />
-          {validationError && (
-            <Alert ref={errorRef} severity="error">
-              {form.role === "receiver" ? (
-                <FormattedMessage defaultMessage="Name, device ID, receiver address, and shared secret are required." />
-              ) : (
-                <FormattedMessage defaultMessage="Name, device ID, and shared secret are required." />
-              )}
-            </Alert>
-          )}
+          <PairDeviceFeedback
+            validationError={validationError}
+            saveError={saveError}
+            role={form.role}
+            errorRef={errorRef}
+          />
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -880,6 +925,7 @@ type PairDialogState = {
   addressLabel: string;
   addressHelperText: string;
   validationError: boolean;
+  saveError: boolean;
   saving: boolean;
   openPairDialog: (device?: PairedRemoteDevice) => void;
   closePairDialog: () => void;
@@ -897,15 +943,18 @@ const usePairDialogState = (
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
   const [form, setForm] = useState<PairForm>(DEFAULT_PAIR_FORM);
   const [validationError, setValidationError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
   const updatePairForm = (patch: Partial<PairForm>) => {
+    setSaveError(false);
     setForm((prev) => ({ ...prev, ...patch }));
   };
 
   const openPairDialog = (device?: PairedRemoteDevice) => {
     setValidationError(false);
+    setSaveError(false);
     setEditingDeviceId(device?.id ?? null);
     setForm(
       device
@@ -924,6 +973,7 @@ const usePairDialogState = (
 
   const resetPairDialog = () => {
     setValidationError(false);
+    setSaveError(false);
     setPairDialogOpen(false);
     setEditingDeviceId(null);
     setForm(DEFAULT_PAIR_FORM);
@@ -936,6 +986,7 @@ const usePairDialogState = (
   const handleSaveManualPair = async () => {
     if (savingRef.current) return;
     const normalized = normalizePairForm(form);
+    setSaveError(false);
     if (!normalized) {
       setValidationError(true);
       return;
@@ -1005,8 +1056,8 @@ const usePairDialogState = (
         }
       }
       resetPairDialog();
-    } catch (error) {
-      showErrorSnackbar(error);
+    } catch {
+      setSaveError(true);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1035,6 +1086,7 @@ const usePairDialogState = (
     addressLabel,
     addressHelperText,
     validationError,
+    saveError,
     saving,
     openPairDialog,
     closePairDialog,
@@ -1499,6 +1551,7 @@ export const MultiDeviceDialog = () => {
         addressLabel={pair.addressLabel}
         addressHelperText={pair.addressHelperText}
         validationError={pair.validationError}
+        saveError={pair.saveError}
         saving={pair.saving}
         onChange={pair.updatePairForm}
         onSave={() => void pair.handleSaveManualPair()}
