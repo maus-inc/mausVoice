@@ -57,29 +57,22 @@ layout; the contact is a property of what the pill is touching, so it anchors to
 edge.
 
 The renderers push no extra surface transform around the **body** for a window contact:
-the body rectangle already carries that deformation. `paint_pill_attached` transforms
-attached overlays instead, so it is not a no-op; confusing the two passes could delete
-the overlay transform or scale the body twice.
+the body rectangle already carries that deformation. The long-press ring still uses
+`paint_pill_attached` to map its laid-out box to the painted body's bounds. That affine
+map does not reproduce a non-affine dent or lean, so the ring remains an open visual
+finding, including its progress and pulse halos.
 
-What it still applies is a transform, and this paragraph used to say it applied only the
-**monitor seam**. That was wrong at this head, and wrong in the direction that gets code
-deleted: `outline_follows_body` maps the laid-out rectangle onto `frame.body` on *both*
-axes, and `frame.body` is the deformed rectangle, so the attached outline is also translated
-and scaled with the box. This affine map does not reproduce the sampled silhouette's
-dent or lean; the ring and flash can still diverge from the painted contour.
+The blue success flash now follows the body's sampled contour during a dent or lean:
+its border and glow are outsets along that contour's local normals. It is painted without
+the box transform, because the contour already carries the seam and window deformation.
+When the contour is not deformed, the flash keeps the previous box-mapped rounded path,
+so the resting appearance and seam-only behavior stay unchanged. The local-normal
+outset is a sampled approximation, not proof of a pixel-perfect offset, and the
+transition and native compositor output still need visual verification.
 
-The two transforms answer different questions and both are needed. The seam push, applied
-about the laid-out centre, is what lets a pill straddling two displays carry its outline
-across the seam. The body mapping keeps the outline's centre and scale on the body
-rectangle rather than the rectangle the layout asked for; it does not guarantee a
-constant gap to the non-affine contour.
-Because `outline_follows_body` returns exactly `(1, 1, laid centre)` when the body equals
-the layout, an undeformed pill takes the early return and the closure runs untransformed --
-which is the sentence that used to be the whole story, and is now only the common case.
-
-A future renderer change that reads "attached is reduced to calling its closure" and
-removes either push would break something visible: the seam push, every pill straddling
-two displays; the body mapping, every pill pressed against a window.
+For overlays that still use it, `outline_follows_body` maps the laid-out rectangle onto
+`frame.body` on both axes. Removing that mapping would detach the ring from its body box;
+applying it to the body or the contour-following flash would apply deformation twice.
 
 ## Consequences
 

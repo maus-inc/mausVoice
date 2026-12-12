@@ -277,6 +277,7 @@ fn building_the_body_plan_does_not_touch_the_allocator() {
             // contour would be caught here rather than in production.
             sink += plan.outline.points().len() as f64;
             sink += plan.outline.inset(0.5).bounds().2;
+            sink += plan.outline.outset(3.5).bounds().2;
             plan.outline.for_each_segment(|_, _| {});
         }
     });

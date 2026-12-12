@@ -48,9 +48,18 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     draw_pill(gfx, state, ww, wh);
 
     if state.flash_blue_active.get() {
-        paint_pill_attached(gfx, state, ww, wh, |gfx| {
-            draw_flash_blue(gfx, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.has_deformed_contour()) {
+            draw_flash_blue(gfx, state, ww, wh, Some(&plan.outline));
+        } else {
+            paint_pill_attached(gfx, state, ww, wh, |gfx| {
+                draw_flash_blue(gfx, state, ww, wh, None);
+            });
+        }
     }
 
     if state.assistant_active.get() {
@@ -1117,7 +1126,13 @@ fn draw_flame(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
 
 // ── Flash blue border ────────────────────────────────────────────
 
-fn draw_flash_blue(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
+fn draw_flash_blue(
+    gfx: &mut Gfx,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    outline: Option<&rust_pill_shared::contour::Contour>,
+) {
     let elapsed = state.flash_blue_elapsed.get();
     if elapsed <= 0.0 || elapsed >= FLASH_BLUE_DURATION {
         return;
@@ -1125,6 +1140,22 @@ fn draw_flash_blue(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let t = elapsed / FLASH_BLUE_DURATION;
     let alpha = (t * std::f64::consts::PI).sin().max(0.0);
     if alpha < 0.01 {
+        return;
+    }
+
+    if let Some(outline) = outline {
+        let (gr, gg, gb) = FLASH_BLUE_GLOW_COLOR;
+        gfx.stroke_contour(
+            &outline.outset(FLASH_BLUE_INSET + 1.5),
+            [gr, gg, gb, 0.35 * alpha],
+            FLASH_BLUE_BORDER_WIDTH + 2.0,
+        );
+        let (r, g, b) = FLASH_BLUE_COLOR;
+        gfx.stroke_contour(
+            &outline.outset(FLASH_BLUE_INSET),
+            [r, g, b, alpha],
+            FLASH_BLUE_BORDER_WIDTH,
+        );
         return;
     }
 

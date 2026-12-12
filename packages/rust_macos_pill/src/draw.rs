@@ -43,9 +43,18 @@ pub(crate) fn draw_all(ctx: &Ctx, state: &PillState, view_w: f64, view_h: f64) {
     draw_pill(ctx, state, ww, wh);
 
     if state.flash_blue_active.get() {
-        paint_pill_attached(ctx, state, ww, wh, |ctx| {
-            draw_flash_blue(ctx, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.has_deformed_contour()) {
+            draw_flash_blue(ctx, state, ww, wh, Some(&plan.outline));
+        } else {
+            paint_pill_attached(ctx, state, ww, wh, |ctx| {
+                draw_flash_blue(ctx, state, ww, wh, None);
+            });
+        }
     }
 
     if state.assistant_active.get() {
@@ -963,7 +972,13 @@ fn register_scaled_click(
 
 // ── Flash blue border ────────────────────────────────────────────
 
-fn draw_flash_blue(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
+fn draw_flash_blue(
+    ctx: &Ctx,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    outline: Option<&rust_pill_shared::contour::Contour>,
+) {
     let elapsed = state.flash_blue_elapsed.get();
     if elapsed <= 0.0 || elapsed >= FLASH_BLUE_DURATION {
         return;
@@ -971,6 +986,20 @@ fn draw_flash_blue(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let t = elapsed / FLASH_BLUE_DURATION;
     let alpha = (t * std::f64::consts::PI).sin().max(0.0);
     if alpha < 0.01 {
+        return;
+    }
+
+    if let Some(outline) = outline {
+        let (gr, gg, gb) = FLASH_BLUE_GLOW_COLOR;
+        trace_contour(ctx, &outline.outset(FLASH_BLUE_INSET + 1.5));
+        ctx.set_source_rgba(gr, gg, gb, 0.35 * alpha);
+        ctx.set_line_width(FLASH_BLUE_BORDER_WIDTH + 2.0);
+        ctx.stroke();
+        let (r, g, b) = FLASH_BLUE_COLOR;
+        trace_contour(ctx, &outline.outset(FLASH_BLUE_INSET));
+        ctx.set_source_rgba(r, g, b, alpha);
+        ctx.set_line_width(FLASH_BLUE_BORDER_WIDTH);
+        ctx.stroke();
         return;
     }
 

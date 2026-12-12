@@ -2681,6 +2681,16 @@ impl PillTransform {
         (self.press_x.clamp(0.0, 1.0), self.press_y.clamp(0.0, 1.0))
     }
 
+    /// Whether the body silhouette has a dent or lean that an affine box map
+    /// cannot reproduce. The same gated pressure pair feeds `body_plan`.
+    pub fn has_deformed_contour(&self) -> bool {
+        let (x, y) = self.engaged_depths();
+        x > 0.0
+            || y > 0.0
+            || (self.lean_x.is_finite() && self.lean_x != 0.0)
+            || (self.lean_y.is_finite() && self.lean_y != 0.0)
+    }
+
     /// The body rectangle and the radius its corners should use.
     ///
     /// The radius cannot be decided before the rectangle is: it follows the body's
@@ -2900,6 +2910,58 @@ pub const PILL_TRANSFORM_MAX: f64 = 1.5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attached_contour_detection_matches_the_body_shape_gate() {
+        let rest = PillTransform::IDENTITY;
+        assert!(!rest.has_deformed_contour());
+        assert!(
+            !PillTransform {
+                depth_x: 1.0,
+                ..rest
+            }
+            .has_deformed_contour(),
+            "approach alone is not a dent"
+        );
+        assert!(
+            !PillTransform {
+                press_x: 1.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                ..rest
+            }
+            .has_deformed_contour(),
+            "calm pressure does not change shape"
+        );
+        assert!(PillTransform {
+            press_x: 1.0,
+            scale_x: 0.9,
+            ..rest
+        }
+        .has_deformed_contour());
+        assert!(PillTransform {
+            press_y: 1.0,
+            scale_y: 0.9,
+            ..rest
+        }
+        .has_deformed_contour());
+        assert!(PillTransform {
+            lean_x: 0.1,
+            ..rest
+        }
+        .has_deformed_contour());
+        assert!(PillTransform {
+            lean_y: -0.1,
+            ..rest
+        }
+        .has_deformed_contour());
+        assert!(!PillTransform {
+            lean_x: f64::NAN,
+            lean_y: f64::INFINITY,
+            ..rest
+        }
+        .has_deformed_contour());
+    }
 
     /// The approach band is capped independently by each pill extent. A wide or
     /// tall pill can therefore feel a large window farther away on its long axis

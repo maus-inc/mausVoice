@@ -338,15 +338,17 @@ CodeAnt's earlier nitpick digest `7308444504` deserves a correction to the prior
 review assessment. These findings are **not resolved** by mapping an overlay to
 the body's rectangle or by resolving a window-manager client:
 
-- GTK, macOS and Windows map rounded long-press and flash outlines to the body
-  box, while the painted body also has a non-affine dent and lean. Mapping the
-  box cannot make the outline track that silhouette. A temporary shared-geometry
-  probe on a 120×32 box with full horizontal pressure and half lean measured a
-  maximum 4.580 px difference between the rest and deformed contours; it is not
-  a screenshot or a measurement of a rendered ring. A proper fix must preserve
-  the ring's progress, halos and spacing while following the same contour on all
-  three renderers, and verify real painted output. The existing affine test
-  checks the rectangle only.
+- The long-press ring still maps a rounded path to the body box rather than its
+  dent and lean. A temporary 120×32 shared-geometry probe measured a maximum
+  4.580 px difference between rest and deformed contour points at full horizontal
+  pressure and half lean; this is not a rendered gap. Ring progress, halos and
+  spacing still need a contour-following implementation and rendered verification.
+  The blue success flash is now addressed locally on all three renderers: its border
+  and glow follow normal outsets of the body's contour when dented or leaning, with
+  the old rounded path retained for rest and seam-only frames. GTK Xvfb pixel tests
+  compare four deformed cases to independent Cairo strokes and reject an affine-only
+  mutation; macOS and Windows are cross-compiled only. The sampled approximation,
+  its activation transition and real compositor behavior still need visual review.
 - X11 now expands a resolved reparented client's bounds using a complete
   `_NET_FRAME_EXTENTS` hint only if it fits the observed root-child frame. A
   synthetic Xvfb tree exercises titlebar selection, absent/malformed hints and
@@ -355,8 +357,9 @@ the body's rectangle or by resolving a window-manager client:
   the observed frame retains client-only bounds. Hints do not prove visibility,
   and a real reparenting window manager remains untested.
 
-The contour observation has no fix yet. X11 decoration handling is partial, and
-neither finding has real window-manager/compositor verification. The prior
+The ring contour observation remains open; the flash portion is fixed locally.
+X11 decoration handling is partial, and neither finding has real window-manager or
+cross-platform compositor verification. The prior
 disposition of the body-box mapping and frame-to-client identity search should
 not be read as resolving these distinct problems.
 

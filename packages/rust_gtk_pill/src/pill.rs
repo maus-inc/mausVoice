@@ -4064,6 +4064,107 @@ mod painted_deformation_tests {
         assert_eq!(widths.first(), widths.last(), "back to the resting width");
     }
 
+    #[test]
+    fn blue_flash_follows_painted_press_and_lean_contours() {
+        with_gtk(|| {
+            use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
+            for case in 0..4 {
+                let state = recording_state();
+                let contact = match case {
+                    0 => WindowContact {
+                        depth_x: 1.0,
+                        depth_y: 0.0,
+                        toward_x: PRESS_RIGHT,
+                        toward_y: 0,
+                    },
+                    1 => WindowContact {
+                        depth_x: 1.0,
+                        depth_y: 1.0,
+                        toward_x: -1,
+                        toward_y: 1,
+                    },
+                    2 => WindowContact {
+                        depth_x: 0.0,
+                        depth_y: 1.0,
+                        toward_x: 0,
+                        toward_y: -1,
+                    },
+                    _ => WindowContact::NONE,
+                };
+                state.boundary.borrow_mut().set_target(contact);
+                for frame in 0..60 {
+                    if case == 3 {
+                        state.boundary.borrow().note_travel(
+                            frame as f64 * 8.0,
+                            frame as f64 * -3.0,
+                            1.0 / 60.0,
+                        );
+                    }
+                    state
+                        .boundary
+                        .borrow_mut()
+                        .advance(200.0, 1.0 / 60.0, false);
+                }
+                let ww = state.draw_width.get();
+                let wh = state.draw_height.get();
+                let (transform, body) = frame_for(
+                    &*state,
+                    crate::draw::pill_position(&state, ww, wh),
+                    state.expand_t.get(),
+                )
+                .expect("body");
+                assert!(transform.has_deformed_contour());
+                let baseline = paint(&state);
+                let mut expected = cairo::ImageSurface::create_for_data(
+                    baseline.pixels,
+                    cairo::Format::ARgb32,
+                    DICTATION_WINDOW_WIDTH,
+                    DICTATION_WINDOW_HEIGHT,
+                    baseline.stride as i32,
+                )
+                .expect("reference surface");
+                {
+                    let cr = cairo::Context::new(&expected).expect("reference context");
+                    let (ox, oy) = state.content_offset();
+                    cr.translate(ox, oy);
+                    for (outset, color, width) in [
+                        (
+                            FLASH_BLUE_INSET + 1.5,
+                            FLASH_BLUE_GLOW_COLOR,
+                            FLASH_BLUE_BORDER_WIDTH + 2.0,
+                        ),
+                        (FLASH_BLUE_INSET, FLASH_BLUE_COLOR, FLASH_BLUE_BORDER_WIDTH),
+                    ] {
+                        let contour = body.outline.outset(outset);
+                        let (first, rest) = contour.points().split_first().unwrap();
+                        cr.move_to(first.0, first.1);
+                        for &(x, y) in rest {
+                            cr.line_to(x, y);
+                        }
+                        cr.close_path();
+                        let alpha = if outset > FLASH_BLUE_INSET { 0.35 } else { 1.0 };
+                        cr.set_source_rgba(color.0, color.1, color.2, alpha);
+                        cr.set_line_width(width);
+                        cr.stroke().unwrap();
+                    }
+                }
+                state.flash_blue_active.set(true);
+                state.flash_blue_elapsed.set(FLASH_BLUE_DURATION / 2.0);
+                let actual = paint(&state);
+                let reference = expected.data().unwrap();
+                let delta: u64 = reference
+                    .iter()
+                    .zip(&actual.pixels)
+                    .map(|(&a, &b)| a.abs_diff(b) as u64)
+                    .sum();
+                assert!(
+                    delta < 1000,
+                    "case {case}: flash differs from independently stroked body contour by {delta}"
+                );
+            }
+        });
+    }
+
     /// The recording must show the *press*, not just a widget getting narrower.
     ///
     /// The first version of this recording drove `on_axes`, which deliberately leaves

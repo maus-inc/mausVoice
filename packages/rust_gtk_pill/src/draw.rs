@@ -48,9 +48,18 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     draw_pill(cr, state, ww, wh);
 
     if state.flash_blue_active.get() {
-        paint_pill_attached(cr, state, ww, wh, |cr| {
-            draw_flash_blue(cr, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.has_deformed_contour()) {
+            draw_flash_blue(cr, state, ww, wh, Some(&plan.outline));
+        } else {
+            paint_pill_attached(cr, state, ww, wh, |cr| {
+                draw_flash_blue(cr, state, ww, wh, None);
+            });
+        }
     }
 
     if state.assistant_active.get() {
@@ -2737,7 +2746,13 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 /// Draws the fading blue border + glow after a successful action flash,
 /// driven by `flash_blue_elapsed`.
-fn draw_flash_blue(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
+fn draw_flash_blue(
+    cr: &cairo::Context,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    outline: Option<&rust_pill_shared::contour::Contour>,
+) {
     let elapsed = state.flash_blue_elapsed.get();
     if elapsed <= 0.0 || elapsed >= FLASH_BLUE_DURATION {
         return;
@@ -2745,6 +2760,20 @@ fn draw_flash_blue(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let t = elapsed / FLASH_BLUE_DURATION;
     let alpha = (t * PI).sin().max(0.0);
     if alpha < 0.01 {
+        return;
+    }
+
+    if let Some(outline) = outline {
+        let (gr, gg, gb) = FLASH_BLUE_GLOW_COLOR;
+        trace_contour(cr, &outline.outset(FLASH_BLUE_INSET + 1.5));
+        cr.set_source_rgba(gr, gg, gb, 0.35 * alpha);
+        cr.set_line_width(FLASH_BLUE_BORDER_WIDTH + 2.0);
+        let _ = cr.stroke();
+        let (r, g, b) = FLASH_BLUE_COLOR;
+        trace_contour(cr, &outline.outset(FLASH_BLUE_INSET));
+        cr.set_source_rgba(r, g, b, alpha);
+        cr.set_line_width(FLASH_BLUE_BORDER_WIDTH);
+        let _ = cr.stroke();
         return;
     }
 

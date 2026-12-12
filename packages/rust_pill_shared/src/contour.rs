@@ -158,11 +158,27 @@ impl Contour {
     /// A non-positive or non-finite inset returns the outline unchanged, so a caller
     /// cannot accidentally grow the shape past the body it belongs to.
     pub fn inset(&self, inset: f64) -> Self {
+        if inset <= 0.0 || !inset.is_finite() {
+            return self.clone();
+        }
+        self.offset_inward(inset)
+    }
+
+    /// The same silhouette expanded outward by a finite positive distance.
+    ///
+    /// This follows the local normal of the actual dent and lean, rather than
+    /// growing its bounding box. Invalid or non-positive distances are no-ops;
+    /// like `inset`, it uses the fixed contour buffer and allocates nothing.
+    pub fn outset(&self, outset: f64) -> Self {
+        if outset <= 0.0 || !outset.is_finite() {
+            return self.clone();
+        }
+        self.offset_inward(-outset)
+    }
+
+    fn offset_inward(&self, inset: f64) -> Self {
         let source = self.points();
-        // Positive and finite, written that way round so it reads as the rule it is; a
-        // negated float comparison is `is_nan() || value <= 0.0` and clippy refuses it
-        // on a partial order for exactly that reason.
-        if inset <= 0.0 || !inset.is_finite() || source.len() < 3 {
+        if source.len() < 3 {
             return self.clone();
         }
         let count = source.len();
@@ -902,6 +918,74 @@ mod tests {
     }
 
     /// An inset that would grow the shape, or is malformed, is refused.
+    #[test]
+    fn an_outset_follows_the_deformed_contour_at_a_constant_vertex_distance() {
+        for shape in [
+            ContourShape::REST,
+            ContourShape {
+                depth_x: 1.0,
+                toward_x: 1,
+                lean_x: 0.5,
+                ..ContourShape::REST
+            },
+            ContourShape {
+                depth_y: 0.8,
+                toward_y: -1,
+                lean_y: -0.5,
+                ..ContourShape::REST
+            },
+        ] {
+            let body = pressed(shape);
+            let border = body.outset(2.0);
+            for (point, outer) in body.points().iter().zip(border.points()) {
+                let distance = (outer.0 - point.0).hypot(outer.1 - point.1);
+                assert!((distance - 2.0).abs() < 1e-9, "distance {distance}");
+            }
+            let (left, top, right, bottom) = body.bounds();
+            let (outer_left, outer_top, outer_right, outer_bottom) = border.bounds();
+            assert!(
+                outer_left < left
+                    && outer_top < top
+                    && outer_right > right
+                    && outer_bottom > bottom
+            );
+        }
+    }
+
+    #[test]
+    fn rest_outset_stays_close_to_the_analytic_expanded_capsule() {
+        // The active overlay switches from the legacy analytic rounded path to
+        // sampled normals at the first deformation. Bound the geometric change
+        // at that transition without treating a raster image as exact geometry.
+        for (w, h, radius) in [(120.0, 32.0, 16.0), (120.0, 32.0, 8.0), (240.0, 64.0, 16.0)] {
+            for offset in [2.0, 3.5] {
+                let inner_x = w / 2.0 - radius;
+                let inner_y = h / 2.0 - radius;
+                let shape = contour(ContourShape::REST, 0.0, 0.0, w, h, radius);
+                let mut maximum = 0.0_f64;
+                for &(x, y) in shape.outset(offset).points() {
+                    let dx = ((x - w / 2.0).abs() - inner_x).max(0.0);
+                    let dy = ((y - h / 2.0).abs() - inner_y).max(0.0);
+                    maximum = maximum.max((dx.hypot(dy) - radius - offset).abs());
+                }
+                assert!(
+                    maximum < 0.3,
+                    "{w}x{h}, radius {radius}, outset {offset}: error {maximum}px"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_outsets_and_invalid_contours_remain_unchanged() {
+        let body = rest();
+        for distance in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(body.outset(distance), body);
+        }
+        let invalid = contour(ContourShape::REST, 0.0, 0.0, f64::NAN, H, 16.0);
+        assert!(invalid.outset(2.0).points().is_empty());
+    }
+
     #[test]
     fn a_non_positive_inset_is_refused() {
         let outer = rest();

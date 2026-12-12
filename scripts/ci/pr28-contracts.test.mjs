@@ -4178,16 +4178,22 @@ describe("native gesture adapter contracts", () => {
     it(`keeps ${platform} pill outlines inside the same crossing paint transform`, () => {
       const draw = source[`${platform}Draw`];
       const flat = draw.replace(/\s+/g, " ");
-      const overlays =
-        platform === "gtk"
-          ? ["draw_flash_blue"]
-          : ["draw_flash_blue", "draw_long_press_ring"];
-      // Only the overlays take the crossing transform. They are drawn around the
-      // pill's own centre, so the half of the deformation that keeps the shared
-      // seam pinned can be expressed as a transform around that centre.
-      for (const overlay of overlays) {
-        const expected = `paint_pill_attached(${context}, state, ww, wh, |${context}| { ${overlay}(${context}, state, ww, wh); });`;
-        assert.ok(flat.includes(expected), `${platform}:${overlay}`);
+      // Non-affine silhouettes use the already-transformed body contour; only
+      // the no-dent/no-lean case keeps the old box map. Requiring both arms and
+      // their order protects seam-once rendering without enforcing the old defect.
+      assert.match(
+        flat,
+        new RegExp(
+          `frame\\.filter\\(\\|\\(transform, _\\)\\| transform\\.has_deformed_contour\\(\\)\\).*?draw_flash_blue\\(${context}, state, ww, wh, Some\\(&plan\\.outline\\)\\).*?paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{ draw_flash_blue\\(${context}, state, ww, wh, None\\);`,
+        ),
+        `${platform}: flash must follow the body contour or the resting box`,
+      );
+      const flash = scope(`${platform}Draw`, "fn draw_flash_blue(");
+      assert.match(flash, /outline\.outset\(FLASH_BLUE_INSET \+ 1\.5\)/);
+      assert.match(flash, /outline\.outset\(FLASH_BLUE_INSET\)/);
+      if (platform !== "gtk") {
+        const expected = `paint_pill_attached(${context}, state, ww, wh, |${context}| { draw_long_press_ring(${context}, state, ww, wh); });`;
+        assert.ok(flat.includes(expected), `${platform}:ring`);
       }
       // The body must NOT. `PillTransform::body_rect` already applies the crossing
       // scale about the laid-out centre, so wrapping the body too applied it twice:
