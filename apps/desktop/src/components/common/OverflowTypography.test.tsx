@@ -51,12 +51,60 @@ it("makes clipped standalone text focusable without nesting a tab stop in a row"
     expect(standalone.textContent).toContain("Long standalone text");
     expect(row.querySelector('[tabindex="0"]')).toBeNull();
     await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+      );
+      standalone.focus();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    act(() => {
+      standalone.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      standalone.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(
+      document.querySelector<HTMLElement>('[role="tooltip"] > div')?.style
+        .opacity,
+    ).toBe("1");
+    act(() => standalone.blur());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    await act(async () => {
       row.focus();
     });
     expect(document.activeElement).toBe(row);
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-      "Long row text",
+    const rowTooltip = [...document.querySelectorAll('[role="tooltip"]')].find(
+      (tooltip) => tooltip.textContent === "Long row text",
     );
+    expect(rowTooltip).toBeDefined();
+    const clippedTitle = row.querySelector<HTMLElement>(
+      '[data-mui-internal-clone-element="true"]',
+    )!;
+    act(() => {
+      clippedTitle.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true }),
+      );
+      clippedTitle.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(
+      (rowTooltip?.firstElementChild as HTMLElement | undefined)?.style.opacity,
+    ).toBe("1");
     await act(async () => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
@@ -66,6 +114,34 @@ it("makes clipped standalone text focusable without nesting a tab stop in a row"
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => row.blur());
+    act(() => {
+      clippedTitle.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      "Long row text",
+    );
+    act(() => {
+      clippedTitle.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    const hoverTooltip = document.querySelector('[role="tooltip"]');
+    expect(
+      hoverTooltip === null ||
+        (hoverTooltip.firstElementChild as HTMLElement).style.opacity === "0",
+    ).toBe(true);
     for (const paragraph of paragraphs)
       Object.defineProperty(paragraph, "offsetWidth", {
         configurable: true,

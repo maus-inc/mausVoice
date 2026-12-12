@@ -17,6 +17,7 @@ export const OverflowTypography = forwardRef<
   HTMLDivElement,
   OverflowTypographyProps
 >(({ maxRows = 1, sx, parentFocus, ...rest }, ref) => {
+  const triggerRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [isOverflow, setIsOverflow] = useState(false);
@@ -75,10 +76,18 @@ export const OverflowTypography = forwardRef<
       disableInteractive={true}
       open={open && isOverflow}
       onOpen={() => setOpen(true)}
-      onClose={() => setOpen(false)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          (parentFocus || document.activeElement === triggerRef.current)
+        )
+          return;
+        setOpen(false);
+      }}
       {...rest}
     >
       <Box
+        ref={triggerRef}
         tabIndex={isOverflow && parentFocus === undefined ? 0 : undefined}
         sx={[
           ...(Array.isArray(sx) ? sx : sx ? [sx] : []),

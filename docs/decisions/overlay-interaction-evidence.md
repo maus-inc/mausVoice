@@ -1648,3 +1648,23 @@ caption OCR checks, and sampled frames, caption strip and state stills were
 inspected. This isolated fixture is not an organization account, a full route,
 or native or screen-reader verification. The other managed-status consumers
 share this component but were not individually rechecked in this mixed-input run.
+
+## Clipped text under mixed input
+
+The overflow-text tooltip had the same pointer-leave problem for both focusable
+standalone text and a clickable row that owns focus. It now stays open while the
+appropriate trigger or containing row is focused; Escape still closes it. The
+component regression covers the two focus owners. Removing the focused-trigger
+guard failed the standalone assertion, and removing the parent-focus branch
+failed the row assertion.
+
+A Chromium fixture rendered the real components with the production theme and
+long synthetic text. In verified light and dark themes at 360 × 380 and
+800 × 600, Tab reached each focus owner; moving the pointer onto and then away
+from the clipped text retained its tooltip. Escape dismissed it without moving
+focus. [Before and after images](../assets/437-overflow-focus/) cover both
+variants at all four theme/size combinations; the short dark row pair and the
+light 800px standalone after image were inspected. The [clip](../assets/437-overflow-focus/keyboard-overflow.gif)
+shows both focus paths and Escape; it passed motion and caption OCR checks, and
+its sampled frames, caption strip and state stills were inspected. This fixture
+does not establish behavior on every route or in native Tauri or a screen reader.
