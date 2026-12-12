@@ -153,7 +153,12 @@ describe("pill boundary recordings", () => {
   it("rejects missing and stale numbered frames instead of mixing captures", () => {
     const dir = mkdtempSync(join(tmpdir(), "maus-recording-"));
     try {
-      for (const name of ["000.bgra", "001.bgra", "edge000.bgra"]) {
+      for (const name of [
+        "000.bgra",
+        "001.bgra",
+        "edge000.bgra",
+        "lean000.bgra",
+      ]) {
         writeFileSync(join(dir, name), "");
       }
       assert.deepEqual(framesIn(dir, "", 2), ["000.bgra", "001.bgra"]);
@@ -161,6 +166,7 @@ describe("pill boundary recordings", () => {
       writeFileSync(join(dir, "002.bgra"), "old");
       assert.throws(() => framesIn(dir, "", 2), /incomplete or stale/);
       assert.deepEqual(framesIn(dir, "edge", 1), ["edge000.bgra"]);
+      assert.deepEqual(framesIn(dir, "lean", 1), ["lean000.bgra"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

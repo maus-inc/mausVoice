@@ -3849,12 +3849,26 @@ mod painted_deformation_tests {
     fn capture_cleanup_removes_only_its_numbered_frames_on_owner() {
         let dir = std::env::temp_dir().join(format!("maus-capture-cleanup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["000.bgra", "096.bgra", "edge000.bgra", "notes.txt"] {
+        for name in [
+            "000.bgra",
+            "096.bgra",
+            "lean000.bgra",
+            "lean099.bgra",
+            "edge000.bgra",
+            "notes.txt",
+        ] {
             std::fs::write(dir.join(name), b"old").unwrap();
         }
         clear_capture_frames(&dir, "").unwrap();
         assert!(!dir.join("000.bgra").exists());
         assert!(!dir.join("096.bgra").exists());
+        assert!(dir.join("lean000.bgra").exists());
+        assert!(dir.join("lean099.bgra").exists());
+        assert!(dir.join("edge000.bgra").exists());
+        assert!(dir.join("notes.txt").exists());
+        clear_capture_frames(&dir, "lean").unwrap();
+        assert!(!dir.join("lean000.bgra").exists());
+        assert!(!dir.join("lean099.bgra").exists());
         assert!(dir.join("edge000.bgra").exists());
         assert!(dir.join("notes.txt").exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -4290,6 +4304,9 @@ mod painted_deformation_tests {
     }
 
     fn record_the_lean_on_owner() {
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "lean").expect("clear lean capture");
+        }
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
         // The 120px pill starts at x=80..200 inside its 200px toplevel.
@@ -4329,7 +4346,7 @@ mod painted_deformation_tests {
                 // to compare, and the shape is the evidence. Only the silhouette moves
                 // here.
                 rows.push((origin_x, painted_lean(state), contact.depth_x));
-                dump(state, &format!("{frame:03}"));
+                dump(state, &format!("lean{frame:03}"));
                 frame += 1;
             }
         };

@@ -252,8 +252,11 @@ differ, and a reviewer should know them before reading a frame:
   uses the real pill footprint and shared `window_contact` calculation; the recorder
   asserts the approach, press, hold and departure frames. It does not query a real window
   manager. Each frame is rendered by `crate::draw::draw_all` onto a Cairo ARGB32 surface, with `PILL_CAPTURE_DIR` set it
-  is written as raw little-endian BGRA (`<name>.bgra`, `DICTATION_WINDOW_WIDTH` x
+  is written as raw little-endian BGRA (`lean000.bgra` onward, `DICTATION_WINDOW_WIDTH` x
   `DICTATION_WINDOW_HEIGHT`), and its silhouette is asserted rather than assumed.
+  The lean, window-deformation and screen-edge recorders use separate filename
+  prefixes and clear only their own numbered frames. Do not run two instances of
+  the same recorder into one directory at once: those writes are not locked.
 
   `scripts/verify/pill-capture-sheet.mjs` converts those frames to the published PNG,
   from `docs/visual-verification/pill-sheets/lean.json`, which names the

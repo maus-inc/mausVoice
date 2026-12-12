@@ -230,6 +230,23 @@ describe("assembling a sheet", () => {
 });
 
 describe("the published sheet", () => {
+  it("keeps lean captures in their own cleaned namespace", () => {
+    const source = readFileSync(
+      resolve(repoRoot, "packages/rust_gtk_pill/src/pill.rs"),
+      "utf8",
+    );
+    const start = source.indexOf("fn record_the_lean_on_owner()");
+    const end = source.indexOf("thread_local!", start);
+    assert.ok(start >= 0 && end > start, "lean recorder must be identifiable");
+    const recorder = source.slice(start, end);
+    assert.match(
+      recorder,
+      /clear_capture_frames\(std::path::Path::new\(&dir\), "lean"\)/,
+    );
+    assert.match(recorder, /dump\(state, &format!\("lean\{frame:03\}"\)\)/);
+    assert.doesNotMatch(recorder, /format!\("\{frame:03\}"\)/);
+  });
+
   it("plates the frames the manifest names, in manifest order", () => {
     // The manifest is the record of which frame is which state. If a re-record shifts
     // the frame numbers, the captions become wrong without anything failing -- a sheet
@@ -242,7 +259,7 @@ describe("the published sheet", () => {
       ),
     );
     const numbered = manifest.frames.map((frame) =>
-      Number(frame.file.slice(0, 3)),
+      Number(frame.file.slice(4, 7)),
     );
     for (let index = 1; index < numbered.length; index += 1) {
       assert.ok(
@@ -267,13 +284,13 @@ describe("the published sheet", () => {
     assert.deepEqual(
       manifest.frames.map(({ file, caption }) => [file, caption]),
       [
-        ["000.bgra", "REST, NO CONTACT"],
-        ["009.bgra", "FIRST TOUCH, LEAN GROWING"],
-        ["014.bgra", "FULL PRESS TARGET, SPRING RISING"],
-        ["019.bgra", "PRESSED WHILE TRAVELLING"],
-        ["023.bgra", "HELD STILL, LEAN DECAYS, DENT HOLDS"],
-        ["046.bgra", "PAST THE EDGE, MOVING AGAIN"],
-        ["058.bgra", "STOPPED INSIDE, LEAN EASING OUT"],
+        ["lean000.bgra", "REST, NO CONTACT"],
+        ["lean009.bgra", "FIRST TOUCH, LEAN GROWING"],
+        ["lean014.bgra", "FULL PRESS TARGET, SPRING RISING"],
+        ["lean019.bgra", "PRESSED WHILE TRAVELLING"],
+        ["lean023.bgra", "HELD STILL, LEAN DECAYS, DENT HOLDS"],
+        ["lean046.bgra", "PAST THE EDGE, MOVING AGAIN"],
+        ["lean058.bgra", "STOPPED INSIDE, LEAN EASING OUT"],
       ],
     );
   });
@@ -317,7 +334,7 @@ describe("the published sheet", () => {
     for (const frame of manifest.frames) {
       assert.match(
         frame.file,
-        /^\d{3}\.bgra$/,
+        /^lean\d{3}\.bgra$/,
         "frames are named by the recorder",
       );
       assert.ok(frame.caption?.length > 0, "every plate needs a caption");
