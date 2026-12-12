@@ -17,6 +17,7 @@ import {
   highlight,
   ink,
   inkSolid,
+  lightSecondary,
   onDark,
   surfaces,
   text,
@@ -180,7 +181,7 @@ export const theme = createTheme({
     light: {
       palette: {
         primary: { main: inkSolid.base },
-        secondary: { main: "#484A4F" },
+        secondary: { main: lightSecondary },
         text: text.light,
         divider: ink(0.08),
 

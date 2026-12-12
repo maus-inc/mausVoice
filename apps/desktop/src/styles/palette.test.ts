@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { theme } from "../theme";
-import { accent, activityHeatmap, surfaces, text } from "./palette";
+import {
+  accent,
+  activityHeatmap,
+  lightSecondary,
+  surfaces,
+  text,
+} from "./palette";
 
 type Rgb = [number, number, number];
 
@@ -39,6 +45,14 @@ describe("light material system", () => {
       const [r, g, b] = rgb(color);
       expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(8);
     }
+  });
+
+  it("uses the named secondary token without changing the dark scheme", () => {
+    expect(theme.colorSchemes.light?.palette.secondary.main).toBe(
+      lightSecondary,
+    );
+    expect(lightSecondary).toBe("#484A4F");
+    expect(theme.colorSchemes.dark?.palette.secondary.main).toBe("#B0AEAA");
   });
 
   it("keeps normal secondary text and the focus ring legible on each tier", () => {

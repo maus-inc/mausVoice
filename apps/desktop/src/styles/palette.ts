@@ -77,6 +77,9 @@ export const inkSolid = {
   pressed: "#111214",
 } as const;
 
+/** Solid light-scheme secondary colour for MUI controls. */
+export const lightSecondary = "#484A4F";
+
 /** The checked switch thumb keeps its existing dark-scheme colour. */
 export const darkSwitchThumbInk = "#1A1712";
 
