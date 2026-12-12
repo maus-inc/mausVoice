@@ -42,6 +42,13 @@ while [ "$type" = "tag" ]; do
   type="${target#* }"
 done
 
+# A tag chain that ends in a tree or blob is not a commit, and comparing its
+# object id to the dispatch commit would be meaningless. Fail closed instead.
+if [ "$type" != "commit" ]; then
+  echo "::error::Tag $tag resolves to a $type object, not a commit." >&2
+  exit 1
+fi
+
 if [ "$sha" != "$expected" ]; then
   echo "::error::Tag $tag already points at $sha, not the dispatch commit $expected. Refusing to publish installers under a tag that names different source." >&2
   exit 1

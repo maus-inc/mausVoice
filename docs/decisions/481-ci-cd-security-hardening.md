@@ -83,8 +83,9 @@ The publish job refuses a tag that already points at another commit, names the
 dispatch commit in `target_commitish`, and uses a dedicated
 `HOMEBREW_TAP_TOKEN` for the tap instead of the release token. The tag check is
 `scripts/ci/verify-release-tag.sh`, tested against a stubbed `gh` for a missing
-tag, a lightweight tag, an annotated tag, a tag left on the previous commit, and
-an auth failure that must fail closed. The publish job no longer receives
+tag, a lightweight tag, a one- and two-level annotated tag, a chain ending in a
+non-commit, a tag left on the previous commit, and an auth failure that must
+fail closed. The publish job no longer receives
 `UPDATER_PRIVATE_KEY`; it only needs the public key to verify the manifest the
 build signed.
 
@@ -100,9 +101,9 @@ build signed.
    repository. The cask job now fails closed if `HOMEBREW_TAP_TOKEN` is absent.
 3. Enable the dependency graph in repository settings. The dependency review
    job reads it; without it the check fails rather than skipping.
-4. Enable branch protection requiring the always-running checks `Secret Scan`,
-   `Fallow`, `Dependency Review`, `Full-diff coding standards review`, and
-   `Body and visual evidence`, and require review from the code owner for
+4. Enable branch protection requiring the always-running checks `Gitleaks
+   updater-key scan`, `Changed-code audit`, `Review dependency changes`,
+   `Full-diff coding standards review`, and `Body and visual evidence`, and require review from the code owner for
    `.github/workflows/`. Do not require a path-filtered workflow (`Build
    Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop Integration`,
    `Test Docs`, `Verify Vendored Skills`) on its own: a change outside its

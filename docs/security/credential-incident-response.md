@@ -9,24 +9,26 @@ it escaped. Rotation is cheap; a stolen token with a window is not.
 
 ## 1. Contain
 
-1. Revoke the credential at its source. Do not wait for the repository to be
+1. Quarantine the workflow or job that exposed the value and remove or replace
+   the code that exposed it. Re-running the unchanged workflow can leak the
+   replacement the same way, so do this before provisioning a new secret.
+2. Revoke the credential at its source. Do not wait for the repository to be
    cleaned: a token in a commit is already public to anyone with read access.
-2. If the credential is a GitHub PAT, revoke it in **Settings → Developer
+3. If the credential is a GitHub PAT, revoke it in **Settings → Developer
    settings → Personal access tokens**, then check **Settings → Applications**
    for any OAuth app that was granted access.
-3. If the credential is an environment secret, rotate it in the environment.
-   Before re-running the workflow, quarantine it and remove or replace the code
-   that exposed the value; re-running the unchanged workflow can leak the
-   replacement the same way. Environment secrets are not inherited by other
-   jobs, so a repository secret with the same name is a separate value and must
-   be rotated too.
-4. If the credential signed a release, treat the release as untrusted. Delete the
+4. If the credential is an environment secret, rotate it in the environment.
+   Environment secrets are not inherited by other jobs, so a repository secret
+   with the same name is a separate value and must be rotated too.
+5. If the credential signed a release, treat the release as untrusted. Delete the
    release and its tag, rotate `UPDATER_PRIVATE_KEY` and `UPDATER_PUBLIC_KEY`,
    and publish a new signed release from a known-good commit. Installed clients
    verify against the public key built into the app, so a release signed only
    with the replacement key fails on every client built before the rotation.
-   Ship a new app build that carries the new public key, or keep the old key
-   available for the update path, before you rely on automatic updates again.
+   Give those users a trusted manual path: download the new build from the
+   release page, verify its published checksum and signature, and install it
+   over the old version. Automatic updates resume once the installed client
+   carries the new public key. Do not keep a compromised old key in use.
 
 ## 2. Rotate every credential that could have been exposed
 

@@ -89,7 +89,9 @@ Change `MAUSVOICE_LOCAL_GATEWAY_KEY` in the place you set it, then restart. The
 compose file reads that variable; it does not store the key itself. A value
 exported in your shell takes precedence over `.env`, so change only one of them.
 If you changed `.env` but an older export is still set, clear it first; if you
-changed the export itself, keep it:
+changed the export itself, keep it. Also update the Ollama API key in mausVoice
+settings to the same value: the app sends it as the bearer token, so a rotated
+gateway key that is not copied there fails authentication.
 
 ```bash
 # Only when you changed .env and an older export is still set:

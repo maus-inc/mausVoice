@@ -51,6 +51,56 @@ const triggerKeys = (source) => {
     .map((line) => line.trim().replace(/:$/, ""));
 };
 
+// The permission and push-only checks are pure functions of the YAML text so
+// their edge cases can be tested without adding a workflow file.
+const topLevelPermissionsAreDefaultDeny = (source) => {
+  const inline = /^permissions:[ \t]*(.*)$/m.exec(source)?.[1]?.trim();
+  const block = /^permissions:\n((?: {2}.*\n)+)/m.exec(source)?.[1] ?? "";
+  const blockLines = block.split("\n").filter((line) => line.trim() !== "");
+  // Every line in the block must be exactly `contents: read`. A quoted key
+  // such as `"id-token": write` is not a recognized name and is rejected.
+  return (
+    inline === "{}" ||
+    (inline === "" &&
+      blockLines.length > 0 &&
+      blockLines.every((line) => /^ {2}contents:\s*read$/.test(line)))
+  );
+};
+
+const isPushOnlyCondition = (condition) =>
+  /(?:^|&&)\s*github\.event_name == 'push'\s*(?:&&|$)/.test(condition) &&
+  !/\|\|/.test(condition) &&
+  // `!`, `(`, and `)` change the meaning: `!(... == 'push')` runs on every
+  // other event, including pull requests. Only a plain conjunction is accepted.
+  !/[!()]/.test(condition) &&
+  !/pull_request/.test(condition);
+
+// The next step starts at six spaces and `- `. Prepending a newline lets the
+// split see a step that immediately follows the previous one.
+const checkoutStepAfter = (source, index, length) =>
+  `\n${source.slice(index + length)}`.split(/\n {6}- /)[0];
+
+const enclosingMappingKey = (lines, index) => {
+  const indent = lines[index].match(/^ */)[0].length;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const match = /^(\s*)([A-Za-z0-9_-]+):(\s.*)?$/.exec(lines[i]);
+    if (match && match[1].length < indent) return match[2];
+  }
+  return null;
+};
+
+const unsafeSecretLines = (source) => {
+  const lines = source.split("\n");
+  return lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /\$\{\{\s*secrets\./.test(line))
+    .filter(({ index }) => {
+      const key = enclosingMappingKey(lines, index);
+      return key !== "env" && key !== "with";
+    })
+    .map(({ index }) => index + 1);
+};
+
 describe("workflow triggers", () => {
   it("never use pull_request_target or workflow_run", () => {
     // Both run in the base repository's context with the base repository's
@@ -76,19 +126,7 @@ describe("workflow triggers", () => {
     // default-deny value; a read-only block is accepted, `write-all` is not.
     for (const file of files()) {
       const source = workflow(file);
-      const inline = /^permissions:[ \t]*(.*)$/m.exec(source)?.[1]?.trim();
-      const block = /^permissions:\n((?: {2}.*\n)+)/m.exec(source)?.[1] ?? "";
-      const keys = block
-        .split("\n")
-        .map((line) => /^ {2}([A-Za-z0-9_-]+):\s*(\S+)/.exec(line))
-        .filter(Boolean);
-      const defaultDeny =
-        inline === "{}" ||
-        (inline === "" &&
-          keys.length > 0 &&
-          keys.every(
-            ([, name, value]) => name === "contents" && value === "read",
-          ));
+      const defaultDeny = topLevelPermissionsAreDefaultDeny(source);
       assert.ok(
         defaultDeny,
         `${file} top-level permissions must be {} or a contents: read block`,
@@ -121,12 +159,7 @@ describe("pull-request workflows", () => {
         // proves the job cannot be reached by a pull_request. A substring test
         // would accept `github.event_name == 'push' || true`, which runs on
         // every event.
-        const pushOnly =
-          /(?:^|&&)\s*github\.event_name == 'push'\s*(?:&&|$)/.test(
-            condition,
-          ) &&
-          !/\|\|/.test(condition) &&
-          !/pull_request/.test(condition);
+        const pushOnly = isPushOnlyCondition(condition);
         if (!pushOnly) {
           assert.doesNotMatch(
             permissions[1],
@@ -156,8 +189,7 @@ describe("pull-request workflows", () => {
       for (const match of source.matchAll(
         /uses: actions\/checkout@[^\n]*\n/g,
       )) {
-        const after = source.slice(match.index + match[0].length);
-        const step = after.split(/\n {6}- /)[0];
+        const step = checkoutStepAfter(source, match.index, match[0].length);
         assert.match(
           step,
           /persist-credentials: false/,
@@ -213,7 +245,8 @@ describe("credential handling", () => {
     // referenced as `$NAME` inside the script.
     for (const file of files()) {
       const source = workflow(file);
-      for (const [index, line] of source.split("\n").entries()) {
+      const lines = source.split("\n");
+      for (const [index, line] of lines.entries()) {
         if (!/\$\{\{\s*secrets\./.test(line)) continue;
         // The expression is safe only as the whole value of an env or with
         // entry. Inside a `run:` block scalar it becomes part of the command
@@ -222,6 +255,11 @@ describe("credential handling", () => {
           line,
           /^\s+[A-Za-z0-9_-]+:\s*\$\{\{[^}]*secrets\.[^}]*\}\}\s*$/,
           `${file}:${index + 1} interpolates a secret outside an env or with value`,
+        );
+      }
+      for (const index of unsafeSecretLines(source)) {
+        assert.fail(
+          `${file}:${index} interpolates a secret outside an env or with mapping`,
         );
       }
     }
@@ -240,5 +278,52 @@ describe("credential handling", () => {
         `${path} contains a private key`,
       );
     }
+  });
+});
+
+describe("policy parser edge cases", () => {
+  it("rejects a quoted write permission", () => {
+    assert.equal(
+      topLevelPermissionsAreDefaultDeny(
+        'permissions:\n  contents: read\n  "id-token": write\n',
+      ),
+      false,
+    );
+  });
+
+  it("accepts a contents: read permission block", () => {
+    assert.equal(
+      topLevelPermissionsAreDefaultDeny("permissions:\n  contents: read\n"),
+      true,
+    );
+  });
+
+  it("rejects a negated push condition", () => {
+    assert.equal(
+      isPushOnlyCondition("!(true && github.event_name == 'push' && true)"),
+      false,
+    );
+  });
+
+  it("accepts a plain push condition", () => {
+    assert.equal(isPushOnlyCondition("github.event_name == 'push'"), true);
+  });
+
+  it("does not borrow the next checkout's persist-credentials", () => {
+    const first = "      - uses: actions/checkout@v4\n";
+    const source = `${first}      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n`;
+    const step = checkoutStepAfter(source, 0, first.length);
+    assert.doesNotMatch(step, /persist-credentials: false/);
+  });
+
+  it("rejects a secret assigned inside a run block", () => {
+    const source =
+      "      - name: x\n        run: |\n          leak: ${{ secrets.EXAMPLE }}\n";
+    assert.deepEqual(unsafeSecretLines(source), [3]);
+  });
+
+  it("accepts a secret as an env value", () => {
+    const source = "        env:\n          FOO: ${{ secrets.EXAMPLE }}\n";
+    assert.deepEqual(unsafeSecretLines(source), []);
   });
 });
