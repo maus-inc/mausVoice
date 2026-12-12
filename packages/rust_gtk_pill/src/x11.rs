@@ -401,6 +401,112 @@ unsafe fn window_types(
     }
 }
 
+/// Xlib's predefined `XA_CARDINAL` atom, the EWMH frame-extents type.
+const XA_CARDINAL: XAtom = 6;
+
+/// Accept only a complete CARDINAL[4]/32 reply. Xlib returns format-32 values
+/// as an array of C longs, including on 64-bit hosts.
+fn valid_frame_extents_reply(
+    status: c_int,
+    errors: c_int,
+    actual_type: XAtom,
+    format: c_int,
+    nitems: c_ulong,
+    bytes_after: c_ulong,
+    has_data: bool,
+) -> bool {
+    status == 0
+        && errors == 0
+        && actual_type == XA_CARDINAL
+        && format == 32
+        && nitems == 4
+        && bytes_after == 0
+        && has_data
+}
+
+/// Resolve EWMH's left/right/top/bottom decoration widths against a client.
+///
+/// Only accept a rectangle wholly contained in the observed reparenting frame.
+/// The frame itself may include compositor shadows, so it is a bound, not the
+/// contact rectangle. Checked arithmetic makes corrupt property data non-fatal.
+fn decorated_client_rect(
+    client: (c_int, c_int, c_int, c_int),
+    frame: (c_int, c_int, c_int, c_int),
+    extents: [c_ulong; 4],
+) -> Option<(c_int, c_int, c_int, c_int)> {
+    let (x, y, width, height) = client;
+    let (fx, fy, fw, fh) = frame;
+    if width <= 0 || height <= 0 || fw <= 0 || fh <= 0 {
+        return None;
+    }
+    let [left, right, top, bottom] = extents.map(c_int::try_from);
+    let (left, right, top, bottom) = (left.ok()?, right.ok()?, top.ok()?, bottom.ok()?);
+    let x = x.checked_sub(left)?;
+    let y = y.checked_sub(top)?;
+    let width = width.checked_add(left)?.checked_add(right)?;
+    let height = height.checked_add(top)?.checked_add(bottom)?;
+    let right_edge = x.checked_add(width)?;
+    let bottom_edge = y.checked_add(height)?;
+    if x < fx || y < fy || right_edge > fx.checked_add(fw)? || bottom_edge > fy.checked_add(fh)? {
+        return None;
+    }
+    Some((x, y, width, height))
+}
+
+/// Read `_NET_FRAME_EXTENTS` from the resolved client. Absence, malformed data
+/// or a failed X request yields `None`, leaving the existing client rectangle.
+unsafe fn frame_extents(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    client: XWindow,
+    property: XAtom,
+) -> Option<[c_ulong; 4]> {
+    if property == 0 {
+        return None;
+    }
+    let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+    let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+    let mut data: *mut c_uchar = std::ptr::null_mut();
+    let mut guard = ErrorGuard::new(display);
+    let status = unsafe {
+        XGetWindowProperty(
+            xdisplay,
+            client,
+            property,
+            0,
+            4,
+            0,
+            XA_CARDINAL,
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        )
+    };
+    let errors = guard.finish();
+    let result = if valid_frame_extents_reply(
+        status,
+        errors,
+        actual_type,
+        format,
+        nitems,
+        bytes_after,
+        !data.is_null(),
+    ) {
+        // SAFETY: a successful 32-bit Xlib reply contains `nitems` C longs;
+        // the metadata check above requires exactly four and a non-null pointer.
+        let values = unsafe { std::slice::from_raw_parts(data.cast::<c_ulong>(), 4) };
+        Some([values[0], values[1], values[2], values[3]])
+    } else {
+        None
+    };
+    if !data.is_null() {
+        unsafe { XFree(data.cast()) };
+    }
+    result
+}
+
 /// Whether a root child is a window the pill can meet a boundary at.
 ///
 /// Split out of the walk so the rules are testable without an X server. Each rejects a
@@ -539,6 +645,7 @@ pub(crate) fn application_window_at(
             own,
             own_frame,
             desktop_atom,
+            frame_extents_atom: XInternAtom(xdisplay, c"_NET_FRAME_EXTENTS".as_ptr(), 1),
             wm_state_atom: XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0),
             budget: ClientResolutionBudget::new(MAX_CLIENT_POLL_READS),
             client_list: client_stacking_list(display, xdisplay, root),
@@ -1119,6 +1226,7 @@ struct CandidateQuery {
     own: Option<XWindow>,
     own_frame: XWindow,
     desktop_atom: XAtom,
+    frame_extents_atom: XAtom,
     wm_state_atom: XAtom,
     budget: ClientResolutionBudget,
     /// The manager's stacking order, front to back, or empty when it published none.
@@ -1146,6 +1254,7 @@ impl CandidateQuery {
             // rectangles overlap and a frame outside the probe holds no client inside
             // it. A frame whose attributes cannot be read is left to the walk below,
             // which answers `None` for it anyway.
+            let mut root_frame = None;
             let mut frame_attributes = XWindowAttributes::default();
             let mut frame_guard = ErrorGuard::new(self.display);
             let frame_ok = XGetWindowAttributes(xdisplay, frame, &mut frame_attributes);
@@ -1166,6 +1275,7 @@ impl CandidateQuery {
                     if !rect_meets(placed, self.probe) {
                         return None;
                     }
+                    root_frame = Some(placed);
                 }
             }
             let client = resolve_client(
@@ -1188,16 +1298,6 @@ impl CandidateQuery {
             if errors != 0 || ok == 0 {
                 return None;
             }
-            let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
-            let rect = (left, top, attributes.width, attributes.height);
-            // Answer the cheap rejections here, before the type read. That read is
-            // a round trip to the server plus a property fetch per candidate, and
-            // the walk runs on the GTK event loop while the pointer moves: paying it
-            // for a window that is not under the probe stalls input and paint for an
-            // answer already known to be no. The predicate is the same pair
-            // `cover_verdict` applies -- eligibility, then the rectangle -- so a
-            // candidate that reaches the read is one that will be judged, not one
-            // that is about to be discarded.
             if !is_boundary_window(
                 self.own,
                 client,
@@ -1206,8 +1306,33 @@ impl CandidateQuery {
                 attributes.width,
                 attributes.height,
                 attributes.override_redirect != 0,
-            ) || !rect_meets(rect, self.probe)
-            {
+            ) {
+                return None;
+            }
+            let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
+            let client_rect = (left, top, attributes.width, attributes.height);
+            // A reparenting frame may include shadows. Expand only by the WM's
+            // explicit extents, and only when the result fits the observed frame.
+            // An absent or malformed hint preserves the previous client-only fallback.
+            let rect = if frame != client {
+                root_frame
+                    .and_then(|outer| {
+                        frame_extents(self.display, xdisplay, client, self.frame_extents_atom)
+                            .and_then(|extents| decorated_client_rect(client_rect, outer, extents))
+                    })
+                    .unwrap_or(client_rect)
+            } else {
+                client_rect
+            };
+            // Answer the cheap rejections here, before the type read. That read is
+            // a round trip to the server plus a property fetch per candidate, and
+            // the walk runs on the GTK event loop while the pointer moves: paying it
+            // for a window that is not under the probe stalls input and paint for an
+            // answer already known to be no. The predicate is the same pair
+            // `cover_verdict` applies -- eligibility, then the rectangle -- so a
+            // candidate that reaches the read is one that will be judged, not one
+            // that is about to be discarded.
+            if !rect_meets(rect, self.probe) {
                 return None;
             }
             // Cheap, and it answers the corner case before the type read: a candidate
@@ -3136,6 +3261,180 @@ mod cover_verdict_tests {
             override_redirect: 1,
             ..XWindowAttributes::default()
         }
+    }
+
+    /// Exercise the real Xlib property and candidate walk in an isolated GTK
+    /// process so this fixture cannot initialise GTK on the suite's owner thread.
+    #[test]
+    fn x11_frame_extents_reach_the_titlebar_in_a_reparented_tree() {
+        const CHILD: &str = "MAUS_FRAME_EXTENTS_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            if std::env::var_os("DISPLAY").is_none() {
+                eprintln!("skipped X11 frame-extents integration: DISPLAY is not set");
+                return;
+            }
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "x11::cover_verdict_tests::x11_frame_extents_reach_the_titlebar_in_a_reparented_tree", "--nocapture"])
+                .env(CHILD, "1")
+                .env("GDK_BACKEND", "x11")
+                .status()
+                .expect("start isolated X11 fixture");
+            assert!(result.success(), "isolated X11 fixture failed");
+            return;
+        }
+
+        #[link(name = "X11")]
+        extern "C" {
+            fn XCreateSimpleWindow(
+                display: *mut XDisplay,
+                parent: XWindow,
+                x: c_int,
+                y: c_int,
+                width: c_uint,
+                height: c_uint,
+                border_width: c_uint,
+                border: c_ulong,
+                background: c_ulong,
+            ) -> XWindow;
+            fn XMapWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XDestroyWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XSync(display: *mut XDisplay, discard: c_int) -> c_int;
+        }
+        gtk::init().expect("X11 fixture needs the supplied display");
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let display = gdk_display_for_window(&window);
+        unsafe {
+            let xdisplay = gdk_x11_display_get_xdisplay(display);
+            assert!(!xdisplay.is_null(), "fixture must run on X11");
+            let root = XDefaultRootWindow(xdisplay);
+            let frame = XCreateSimpleWindow(xdisplay, root, 100, 100, 840, 670, 0, 0, 0);
+            let client = XCreateSimpleWindow(xdisplay, frame, 20, 50, 800, 600, 0, 0, 0);
+            assert_ne!(frame, 0);
+            assert_ne!(client, 0);
+            XMapWindow(xdisplay, frame);
+            XMapWindow(xdisplay, client);
+            let property = XInternAtom(xdisplay, c"_NET_FRAME_EXTENTS".as_ptr(), 0);
+            let probe = (300.0, 114.0, 120.0, 24.0);
+            let query = CandidateQuery {
+                display,
+                xdisplay,
+                root,
+                probe,
+                pill: probe,
+                own: None,
+                own_frame: 0,
+                desktop_atom: 0,
+                frame_extents_atom: property,
+                wm_state_atom: 0,
+                budget: ClientResolutionBudget::new(MAX_CLIENT_POLL_READS),
+                client_list: vec![client],
+            };
+            let set = |values: &[c_ulong], property_type: XAtom| {
+                XChangeProperty(
+                    xdisplay,
+                    client,
+                    property,
+                    property_type,
+                    32,
+                    0,
+                    values.as_ptr().cast(),
+                    values.len() as c_int,
+                );
+                XSync(xdisplay, 0);
+            };
+            XSync(xdisplay, 0);
+            assert!(
+                query.cover_at(frame).is_none(),
+                "no hint retains the client-only fallback"
+            );
+            set(&[4, 6, 30, 8], XA_CARDINAL);
+            let cover = query
+                .cover_at(frame)
+                .expect("titlebar must use the validated client hint");
+            assert_eq!(
+                (
+                    cover.rect.x,
+                    cover.rect.y,
+                    cover.rect.width,
+                    cover.rect.height
+                ),
+                (116.0, 120.0, 810.0, 638.0)
+            );
+            set(&[4, 6, 30, 8, 9], XA_CARDINAL);
+            assert!(
+                query.cover_at(frame).is_none(),
+                "trailing values must be rejected"
+            );
+            set(&[4, 6, 30, 8], 4); // XA_ATOM, not XA_CARDINAL
+            assert!(
+                query.cover_at(frame).is_none(),
+                "wrong type must be rejected"
+            );
+            set(&[4, 6, 80, 8], XA_CARDINAL);
+            assert!(
+                query.cover_at(frame).is_none(),
+                "hint outside the frame must be rejected"
+            );
+            XDestroyWindow(xdisplay, frame);
+            XSync(xdisplay, 0);
+            assert!(
+                query.cover_at(frame).is_none(),
+                "a destroyed frame must not terminate the process"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_frame_extents_include_titlebar_without_using_shadow_margins() {
+        let client = (110, 140, 800, 600);
+        // The outer X frame includes additional invisible shadow space.
+        let root_frame = (90, 90, 840, 670);
+        let visible = decorated_client_rect(client, root_frame, [4, 6, 30, 8]).unwrap();
+        assert_eq!(visible, (106, 110, 810, 638));
+        let attrs = attributes(VIEWABLE, 800, 600);
+        // The pill crosses the titlebar; the client itself is entirely below it.
+        let probe = (300.0, 105.0, 120.0, 24.0);
+        assert!(
+            cover_verdict(Some(&attrs), Some(OWN), CLIENT, client, probe, probe, false).is_none()
+        );
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            visible,
+            probe,
+            probe,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                cover.rect.x,
+                cover.rect.y,
+                cover.rect.width,
+                cover.rect.height
+            ),
+            (106.0, 110.0, 810.0, 638.0)
+        );
+    }
+
+    #[test]
+    fn malformed_or_unbounded_decoration_data_never_expands_a_candidate() {
+        let client = (110, 140, 800, 600);
+        let frame = (90, 90, 840, 670);
+        assert!(decorated_client_rect(client, frame, [21, 0, 0, 0]).is_none());
+        assert!(decorated_client_rect(client, frame, [0, 0, 51, 0]).is_none());
+        assert!(decorated_client_rect(client, frame, [c_ulong::MAX, 0, 0, 0]).is_none());
+        assert!(decorated_client_rect((i32::MIN, 0, 1, 1), frame, [1, 0, 0, 0]).is_none());
+        assert!(decorated_client_rect((0, 0, 0, 10), frame, [0; 4]).is_none());
+        assert!(!valid_frame_extents_reply(1, 0, 6, 32, 4, 0, true));
+        assert!(!valid_frame_extents_reply(0, 1, 6, 32, 4, 0, true));
+        assert!(!valid_frame_extents_reply(0, 0, 4, 32, 4, 0, true));
+        assert!(!valid_frame_extents_reply(0, 0, 6, 8, 4, 0, true));
+        assert!(!valid_frame_extents_reply(0, 0, 6, 32, 3, 0, true));
+        assert!(!valid_frame_extents_reply(0, 0, 6, 32, 4, 4, true));
+        assert!(!valid_frame_extents_reply(0, 0, 6, 32, 4, 0, false));
+        assert!(valid_frame_extents_reply(0, 0, 6, 32, 4, 0, true));
     }
 
     #[test]

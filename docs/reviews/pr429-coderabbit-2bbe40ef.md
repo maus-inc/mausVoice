@@ -347,13 +347,22 @@ the body's rectangle or by resolving a window-manager client:
   the ring's progress, halos and spacing while following the same contour on all
   three renderers, and verify real painted output. The existing affine test
   checks the rectangle only.
-- X11 first uses the root child's frame bounds as a broad rejection, but after
-  resolving its client, `CandidateQuery::cover_at` selects and returns the
-  **client** rectangle. A reparenting manager's title bar or decoration can
-  therefore be omitted. Frame geometry must be associated with the validated
-  client without making invisible shadow margins or untrusted/unresolved frames
-  act as boundaries. A real reparenting-WM test remains necessary.
+- X11 now expands a resolved reparented client's bounds using a complete
+  `_NET_FRAME_EXTENTS` hint only if it fits the observed root-child frame. A
+  synthetic Xvfb tree exercises titlebar selection, absent/malformed hints and
+  a destroyed window; forcing client-only selection fails that test. This is a
+  **partial** fix: no hint, a non-reparenting compositor or a decoration outside
+  the observed frame retains client-only bounds. Hints do not prove visibility,
+  and a real reparenting window manager remains untested.
 
-Neither observation has a fix or native verification yet. The prior disposition
-of the body-box mapping and the frame-to-client identity search should not be read
-as resolving these distinct visual and decoration-boundary problems.
+The contour observation has no fix yet. X11 decoration handling is partial, and
+neither finding has real window-manager/compositor verification. The prior
+disposition of the body-box mapping and frame-to-client identity search should
+not be read as resolving these distinct problems.
+
+
+The EWMH specification defines `_NET_FRAME_EXTENTS` as left, right, top and
+bottom `CARDINAL[4]/32` widths. Xlib returns format-32 property data as an array
+of C longs even on a 64-bit host; both the type/length checks and the integration
+fixture rely on that ABI. References: [EWMH application-window properties](https://specifications.freedesktop.org/wm/latest/ar01s05.html)
+and [XGetWindowProperty](https://www.x.org/releases/X11R7.7/doc/man/man3/XGetWindowProperty.3.xhtml).
