@@ -2250,6 +2250,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("passes non-client Windows cursor messages to default processing", () => {
+    const handler = codeOf("windowsPill", "unsafe fn on_wm_setcursor(");
+    assert.match(
+      handler,
+      /if hit_test != 1 \{ return DefWindowProcW\(hwnd, WM_SETCURSOR, wparam, lparam\); \}/,
+    );
+    assert.match(
+      handler,
+      /LRESULT\(1\)/,
+      "client cursors must still be handled",
+    );
+  });
+
   it("does not present or overwrite a pending Windows resize", () => {
     const draw = codeOf("windowsPill", "fn draw_if_needed(");
     assert.match(

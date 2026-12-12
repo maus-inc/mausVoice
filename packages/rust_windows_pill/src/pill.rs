@@ -241,7 +241,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => on_wm_displaychange(hwnd),
         WM_DPICHANGED => on_wm_dpichanged(hwnd, lparam),
         WM_MOUSEMOVE => on_wm_mousemove(hwnd, lparam),
-        WM_SETCURSOR => on_wm_setcursor(hwnd, lparam),
+        WM_SETCURSOR => on_wm_setcursor(hwnd, wparam, lparam),
         WM_LBUTTONDOWN => on_wm_lbuttondown(hwnd, lparam),
         WM_LBUTTONUP => on_wm_lbuttonup(hwnd, lparam),
         WM_CAPTURECHANGED => on_wm_capturechanged(hwnd),
@@ -657,12 +657,11 @@ unsafe fn arm_drag_if_moved(hwnd: HWND, state: &PillState, screen: Option<(f64, 
 /// and the cursor is named here as well as on the move so the first cycle after
 /// the pointer enters is already right: Windows sends `WM_SETCURSOR` before the
 /// `WM_MOUSEMOVE` that would otherwise be the first thing to name it.
-unsafe fn on_wm_setcursor(hwnd: HWND, lparam: LPARAM) -> LRESULT {
+unsafe fn on_wm_setcursor(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let hit_test = (lparam.0 & 0xFFFF) as i16;
     if hit_test != 1 {
-        // HTCLIENT is 1; everything else is a non-client area this window does
-        // not draw, so the default handling is right for it.
-        return LRESULT(0);
+        // HTCLIENT is 1; let the system handle non-client areas.
+        return DefWindowProcW(hwnd, WM_SETCURSOR, wparam, lparam);
     }
     let mut point = POINT::default();
     let _ = GetCursorPos(&mut point);
