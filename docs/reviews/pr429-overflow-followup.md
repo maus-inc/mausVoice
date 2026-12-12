@@ -209,10 +209,11 @@ click-only out-and-back can therefore still click; a fix must use event-time
 coordinates in a stable space and preserve ordinary clicks. Win32 delivery and
 capture have not been tested natively.
 
-On macOS the view registers `mouseMoved:` but no `mouseDragged:` handler, and its
-movement helper likewise returns without latching click-only travel. AppKit's
-pressed-motion delivery needs particular attention, including whether a tick can
-observe the excursion before it returns. Native behavior has not been verified.
+On macOS the view now registers `mouseDragged:` as well as `mouseMoved:` and
+latches observed click-only body excursions before the long-press gate. It uses the
+motion event's screen coordinate and records held samples for releases before the
+next frame. Source contracts and arm64 cross-target Clippy pass, but native AppKit
+delivery, timing and behavior remain unverified.
 
 ## Unresolved held-cursor policy
 

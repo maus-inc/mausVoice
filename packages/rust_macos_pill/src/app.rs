@@ -449,6 +449,12 @@ fn register_pill_view_class() -> &'static Class {
             sel!(mouseMoved:),
             mouse_moved as extern "C" fn(&Object, Sel, id),
         );
+        // AppKit delivers movement with the left button held separately from
+        // ordinary hover motion. Both paths share the same cursor and arm policy.
+        decl.add_method(
+            sel!(mouseDragged:),
+            mouse_moved as extern "C" fn(&Object, Sel, id),
+        );
         decl.add_method(
             sel!(cursorUpdate:),
             cursor_update as extern "C" fn(&Object, Sel, id),
@@ -833,8 +839,17 @@ extern "C" fn mouse_moved(this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| unsafe {
         let loc: NSPoint = msg_send![event, locationInWindow];
         let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
+        let screen: NSPoint = msg_send![ctx.window, convertPointToScreen: loc];
         set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
-        arm_drag_if_moved(&ctx.state, ctx.window);
+        arm_drag_if_moved(&ctx.state, ctx.window, (screen.x, screen.y));
+        // A release can arrive before the next display tick. Retain every held
+        // event's own screen position for the controller's release destination.
+        if ctx.state.dragging.get() {
+            ctx.state
+                .drag_motion
+                .borrow_mut()
+                .push_sample(screen.x, screen.y, drag_now());
+        }
     });
 }
 
@@ -850,26 +865,38 @@ extern "C" fn mouse_moved(this: &Object, _sel: Sel, event: id) {
 /// It asks exactly what the tick asks, in the same order: the press must still
 /// be armed for a drag, and it must have moved. A press that was never offered a
 /// drag cannot acquire one by moving.
-fn arm_drag_if_moved(state: &PillState, window: id) {
-    if !state.pointer_down.get() || !state.long_press_active.get() {
+fn arm_drag_if_moved(state: &PillState, window: id, mouse: (f64, f64)) {
+    if !state.pointer_down.get() {
         return;
     }
-    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+    let moved = rust_pill_shared::moved_past_drag_slop(
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        mouse,
+    );
+    // A click-only body press cannot arm, but an observed out-and-back
+    // excursion must still disqualify it even after the hold tick stopped.
+    if moved
+        && state.press_began_on_body.get()
+        && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
+    {
+        state.drag_cancelled.set(true);
+    }
+    if !state.long_press_active.get()
+        || !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get())
+        || !moved
+    {
         return;
     }
-    let moved = unsafe {
-        let mouse = mouse_location();
-        rust_pill_shared::moved_past_drag_slop(
-            (
-                state.long_press_start_x.get(),
-                state.long_press_start_y.get(),
-            ),
-            (mouse.x, mouse.y),
-        )
-    };
-    if moved {
-        arm_drag(state, window);
+    if !drag_available(state) {
+        state.long_press_active.set(false);
+        state.long_press_elapsed.set(0.0);
+        state.drag_cancelled.set(true);
+        return;
     }
+    arm_drag(state, window);
 }
 
 extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
@@ -1618,6 +1645,16 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
 /// flags. The settled frame persists the drop, including when the frame-tick
 /// backstop catches a missed `mouseUp:`.
 fn end_drag(state: &PillState, _window: id, now: f64) {
+    // Eligibility may disappear after the last tick but before the backstop
+    // or mouse-up. Refuse only an originally eligible, still-pending body press;
+    // an originally click-only press must remain available to stop a take.
+    if state.pointer_down.get()
+        && !state.dragging.get()
+        && rust_pill_shared::refuses_the_click(state.press_arm.get())
+        && !drag_available(state)
+    {
+        state.drag_cancelled.set(true);
+    }
     // Record the armed state before anything clears it. The release backstop runs on a
     // timer and can reach here before AppKit dispatches `mouseUp:`; a release that then
     // read `dragging` would see `false` for a hold the user made as a drag and click.

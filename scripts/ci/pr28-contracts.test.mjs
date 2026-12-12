@@ -6155,6 +6155,12 @@ describe("native gesture adapter contracts", () => {
 
     // macOS has the same tick/release split, and its move handler only set the
     // cursor, so a flick between two frames there neither dragged nor clicked.
+    const viewClass = codeOf("macPill", "fn register_pill_view_class(");
+    assert.match(
+      viewClass,
+      /sel!\(mouseDragged:\),\s*mouse_moved as extern "C" fn/,
+      "macPill: AppKit held movement must reach the drag-arm handler",
+    );
     const macMove = codeOf("macPill", 'extern "C" fn mouse_moved(');
     assert.ok(macMove.length > 0, "macPill: the move handler must still exist");
     assert.match(
@@ -6168,6 +6174,37 @@ describe("native gesture adapter contracts", () => {
       macArm,
       /may_still_arm_a_drag/,
       "macPill: a press that was never offered a drag must not acquire one by moving",
+    );
+    assert.match(
+      macArm,
+      /if moved && state\.press_began_on_body\.get\(\) && state\.press_arm\.get\(\) == rust_pill_shared::PressArm::ClickOnly \{ state\.drag_cancelled\.set\(true\); \}/,
+      "macPill: observed excursions must cancel click-only body presses",
+    );
+    assert.ok(
+      macArm.indexOf("PressArm::ClickOnly") <
+        macArm.indexOf("!state.long_press_active.get()"),
+      "macPill: keep tracking click-only excursions after the hold tick stops",
+    );
+    assert.match(
+      macArm,
+      /!drag_available\(state\)/,
+      "macPill: movement must not arm after the offer is withdrawn",
+    );
+    assert.match(
+      macArm,
+      /drag_cancelled\.set\(true\)/,
+      "macPill: refusal must reach the release",
+    );
+    assert.match(
+      macMove,
+      /drag_motion\.borrow_mut\(\)\.push_sample\(/,
+      "macPill: the latest held movement must reach a release before the next tick",
+    );
+    const macEnd = codeOf("macPill", "fn end_drag(");
+    assert.match(
+      macEnd,
+      /if state\.pointer_down\.get\(\) && !state\.dragging\.get\(\) && rust_pill_shared::refuses_the_click\(state\.press_arm\.get\(\)\) && !drag_available\(state\) \{ state\.drag_cancelled\.set\(true\); \}/,
+      "macPill: release must refuse a lost offer without cancelling click-only presses",
     );
     assert.match(
       macArm,
