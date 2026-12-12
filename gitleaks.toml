@@ -54,13 +54,15 @@ useDefault = true
 [[allowlists]]
 description = "Public/non-secret values"
 paths = [
-  # Review artifacts that quote PR comment text verbatim. Everything under reports/
-  # is generated from GitHub comment bodies, so a credential-shaped string appears
+  # The PR #208 review artifacts quote comment text verbatim. These are the only
+  # files that need the exemption, and they exist only in history, so the
+  # exemption is narrowed to that directory rather than all of reports/.
+  # They are generated from GitHub comment bodies, so a credential-shaped string appears
   # there whenever someone pasted one into a thread -- which is exactly how a rotated
   # token keeps showing up in scans of history. Scoped to the directory, because the
   # property that matters is that the content is quoted rather than authored.
   # Anchored to the repository root so a nested or suffixed `reports/` is not exempt.
-  '''^reports/''',
+  '''^reports/pr208/''',
 
   # Redaction test fixtures. These two files construct credential-shaped strings on
   # purpose -- that is what the tests assert against -- and the values are assembled
