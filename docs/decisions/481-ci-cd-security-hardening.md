@@ -1,6 +1,7 @@
 # CI/CD security hardening for #481
 
 Date: 2026-12-12
+Status: Accepted
 Issue: #481
 
 This records what the CI/CD audit found, what changed, and what is still open.
@@ -8,7 +9,7 @@ It is written to be read before the next workflow change, not as a changelog.
 The full findings table, workflow inventory, permission matrix, and the
 `main`-branch findings are in `docs/security/481-ci-cd-audit-report.md`.
 
-## Threat model
+## Context
 
 The audit worked from five threats. Each row names the control that answers it
 and where that control lives.
@@ -19,9 +20,9 @@ and where that control lives.
 | Untrusted code reaches a write token | Pull request jobs hold `contents: read` only. A repository-wide test fails if a `pull_request` workflow grants any write scope, references `secrets.`, or leaves a checkout token in `.git/config`. |
 | A dependency or action is compromised | Every action is pinned to a commit SHA with a matching version comment, including the `personal-fork-ci/` fallbacks. The pin guard reads both directories. The secret scanner's own version and archive checksum are pinned and independently guarded. |
 | A release is tampered with after the build | The release tag must already point at the dispatch commit or not exist; the publish action names that commit in `target_commitish`; the tap token is separate from the release token; the publish job rebuilds nothing and only moves artifacts it verified. |
-| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. Every remaining allowlist entry is an exact file or a shape. The workflow proves detection in both trees on every run. |
+| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. The remaining entries are exact files, shapes, and one root-anchored directory (`reports/`, generated review artifacts that quote comment text). The workflow proves detection in both trees on every run. |
 
-## What changed
+## Decision
 
 ### Secret isolation
 
@@ -59,7 +60,7 @@ directories. `actions/dependency-review-action` is added as a pull-request check
 `gitleaks.toml` exempted `.github/workflows/` and `docs/` wholesale. Those are
 the two places a CI credential is most likely to be pasted, so the scan was
 blind at the boundary it exists to watch. The exemptions are removed, the
-remaining path entries are exact files, and two `generic-api-key` false
+remaining path entries are exact files plus one root-anchored directory (`reports/`), and two `generic-api-key` false
 positives are matched by text rather than by path. Gitleaks is pinned to 8.30.1
 with a pinned archive checksum and an independent version guard. A workflow step
 writes the updater-key fixture into a workflow file and a docs file and requires
@@ -71,18 +72,26 @@ a same-repository pull request, because one diff can add a credential and the
 fingerprint that hides it. A new suppression lands on the base branch first, in
 its own reviewed change.
 
+The enforcement scan reads `gitleaks.toml` from the base commit, not from the
+head, so the new exemptions take effect only after this change lands on the
+base. The fixture probe reads the head policy on purpose: it proves the rule
+this pull request adds fires, which the base policy cannot yet do.
+
 ### Release integrity
 
 The publish job refuses a tag that already points at another commit, names the
 dispatch commit in `target_commitish`, and uses a dedicated
 `HOMEBREW_TAP_TOKEN` for the tap instead of the release token. The tag check is
 `scripts/ci/verify-release-tag.sh`, tested against a stubbed `gh` for a missing
-tag, a lightweight tag, an annotated tag, a tag left on the previous commit, and
-an auth failure that must fail closed. The publish job no longer receives
+tag, a lightweight tag, a one- and two-level annotated tag, a chain ending in a
+non-commit, a tag left on the previous commit, and an auth failure that must
+fail closed. The publish job no longer receives
 `UPDATER_PRIVATE_KEY`; it only needs the public key to verify the manifest the
 build signed.
 
-## Operator actions required
+## Consequences
+
+### Operator actions required
 
 1. Add the `integration` environment in repository settings with required
    reviewers, and store `GROQ_API_KEY` as an environment secret, not a
@@ -92,12 +101,16 @@ build signed.
    repository. The cask job now fails closed if `HOMEBREW_TAP_TOKEN` is absent.
 3. Enable the dependency graph in repository settings. The dependency review
    job reads it; without it the check fails rather than skipping.
-4. Enable branch protection requiring the `Build Desktop`, `Lint Desktop`,
-   `Test Desktop Unit`, `Test Desktop Integration`, `Test Docs`,
-   `Secret Scan`, `Fallow`, and `Dependency Review` checks, and require review
-   from the code owner for `.github/workflows/`.
+4. Enable branch protection requiring the always-running checks `Gitleaks
+   updater-key scan`, `Changed-code audit`, `Review dependency changes`,
+   `Full-diff coding standards review`, and `Body and visual evidence`, and require review from the code owner for
+   `.github/workflows/`. Do not require a path-filtered workflow (`Build
+   Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop Integration`,
+   `Test Docs`, `Verify Vendored Skills`) on its own: a change outside its
+   paths leaves it pending and blocks the pull request. Keep those advisory or
+   add one always-running aggregator job that reports their conditional result.
 
-## Residual risks and follow-ups
+### Residual risks and follow-ups
 
 - **No SBOM or artifact attestation yet.** The release publishes checksums and
   a signed updater manifest, but it does not attach a CycloneDX SBOM or a
