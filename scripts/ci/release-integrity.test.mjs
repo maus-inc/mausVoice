@@ -41,11 +41,11 @@ describe("release tags", () => {
   it("refuses a tag that already points at a different commit", () => {
     const publish = job("publish");
     assert.match(publish, /name: Verify the release tag points at this commit/);
-    assert.match(publish, /git\/ref\/tags\/\$TAG/);
-    // An annotated tag points at a tag object; the commit is one hop further.
-    assert.match(publish, /git\/tags\/\$sha/);
-    assert.match(publish, /\[ "\$sha" != "\$GITHUB_SHA" \]/);
-    assert.match(publish, /Refusing to publish installers under a tag/);
+    assert.match(
+      publish,
+      /verify-release-tag\.sh "\$TAG" "\$GITHUB_SHA" "\$GITHUB_REPOSITORY"/,
+      "the publish job must run the tested tag check, not an inline copy",
+    );
   });
 });
 
@@ -63,6 +63,15 @@ describe("release credentials", () => {
       /secrets\.RELEASE_TOKEN/,
       "the cask job must not reuse the release credential",
     );
+  });
+
+  it("keeps the updater private key out of the publishing job", () => {
+    // The build job signs. Publication only verifies with the public key, so a
+    // compromised release script in the publish job must not be able to sign a
+    // new artifact.
+    const publish = job("publish");
+    assert.doesNotMatch(publish, /UPDATER_PRIVATE_KEY/);
+    assert.match(publish, /UPDATER_PUBLIC_KEY/);
   });
 
   it("scopes the publish job to the release environment", () => {

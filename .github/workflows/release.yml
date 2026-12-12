@@ -753,7 +753,9 @@ jobs:
         id: manifest
         shell: bash
         env:
-          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+          # Publication only needs the public key, to verify the manifest the
+          # build signed. The private key stays in the build job so a compromised
+          # release script here cannot sign a new artifact.
           UPDATER_PUBLIC_KEY: ${{ secrets.UPDATER_PUBLIC_KEY }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
           RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
@@ -764,8 +766,8 @@ jobs:
           # checkbox/version consistency check here before a manifest can be
           # emitted, so this release-side guard cannot drift from validation.
           VERSION_IS_PRERELEASE="$(INPUT_PRERELEASE="$RELEASE_PRERELEASE" node scripts/ci/validate-release-inputs.mjs --print-prerelease)"
-          if [ -z "$UPDATER_PRIVATE_KEY" ] || [ -z "$UPDATER_PUBLIC_KEY" ]; then
-            echo "::error::UPDATER_PRIVATE_KEY/UPDATER_PUBLIC_KEY are not configured. Both stable and beta releases require a signed updater manifest; refusing publication." >&2
+          if [ -z "$UPDATER_PUBLIC_KEY" ]; then
+            echo "::error::UPDATER_PUBLIC_KEY is not configured. Both stable and beta releases require a signed updater manifest; refusing publication." >&2
             exit 1
           fi
           if [ "$VERSION_IS_PRERELEASE" = "true" ]; then
@@ -899,26 +901,11 @@ jobs:
         env:
           TAG: ${{ needs.validate.outputs.tag }}
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # A pre-existing tag on a different commit lets a release publish
-          # installers built from one commit under a tag that names another, and
-          # the updater then serves them as that tag. Creating the tag is the
-          # release's job, so the only safe pre-existing state is a tag already
-          # pointing at this exact commit.
-          if ! ref="$(gh api "repos/maus-inc/mausVoice/git/ref/tags/$TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null)"; then
-            echo "tag $TAG does not exist yet; the release action will create it"
-            exit 0
-          fi
-          sha="${ref% *}"
-          type="${ref#* }"
-          if [ "$type" = "tag" ]; then
-            sha="$(gh api "repos/maus-inc/mausVoice/git/tags/$sha" --jq '.object.sha')"
-          fi
-          if [ "$sha" != "$GITHUB_SHA" ]; then
-            echo "::error::Tag $TAG already points at $sha, not the dispatch commit $GITHUB_SHA. Refusing to publish installers under a tag that names different source." >&2
-            exit 1
-          fi
+        # The script is tested directly in
+        # scripts/ci/release-tag-verification.test.mjs, including the case where
+        # the branch advances after dispatch and the tag already exists on the
+        # earlier commit.
+        run: bash scripts/ci/verify-release-tag.sh "$TAG" "$GITHUB_SHA" "$GITHUB_REPOSITORY"
 
       - name: Publish release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5

@@ -29,6 +29,8 @@ on:
       - "scripts/ci/gitleaks-policy.test.mjs"
       - "scripts/ci/workflow-security-policy.test.mjs"
       - "scripts/ci/release-integrity.test.mjs"
+      - "scripts/ci/release-tag-verification.test.mjs"
+      - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
@@ -129,6 +131,8 @@ on:
       - "scripts/ci/gitleaks-policy.test.mjs"
       - "scripts/ci/workflow-security-policy.test.mjs"
       - "scripts/ci/release-integrity.test.mjs"
+      - "scripts/ci/release-tag-verification.test.mjs"
+      - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
@@ -438,6 +442,8 @@ jobs:
         run: node --test scripts/ci/workflow-security-policy.test.mjs
       - name: Test release integrity
         run: node --test scripts/ci/release-integrity.test.mjs
+      - name: Test release tag verification
+        run: node --test scripts/ci/release-tag-verification.test.mjs
       - name: Test the release script guards
         # `release.yml` runs these scripts but not all of their guards, so a
         # change to the release input validation, the notes builder, the
