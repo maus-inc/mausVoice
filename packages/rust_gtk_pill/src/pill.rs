@@ -741,6 +741,14 @@ fn record_draw_outcome(
 ) -> Result<(), gtk::cairo::Error> {
     match status {
         Ok(()) => {
+            // Input follows the geometry actually drawn, not a later state or a
+            // partial frame Cairo rejected. Swap to reuse both allocations.
+            std::mem::swap(
+                &mut *state.click_regions.borrow_mut(),
+                &mut *state.click_regions_staging.borrow_mut(),
+            );
+            state.presented_content_offset.set(state.content_offset());
+            input::capture_presented_input_shape(state);
             state.boundary.borrow().mark_painted();
             state.stale.set(false);
             // Retired here, on the surface, not in the tick that asked for the frame.
@@ -754,7 +762,12 @@ fn record_draw_outcome(
             state.selector_placement.borrow().note_drawn();
             Ok(())
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            // Retry even if this frame was requested only by an animation that
+            // has since settled; otherwise the old hit targets can persist.
+            state.stale.set(true);
+            Err(error)
+        }
     }
 }
 
@@ -808,36 +821,25 @@ fn wire_entry_and_keys(wiring: Wiring) {
     let win_draw = window.clone();
     let last_draw_error = Cell::new(None::<Instant>);
     drawing_area.connect_draw(move |_area, cr| {
-        // draw_tooltip() computes tooltip_width during this pass. The tick
-        // rebuilds the Wayland input region *before* drawing, so on the frame
-        // the tooltip first appears the region was built with a width of 0.0
-        // and build_input_region() left the tooltip out. Rebuild the region
-        // here when the width changes, so the tooltip is never painted outside
-        // its own input shape.
-        //
-        // The toast buttons need the same treatment for the same reason, and
-        // for one more: draw_flash_message() scales the banner about its centre
-        // from half size up to full, so it re-registers both buttons at new
-        // coordinates every frame of the animation. A shape left to the next
-        // tick is a whole frame of the animation behind the painted button.
-        let width_before = state_draw.tooltip_width.get();
-        let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
-        let outcome = record_draw_outcome(cr.status(), &state_draw);
-        if let Err(error) = outcome {
-            let now = Instant::now();
-            if last_draw_error
-                .get()
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
-            {
-                eprintln!("pill drawing failed: {error}");
-                last_draw_error.set(Some(now));
+        match record_draw_outcome(cr.status(), &state_draw) {
+            Ok(()) => {
+                // Publish the matching compositor shape immediately, including
+                // drag, selector and toast geometry, rather than a tick later.
+                if let Some(gdk_win) = win_draw.window() {
+                    input::update_input_region(&gdk_win, &state_draw);
+                }
             }
-        }
-        let shape_is_stale = state_draw.tooltip_width.get() != width_before
-            || input::flash_click_signature(&state_draw) != flash_before;
-        if let Some(gdk_win) = win_draw.window().filter(|_| shape_is_stale) {
-            input::update_input_region(&gdk_win, &state_draw);
+            Err(error) => {
+                let now = Instant::now();
+                if last_draw_error
+                    .get()
+                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
+                {
+                    eprintln!("pill drawing failed: {error}");
+                    last_draw_error.set(Some(now));
+                }
+            }
         }
         glib::Propagation::Proceed
     });
@@ -1406,6 +1408,9 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         viewport_height: Cell::new(0.0),
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
+        click_regions_staging: RefCell::new(Vec::new()),
+        presented_content_offset: Cell::new((0.0, 0.0)),
+        presented_input_shape: RefCell::new(None),
         entry_text: RefCell::default(),
         pause_t: Cell::new(0.0),
         pause_velocity: Cell::new(0.0),
@@ -3601,6 +3606,7 @@ mod painted_deformation_tests {
         {
             let cr = cairo::Context::new(&surface).expect("ctx");
             crate::draw::draw_all(&cr, state);
+            record_draw_outcome(cr.status(), state).expect("painted test frame");
         }
         let stride = surface.stride() as usize;
         let pixels = surface.data().expect("surface pixels").to_vec();
@@ -5804,6 +5810,89 @@ mod painted_deformation_tests {
         let (_, _, w_rm, h_rm) = painted_silhouette(&state);
         assert!((w_rm - w).abs() <= 1.0 && (h_rm - h).abs() <= 1.0);
         assert!((w_rm - pw).abs() <= 2.0 && (h_rm - ph).abs() <= 2.0);
+    }
+
+    #[test]
+    fn failed_draw_preserves_presented_hit_regions() {
+        with_gtk(|| {
+            use crate::state::{ClickAction, ClickRegion};
+            let state = recording_state();
+            state.click_regions.borrow_mut().push(ClickRegion::rect(
+                10.0,
+                20.0,
+                30.0,
+                40.0,
+                ClickAction::Pill,
+            ));
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            let regions = state.click_regions.borrow();
+            assert_eq!(regions.len(), 1, "failed draw must keep presented regions");
+            let body = &regions[0];
+            assert!(matches!(body.action, ClickAction::Pill));
+            assert_eq!((body.x, body.y, body.w, body.h), (10.0, 20.0, 30.0, 40.0));
+            drop(regions);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            let regions = state.click_regions.borrow();
+            assert!(
+                regions.iter().any(|r| matches!(r.action, ClickAction::Pill)
+                    && (r.x, r.y, r.w, r.h) != (10.0, 20.0, 30.0, 40.0)),
+                "successful draw must publish its staged regions"
+            );
+        });
+    }
+
+    #[test]
+    fn failed_draw_keeps_presented_offset_and_compositor_shape() {
+        with_gtk(|| {
+            let state = recording_state();
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1200, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            record_draw_outcome(cr.status(), &state).unwrap();
+            let offset = state.presented_content_offset.get();
+            let regions = state.click_regions.borrow();
+            let body = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            let point = (
+                offset.0 + body.x + body.w / 2.0,
+                offset.1 + body.y + body.h / 2.0,
+            );
+            drop(regions);
+            assert!(input::is_on_pill_at(&state, point.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            let old_idle = shape.as_ref().unwrap().idle.copy();
+            let old_expanded = shape.as_ref().unwrap().expanded.copy();
+            drop(shape);
+            state.alloc_width.set(state.alloc_width.get() + 400.0);
+            assert_ne!(
+                state.content_offset(),
+                offset,
+                "fixture must change the offset"
+            );
+            draw::draw_all(&cr, &state);
+            state.stale.set(false);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            assert!(state.stale.get(), "failed frame must be retried");
+            assert_eq!(state.presented_content_offset.get(), offset);
+            assert!(input::is_on_pill_at(&state, point.0, point.1));
+            assert!(!input::is_on_pill_at(&state, point.0 + 200.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            assert_eq!(shape.as_ref().unwrap().idle, old_idle);
+            assert_eq!(shape.as_ref().unwrap().expanded, old_expanded);
+            drop(shape);
+            record_draw_outcome(Ok(()), &state).unwrap();
+            assert_ne!(state.presented_content_offset.get(), offset);
+            assert!(!input::is_on_pill_at(&state, point.0, point.1));
+            assert!(input::is_on_pill_at(&state, point.0 + 200.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            assert_ne!(shape.as_ref().unwrap().idle, old_idle);
+            assert_ne!(shape.as_ref().unwrap().expanded, old_expanded);
+        });
     }
 
     /// A draw that cairo could not perform must neither be recorded as painted

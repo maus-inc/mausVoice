@@ -18,7 +18,7 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     let _ = cr.paint();
     cr.set_operator(cairo::Operator::Over);
 
-    state.click_regions.borrow_mut().clear();
+    state.click_regions_staging.borrow_mut().clear();
 
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
@@ -368,13 +368,16 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // Boundary deformation is paint-only. Keep the same undipped layout
     // rectangle used by the native input shape and by click dispatch.
     let (body_x, body_y, body_w, body_h) = pill_hit_box(state, ww, wh);
-    state.click_regions.borrow_mut().push(ClickRegion::rect(
-        body_x,
-        body_y,
-        body_w,
-        body_h,
-        ClickAction::Pill,
-    ));
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            body_x,
+            body_y,
+            body_w,
+            body_h,
+            ClickAction::Pill,
+        ));
 }
 
 /// Draws the long-press progress ring around the pill, kept at full
@@ -916,10 +919,9 @@ pub(crate) fn selector_click_regions(
     ]
 }
 
-/// Rebuild selector targets without waiting for GTK's queued paint. Retain
-/// the original drawing order: the pill and panel targets stay above these.
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
+/// Stage selector targets with the frame, beneath the pill and panel targets.
+fn stage_selector_click_regions(state: &PillState) {
+    let mut regions = state.click_regions_staging.borrow_mut();
     regions.retain(|r| {
         !matches!(
             r.action,
@@ -1067,7 +1069,7 @@ fn draw_tooltip(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let _ = cr.show_text(&style_name);
     cr.restore().ok();
 
-    refresh_selector_click_regions(state);
+    stage_selector_click_regions(state);
 }
 
 // ── Flash message ────────────────────────────────────────────────
@@ -1089,7 +1091,7 @@ fn push_scaled_click(
         rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,
     );
     state
-        .click_regions
+        .click_regions_staging
         .borrow_mut()
         .push(ClickRegion::rect(x, y, w, h, action));
 }
@@ -1626,13 +1628,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
             alpha,
             ButtonIcon::OpenInNew,
         );
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            open_x,
-            py + PANEL_HEADER_OFFSET_TOP,
-            HEADER_BUTTON_SIZE,
-            HEADER_BUTTON_SIZE,
-            ClickAction::OpenInNew,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                open_x,
+                py + PANEL_HEADER_OFFSET_TOP,
+                HEADER_BUTTON_SIZE,
+                HEADER_BUTTON_SIZE,
+                ClickAction::OpenInNew,
+            ));
 
         // Review buttons sit between the text and the input bar, outside the
         // scroll area so they cannot be scrolled out of reach.
@@ -1679,13 +1684,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
             let _ = cr.stroke();
 
             if has_text {
-                state.click_regions.borrow_mut().push(ClickRegion::rect(
-                    send_x,
-                    send_y,
-                    send_btn_size,
-                    send_btn_size,
-                    ClickAction::SendButton,
-                ));
+                state
+                    .click_regions_staging
+                    .borrow_mut()
+                    .push(ClickRegion::rect(
+                        send_x,
+                        send_y,
+                        send_btn_size,
+                        send_btn_size,
+                        ClickAction::SendButton,
+                    ));
             }
         }
     }
@@ -1699,13 +1707,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
         alpha,
         ButtonIcon::Close,
     );
-    state.click_regions.borrow_mut().push(ClickRegion::rect(
-        panel_x + PANEL_HEADER_OFFSET_LEFT,
-        py + PANEL_HEADER_OFFSET_TOP,
-        HEADER_BUTTON_SIZE,
-        HEADER_BUTTON_SIZE,
-        ClickAction::AssistantClose,
-    ));
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            panel_x + PANEL_HEADER_OFFSET_LEFT,
+            py + PANEL_HEADER_OFFSET_TOP,
+            HEADER_BUTTON_SIZE,
+            HEADER_BUTTON_SIZE,
+            ClickAction::AssistantClose,
+        ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1865,7 +1876,7 @@ fn draw_transcript(
     // Everything drawn from here on scrolls, so its click regions have to be
     // checked against the visible band before they are handed to the input
     // layer. See the filter at the end of this function.
-    let region_start = state.click_regions.borrow().len();
+    let region_start = state.click_regions_staging.borrow().len();
 
     let scroll = state.scroll_offset.get();
     let mut y = area_y + top_pad - scroll;
@@ -1914,7 +1925,7 @@ fn draw_transcript(
     // button the user cannot see must not take their click, and a button that
     // is half out must only answer on the half that shows.
     {
-        let mut regions = state.click_regions.borrow_mut();
+        let mut regions = state.click_regions_staging.borrow_mut();
         let scrolled = regions.split_off(region_start);
         regions.extend(scrolled.into_iter().filter_map(|mut region| {
             let (y, h) = rust_pill_shared::clip_span_to_band(region.y, region.h, area_y, area_h)?;
@@ -2207,13 +2218,16 @@ fn draw_review_actions(
         cr.move_to(label_x, label_y);
         let _ = cr.show_text(label);
 
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            btn_x,
-            btn_y,
-            btn_w,
-            PERM_BUTTON_HEIGHT,
-            action,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2310,13 +2324,16 @@ fn draw_permission_card(
             1 => ClickAction::PermissionAllow(perm.id.clone()),
             _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
         };
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            btn_x,
-            btn_y,
-            btn_w,
-            PERM_BUTTON_HEIGHT,
-            action,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2478,13 +2495,16 @@ fn draw_keyboard_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
     cr.restore().ok();
 
     if kb_t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            btn_x,
-            btn_y,
-            KB_BUTTON_SIZE,
-            KB_BUTTON_SIZE,
-            ClickAction::KeyboardButton,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                KB_BUTTON_SIZE,
+                KB_BUTTON_SIZE,
+                ClickAction::KeyboardButton,
+            ));
     }
 }
 
@@ -2530,13 +2550,16 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 
     if t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            btn_x,
-            btn_y,
-            CANCEL_BUTTON_SIZE,
-            CANCEL_BUTTON_SIZE,
-            ClickAction::CancelDictation,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                ClickAction::CancelDictation,
+            ));
     }
 }
 
@@ -2596,13 +2619,16 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions.borrow_mut().push(ClickRegion::rect(
-            pause_x,
-            pause_y,
-            CANCEL_BUTTON_SIZE,
-            CANCEL_BUTTON_SIZE,
-            action,
-        ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                pause_x,
+                pause_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                action,
+            ));
     }
 }
 

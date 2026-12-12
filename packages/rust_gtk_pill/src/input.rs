@@ -66,8 +66,7 @@ pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
 }
 
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    crate::draw::refresh_selector_click_regions(state);
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.presented_content_offset.get();
     let x = x - ox;
     let y = y - oy;
 
@@ -422,8 +421,7 @@ fn submit_entry_inner(
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.presented_content_offset.get();
     let x = x - ox;
     let y = y - oy;
 
@@ -706,28 +704,62 @@ fn input_region(
     region
 }
 
-pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillState) {
+/// The two routing shapes built from one successfully drawn frame. Hover can
+/// switch between them without consulting geometry from a newer, failed frame.
+#[derive(Debug)]
+pub(crate) struct PresentedInputShape {
+    pub(crate) idle: cairo::Region,
+    pub(crate) expanded: cairo::Region,
+    panel: bool,
+}
+
+fn expanded_input_region(state: &PillState) -> cairo::Region {
     let dw = state.draw_width.get();
     let dh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
-
     if state.owns_panel() {
         let rect =
             cairo::RectangleInt::new(ox as i32, oy as i32, dw.ceil() as i32, dh.ceil() as i32);
-        let region = cairo::Region::create_rectangle(&rect);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        cairo::Region::create_rectangle(&rect)
     } else {
-        // Use the SAME live geometry as the draw layer (pill_position
-        // applies drag_draw_offset_* on non-X11 backends), so the input
-        // region follows the pill after a Wayland/LayerShell drag. The
-        // static EXPANDED_* rectangle used to leave the moved pill unable
-        // to receive hover/click once dropped elsewhere.
-        //
-        // Without the press dip: the shape the compositor routes clicks through
-        // must not shrink because the pill is anticipating one.
+        // Follow the painted Wayland drag offset, but not the anticipation dip.
         let (pill_x, pill_y, pill_w, pill_h) = pill_hit_box(state, dw, dh);
-        let region = input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h)
+    }
+}
+
+fn idle_input_region(state: &PillState) -> cairo::Region {
+    let dw = state.draw_width.get();
+    let dh = state.draw_height.get();
+    let (ox, oy) = state.content_offset();
+    let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
+    let pad = rust_pill_shared::hover::HOVER_ENTRY_PAD;
+    let rect = cairo::RectangleInt::new(
+        (ox + pill_x - pad).floor() as i32,
+        (oy + pill_y - pad).floor() as i32,
+        (pill_w + 2.0 * pad).ceil() as i32,
+        (pill_h + 2.0 * pad).ceil() as i32,
+    );
+    let region = cairo::Region::create_rectangle(&rect);
+    union_flash_action(&region, state, ox, oy);
+    region
+}
+
+pub(crate) fn capture_presented_input_shape(state: &PillState) {
+    let shape = PresentedInputShape {
+        idle: idle_input_region(state),
+        expanded: expanded_input_region(state),
+        panel: state.owns_panel(),
+    };
+    *state.presented_input_shape.borrow_mut() = Some(shape);
+}
+
+pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillState) {
+    if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
+        gdk_window.input_shape_combine_region(&shape.expanded, 0, 0);
+    } else {
+        // Before the first paint, do not intercept clicks for an unseen frame.
+        gdk_window.input_shape_combine_region(&cairo::Region::create(), 0, 0);
     }
 }
 
@@ -791,31 +823,6 @@ fn union_side_controls(
     }
 }
 
-/// The toast buttons' hit rectangles, as the plain numbers
-/// `update_input_region` reads them back out of `click_regions`.
-///
-/// The draw callback clears and re-registers `click_regions` itself, so an input
-/// shape built before a frame describes the previous frame's buttons. The toast
-/// is scaled about its centre from half size up to full, which moves both
-/// buttons every frame of the animation, so for the whole animation the shape
-/// would be one frame behind the painted button and a click on the part the user
-/// can see would miss. Comparing this before and after the draw is how the
-/// callback knows the shape it just built is stale.
-pub(crate) fn flash_click_signature(state: &PillState) -> Vec<(f64, f64, f64, f64)> {
-    state
-        .click_regions
-        .borrow()
-        .iter()
-        .filter(|region| {
-            matches!(
-                region.action,
-                ClickAction::FlashAction | ClickAction::FlashReject
-            )
-        })
-        .map(|region| (region.x, region.y, region.w, region.h))
-        .collect()
-}
-
 pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
     let hovered = state.hovered.get();
     let is_active = state.phase.get() != Phase::Idle;
@@ -837,28 +844,15 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
         gdk_window.input_shape_combine_region(&empty, 0, 0);
         return;
     }
-    // A pending review draws buttons in the panel area, so the clickable
-    // region has to cover the panel even when the assistant is not running.
-    if state.owns_panel() || hovered || is_active {
-        set_expanded_input_region(gdk_window, state);
+    if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
+        let region = if shape.panel || hovered || is_active {
+            &shape.expanded
+        } else {
+            &shape.idle
+        };
+        gdk_window.input_shape_combine_region(region, 0, 0);
     } else {
-        let dw = state.draw_width.get();
-        let dh = state.draw_height.get();
-        let (ox, oy) = state.content_offset();
-        let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
-        // Idle input shape must already include the anticipatory entry pad
-        // so the 16 px zone can be probed before the cursor touches the
-        // visual pill — otherwise GTK never delivers the motion event.
-        let pad = rust_pill_shared::hover::HOVER_ENTRY_PAD;
-        let rect = cairo::RectangleInt::new(
-            (ox + pill_x - pad).floor() as i32,
-            (oy + pill_y - pad).floor() as i32,
-            (pill_w + 2.0 * pad).ceil() as i32,
-            (pill_h + 2.0 * pad).ceil() as i32,
-        );
-        let region = cairo::Region::create_rectangle(&rect);
-        union_flash_action(&region, state, ox, oy);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        gdk_window.input_shape_combine_region(&cairo::Region::create(), 0, 0);
     }
 }
 

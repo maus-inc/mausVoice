@@ -151,8 +151,13 @@ pub(crate) struct PillState {
     pub(crate) viewport_height: Cell<f64>,
     pub(crate) should_stick: Cell<bool>,
 
-    // Click regions (rebuilt each frame)
+    /// Last successfully drawn hit regions and their content-to-window offset.
     pub(crate) click_regions: RefCell<Vec<ClickRegion>>,
+    pub(crate) presented_content_offset: Cell<(f64, f64)>,
+    /// Scratch regions populated during a draw and published only on success.
+    pub(crate) click_regions_staging: RefCell<Vec<ClickRegion>>,
+    /// Compositor routing regions from the last successful frame.
+    pub(crate) presented_input_shape: RefCell<Option<crate::input::PresentedInputShape>>,
 
     // Entry text (for typing mode)
     pub(crate) entry_text: RefCell<String>,

@@ -2721,9 +2721,11 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /note_drawn\(\)/,
       "gtkPill: a draw that reached the surface is the one that retires the jump",
     );
-    assert.match(
-      gtkOutcome,
-      /Err\(error\) => Err\(error\)/,
+    const errorArm = gtkOutcome.slice(gtkOutcome.indexOf("Err(error) =>"));
+    assert.match(errorArm, /state\.stale\.set\(true\)[\s\S]*Err\(error\)/);
+    assert.doesNotMatch(
+      errorArm,
+      /note_drawn\(\)/,
       "gtkPill: a failed draw must not retire the jump it never painted",
     );
   });
@@ -4385,26 +4387,35 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
-  it("refreshes GTK selector action targets before press and release dispatch", () => {
-    assert.equal(
-      (
-        source.gtkInput.match(
-          /crate::draw::refresh_selector_click_regions\(state\)/g,
-        ) ?? []
-      ).length,
-      2,
-    );
+  it("publishes GTK hit targets and routing geometry only after a successful draw", () => {
     for (const name of ["is_on_pill_at", "handle_click"]) {
-      // Scoped to the function, and both names asserted present inside it:
-      // `indexOf` alone reports -1 for an absent name, which would satisfy the
-      // ordering below on any body that dropped the refresh.
-      const body = scope("gtkInput", `fn ${name}(`);
-      const refresh = body.indexOf("refresh_selector_click_regions");
-      const borrow = body.indexOf("state.click_regions.borrow()");
-      assert.notEqual(refresh, -1, `${name} must refresh the click regions`);
-      assert.notEqual(borrow, -1, `${name} must read the click regions`);
-      assert.ok(refresh < borrow, `${name} must refresh before it reads`);
+      const body = codeOf("gtkInput", `fn ${name}(`);
+      assert.match(body, /state\.presented_content_offset\.get\(\)/);
+      assert.match(body, /state\.click_regions\.borrow\(\)/);
+      assert.doesNotMatch(
+        body,
+        /refresh_selector|click_regions\.borrow_mut\(\)/,
+      );
     }
+    const draw = codeOf("gtkDraw", "fn draw_all(");
+    assert.match(draw, /click_regions_staging\.borrow_mut\(\)\.clear\(\)/);
+    const selector = codeOf("gtkDraw", "fn stage_selector_click_regions(");
+    assert.match(selector, /click_regions_staging/);
+    assert.match(selector, /tooltip_opacity\(\) < TOOLTIP_VISIBLE_T/);
+    const publish = codeOf("gtkPill", "fn record_draw_outcome(");
+    assert.match(
+      publish,
+      /Ok\(\(\)\)\s*=>[\s\S]*click_regions_staging[\s\S]*presented_content_offset[\s\S]*capture_presented_input_shape/,
+    );
+    assert.match(publish, /Err\(error\)\s*=>[\s\S]*state\.stale\.set\(true\)/);
+    assert.match(
+      source.gtkPill,
+      /fn failed_draw_preserves_presented_hit_regions/,
+    );
+    assert.match(
+      source.gtkPill,
+      /fn failed_draw_keeps_presented_offset_and_compositor_shape/,
+    );
   });
 
   it("hit-tests the Windows selector from the last accepted frame", () => {
@@ -4412,8 +4423,7 @@ describe("native gesture adapter contracts", () => {
     // present the system accepted. Dispatch must not rebuild them first: a frame that
     // moved the selector below the pill and was then rejected leaves the user looking at
     // the selector above it, so regions rebuilt from the rejected layout miss the arrow
-    // that is on screen. GTK and macOS have no staging pass and refresh at dispatch by
-    // design -- this is Windows' contract only.
+    // that is on screen. GTK also stages regions; macOS has a separate hit path.
     // `readRaw`, not `read`: the collapse step runs newlines together, and the comment
     // strip below is line-relative -- on collapsed text it would delete the rest of the
     // function and every assertion would pass over an empty string.
@@ -6797,7 +6807,7 @@ describe("selector transition visibility", () => {
         /state\.tooltip_opacity\(\)|tooltip_opacity\(\)/,
         `${platform}: the hit path does not share the selector's opacity`,
       );
-      if (platform !== "windows") {
+      if (platform === "macos") {
         assert.match(input, /refresh_selector_click_regions\(state\)/);
       }
     }
