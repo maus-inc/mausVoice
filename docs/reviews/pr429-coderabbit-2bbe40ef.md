@@ -140,3 +140,21 @@ tests, GTK passed 126 tests under Xvfb, CI scripts passed 896 tests, and the
 capture suites passed 37 tests. Windows MSVC and macOS arm64 all-target Clippy
 passed through cross-compilation. These results do not establish native Windows
 or AppKit event behavior, real window-manager behavior, or final-head CI.
+
+## Base update and security-scan follow-up
+
+The target branch advanced to `6cdeb69dfa4748c6c2d5da8f698f3c5c8299a6cb`;
+merge `a03b16ef` incorporates it without changing branches. Its new fork-workflow
+parity check exposed a mismatch with this branch's GTK diagnostics wrapper. The
+fallback was synchronized; all 935 CI-script tests then passed, as did the 54
+locked-skill verification and the secret-scanner integration self-test.
+
+A full branch-history Gitleaks scan using that base's policy and baseline returned
+111 findings; this is **not a clean scan**. Five are in the locally added raw review
+archive: private inspection identified their values as GitHub App client IDs in
+`performed_via_github_app.client_id`, public identifiers rather than client secrets.
+The remaining 106 are in history already reachable from remote `2bbe40ef`; their
+presence there does not establish that they are harmless. They still require private
+assessment. The scanner operates on commit history, so a later deletion from the
+working tree would not make its historical findings disappear. No matched value is
+recorded here. A branch-side ignore cannot replace the trusted base's scan policy.
