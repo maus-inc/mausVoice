@@ -86,6 +86,7 @@ meet something" rather than the half that answers "is it being pressed into it".
 The screen-edge half is recomposed on each adapter's active frame path, independently
 of the window poll. The shared pressure math uses work-area geometry, whose acquisition
 is platform-specific: for example, Windows queries monitor geometry and enumerates
-parked topology, while macOS looks up screen geometry. The frame path does not
+parked topology after invalidation or a half-second fallback, while macOS looks up
+screen geometry. The frame path does not
 guarantee native scheduling, query cost, or a particular latency; these require platform
 runtime verification.

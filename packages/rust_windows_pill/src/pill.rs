@@ -271,6 +271,9 @@ unsafe fn on_wm_displaychange(hwnd: HWND) -> LRESULT {
     // burst from being stored as a user choice.
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
+            // Even if reconciliation fails, the next parked frame must refresh its
+            // seam mask instead of waiting for the fallback interval.
+            state.parked_topology_poll.borrow_mut().invalidate();
             // The arrangement is read once here and handed to the reconciliation.
             // A second enumeration inside it could describe a different
             // arrangement than the one this message was answered for.
@@ -1264,6 +1267,11 @@ fn poll_display_layout(hwnd: HWND, state: &PillState) {
         .layout_poll
         .borrow_mut()
         .observe(now, rust_pill_shared::layout::layout_signature(&areas));
+    // This fallback catches missed native messages; seam topology is a separate
+    // snapshot, so make it due even when reconciliation below cannot proceed.
+    if outcome == rust_pill_shared::layout::PollOutcome::Changed {
+        state.parked_topology_poll.borrow_mut().invalidate();
+    }
     // The same snapshot the signature was taken from, so the reconciliation
     // handles exactly the arrangement the poll committed.
     if outcome == rust_pill_shared::layout::PollOutcome::Changed
@@ -2975,6 +2983,7 @@ fn initial_state(
         drag_grab_scale: Cell::new(f64::NAN),
         drag_motion: RefCell::new(DragController::new()),
         last_monitor_topology: RefCell::new(None),
+        parked_topology_poll: RefCell::new(Default::default()),
         monitor_scratch: RefCell::new(Vec::new()),
         drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
@@ -3694,11 +3703,15 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // of every display silent: the pill can never get near `rcMonitor` there, so the
     // press a user aims at the taskbar read as zero.
     let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
-    // A parked pill can outlive the monitor arrangement from its last drag. Refresh
-    // the snapshot before resolving seams: merely checking that it still contains
-    // this monitor does not detect a neighbour being unplugged. On enumeration failure
-    // retain the last complete snapshot, as the drag path does.
+    // Parked topology has an independent bounded fallback. Display messages,
+    // a changed layout poll, a changed current monitor, and a held drag each
+    // make the next parked read immediate; otherwise avoid enumeration on every
+    // animation frame. A failed read retains the last complete snapshot.
     if !state.dragging.get() {
+        if state
+            .parked_topology_poll
+            .borrow_mut()
+            .try_begin(now, monitor_rect)
         {
             let mut scratch = state.monitor_scratch.borrow_mut();
             let enumerated = enumerate_monitor_topology(monitor_rect, &mut scratch);
@@ -3722,6 +3735,8 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
             ),
         );
         state.parked_edge_mask.set(region.edge_mask);
+    } else {
+        state.parked_topology_poll.borrow_mut().invalidate();
     }
     // While a drag is live the pressure comes from the drag frame's own measurement,
     // which is taken from the pointer's request before the clamp and the ease moved
@@ -4284,6 +4299,7 @@ fn arm_drag(hwnd: HWND, state: &PillState) {
     // is watching it move. GTK has always done this; these two never did.
     state.boundary.borrow_mut().invalidate();
     reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
+    state.parked_topology_poll.borrow_mut().invalidate();
     state.drag_cancelled.set(false);
     // A save still owed from the previous gesture belongs to a drop the user
     // has already made. Left armed, the frame loop's retry would fire during

@@ -72,5 +72,5 @@ than an interval is seen late, by up to one interval. That is the accepted trade
 is why the gesture that would notice -- a drag -- invalidates explicitly instead of
 waiting. Screen-edge pressure is recomposed on the active frame path rather than
 on the window-poll clock. The shared calculation is arithmetic, but platform geometry
-lookups (including Windows parked-topology enumeration) have their own costs and
-scheduling; this separation does not guarantee native latency.
+lookups (including Windows parked-topology enumeration, on invalidation or a
+half-second fallback) have their own costs and scheduling; this separation does not guarantee native latency.

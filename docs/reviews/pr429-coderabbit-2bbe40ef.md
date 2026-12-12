@@ -43,7 +43,7 @@ Both overflow parts are accounted for below; some behavioral verification remain
 ## Review-body assessments
 
 The names below identify the review-body findings, independently of any scanner's
-synthetic numbering. The separate overflow assessments remain incomplete.
+synthetic numbering. The overflow assessments follow separately.
 
 | Finding | Assessment |
 |---|---|
@@ -71,7 +71,7 @@ synthetic numbering. The separate overflow assessments remain incomplete.
 | Make the assertion check the production type-read guard | Fixed locally: the source assertion requires the guard to be an entire code line rather than matching its own string literal. Mutating the production condition failed the specific test; GTK Xvfb tests (127), GTK all-target Clippy and 245 contracts pass. This is structural evidence, not a failed native query injection. |
 | Body hit tests use a different offset from the painted contour | Addressed locally at the draw callback: macOS records the mapping and routing geometry beside its drawn regions, and body/click/routing input uses that snapshot rather than the live offset. Selector targets are no longer rebuilt at dispatch. The source contract failed before the change; macOS arm64 all-target Clippy and the contract suite pass. The new geometry regression was cross-compiled, not run; AppKit redraw clipping, callback/presentation timing, semantic owner changes and native input still need verification. |
 | Do not count a failed cursor read as pointer travel | Fixed locally in source: `tick_long_press` defers both movement and hold arming when `GetCursorPos` fails instead of treating the default point as travel. Source contracts and Windows MSVC cross-target Clippy pass; native failure injection is unverified. |
-| Throttle display enumeration while the pill is parked | **Needs measurement and design:** Windows refreshes topology in the parked contact path to avoid stale seam masks, so caching must retain notification invalidation and a fallback. No native idle-cost measurement was made. |
+| Throttle display enumeration while the pill is parked | Fixed locally in source: display messages, changed layout polling, a changed current monitor and a held drag invalidate a parked topology gate; absent these signals it permits one attempt per 0.5 seconds, including on failures. The last complete snapshot is retained on failed reads. Shared tests exercise the delayed fallback and immediate notification against actual seam resolution; a notification mutation failed, 717 shared unit and 5 allocation tests and Windows MSVC all-target Clippy pass. A source contract rejected bypassing the gate. No native idle-cost, notification, hotplug or failure-injection measurement was made. |
 | Share the minimum span calculation for the two edge maps | Addressed locally: both held and resting maps use `edge_band_fits`, without changing the minimum-span rule. Shared tests pass (711 unit and four allocation tests). |
 | Use one pass over the capped stack | Fixed locally: GTK now uses a single top-first capped walk, retaining the first-cover and denied-budget stops. Native window-manager traversal and X-server error injection remain unverified. |
 | The manifest test does not bind captions to recorded states | Addressed locally in part: the manifest test checks the exact caption/index pairs and `record_the_lean` asserts contact at selected indices. It does not independently assert every caption's full semantic claim (including lean growth/decay); that verification gap remains. |

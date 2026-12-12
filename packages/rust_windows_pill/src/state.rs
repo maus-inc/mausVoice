@@ -284,6 +284,8 @@ pub(crate) struct PillState {
     /// partial enumeration must not look like a monitor hot-unplug to the seam
     /// tracker and clear its hysteresis latch.
     pub(crate) last_monitor_topology: RefCell<Option<Vec<rust_pill_shared::edge::MonitorRect>>>,
+    /// Bounds parked topology reads and forces a fresh read after display events.
+    pub(crate) parked_topology_poll: RefCell<rust_pill_shared::layout::ParkedTopologyPoll>,
     /// Scratch buffer the per-frame drag path enumerates the arrangement into.
     /// Owned here so a held drag allocates nothing while it runs.
     pub(crate) monitor_scratch: RefCell<Vec<rust_pill_shared::edge::MonitorRect>>,

@@ -2182,7 +2182,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // its entry point is its own; it must arm through the shared function.
     assert.match(rustBody("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
     assert.doesNotMatch(rustCode("/* arm_drag(state); */"), /\barm_drag\(/);
-    assert.match(rustCode('let s = "https://example"; // explanation\narm_drag(state);'), /\barm_drag\(/);
+    assert.match(
+      rustCode('let s = "https://example"; // explanation\narm_drag(state);'),
+      /\barm_drag\(/,
+    );
     // Every route into the arm must ask what the press was *offered*, not merely what
     // the pill can do now. A press that opened on a recording body is ClickOnly; if the
     // take ends under it, `drag_available` is true again and the arm takes a press whose
@@ -2818,7 +2821,9 @@ describe("the window-boundary feature is switchable", () => {
     // The seam squish predates this feature and comes from `CrossingDeform`, not the
     // rig. Turning off window boundaries must not stop the pill responding to a
     // display edge, so the gate must not reach `crossing_deform`.
-    const boundary = collapse(rustCode(readRaw("packages/rust_pill_shared/src/boundary.rs")));
+    const boundary = collapse(
+      rustCode(readRaw("packages/rust_pill_shared/src/boundary.rs")),
+    );
     assert.match(
       boundary,
       /fn crossing_deform\(&self\) -> &::core::cell::RefCell<\$crate::deform::CrossingDeform> \{ &self\.crossing \}/,
@@ -5984,6 +5989,33 @@ describe("native gesture adapter contracts", () => {
       /monitor_rect/,
       "windowsPill: the arrangement is the one under the pill",
     );
+  });
+
+  it("bounds Windows parked topology reads without losing invalidation paths", () => {
+    const crossing = rustBody("windowsPill", "fn tick_crossing(");
+    const gate =
+      /if\s+state\s*\.parked_topology_poll\s*\.borrow_mut\(\)\s*\.try_begin\(now,\s*monitor_rect\)\s*\{/.exec(
+        crossing,
+      );
+    assert.ok(gate, "parked enumeration must be gated before the native read");
+    const body = balancedBlock(crossing, gate.index + gate[0].lastIndexOf("{"));
+    assert.match(
+      body,
+      /enumerate_monitor_topology\(monitor_rect,\s*&mut scratch\)/,
+    );
+    assert.match(body, /refresh_monitor_topology\(/);
+    assert.match(crossing, /parked_edge_mask\.set\(region\.edge_mask\)/);
+    for (const marker of [
+      "unsafe fn on_wm_displaychange(",
+      "fn poll_display_layout(",
+      "fn arm_drag(",
+    ]) {
+      assert.match(
+        rustBody("windowsPill", marker),
+        /parked_topology_poll\s*\.borrow_mut\(\)\s*\.invalidate\(\)/,
+        `${marker} must invalidate parked topology`,
+      );
+    }
   });
 
   it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
