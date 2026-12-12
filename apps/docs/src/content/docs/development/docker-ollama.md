@@ -16,6 +16,14 @@ The `config/` directory at the repository root contains Docker Compose files for
 
 ## Start the services
 
+The Caddy gateway authenticates with a key read from
+`MAUSVOICE_LOCAL_GATEWAY_KEY`. Compose refuses to start the gateway without it,
+so set a value first. It is a local development credential, not a shared one:
+
+```bash
+export MAUSVOICE_LOCAL_GATEWAY_KEY="$(openssl rand -hex 16)"
+```
+
 Run from the repository root with an explicit compose file:
 
 ```bash
@@ -51,7 +59,7 @@ Browse all available models at [ollama.com/library](https://ollama.com/library).
 In mausVoice settings, add an Ollama API key with:
 
 - **URL:** `http://localhost:11430` (with auth) or `http://localhost:11431` (no auth)
-- **API Key:** `test-api-key-12345` (only needed for port 11430)
+- **API Key:** the value you set in `MAUSVOICE_LOCAL_GATEWAY_KEY` (only needed for port 11430)
 - **Model:** select from the dropdown after the service is running
 
 ## Verify the setup
@@ -60,8 +68,9 @@ In mausVoice settings, add an Ollama API key with:
 # Direct access (no auth)
 curl http://localhost:11431/api/tags
 
-# Through Caddy (requires auth)
-curl -H "Authorization: Bearer test-api-key-12345" http://localhost:11430/api/tags
+# Through Caddy (requires auth). The gateway reads MAUSVOICE_LOCAL_GATEWAY_KEY
+# from the compose environment, so export the same value here.
+curl -H "Authorization: Bearer $MAUSVOICE_LOCAL_GATEWAY_KEY" http://localhost:11430/api/tags
 ```
 
 ## Manage models
@@ -76,9 +85,17 @@ docker compose -f config/docker-compose.yml exec ollama ollama rm <model-name>
 
 ## Change the API key
 
-Edit the `API_KEY` environment variable in `config/docker-compose.yml`, then restart:
+Change `MAUSVOICE_LOCAL_GATEWAY_KEY` in the place you set it, then restart. The
+compose file reads that variable; it does not store the key itself. A value
+exported in your shell takes precedence over `.env`, so change only one of them.
+If you changed `.env` but an older export is still set, clear it first; if you
+changed the export itself, keep it. Also update the Ollama API key in mausVoice
+settings to the same value: the app sends it as the bearer token, so a rotated
+gateway key that is not copied there fails authentication.
 
 ```bash
+# Only when you changed .env and an older export is still set:
+unset MAUSVOICE_LOCAL_GATEWAY_KEY
 docker compose -f config/docker-compose.yml down && docker compose -f config/docker-compose.yml up -d
 ```
 

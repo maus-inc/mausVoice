@@ -13,6 +13,7 @@ reviews:
     drafts: false
     base_branches:
       - ^main$
+      - ^arena/0\.1\.6-consolidation$
   path_filters:
     - "!**/Cargo.lock"
     - "!pnpm-lock.yaml"

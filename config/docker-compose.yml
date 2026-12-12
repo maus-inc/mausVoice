@@ -15,7 +15,7 @@ services:
     container_name: ollama-gateway
     restart: unless-stopped
     environment:
-      API_KEY: test-api-key-12345
+      API_KEY: ${MAUSVOICE_LOCAL_GATEWAY_KEY:?set MAUSVOICE_LOCAL_GATEWAY_KEY in your shell or .env}
     ports:
       - "11430:11434"
     volumes:
