@@ -4495,8 +4495,13 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
     // here before the queued `WM_LBUTTONUP` is dispatched, and that message would then
     // read `dragging` as false for a hold the user made as a drag and dispatch a body
     // click at the end of it. macOS keeps the same latch for the same reason.
-    state.release_was_dragging.set(was_dragging);
-    state.release_decided.set(true);
+    // ReleaseCapture can synchronously re-enter through WM_CAPTURECHANGED,
+    // after this invocation has cleared `dragging`. Keep the first decision
+    // until the queued release or a new press consumes it.
+    if !state.release_decided.get() {
+        state.release_was_dragging.set(was_dragging);
+        state.release_decided.set(true);
+    }
 
     if was_dragging {
         if persist_position {

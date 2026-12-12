@@ -2250,6 +2250,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("keeps the first Windows release decision across capture-change reentry", () => {
+    const end = codeOf("windowsPill", "fn end_drag(");
+    assert.match(
+      end,
+      /if !state\.release_decided\.get\(\) \{ state\.release_was_dragging\.set\(was_dragging\); state\.release_decided\.set\(true\); \}/,
+      "reentrant teardown must not replace a true drag decision with false",
+    );
+    assert.ok(
+      end.indexOf("state.release_decided.set(true)") <
+        end.indexOf("ReleaseCapture()"),
+    );
+  });
+
   it("resets the Windows release latch for every new press, including controls", () => {
     const press = codeOf("windowsPill", "fn on_wm_lbuttondown(");
     const body = press.indexOf("if input::is_on_pill_at(");
