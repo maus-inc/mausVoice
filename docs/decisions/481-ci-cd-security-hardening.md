@@ -16,11 +16,11 @@ and where that control lives.
 
 | Threat | Control |
 | --- | --- |
-| Untrusted branch or PR code reaches a secret | No pull request job holds a secret. The one provider-backed integration job runs only on `refs/heads/main` inside the protected `integration` environment, and a fork guard remains as defence in depth. |
+| Untrusted branch or PR code reaches a secret | No pull request job holds a secret. The one provider-backed integration job runs only on `refs/heads/main` inside the protected `integration` environment, and a fork guard remains as defence in depth. It fails closed when `GROQ_API_KEY` is empty, so a missing environment secret cannot produce a green run whose provider test skipped. |
 | Untrusted code reaches a write token | Pull request jobs hold `contents: read` only. A repository-wide test fails if a `pull_request` workflow grants any write scope, references `secrets.`, or leaves a checkout token in `.git/config`. |
 | A dependency or action is compromised | Every action is pinned to a commit SHA with a matching version comment, including the `personal-fork-ci/` fallbacks. The pin guard reads both directories. The secret scanner's own version and archive checksum are pinned and independently guarded. |
 | A release is tampered with after the build | The release tag must already point at the dispatch commit or not exist; the publish action names that commit in `target_commitish`; the tap token is separate from the release token; the publish job rebuilds nothing and only moves artifacts it verified. |
-| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. The remaining entries are exact files, shapes, and one root-anchored directory (`reports/`, generated review artifacts that quote comment text). The workflow proves detection in both trees on every run. |
+| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. The remaining entries are exact files, shapes, and one root-anchored directory (`reports/pr208/`, the historical review artifacts that quote comment text). The workflow proves detection in both trees on every run. |
 
 ## Decision
 
@@ -60,7 +60,7 @@ directories. `actions/dependency-review-action` is added as a pull-request check
 `gitleaks.toml` exempted `.github/workflows/` and `docs/` wholesale. Those are
 the two places a CI credential is most likely to be pasted, so the scan was
 blind at the boundary it exists to watch. The exemptions are removed, the
-remaining path entries are exact files plus one root-anchored directory (`reports/`), and two `generic-api-key` false
+remaining path entries are exact files plus one root-anchored directory (`reports/pr208/`), and two `generic-api-key` false
 positives are matched by text rather than by path. Gitleaks is pinned to 8.30.1
 with a pinned archive checksum and an independent version guard. A workflow step
 writes the updater-key fixture into a workflow file and a docs file and requires
@@ -85,9 +85,13 @@ dispatch commit in `target_commitish`, and uses a dedicated
 `scripts/ci/verify-release-tag.sh`, tested against a stubbed `gh` for a missing
 tag, a lightweight tag, a one- and two-level annotated tag, a chain ending in a
 non-commit, a tag left on the previous commit, and an auth failure that must
-fail closed. The publish job no longer receives
-`UPDATER_PRIVATE_KEY`; it only needs the public key to verify the manifest the
-build signed.
+fail closed. The build no longer receives the real
+`UPDATER_PRIVATE_KEY`. It generates a per-run ephemeral key, uses it only to
+make Tauri emit the updater bundles, and uploads no signature. A separate
+`sign` job downloads the artifacts, records their SHA-256 digests, signs every
+updater bundle and the DMG with the real key, and uploads the signatures. The
+publish job copies the signatures next to the artifacts, verifies the digests
+are unchanged, and never holds the private key.
 
 ## Consequences
 
@@ -101,14 +105,20 @@ build signed.
    repository. The cask job now fails closed if `HOMEBREW_TAP_TOKEN` is absent.
 3. Enable the dependency graph in repository settings. The dependency review
    job reads it; without it the check fails rather than skipping.
-4. Enable branch protection requiring the always-running checks `Gitleaks
-   updater-key scan`, `Changed-code audit`, `Review dependency changes`,
-   `Full-diff coding standards review`, and `Body and visual evidence`, and require review from the code owner for
-   `.github/workflows/`. Do not require a path-filtered workflow (`Build
-   Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop Integration`,
-   `Test Docs`, `Verify Vendored Skills`) on its own: a change outside its
-   paths leaves it pending and blocks the pull request. Keep those advisory or
-   add one always-running aggregator job that reports their conditional result.
+4. Repository rulesets protect `main` and `arena/0.1.6-consolidation`. They
+   require a pull request, one approving review, a code-owner review, approval
+   after the last push, resolved threads, and the always-running checks
+   `Gitleaks updater-key scan`, `Changed-code audit`, `Review dependency
+   changes`, `Full-diff coding standards review`, and `Body and visual
+   evidence`. They disable force pushes and deletion and have no bypass actors.
+   A second ruleset protects `v*`, `mausVoice-v*`, and `desktop-v*` tags against
+   updates and deletion. The settings are in `scripts/ci/rulesets/` and are
+   applied by `scripts/ci/apply-repo-rulesets.sh`. Do not require a path-filtered
+   workflow (`Build Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop
+   Integration`, `Test Docs`, `Verify Vendored Skills`) on its own: a change
+   outside its paths leaves it pending and blocks the pull request. Keep those
+   advisory or add one always-running aggregator job that reports their
+   conditional result.
 
 ### Residual risks and follow-ups
 
@@ -120,9 +130,19 @@ build signed.
 - **No `cargo audit` job yet.** Dependency review covers the dependency graph
   GitHub indexes, which does not include every Rust advisory. A scheduled
   `cargo audit` job is the next step.
-- **Branch protection is unset on both branches.** `GET /branches/{branch}/protection`
-  returns 404 and `GET /rulesets` returns an empty list, so none of these checks
-  is required to merge yet. The exact settings to apply are in the audit report.
+- **Branch and tag protection is applied, but tag creation is still open.**
+  Ruleset `29369366` protects both branches and `29369367` protects release tags
+  against updates and deletion. Tag creation is not restricted to the release
+  identity because `RELEASE_TOKEN` may be a PAT; restricting it needs that
+  identity fixed and added as a bypass actor.
+- **The sign job trusts the pinned Tauri CLI package.** It checks out no source
+  and compiles nothing, but `npx @tauri-apps/cli@2.10.1` executes the signing
+  tool in the same job as the key. A compromised CLI package could read the key;
+  the pin limits the exposure to that one dependency.
+- **Stacked PRs read a protected policy, not their base.** A PR whose base is
+  not `main` or the consolidation branch now reads `gitleaks.toml` from the
+  consolidation branch. The scan range still comes from the PR, so stacked PRs
+  keep coverage without trusting a feature branch's policy.
 - **`main` still carries the legacy updater key and release dispatch.** The
   consolidation branch does not. Fixing `main` needs a separate security PR and
   a key rotation; it cannot be done from a branch based on consolidation.
