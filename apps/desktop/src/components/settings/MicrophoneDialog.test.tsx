@@ -65,6 +65,7 @@ import { IntlProvider } from "react-intl";
 import { theme } from "../../theme";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
+import { setSnackbar } from "../../utils/app.utils";
 import en from "../../i18n/locales/en.json";
 import { SnackbarEmitter } from "../root/SnackbarEmitter";
 import { resetSnackbarEmitForTests } from "../root/snackbar-emit";
@@ -170,8 +171,18 @@ describe("MicrophoneDialog save feedback", () => {
       expect.objectContaining({}),
     );
     await act(async () => {
+      produceAppState((draft) => {
+        setSnackbar(draft, "Concurrent notification", { mode: "info" });
+      });
       resolveSave();
       await save;
+    });
+    await vi.waitFor(() => {
+      expect(
+        [...document.querySelectorAll("[data-sonner-toast]")].some((node) =>
+          node.textContent?.includes("Concurrent notification"),
+        ),
+      ).toBe(true);
     });
     const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
