@@ -2250,6 +2250,29 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("deselects the Windows bitmap before deleting it and rejects selection failures", () => {
+    const drop = codeOf("windowsGfx", "fn drop(&mut self)");
+    assert.ok(
+      drop.indexOf("SelectObject(self.hdc, self.original_bitmap)") >= 0,
+      "restore the original bitmap",
+    );
+    assert.ok(
+      drop.indexOf("DeleteDC(self.hdc)") <
+        drop.indexOf("DeleteObject(HGDIOBJ(self.bitmap.0))"),
+      "destroy the DC before deleting the bitmap",
+    );
+    const resize = codeOf("windowsGfx", "pub(crate) fn resize(");
+    assert.match(
+      resize,
+      /if !selection_succeeded\(/,
+      "a failed replacement must leave the old bitmap owned and selected",
+    );
+    assert.ok(
+      resize.indexOf("if !selection_succeeded(") <
+        resize.indexOf("DeleteObject(HGDIOBJ(self.bitmap.0))"),
+    );
+  });
+
   it("keeps the first Windows release decision across capture-change reentry", () => {
     const end = codeOf("windowsPill", "fn end_drag(");
     assert.match(

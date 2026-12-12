@@ -143,6 +143,8 @@ pub(crate) struct Gfx {
     dw_factory: IDWriteFactory,
     pub(crate) hdc: HDC,
     bitmap: HBITMAP,
+    /// The DC's original stock bitmap, restored before teardown.
+    original_bitmap: HGDIOBJ,
     pub(crate) width: i32,
     pub(crate) height: i32,
     /// Maps the fixed logical canvas onto the surface. It is 1.0 until a scale
@@ -181,10 +183,23 @@ pub(crate) struct Gfx {
 impl Drop for Gfx {
     fn drop(&mut self) {
         unsafe {
-            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            // A bitmap cannot be deleted while selected into a DC. Restore the
+            // original; destroying the DC first is also safe if restoration fails.
+            let _ = SelectObject(self.hdc, self.original_bitmap);
             let _ = DeleteDC(self.hdc);
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
         }
     }
+}
+
+/// SelectObject returns a null handle on bitmap failure (and HGDI_ERROR for
+/// region failures). Neither value identifies the displaced object.
+fn selection_succeeded(previous: HGDIOBJ) -> bool {
+    !previous.0.is_null() && previous.0 as isize != -1
+}
+
+fn selection_error() -> Error {
+    Error::new(HRESULT(0x8000_4005_u32 as i32), "SelectObject failed")
 }
 
 fn color(r: f64, g: f64, b: f64, a: f64) -> D2D1_COLOR_F {
@@ -257,7 +272,12 @@ impl Gfx {
                 }
             };
 
-            SelectObject(hdc, HGDIOBJ(bitmap.0));
+            let original_bitmap = SelectObject(hdc, HGDIOBJ(bitmap.0));
+            if !selection_succeeded(original_bitmap) {
+                let _ = DeleteDC(hdc);
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                return Err(selection_error());
+            }
 
             Ok(Self {
                 factory,
@@ -265,6 +285,7 @@ impl Gfx {
                 dw_factory,
                 hdc,
                 bitmap,
+                original_bitmap,
                 width,
                 height,
                 // Read from the surface, not assumed: a window created at a
@@ -301,7 +322,11 @@ impl Gfx {
         }
         unsafe {
             let bitmap = create_dib(self.hdc, width, height)?;
-            let _ = SelectObject(self.hdc, HGDIOBJ(bitmap.0));
+            let previous = SelectObject(self.hdc, HGDIOBJ(bitmap.0));
+            if !selection_succeeded(previous) {
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                return Err(selection_error());
+            }
             // The old bitmap is released only after the replacement is selected,
             // so the device context is never left pointing at a deleted object.
             let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
@@ -1357,6 +1382,13 @@ mod tests {
             x * matrix.M11 + y * matrix.M21 + matrix.M31,
             x * matrix.M12 + y * matrix.M22 + matrix.M32,
         )
+    }
+
+    #[test]
+    fn selected_object_must_be_a_real_handle() {
+        assert!(!selection_succeeded(HGDIOBJ(std::ptr::null_mut())));
+        assert!(!selection_succeeded(HGDIOBJ((-1_isize) as *mut c_void)));
+        assert!(selection_succeeded(HGDIOBJ(std::ptr::dangling_mut())));
     }
 
     #[test]
