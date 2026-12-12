@@ -8,7 +8,7 @@ import {
 import { getLogger } from "../../utils/log.utils";
 
 export const BACKUP_MIN_PASSWORD_LENGTH = 8;
-export const BACKUP_MAX_PASSWORD_LENGTH = 1024;
+const BACKUP_MAX_PASSWORD_LENGTH = 1024;
 
 export const clampBackupPassword = (value: string): string =>
   Array.from(value).slice(0, BACKUP_MAX_PASSWORD_LENGTH).join("");
