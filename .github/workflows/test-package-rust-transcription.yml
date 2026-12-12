@@ -71,6 +71,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Check the sherpa-onnx link mode against the Android archive
         # Node-only and it reads a file from the checkout, so it runs after
         # `Checkout source` and before the toolchain and matrix work: it still
