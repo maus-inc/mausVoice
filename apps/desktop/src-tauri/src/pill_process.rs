@@ -340,10 +340,8 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
     }
 }
 
-/// Forwards the user's loading indicator choice (`verbatim`, `circular`,
-/// `circular-only`, `text-only`, or `line-only`) to the native pill. The pill
-/// applies it on its next frame, so a change never needs a restart and does
-/// not touch transcription.
+/// Forwards the window-boundary deformation preference to the native pill.
+/// The pill applies the change without restarting or changing transcription.
 pub fn notify_pill_boundary_deformation(app: &tauri::AppHandle, enabled: bool) {
     if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
         let msg =
@@ -354,6 +352,7 @@ pub fn notify_pill_boundary_deformation(app: &tauri::AppHandle, enabled: bool) {
     }
 }
 
+/// Forwards the user's loading-indicator choice to the native pill without a restart.
 pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
     if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
         let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();

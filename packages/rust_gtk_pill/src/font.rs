@@ -50,12 +50,15 @@ pub fn install_embedded_satoshi() {
         if let Some(p) = prev {
             paths.push(p.to_string_lossy().into_owned());
         }
-        // `set_var` is unsafe from Rust 1.87 because another thread may be
-        // reading the environment at the same time, and no locking on our side
-        // can stop that.
+        // `set_var` requires an unsafe call in the Rust 2024 edition; in earlier
+        // editions it remains safe to call but the Unix environment race is still
+        // a concern. Another thread may read the environment, and locking only on
+        // our side cannot stop that.
         //
-        // In a release build this runs from `main` before any thread exists, so
-        // there is nothing to race. Under `cargo test` it cannot: the harness
+        // The non-test entry point calls this first, before GTK initialization or
+        // application-created threads. It assumes native startup has not created
+        // another thread; that assumption is not established by this code alone.
+        // Under `cargo test` it cannot assume a single thread: the harness
         // runs each test on its own thread and they have already started by the
         // time the first one asks for GTK. The variable is only a fallback here
         // anyway -- `FcConfigAppFontAddFile` below is what actually registers the
@@ -65,9 +68,9 @@ pub fn install_embedded_satoshi() {
         // it on a comment that was only true of the other path.
         if !cfg!(test) {
             #[allow(unused_unsafe)]
-            // SAFETY: release builds reach this from `main`, before the runtime
-            // has spawned any thread, so no other thread can be reading the
-            // environment. Test builds never take this branch.
+            // SAFETY: non-test builds call this first from `main`, before GTK or
+            // application-created threads; this relies on native startup not having
+            // spawned another environment-reading thread. Tests skip the write.
             unsafe {
                 // Named rather than inline: the key is a fixed name and the value is
                 // built from the caller's paths, and passing the joined value directly

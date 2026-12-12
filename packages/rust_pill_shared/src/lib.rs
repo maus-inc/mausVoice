@@ -3486,14 +3486,6 @@ mod tests {
         assert!(release_is_a_click(false, false, true, valid, valid));
     }
 
-    /// A press that opens where no drag is on offer is a click, not a refused drag.
-    ///
-    /// This is the defect the three platforms shared: the frame tick read "cannot
-    /// drag" and set the cancel flag, so a press on a recording body that outlasted
-    /// one tick was suppressed while the same click between ticks still reached the
-    /// desktop and stopped the take. The press was never a candidate for a drag --
-    /// nothing was refused, because nothing was offered -- so the tick must leave the
-    /// click alone. An *eligible* press that loses the offer is still cancelled, which
     /// A press that was never offered a drag cannot acquire one by waiting.
     ///
     /// The two platform ticks asked "is a drag available *now*" when deciding whether to
@@ -3522,7 +3514,12 @@ mod tests {
         }
     }
 
-    /// is the behaviour the tick gained that walk.
+    /// A press that opens where no drag is on offer is a click, not a refused drag.
+    ///
+    /// The frame tick used to cancel a press on a recording body simply because a
+    /// drag was unavailable. That suppressed a click held across a tick even though
+    /// no drag had been offered. An eligible press that loses its offer is different:
+    /// the release must not turn that refused gesture into a click.
     #[test]
     fn a_press_that_could_never_drag_is_not_a_cancelled_gesture() {
         let start = (100.0, 100.0);

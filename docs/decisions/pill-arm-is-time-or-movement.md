@@ -29,17 +29,12 @@ crate, so the flags, the save-guard latch and the ring pulse cannot be set by on
 path and not the other. The slop lives once, in `rust_pill_shared` as `DRAG_SLOP`
 and `moved_past_drag_slop`.
 
-The cancel ring stays for a press that cannot become a drag because the pill is
-typing, reviewing a transcript or talking to the assistant. Movement there clears
-the hold, flashes the ring and keeps the release from reading as a click on the
-body.
-
-The refusal is not limited to the movement path. The frame tick can find the pill
-undraggable while the hand is still -- a review arriving under it is the case that
-produces this -- and that branch has to refuse the same way: drop the hold, mark
-the gesture cancelled so the release does not click, and (on GTK, which has one)
-flash the ring. Both paths call one helper so the ring and the release decision
-cannot be set by one and not the other.
+A body press that begins while dragging is unavailable is click-only: a stationary
+release may still stop a take or activate the body, but it cannot acquire a drag
+if the state later changes. An observed excursion beyond the slop cancels that
+click even if the pointer returns. An eligible press that loses the drag offer
+before arming is refused instead of becoming a click; GTK also shows its cancel
+ring. Both movement and the hold tick enforce that distinction.
 
 Rejected: keeping movement as a cancel, which is the rule that removed the
 gesture. Rejected: arming only on movement after the 0.12s hold delay, an
@@ -50,19 +45,18 @@ which would make a refused drag silently do nothing.
 
 ## Consequences
 
-Press and push works at any speed, and the hold still works for a hand that lands
-and stays put. A click whose tremor crosses 8px drags instead of doing nothing,
-which is the reading of the same threshold everywhere else.
+An eligible press can arm from movement without waiting for the hold, and the
+hold still works for a hand that lands and stays put. Crossing 8px on an eligible
+press arms a drag rather than cancelling it, provided that crossing is observed
+and the drag offer remains available.
 
-The guarantee has one limit on macOS and Windows, where the crossing is only
-noticed by the frame tick: a push that crosses the threshold *and* releases
-between two ticks is never armed, so it is neither a drag nor a click -- the
-release guard sees an unarmed press that travelled and refuses it. GTK does not
-have the gap, because it arms on the motion event itself.
-
-macOS and Windows poll the pointer in their frame tick, so their arm lands within
-a frame of the crossing rather than on the event; GTK arms on the motion event.
-The three agree on the threshold and on what arming does.
+GTK arms from motion events; macOS handles `mouseDragged:` and Windows handles
+held `WM_MOUSEMOVE`, using the delivered event position so an observed
+out-and-back crossing is not lost to a later pointer sample. Frame polling also
+serves as a backstop. The platform source paths use the same threshold, but the
+short motion-and-release sequence has not yet been verified on native AppKit or
+Win32. If the system does not deliver a crossing event before release, the release
+slop guard can refuse a click without starting a drag.
 
 `docs/visual-verification/pill-scenarios/drag-without-hold.json` is the clip for
 this decision, and it is the one to record after touching the way into a drag.
