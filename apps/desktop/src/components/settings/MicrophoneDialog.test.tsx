@@ -65,7 +65,6 @@ import { IntlProvider } from "react-intl";
 import { theme } from "../../theme";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
-import { setSnackbar } from "../../utils/app.utils";
 import en from "../../i18n/locales/en.json";
 import { SnackbarEmitter } from "../root/SnackbarEmitter";
 import { resetSnackbarEmitForTests } from "../root/snackbar-emit";
@@ -154,66 +153,33 @@ describe("MicrophoneDialog save feedback", () => {
     resetState();
   });
 
-  it("announces persisted success exactly once, through the toast", async () => {
-    let resolveSave: (() => void) | undefined;
+  it("announces a persisted success once inside the open dialog", async () => {
+    let resolveSave!: () => void;
     const save = new Promise<void>((resolve) => {
       resolveSave = resolve;
     });
     setUserPreferences.mockImplementation((preferences) =>
       save.then(() => preferences),
     );
-
     openDialog();
     await renderDialog();
     await clickButton('[data-testid="select-test-microphone"]');
     await clickSave();
-
     expect(setUserPreferences).toHaveBeenCalledWith(
       expect.objectContaining({ preferredMicrophone: "test-device" }),
-      // Preference writes run under a local-data write lease, so the second
-      // argument is that lease rather than part of the payload.
       expect.objectContaining({}),
     );
-    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
-
     await act(async () => {
-      // A concurrent state-backed notification must not replace the save
-      // confirmation before the SnackbarEmitter's effect runs.
-      produceAppState((draft) => {
-        setSnackbar(draft, "Concurrent notification", { mode: "info" });
-      });
-      resolveSave?.();
+      resolveSave();
       await save;
-      await expect
-        .poll(() => {
-          const toastText = Array.from(
-            document.body.querySelectorAll("[data-sonner-toast]"),
-          ).map((toastNode) => toastNode.textContent ?? "");
-          return (
-            toastText.some((text) => text.includes("Preference saved.")) &&
-            toastText.some((text) => text.includes("Concurrent notification"))
-          );
-        })
-        .toBe(true);
     });
-
-    const dialog = document.body.querySelector<HTMLElement>("[role='dialog']");
-    const successToast = document.body.querySelector(
-      '[data-sonner-toast][data-type="success"]',
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
+      "Preference saved.",
     );
-    const toaster = document.body.querySelector("[data-sonner-toaster]");
-    expect(dialog).not.toBeNull();
-    expect(dialog?.querySelector('[role="alert"]')).toBeNull();
-    // The dialog used to carry a visually-hidden `role="status"` saying
-    // "Preference saved." as well, so a screen reader read the same sentence
-    // twice: once from that region, once from sonner's. There is one
-    // announcement, and it is the toast's.
-    expect(dialog?.querySelector("[role='status']")).toBeNull();
-    expect(successToast).not.toBeNull();
-    expect(successToast!.textContent).toContain("Preference saved.");
-    expect(dialog!.contains(successToast)).toBe(false);
-    expect(container.getAttribute("aria-hidden")).toBe("true");
-    expect(container.contains(toaster)).toBe(true);
+    expect(
+      document.body.querySelector('[data-sonner-toast][data-type="success"]'),
+    ).toBeNull();
     expect(showErrorSnackbar).not.toHaveBeenCalled();
   });
 

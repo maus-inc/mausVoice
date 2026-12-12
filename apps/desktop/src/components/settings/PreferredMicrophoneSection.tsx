@@ -21,6 +21,7 @@ export const PreferredMicrophoneSection = ({
   selected,
   saving,
   saveError,
+  saveSuccess,
   onSelect,
   onDevicesKnown,
   feedbackRef,
@@ -28,6 +29,7 @@ export const PreferredMicrophoneSection = ({
   readonly selected: Nullable<string>;
   readonly saving: boolean;
   readonly saveError: boolean;
+  readonly saveSuccess: boolean;
   readonly onSelect: (next: Nullable<string>) => void;
   readonly onDevicesKnown: (devices: MicrophoneOption[]) => void;
   readonly feedbackRef: RefObject<HTMLDivElement | null>;
@@ -47,11 +49,13 @@ export const PreferredMicrophoneSection = ({
       onDevicesKnown={onDevicesKnown}
     />
     {saveError && (
-      // The alert is the announcement as well as the message: it is rendered
-      // only when a save failed, so a screen reader reads it on insertion
-      // without a live region that would repeat the toast.
       <Alert ref={feedbackRef} severity="error">
         <FormattedMessage defaultMessage="Failed to save microphone preference. Please try again." />
+      </Alert>
+    )}
+    {saveSuccess && (
+      <Alert ref={feedbackRef} severity="success" role="status">
+        <FormattedMessage defaultMessage="Preference saved." />
       </Alert>
     )}
   </Stack>

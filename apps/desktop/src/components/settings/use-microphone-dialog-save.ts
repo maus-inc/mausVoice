@@ -9,10 +9,44 @@ import { useIntl } from "react-intl";
 import { toast } from "sonner";
 
 import { setPreferredMicrophone } from "../../actions/user.actions";
-import { produceAppState } from "../../store";
+import { getAppState, produceAppState } from "../../store";
 import type { Nullable } from "@maus-inc/types";
 
 import { revealFeedback } from "./reveal-feedback";
+
+/** Feedback and session ownership for a preference write. */
+const useMicrophoneSaveFeedback = (open: boolean) => {
+  const [saveError, setSaveError] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const session = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    session.current += 1;
+  }, [open]);
+  useLayoutEffect(() => {
+    if (saveError || saveSuccess) {
+      revealFeedback(contentRef.current, feedbackRef.current);
+    }
+  }, [saveError, saveSuccess]);
+
+  const beginSessionCheck = () => {
+    const startedSession = session.current;
+    return () =>
+      session.current === startedSession &&
+      getAppState().settings.microphoneDialogOpen;
+  };
+  return {
+    saveError,
+    setSaveError,
+    saveSuccess,
+    setSaveSuccess,
+    contentRef,
+    feedbackRef,
+    beginSessionCheck,
+  };
+};
 
 /**
  * The dialog's save, close and dirty state, in one place.
@@ -43,7 +77,15 @@ export const useMicrophoneDialogSave = ({
   const [selected, setSelected] = useState<Nullable<string>>(savedPreference);
   const [hasChanges, setHasChanges] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+  const {
+    saveError,
+    setSaveError,
+    saveSuccess,
+    setSaveSuccess,
+    contentRef,
+    feedbackRef,
+    beginSessionCheck,
+  } = useMicrophoneSaveFeedback(open);
   // A ref, not the `saving` state: `setSaving(true)` is not visible to a second
   // click dispatched before React re-renders, and that second click would start
   // a second write.
@@ -52,16 +94,6 @@ export const useMicrophoneDialogSave = ({
   // effect tells "just opened, reset" from "already open, a preference changed
   // elsewhere".
   const wasOpen = useRef(false);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const feedbackRef = useRef<HTMLDivElement>(null);
-
-  // Only the error can move the view. The success case is a toast, and a toast
-  // is outside the dialog's scroll container, so there is nothing for it to
-  // scroll to, and no live region to fill because sonner announces it.
-  useLayoutEffect(() => {
-    if (!saveError) return;
-    revealFeedback(contentRef.current, feedbackRef.current);
-  }, [saveError]);
 
   // Reset the draft when the dialog opens, and follow the saved value while the
   // draft is clean. `savedPreference` is in the dependencies because a
@@ -82,6 +114,7 @@ export const useMicrophoneDialogSave = ({
     }
     const justOpened = !wasOpen.current;
     wasOpen.current = true;
+    if (justOpened) setSaveSuccess(false);
     if (!justOpened && hasChanges) {
       // Mid-session refresh with a draft on screen: not this effect's to
       // overwrite.
@@ -97,6 +130,7 @@ export const useMicrophoneDialogSave = ({
       setSelected(next ?? null);
       setHasChanges((next ?? null) !== (savedPreference ?? null));
       setSaveError(false);
+      setSaveSuccess(false);
     },
     [savedPreference],
   );
@@ -107,27 +141,48 @@ export const useMicrophoneDialogSave = ({
     }
 
     saveInFlight.current = true;
+    const isCurrent = beginSessionCheck();
     setSaving(true);
     setSaveError(false);
+    setSaveSuccess(false);
 
     try {
       await setPreferredMicrophone(selected ?? null);
-      onSaved();
-      setHasChanges(false);
-      // Deliberately not paired with any in-dialog confirmation: sonner's toast
-      // is the announcement, and rendering the same sentence in a second live
-      // region makes a screen reader say it twice.
-      toast.success(
-        intl.formatMessage({ defaultMessage: "Preference saved." }),
-        { duration: 5000 },
-      );
+      if (isCurrent()) {
+        onSaved();
+        setHasChanges(false);
+        setSaveSuccess(true);
+      } else {
+        toast.success(
+          intl.formatMessage({ defaultMessage: "Preference saved." }),
+          {
+            duration: 5000,
+          },
+        );
+      }
     } catch {
-      setSaveError(true);
+      if (isCurrent()) setSaveError(true);
+      else
+        toast.error(
+          intl.formatMessage({
+            defaultMessage:
+              "Failed to save microphone preference. Please try again.",
+          }),
+        );
     } finally {
       saveInFlight.current = false;
       setSaving(false);
     }
-  }, [hasChanges, intl, onSaved, saving, selected]);
+  }, [
+    beginSessionCheck,
+    hasChanges,
+    intl,
+    onSaved,
+    saving,
+    selected,
+    setSaveError,
+    setSaveSuccess,
+  ]);
 
   const requestClose = useCallback(() => {
     // Not closable mid-save: the write is already on its way, and dismissing the
@@ -144,6 +199,7 @@ export const useMicrophoneDialogSave = ({
     hasChanges,
     saving,
     saveError,
+    saveSuccess,
     save,
     requestClose,
     contentRef,

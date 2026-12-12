@@ -167,8 +167,82 @@ it("locks a pending preference write against duplicate saves and dismissal, then
     await act(async () => finish());
     expect(saveButton.disabled).toBe(true);
     expect(document.activeElement).toBe(button("Close"));
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      "Preference saved.",
+    );
+    act(() => button("Select microphone").click());
+    expect(document.querySelector('[role="status"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     container.remove();
   }
 });
+
+it.each(["success", "failure"] as const)(
+  "reports an earlier %s outside a reopened dialog",
+  async (result) => {
+    const { toast } = await import("sonner");
+    const notify = vi
+      .spyOn(toast, result === "success" ? "success" : "error")
+      .mockImplementation(() => "fixture");
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    mocks.save.mockReset().mockImplementationOnce(
+      () =>
+        new Promise<void>((done, fail) => {
+          resolve = done;
+          reject = fail;
+        }),
+    );
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.microphoneDialogOpen = true;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const button = (text: string) =>
+      requireElement(
+        [...document.querySelectorAll("button")].find(
+          (element) => element.textContent?.trim() === text,
+        ),
+        text,
+      );
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(MicrophoneDialog),
+          ),
+        ),
+      );
+      act(() => button("Select microphone").click());
+      act(() => button("Save changes").click());
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.microphoneDialogOpen = false;
+        }),
+      );
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.microphoneDialogOpen = true;
+        }),
+      );
+      await act(async () => {
+        if (result === "success") resolve();
+        else reject(new Error("synthetic failure"));
+      });
+      expect(notify).toHaveBeenCalledOnce();
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.querySelector('[role="status"]')).toBeNull();
+      expect(dialog.querySelector('[role="alert"]')).toBeNull();
+      expect(getAppState().settings.microphoneDialogOpen).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      notify.mockRestore();
+    }
+  },
+);

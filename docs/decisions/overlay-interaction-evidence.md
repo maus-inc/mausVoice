@@ -1379,7 +1379,26 @@ became natively disabled. If focus is still on Save at completion, it now moves
 to Close once that action is enabled; if focus has moved elsewhere, it is left
 alone. Deferred component tests and the same simulated Chromium theme/size
 matrix cover both cases. The success screenshots are in the same directory.
-The synthetic success toast still overlaps the Close button's center at 800 ×
-600 in both themes (hit-tested); this is an unresolved pointer obstruction,
-not evidence that the microphone dialog is fully audited. Native persistence
-and assistive technology remain untested.
+The synthetic success toast overlapped the Close button's center at 800 ×
+600 in both themes (hit-tested); the follow-up below addresses that specific
+collision. Native persistence and assistive technology remain untested.
+
+
+## Microphone save result placement
+
+A successful preference save now appears once as a status inside the open
+microphone dialog rather than as a toast over its actions. The message clears
+when the selection changes or the dialog reopens. A result from a session
+closed externally is reported globally instead of changing the reopened
+dialog; deferred tests cover both stale success and failure. Other global
+notifications can still overlap the dialog.
+
+The [before and after screenshots](../assets/437-microphone-feedback/) use a
+simulated delayed write. In verified light and dark schemes at 360 × 380 and
+800 × 600, the status was present, focus returned to Close, and its center
+was hit-testable after success. Before the change, the save toast intercepted
+Close at 800 × 600 in both schemes. These browser fixtures do not exercise
+native microphone discovery or persistence, or screen-reader announcements.
+The 500 × 600 simulated recording passed capture validation; its contact
+sheet was inspected. Its selected device reverts because the fixture delays
+without persisting the preference, so it is not evidence of a native write.

@@ -145,6 +145,7 @@ export const MicrophoneDialog = () => {
     hasChanges,
     saving,
     saveError,
+    saveSuccess,
     save,
     requestClose,
     contentRef,
@@ -259,6 +260,7 @@ export const MicrophoneDialog = () => {
               selected={selected}
               saving={saving}
               saveError={saveError}
+              saveSuccess={saveSuccess}
               onSelect={selectDevice}
               onDevicesKnown={handleDevicesKnown}
               feedbackRef={feedbackRef}
