@@ -50,24 +50,24 @@ impl DetectionRing {
 
     pub fn slice(&self, start: u64, end: u64) -> Vec<f32> {
         let mut out = Vec::new();
-        let mut next: Option<u64> = None;
+        let mut next = start;
         for (block_start, block) in &self.blocks {
             let block_end = block_start.saturating_add(block.len() as u64);
             let from = start.max(*block_start);
             let to = end.min(block_end);
             if from < to {
-                // A block can be missing when the bounded tap queue dropped it.
-                // Fill the hole with silence so the retained audio keeps its
-                // absolute timeline instead of being spliced across the gap.
-                if let Some(previous) = next {
-                    if from > previous {
-                        out.resize(out.len() + (from - previous) as usize, 0.0);
-                    }
+                // A block can be missing when the bounded tap queue dropped it,
+                // and the first retained block can start after `start`. Fill
+                // either hole with silence so the retained audio keeps its
+                // absolute timeline and the first returned sample stays `start`
+                // instead of being spliced across the gap.
+                if from > next {
+                    out.resize(out.len() + (from - next) as usize, 0.0);
                 }
                 let begin = (from - *block_start) as usize;
                 let finish = (to - *block_start) as usize;
                 out.extend_from_slice(&block[begin..finish]);
-                next = Some(to);
+                next = to;
             }
         }
         out
@@ -123,6 +123,15 @@ mod tests {
     }
 
     #[test]
+    fn pads_a_missing_head_so_the_slice_keeps_its_origin() {
+        let mut ring = DetectionRing::new(1_000, 0.010);
+        // The blocks covering samples 0..4 were dropped by the bounded tap queue.
+        ring.push(&[5.0, 6.0], 4);
+        assert_eq!(ring.slice(0, 6), vec![0.0, 0.0, 0.0, 0.0, 5.0, 6.0]);
+        assert!(!ring.covered(0, 6));
+    }
+
+    #[test]
     fn covered_rejects_a_padded_hole() {
         let mut ring = DetectionRing::new(1_000, 0.010);
         ring.push(&[1.0, 2.0], 0);
@@ -137,12 +146,16 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_most_recent_audio() {
+    fn an_evicted_head_is_padded_instead_of_shifted() {
         let mut ring = DetectionRing::new(1_000, 0.004);
         ring.push(&[1.0, 2.0], 0);
         ring.push(&[3.0, 4.0], 2);
         ring.push(&[5.0, 6.0], 4);
-        assert_eq!(ring.slice(0, 6), vec![3.0, 4.0, 5.0, 6.0]);
+        // Capacity is four samples, so 0..2 was evicted. The window still starts
+        // at the requested sample, with the evicted head as silence, so a caller
+        // that records `start` as the origin is not shifted.
+        assert_eq!(ring.slice(0, 6), vec![0.0, 0.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(ring.slice(2, 6), vec![3.0, 4.0, 5.0, 6.0]);
     }
 
     #[test]

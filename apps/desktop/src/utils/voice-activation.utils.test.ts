@@ -223,6 +223,15 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "再说", stopped: false });
   });
 
+  it("trims a mixed CJK and Latin phrase glued without a separator", () => {
+    expect(
+      trimVoiceActivationPhrases("你好stop", "never", "你好 stop"),
+    ).toEqual({ text: "", stopped: true });
+    expect(
+      trimVoiceActivationPhrases("你好stop再说", "你好 stop", "never"),
+    ).toEqual({ text: "再说", stopped: false });
+  });
+
   it("matches a curly apostrophe in the transcript against an ASCII phrase", () => {
     expect(
       trimVoiceActivationPhrases("Let’s go, draft this", "Let's go", "never"),

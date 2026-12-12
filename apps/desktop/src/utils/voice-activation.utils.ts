@@ -275,17 +275,14 @@ const phrasePattern = (phrase: string): string | null => {
       .join("");
   });
   // A phrase whose words are separated by CJK, such as "内容 停止", must also
-  // match an unspaced transcript, so a CJK-to-CJK word boundary allows optional
-  // whitespace. Every other boundary keeps the normal separator.
+  // match an unspaced transcript. The native matcher accepts any phrase
+  // containing CJK glued together, because it falls back to a whitespace-free
+  // comparison (`cjk_compact_span`), so every boundary of such a phrase allows
+  // zero-width.
+  const glued = [...normalized].some(isCjk);
   let pattern = encoded[0] ?? "";
   for (let index = 1; index < encoded.length; index += 1) {
-    const previousChars = [...words[index - 1]];
-    const nextChars = [...words[index]];
-    const gap =
-      isCjk(previousChars.at(-1) ?? "") && isCjk(nextChars[0])
-        ? CJK_GAP
-        : WORD_GAP;
-    pattern += gap + encoded[index];
+    pattern += (glued ? CJK_GAP : WORD_GAP) + encoded[index];
   }
   return pattern;
 };

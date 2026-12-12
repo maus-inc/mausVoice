@@ -46,6 +46,7 @@ vi.mock("../../utils/log.utils", () => ({
 
 import {
   createPhaseBookkeeper,
+  endVoiceTake,
   orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
@@ -1602,5 +1603,39 @@ describe("postProcessFinalizedTranscript", () => {
       "store",
       "refresh",
     ]);
+  });
+});
+
+describe("endVoiceTake", () => {
+  const stop = (accepted: boolean) => ({ kind: "stop", cue: "stop", accepted });
+  const setup = () => ({
+    cue: { current: null as "start" | "stop" | null },
+    refs: {
+      origin: { current: true },
+      takeActivated: { current: true },
+      keepFromSample: { current: null },
+      stopCommand: { current: false },
+    },
+  });
+  const noController = { current: null };
+
+  it("marks the take when the stop phrase was accepted", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+    expect(cue.current).toBe("stop");
+  });
+
+  it("keeps the mark when a retire halt follows an accepted stop", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+  });
+
+  it("does not mark the take for a halt alone", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(false);
   });
 });

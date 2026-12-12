@@ -398,7 +398,7 @@ const beginVoiceTake = (
   controller.toggle();
 };
 
-const endVoiceTake = (
+export const endVoiceTake = (
   payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
@@ -407,8 +407,9 @@ const endVoiceTake = (
   cueRef.current = payload.cue === "stop" ? "stop" : null;
   // Only a recognized stop command marks the take so finalization trims the
   // stop phrase. A safety halt that stops the take because the worker is
-  // retiring leaves the phrase as spoken words.
-  voiceRefs.stopCommand.current = payload.accepted === true;
+  // retiring leaves the phrase as spoken words, but it must not clear a mark an
+  // accepted stop already set for this take, or the phrase would be inserted.
+  if (payload.accepted === true) voiceRefs.stopCommand.current = true;
   // A halt from a worker that no longer owns a take must not cut a manual
   // recording. The ref is set by every take start, so it names the take that is
   // active now, and a manual take sets it false.
