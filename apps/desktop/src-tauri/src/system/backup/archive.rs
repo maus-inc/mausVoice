@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use age::secrecy::SecretString;
 use sha2::{Digest, Sha256};
@@ -62,7 +62,7 @@ impl<R: Read> Read for HashingReader<R> {
         if read > 0 {
             self.hasher
                 .lock()
-                .unwrap_or_else(|error| error.into_inner())
+                .unwrap_or_else(PoisonError::into_inner)
                 .update(&buffer[..read]);
         }
         Ok(read)
