@@ -1,5 +1,6 @@
 import { Box, Tooltip } from "@mui/material";
 import { Flame } from "lucide-react";
+import { useRef, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type {
   DailyActivityStatus,
@@ -77,6 +78,8 @@ export const HomeAnalyticsGrid = ({
   toMetrics,
 }: HomeAnalyticsGridProps) => {
   const intl = useIntl();
+  const speedRef = useRef<HTMLDivElement>(null);
+  const [speedHelpOpen, setSpeedHelpOpen] = useState(false);
   const isDark = useIsDarkMode();
   const streakFlame = isDark
     ? activityHeatmap.dark[4]
@@ -168,8 +171,18 @@ export const HomeAnalyticsGrid = ({
           arrow
           describeChild
           placement="bottom"
+          open={speedHelpOpen}
+          onOpen={() => setSpeedHelpOpen(true)}
+          onClose={(event) => {
+            if (
+              event.type === "mouseleave" &&
+              document.activeElement === speedRef.current
+            )
+              return;
+            setSpeedHelpOpen(false);
+          }}
         >
-          <Box tabIndex={0}>
+          <Box ref={speedRef} tabIndex={0}>
             <HomeMetricCard
               value={
                 <FormattedMessage

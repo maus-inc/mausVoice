@@ -1668,3 +1668,24 @@ light 800px standalone after image were inspected. The [clip](../assets/437-over
 shows both focus paths and Escape; it passed motion and caption OCR checks, and
 its sampled frames, caption strip and state stills were inspected. This fixture
 does not establish behavior on every route or in native Tauri or a screen reader.
+
+## Speed explanation under mixed input
+
+The Home speed explanation was also dismissed by pointer departure while the
+speed card retained keyboard focus, removing its `aria-describedby` link. It
+now remains open until blur or Escape in that case; a pointer-only hover still
+closes on departure. The component test failed before the change and checks
+both mixed-input and pointer-only paths.
+
+In the desktop Chromium preview at 360 × 380 and 800 × 600 in verified light
+and dark themes, Tab focused the speed card, and moving the pointer onto and
+away from it retained the linked explanation. Escape dismissed it while focus
+remained on the card. [Before and after images](../assets/437-speed-focus/)
+cover all four cases; the short dark pair and the light 800px after image were
+inspected. At 360 × 380 the card itself sits partly below the viewport and the
+preview-only eye overlaps its edge; the explanation is visible, but that image
+is not evidence that the entire card is unobstructed. The [preview clip](../assets/437-speed-focus/keyboard-help.gif)
+shows focus, pointer movement and Escape, and passed motion and caption OCR
+checks. Its sampled frames, caption strip and state stills were inspected; one
+sample also shows a momentary heatmap tooltip as the pointer crosses the chart.
+This does not test native Tauri or screen-reader announcements.
