@@ -4338,11 +4338,12 @@ describe("native gesture adapter contracts", () => {
       source.macDraw,
       /let \(tooltip_rx, tooltip_ry\) = tooltip_rendered_origin\(/,
     );
-    assert.equal(
-      (source.macInput.match(/tooltip_rendered_origin\(/g) ?? []).length,
-      2,
+    assert.match(source.macInput, /let mut selector = regions\.iter\(\)/);
+    assert.match(source.macInput, /geometry\.contains\(x, y\)/);
+    assert.doesNotMatch(
+      codeOf("macInput", "fn handle_click("),
+      /refresh_selector_click_regions/,
     );
-    assert.doesNotMatch(source.macInput, /placement::tooltip_origin/);
   });
 
   it("compensates macOS default placement for the below-content slot", () => {
@@ -4525,6 +4526,26 @@ describe("native gesture adapter contracts", () => {
     assert.match(
       source.windowsInput,
       /fn submitted_text_must_belong_to_the_presented_entry/,
+    );
+  });
+
+  it("uses the macOS drawn offset and selector targets for input", () => {
+    const draw = codeOf("macApp", 'extern "C" fn draw_rect(');
+    assert.match(
+      draw,
+      /draw::draw_all\([\s\S]*?capture_presented_hit_geometry/,
+    );
+    for (const name of ["handle_click", "is_on_pill_at", "is_interactive_at"]) {
+      const body = codeOf("macInput", `fn ${name}(`);
+      assert.match(body, /presented_hit_geometry/);
+      assert.doesNotMatch(
+        body,
+        /state\.content_offset\(\)|refresh_selector_click_regions/,
+      );
+    }
+    assert.doesNotMatch(
+      codeOf("macDraw", "fn draw_tooltip("),
+      /refresh_selector_click_regions/,
     );
   });
 
@@ -5559,7 +5580,7 @@ describe("native gesture adapter contracts", () => {
       source.macDraw,
       /pill_position\(state, ww, wh\), tooltip_w, tooltip_t, blend/,
     );
-    assert.match(source.macInput, /refresh_selector_click_regions\(state\)/);
+    assert.match(source.macInput, /presented_hit_geometry/);
   });
 
   it("uses full macOS screen identity and keeps the x axis unchanged", () => {
@@ -6881,13 +6902,13 @@ describe("selector transition visibility", () => {
       const input = read(`packages/rust_${platform}_pill/src/input.rs`);
       assert.match(state, /pub\(crate\) fn tooltip_opacity\(/);
       assert.match(draw, /let alpha = state\.tooltip_opacity\(\)/);
-      assert.match(draw, /state\.tooltip_opacity\(\) </);
-      // The hit path must apply that same opacity, wherever the backend keeps it. This
-      // used to be asserted as a `refresh_selector_click_regions` call in `input.rs`,
-      // which conflated two things: Windows reads the opacity from `pill.rs`, and it no
-      // longer refreshes at dispatch at all -- `publish_staged_regions` writes the live
-      // regions from the last accepted frame, so rebuilding them there would hit-test a
-      // layout the user cannot see.
+      if (platform !== "macos") {
+        assert.match(draw, /state\.tooltip_opacity\(\) </);
+      }
+      // Hit routing must use the painted selector's opacity, wherever the backend
+      // records it. macOS snapshots the drawn selector regions in its callback and
+      // Windows publishes staged regions with an accepted frame. Neither rebuilds the
+      // selector targets at dispatch, which would hit-test a layout not yet visible.
       // macOS keeps its tick in `app.rs`; the other two have a `pill.rs`.
       const tick = read(
         `packages/rust_${platform}_pill/src/${platform === "macos" ? "app" : "pill"}.rs`,
@@ -6898,7 +6919,7 @@ describe("selector transition visibility", () => {
         `${platform}: the hit path does not share the selector's opacity`,
       );
       if (platform === "macos") {
-        assert.match(input, /refresh_selector_click_regions\(state\)/);
+        assert.match(input, /presented_hit_geometry/);
       }
     }
     const windowsStage = codeOf("windowsDraw", "fn refresh_selector_regions(");

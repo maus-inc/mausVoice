@@ -5,6 +5,81 @@ use crate::draw::{pill_position, tooltip_rendered_origin};
 use crate::gfx;
 use crate::state::{ClickAction, PillState};
 
+/// Geometry used by AppKit hit routing and click dispatch for the latest draw.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PresentedHitGeometry {
+    mapping: rust_pill_shared::surface::HitMapping,
+    panel: bool,
+    size: (f64, f64),
+    pill_area_width: f64,
+    tooltip: Option<(f64, f64, f64, f64)>,
+    side_controls: Option<(f64, f64, f64, f64)>,
+}
+
+impl PresentedHitGeometry {
+    fn local_point(self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.mapping.canvas_point(x, y);
+        let (ox, oy) = self.mapping.offset();
+        (x - ox, y - oy)
+    }
+
+    fn contains(self, x: f64, y: f64) -> bool {
+        let (dw, dh) = self.size;
+        if self.panel {
+            return x >= 0.0 && x <= dw && y >= 0.0 && y <= dh;
+        }
+        let hit_x = (dw - self.pill_area_width) / 2.0;
+        if x >= hit_x && x <= hit_x + self.pill_area_width && y >= dh - PILL_AREA_HEIGHT && y <= dh
+        {
+            return true;
+        }
+        if let Some((tx, ty, tw, th)) = self.tooltip {
+            if x >= tx && x <= tx + tw && y >= ty && y <= ty + th {
+                return true;
+            }
+        }
+        self.side_controls.is_some_and(|pill| {
+            rust_pill_shared::controls::over_side_control(x, y, pill, CANCEL_BUTTON_SIZE)
+        })
+    }
+}
+
+pub(crate) fn capture_presented_hit_geometry(state: &PillState) {
+    let dw = state.draw_width.get();
+    let dh = state.draw_height.get();
+    let tooltip = if state.tooltip_opacity() > 0.1 {
+        let regions = state.click_regions.borrow();
+        let mut selector = regions.iter().filter(|r| {
+            matches!(
+                r.action,
+                ClickAction::StyleBackward | ClickAction::StyleForward
+            )
+        });
+        selector.next().map(|first| {
+            let (mut left, mut top, mut right, mut bottom) =
+                (first.x, first.y, first.x + first.w, first.y + first.h);
+            for r in selector {
+                left = left.min(r.x);
+                top = top.min(r.y);
+                right = right.max(r.x + r.w);
+                bottom = bottom.max(r.y + r.h);
+            }
+            (left, top, right - left, bottom - top)
+        })
+    } else {
+        None
+    };
+    state.presented_hit_geometry.set(Some(PresentedHitGeometry {
+        mapping: rust_pill_shared::surface::HitMapping::new(state.ui_scale, state.content_offset()),
+        panel: state.owns_panel() || state.panel_open_t.get() > 0.1,
+        size: (dw, dh),
+        pill_area_width: gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, state.expand_t.get()),
+        tooltip,
+        side_controls: (state.phase.get() != Phase::Idle && state.hovered.get())
+            .then(|| pill_position(state, dw, dh)),
+    }));
+}
+
 fn has_flash_action_at(state: &PillState, x: f64, y: f64) -> bool {
     // A toast can carry a reject button with no accept button, and the draw
     // code paints and registers that button from the reject label alone. This
@@ -95,11 +170,10 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return;
+    };
+    let (x, y) = geometry.local_point(x, y);
 
     let regions = state.click_regions.borrow();
     for region in regions.iter().rev() {
@@ -282,11 +356,11 @@ pub(crate) fn handle_scroll(state: &PillState, delta_y: f64) {
 /// Returns true if the given point is on the pill body itself
 /// (not on a button or interactive element). Used for long-press detection.
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
-    if state.owns_panel() || state.panel_open_t.get() > 0.1 {
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return false;
+    };
+    let (x, y) = geometry.local_point(x, y);
+    if geometry.panel {
         return false;
     }
 
@@ -390,66 +464,45 @@ pub(crate) fn is_in_hover_zone(state: &PillState, x: f64, y: f64) -> bool {
 }
 
 pub(crate) fn is_interactive_at(state: &PillState, x: f64, y: f64) -> bool {
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return false;
+    };
+    let (x, y) = geometry.local_point(x, y);
+    geometry.contains(x, y) || has_flash_action_at(state, x, y)
+}
 
-    if state.owns_panel() || state.panel_open_t.get() > 0.1 {
-        return x >= 0.0 && x <= dw && y >= 0.0 && y <= dh;
+#[cfg(test)]
+mod presented_hit_tests {
+    use super::PresentedHitGeometry;
+    use rust_pill_shared::surface::HitMapping;
+
+    #[test]
+    fn drawn_mapping_and_targets_survive_later_layout_changes() {
+        let drawn = PresentedHitGeometry {
+            mapping: HitMapping::new(2.0, (30.0, 12.0)),
+            panel: false,
+            size: (300.0, 120.0),
+            pill_area_width: 100.0,
+            tooltip: Some((100.0, 20.0, 100.0, 30.0)),
+            side_controls: None,
+        };
+        // A later layout has moved the content and selector, but the visible frame
+        // still owns its original transform and targets until another draw arrives.
+        let next = PresentedHitGeometry {
+            mapping: HitMapping::new(2.0, (70.0, 12.0)),
+            tooltip: Some((160.0, 20.0, 100.0, 30.0)),
+            ..drawn
+        };
+        let pointer = (2.0 * (30.0 + 110.0), 2.0 * (12.0 + 30.0));
+        assert!(drawn.contains(
+            drawn.local_point(pointer.0, pointer.1).0,
+            drawn.local_point(pointer.0, pointer.1).1
+        ));
+        assert!(!next.contains(
+            next.local_point(pointer.0, pointer.1).0,
+            next.local_point(pointer.0, pointer.1).1
+        ));
     }
-
-    // Check pill area
-    let expand_t = state.expand_t.get();
-    let pill_w = gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-
-    // Expanded pill hit area
-    let hit_x = (dw - pill_w) / 2.0;
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        return true;
-    }
-
-    // Tooltip area
-    if state.tooltip_opacity() > 0.1 {
-        let tooltip_w = state.tooltip_width.get();
-        let blend = state.selector_placement.borrow().blend();
-        let (tooltip_x, tooltip_y) = tooltip_rendered_origin(
-            pill_position(state, dw, dh),
-            tooltip_w,
-            state.tooltip_t.get(),
-            blend,
-        );
-        if x >= tooltip_x
-            && x <= tooltip_x + tooltip_w
-            && y >= tooltip_y
-            && y <= tooltip_y + TOOLTIP_HEIGHT
-        {
-            return true;
-        }
-    }
-
-    // Cancel button
-    if state.phase.get() != Phase::Idle && state.hovered.get() {
-        let (pill_x, pill_y, pw, ph) = pill_position(state, dw, dh);
-        if rust_pill_shared::controls::over_side_control(
-            x,
-            y,
-            (pill_x, pill_y, pw, ph),
-            CANCEL_BUTTON_SIZE,
-        ) {
-            return true;
-        }
-    }
-
-    // Flash message with action button
-    if has_flash_action_at(state, x, y) {
-        return true;
-    }
-
-    false
 }
 
 #[cfg(test)]

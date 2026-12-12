@@ -715,6 +715,7 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         let bounds: NSRect = msg_send![this, bounds];
         let gfx_ctx = Ctx::new(cg_ctx);
         draw::draw_all(&gfx_ctx, &ctx.state, bounds.size.width, bounds.size.height);
+        input::capture_presented_hit_geometry(&ctx.state);
         // Record what reached the screen, so the boundary rig's gate can ask
         // "is this different from what was drawn?" rather than watching a spring
         // that legitimately stops moving on the frame the landed shape appears.
@@ -4343,6 +4344,7 @@ unsafe fn setup(
         viewport_height: Cell::new(0.0),
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
+        presented_hit_geometry: Cell::new(None),
         entry_text: RefCell::new(String::new()),
         pause_t: Cell::new(0.0),
         pause_velocity: Cell::new(0.0),

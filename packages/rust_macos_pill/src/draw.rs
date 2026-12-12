@@ -671,35 +671,6 @@ fn selector_click_regions(
     ]
 }
 
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
-    regions.retain(|r| {
-        !matches!(
-            r.action,
-            ClickAction::StyleBackward | ClickAction::StyleForward
-        )
-    });
-    if state.assistant_active.get()
-        || state.panel_open_t.get() > 0.01
-        || state.flash_t.get() >= 0.01
-        || state.tooltip_opacity() < 0.01
-        || state.style_count.get() <= 1
-        || state.style_name.borrow().is_empty()
-        || state.tooltip_width.get() <= 0.0
-    {
-        return;
-    }
-    let pill = pill_position(state, state.draw_width.get(), state.draw_height.get());
-    let targets = selector_click_regions(
-        pill,
-        state.tooltip_width.get(),
-        state.tooltip_t.get(),
-        state.selector_placement.borrow().blend(),
-    );
-    // The selector paints first, underneath the pill and its other controls.
-    regions.splice(0..0, targets);
-}
-
 fn draw_tooltip(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let tooltip_t = state.tooltip_t.get();
     let alpha = state.tooltip_opacity();
