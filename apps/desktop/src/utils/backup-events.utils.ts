@@ -165,21 +165,37 @@ const showRestoreFailureNotice = (): void => {
     });
 };
 
+const markRollbackPending = (outcome: string): boolean => {
+  if (outcome !== "rolled-back") return false;
+  // Keep the snapshot pending until the restore finishes. A crash while the
+  // browser state is being put back must retry on the next launch.
+  markBrowserStateRecoveryPending();
+  return true;
+};
+
+const keepSnapshotPending = (markedPending: boolean): void => {
+  if (markedPending) return;
+  try {
+    // A throw can leave the snapshot partly applied. Mark it so the next launch
+    // retries instead of clearing the only copy of the old state.
+    markBrowserStateRecoveryPending();
+  } catch (markError) {
+    getLogger().error(
+      "Failed to keep the browser-state recovery snapshot",
+      markError,
+    );
+  }
+};
+
 const finishBrowserState = (outcome: string): boolean => {
+  const restoreSnapshot =
+    outcome === "rolled-back" ||
+    (outcome !== "completed" && hasPendingBrowserStateRecovery());
   let reload = outcome === "completed";
-  let restoreSnapshot = false;
   let markedPending = false;
   try {
-    restoreSnapshot =
-      outcome === "rolled-back" ||
-      (outcome !== "completed" && hasPendingBrowserStateRecovery());
     if (restoreSnapshot) {
-      if (outcome === "rolled-back") {
-        // Keep the snapshot pending until the restore finishes. A crash while
-        // the browser state is being put back must retry on the next launch.
-        markBrowserStateRecoveryPending();
-        markedPending = true;
-      }
+      markedPending = markRollbackPending(outcome);
       reload = restoreBrowserStateFromRecoverySnapshot() || reload;
     } else {
       clearBrowserStateRecoverySnapshot();
@@ -190,18 +206,7 @@ const finishBrowserState = (outcome: string): boolean => {
       error,
     );
     if (restoreSnapshot) {
-      if (!markedPending) {
-        try {
-          // A throw can leave the snapshot partly applied. Mark it so the next
-          // launch retries instead of clearing the only copy of the old state.
-          markBrowserStateRecoveryPending();
-        } catch (markError) {
-          getLogger().error(
-            "Failed to keep the browser-state recovery snapshot",
-            markError,
-          );
-        }
-      }
+      keepSnapshotPending(markedPending);
       showRestartRequired();
       reload = true;
     }
