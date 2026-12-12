@@ -596,7 +596,7 @@ unsafe fn on_wm_mousemove(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             state.mouse_y.set(raw_y - oy);
             let cursor_id = cursor_at(state, client_x, client_y);
             SetCursor(LoadCursorW(None, cursor_id).ok());
-            arm_drag_if_moved(state);
+            arm_drag_if_moved(hwnd, state, screen);
             if state.dragging.get() {
                 if let Some((x, y)) = screen {
                     state.drag_motion.borrow_mut().push_sample(x, y, drag_now());
@@ -621,30 +621,23 @@ unsafe fn on_wm_mousemove(hwnd: HWND, lparam: LPARAM) -> LRESULT {
 /// press must still be armed for a drag at all, and it must have moved. A press
 /// that was never offered a drag cannot acquire one by moving, which is the
 /// click that stops a take.
-unsafe fn arm_drag_if_moved(state: &PillState) {
+unsafe fn arm_drag_if_moved(hwnd: HWND, state: &PillState, screen: Option<(f64, f64)>) {
     if !state.pointer_down.get() || !state.long_press_active.get() {
         return;
     }
     if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
         return;
     }
-    let mut cursor = POINT::default();
-    if GetCursorPos(&mut cursor).is_err() {
+    let start = (state.press_screen_x.get(), state.press_screen_y.get());
+    let Some(point) = screen.filter(|_| start.0.is_finite() && start.1.is_finite()) else {
+        // Without a comparable event point an eligible body press cannot be
+        // safely classified as either a drag or a click.
+        state.drag_cancelled.set(true);
         return;
-    }
-    // The origin recorded at press time, not one read here: a window that moved
-    // under a still pointer would otherwise change only one side of the
-    // comparison and read as travel.
-    let moved = rust_pill_shared::moved_past_drag_slop(
-        (
-            state.long_press_start_x.get(),
-            state.long_press_start_y.get(),
-        ),
-        (
-            cursor.x as f64 - state.long_press_origin_x.get(),
-            cursor.y as f64 - state.long_press_origin_y.get(),
-        ),
-    );
+    };
+    // Use the delivered motion, not a newer GetCursorPos reading: a queued
+    // out-and-back can already have returned when this event is processed.
+    let moved = rust_pill_shared::moved_past_drag_slop(start, point);
     if !moved {
         return;
     }
@@ -654,7 +647,6 @@ unsafe fn arm_drag_if_moved(state: &PillState) {
         state.drag_cancelled.set(true);
         return;
     }
-    let hwnd = HWND_CELL.with(Cell::get);
     arm_drag(hwnd, state);
 }
 

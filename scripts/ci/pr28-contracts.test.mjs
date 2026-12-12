@@ -6146,8 +6146,8 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       move,
-      /arm_drag_if_moved\(state\)/,
-      "windowsPill: the move handler records the pointer but never arms the drag, so a fast press-and-release never drags",
+      /arm_drag_if_moved\(hwnd, state, screen\)/,
+      "windowsPill: the move handler must arm from the delivered event point",
     );
     assert.match(
       move,
@@ -6185,8 +6185,13 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       arm,
-      /moved_past_drag_slop/,
-      "windowsPill: arming on any move would drag from the first pixel",
+      /moved_past_drag_slop\(start, point\)/,
+      "windowsPill: arming must compare the recorded press with the delivered motion",
+    );
+    assert.match(
+      arm,
+      /let Some\(point\) = screen\.filter/,
+      "windowsPill: the movement arm must use the event point, not a newer cursor sample",
     );
     assert.match(
       arm,

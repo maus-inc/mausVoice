@@ -207,7 +207,9 @@ client point converted to screen space, including after the hold tick stops.
 An unknown conversion fails closed, while an ordinary stationary click is left
 alone. The movement and release paths also refuse a formerly eligible press
 whose offer was withdrawn, and held samples reach a release before the next tick.
-Source contracts and MSVC cross-target Clippy pass; Win32 event delivery, capture
+Eligible movement arming also compares the delivered motion point rather than a
+newer cursor sample that can have already returned. Source contracts and MSVC
+cross-target Clippy pass; Win32 event delivery, capture
 and conversion failure have not been tested natively.
 
 On macOS the view now registers `mouseDragged:` as well as `mouseMoved:` and
