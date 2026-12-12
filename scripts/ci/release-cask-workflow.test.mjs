@@ -92,7 +92,11 @@ describe("Homebrew release workflow contracts", () => {
     const cask = job("publish-cask");
     assert.match(cask, /node scripts\/ci\/publish-cask\.mjs/);
     assert.match(cask, /TAP_REPO: maus-inc\/homebrew-mausvoice/);
-    assert.match(cask, /TAP_TOKEN: \$\{\{ secrets\.RELEASE_TOKEN \}\}/);
+    assert.match(cask, /TAP_TOKEN: \$\{\{ secrets\.HOMEBREW_TAP_TOKEN \}\}/);
+    // The credential that creates a release must not also be the credential that
+    // can push to another repository. Sharing one PAT let a release-token leak
+    // rewrite the tap, and let a tap-token leak publish releases.
+    assert.doesNotMatch(cask, /secrets\.RELEASE_TOKEN/);
     assert.match(cask, /README_FILE: homebrew-mausvoice\/README\.md/);
     assert.doesNotMatch(cask, /x-access-token:/);
     assert.doesNotMatch(cask, /git fetch[^\n]*2>\/dev\/null/);

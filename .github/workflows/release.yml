@@ -686,6 +686,10 @@ jobs:
           # code the installers were built from.
           ref: ${{ github.sha }}
           fetch-depth: 0
+          # The publish job authenticates `gh` and the release action explicitly.
+          # Leaving the token in `.git/config` would hand it to every later step,
+          # including any that run repository scripts.
+          persist-credentials: false
 
       - name: Download all artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -890,14 +894,44 @@ jobs:
             exit 1
           fi
 
+      - name: Verify the release tag points at this commit
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A pre-existing tag on a different commit lets a release publish
+          # installers built from one commit under a tag that names another, and
+          # the updater then serves them as that tag. Creating the tag is the
+          # release's job, so the only safe pre-existing state is a tag already
+          # pointing at this exact commit.
+          if ! ref="$(gh api "repos/maus-inc/mausVoice/git/ref/tags/$TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null)"; then
+            echo "tag $TAG does not exist yet; the release action will create it"
+            exit 0
+          fi
+          sha="${ref% *}"
+          type="${ref#* }"
+          if [ "$type" = "tag" ]; then
+            sha="$(gh api "repos/maus-inc/mausVoice/git/tags/$sha" --jq '.object.sha')"
+          fi
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG already points at $sha, not the dispatch commit $GITHUB_SHA. Refusing to publish installers under a tag that names different source." >&2
+            exit 1
+          fi
+
       - name: Publish release
-        uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         # 'token' input (default: github.token) overrides GITHUB_TOKEN, so pass the
         # maintainer PAT here explicitly — otherwise the release is authored by
         # github-actions[bot]. Falls back to GITHUB_TOKEN when RELEASE_TOKEN is unset.
         with:
           token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           tag_name: ${{ needs.validate.outputs.tag }}
+          # Name the exact commit in the tag the action creates. Without this the
+          # tag follows the branch tip at the moment the API call runs, which can
+          # be a later commit than the one the installers were built from.
+          target_commitish: ${{ github.sha }}
           name: ${{ needs.validate.outputs.release_name }}
           body_path: ${{ steps.body.outputs.body_file }}
           draft: false
@@ -1058,25 +1092,25 @@ jobs:
       # which the workflow-scoped GITHUB_TOKEN can never push to. Fail here,
       # before downloading or rendering anything, instead of 403-ing on the
       # final push with an opaque error.
-      - name: Require RELEASE_TOKEN
+      - name: Require HOMEBREW_TAP_TOKEN
         shell: bash
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::error::secrets.RELEASE_TOKEN is not set. Publishing the Homebrew cask requires a PAT with write access to maus-inc/homebrew-mausvoice; GITHUB_TOKEN cannot push cross-repo." >&2
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::error::secrets.HOMEBREW_TAP_TOKEN is not set. Publishing the Homebrew cask requires a PAT with write access to maus-inc/homebrew-mausvoice and nothing else; GITHUB_TOKEN cannot push cross-repo, and the release token must not carry tap write access." >&2
             exit 1
           fi
 
       - name: Verify the token can write the tap
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
           can_push="$(gh api repos/maus-inc/homebrew-mausvoice --jq '.permissions.push')"
           if [ "$can_push" != "true" ]; then
-            echo "::error::RELEASE_TOKEN cannot push to maus-inc/homebrew-mausvoice" >&2
+            echo "::error::HOMEBREW_TAP_TOKEN cannot push to maus-inc/homebrew-mausvoice" >&2
             exit 1
           fi
 
@@ -1086,7 +1120,9 @@ jobs:
       - name: Verify the published release is stable and latest
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          # Reading this repository's own release needs only the workflow token.
+          # The tap token is scoped to the other repository and cannot read here.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate.outputs.tag }}
           DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
         run: |
@@ -1114,7 +1150,7 @@ jobs:
       - name: Download the published DMG
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate.outputs.tag }}
           DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
         run: |
@@ -1143,7 +1179,7 @@ jobs:
           TAG: ${{ needs.validate.outputs.tag }}
           SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
           TAP_REPO: maus-inc/homebrew-mausvoice
-          TAP_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           CASK_FILE: ${{ runner.temp }}/mausvoice-desktop.rb
           README_FILE: homebrew-mausvoice/README.md
           MAX_ATTEMPTS: "3"

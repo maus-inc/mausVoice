@@ -1,20 +1,21 @@
 # Fallback copy of `.github/workflows/build-desktop.yml`.
 #
 # A push token that cannot write to `.github/workflows/` re-applies this file
-# in its place, so everything below the trigger must match the real workflow
-# byte for byte. `scripts/ci/build-desktop-fork-sync.test.mjs` compares the two
-# `jobs:` blocks and fails when they drift.
+# in its place, so everything below this header must match the real workflow
+# byte for byte. `scripts/ci/build-desktop-fork-sync.test.mjs` compares the
+# triggers, path filters and `jobs:` blocks and fails when they drift.
 #
-# It carries no pull_request trigger on purpose. The job holds `actions: write`
-# so it can read its own artifacts, and a pull request would run branch code
-# with that token. The workflow it replaces runs on branch pushes only.
+# This copy carries the same pull_request trigger as the live workflow, because
+# a fallback that restores weaker CI security than the workflow it replaces is
+# not a recovery path. The job token is read-only, so running branch code under
+# a pull request grants it nothing beyond checkout.
 name: Build Desktop
 
 on:
   push:
     branches:
       - main
-    paths: &build-desktop-paths
+    paths:
       - "apps/desktop/**"
       - "apps/windows-installer/**"
       - "packages/**"
@@ -30,17 +31,34 @@ on:
       - "scripts/ci/run-with-diagnostics.sh"
       - "branding/mausvoice-sidebar-installerimg.png"
       - "scripts/generate-windows-installer-sidebar.mjs"
-
+  # No branches filter: this repo stacks PRs onto feature branches, so a
+  # main-targeted filter would skip exactly the changes that need checking.
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "apps/windows-installer/**"
+      - "packages/**"
+      - "patches/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".nvmrc"
+      - "rust-toolchain.toml"
+      - ".github/scripts/install-desktop-linux-deps.sh"
+      - ".github/workflows/build-desktop.yml"
+      - "scripts/ci/run-with-diagnostics.sh"
+      - "branding/mausvoice-sidebar-installerimg.png"
+      - "scripts/generate-windows-installer-sidebar.mjs"
 permissions: {}
 
 # trigger-manual: false
 
-# These workflows run on branch pushes only, not PR events.
-# An earlier version of this comment was shared verbatim with `test-docs` and said
-# "or manual requests". That was true of `test-docs` alone and false here, so it
-# told these readers they could trigger a run they could not. If manual triggering
-# is wanted it needs adding to the `on:` block, which is a maintainer's decision
-# and not a comment's.
+# This workflow runs on pull requests and on pushes to `main`. The push trigger is
+# scoped to `main` so an internal branch push and its pull request do not run the
+# same jobs twice: the two events land in different concurrency groups, so neither
+# cancels the other. A push to any other branch therefore gets its verification from
+# the pull request, not from a branch push.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -58,7 +76,6 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "13.4"
     permissions:
       contents: read
-      actions: write
     strategy:
       fail-fast: false
       # The same platform and architecture set the release publishes, so a
@@ -116,6 +133,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
