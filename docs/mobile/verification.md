@@ -160,3 +160,22 @@ The base branch moved from `dc7cbb3c` to `62601506` after the Phase 2 runs. The 
 The first desktop suite run timed out in `src/preview/PreviewApp.test.tsx` after 20s under full-suite load. The test passed alone in 7.47s, and the desktop suite rerun passed with 5637 tests and 54 skipped. This is the known load-sensitive test recorded in the earlier sections, not a regression from the merge.
 
 This sandbox has no `cargo`, so the Rust proof is the branch-push job on the merged head. The merge brought one desktop commit, `desktop: wait for saved shortcuts before showing the dashboard (#459)`, which touched the desktop startup path, preview runtime, keyboard utilities, i18n catalogs and generated bindings. The Link bindings and the Android sources were not changed by that commit.
+
+## 2026-12-12: Android Phase 2 final polish and dictation hardening
+
+Ran on Linux x86-64 against code head `c983b1591ab35f480ac73f086c0da108354c3e63`, based on `arena/0.1.6-consolidation` at `5efdb22f68567368fba7ff389efd6caf716ac79d`. This record lands in the following docs commit. `pnpm` and `cargo` are absent from this sandbox, so the root JavaScript and Rust gates were not run here.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest` | 123 tests, 0 failures, 0 errors, 0 skipped in 22 XML files |
+| Android lint | `cd apps/android && ./gradlew :app:lintDebug` | BUILD SUCCESSFUL, 0 errors, 42 warnings from the generated report |
+| Android release APK | `cd apps/android && ./gradlew :app:assembleRelease` | `app-release-unsigned.apk`, 14 MB, SHA-256 `fc5eeb59139de93ad9b55b8d070c3383c776381801c8b8553f07d992928ab6b3` |
+| APK manifest | `aapt2 dump xmltree app-release-unsigned.apk --file AndroidManifest.xml` | Main activity exported, `DictationLaunchActivity` not exported, accessibility service exported only with `android.permission.BIND_ACCESSIBILITY_SERVICE`, no input method service |
+| Docs format | `node_modules/.bin/prettier --check apps/android/README.md apps/docs/src/content/docs/mobile/index.md docs/mobile/*.md` | All matched files use Prettier code style |
+| Visual captures | `:app:testDebugUnitTest --tests '*PreviewScreenshotTest*'` | 23 rendered PNGs in light and dark, including narrow and wide layouts, under the system temp directory |
+
+The pass finished the desktop-derived shell with a phone bottom strip and a 600 dp navigation rail, rebuilt Home, History, Settings, Provider, Styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and onboarding, and inspected both themes. The selected provider field is a dropdown, provider URLs reject cleartext outside `127.0.0.1` and `localhost`, retained audio is transcribed again only from app-private storage, and the history undo window keeps its audio until the user dismisses the snackbar. A startup prune removes orphaned retained audio.
+
+The test suite added `HistoryAudioTest` for undo retention and orphan cleanup, `ManifestSecurityTest` for the foreground launch activity and accessibility bind permission, `ProviderCatalogTest` for the cleartext policy, `GladiaProviderTest` for live and batch Gladia, `RetranscriptionTest` for retained audio and path confinement, and `PreferencesSyncTest` for synced style state.
+
+Not run here: root install, lint, type check, build, package tests, skills and secret scan because `pnpm` is absent; Rust format, clippy and Link host tests because `cargo` is absent; a physical Redmi 15C or Android 17 device; overlay layering above Gboard; real microphone and permission denial; LAN pairing and sync; instrumentation tests; and a signed release. The release workflow remains unverified without the four Android signing secrets.
