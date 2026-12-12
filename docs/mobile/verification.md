@@ -197,3 +197,22 @@ Not run in this record: a physical Redmi 15C or Android 17 device, overlay layer
 The base moved from `6cdeb69d` to `a531e99e`, which changes CI workflow security checks, gitleaks policy and release-tag verification. The branch merged it as `d0d4c438`. No Android source changed in that base commit, so the 123-test suite, lint result and signed-release-path proof from `1c79f256` still describe the same Android tree.
 
 `node --test scripts/ci/*.test.mjs` passed 789 tests, 107 suites, 0 failures after the merge. The base's workflow changes were reviewed against the Android and Link jobs; none of them alter the Android build, signing or Link transport.
+
+## 2026-12-12: Android layout hierarchy and spacing pass
+
+Ran on Linux x86-64 against Android code head `d1da5c0c`. This record lands in the following docs commit. The branch is based on `arena/0.1.6-consolidation`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest :app:lintDebug` | 133 tests, 0 failures, 0 errors, 0 skipped across 22 XML suites |
+| Android lint | same run | BUILD SUCCESSFUL, 0 errors in the debug report |
+| Android APK | `cd apps/android && ./gradlew :app:assembleDebug -PmausvoiceVersionName=0.1.0-ci -PmausvoiceVersionCode=1` | 20 MB, SHA-256 `e11cf8a7187e217af8d2dc5053de8dc0f57a23ec51ee3aa0f0c34d66d4d6c7d3` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-ci-debug`, target SDK 35, no input method component |
+| Preview captures | `:app:testDebugUnitTest --tests '*PreviewScreenshotTest*'` | 33 PNGs across phone and wide widths in light and dark |
+| Docs format | `node_modules/.bin/prettier --check apps/android/README.md docs/mobile/decisions.md` | All matched files use Prettier code style |
+
+The pass moved every screen to `MvSection`, which owns the 17 sp title and the 8 dp title-to-card gap. Screen roots keep 28 dp between sections through `MvScreen`, and Home now uses the same 28 dp token. `MvSectionHeader` and `MvSectionLabel` are removed. The segmented control keeps a 48 dp touch target, and `MvTextButton` accepts the zero content padding that the Link certificate action already passed.
+
+Captures were inspected for Home, History, Settings, Link, Chat, Sync, Onboarding, Permissions, Diagnostics, Dictionary, Provider and Styles in both themes, plus the wide onboarding steps. The Settings, History and Link captures show one title style and one section gap. Home shows the setup checklist and recent history on one rhythm. Chat keeps the list anchored to the composer, with the last bubble above the input rather than under it.
+
+Not run here: root JavaScript and Rust gates, because this diff touches no TypeScript, Rust or workflow file. The Android jobs in `build-android.yml` run `testDebugUnitTest`, `lintDebug` and `assembleDebug`, and those three commands ran here. A physical device, overlay layering above a third-party keyboard, real microphone capture, LAN pairing and a signed release remain unverified. Production signing secrets are still absent.
