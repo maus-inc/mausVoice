@@ -85,7 +85,8 @@ docker compose -f config/docker-compose.yml exec ollama ollama rm <model-name>
 
 ## Change the API key
 
-Edit the `API_KEY` environment variable in `config/docker-compose.yml`, then restart:
+Change `MAUSVOICE_LOCAL_GATEWAY_KEY` in your shell or `.env` file, then restart.
+The compose file reads that variable; it does not store the key itself:
 
 ```bash
 docker compose -f config/docker-compose.yml down && docker compose -f config/docker-compose.yml up -d
