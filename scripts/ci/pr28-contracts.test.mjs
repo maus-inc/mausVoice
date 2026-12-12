@@ -317,6 +317,19 @@ const source = Object.fromEntries(
 // One function's body, for the guards that read code rather than the file.
 const scope = (name, marker) => scopeOf(pathOf.get(name), marker);
 
+// Code-only variant for assertions that must reject calls inside nested block
+// comments as well as line comments and string literals.
+const rustBody = (name, marker) => {
+  const lines = readRaw(pathOf.get(name)).split("\n");
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start === -1) return "";
+  const indent = /^ */.exec(lines[start])[0].length;
+  const closes = new RegExp(`^ {${indent}}\\}`);
+  let end = start + 1;
+  while (end < lines.length && !closes.test(lines[end])) end += 1;
+  return collapse(rustCode(lines.slice(start, end + 1).join("\n")));
+};
+
 // The same body with its line comments removed.
 //
 // `scope` collapses the body to one line, which leaves every comment in it. A
@@ -2167,7 +2180,9 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
     // GTK reaches the arm from the motion event rather than the frame clock, so
     // its entry point is its own; it must arm through the shared function.
-    assert.match(codeOf("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    assert.match(rustBody("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    assert.doesNotMatch(rustCode("/* arm_drag(state); */"), /\barm_drag\(/);
+    assert.match(rustCode('let s = "https://example"; // explanation\narm_drag(state);'), /\barm_drag\(/);
     // Every route into the arm must ask what the press was *offered*, not merely what
     // the pill can do now. A press that opened on a recording body is ClickOnly; if the
     // take ends under it, `drag_available` is true again and the arm takes a press whose
@@ -2366,16 +2381,11 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // review -- which owns the panel with no assistant session open -- was the one
     // surface the hand could still drag out from under the user. GTK and macOS
     // both ask one question that covers every owner; Windows now asks the same one.
-    const gate = scope("windowsPill", "fn drag_available(");
+    const gate = codeOf("windowsPill", "fn drag_available(");
     assert.match(
       gate,
-      /phase\.get\(\) == Phase::Idle/,
-      "the phase term is missing",
-    );
-    assert.match(
-      gate,
-      /!state\.owns_panel\(\)/,
-      "the ownership term is missing",
+      /state\.phase\.get\(\) == Phase::Idle\s*&&\s*!state\.owns_panel\(\)/,
+      "dragging requires both idle phase and an unowned panel",
     );
 
     const tick = scope("windowsPill", "fn tick_long_press(");
@@ -2808,15 +2818,11 @@ describe("the window-boundary feature is switchable", () => {
     // The seam squish predates this feature and comes from `CrossingDeform`, not the
     // rig. Turning off window boundaries must not stop the pill responding to a
     // display edge, so the gate must not reach `crossing_deform`.
-    const boundary = read("packages/rust_pill_shared/src/boundary.rs");
-    const gate = boundary.slice(
-      boundary.indexOf("fn crossing_deform(&self)"),
-      boundary.indexOf("fn crossing_deform(&self)") + 300,
-    );
-    assert.doesNotMatch(
-      gate,
-      /enabled/,
-      "the toggle reached the monitor crossing",
+    const boundary = collapse(rustCode(readRaw("packages/rust_pill_shared/src/boundary.rs")));
+    assert.match(
+      boundary,
+      /fn crossing_deform\(&self\) -> &::core::cell::RefCell<\$crate::deform::CrossingDeform> \{ &self\.crossing \}/,
+      "the generated accessor must return the crossing deformation without an enabled gate",
     );
   });
 

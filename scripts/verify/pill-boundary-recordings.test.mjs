@@ -21,52 +21,6 @@ import {
  * produced a file that decoded to a solid colour while its header still read
  * correctly, which is exactly the failure a size check cannot see.
  */
-/**
- * The shape of the code stream an input produces: the widest code size it
- * reaches and how many times the dictionary is reset.
- *
- * Mirrors the encoder's bookkeeping on purpose. The encoder cannot report this
- * about itself without changing its output, and asserting on the decoded result
- * cannot see *how* it got there: a stream that stops growing at 10 bits still
- * round-trips. Counting the emitted codes instead is off by the entries the
- * encoder adds for codes it has not emitted yet, which is the same trap the
- * decoder's `next` counter documents.
- */
-const lzwShape = (indices, minCodeSize = 8) => {
-  const clearCode = 1 << minCodeSize;
-  const endCode = clearCode + 1;
-  let codeSize = minCodeSize + 1;
-  let next = endCode + 1;
-  let maxCodeSize = codeSize;
-  let resets = 0;
-  let dictionary = new Map();
-  let prefix = indices[0];
-  for (let i = 1; i < indices.length; i += 1) {
-    const suffix = indices[i];
-    const key = (prefix << 8) | suffix;
-    const found = dictionary.get(key);
-    if (found !== undefined) {
-      prefix = found;
-      continue;
-    }
-    if (next < 4096) {
-      dictionary.set(key, next);
-      next += 1;
-      if (next > 1 << codeSize && codeSize < 12) {
-        codeSize += 1;
-        maxCodeSize = Math.max(maxCodeSize, codeSize);
-      }
-    } else {
-      resets += 1;
-      dictionary = new Map();
-      next = endCode + 1;
-      codeSize = minCodeSize + 1;
-    }
-    prefix = suffix;
-  }
-  return { maxCodeSize, resets };
-};
-
 describe("pill boundary recordings", () => {
   it("writes the end code at the decoder width when the last data code grows it", () => {
     // Order-two de Bruijn sequence: every adjacent byte pair is unique.
@@ -111,6 +65,29 @@ describe("pill boundary recordings", () => {
     assert.ok(data.length < pixels / 4, `encoded ${data.length} for ${pixels}`);
   });
 
+  it("distinguishes an early-clear literal stream from a filled dictionary", () => {
+    // A legal stream that clears every two literals round-trips but never widens.
+    // The observation must measure those actual wire codes, not infer a full
+    // table from the uncompressed input's length.
+    const codes = [256];
+    for (let index = 0; index < 2000; index += 1) {
+      codes.push(index % 251);
+      if (index % 2 === 1) codes.push(256);
+    }
+    codes.push(257);
+    const bytes = Buffer.alloc(Math.ceil((codes.length * 9) / 8));
+    codes.forEach((code, index) => {
+      for (let bit = 0; bit < 9; bit += 1) {
+        if (code & (1 << bit)) bytes[Math.floor((index * 9 + bit) / 8)] |= 1 << ((index * 9 + bit) % 8);
+      }
+    });
+    const stream = [];
+    const decoded = lzwDecompress(bytes, 8, (item) => stream.push(item));
+    assert.equal(decoded.length, 2000);
+    assert.equal(Math.max(...stream.map(({ width }) => width)), 9);
+    assert.equal(stream.filter(({ code, next }) => code === 256 && next >= 4095).length, 0);
+  });
+
   it("round trips through the code-width growth the format requires", () => {
     // A constant frame never grows past the first table fill: one entry is
     // added per emitted code and the run ends long before 512. That is why the
@@ -129,7 +106,8 @@ describe("pill boundary recordings", () => {
         index % 251 === 0 && index > 0 ? indices[index - 1] : seed % 251;
     }
     const encoded = lzwCompress(indices);
-    const decoded = lzwDecompress(encoded);
+    const stream = [];
+    const decoded = lzwDecompress(encoded, 8, (code) => stream.push(code));
     assert.equal(decoded.length, indices.length);
     assert.deepEqual(Buffer.from(decoded), indices);
     // The stream has to actually cross the 9-bit boundary, otherwise this test
@@ -138,16 +116,12 @@ describe("pill boundary recordings", () => {
       encoded.length * 8 > pixels * 2,
       "stream stayed inside 9-bit codes",
     );
-    // And it has to reach the *end* of the width ladder and the dictionary
-    // reset, which the size assertion above cannot see: a stream that grew to
-    // 10 bits and stopped would satisfy every check so far. Walking the same
-    // bookkeeping the encoder uses is the only way to assert that from the
-    // output alone, and it is measured here rather than described in a comment:
-    // this input takes the width all the way to 12 and resets four times. The
-    // comment that used to sit on the constant-frame test above claimed *that*
-    // stream filled the table and grew the width; it never did, and the decoder
-    // could have got the reset path wrong with every test still green.
-    assert.deepEqual(lzwShape(indices), { maxCodeSize: 12, resets: 4 });
+    // Inspect codes actually read from the encoded byte stream, not a second
+    // simulation of what the encoder ought to have emitted.
+    assert.equal(Math.max(...stream.map(({ width }) => width)), 12);
+    const fullTableClears = stream.filter(({ code, next }) => code === 256 && next >= 4095);
+    assert.equal(fullTableClears.length, 4);
+
   });
 
   it("rejects missing and stale numbered frames instead of mixing captures", () => {

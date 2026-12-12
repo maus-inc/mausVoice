@@ -292,7 +292,7 @@ const lzwEntry = (state, code, previous) => {
   throw new Error(`bad LZW code ${code} at table size ${state.entries.length}`);
 };
 
-export const lzwDecompress = (data, minCodeSize = 8) => {
+export const lzwDecompress = (data, minCodeSize = 8, observe = () => {}) => {
   const clearCode = 1 << minCodeSize;
   const endCode = clearCode + 1;
   const out = [];
@@ -309,6 +309,7 @@ export const lzwDecompress = (data, minCodeSize = 8) => {
   for (;;) {
     const code = read();
     if (code === undefined) break;
+    observe({ code, width: state.codeSize, next: state.next });
     if (code === endCode) {
       sawEnd = true;
       break;
