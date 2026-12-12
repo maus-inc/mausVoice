@@ -71,6 +71,18 @@ it("exposes both remote status explanations on keyboard focus", async () => {
       expect(tip.textContent).toBe(text);
       expect(chip!.getAttribute("aria-describedby")).toBe(tip.id);
       act(() => {
+        chip!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        chip!.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((tip.firstElementChild as HTMLElement).style.opacity).toBe("1");
+      expect(chip!.getAttribute("aria-describedby")).toBe(tip.id);
+      act(() => {
         document.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );
@@ -79,6 +91,42 @@ it("exposes both remote status explanations on keyboard focus", async () => {
         vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')).toBeNull();
+      act(() => chip!.blur());
+      act(() =>
+        chip!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const hovered = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+      expect(hovered.textContent).toBe(text);
+      act(() =>
+        chip!.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((hovered.firstElementChild as HTMLElement).style.opacity).toBe(
+        "0",
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        chip!.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const focusedAgain =
+        document.querySelector<HTMLElement>('[role="tooltip"]')!;
+      expect(focusedAgain.textContent).toBe(text);
+      act(() => chip!.blur());
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(
+        (focusedAgain.firstElementChild as HTMLElement).style.opacity,
+      ).toBe("0");
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
     }
   } finally {
     act(() => root.unmount());

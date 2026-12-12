@@ -1,5 +1,6 @@
 import { ArrowOutwardRounded, SouthWestRounded } from "@mui/icons-material";
 import { Chip, Stack, Tooltip } from "@mui/material";
+import { useRef, useState, type ReactElement } from "react";
 import { useIntl } from "react-intl";
 import { useAppStore } from "../../store";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
@@ -19,6 +20,45 @@ const statusChipSx = {
   },
 } as const;
 
+const RemoteStatusChip = ({
+  title,
+  label,
+  icon,
+}: {
+  title: string;
+  label: string;
+  icon: ReactElement;
+}) => {
+  const chipRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip
+      describeChild
+      title={title}
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          document.activeElement === chipRef.current
+        )
+          return;
+        setOpen(false);
+      }}
+    >
+      <Chip
+        ref={chipRef}
+        size="small"
+        tabIndex={0}
+        variant="outlined"
+        icon={icon}
+        label={label}
+        sx={statusChipSx}
+      />
+    </Tooltip>
+  );
+};
+
 export const SenderReceiverChip = () => {
   const intl = useIntl();
   const [activeRemoteTarget, remoteReceiverEnabled] = useAppStore((state) => [
@@ -37,39 +77,23 @@ export const SenderReceiverChip = () => {
   return (
     <Stack direction="row" spacing={0.5}>
       {showSender && (
-        <Tooltip
-          describeChild
+        <RemoteStatusChip
           title={intl.formatMessage(
             { defaultMessage: "Sending to {name}" },
             { name: activeRemoteTarget.name },
           )}
-        >
-          <Chip
-            size="small"
-            tabIndex={0}
-            variant="outlined"
-            icon={<ArrowOutwardRounded />}
-            label={intl.formatMessage({ defaultMessage: "Sender" })}
-            sx={statusChipSx}
-          />
-        </Tooltip>
+          icon={<ArrowOutwardRounded />}
+          label={intl.formatMessage({ defaultMessage: "Sender" })}
+        />
       )}
       {showReceiver && (
-        <Tooltip
-          describeChild
+        <RemoteStatusChip
           title={intl.formatMessage({
             defaultMessage: "Receiver is listening for remote transcripts",
           })}
-        >
-          <Chip
-            size="small"
-            tabIndex={0}
-            variant="outlined"
-            icon={<SouthWestRounded />}
-            label={intl.formatMessage({ defaultMessage: "Receiver" })}
-            sx={statusChipSx}
-          />
-        </Tooltip>
+          icon={<SouthWestRounded />}
+          label={intl.formatMessage({ defaultMessage: "Receiver" })}
+        />
       )}
     </Stack>
   );

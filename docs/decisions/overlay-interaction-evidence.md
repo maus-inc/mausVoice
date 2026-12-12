@@ -1728,3 +1728,21 @@ and Re-enter key. At 360 × 380 the content width changed from 336 px of scroll
 width in a 294 px viewport to 294 px; the name grew from about 10 px to 157 px.
 [Before and after images](../assets/437-key-narrow/) show these cases. The
 preview uses seeded credential state, not a real key or native persistence. The narrow-layout GIF attempts showed the intended interaction, but caption OCR failed; they are not counted as validated evidence. Native Tauri and screen-reader verification are still outstanding.
+
+## Sender and receiver status under mixed input
+
+In a Chromium component fixture with synthetic paired-device state, both status
+chips lost their description after the pointer left while the chip retained
+keyboard focus. They now retain it until blur or Escape; pointer-only hover still
+closes on departure. A component regression failed before the change and checks
+both chips, pointer-only exit, blur and Escape.
+
+The fixture checked each chip in verified light and dark schemes at 800 × 380
+and 1100 × 600, including the description link, focus outline, tooltip bounds
+and Escape focus. The chips are intentionally hidden below the small breakpoint,
+so a 360px case does not exercise them. [Before and after images](../assets/437-chip-focus/)
+cover all eight cases; the dark 800px receiver pair and light 1100px sender
+after image were inspected. The [preview clip](../assets/437-chip-focus/keyboard-help.gif)
+shows sender focus, pointer departure and Escape. It passed motion and caption
+OCR checks; sampled frames, caption strip and named stills were inspected. This
+is a component fixture, not a native pairing, routing or screen-reader test.
