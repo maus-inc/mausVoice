@@ -2303,3 +2303,31 @@ describe("fast style review findings", () => {
     expect(out).toContain(url);
   });
 });
+
+describe("a run of the same word collapses to one", () => {
+  // A single global pass consumed matches left to right without overlap, so a
+  // run of three kept two words and a run of six kept three.
+  it.each([2, 3, 4, 5, 6])("collapses a run of %i", (count) => {
+    const run = Array.from({ length: count }, () => "word").join(" ");
+    expect(applyFastStyle(run, "default")).toBe("Word.");
+  });
+
+  it("collapses a run longer than one chunk", () => {
+    expect(applyFastStyle("word ".repeat(6000).trim(), "default")).toBe(
+      "Word.",
+    );
+  });
+
+  it("keeps the doublings English needs", () => {
+    expect(applyFastStyle("twenty twenty six", "default")).toBe(
+      "Twenty twenty six.",
+    );
+    expect(applyFastStyle("nine nine nine", "default")).toBe("Nine nine nine.");
+    expect(applyFastStyle("we had had enough", "default")).toBe(
+      "We had had enough.",
+    );
+    expect(applyFastStyle("the fact that that happened", "default")).toBe(
+      "The fact that that happened.",
+    );
+  });
+});

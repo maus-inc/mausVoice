@@ -18,9 +18,11 @@ import {
   SELF_CORRECTION_UNPUNCTUATED_RE,
   SO_WELL_LEADING_RE,
   capitalizeFirst,
+  collapseRepeatedWords,
   ensureSentencePunctuation,
   isGrammaticalDoubling,
   isSelfCorrection,
+  repeatUntilStable,
   selfCorrectionHead,
   splitIntoChunks,
 } from "../fast-style.utils";
@@ -1664,6 +1666,24 @@ const runRules = (
   return out;
 };
 
+/** Rewrites the parts of `text` that no protected span covers. */
+const mapOutsideProtected = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  transform: (part: string) => string,
+): string => {
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  if (spans.length === 0) return transform(text);
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += transform(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + transform(text.slice(cursor));
+};
+
 /**
  * Spoken forms are rewritten across the whole string rather than through an
  * edit, so they need their own protected-span pass. A dictionary term such as
@@ -1672,18 +1692,13 @@ const runRules = (
 const applySpokenFormsOutsideProtected = (
   text: string,
   dictionaryTerms: readonly string[],
-): string => {
-  const spans = findProtectedSpans(text, dictionaryTerms);
-  if (spans.length === 0) return normalizeSpokenForms(text);
-  let out = "";
-  let cursor = 0;
-  for (const span of spans) {
-    out += normalizeSpokenForms(text.slice(cursor, span.start));
-    out += text.slice(span.start, span.end);
-    cursor = span.end;
-  }
-  return out + normalizeSpokenForms(text.slice(cursor));
-};
+): string => mapOutsideProtected(text, dictionaryTerms, normalizeSpokenForms);
+
+/** A run of one word collapses outside the quotes, code spans and links. */
+const collapseRepeatedOutsideProtected = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => mapOutsideProtected(text, dictionaryTerms, collapseRepeatedWords);
 
 const applyCleanupRules = (
   out: string,
@@ -1710,7 +1725,13 @@ const applyCleanupRules = (
     text = runSelfCorrectionRules(text, dictionaryTerms, strictness, trace);
   }
   if (profile.cleanup.stutters) {
-    text = applyRule(text, STUTTER_RULE, dictionaryTerms, strictness, trace);
+    // One pass halves a run, so a longer run needs the pass again. The trace
+    // records the rule once, because the speaker sees one rule apply.
+    const passes: string[] = [];
+    text = repeatUntilStable(text, (value) =>
+      applyRule(value, STUTTER_RULE, dictionaryTerms, strictness, passes),
+    );
+    if (passes.length > 0) trace.push(STUTTER_RULE.ruleId);
     const collapsed = collapseRepeatedPhrase(text, dictionaryTerms);
     if (collapsed !== text) {
       trace.push("stutter.repeated-phrase");
@@ -2187,11 +2208,17 @@ const correctChunks = (
     ? applySpokenFormsOutsideProtected(joined, dictionaryTerms)
     : joined;
   if (seamFree !== joined) ruleIds.push("spoken-forms.written");
+  // A run of one word cut across two chunks collapses to one word in each, so
+  // the join holds two. Rewriting it once more closes the seam.
+  const withoutRepeats = profile.cleanup.stutters
+    ? collapseRepeatedOutsideProtected(seamFree, dictionaryTerms)
+    : seamFree;
+  if (withoutRepeats !== seamFree) ruleIds.push(STUTTER_RULE.ruleId);
   if (!profile.grammar.punctuation && profile.format === "prose") {
-    return { text: seamFree, ruleIds: [...new Set(ruleIds)] };
+    return { text: withoutRepeats, ruleIds: [...new Set(ruleIds)] };
   }
-  const text = ensureSentencePunctuation(seamFree, true);
-  if (text !== seamFree) ruleIds.push("punctuation.final-stop");
+  const text = ensureSentencePunctuation(withoutRepeats, true);
+  if (text !== withoutRepeats) ruleIds.push("punctuation.final-stop");
   return { text, ruleIds: [...new Set(ruleIds)] };
 };
 

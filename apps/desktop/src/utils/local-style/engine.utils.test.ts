@@ -191,6 +191,22 @@ describe("local style engine", () => {
     expect(run("we we need to ship")).toBe("We need to ship.");
   });
 
+  it("collapses a run of the same word to one", () => {
+    // A single pass consumed pairs without overlap, so three words kept two.
+    expect(run("we we we need to ship")).toBe("We need to ship.");
+    expect(run("word word word word")).toBe("Word.");
+    expect(run("word ".repeat(6000).trim())).toBe("Word.");
+  });
+
+  it("keeps the doublings English needs", () => {
+    expect(run("twenty twenty six")).toBe("Twenty twenty six.");
+    expect(run("nine nine nine")).toBe("Nine nine nine.");
+    expect(run("we had had enough")).toBe("We had had enough.");
+    expect(run("the fact that that happened")).toBe(
+      "The fact that that happened.",
+    );
+  });
+
   it("collapses a phrase the speaker repeated", () => {
     expect(run("ship it now ship it now ship it now")).toBe("Ship it now.");
   });

@@ -515,6 +515,32 @@ const GRAMMATICAL_DOUBLINGS: ReadonlySet<string> = new Set(["had", "that"]);
 export const isGrammaticalDoubling = (word: string): boolean =>
   GRAMMATICAL_DOUBLINGS.has(word.toLowerCase());
 
+/** Repeats `step` while it keeps changing the text. Each pass must shorten it. */
+export const repeatUntilStable = (
+  text: string,
+  step: (value: string) => string,
+): string => {
+  let current = text;
+  for (;;) {
+    const next = step(current);
+    if (next === current) return current;
+    current = next;
+  }
+};
+
+/**
+ * Collapses a run of the same word to one. A single global pass consumes
+ * matches left to right without overlap, so a run of three kept two words and a
+ * run of six kept three. A pass halves a run, so a 6000-word run settles in
+ * thirteen of them and ordinary text costs one.
+ */
+export const collapseRepeatedWords = (text: string): string =>
+  repeatUntilStable(text, (value) =>
+    value.replace(REPEATED_WORD_RE, (match, word: string) =>
+      isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
+    ),
+  );
+
 // Self-correction: "X, actually, Y" -> keep Y. Limit to 60 chars of lead-in to
 // avoid backtracking. Every marker must be comma-delimited on both sides, so
 // ordinary "no" ("I told him no, then we left") and ordinary "I mean" ("the
@@ -976,9 +1002,7 @@ const removeFillerWords = (
   // A repeated number word is a number, not a stutter: "twenty twenty six" is a
   // year and "nine nine nine" is what it looks like, and the written-form pass
   // reads the repetition to tell both apart from a count.
-  out = out.replace(REPEATED_WORD_RE, (match, word: string) =>
-    isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
-  );
+  out = collapseRepeatedWords(out);
   out = out.replace(/\s{2,}/g, " ").trim();
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
   // to `^` and it DELETES, so on a chunk cut at whitespace it would take a connective the
@@ -2081,7 +2105,7 @@ const applyToneAcrossChunks = (
   const chunks = splitIntoChunks(raw, spans);
 
   const lastIndex = chunks.length - 1;
-  return chunks
+  const styled = chunks
     .map((chunk, index) => {
       if (chunk.indivisible) return chunk.text;
       const chunkEnd = chunk.start + chunk.text.length;
@@ -2103,6 +2127,9 @@ const applyToneAcrossChunks = (
       );
     })
     .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
+  // A run of one word cut across two chunks collapses to one word in each, and
+  // the join holds two. The seam is where the run becomes whole again.
+  return collapseRepeatedWords(styled);
 };
 
 /**
