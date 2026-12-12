@@ -19,7 +19,10 @@ import {
   isSpokenNumberWord,
   normalizeSpokenForms,
 } from "./inverse-text-normalization.utils";
-import { findProtectedSpans } from "./local-style/protected-spans.utils";
+import {
+  findProtectedSpans,
+  type ProtectedSpan,
+} from "./local-style/protected-spans.utils";
 import {
   endsSentenceAt,
   SENTENCE_CLOSERS_SOURCE,
@@ -247,6 +250,20 @@ const mergeSpansFrom = (
   return { start: span.start, end, next };
 };
 
+/** One interval per overlapping run, so a caller can mask each interval once. */
+const mergeSpanList = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): Array<{ start: number; end: number }> => {
+  const ordered = [...spans].sort((left, right) => left.start - right.start);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (let index = 0; index < ordered.length;) {
+    const span = mergeSpansFrom(ordered, index);
+    merged.push({ start: span.start, end: span.end });
+    index = span.next;
+  }
+  return merged;
+};
+
 /**
  * Applies `step` to the parts of `text` that no span covers.
  *
@@ -363,7 +380,17 @@ const nextChunkEnd = (
     // A mark that closes the token ("…<link>.") belongs to it. Left to the next
     // chunk, the join would put a space in front of the mark.
     let end = spanning.end;
-    while (end < text.length && CLOSING_MARKS.has(text.charAt(end))) end += 1;
+    // The closing marks belong to this token, but a range that opens right after
+    // it starts with one, and stepping over that would start the next chunk
+    // inside it.
+    let nextStart = text.length;
+    for (const span of spans) {
+      if (span.start >= spanning.end) {
+        nextStart = span.start;
+        break;
+      }
+    }
+    while (end < nextStart && CLOSING_MARKS.has(text.charAt(end))) end += 1;
     return {
       end,
       indivisible: true,
@@ -917,14 +944,30 @@ type SentenceRange = { start: number; end: number };
  * string needs the real offsets, so this keeps them instead of returning
  * rewritten sentences.
  */
-const splitIntoSentenceRanges = (text: string): SentenceRange[] => {
+const splitIntoSentenceRanges = (
+  text: string,
+  protectedRanges?: ReadonlyArray<{
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }>,
+): SentenceRange[] => {
   const body = text.trim();
   if (!body) return [];
   const leading = text.length - text.trimStart().length;
   if (!CONTAINS_TERMINATOR_RE.test(body)) {
     return [{ start: leading, end: leading + body.length }];
   }
-  const spans = findProtectedSpans(body);
+  // A prepared caller holds the dictionary ranges, and a term that carries a
+  // period is not a sentence end. They index `text`, so the trim moves them.
+  const spans: ProtectedSpan[] =
+    protectedRanges === undefined
+      ? findProtectedSpans(body)
+      : protectedRanges.map(({ start, end, kinds }) => ({
+          start: start - leading,
+          end: end - leading,
+          kinds: kinds ?? [],
+        }));
   const cuts: Array<{ start: number; end: number }> = [];
   let start = 0;
   for (const match of body.matchAll(SENTENCE_SPLIT_RE)) {
@@ -1664,7 +1707,7 @@ const toBullets = (
   // caller's ranges, moved by the trim.
   const protectedSpans = prepared ? input.spans : findProtectedSpans(text);
 
-  const sentences = splitIntoSentenceRanges(text);
+  const sentences = splitIntoSentenceRanges(text, protectedSpans);
   if (sentences.length === 0) return text;
 
   const normalize = (value: string): string =>
@@ -2095,9 +2138,9 @@ const applyToneAcrossChunks = (
 ): string => {
   // A cut that lands inside a URL, a number or a masked code span would split
   // it, and the join puts a space where the split fell.
-  const spans = [...findProtectedSpans(raw), ...extraSpans].sort(
-    (left, right) => left.start - right.start,
-  );
+  // A caller's range can cover a span this pass detects, and two intervals over
+  // one token park it twice, which restores it twice.
+  const spans = mergeSpanList([...findProtectedSpans(raw), ...extraSpans]);
 
   if (toneId === NOTES_TONE_ID) {
     const masked = maskOversizedSpans(raw, spans);

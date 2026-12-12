@@ -5,6 +5,20 @@ import {
   spokenNumberRuns,
 } from "./inverse-text-normalization.utils";
 
+describe("spokenNumberRuns", () => {
+  it("keeps a currency name with the number it counts", () => {
+    // The chunker reads these ranges so a cut never falls between the two words,
+    // which would leave the number written and the unit as a word.
+    expect(spokenNumberRuns("pay twenty dollars now")).toEqual([
+      { start: 4, end: 18 },
+    ]);
+  });
+
+  it("leaves a word that only follows a number alone", () => {
+    expect(spokenNumberRuns("twenty items")).toEqual([{ start: 0, end: 6 }]);
+  });
+});
+
 describe("normalizeSpokenForms", () => {
   it("keeps an infinitive after to out of an address", () => {
     // The recipient of "send" is the team, and "to work at example.com" is a
@@ -55,6 +69,13 @@ describe("normalizeSpokenForms", () => {
 
     expect(joined).toBe(`go to ${run}.com`);
     expect(elapsed).toBeLessThan(1500);
+  });
+
+  it("leaves a label a hyphen continues alone", () => {
+    // "com-archive" is one label, so the top-level domain did not end there.
+    expect(normalizeSpokenForms("Visit example dot com-archive")).toBe(
+      "Visit example dot com-archive",
+    );
   });
 
   it("prefers the email when its own labels read as a host", () => {

@@ -2296,11 +2296,34 @@ describe("fast style review findings", () => {
 
   it("restores only the markers the notes pass parked", () => {
     // The speaker's own private-use characters sit in the same range as the
-    // park markers, and a blind restore rewrote them.
+    // park markers, and a blind restore rewrote them. The text here holds the
+    // marker the first namespace would use, so the pass has to move to the next
+    // one and restore the link exactly once.
     const url = `https://example.com/${"a".repeat(16_000)}`;
-    const out = applyFastStyle(`\uE0000\uE001 and see ${url}`, "notes");
-    expect(out).toContain("\uE0000\uE001");
-    expect(out).toContain(url);
+    const out = applyFastStyle(`\uE0000:0\uE001 and see ${url}`, "notes");
+    expect(out).toContain("\uE0000:0\uE001");
+    expect(out.split(url)).toHaveLength(2);
+  });
+
+  it("parks a link once when the caller protects it too", () => {
+    // The detected range and the caller's range cover one link, and two markers
+    // restored it twice.
+    const url = `https://example.com/${"a".repeat(16_000)}`;
+    const text = `See ${url} for details.`;
+    const start = text.indexOf(url);
+    const out = applyFastStyleFormatting(text, "notes", [
+      { start, end: start + url.length },
+    ]);
+    expect(out.split(url)).toHaveLength(2);
+  });
+
+  it("keeps a dictionary term whole when splitting bullets", () => {
+    // The term carries the period, so it is not a sentence end.
+    expect(
+      applyFastStyleFormatting("Alpha. Beta is ready.", "bullets", [
+        { start: 0, end: 11, kinds: ["dictionary"] },
+      ]),
+    ).toBe("- Alpha. Beta is ready");
   });
 });
 

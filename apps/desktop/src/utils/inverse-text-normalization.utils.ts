@@ -99,8 +99,11 @@ const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
 // A hyphen is part of the host, so it is part of the left boundary too. Left
 // out, every label in "a-a-a-a" opened a start whose host ran to the end of the
 // text before the " dot " it wanted failed, which is quadratic.
+// The right edge rejects a character that can continue the label. `\b` accepted
+// one before a hyphen, so "example dot com-archive" joined as a domain although
+// "com-archive" is not a top-level domain. A sentence period still ends the match.
 const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}-])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
+  String.raw`(?<![\p{L}\p{N}-])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})(?![\p{L}\p{N}\p{M}-])`,
   "giu",
 );
 
@@ -591,11 +594,21 @@ export const spokenNumberRuns = (
     }
     const first = segments[index];
     const last = segments[run.lastTokenIndex];
-    runs.push({
-      start: first.start,
-      end: last.start + numberTokenText(last.text).length,
-    });
-    index = run.lastTokenIndex + 1;
+    let end = last.start + numberTokenText(last.text).length;
+    let next = run.lastTokenIndex + 1;
+    // A currency name right after the run is part of the amount. The rule writes
+    // "twenty dollars" as "$20", and a cut between the two words leaves the
+    // number written and the unit as a word, which no later pass rejoins.
+    if (next + 1 < segments.length && segments[next].isSpace) {
+      const unit = segments[next + 1];
+      const word = numberTokenText(unit.text).toLowerCase();
+      if (CURRENCY_SYMBOLS[word] !== undefined) {
+        end = unit.start + numberTokenText(unit.text).length;
+        next += 2;
+      }
+    }
+    runs.push({ start: first.start, end });
+    index = next;
   }
   return runs;
 };

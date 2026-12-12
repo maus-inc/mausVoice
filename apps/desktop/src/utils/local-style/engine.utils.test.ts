@@ -1517,6 +1517,16 @@ describe("a profile that turns stutters off", () => {
   });
 });
 
+describe("a spoken amount at a chunk seam", () => {
+  it("writes the symbol the short form writes", () => {
+    // The seam fell between "twenty" and "dollars", so the number was written
+    // and the unit stayed a word, which no later pass rejoins.
+    const text = `${"x".repeat(14_992)} twenty dollars`;
+    const out = applyLocalStyle(text, resolveLocalStyleProfile("default")).text;
+    expect(out.endsWith(" $20.")).toBe(true);
+  });
+});
+
 describe("the repeat repair on the engine's output", () => {
   // The engine is the only layer that collapses a repeat: it owns
   // profile.cleanup.stutters, and the join between chunks is where a run that

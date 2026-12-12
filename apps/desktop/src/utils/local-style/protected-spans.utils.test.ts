@@ -461,6 +461,24 @@ describe("findProtectedSpans", () => {
     const text = 'keep "the Two PM note" and the Two PM entry';
     const spans = findProtectedSpans(text, ["Two PM"]);
 
+    // Both ranges have to exist for the loop below to mean anything: one span
+    // would satisfy it on its own.
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("quoted") &&
+          span.kinds.includes("dictionary") &&
+          text.slice(span.start, span.end) === '"the Two PM note"',
+      ),
+    ).toBe(true);
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("dictionary") &&
+          text.slice(span.start, span.end) === "Two PM",
+      ),
+    ).toBe(true);
+
     for (let index = 1; index < spans.length; index += 1) {
       expect(spans[index].start).toBeGreaterThan(spans[index - 1].end);
     }
