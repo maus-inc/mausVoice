@@ -1454,3 +1454,28 @@ returned focus to the editor's Delete button without losing the draft. The
 [dark short-window and light wider screenshots](../assets/437-style-confirmations/)
 include this nested path. The dark image was visually inspected. Confirming the
 delete and native storage were not tested.
+
+## ElevenLabs surcharge disclosure in a short window
+
+A Chromium preview fixture exposed the otherwise provider-dependent ElevenLabs
+keyterms setting by overriding only its availability flag; it did not configure a
+provider or submit a preference. At 360 × 380, the confirmation's explanation
+scrolled within a 116px content viewport, but keyboard focus started on the
+paper, PageDown did not move the content, and Tab skipped straight to Cancel.
+That left the last part of a disclosure about sending dictionary entries and a
+20% surcharge out of view to a keyboard user. The explanation now has a named
+keyboard focus target and visible focus outline. This is limited to the
+surcharge confirmation rather than adding a tab stop to every confirmation.
+
+In verified light and dark at 360 × 380 and 800 × 600, Tab reached the
+explanation, PageDown scrolled the short view to the end (0 to 64px), and the
+next Tab reached Cancel. Escape closed the dialog and returned focus to the
+switch, which remained off. At the larger size the full explanation fit without
+scrolling. A component test checks the named focus target, disclosure text and
+dialog description; changing its tab index to -1 made the test fail. The
+[before/after images](../assets/437-keyterms-consent/) use the same preview:
+for the before images the fixture replaced the new focusable explanation with
+the original plain message, while the availability override remained. The dark
+short-window after image was inspected. No live ElevenLabs key, billable
+operation, persistent setting write, native window or screen reader was used;
+no GIF has yet been validated for this change.
