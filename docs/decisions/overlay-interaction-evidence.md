@@ -1402,3 +1402,28 @@ native microphone discovery or persistence, or screen-reader announcements.
 The 500 × 600 simulated recording passed capture validation; its contact
 sheet was inspected. Its selected device reverts because the fixture delays
 without persisting the preference, so it is not evidence of a native write.
+
+## Update-channel confirmation
+
+In the Chromium desktop preview, keyboard Enter on the Beta tab opened the
+“Join the beta channel?” confirmation. In verified light and dark at 360 × 380
+and 800 × 600, the named dialog stayed inside the viewport with no horizontal
+paper overflow. Initial focus was on the dialog; Tab moved to Cancel, Enter
+closed it, and focus returned to the Beta tab. A separate pass checked Escape
+and the same focus return. The [dark short-window and light wider screenshots](../assets/437-beta-confirm/)
+show the confirmation; the dark short-window image was visually inspected.
+Neither pass activated Join beta, changed the update channel, or checked native
+updating, persistence, translations, or screen-reader announcements.
+
+## Create-style discard confirmation
+
+In Chromium preview, entering a synthetic name in Create style and pressing
+Escape opened its nested Discard changes confirmation. In verified light and
+dark at 360 × 380 and 800 × 600, the confirmation fit with no horizontal
+paper overflow and focused Cancel. Escape returned to the wizard with the draft
+intact; opening the confirmation again and choosing Discard closed the wizard
+and restored focus to Add Style. The [screenshots](../assets/437-style-create-discard/)
+show the nested confirmation; the dark short-window image was visually
+inspected. The preview-only eye overlaps the parent wizard's footer in that
+image, not the confirmation. This checks a synthetic unsaved draft, not a saved
+style, native persistence, translations, or screen-reader announcements.
