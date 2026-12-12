@@ -15,7 +15,17 @@
 // pixels and the layout are computed, so a re-record is a re-run rather than a redraw.
 
 import { deflateSync } from "node:zlib";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -226,10 +236,53 @@ export function encodePng(rows, width, height) {
  * in a font rasteriser to label it would make the evidence depend on a font being
  * installed on the machine that reproduces it.
  */
-export function sheet(plates, options = {}) {
+function layoutOptions(options = {}, count) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new Error("sheet options must be an object");
+  }
   const factor = options.factor ?? 2;
   const pad = options.pad ?? 8;
   const labelHeight = options.labelHeight ?? 14;
+  for (const [name, value, min, max] of [
+    ["factor", factor, 1, 4],
+    ["pad", pad, 0, 64],
+    ["labelHeight", labelHeight, 7, 64],
+  ]) {
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new Error(`${name} must be an integer from ${min} to ${max}`);
+    }
+  }
+  if (!Number.isInteger(count) || count < 1 || count > 32) {
+    throw new Error("sheet must have 1 to 32 plates");
+  }
+  const width = CAPTURE_WIDTH * factor + pad * 2;
+  const height = (CAPTURE_HEIGHT * factor + labelHeight + pad) * count + pad;
+  if (width * height > 12_000_000) throw new Error("sheet is too large");
+  return { factor, pad, labelHeight };
+}
+
+function labelFor(caption, detail, availableWidth) {
+  if (
+    (caption != null &&
+      (typeof caption !== "string" || caption.length > 1024)) ||
+    (detail != null && (typeof detail !== "string" || detail.length > 1024))
+  ) {
+    throw new Error("sheet labels must be strings of at most 1024 characters");
+  }
+  const maxChars = Math.floor((availableWidth + 1) / 6);
+  const text = Array.from(String(caption ?? "").toUpperCase());
+  const suffix = detail ? `  ${String(detail).toUpperCase()}` : "";
+  const budget = maxChars - Array.from(suffix).length;
+  if (budget < 3) throw new Error("sheet label cannot fit its measurement");
+  const clipped =
+    text.length > budget
+      ? `${text.slice(0, budget - 3).join("")}...`
+      : text.join("");
+  return clipped + suffix;
+}
+
+export function sheet(plates, options = {}) {
+  const { factor, pad, labelHeight } = layoutOptions(options, plates.length);
   const width = CAPTURE_WIDTH * factor + pad * 2;
   const rowHeight = CAPTURE_HEIGHT * factor + labelHeight + pad;
   const height = rowHeight * plates.length + pad;
@@ -244,9 +297,7 @@ export function sheet(plates, options = {}) {
   }
   plates.forEach((plate, index) => {
     const top = pad + index * rowHeight;
-    const line = plate.detail
-      ? `${plate.caption}  ${plate.detail}`
-      : plate.caption;
+    const line = labelFor(plate.caption, plate.detail, width - pad * 2);
     drawText(rows, pad, top, line, width);
     const body = scale(plate.rows, factor);
     for (let y = 0; y < body.length; y += 1) {
@@ -355,10 +406,53 @@ function drawText(rows, x0, y0, text, width) {
  * order. Paths are relative to the capture directory.
  */
 export function buildSheet(captureDir, manifest) {
-  const frames = manifest?.frames ?? [];
-  if (frames.length === 0) throw new Error("the manifest names no frames");
+  const frames = manifest?.frames;
+  if (!Array.isArray(frames) || frames.length === 0)
+    throw new Error("the manifest names no frames");
+  layoutOptions(manifest?.options, frames.length);
+  const root = realpathSync(captureDir);
   const plates = frames.map((entry) => {
-    const bytes = readFileSync(resolve(captureDir, entry.file));
+    if (
+      typeof entry?.file !== "string" ||
+      !/^(?:lean|edge)?\d{3}\.bgra$/.test(entry.file)
+    ) {
+      throw new Error(
+        "frame must use a recorder filename inside the capture directory",
+      );
+    }
+    // Names are single components, and O_NOFOLLOW refuses a file symlink even
+    // if it is swapped after validation. Check size before reading an untrusted file.
+    if (constants.O_NOFOLLOW === undefined)
+      throw new Error("frame reads require O_NOFOLLOW");
+    const fd = openSync(
+      resolve(root, entry.file),
+      constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
+    let bytes;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size !== CAPTURE_WIDTH * CAPTURE_HEIGHT * 4) {
+        throw new Error(
+          "frame must be a regular BGRA file of the capture size",
+        );
+      }
+      const buffer = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4 + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const count = readSync(
+          fd,
+          buffer,
+          length,
+          buffer.length - length,
+          null,
+        );
+        if (count === 0) break;
+        length += count;
+      }
+      bytes = buffer.subarray(0, length);
+    } finally {
+      closeSync(fd);
+    }
     const frame = readFrame(bytes);
     const rows = composite(frame);
     // The lean goes on the sheet because the shape is subtle by design: the constant

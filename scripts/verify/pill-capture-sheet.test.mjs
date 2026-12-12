@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -222,10 +229,74 @@ describe("assembling a sheet", () => {
 
   it("renders an unknown glyph rather than dropping it", () => {
     const rows = composite(readFrame(capsule()));
-    const plain = sheet([{ rows, caption: "A" }]);
+    const plain = sheet([{ rows, caption: "" }]);
     const odd = sheet([{ rows, caption: "\u0000" }]);
     // A dropped glyph would leave the two identical.
     assert.notDeepEqual(plain.rows[8], odd.rows[8]);
+  });
+});
+
+describe("sheet input boundaries", () => {
+  it("rejects invalid and excessive layouts before allocating", () => {
+    const rows = composite(readFrame(capsule()));
+    for (const options of [
+      { factor: 0 },
+      { factor: 1.5 },
+      { factor: 1000 },
+      { pad: -1 },
+      { pad: 1.5 },
+      { pad: 10000 },
+      { labelHeight: 0 },
+      { labelHeight: 6 },
+      { labelHeight: 10000 },
+    ]) {
+      assert.throws(
+        () => sheet([{ rows, caption: "test" }], options),
+        /factor|pad|labelHeight/,
+      );
+    }
+    assert.throws(
+      () => sheet(Array(10000).fill({ rows, caption: "test" })),
+      /plates|sheet/,
+    );
+  });
+
+  it("reserves the measured lean when the caption exceeds the label width", () => {
+    const rows = composite(readFrame(capsule()));
+    const detail = "LEAN +1.23PX";
+    const long = sheet([{ rows, caption: "A".repeat(200), detail }]);
+    const shortened = sheet([
+      { rows, caption: "A".repeat(49) + "...", detail },
+    ]);
+    assert.deepEqual(long.rows.slice(8, 15), shortened.rows.slice(8, 15));
+    const noDetail = sheet([{ rows, caption: "A".repeat(200) }]);
+    assert.notDeepEqual(long.rows.slice(8, 15), noDetail.rows.slice(8, 15));
+  });
+
+  it("refuses traversal, absolute names and symlinks before reading frames", () => {
+    const parent = mkdtempSync(resolve(tmpdir(), "pill-sheet-path-"));
+    const dir = resolve(parent, "capture");
+    try {
+      // Make an outside frame with exactly the expected length, so a byte-count
+      // check alone would accept the disclosure.
+      const outside = resolve(parent, "outside.bgra");
+      writeFileSync(outside, capsule());
+      mkdirSync(dir);
+      symlinkSync(outside, resolve(dir, "000.bgra"));
+      for (const file of [
+        "../outside.bgra",
+        outside,
+        "nested/000.bgra",
+        "000.bgra",
+      ]) {
+        assert.throws(
+          () => buildSheet(dir, { frames: [{ file }] }),
+          /frame|symlink|ELOOP/i,
+        );
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });
 
@@ -312,9 +383,30 @@ describe("the published sheet", () => {
         ],
       });
 
-      // Two plates stacked, plus the gutter, is taller than one plate.
-      assert.ok(built.height > CAPTURE_HEIGHT * 2);
-      for (const row of built.rows) assert.equal(row.length, built.width * 4);
+      // Compare labels against independently assembled expected plates: merely
+      // checking dimensions cannot detect a lost measurement in buildSheet.
+      const expected = sheet([
+        {
+          rows: composite(readFrame(capsule())),
+          caption: "REST",
+          detail: `LEAN +${measureLean(readFrame(capsule())).toFixed(2)}PX`,
+        },
+        {
+          rows: composite(readFrame(capsule({ lean: 6 }))),
+          caption: "DRAGGING",
+          detail: `LEAN ${measureLean(readFrame(capsule({ lean: 6 }))).toFixed(2)}PX`,
+        },
+      ]);
+      const secondTop = 8 + (CAPTURE_HEIGHT * 2 + 14 + 8);
+      assert.deepEqual(built.rows.slice(8, 15), expected.rows.slice(8, 15));
+      assert.deepEqual(
+        built.rows.slice(secondTop, secondTop + 7),
+        expected.rows.slice(secondTop, secondTop + 7),
+      );
+      assert.notDeepEqual(
+        built.rows.slice(8, 15),
+        built.rows.slice(secondTop, secondTop + 7),
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
