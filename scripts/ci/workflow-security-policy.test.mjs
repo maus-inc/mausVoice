@@ -200,19 +200,49 @@ describe("pull-request workflows", () => {
   });
 });
 
+// This recognizes the direct, single-line `node --test` commands used by these
+// workflows. A command can contain more than one test, including tests outside
+// scripts/ci; inspect every argument before any shell operator or comment.
+const directCiTests = (source) => {
+  const tests = new Set();
+  for (const line of source.split("\n")) {
+    if (/^\s*#/.test(line)) continue;
+    const code = line.split(/\s+#/)[0];
+    for (const command of code.matchAll(/(?:^|\s)node --test\s+([^;&|\n]+)/g)) {
+      for (const arg of command[1].trim().split(/\s+/)) {
+        if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(arg)) tests.add(arg);
+      }
+    }
+  }
+  return tests;
+};
+
 describe("path filters include the guards they run", () => {
   // A workflow that runs `node --test scripts/ci/foo.test.mjs` but does not list
   // that file in its `paths:` filter does not run when the guard changes. The
   // guard can then be weakened in the same pull request that relies on it, and
   // the workflow that would have caught it never starts.
+  it("recognizes every direct test argument without treating comments as commands", () => {
+    const source = [
+      "        # node --test scripts/ci/comment.test.mjs",
+      "        run: node --test scripts/verify/other.test.mjs scripts/ci/first.test.mjs scripts/ci/second.test.mjs # scripts/ci/comment.test.mjs",
+      "          node --test scripts/ci/third.test.mjs && echo scripts/ci/not-a-test.test.mjs && node --test scripts/ci/fourth.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      [
+        "scripts/ci/first.test.mjs",
+        "scripts/ci/second.test.mjs",
+        "scripts/ci/third.test.mjs",
+        "scripts/ci/fourth.test.mjs",
+      ],
+    );
+  });
+
   it("lists every scripts/ci test a workflow executes", () => {
     for (const file of files()) {
       const source = workflow(file);
-      const executed = new Set(
-        [
-          ...source.matchAll(/node --test (scripts\/ci\/[^\s]+\.test\.mjs)/g),
-        ].map((match) => match[1]),
-      );
+      const executed = directCiTests(source);
       if (executed.size === 0) continue;
       // No paths filter means every change runs the job, so the guard cannot be
       // skipped by the filter. Each trigger has its own block: a script listed
