@@ -94,4 +94,12 @@ synthetic numbering. The separate overflow assessments remain incomplete.
 | `7636419855-7` — overlapping Windows body and input row | Fixed locally in source: body-press eligibility now selects the topmost hit region, matching click dispatch. A unit test for both stacking orders is cross-compiled, and the source contract failed before the fix; 241 contracts and Windows MSVC all-target Clippy pass. Native panel-close interaction remains unverified. |
 | `7636419855-18` — macOS pressed motion | Fixed locally in source as described in the review-body assessment above. The selector, motion arm and release wiring are covered by source contracts and cross-compilation; native AppKit event delivery is unverified. |
 
-The fully paginated comments and reviews were refreshed again after these records appeared: 116 issue comments, 806 inline comments and 598 reviews, with no additional changed records relative to the prior refresh. The bot monitor still had not observed an explicit full-review completion message; the submitted review above is for remote `2bbe40ef`, not this local head.
+The fully paginated comments and reviews were refreshed again after these records appeared: 116 issue comments, 806 inline comments and 598 reviews, with no additional changed records relative to the prior refresh. The bot monitor was stopped after an extended wait without an explicit full-review completion message; the submitted review above is for remote `2bbe40ef`, not this local head.
+
+## Local continuation checks
+
+At source head `f8db99dd`, the shared suite passed 708 unit and 4 allocation
+tests, GTK passed 126 tests under Xvfb, CI scripts passed 896 tests, and the
+capture suites passed 37 tests. Windows MSVC and macOS arm64 all-target Clippy
+passed through cross-compilation. These results do not establish native Windows
+or AppKit event behavior, real window-manager behavior, or final-head CI.
