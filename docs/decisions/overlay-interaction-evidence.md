@@ -1629,3 +1629,22 @@ inspected. The [preview clip](../assets/437-checklist-focus/keyboard-help.gif)
 shows the keyboard focus, pointer departure and Escape, and passed motion and
 caption OCR checks; its sampled frames, caption strip and dismissed still were
 inspected. Native app detection and screen-reader announcements remain untested.
+
+## Managed-status help with mixed input
+
+The shared managed-status tooltip also closed on pointer leave while its button
+retained keyboard focus. It now stays visible while that button remains focused;
+blur, Escape and pointer-only departure continue to dismiss it. A component test
+failed before the change and checks both the mixed-input and pointer-only paths.
+
+A Chromium component fixture rendered the real managed dictionary row action
+with the production theme. In both verified themes at 360 × 380 and 800 × 600,
+Tab focused the status button, and moving the pointer over and away retained the
+visible tooltip; Escape dismissed it without moving focus. [Before and after
+images](../assets/437-managed-focus/) record all four cases; the dark short pair
+and light 800px after image were inspected. The [clip](../assets/437-managed-focus/keyboard-status.gif)
+shows the focused status, pointer departure and Escape; it passed motion and
+caption OCR checks, and sampled frames, caption strip and state stills were
+inspected. This isolated fixture is not an organization account, a full route,
+or native or screen-reader verification. The other managed-status consumers
+share this component but were not individually rechecked in this mixed-input run.

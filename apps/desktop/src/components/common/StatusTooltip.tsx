@@ -1,5 +1,5 @@
 import { IconButton, Tooltip } from "@mui/material";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 /** An informational status, reachable without relying on hover. */
@@ -10,6 +10,7 @@ export const StatusTooltip = ({
   label: string;
   children: ReactNode;
 }) => {
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <Tooltip
@@ -17,9 +18,17 @@ export const StatusTooltip = ({
       disableInteractive
       open={open}
       onOpen={() => setOpen(true)}
-      onClose={() => setOpen(false)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          document.activeElement === buttonRef.current
+        )
+          return;
+        setOpen(false);
+      }}
     >
       <IconButton
+        ref={buttonRef}
         size="small"
         aria-label={label}
         onClick={(event) => {

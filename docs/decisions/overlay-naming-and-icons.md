@@ -169,7 +169,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 | `common/MenuPopover.tsx` | yes, `Popover` | paper uses `chromeMenuPaperSx`; its modal stacking is provided by MUI rather than the context-menu z-index token |
 | `common/ContextMenuSurface.tsx` | yes, via `MenuPopover` | clean: radius, ring and z-index all from `chromeMenu.ts` |
 | `common/ConditionalTooltip.tsx` | yes, `Tooltip` | clean: a pass-through, so every tooltip wears the `MuiTooltip` override |
-| `common/StatusTooltip.tsx` | yes, `Tooltip` | Named focus/click status used by managed dictionary and style controls; those three consumers were checked in Chromium. |
+| `common/StatusTooltip.tsx` | yes, `Tooltip` | Named focus/click status used by managed dictionary and style controls. Focused status now survives pointer departure; a managed dictionary action fixture checked mixed input in both themes and sizes. Other consumers were not individually rechecked for that case. |
 | `common/PromptLeave.tsx` | yes, `Dialog` | Source search found no consumers in the desktop tree. Its navigation blocker has not been exercised as a live route. |
 | `common/ToolParamsTooltip.tsx` | yes, `Popover` | fixed: parameters needed for a permission decision were hover-only and long content extended outside the viewport; the named button now opens a bounded, scrollable and dismissible surface |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
