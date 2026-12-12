@@ -59,8 +59,9 @@ const commit = (id: string): void => {
 
 const attachFlush = (): void => {
   if (typeof window === "undefined") return;
-  // Re-adding is a no-op for the same listener, and it keeps one registration
-  // no matter how many clips are waiting.
+  // `flush` is a stable reference and the DOM discards an identical
+  // (type, callback, capture) listener, so this holds one registration however
+  // many clips are waiting.
   window.addEventListener("pagehide", flush);
 };
 
