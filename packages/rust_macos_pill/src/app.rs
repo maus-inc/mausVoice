@@ -2467,12 +2467,9 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
         // centre (`cx, cy`).
         Some((pill.x + pill.width / 2.0, pill.y + pill.height / 2.0))
     };
-    // Only the *window* half is polled. It is the expensive one -- a walk over every
-    // on-screen window -- so it keeps the interval gate. The screen-edge half is local
-    // arithmetic against a rectangle this frame already has, and composing both halves
-    // on the poll clock meant a press into the Dock and back out inside one interval
-    // was a whole interaction the user had and the shape never showed. GTK already
-    // composes the two on different clocks; this is the same split.
+    // The application-window walk keeps its interval gate. Screen-edge pressure
+    // is composed separately on the active frame path so a short Dock press is not
+    // lost between window polls. Obtaining screen geometry below has its own cost.
     let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
     // A drag counts as a reason to look now, not only a moving shape: a pill
     // travelling inside a window measures no contact, so no spring moves and the

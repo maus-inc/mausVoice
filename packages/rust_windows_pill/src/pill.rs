@@ -3613,16 +3613,10 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         size.0,
         size.1,
     );
-    // The window query is a round-trip through the window manager, so it is
-    // gated: only the measurement is polled, and the shape it produces still
-    // springs at frame rate.
-    // The window query is a round-trip through the window manager, so only *it* is
-    // gated. The contact it produces is cached, and the screen-edge half is composed
-    // fresh every frame: pressure is local arithmetic against a rectangle this frame
-    // already has, and a press that starts and ends between two polls is a whole
-    // interaction the user had and the shape never showed. Composing both halves on
-    // the poll clock was the bug -- at the fast interval that is still 100 ms, and a
-    // flick into the taskbar and back out is shorter than that.
+    // Cache the application-window contact on its poll clock, but compose screen
+    // pressure on the active frame path so a short press is not lost between polls.
+    // The shared pressure calculation is arithmetic; monitor/work-area queries and
+    // parked topology enumeration below are separate native operations.
     let monitor_rect = rust_pill_shared::edge::MonitorRect::without_id(
         monitor.x,
         monitor.y,

@@ -83,7 +83,9 @@ window measurement for up to one interval. The window half is therefore up to on
 interval late on every platform, which is why it is the half that answers "did the pill
 meet something" rather than the half that answers "is it being pressed into it".
 
-The screen-edge half is recomposed on each adapter's frame path. It is local arithmetic
-against the work-area data the adapter holds; the window query remains gated. The frame
-path does not guarantee native event scheduling or a particular latency, which require
-platform runtime verification.
+The screen-edge half is recomposed on each adapter's active frame path, independently
+of the window poll. The shared pressure math uses work-area geometry, whose acquisition
+is platform-specific: for example, Windows queries monitor geometry and enumerates
+parked topology, while macOS looks up screen geometry. The frame path does not
+guarantee native scheduling, query cost, or a particular latency; these require platform
+runtime verification.

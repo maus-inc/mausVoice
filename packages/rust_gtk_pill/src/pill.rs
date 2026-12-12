@@ -2780,12 +2780,10 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
     {
         clear_stale_window_contact(state);
     }
-    // The screen edge is read every frame, not on the poll. It is local arithmetic
-    // with no IPC behind it, and it depends on where the pill is *now*: during a
-    // drag the pill moves at frame rate, so a shape that only updated on the poll
-    // would stay frozen for up to half a second while the pill slid along the edge,
-    // and then jump. The window query stays gated because it really is a round trip
-    // through the window manager.
+    // Compose screen pressure on the active frame path, not the window poll, so
+    // a short press is not lost between polls. The shared pressure calculation uses
+    // the geometry supplied by the adapter; native geometry acquisition has its own
+    // scheduling and cost. The application-window query stays gated.
     //
     // One interaction, not two: the composition is resolved in the shared crate, so
     // a pill caught between a window edge and the desk edge gets one predictable

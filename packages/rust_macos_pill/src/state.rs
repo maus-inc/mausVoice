@@ -257,9 +257,9 @@ pub(crate) struct PillState {
     /// The application-window half of the contact, refreshed on the poll.
     ///
     /// The two halves of a contact have different clocks: the window walk is
-    /// expensive and stays throttled, while screen-edge pressure is local arithmetic
-    /// and is recomputed every frame. Caching only this half is what lets the edge
-    /// part be current without walking the window list more often.
+    /// expensive and stays throttled, while screen-edge pressure is recomputed on
+    /// the active frame path using screen geometry. Caching only this half avoids
+    /// walking the window list more often.
     ///
     /// Reduced motion does not skip the walk. An earlier comment here claimed it did,
     /// which contradicted the code and would have led a later change to re-add the

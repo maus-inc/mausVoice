@@ -70,5 +70,7 @@ delayed: if both its life and the contact it would have made fall inside one int
 neither poll observes it and no later poll can recover it. A contact that lasts longer
 than an interval is seen late, by up to one interval. That is the accepted trade, and it
 is why the gesture that would notice -- a drag -- invalidates explicitly instead of
-waiting. The screen-edge half is not on this clock: it is local arithmetic and is
-recomposed every frame, so only the application-window measurement has the gap.
+waiting. Screen-edge pressure is recomposed on the active frame path rather than
+on the window-poll clock. The shared calculation is arithmetic, but platform geometry
+lookups (including Windows parked-topology enumeration) have their own costs and
+scheduling; this separation does not guarantee native latency.

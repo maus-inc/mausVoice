@@ -308,9 +308,9 @@ pub(crate) struct PillState {
     ///
     /// Kept beside the rig because the two halves of a contact have different
     /// clocks: the window query is a round trip through the window manager and
-    /// stays throttled, while screen-edge pressure is local arithmetic and is
-    /// recomputed every frame. Caching only this half is what lets the edge part
-    /// be current without asking the window manager more often.
+    /// stays throttled, while screen-edge pressure is recomputed on the active
+    /// frame path. Windows also queries monitor geometry and parked topology there;
+    /// caching this half avoids walking application windows more often.
     pub(crate) boundary_window: Cell<rust_pill_shared::boundary::WindowContact>,
     /// Which sides of the work area the last drag frame treated as real edges.
     ///
@@ -362,9 +362,9 @@ pub(crate) struct PillState {
     ///
     /// Kept as one value from the shared crate rather than as loose cells, because the
     /// invariants that matter are all "this request does not outlive the frame that
-    /// satisfied it", and they cannot be stated one cell at a time. The mutation that
-    /// made them visible -- a rebuild that left the request standing, or a resize that
-    /// left the loss standing -- is now a failing test in `rust_pill_shared::surface`.
+    /// satisfied it", and they cannot be stated one cell at a time. A successful
+    /// rebuild retires target loss; an ordinary resize does not. Shared recovery tests
+    /// cover both transitions.
     pub(crate) surface: std::cell::RefCell<rust_pill_shared::surface::SurfaceRecovery>,
     /// The work area the saved position was clamped into, kept so a pill whose
     /// panel is unplugged remaps from the geometry it was saved against rather

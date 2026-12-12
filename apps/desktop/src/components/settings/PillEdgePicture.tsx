@@ -20,13 +20,8 @@ import { Box } from "@mui/material";
  * in words.
  */
 
-/** The pill's silhouette at rest, as the capture measured it. */
 export const REST_SILHOUETTE = { width: 120, height: 32 } as const;
-
-/** The same pill held against a window edge, from the same capture. */
 export const EDGE_SILHOUETTE = { width: 109, height: 34 } as const;
-
-/** The tallest shape the drawing renders at, in CSS pixels. */
 const EDGE_HEIGHT = 30;
 
 const scale = EDGE_HEIGHT / EDGE_SILHOUETTE.height;
@@ -36,7 +31,6 @@ const restHeight = REST_SILHOUETTE.height * scale;
 const edgeWidth = EDGE_SILHOUETTE.width * scale;
 const edgeHeight = EDGE_HEIGHT;
 
-/** Space between the two shapes, so they read as a pair rather than one shape. */
 const gap = 7;
 /**
  * How far past the held capsule the edge line sits.
@@ -48,7 +42,6 @@ const gap = 7;
  */
 const lineGap = 2;
 
-/** The room the edge line needs, including its own stroke. */
 const lineRoom = 3;
 const padding = 2;
 
