@@ -30,6 +30,9 @@ on:
       - "scripts/ci/workflow-security-policy.test.mjs"
       - "scripts/ci/release-integrity.test.mjs"
       - "scripts/ci/release-tag-verification.test.mjs"
+      - "scripts/ci/release-signing.test.mjs"
+      - "scripts/ci/repo-protection.test.mjs"
+      - "scripts/ci/rulesets/**"
       - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
       - ".gitleaksignore"
@@ -133,6 +136,9 @@ on:
       - "scripts/ci/workflow-security-policy.test.mjs"
       - "scripts/ci/release-integrity.test.mjs"
       - "scripts/ci/release-tag-verification.test.mjs"
+      - "scripts/ci/release-signing.test.mjs"
+      - "scripts/ci/repo-protection.test.mjs"
+      - "scripts/ci/rulesets/**"
       - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
       - ".gitleaksignore"
@@ -446,6 +452,10 @@ jobs:
         run: node --test scripts/ci/release-integrity.test.mjs
       - name: Test release tag verification
         run: node --test scripts/ci/release-tag-verification.test.mjs
+      - name: Test release signing isolation
+        run: node --test scripts/ci/release-signing.test.mjs
+      - name: Test repository protection rulesets
+        run: node --test scripts/ci/repo-protection.test.mjs
       - name: Test the release script guards
         # `release.yml` runs these scripts but not all of their guards, so a
         # change to the release input validation, the notes builder, the
