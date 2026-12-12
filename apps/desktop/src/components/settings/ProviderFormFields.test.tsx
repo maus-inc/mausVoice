@@ -63,8 +63,38 @@ it("names the path switch and exposes its explanation to focus and activation", 
     let tooltip = document.querySelector('[role="tooltip"]');
     expect(tooltip?.textContent).toContain("appends /v1 to the Base URL");
     expect(help.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    // A pointer leaving while keyboard focus remains must not hide the help.
+    act(() => {
+      help.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      help.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    tooltip = document.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toContain("appends /v1 to the Base URL");
+    expect(help.getAttribute("aria-describedby")).toBe(tooltip?.id);
     act(() => help.blur());
     await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(help.getAttribute("aria-describedby")).toBeNull();
+    act(() => {
+      help.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(help.getAttribute("aria-describedby")).not.toBeNull();
+    act(() => {
+      help.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(help.getAttribute("aria-describedby")).toBeNull();
     act(() => help.click());
     tooltip = document.querySelector('[role="tooltip"]');
     expect(tooltip?.textContent).toContain("appends /v1 to the Base URL");

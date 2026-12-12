@@ -1582,3 +1582,28 @@ show the focus path and passed motion, caption OCR and click-position checks;
 their sampled frames, caption strips and focused stills were inspected. The
 clips use an invalid invite and an injected write failure respectively, and do
 not demonstrate native device operations or screen-reader announcements.
+
+## OpenAI-compatible path help
+
+In the API provider form, moving the pointer away after keyboard focus reached
+“About the /v1 path setting” dismissed its tooltip and removed the description
+while the help button still had focus. This could also happen when the pointer
+left the control as the form scrolled. A pointer-leave no longer closes the help
+while its button retains focus; blur and Escape still dismiss it, and a
+pointer-only hover still closes on leave. A component regression test failed
+before the change and covers both focus-plus-pointer and pointer-only paths.
+
+In the desktop Chromium preview, the OpenAI Compatible add form was checked in
+verified light and dark themes at 360 × 380 and 800 × 600. After Tab focused the
+help, moving the pointer onto and then away from it left the explanation visible
+and connected by `aria-describedby`. The tooltip fit the viewport in those four
+cases. Escape dismissed the help without closing the dialog; Tab reached the
+named switch, Space toggled it, and a subsequent Escape sequence dismissed the
+dialog and returned focus. [Before and after screenshots](../assets/437-provider-path/)
+record all four cases; the dark short pair and light 800px after image were
+inspected. In the short dark view, the tooltip covers part of the form while
+open; it is dismissible and does not cover its focus target. The inspected
+[preview clip](../assets/437-provider-path/keyboard-help.gif) shows keyboard
+focus, pointer movement and Escape, and passed motion, caption OCR and
+click-position checks. The clip uses the preview provider form: it does not test
+an endpoint, native persistence or screen-reader announcements.

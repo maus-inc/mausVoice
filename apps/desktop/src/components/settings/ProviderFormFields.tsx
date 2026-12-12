@@ -7,7 +7,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { ProviderFormConfig } from "./api-key-provider-config";
 
@@ -32,6 +32,7 @@ export const ProviderFormFields = ({
 }: ProviderFormFieldsProps) => {
   const intl = useIntl();
   const pathLabelId = useId();
+  const helpRef = useRef<HTMLButtonElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   return (
     <>
@@ -69,12 +70,20 @@ export const ProviderFormFields = ({
             describeChild
             open={helpOpen}
             onOpen={() => setHelpOpen(true)}
-            onClose={() => setHelpOpen(false)}
+            onClose={(event) => {
+              if (
+                event.type === "mouseleave" &&
+                document.activeElement === helpRef.current
+              )
+                return;
+              setHelpOpen(false);
+            }}
             title={
               <FormattedMessage defaultMessage="When enabled, mausVoice appends /v1 to the Base URL unless it already ends in /v1. Disable it for servers that expose /models and /chat/completions directly at the entered Base URL." />
             }
           >
             <IconButton
+              ref={helpRef}
               size="small"
               aria-label={intl.formatMessage({
                 defaultMessage: "About the /v1 path setting",
