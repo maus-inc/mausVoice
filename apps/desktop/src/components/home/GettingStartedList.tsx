@@ -1,7 +1,7 @@
 import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
@@ -19,6 +19,7 @@ type ChecklistItem = {
 
 function ChecklistRow({ item }: { item: ChecklistItem }) {
   const intl = useIntl();
+  const infoRef = useRef<HTMLButtonElement>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   return (
     <Stack
@@ -63,9 +64,17 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
         describeChild
         open={infoOpen}
         onOpen={() => setInfoOpen(true)}
-        onClose={() => setInfoOpen(false)}
+        onClose={(event) => {
+          if (
+            event.type === "mouseleave" &&
+            document.activeElement === infoRef.current
+          )
+            return;
+          setInfoOpen(false);
+        }}
       >
         <Box
+          ref={infoRef}
           component="button"
           type="button"
           aria-label={intl.formatMessage(

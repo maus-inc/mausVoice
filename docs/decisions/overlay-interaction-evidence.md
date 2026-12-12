@@ -1607,3 +1607,25 @@ open; it is dismissible and does not cover its focus target. The inspected
 focus, pointer movement and Escape, and passed motion, caption OCR and
 click-position checks. The clip uses the preview provider form: it does not test
 an endpoint, native persistence or screen-reader announcements.
+
+## Checklist help under mixed keyboard and pointer use
+
+The same pointer-leave issue was reproduced independently on the Home
+getting-started checklist: its help disappeared and lost `aria-describedby`
+even though keyboard focus remained on the information button. The checklist
+now keeps that help open while its button is focused; blur and Escape still
+close it, and pointer-only hover still closes on leave. The component regression
+failed before the change and passed afterward, including a pointer-only check.
+
+The preview normally hides this checklist for its seeded state. For this check
+only, its visibility guard was temporarily bypassed and then restored; no actual
+app detection or onboarding completion was exercised. At 360 × 380 and
+800 × 600 in verified light and dark themes, Chromium tabbed to the first
+information button, moved the pointer over and away, and confirmed that the
+explanation stayed visible and linked to the focused control. Escape dismissed
+it without moving focus. [Before and after images](../assets/437-checklist-focus/)
+cover all four cases; the short dark pair and light 800px after image were
+inspected. The [preview clip](../assets/437-checklist-focus/keyboard-help.gif)
+shows the keyboard focus, pointer departure and Escape, and passed motion and
+caption OCR checks; its sampled frames, caption strip and dismissed still were
+inspected. Native app detection and screen-reader announcements remain untested.

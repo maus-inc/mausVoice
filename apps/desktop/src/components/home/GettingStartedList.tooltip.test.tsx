@@ -60,8 +60,35 @@ it("makes checklist guidance available to keyboard and assistive technology", as
     );
     expect(info.getAttribute("aria-describedby")).toBe(tooltip?.id);
     expect(info.getAttribute("aria-label")).not.toBe(tooltip?.textContent);
+    act(() => {
+      info.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      info.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(info.getAttribute("aria-describedby")).toBe(tooltip?.id);
     act(() => info.blur());
     await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(info.getAttribute("aria-describedby")).toBeNull();
+    act(() =>
+      info.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(info.getAttribute("aria-describedby")).not.toBeNull();
+    act(() =>
+      info.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      ),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(info.getAttribute("aria-describedby")).toBeNull();
     act(() => info.click());
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
       "Dictate text into 3 different applications",
