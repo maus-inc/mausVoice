@@ -19,6 +19,9 @@ use crate::state::AppState;
 use crate::transcription::{
     ComputeDevice, InferenceCancel, ModelValidationError, TranscriptionInput, TranscriptionSegment,
 };
+use crate::voice_activation::{
+    ensure_vad_model, local_vad_model, Sensitivity, VoiceActivationSegment, VoiceActivationSession,
+};
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
@@ -51,6 +54,26 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/v1/transcriptions/sessions/:session_id",
             delete(delete_transcription_session),
+        )
+        .route(
+            "/v1/voice-activation/prepare",
+            post(prepare_voice_activation),
+        )
+        .route(
+            "/v1/voice-activation/streams",
+            post(create_voice_activation_stream),
+        )
+        .route(
+            "/v1/voice-activation/streams/:session_id/chunks",
+            post(append_voice_activation_chunk),
+        )
+        .route(
+            "/v1/voice-activation/streams/:session_id/finalize",
+            post(finalize_voice_activation_stream),
+        )
+        .route(
+            "/v1/voice-activation/streams/:session_id",
+            delete(delete_voice_activation_stream),
         )
         .layer(DefaultBodyLimit::max(250 * 1024 * 1024))
         .with_state(state)
@@ -754,6 +777,190 @@ async fn delete_transcription_session(
     let session_id = parse_session_id(&path.session_id)?;
     let deleted = state.transcription_sessions.remove(session_id).await;
     Ok(Json(DeleteTranscriptionSessionResponse { deleted }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateVoiceActivationStreamRequest {
+    model: WhisperModel,
+    sample_rate: u32,
+    language: Option<String>,
+    sensitivity: Sensitivity,
+    #[serde(default = "default_hallucination_filter_enabled")]
+    hallucination_filter_enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateVoiceActivationStreamResponse {
+    session_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+struct VoiceActivationStreamPath {
+    session_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppendVoiceActivationChunkResponse {
+    received_samples: usize,
+    segments: Vec<VoiceActivationSegment>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FinalizeVoiceActivationStreamResponse {
+    segments: Vec<VoiceActivationSegment>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteVoiceActivationStreamResponse {
+    deleted: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareVoiceActivationResponse {
+    prepared: bool,
+}
+
+/// Install the voice activation detector explicitly. This is the only path that
+/// downloads it, so opening a stream never reaches the network.
+async fn prepare_voice_activation(
+    State(state): State<AppState>,
+) -> Result<Json<PrepareVoiceActivationResponse>, ApiError> {
+    ensure_vad_model(&state)
+        .await
+        .map_err(|error| ApiError::internal("voice_activation_prepare_failed", error))?;
+    Ok(Json(PrepareVoiceActivationResponse { prepared: true }))
+}
+
+async fn create_voice_activation_stream(
+    State(state): State<AppState>,
+    Json(request): Json<CreateVoiceActivationStreamRequest>,
+) -> Result<Json<CreateVoiceActivationStreamResponse>, ApiError> {
+    if request.sample_rate != 16_000 {
+        return Err(ApiError::bad_request(
+            "invalid_sample_rate",
+            "voice activation audio must be 16 kHz",
+        ));
+    }
+    let model_path = ensure_model_downloaded(&state, request.model).await?;
+    // Validate only. Opening a stream must never trigger a download; the
+    // explicit prepare endpoint installs the detector first.
+    let vad_model = local_vad_model(&state)
+        .await
+        .map_err(|error| ApiError::internal("voice_activation_vad_missing", error))?;
+    let session = tokio::task::spawn_blocking(move || {
+        VoiceActivationSession::new(
+            request.model,
+            model_path,
+            request.language,
+            request.sensitivity,
+            request.hallucination_filter_enabled,
+            &vad_model,
+        )
+    })
+    .await
+    .map_err(|error| ApiError::internal("voice_activation_start_failed", error.to_string()))?
+    .map_err(|error| ApiError::internal("voice_activation_start_failed", error))?;
+
+    let session_id = state.voice_activation_sessions.create(session).await;
+    Ok(Json(CreateVoiceActivationStreamResponse { session_id }))
+}
+
+async fn append_voice_activation_chunk(
+    State(state): State<AppState>,
+    Path(path): Path<VoiceActivationStreamPath>,
+    bytes: Bytes,
+) -> Result<Json<AppendVoiceActivationChunkResponse>, ApiError> {
+    let session_id = parse_session_id(&path.session_id)?;
+    let session = state
+        .voice_activation_sessions
+        .get(session_id)
+        .await
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "voice_activation_session_not_found",
+                "voice activation session does not exist",
+            )
+        })?;
+    // Two seconds at 16 kHz. The worker sends 100 ms batches, so a much larger
+    // chunk is a bug or an abuse and must not be decoded into memory.
+    const MAX_CHUNK_SAMPLES: usize = 32_000;
+    if bytes.len() > MAX_CHUNK_SAMPLES * std::mem::size_of::<f32>() {
+        return Err(ApiError::bad_request(
+            "voice_activation_chunk_too_large",
+            "voice activation chunk exceeds the two second limit",
+        ));
+    }
+    let samples = decode_f32le_samples(bytes.as_ref())?;
+    let received_samples = samples.len();
+    let segments = tokio::task::spawn_blocking(move || {
+        let mut guard = session
+            .lock()
+            .map_err(|_| "voice activation session lock poisoned".to_string())?;
+        guard.append(&samples)
+    })
+    .await
+    .map_err(|error| ApiError::internal("voice_activation_append_failed", error.to_string()))?
+    .map_err(|error| ApiError::internal("voice_activation_append_failed", error))?;
+
+    Ok(Json(AppendVoiceActivationChunkResponse {
+        received_samples,
+        segments,
+    }))
+}
+
+async fn finalize_voice_activation_stream(
+    State(state): State<AppState>,
+    Path(path): Path<VoiceActivationStreamPath>,
+) -> Result<Json<FinalizeVoiceActivationStreamResponse>, ApiError> {
+    let session_id = parse_session_id(&path.session_id)?;
+    let session = state
+        .voice_activation_sessions
+        .remove(session_id)
+        .await
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "voice_activation_session_not_found",
+                "voice activation session does not exist",
+            )
+        })?;
+    let segments = tokio::task::spawn_blocking(move || {
+        let mut guard = session
+            .lock()
+            .map_err(|_| "voice activation session lock poisoned".to_string())?;
+        guard.finalize()
+    })
+    .await
+    .map_err(|error| ApiError::internal("voice_activation_finalize_failed", error.to_string()))?
+    .map_err(|error| ApiError::internal("voice_activation_finalize_failed", error))?;
+
+    Ok(Json(FinalizeVoiceActivationStreamResponse { segments }))
+}
+
+async fn delete_voice_activation_stream(
+    State(state): State<AppState>,
+    Path(path): Path<VoiceActivationStreamPath>,
+) -> Result<Json<DeleteVoiceActivationStreamResponse>, ApiError> {
+    let session_id = parse_session_id(&path.session_id)?;
+    let session = state.voice_activation_sessions.remove(session_id).await;
+    let deleted = session.is_some();
+    if let Some(session) = session {
+        // Mark the session cancelled before releasing it. An append already
+        // queued behind the session lock then returns without running the
+        // recogniser, so a stream the desktop abandoned costs nothing further.
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut guard) = session.lock() {
+                guard.cancel();
+            }
+        })
+        .await;
+    }
+    Ok(Json(DeleteVoiceActivationStreamResponse { deleted }))
 }
 
 fn parse_model(value: &str) -> Result<WhisperModel, ApiError> {

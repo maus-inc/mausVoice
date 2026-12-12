@@ -82,6 +82,16 @@ const releaseStopGateBody = () =>
     "const releaseStopGate = useCallback(",
     "// Idle-reconciliation heartbeat",
   );
+const startRecordingBody = () =>
+  bodyBetween(
+    "const startRecording = useCallback(",
+    "const startDictationRecording = useCallback(",
+  );
+const startDictationRecordingBody = () =>
+  bodyBetween(
+    "const startDictationRecording = useCallback(",
+    "const stopDictationRecording = useCallback(",
+  );
 
 /**
  * The idle phase is the one signal that tells the user the pill is ready, and
@@ -646,6 +656,34 @@ describe("detached finalize", () => {
   it("gives a new take the delivery barrier it must not insert past", () => {
     expect(source).toContain(
       "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",
+    );
+  });
+});
+
+/**
+ * A rejected voice start must not leave its cue set. The cue is what suppresses
+ * a duplicate chime for a voice start with cues off, so a stale one would mute
+ * the next manual start's chime. The cue is consumed at entry, before the
+ * pending-review guard returns, and the successful start plays the captured
+ * value rather than the shared ref.
+ */
+describe("voice activation start cue", () => {
+  it("consumes the cue before the review guard can reject the start", () => {
+    const body = startDictationRecordingBody();
+    const consume = body.indexOf("voiceActivationCueRef.current = null");
+    const reviewGuard = body.indexOf("pendingPillReview");
+    expect(consume).toBeGreaterThanOrEqual(0);
+    expect(reviewGuard).toBeGreaterThanOrEqual(0);
+    expect(consume).toBeLessThan(reviewGuard);
+  });
+
+  it("plays the start cue from the captured attempt, not the shared ref", () => {
+    const body = startRecordingBody();
+    expect(body).toContain(
+      'playActivationCue("start", activationCue, currentAudibleFeedback())',
+    );
+    expect(body).not.toContain(
+      'consumeActivationCue("start", voiceActivationCueRef)',
     );
   });
 });

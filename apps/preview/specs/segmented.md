@@ -10,7 +10,7 @@ Track of mutually exclusive options (Off/API/Local patterns) with a sliding indi
 
 ## Visual tokens
 
-Track: inline-flex, action.hover fill, radius 2 (16px), p 0.5, 1px divider border. Tabs: no indicator; tab radius 1.5 (12px), py 1.25 px 2.5, 600, secondary → primary selected; unselected hover primary + white 5% wash. Indicator: absolute inset 0, radius 12, paper fill, `inset 0 1px 3px rgba(0,0,0,.2), 0 1px 2px rgba(0,0,0,.05)`.
+Track: inline-flex, action.hover fill, radius 2, p 0.5, 1px divider border. Tabs: no indicator; tab radius 1.5, py 1.25 px 2.5, 600, secondary → primary selected; unselected hover primary + white 5% wash. Indicator: absolute inset 0, radius 1.5, paper fill, no shadow.
 
 ## Motion
 

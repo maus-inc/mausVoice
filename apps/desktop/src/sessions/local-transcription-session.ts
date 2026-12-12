@@ -48,6 +48,7 @@ const ASSUMED_STARTUP_SAMPLE_RATE = 48_000;
 type LocalSessionContext = {
   prompt: string;
   hallucinationFilterEnabled: boolean;
+  activationOrigin: boolean;
   /** The language this recording was started in, not the one live at stop. */
   dictationLanguage: string | null;
 };
@@ -93,6 +94,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
+    private readonly activationOrigin = false,
   ) {}
 
   // Capture emits chunks as soon as the microphone opens and Tauri does not
@@ -142,10 +144,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // Snapshot before anything below can fail, so the whole-recording
       // fallback records the same filter choice and prompt the spans would
       // have used rather than a preference the user may have changed since.
+      const activationOrigin = this.activationOrigin;
       this.context = {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
+        activationOrigin,
         // The caller's value is what the take recorded in; the effective
         // language read above is the fallback for a caller that has none.
         dictationLanguage: options?.dictationLanguage ?? dictationLanguage,
@@ -400,7 +404,16 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       );
 
       return {
-        rawTranscript: result.rawTranscript,
+        // The pretranscription path selects `sanitizedTranscript`, the
+        // hallucination-filtered text, for its spans. A voice-activated take
+        // that falls back to the whole recording must deliver the same field so
+        // the text does not change with the path. The constructor value is the
+        // activation origin for the whole session; the saved context is null
+        // when startup failed before it was stored. Phrase removal happens
+        // later, in the dictation side effects, not here.
+        rawTranscript: this.activationOrigin
+          ? result.sanitizedTranscript
+          : result.rawTranscript,
         metadata: result.metadata,
         warnings: [...warnings, ...result.warnings],
       };

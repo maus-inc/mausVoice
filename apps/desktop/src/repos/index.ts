@@ -55,6 +55,10 @@ import {
   OpenRouterGenerateTextRepo,
 } from "./generate-text.repo";
 import { BaseHotkeyRepo, LocalHotkeyRepo } from "./hotkey.repo";
+import {
+  BaseVoiceActivationRepo,
+  LocalVoiceActivationRepo,
+} from "./voice-activation.repo";
 import { BaseMemberRepo, LocalMemberRepo } from "./member.repo";
 import { BaseNativeRepo, LocalNativeRepo } from "./native.repo";
 import {
@@ -115,7 +119,6 @@ import {
   LocalTranscriptionRepo,
 } from "./transcription.repo";
 import { BaseUserRepo, LocalUserRepo } from "./user.repo";
-export { BaseModelProviderRepo } from "./model-provider.repo";
 
 // The mausVoice Cloud backend (hosted AI, membership, billing) and the
 // enterprise self-hosted gateway were both deprecated and removed in 0.1.6.
@@ -163,6 +166,10 @@ export const getTermRepo = (): BaseTermRepo => {
 
 export const getHotkeyRepo = (): BaseHotkeyRepo => {
   return new LocalHotkeyRepo();
+};
+
+export const getVoiceActivationRepo = (): BaseVoiceActivationRepo => {
+  return new LocalVoiceActivationRepo();
 };
 
 export const getApiKeyRepo = (): BaseApiKeyRepo => {

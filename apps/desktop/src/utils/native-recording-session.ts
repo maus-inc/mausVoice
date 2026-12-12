@@ -69,6 +69,8 @@ export type NativeRecordingHandle = {
 
 export type NativeRecordingStartOptions = {
   waitForRelease?: boolean;
+  /** Capture-rate sample index where the kept audio begins in the warm seed. */
+  keepFromSample?: number;
   /**
    * Independent callers retain their admission and use only that handle for
    * cleanup. They do not supersede live audio and can yield the start gate on
@@ -314,6 +316,34 @@ export const beginNativeRecording = async (
   }
 };
 
+const reserveGeneration = async (
+  invokeFn: RecordingInvoke,
+  ownerId: string,
+  localOwner: StartOwner,
+): Promise<number> => {
+  try {
+    const reserved = await invokeFn("recording_generation", { ownerId });
+    if (!isSafeGeneration(reserved))
+      throw new Error("Invalid recording generation");
+    return reserved;
+  } catch (error) {
+    releaseLocalNativeRecording(invokeFn, localOwner);
+    throw error;
+  }
+};
+
+const buildStartArgs = (
+  preferredMicrophone: string | null,
+  options: NativeRecordingStartOptions,
+): Record<string, unknown> => {
+  const keepFromSample = options.keepFromSample;
+  return {
+    preferredMicrophone,
+    ...(options.waitForRelease ? { waitForRelease: true } : {}),
+    ...(keepFromSample != null ? { keepFromSample } : {}),
+  };
+};
+
 const beginNativeRecordingOwned = async (
   preferredMicrophone: string | null,
   options: NativeRecordingStartOptions,
@@ -329,16 +359,7 @@ const beginNativeRecordingOwned = async (
   if (!acquireLocalNativeRecording(invokeFn, localOwner)) {
     throw new ActiveRecordingError();
   }
-  let generation: number;
-  try {
-    const reserved = await invokeFn("recording_generation", { ownerId });
-    if (!isSafeGeneration(reserved))
-      throw new Error("Invalid recording generation");
-    generation = reserved;
-  } catch (error) {
-    releaseLocalNativeRecording(invokeFn, localOwner);
-    throw error;
-  }
+  const generation = await reserveGeneration(invokeFn, ownerId, localOwner);
 
   const handle = new RecordingSession(
     ownerId,
@@ -352,10 +373,7 @@ const beginNativeRecordingOwned = async (
     const response = await invokeFn("start_recording", {
       ownerId,
       generation,
-      args: {
-        preferredMicrophone,
-        ...(options.waitForRelease ? { waitForRelease: true } : {}),
-      },
+      args: buildStartArgs(preferredMicrophone, options),
     });
     return { sampleRate: sampleRateFromStartResponse(response), handle };
   } catch (error) {

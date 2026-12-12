@@ -135,6 +135,14 @@ describe("beginNativeRecording", () => {
     });
   });
 
+  it("passes keepFromSample through to the start", async () => {
+    const { invoke, calls } = recorderTransport();
+    await beginNativeRecording(null, { keepFromSample: 12_345 }, invoke);
+    expect(calls[1]?.[1]).toMatchObject({
+      args: { preferredMicrophone: null, keepFromSample: 12_345 },
+    });
+  });
+
   it("rejects a generation the transport did not really hand out", async () => {
     const { invoke } = recorderTransport({
       recording_generation: () => Promise.resolve(undefined),

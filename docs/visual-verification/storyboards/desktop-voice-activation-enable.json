@@ -1,0 +1,27 @@
+{
+  "name": "desktop-voice-activation-enable",
+  "description": "Opens Settings > Dictation, opens the Voice activation dialog, and turns the switch on with a pointer click. It holds on the outcome: the switch and the setup checklist update, or the dialog shows the could-not-start alert when the sandbox has no microphone. Recorded against the real app on the mocked Tauri backend.",
+  "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
+  "locale": "en-US",
+  "viewport": { "width": 1152, "height": 720 },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1400,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "voice-activation-enable" },
+    { "action": "dismiss" },
+    { "action": "subtitle", "text": "Open the Voice activation dialog" },
+    { "action": "move", "selector": "#setting-voice_activation", "ms": 500 },
+    { "action": "click", "selector": "#setting-voice_activation", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "screenshot", "label": "enable-before" },
+    { "action": "subtitle", "text": "Turn on voice activation" },
+    { "action": "move", "selector": "input[aria-label=\"Turn on voice activation\"]", "ms": 500 },
+    { "action": "click", "selector": "input[aria-label=\"Turn on voice activation\"]", "ms": 0 },
+    { "action": "wait", "ms": 2500 },
+    { "action": "screenshot", "label": "enable-after" },
+    { "action": "subtitle", "text": "The switch reports the outcome of the start" },
+    { "action": "wait", "ms": 900 }
+  ]
+}

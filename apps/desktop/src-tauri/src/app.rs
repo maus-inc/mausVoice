@@ -590,6 +590,35 @@ fn handle_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// Removes voice activation clips whose descriptor never saved, such as after a
+/// crash between writing the WAV and the preference write. Failures are logged,
+/// not fatal: a leftover clip is harmless until the next sweep.
+fn sweep_orphaned_voice_samples(handle: &tauri::AppHandle, pool: sqlx::SqlitePool) {
+    let Ok(data_dir) = handle.path().app_data_dir() else {
+        log::warn!("Skipped the voice activation sample sweep: no app data directory");
+        return;
+    };
+    let samples_dir = data_dir.join("voice-activation-samples");
+    let stored =
+        tauri::async_runtime::block_on(crate::db::preferences_queries::fetch_user_preferences(
+            pool,
+            crate::db::preferences_queries::LOCAL_USER_ID,
+        ));
+    let raw = match stored {
+        Ok(Some(prefs)) => prefs.voice_activation_samples,
+        Ok(None) => String::new(),
+        Err(error) => {
+            log::warn!("Skipped the voice activation sample sweep: {error}");
+            return;
+        }
+    };
+    match crate::voice_activation::sample::sweep_orphaned_samples(&samples_dir, &raw) {
+        Ok(0) => {}
+        Ok(removed) => log::info!("Removed {removed} orphaned voice activation sample(s)"),
+        Err(error) => log::warn!("Voice activation sample sweep failed: {error}"),
+    }
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Chained rather than replaced. The previous hook wrote only to the log
     // file, and a setup failure exits without a console on Windows and
@@ -727,9 +756,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     drop(_startup_database_write_guard);
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
+    // Setup runs before any command, so no recording can be writing a clip now.
+    sweep_orphaned_voice_samples(app.handle(), pool.clone());
     app.manage(crate::state::OverlayState::new());
     app.manage(crate::state::RemoteReceiverState::new());
     app.manage(crate::state::FloatingWindowState::new());
+    app.manage(crate::voice_activation::service::VoiceActivationState::default());
 
     #[cfg(desktop)]
     {
@@ -1082,6 +1114,14 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::claim_browser_recording,
             crate::commands::release_browser_recording,
             crate::commands::start_recording,
+            crate::commands::voice_activation_start,
+            crate::commands::voice_activation_stop,
+            crate::commands::voice_activation_decline,
+            crate::commands::voice_activation_status,
+            crate::commands::voice_activation_test_phrase,
+            crate::commands::voice_activation_record_sample,
+            crate::commands::voice_activation_sample_audio,
+            crate::commands::voice_activation_delete_sample,
             crate::commands::stop_recording,
             crate::commands::acknowledge_recording,
             crate::commands::discard_recording,

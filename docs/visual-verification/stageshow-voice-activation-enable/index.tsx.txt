@@ -1,0 +1,73 @@
+import { Check, Collapse, Stage, Text, Toggle, Window, type Act } from '../../kit'
+import './ve.css'
+
+// The voice activation dialog, turn-on step, as the product shows it when the
+// local sidecar cannot start in the preview: the pointer clicks the switch, the
+// switch turns on while the model is prepared, then it reverts and the callout
+// names the cause. Plays once; the still is the payoff, the reverted switch and
+// the callout beside it.
+//
+// Real strings: the title, the two set steps, the turn-on label and hint, the
+// failure callout, Done. The switch and the callout are the only things that move.
+
+type S = { on: boolean; failed: boolean }
+
+const initial: S = { on: false, failed: false }
+const poster: S = { on: false, failed: true }
+
+async function script(a: Act<S>) {
+  await a.wait(700)
+  a.mark('press')
+  await a.click({ at: 'switch', x: 0.5, y: 0.5 })
+  a.put({ on: true })
+  await a.wait(1100)
+  a.mark('fail')
+  a.put({ on: false, failed: true })
+  await a.wait(900)
+  await a.move({ at: 'done', x: 0.5, y: 0.5 })
+  await a.wait(2400)
+}
+
+export default function VoiceActivationEnable() {
+  return (
+    <Stage width={560} height={400} initial={initial} poster={poster} script={script} play="once" cursor={{ at: { x: 420, y: 300 } }} className="va">
+      {(s) => (
+        <Window url="mausvoice.app/settings/dictation" className="va-win">
+          <div className="va-card">
+            <Text className="va-title">Voice activation</Text>
+            <div className="va-row">
+              <div>
+                <Text className="va-label">Start phrase</Text>
+                <Text className="va-sub">Hey Maus</Text>
+              </div>
+              <Check on />
+            </div>
+            <div className="va-row">
+              <div>
+                <Text className="va-label">Stop phrase</Text>
+                <Text className="va-sub">Stop listening</Text>
+              </div>
+              <Check on />
+            </div>
+            <div className="va-row">
+              <div>
+                <Text className="va-label">Turn on voice activation</Text>
+                <Text className="va-sub">The microphone stays active while this is on.</Text>
+              </div>
+              <Toggle on={s.on} data-target="switch" data-cursor="pointer" />
+            </div>
+            <Collapse open={s.failed} reveal="drop">
+              <div className="va-callout">
+                <span>!</span>
+                <Text wrap>Voice activation could not start. Check that the local model is downloaded and a microphone is available, then try again.</Text>
+              </div>
+            </Collapse>
+            <div className="va-foot">
+              <span className="va-done" data-target="done" data-cursor="pointer">Done</span>
+            </div>
+          </div>
+        </Window>
+      )}
+    </Stage>
+  )
+}

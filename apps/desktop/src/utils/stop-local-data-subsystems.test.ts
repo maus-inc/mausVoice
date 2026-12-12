@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
+const stopVoiceActivation = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("../actions/voice-activation.actions", () => ({ stopVoiceActivation }));
 
 import {
   beginNativeRecording,
@@ -12,6 +14,8 @@ import { stopLocalDataSubsystems } from "./stop-local-data-subsystems";
 
 beforeEach(() => {
   invoke.mockReset();
+  stopVoiceActivation.mockReset();
+  stopVoiceActivation.mockResolvedValue(undefined);
   resetNativeRecordingSession();
 });
 
@@ -52,6 +56,8 @@ it("waits for the keyboard listener before stopping recording", async () => {
     "stop_recording",
     "acknowledge_recording",
   ]);
+  // The activation worker holds the mic and a sidecar lease, so teardown stops it.
+  expect(stopVoiceActivation).toHaveBeenCalledTimes(1);
 });
 
 it("attempts recording stop even when the listener fails and reports failure", async () => {
@@ -116,4 +122,38 @@ it("does not authorize a wipe on partial audio before device release", async () 
   expect(
     invoke.mock.calls.filter(([command]) => command === "discard_recording"),
   ).toHaveLength(2);
+});
+
+it("still stops the recording and reports the failure when voice activation stop fails", async () => {
+  await startRecording();
+  const failure = new Error("voice stop failed");
+  stopVoiceActivation.mockRejectedValue(failure);
+  invoke.mockResolvedValue(new ArrayBuffer(4));
+  await expect(stopLocalDataSubsystems()).rejects.toBe(failure);
+  expect(invoke.mock.calls.map(([command]) => command)).toContain(
+    "stop_recording",
+  );
+});
+
+it("reports the voice activation error when the recording stop also fails", async () => {
+  await startRecording();
+  const voiceFailure = new Error("voice stop failed");
+  const recordingFailure = new Error("recording stop failed");
+  stopVoiceActivation.mockRejectedValue(voiceFailure);
+  invoke.mockImplementation((command: string) => {
+    if (command === "stop_recording") return Promise.reject(recordingFailure);
+    // Reject the discard too. A successful discard counts as recovery, so the
+    // recording-error handler would never run and this test would pass without
+    // exercising the dual-failure path.
+    if (command === "discard_recording")
+      return Promise.reject(new Error("device held"));
+    return Promise.resolve(new ArrayBuffer(4));
+  });
+  await expect(stopLocalDataSubsystems()).rejects.toBe(voiceFailure);
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "stop_recording"),
+  ).toHaveLength(1);
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "discard_recording"),
+  ).toHaveLength(1);
 });

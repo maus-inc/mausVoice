@@ -20,6 +20,7 @@ import {
   setUserPreferences,
 } from "../utils/user.utils";
 import { showErrorSnackbar } from "./app.actions";
+import { VOICE_ACTIVATION_DEFAULT_PREFERENCES } from "../utils/voice-activation.utils";
 
 // Serializes profile mutations. `setMyUser` upserts the whole row, so two
 // overlapping writes can clobber each other: whichever lands last wins, and a
@@ -199,6 +200,9 @@ export const createDefaultPreferences = (): UserPreferences => ({
   // No linger: a second press inside a few seconds is not worth lighting the
   // microphone indicator after every recording for.
   microphoneLingerMs: 0,
+  // Voice activation is opt-in and off until the user configures phrases and
+  // turns it on in its own settings section.
+  ...VOICE_ACTIVATION_DEFAULT_PREFERENCES,
 });
 
 // Serializes preference mutations so overlapping tool toggles or numeric edits

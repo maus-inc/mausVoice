@@ -208,6 +208,15 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
 
   protected onError(_message: string): void {}
 
+  /**
+   * Pins the sidecar for a long-lived consumer that holds its base URL, such
+   * as voice activation, so the idle dispose cannot kill it between segments.
+   * Returns a release function (safe to call multiple times).
+   */
+  acquireActivityLease(): () => void {
+    return this.beginActivityLease();
+  }
+
   protected async checkHealthResponse(response: Response): Promise<boolean> {
     const payload = (await response.json()) as SidecarHealthResponse;
     return payload.status === "ok" && payload.mode === this.mode;
@@ -266,6 +275,17 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     }
 
     return await this.requireValidModel(model);
+  }
+
+  /**
+   * Installs the voice activation detector on the sidecar. This is the explicit
+   * download path; opening a stream validates the local model and never fetches.
+   */
+  async prepareVoiceActivation(): Promise<void> {
+    await this.requestJson<{ prepared: boolean }>(
+      "/v1/voice-activation/prepare",
+      { method: "POST" },
+    );
   }
 
   async pauseDownload(
