@@ -191,3 +191,9 @@ The Android unit suite reported 123 tests, 0 failures, 0 errors and 0 skipped ac
 The pull request CI on `1c79f256` passed every required check, including both Android jobs, all five `Build Desktop` legs, Linux, Windows and macOS lint, TS and Rust unit tests, integration tests, docs, Fallow, Prettier, Gitleaks, SonarCloud, Socket, Dependency Review and all three Rust transcription jobs. The pull request had 0 unresolved review threads and reported `CLEAN` and `MERGEABLE` while still a draft.
 
 Not run in this record: a physical Redmi 15C or Android 17 device, overlay layering above Gboard or a second keyboard, real microphone capture and permission denial, LAN pairing and sync between Android and desktop, and instrumentation tests. Production signing secrets are absent, so no public release was published.
+
+## 2026-12-12: Final base merge
+
+The base moved from `6cdeb69d` to `a531e99e`, which changes CI workflow security checks, gitleaks policy and release-tag verification. The branch merged it as `d0d4c438`. No Android source changed in that base commit, so the 123-test suite, lint result and signed-release-path proof from `1c79f256` still describe the same Android tree.
+
+`node --test scripts/ci/*.test.mjs` passed 789 tests, 107 suites, 0 failures after the merge. The base's workflow changes were reviewed against the Android and Link jobs; none of them alter the Android build, signing or Link transport.
