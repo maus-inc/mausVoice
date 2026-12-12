@@ -23,7 +23,6 @@ import {
   isGrammaticalDoubling,
   isSelfCorrection,
   mapOutsideRanges,
-  repeatUntilStable,
   selfCorrectionHead,
   splitIntoChunks,
 } from "../fast-style.utils";
@@ -1716,13 +1715,8 @@ const applyCleanupRules = (
     text = runSelfCorrectionRules(text, dictionaryTerms, strictness, trace);
   }
   if (profile.cleanup.stutters) {
-    // One pass halves a run, so a longer run needs the pass again. The trace
-    // records the rule once, because the speaker sees one rule apply.
-    const passes: string[] = [];
-    text = repeatUntilStable(text, (value) =>
-      applyRule(value, STUTTER_RULE, dictionaryTerms, strictness, passes),
-    );
-    if (passes.length > 0) trace.push(STUTTER_RULE.ruleId);
+    // `REPEATED_WORD_RE` spans the whole run, so one pass settles any length.
+    text = applyRule(text, STUTTER_RULE, dictionaryTerms, strictness, trace);
     const collapsed = collapseRepeatedPhrase(text, dictionaryTerms);
     if (collapsed !== text) {
       trace.push("stutter.repeated-phrase");
@@ -2128,6 +2122,25 @@ const chunkSpans = (
  * concatenate back to the input. A chunk that continues a sentence does not get
  * the `^`-anchored rules, because "so" at the seam is a connective the speaker
  * used mid-sentence, not a discourse marker.
+ *
+ * ## The repeat-collapse invariant
+ *
+ * The engine owns this repair for every path that has a profile, and each part
+ * of the rule has exactly one place here.
+ *
+ * - Owner. `collapseRepeatedOutsideProtected`, reached from this function and
+ *   nowhere else. The fast path's `removeFillerWords` carries its own collapse,
+ *   but that is the legacy fallback, a pipeline that never runs through here; it
+ *   is not a second owner of this one.
+ * - Protected spans. The rewrite goes through `mapOutsideProtected`, so a quote,
+ *   a code span, a link or a dictionary term keeps the speaker's words even when
+ *   they repeat.
+ * - Profile gate. `profile.cleanup.stutters` decides whether the repair runs at
+ *   all, and nothing downstream restores a repeat it turned off.
+ * - Seam. A chunk can only collapse its own run, so a run longer than a chunk
+ *   becomes one word per chunk. The second pass over the join is what makes the
+ *   run one word again, and it is why this repair cannot move inside
+ *   `correctChunk`.
  */
 const correctChunks = (
   raw: string,

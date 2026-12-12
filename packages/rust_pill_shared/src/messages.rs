@@ -310,30 +310,39 @@ pub fn write_message(msg: &OutMessage) -> bool {
     stdout.flush().is_ok()
 }
 
+/// Hands every record from `reader` to `sender`, then a final
+/// [`InMessage::Quit`] once the stream ends or the receiver goes away.
+///
+/// The quit on end of stream is what bounds a pill's lifetime to its desktop's.
+/// The desktop closes the pipe when it exits, so a pill reading stdin cannot
+/// outlive the session whose clear ids it holds (issue #490).
+fn pump_messages(reader: impl std::io::BufRead, sender: &std::sync::mpsc::Sender<InMessage>) {
+    for line in std::io::BufRead::lines(reader) {
+        let Ok(line) = line else { break };
+        if line.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<InMessage>(&line) {
+            Ok(msg) => {
+                if sender.send(msg).is_err() {
+                    break;
+                }
+            }
+            Err(e) => {
+                eprintln!("[pill] bad message: {e}");
+            }
+        }
+    }
+    let _ = sender.send(InMessage::Quit);
+}
+
 /// Reads newline-delimited JSON from stdin on a background thread, handing
 /// each decoded message to `sender` and a final [`InMessage::Quit`] when the
 /// stream ends or the receiver goes away.
 pub fn start_stdin_reader(sender: std::sync::mpsc::Sender<InMessage>) {
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
-        let reader = stdin.lock();
-        for line in std::io::BufRead::lines(reader) {
-            let Ok(line) = line else { break };
-            if line.is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<InMessage>(&line) {
-                Ok(msg) => {
-                    if sender.send(msg).is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    eprintln!("[pill] bad message: {e}");
-                }
-            }
-        }
-        let _ = sender.send(InMessage::Quit);
+        pump_messages(stdin.lock(), &sender);
     });
 }
 
@@ -412,6 +421,29 @@ mod review_localization_tests {
         let review = parsed.review.expect("review should be present");
         assert_eq!(review.id, "r1");
         assert_eq!(review.insert_label.as_deref(), Some("Einfuegen"));
+    }
+}
+
+#[cfg(test)]
+mod stdin_reader_tests {
+    use super::{pump_messages, InMessage};
+    use std::io::Cursor;
+    use std::sync::mpsc;
+
+    /// The desktop closes the pill's stdin when it exits, and the reader has to
+    /// answer that with `Quit`, because that message is what ends the pill
+    /// process. A pill that outlived its desktop would hold clear ids from a
+    /// session whose ids have restarted, which is the lifetime half of issue
+    /// #490.
+    #[test]
+    fn the_reader_quits_when_the_desktop_closes_stdin() {
+        let (sender, receiver) = mpsc::channel();
+        pump_messages(Cursor::new(b"{\"type\":\"quit\"}\n"), &sender);
+        drop(sender);
+        let messages: Vec<InMessage> = receiver.try_iter().collect();
+        assert_eq!(messages.len(), 2, "the record and the quit");
+        assert!(matches!(messages[0], InMessage::Quit));
+        assert!(matches!(messages[1], InMessage::Quit));
     }
 }
 

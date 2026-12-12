@@ -247,32 +247,22 @@ const mergeSpansFrom = (
   return { start: span.start, end, next };
 };
 
-/** The same spans read as one interval each, with overlapping spans joined. */
-const mergeRanges = (
-  spans: ReadonlyArray<{ start: number; end: number }>,
-): { start: number; end: number }[] => {
-  const merged: { start: number; end: number }[] = [];
-  let index = 0;
-  while (index < spans.length) {
-    const span = mergeSpansFrom(spans, index);
-    merged.push({ start: span.start, end: span.end });
-    index = span.next;
-  }
-  return merged;
-};
-
-/** Applies `step` to the parts of `text` that no span covers. */
+/**
+ * Applies `step` to the parts of `text` that no span covers.
+ *
+ * `spans` must be disjoint. Every caller passes `findProtectedSpans`, which ends
+ * by merging overlaps into one range per interval, so there is nothing left to
+ * merge here.
+ */
 export const mapOutsideRanges = (
   text: string,
   spans: ReadonlyArray<{ start: number; end: number }>,
   step: (part: string) => string,
 ): string => {
-  const merged = mergeRanges(
-    [...spans].sort((left, right) => left.start - right.start),
-  );
+  const ordered = [...spans].sort((left, right) => left.start - right.start);
   let out = "";
   let cursor = 0;
-  for (const span of merged) {
+  for (const span of ordered) {
     out += step(text.slice(cursor, span.start));
     out += text.slice(span.start, span.end);
     cursor = span.end;
@@ -536,7 +526,15 @@ export const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
 );
 export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\t ]*/i;
 
-export const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
+/**
+ * One run of the same word, from its first copy to its last.
+ *
+ * The `+` is what makes a single pass enough. A pair-only pattern consumes
+ * matches left to right without overlap, so it halves a run and leaves the rest
+ * for another pass. Group 1 is the word itself, so a replacement can keep it or
+ * leave the whole run alone.
+ */
+export const REPEATED_WORD_RE = /\b(\w+)(?:\s+\1\b)+/gi;
 
 /**
  * Doublings English needs. "we had had enough" is past perfect and "the fact
@@ -548,30 +546,10 @@ const GRAMMATICAL_DOUBLINGS: ReadonlySet<string> = new Set(["had", "that"]);
 export const isGrammaticalDoubling = (word: string): boolean =>
   GRAMMATICAL_DOUBLINGS.has(word.toLowerCase());
 
-/** Repeats `step` while it keeps changing the text. Each pass must shorten it. */
-export const repeatUntilStable = (
-  text: string,
-  step: (value: string) => string,
-): string => {
-  let current = text;
-  for (;;) {
-    const next = step(current);
-    if (next === current) return current;
-    current = next;
-  }
-};
-
-/**
- * Collapses a run of the same word to one. A single global pass consumes
- * matches left to right without overlap, so a run of three kept two words and a
- * run of six kept three. A pass halves a run, so a 6000-word run settles in
- * thirteen of them and ordinary text costs one.
- */
+/** Collapses a run of the same word to one, in a single pass. */
 export const collapseRepeatedWords = (text: string): string =>
-  repeatUntilStable(text, (value) =>
-    value.replace(REPEATED_WORD_RE, (match, word: string) =>
-      isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
-    ),
+  text.replace(REPEATED_WORD_RE, (match, word: string) =>
+    isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
   );
 
 // Self-correction: "X, actually, Y" -> keep Y. Limit to 60 chars of lead-in to
@@ -1032,6 +1010,11 @@ const removeFillerWords = (
     out = out.replace(EXTRA_FILLER_COMMA_MID_RE, " ");
     if (startsSentence) out = out.replace(EXTRA_FILLER_COMMA_LEADING_RE, " ");
   }
+  // This is the legacy fallback, and it has no profile to read, so it collapses
+  // a repeat unconditionally. The engine owns the same repair for the path that
+  // has a profile, including the chunk seam; this path does not repair a seam,
+  // because a run longer than a chunk here is one word per chunk.
+  out = mapOutsideRanges(out, findProtectedSpans(out), collapseRepeatedWords);
   out = out.replace(/\s{2,}/g, " ").trim();
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
   // to `^` and it DELETES, so on a chunk cut at whitespace it would take a connective the

@@ -1632,4 +1632,23 @@ mod tests {
         let report = PositionReport::<()>::new(false, None, None, None);
         assert_eq!(report.ack, Some(7));
     }
+
+    /// Clear ids restart at 1 in every desktop session, so a pill that somehow
+    /// outlived one would see ids below the stamp it already holds. The stamp is
+    /// a maximum, so those ids never replace it and a report's ack never goes
+    /// backwards, which is the id half of issue #490. The lifetime half is
+    /// pinned by `messages::stdin_reader_tests::the_reader_quits_when_the_desktop_closes_stdin`,
+    /// and macOS links the pill into the desktop process, so a pill cannot
+    /// outlive the session whose ids it holds.
+    #[test]
+    fn a_later_sessions_lower_clear_id_never_lowers_the_stamp() {
+        let _clear = crate::ipc::clear_applied_clear_for_test();
+        crate::ipc::record_applied_clear(Some(7));
+        // The next session's first clear, after its counter restarted at 1.
+        crate::ipc::record_applied_clear(Some(1));
+        crate::ipc::record_applied_clear(Some(3));
+        assert_eq!(crate::ipc::applied_clear(), Some(7));
+        let report = PositionReport::<()>::new(false, None, None, None);
+        assert_eq!(report.ack, Some(7));
+    }
 }

@@ -31,17 +31,36 @@ pub fn applied_clear() -> Option<u64> {
     (applied != 0).then_some(applied)
 }
 
-/// Takes the applied-clear lock and clears the stamp for the caller.
+/// Holds the applied-clear lock and puts back the stamp it found on drop.
 ///
 /// `APPLIED_CLEAR` is process-wide, and the cases that read it and write it
 /// disagree about the stamp by design, so they take turns here instead of racing
-/// on a value neither of them owns alone.
+/// on a value neither of them owns alone. Restoring on drop makes the guard the
+/// whole contract: a case takes a clean stamp, and the next case starts from
+/// whatever it would have seen without the first one running.
 #[cfg(test)]
-pub(crate) fn clear_applied_clear_for_test() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) struct AppliedClearForTest {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: u64,
+}
+
+#[cfg(test)]
+impl Drop for AppliedClearForTest {
+    fn drop(&mut self) {
+        APPLIED_CLEAR.store(self.previous, Ordering::Release);
+    }
+}
+
+/// Clears the applied-clear stamp for as long as the returned guard lives.
+#[cfg(test)]
+pub(crate) fn clear_applied_clear_for_test() -> AppliedClearForTest {
     static LOCK: Mutex<()> = Mutex::new(());
-    let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    APPLIED_CLEAR.store(0, Ordering::Release);
-    guard
+    let lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = APPLIED_CLEAR.swap(0, Ordering::AcqRel);
+    AppliedClearForTest {
+        _lock: lock,
+        previous,
+    }
 }
 
 /// Read a newline-terminated IPC record. EOF after a partial record is not a

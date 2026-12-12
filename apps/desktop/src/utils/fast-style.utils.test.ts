@@ -2304,15 +2304,15 @@ describe("fast style review findings", () => {
   });
 });
 
-describe("the fast path leaves a repeat to the engine", () => {
-  // The engine owns profile.cleanup.stutters and collapses a repeat on its own
-  // output. The fast path carries no profile, so it leaves the speaker's
-  // repeats alone rather than guessing a setting.
-  it("leaves a run of the same word alone", () => {
-    expect(applyFastStyle("word word word", "default")).toBe("Word word word.");
+describe("the fast path's own repeat collapse", () => {
+  // This path is the legacy fallback and has no profile to read, so it collapses
+  // unconditionally. The engine owns the same repair for the path that has a
+  // profile, and the invariant lives on `correctChunks`.
+  it("collapses a run of the same word to one", () => {
+    expect(applyFastStyle("word word word", "default")).toBe("Word.");
   });
 
-  it("leaves a repeat inside a quote or a code span alone", () => {
+  it("keeps a repeat inside a quote or a code span", () => {
     expect(applyFastStyle('he said "very very good" twice', "default")).toBe(
       'He said "very very good" twice.',
     );
@@ -2349,5 +2349,20 @@ describe("the fast path leaves a repeat to the engine", () => {
     expect(applyFastStyle("the fact that that happened", "default")).toBe(
       "The fact that that happened.",
     );
+  });
+
+  it("does not repair a run cut across a chunk seam", () => {
+    // The engine's final pass revisits its join and makes a long run one word.
+    // This path has no join to revisit, so a run longer than a chunk keeps one
+    // word per chunk. Pinned so the absence is a decision, not an accident.
+    const out = applyFastStyle(
+      `${Array(3000).fill("alpha").join(" ")} omega`,
+      "default",
+    );
+    const alphas = out
+      .split(/\s+/)
+      .filter((word) => word.toLowerCase() === "alpha");
+    expect(alphas.length).toBeGreaterThan(1);
+    expect(out.endsWith("omega.")).toBe(true);
   });
 });
