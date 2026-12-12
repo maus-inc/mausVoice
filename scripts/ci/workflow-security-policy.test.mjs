@@ -62,19 +62,36 @@ describe("workflow triggers", () => {
         !triggers.includes("pull_request_target"),
         `${file} uses pull_request_target`,
       );
-      assert.ok(!triggers.includes("workflow_run"), `${file} uses workflow_run`);
+      assert.ok(
+        !triggers.includes("workflow_run"),
+        `${file} uses workflow_run`,
+      );
     }
   });
 
   it("declares least privilege at the top level", () => {
     // GitHub's default token is read/write on older repositories. A workflow
     // that does not opt down inherits whatever the repository default is, which
-    // is not a property this repository can assert from the file.
+    // is not a property this repository can assert from the file. `{}` is the
+    // default-deny value; a read-only block is accepted, `write-all` is not.
     for (const file of files()) {
-      assert.match(
-        workflow(file),
-        /^permissions:/m,
-        `${file} has no top-level permissions: block`,
+      const source = workflow(file);
+      const inline = /^permissions:[ \t]*(.*)$/m.exec(source)?.[1]?.trim();
+      const block = /^permissions:\n((?: {2}.*\n)+)/m.exec(source)?.[1] ?? "";
+      const keys = block
+        .split("\n")
+        .map((line) => /^ {2}([A-Za-z0-9_-]+):\s*(\S+)/.exec(line))
+        .filter(Boolean);
+      const defaultDeny =
+        inline === "{}" ||
+        (inline === "" &&
+          keys.length > 0 &&
+          keys.every(
+            ([, name, value]) => name === "contents" && value === "read",
+          ));
+      assert.ok(
+        defaultDeny,
+        `${file} top-level permissions must be {} or a contents: read block`,
       );
     }
   });
@@ -82,7 +99,9 @@ describe("workflow triggers", () => {
 
 describe("pull-request workflows", () => {
   const prWorkflows = () =>
-    files().filter((file) => triggerKeys(workflow(file)).includes("pull_request"));
+    files().filter((file) =>
+      triggerKeys(workflow(file)).includes("pull_request"),
+    );
 
   it("grant no write scope and read no secrets", () => {
     for (const file of prWorkflows()) {
@@ -97,10 +116,17 @@ describe("pull-request workflows", () => {
         // A job that only runs on a push to main is never reached by a
         // pull_request run, so its write scope is not exposed to the branch.
         const jobIf = /^ {4}if: (.+)$/m.exec(job);
+        const condition = jobIf?.[1]?.trim() ?? "";
+        // Only a condition that is a push test (optionally narrowed by `&&`)
+        // proves the job cannot be reached by a pull_request. A substring test
+        // would accept `github.event_name == 'push' || true`, which runs on
+        // every event.
         const pushOnly =
-          jobIf &&
-          /github\.event_name == 'push'/.test(jobIf[1]) &&
-          !/pull_request/.test(jobIf[1]);
+          /(?:^|&&)\s*github\.event_name == 'push'\s*(?:&&|$)/.test(
+            condition,
+          ) &&
+          !/\|\|/.test(condition) &&
+          !/pull_request/.test(condition);
         if (!pushOnly) {
           assert.doesNotMatch(
             permissions[1],
@@ -108,7 +134,10 @@ describe("pull-request workflows", () => {
             `${file}:${name} grants a write scope on a pull_request workflow`,
           );
         }
-        if (file !== "test-desktop-integration.yml") {
+        const secretAllowed =
+          file === "test-desktop-integration.yml" &&
+          name === "integration-tests-credentialed";
+        if (!secretAllowed) {
           assert.doesNotMatch(
             job,
             /secrets\./,
@@ -124,9 +153,11 @@ describe("pull-request workflows", () => {
     // lifecycle scripts and repository test code that the PR controls.
     for (const file of prWorkflows()) {
       const source = workflow(file);
-      for (const match of source.matchAll(/uses: actions\/checkout@[^\n]*\n/g)) {
+      for (const match of source.matchAll(
+        /uses: actions\/checkout@[^\n]*\n/g,
+      )) {
         const after = source.slice(match.index + match[0].length);
-        const step = after.split(/\n {6}- name:/)[0];
+        const step = after.split(/\n {6}- /)[0];
         assert.match(
           step,
           /persist-credentials: false/,
@@ -146,24 +177,30 @@ describe("path filters include the guards they run", () => {
     for (const file of files()) {
       const source = workflow(file);
       const executed = new Set(
-        [...source.matchAll(/node --test (scripts\/ci\/[^\s]+\.test\.mjs)/g)].map(
-          (match) => match[1],
-        ),
+        [
+          ...source.matchAll(/node --test (scripts\/ci\/[^\s]+\.test\.mjs)/g),
+        ].map((match) => match[1]),
       );
       if (executed.size === 0) continue;
       // No paths filter means every change runs the job, so the guard cannot be
-      // skipped by the filter.
-      if (!/^ {4}paths:/m.test(source)) continue;
-      const listed = new Set(
-        [...source.matchAll(/^\s+- "(scripts\/ci\/[^"]+)"/gm)].map(
-          (match) => match[1],
-        ),
+      // skipped by the filter. Each trigger has its own block: a script listed
+      // only under `push` is still missing from the pull_request filter.
+      const blocks = [...source.matchAll(/^ {4}paths:\n((?: {6}.*\n)+)/gm)].map(
+        (match) => match[1],
       );
-      for (const script of executed) {
-        assert.ok(
-          listed.has(script),
-          `${file} runs ${script} but does not list it in its paths filter`,
+      if (blocks.length === 0) continue;
+      for (const block of blocks) {
+        const listed = new Set(
+          [...block.matchAll(/^\s+- "(scripts\/ci\/[^"]+)"/gm)].map(
+            (match) => match[1],
+          ),
         );
+        for (const script of executed) {
+          assert.ok(
+            listed.has(script),
+            `${file} runs ${script} but a paths filter omits it`,
+          );
+        }
       }
     }
   });
@@ -175,11 +212,18 @@ describe("credential handling", () => {
     // appears in logs and process listings. Secrets belong in `env:` and are
     // referenced as `$NAME` inside the script.
     for (const file of files()) {
-      assert.doesNotMatch(
-        workflow(file),
-        /run:[^\n]*\$\{\{\s*secrets\./,
-        `${file} interpolates a secret into a run: line`,
-      );
+      const source = workflow(file);
+      for (const [index, line] of source.split("\n").entries()) {
+        if (!/\$\{\{\s*secrets\./.test(line)) continue;
+        // The expression is safe only as the whole value of an env or with
+        // entry. Inside a `run:` block scalar it becomes part of the command
+        // line and the log.
+        assert.match(
+          line,
+          /^\s+[A-Za-z0-9_-]+:\s*\$\{\{[^}]*secrets\.[^}]*\}\}\s*$/,
+          `${file}:${index + 1} interpolates a secret outside an env or with value`,
+        );
+      }
     }
   });
 
