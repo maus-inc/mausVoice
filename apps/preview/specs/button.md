@@ -1,4 +1,4 @@
-# Button — contained · text · flat · blue (`button`)
+# Button variants
 
 - Status: **reused** — real MUI Button + real theme overrides.
 - Source of truth: `apps/desktop/src/theme.ts` (MuiButton).
@@ -6,15 +6,15 @@
 
 ## Purpose
 
-Primary actions. contained = main CTA (ink/white); text = quiet; flat = machined surface; blue = the single accent CTA.
+Primary actions. contained = main CTA (ink/white); text = quiet; flat = machined surface; chrome = the silver accent CTA.
 
 ## Visual tokens
 
-Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · elevation off. contained: ink base/`#FDFBF8` text (light), white/`#0C0C0D` (dark); flat: level1→2→3; blue: blue/blueHover/blueActive + onBlue text + accentSurface. Hover: contained/flat lift −1px + hover shadow; text hovers level2, actives level3.
+Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · elevation off. contained: ink base/`#FFFFFF` text (light), white/`#0C0C0D` (dark); flat: level1→2→3; chrome: chrome/chromeHover/chromeActive + onChrome text + accentSurface. Hover: contained/flat lift −1px + hover shadow; text hovers level2, actives level3.
 
 ## Motion
 
-Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat/blue press scale(0.98) + active shadow. No input blocking; hover responds on pointerenter.
+Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat press scale(0.98) + active shadow; chrome presses at scale(0.98) with its accent shadow. No input blocking; hover responds on pointerenter.
 
 ## States
 
