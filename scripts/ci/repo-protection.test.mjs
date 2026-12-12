@@ -52,9 +52,11 @@ describe("repository protection rulesets", () => {
     assert.deepEqual(ruleset.bypass_actors, []);
     const types = ruleset.rules.map((rule) => rule.type);
     assert.ok(types.includes("deletion"));
+    const update = ruleset.rules.find((rule) => rule.type === "update");
     assert.ok(
-      types.includes("update"),
+      update,
       "non_fast_forward alone lets a lightweight tag move to a descendant commit",
     );
+    assert.equal(update.parameters.update_allows_fetch_and_merge, false);
   });
 });
