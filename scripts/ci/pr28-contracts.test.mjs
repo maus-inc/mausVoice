@@ -4686,6 +4686,30 @@ describe("native gesture adapter contracts", () => {
     }
   });
 
+  it("propagates loading indicator delivery failures on both native transports", () => {
+    const command = codeOf("commands", "pub fn set_pill_loading_indicator(");
+    assert.match(command, /validate_pill_loading_indicator\(&style\)\?/);
+    assert.match(command, /notify_pill_loading_indicator\(&app, &style\)\s*\}/);
+    for (const [name, marker, send] of [
+      [
+        "pillProcess",
+        "pub fn notify_pill_loading_indicator<",
+        /pill\.send\(&msg\)\s*\}$/,
+      ],
+      [
+        "macOverlay",
+        "pub fn notify_pill_loading_indicator(",
+        /pill\.send\(InMessage::LoadingIndicator \{[\s\S]*?\}\)\s*\}$/,
+      ],
+    ]) {
+      const notifier = codeOf(name, marker);
+      assert.match(notifier, /-> Result<\(\), String>/);
+      assert.match(notifier, /\.try_state::[\s\S]*?\.ok_or_else\([\s\S]*?\)\?/);
+      assert.match(notifier, send);
+      assert.doesNotMatch(notifier, /send_or_log|if let Err/);
+    }
+  });
+
   it("keeps macOS parked pressure off shared seams in top-down space", () => {
     const placement = codeOf("macApp", "fn reposition_window(");
     assert.match(

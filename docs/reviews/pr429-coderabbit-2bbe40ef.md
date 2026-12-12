@@ -224,3 +224,15 @@ allocation tests, GTK passed 126 tests under Xvfb, all four shared/GTK/Windows
 MSVC/macOS arm64 all-target Clippy checks passed, and CI scripts passed 955 tests.
 The Windows and macOS checks are cross-compilation, not native stall tests; the
 other outstanding review, security, and final-head CI gates remain open.
+
+The same delivery audit found a separate loading-indicator gap: the command
+validated the value but returned success when the native pill was absent or its
+send failed. Both platform notifiers now return those failures to the command,
+where the existing hook reports them. A Linux Tauri mock with a real child pipe
+checks the missing-pill error, the exact delivered JSON, and a closed-pipe
+error; mutations that swallowed either error were rejected. Desktop Rust tests
+passed 1,017 with 55 ignored, desktop Clippy passed, preference hook tests passed
+15, and CI scripts passed 956. The macOS desktop notifier has a source-wiring
+contract, not a native runtime test or a macOS desktop-target build in this
+sandbox. Neither successful channel delivery nor logging a failure establishes
+that a preference was painted or automatically retried.

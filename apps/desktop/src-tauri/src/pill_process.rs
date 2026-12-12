@@ -354,13 +354,15 @@ pub fn notify_pill_boundary_deformation(
 }
 
 /// Forwards the user's loading-indicator choice to the native pill without a restart.
-pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of loading indicator: {err}");
-        }
-    }
+pub fn notify_pill_loading_indicator<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    style: &str,
+) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<PillProcess>>()
+        .ok_or_else(|| "native pill is unavailable".to_string())?;
+    let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
+    pill.send(&msg)
 }
 
 /// Forwards the active writing-style name and total count to the native
@@ -2150,6 +2152,49 @@ mod pill_publish_tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn loading_indicator_reports_missing_and_closed_pill_and_writes_a_valid_frame() {
+        use super::notify_pill_loading_indicator;
+        use std::io::{BufRead, BufReader};
+        use tauri::Manager;
+
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        assert!(notify_pill_loading_indicator(handle, "text-only").is_err());
+
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+        }));
+        assert!(handle.manage(process.0.clone()));
+        assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(stdout).read_line(&mut line).unwrap();
+            tx.send(line).unwrap();
+        });
+        let line = rx.recv_timeout(Duration::from_secs(2)).expect("no frame");
+        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            frame,
+            serde_json::json!({"type": "loading_indicator", "style": "text-only"})
+        );
+        reader.join().unwrap();
+
+        process.0.stdin.lock().unwrap().take();
+        assert!(notify_pill_loading_indicator(handle, "verbatim").is_err());
     }
 
     #[test]

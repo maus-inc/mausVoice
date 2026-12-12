@@ -5688,8 +5688,7 @@ pub fn set_pill_placement(app: AppHandle, placement: String) -> Result<(), Strin
 #[specta::specta]
 pub fn set_pill_loading_indicator(app: AppHandle, style: String) -> Result<(), String> {
     validate_pill_loading_indicator(&style)?;
-    crate::platform::overlay::notify_pill_loading_indicator(&app, &style);
-    Ok(())
+    crate::platform::overlay::notify_pill_loading_indicator(&app, &style)
 }
 
 /// Forwards the user's window-boundary preference to the native pill.
