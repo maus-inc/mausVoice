@@ -234,9 +234,11 @@ it("blocks duplicate manual saves and dismissal until a failed write can be retr
     expect(document.activeElement).toBe(save);
     expect(save.getAttribute("aria-disabled")).toBeNull();
     expect(inputs[0].disabled).toBe(false);
-    expect(pair.querySelector('[role="alert"]')?.textContent).toContain(
+    const saveFeedback = pair.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(saveFeedback.textContent).toContain(
       "Could not finish saving. Check your trusted devices before trying again.",
     );
+    expect(saveFeedback.tabIndex).toBe(0);
     expect(pair.textContent).not.toContain("write failed");
     expect(getAppState().snackbarCounter).toBe(notificationsBeforeFailure);
     act(() => {
@@ -338,9 +340,12 @@ it("guards invite pairing against duplicate submission and permits retry", async
     expect(input.value).toBe("fixture-invite");
     expect(input.disabled).toBe(false);
     expect(button.getAttribute("aria-disabled")).toBeNull();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+    const pairingFeedback =
+      dialog.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(pairingFeedback.textContent).toContain(
       "Pairing did not finish. Check trusted devices, the invite and receiver before retrying.",
     );
+    expect(pairingFeedback.tabIndex).toBe(0);
     expect(dialog.textContent).not.toContain("pairing failed");
     expect(getAppState().snackbarCounter).toBe(notificationsBeforeFailure);
     act(() => {

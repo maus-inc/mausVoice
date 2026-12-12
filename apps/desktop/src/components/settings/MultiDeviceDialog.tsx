@@ -248,6 +248,14 @@ const RemoteTargetDetails = ({
   );
 };
 
+const pairFeedbackFocusSx = {
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "text.primary",
+    outlineOffset: "-2px",
+  },
+} as const;
+
 const PairDeviceFeedback = ({
   validationError,
   saveError,
@@ -261,7 +269,12 @@ const PairDeviceFeedback = ({
 }) => {
   if (saveError) {
     return (
-      <Alert ref={errorRef} severity="error">
+      <Alert
+        ref={errorRef}
+        severity="error"
+        tabIndex={0}
+        sx={pairFeedbackFocusSx}
+      >
         <FormattedMessage defaultMessage="Could not finish saving. Check your trusted devices before trying again." />
       </Alert>
     );
@@ -495,7 +508,12 @@ const ImportInviteDialog = ({
             disabled={pairingBusy}
           />
           {pairingError && (
-            <Alert ref={feedbackRef} severity="error">
+            <Alert
+              ref={feedbackRef}
+              severity="error"
+              tabIndex={0}
+              sx={pairFeedbackFocusSx}
+            >
               <FormattedMessage defaultMessage="Pairing did not finish. Check trusted devices, the invite and receiver before retrying." />
             </Alert>
           )}

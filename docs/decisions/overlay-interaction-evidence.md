@@ -1561,3 +1561,24 @@ the short dark and end dark images were inspected. This is a narrow keyboard
 check, not a screen-reader or native-window test. The extra scrolling required in
 a 300px-high window is a limitation, not evidence that the entire message is
 visible at once.
+
+## Keyboard access to pairing error details
+
+The short-height check above required moving back to the input before PageDown
+could scroll the long error. Both the invite and manual-device failure alerts
+now have a visible keyboard focus target, without moving focus automatically
+when an error arrives. From the retained Pair or Save button, Shift+Tab twice
+reaches the alert; PageDown can then scroll the content. The extra tab stop is
+present only while the failure is shown.
+
+In Chromium at 360 × 300, 360 × 380 and 800 × 600, the German invite error and
+the English synthetic manual-write error received keyboard focus in both
+verified themes, and repeated PageDown reached the bottom of each alert.
+[Focused screenshots](../assets/437-pair-error-focus/) include all twelve
+cases; the dark short and light invite states were visually inspected. Two
+component assertions failed before the change. The [invite](../assets/437-pair-error-focus/invite-keyboard.gif)
+and [manual](../assets/437-pair-error-focus/manual-keyboard.gif) preview clips
+show the focus path and passed motion, caption OCR and click-position checks;
+their sampled frames, caption strips and focused stills were inspected. The
+clips use an invalid invite and an injected write failure respectively, and do
+not demonstrate native device operations or screen-reader announcements.
