@@ -636,6 +636,7 @@ jobs:
     name: Build Android APK
     needs: [validate, verify-ts]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 30
     permissions:
       contents: read
