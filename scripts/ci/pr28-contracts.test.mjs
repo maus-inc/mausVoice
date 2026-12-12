@@ -6176,7 +6176,7 @@ describe("native gesture adapter contracts", () => {
     );
     const reach = callback.indexOf("reaches_pill(probe.pill, candidate)");
     const offMonitor = callback.indexOf("probe.monitor");
-    const stop = callback.indexOf("probe.found = Some((window, rect))");
+    const stop = callback.indexOf("probe.found = Some((window, rect,");
     assert.ok(
       reach !== -1,
       "windowsPill: the callback no longer applies the reach test",
@@ -6344,7 +6344,9 @@ describe("native gesture adapter contracts", () => {
       "windowsPill: the walk callback must still exist",
     );
     const classAt = callback.indexOf("window_class(window)");
-    const foundAt = callback.indexOf("probe.found = Some((window, rect))");
+    const foundAt = callback.indexOf(
+      "probe.found = Some((window, rect, is_desktop_class(&class)))",
+    );
     assert.ok(
       classAt !== -1,
       "windowsPill: the callback no longer reads the class",
@@ -6357,13 +6359,16 @@ describe("native gesture adapter contracts", () => {
       classAt < foundAt,
       "windowsPill: the class is read after the walk already stopped, so a closed window takes the poll with it",
     );
-    // And the call site must still refuse an unreadable class rather than guess.
+    // The selected classification travels with the tested rectangle; a second
+    // class query can fail after the callback already stopped the walk.
     const site = codeOf("windowsPill", "unsafe fn foreground_window_at(");
-    assert.match(
+    assert.doesNotMatch(
       site,
-      /window_class\(target\)\?/,
-      "windowsPill: an unreadable class must answer None rather than be guessed",
+      /window_class\(/,
+      "windowsPill: do not re-query a selected window's class",
     );
+    assert.match(site, /let \(target, tested, is_shell\) = probe\.found\?/);
+    assert.match(site, /if is_shell \{/);
   });
 
   it("counts a skipped clip in the save scope that owns it", () => {

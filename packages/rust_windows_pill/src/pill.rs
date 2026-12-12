@@ -3910,7 +3910,7 @@ struct WindowProbe {
     /// The rectangle is stored rather than re-read. A window can move between the two
     /// reads, and re-reading hands back a rect the probe may no longer meet -- the
     /// measurement would then describe a boundary the user is not touching.
-    found: Option<(HWND, RECT)>,
+    found: Option<(HWND, RECT, bool)>,
 }
 
 /// The application window meeting `probe`, as a screen rectangle, or `None` when
@@ -3967,7 +3967,7 @@ unsafe fn foreground_window_at(
             LPARAM(&mut probe as *mut _ as isize),
         );
     }
-    let (target, tested) = probe.found?;
+    let (target, tested, is_shell) = probe.found?;
     if target == HWND::default() || target == hwnd {
         return None;
     }
@@ -3984,19 +3984,10 @@ unsafe fn foreground_window_at(
     if candidate.width <= 0.0 || candidate.height <= 0.0 {
         return None;
     }
-    // Whether this is the desktop is asked of the class, not of the extent: a
-    // fullscreen application fills the monitor exactly as the desktop does, and
-    // the two need opposite answers.
-    //
-    // A class that cannot be read answers `None` rather than "application". The
-    // safe-direction argument ("deforming against the desktop is the smaller
-    // error") only covers naming an unknown window an application; it does not
-    // cover *guessing* when the handle is already in a state where
-    // `GetClassNameW` fails, because such a handle can also be half-destroyed,
-    // and its rect is then a rectangle from some earlier arrangement of the desk.
-    // No measurement is the honest answer.
-    let class = window_class(target)?;
-    if is_desktop_class(&class) {
+    // The callback classified the same candidate whose bounds passed the walk.
+    // A second class read could fail after enumeration already stopped, hiding
+    // an eligible window behind this one for the whole poll.
+    if is_shell {
         return Some(rust_pill_shared::boundary::WindowCover::shell(candidate));
     }
     Some(rust_pill_shared::boundary::WindowCover::of(candidate))
@@ -4100,17 +4091,13 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     if off_monitor {
         return BOOL(1);
     }
-    // A window whose class cannot be read is not a boundary. Returning `FALSE` here
-    // keeps the walk going instead of letting `window_class(..)?` at the call site
-    // answer `None` for the whole poll: that stop happened *after* this callback had
-    // already chosen, so a window that closed in between took the poll down with it
-    // and a valid application behind it was never tested. The class read is the only
-    // one of these tests that can fail on a live handle, which is why it is the one
-    // that has to be asked here rather than after the walk.
-    if window_class(window).is_none() {
+    // An unreadable class cannot identify an application or the desktop, so
+    // keep looking. Retain the successful classification with the tested bounds:
+    // a second query after the walk stopped could fail on a closing window.
+    let Some(class) = window_class(window) else {
         return BOOL(1);
-    }
-    probe.found = Some((window, rect));
+    };
+    probe.found = Some((window, rect, is_desktop_class(&class)));
     BOOL(0)
 }
 
