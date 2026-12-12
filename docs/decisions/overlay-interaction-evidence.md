@@ -1446,3 +1446,11 @@ though not the confirmation. The preview's eye control intercepted the short
 wizard's Next button during setup, so the wizard was advanced by keyboard rather
 than pointer. These checks do not establish native creation or deletion, durable
 persistence, translated layouts, or screen-reader announcements.
+
+The editor's own Delete button opens a distinct confirmation. With a changed
+synthetic draft, keyboard Enter opened it in the same two themes and sizes;
+Cancel received focus, the paper fit without horizontal overflow, and Escape
+returned focus to the editor's Delete button without losing the draft. The
+[dark short-window and light wider screenshots](../assets/437-style-confirmations/)
+include this nested path. The dark image was visually inspected. Confirming the
+delete and native storage were not tested.
