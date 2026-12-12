@@ -130,6 +130,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
+    testImplementation(libs.bouncycastle)
     testImplementation(libs.androidx.test.core)
 
     androidTestImplementation(libs.androidx.test.core)

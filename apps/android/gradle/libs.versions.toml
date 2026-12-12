@@ -17,6 +17,7 @@ espresso = "3.6.1"
 appcompat = "1.7.0"
 zxing = "4.3.0"
 robolectric = "4.14.1"
+bouncycastle = "1.80.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -45,6 +46,7 @@ androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core",
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxing" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
