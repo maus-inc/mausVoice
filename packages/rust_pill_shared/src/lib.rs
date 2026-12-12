@@ -1163,6 +1163,34 @@ pub struct RingPaintInput<'a> {
     pub pill_radius: f64,
     pub hold_delay: f64,
     pub hold_duration: f64,
+    /// Optional already-transformed body for a non-affine ring frame.
+    pub body: Option<&'a boundary::BodyPlan>,
+}
+
+/// Body silhouette and the geometry needed to reproduce the ring's start and
+/// distance from it. Borrowed for a single frame, never stored in ring state.
+struct RingAttachment<'a> {
+    outline: &'a contour::Contour,
+    angle: f64,
+    outset: f64,
+}
+
+impl<'a> RingAttachment<'a> {
+    fn new(body: &'a boundary::BodyPlan, outset: f64) -> Option<Self> {
+        let angle = (-body.height / 2.0).atan2(body.radius - body.width / 2.0);
+        if !outset.is_finite()
+            || outset < 0.0
+            || !angle.is_finite()
+            || body.outline.points().len() < 3
+        {
+            return None;
+        }
+        Some(Self {
+            outline: &body.outline,
+            angle,
+            outset,
+        })
+    }
 }
 
 impl RingPaint {
@@ -1202,7 +1230,18 @@ impl RingPaint {
         let oh = input.pill_h + inset * 2.0;
         let r = (input.pill_radius + inset).min(oh / 2.0);
 
-        let path = rounded_rectangle_perimeter(ox, oy, ow, oh, r, RoundedRectArcSteps::Auto);
+        // Construct the chosen path directly, rather than allocating a rounded
+        // path and replacing it with a larger contour path on every frame.
+        let attachment = input.body.and_then(|body| RingAttachment::new(body, inset));
+        let path = if let Some(attached) = attachment {
+            let mut path = Vec::with_capacity(contour::CONTOUR_SAMPLES + 2);
+            attached
+                .outline
+                .write_outset_path(attached.outset, attached.angle, &mut path);
+            path
+        } else {
+            rounded_rectangle_perimeter(ox, oy, ow, oh, r, RoundedRectArcSteps::Auto)
+        };
         let (distances, total_len) = path_distances(&path);
         let head_len = total_len * progress.clamp(0.0, 1.0);
 
@@ -1236,20 +1275,36 @@ impl RingPaint {
     /// `delay` selects the leading halo (`0.0`) or the trailing echo
     /// ([`RING_PULSE_ECHO_DELAY`]); the echo is half strength.
     pub fn pulse_halo(&self, delay: f64) -> Option<RingHalo> {
+        self.pulse_halo_attached(delay, None)
+    }
+
+    fn pulse_halo_attached(
+        &self,
+        delay: f64,
+        attachment: Option<&RingAttachment<'_>>,
+    ) -> Option<RingHalo> {
         let tt = ((self.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         if tt <= 0.0 {
             return None;
         }
         let eased = ease_out_cubic(tt);
         let spread = RING_PULSE_SPREAD * eased;
-        let path = rounded_rectangle_perimeter(
-            self.ox - spread,
-            self.oy - spread,
-            self.ow + spread * 2.0,
-            self.oh + spread * 2.0,
-            self.r + spread,
-            RoundedRectArcSteps::Auto,
-        );
+        let path = if let Some(attached) = attachment {
+            let mut path = Vec::with_capacity(contour::CONTOUR_SAMPLES + 2);
+            attached
+                .outline
+                .write_outset_path(attached.outset + spread, attached.angle, &mut path);
+            path
+        } else {
+            rounded_rectangle_perimeter(
+                self.ox - spread,
+                self.oy - spread,
+                self.ow + spread * 2.0,
+                self.oh + spread * 2.0,
+                self.r + spread,
+                RoundedRectArcSteps::Auto,
+            )
+        };
         let echo = if delay > 0.0 { 0.5 } else { 1.0 };
         Some(RingHalo {
             path,
@@ -1303,6 +1358,16 @@ pub fn paint_ring<P: RingPainter>(
     points: &mut Vec<(f64, f64, f64)>,
     outline: (f64, f64, f64),
 ) {
+    paint_ring_attached(painter, plan, points, outline, None);
+}
+
+fn paint_ring_attached<P: RingPainter>(
+    painter: &mut P,
+    plan: &RingPaint,
+    points: &mut Vec<(f64, f64, f64)>,
+    outline: (f64, f64, f64),
+    attachment: Option<&RingAttachment<'_>>,
+) {
     if plan.alpha > 0.0 {
         paint_outline(painter, &plan.path, outline, 0.085 * plan.alpha, 1.0);
     }
@@ -1313,7 +1378,7 @@ pub fn paint_ring<P: RingPainter>(
 
     if plan.pulsing > 0.0 {
         for delay in [0.0, RING_PULSE_ECHO_DELAY] {
-            if let Some(halo) = plan.pulse_halo(delay) {
+            if let Some(halo) = plan.pulse_halo_attached(delay, attachment) {
                 paint_outline(painter, &halo.path, outline, halo.alpha, halo.width);
             }
         }
@@ -1433,12 +1498,43 @@ pub fn paint_ring_frame<P: RingPainter, H: RingHost + ?Sized>(
 ) -> bool {
     let inflate = host.inflate();
     let radius = pill_radius(pill.w, pill.h, inflate);
-    let Some(plan) = host.ring_paint(pill, radius, LONG_PRESS_HOLD_DELAY, LONG_PRESS_DURATION)
-    else {
+    let Some(plan) = host.ring_paint(
+        pill,
+        radius,
+        LONG_PRESS_HOLD_DELAY,
+        LONG_PRESS_DURATION,
+        None,
+    ) else {
         return false;
     };
     let mut points = host.ring_points().borrow_mut();
     paint_ring(painter, &plan, &mut points, outline);
+    true
+}
+
+/// Paint a ring around the already-transformed body contour, including its
+/// travelling head and both pulse halos. Use the ordinary [`paint_ring_frame`]
+/// for rest/box-only frames to preserve the existing resting appearance.
+pub fn paint_ring_frame_on_body<P: RingPainter, H: RingHost + ?Sized>(
+    painter: &mut P,
+    host: &H,
+    pill: PillRect,
+    body: &boundary::BodyPlan,
+    outline: (f64, f64, f64),
+) -> bool {
+    let radius = pill_radius(pill.w, pill.h, host.inflate());
+    let Some(plan) = host.ring_paint(
+        pill,
+        radius,
+        LONG_PRESS_HOLD_DELAY,
+        LONG_PRESS_DURATION,
+        Some(body),
+    ) else {
+        return false;
+    };
+    let attachment = RingAttachment::new(body, pill.x - plan.ox);
+    let mut points = host.ring_points().borrow_mut();
+    paint_ring_attached(painter, &plan, &mut points, outline, attachment.as_ref());
     true
 }
 
@@ -2610,6 +2706,7 @@ pub trait RingHost {
         pill_radius: f64,
         hold_delay: f64,
         hold_duration: f64,
+        body: Option<&boundary::BodyPlan>,
     ) -> Option<RingPaint>;
 }
 
@@ -2700,6 +2797,7 @@ macro_rules! impl_ring_host {
                 pill_radius: f64,
                 hold_delay: f64,
                 hold_duration: f64,
+                body: Option<&$crate::boundary::BodyPlan>,
             ) -> Option<$crate::RingPaint> {
                 $crate::RingPaint::resolve(&$crate::RingPaintInput {
                     ring: &self.ring,
@@ -2719,6 +2817,7 @@ macro_rules! impl_ring_host {
                     pill_radius,
                     hold_delay,
                     hold_duration,
+                    body,
                 })
             }
         }
@@ -5751,6 +5850,7 @@ mod tests {
             pill_radius: 16.0,
             hold_delay: LONG_PRESS_HOLD_DELAY,
             hold_duration: LONG_PRESS_DURATION,
+            body: None,
         }
     }
 
@@ -5758,6 +5858,189 @@ mod tests {
         RingGesture {
             reduced_motion: true,
             ..RingGesture::default()
+        }
+    }
+
+    #[test]
+    fn attached_ring_progress_and_halos_follow_the_deformed_body() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        ring.release_progress.set(0.45);
+        let mut input = paint_input(&ring, true);
+        let legacy_progress = RingPaint::resolve(&input).unwrap().progress;
+        let contact = WindowContact {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..WindowContact::NONE
+        };
+        let transform = pill_transform((1.0, 1.0), contact.influence()).with_lean(0.5, 0.0);
+        let body = body_plan_for(transform, (10.0, 10.0, 120.0, 32.0), 1.0, 0.0, false).unwrap();
+        input.body = Some(&body);
+        let mut plan = RingPaint::resolve(&input).unwrap();
+        plan.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - plan.ox).unwrap();
+        assert_eq!(plan.path.len(), crate::contour::CONTOUR_SAMPLES + 2);
+        assert_eq!(plan.path.first(), plan.path.last());
+        assert_eq!(plan.progress, legacy_progress);
+        assert!((plan.head_len - plan.total_len * legacy_progress).abs() < 1e-9);
+        let offset = body.outline.outset(attachment.outset);
+        let start = attachment.angle.rem_euclid(2.0 * std::f64::consts::PI)
+            / (2.0 * std::f64::consts::PI)
+            * crate::contour::CONTOUR_SAMPLES as f64;
+        let index = start.floor() as usize;
+        assert_eq!(
+            plan.path[1],
+            offset.points()[(index + 1) % crate::contour::CONTOUR_SAMPLES]
+        );
+        for delay in [0.0, RING_PULSE_ECHO_DELAY] {
+            let halo = plan.pulse_halo_attached(delay, Some(&attachment)).unwrap();
+            assert_eq!(halo.path.len(), crate::contour::CONTOUR_SAMPLES + 2);
+            assert_eq!(halo.path.first(), halo.path.last());
+            let tt = ((plan.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+            let spread = RING_PULSE_SPREAD * ease_out_cubic(tt);
+            let expected = body.outline.outset(attachment.outset + spread);
+            assert_eq!(
+                halo.path[1],
+                expected.points()[(index + 1) % crate::contour::CONTOUR_SAMPLES]
+            );
+            let old = plan.pulse_halo(delay).unwrap();
+            assert_eq!((halo.alpha, halo.width), (old.alpha, old.width));
+        }
+    }
+
+    #[test]
+    fn painter_strokes_both_pulse_halos_on_the_attached_contour() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+        #[derive(Default)]
+        struct Capture {
+            strokes: Vec<Vec<(f64, f64)>>,
+        }
+        impl RingPainter for Capture {
+            fn set_round_caps(&mut self) {}
+            fn begin_stroke(&mut self, _: [f64; 4], _: f64) {
+                self.strokes.push(Vec::new());
+            }
+            fn move_to(&mut self, x: f64, y: f64) {
+                self.strokes.last_mut().unwrap().push((x, y));
+            }
+            fn line_to(&mut self, x: f64, y: f64) {
+                self.strokes.last_mut().unwrap().push((x, y));
+            }
+            fn stroke(&mut self) {}
+            fn fill_circle(&mut self, _: f64, _: f64, _: f64, _: [f64; 4]) {}
+            fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, _: I) {}
+        }
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let contact = WindowContact {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..WindowContact::NONE
+        };
+        let body = body_plan_for(
+            pill_transform((1.0, 1.0), contact.influence()).with_lean(0.5, 0.0),
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        let mut input = paint_input(&ring, true);
+        input.body = Some(&body);
+        let mut plan = RingPaint::resolve(&input).unwrap();
+        plan.alpha = 0.0; // isolate the two pulse strokes from track and comet
+        plan.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - plan.ox).unwrap();
+        let mut painter = Capture::default();
+        paint_ring_attached(
+            &mut painter,
+            &plan,
+            &mut Vec::new(),
+            (1.0, 1.0, 1.0),
+            Some(&attachment),
+        );
+        assert_eq!(
+            painter.strokes.len(),
+            2,
+            "leading pulse and echo must both paint"
+        );
+        let start = attachment.angle.rem_euclid(2.0 * std::f64::consts::PI)
+            / (2.0 * std::f64::consts::PI)
+            * crate::contour::CONTOUR_SAMPLES as f64;
+        let index = (start.floor() as usize + 1) % crate::contour::CONTOUR_SAMPLES;
+        for (stroke, delay) in painter.strokes.iter().zip([0.0, RING_PULSE_ECHO_DELAY]) {
+            let tt = ((plan.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+            let offset = attachment.outset + RING_PULSE_SPREAD * ease_out_cubic(tt);
+            assert_eq!(stroke.len(), crate::contour::CONTOUR_SAMPLES + 2);
+            assert_eq!(stroke[1], body.outline.outset(offset).points()[index]);
+            assert_eq!(stroke.first(), stroke.last());
+        }
+    }
+
+    #[test]
+    fn contour_ring_meets_the_legacy_ring_continuously_at_rest() {
+        use crate::boundary::{body_plan_for, PillTransform};
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        ring.release_progress.set(0.5);
+        let mut input = paint_input(&ring, true);
+        let mut legacy = RingPaint::resolve(&input).unwrap();
+        let body = body_plan_for(
+            PillTransform::IDENTITY,
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        input.body = Some(&body);
+        let mut following = RingPaint::resolve(&input).unwrap();
+        fn at(path: &[(f64, f64)], distances: &[f64], f: f64) -> (f64, f64) {
+            let target = distances.last().unwrap() * f;
+            let end = distances
+                .iter()
+                .position(|d| *d >= target)
+                .unwrap_or(distances.len() - 1)
+                .max(1);
+            let (a, b) = (path[end - 1], path[end]);
+            let length = distances[end] - distances[end - 1];
+            let t = if length > 0.0 {
+                (target - distances[end - 1]) / length
+            } else {
+                0.0
+            };
+            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+        }
+        for i in 0..=200 {
+            let fraction = i as f64 / 200.0;
+            let a = at(&legacy.path, &legacy.distances, fraction);
+            let b = at(&following.path, &following.distances, fraction);
+            let delta = (a.0 - b.0).hypot(a.1 - b.1);
+            assert!(
+                delta < 0.6,
+                "progress {fraction}: rest path jumps {delta}px"
+            );
+        }
+        legacy.pulsing = 0.5;
+        following.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - following.ox).unwrap();
+        for delay in [0.0, RING_PULSE_ECHO_DELAY] {
+            let a = legacy.pulse_halo(delay).unwrap();
+            let b = following
+                .pulse_halo_attached(delay, Some(&attachment))
+                .unwrap();
+            let (ad, _) = path_distances(&a.path);
+            let (bd, _) = path_distances(&b.path);
+            for i in 0..=200 {
+                let fraction = i as f64 / 200.0;
+                let (a, b) = (at(&a.path, &ad, fraction), at(&b.path, &bd, fraction));
+                let delta = (a.0 - b.0).hypot(a.1 - b.1);
+                assert!(
+                    delta < 0.8,
+                    "pulse {delay}, progress {fraction}: rest path jumps {delta}px"
+                );
+            }
         }
     }
 

@@ -335,3 +335,66 @@ fn building_the_body_plan_does_not_touch_the_allocator() {
         "the side switch never took: the measurement is not exercising the handoff"
     );
 }
+
+#[test]
+fn resolving_a_contour_ring_adds_no_allocations_over_the_rounded_ring() {
+    use rust_pill_shared::{
+        RingGesture, RingPaint, RingPaintInput, RingState, LONG_PRESS_DURATION,
+        LONG_PRESS_HOLD_DELAY,
+    };
+    let ring = RingState::new();
+    ring.start_locate(RingGesture::default());
+    for _ in 0..10 {
+        ring.tick(RingGesture::default(), FRAME_DT);
+    }
+    let transform = PillTransform {
+        lean_x: 0.4,
+        ..pill_transform(
+            (1.0, 1.0),
+            WindowContact {
+                depth_x: 0.7,
+                toward_x: 1,
+                ..WindowContact::NONE
+            }
+            .influence(),
+        )
+    };
+    let body = body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.0, false).unwrap();
+    let mut input = RingPaintInput {
+        ring: &ring,
+        static_outline: false,
+        dragging: false,
+        long_press_active: false,
+        long_press_elapsed: 0.0,
+        inflate: 0.0,
+        wave_phase: 0.0,
+        pill_x: 40.0,
+        pill_y: 40.0,
+        pill_w: 120.0,
+        pill_h: 32.0,
+        pill_radius: 16.0,
+        hold_delay: LONG_PRESS_HOLD_DELAY,
+        hold_duration: LONG_PRESS_DURATION,
+        body: None,
+    };
+    assert!(
+        RingPaint::resolve(&input).is_some(),
+        "fixture needs an active ring"
+    );
+    let rounded = allocations_during(|| {
+        for _ in 0..20 {
+            std::hint::black_box(RingPaint::resolve(&input));
+        }
+    });
+    input.body = Some(&body);
+    let contour = allocations_during(|| {
+        for _ in 0..20 {
+            std::hint::black_box(RingPaint::resolve(&input));
+        }
+    });
+    assert!(rounded > 0, "baseline must exercise ring allocations");
+    assert_eq!(
+        contour, rounded,
+        "contour ring allocated {contour} times vs {rounded} for the rounded ring"
+    );
+}

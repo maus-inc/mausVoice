@@ -176,6 +176,31 @@ impl Contour {
         self.offset_inward(-outset)
     }
 
+    /// Write a closed clockwise outward-offset path, starting at a centre-ray
+    /// angle in the same parameterisation as [`contour`]. The caller can reuse
+    /// the output buffer; invalid inputs clear it rather than leaving stale ink.
+    pub(crate) fn write_outset_path(&self, outset: f64, angle: f64, path: &mut Vec<(f64, f64)>) {
+        path.clear();
+        if !outset.is_finite() || outset < 0.0 || !angle.is_finite() || self.points().len() < 3 {
+            return;
+        }
+        let outer = self.outset(outset);
+        let points = outer.points();
+        let count = points.len();
+        let position = angle.rem_euclid(2.0 * PI) / (2.0 * PI) * count as f64;
+        let index = (position.floor() as usize).min(count - 1);
+        let fraction = (position - index as f64).clamp(0.0, 1.0);
+        let a = points[index];
+        let b = points[(index + 1) % count];
+        let first = (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction);
+        path.reserve(count + 2);
+        path.push(first);
+        for step in 1..=count {
+            path.push(points[(index + step) % count]);
+        }
+        path.push(first);
+    }
+
     fn offset_inward(&self, inset: f64) -> Self {
         let source = self.points();
         if source.len() < 3 {
@@ -974,6 +999,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn offset_path_closes_at_its_requested_ray_and_reuses_storage() {
+        let body = pressed(ContourShape {
+            depth_x: 1.0,
+            toward_x: 1,
+            lean_x: 0.5,
+            ..ContourShape::REST
+        });
+        let angle = (-H / 2.0).atan2(H / 2.0 - W / 2.0);
+        let mut path = Vec::new();
+        body.write_outset_path(2.0, angle, &mut path);
+        assert_eq!(path.len(), CONTOUR_SAMPLES + 2);
+        assert_eq!(path.first(), path.last());
+        let outer = body.outset(2.0);
+        let position = angle.rem_euclid(2.0 * PI) / (2.0 * PI) * CONTOUR_SAMPLES as f64;
+        let index = position.floor() as usize;
+        assert_eq!(path[1], outer.points()[(index + 1) % CONTOUR_SAMPLES]);
+        assert_eq!(path[CONTOUR_SAMPLES], outer.points()[index]);
+        let (a, b, f) = (
+            outer.points()[index],
+            outer.points()[(index + 1) % CONTOUR_SAMPLES],
+            position.fract(),
+        );
+        assert!((path[0].0 - (a.0 + f * (b.0 - a.0))).abs() < 1e-9);
+        assert!((path[0].1 - (a.1 + f * (b.1 - a.1))).abs() < 1e-9);
+        let capacity = path.capacity();
+        body.write_outset_path(5.0, angle, &mut path);
+        assert_eq!(path.capacity(), capacity);
+        for (offset, angle) in [(f64::NAN, 0.0), (-1.0, 0.0), (2.0, f64::NAN)] {
+            path.push((0.0, 0.0));
+            body.write_outset_path(offset, angle, &mut path);
+            assert!(path.is_empty());
+        }
+        let invalid = contour(ContourShape::REST, 0.0, 0.0, f64::NAN, H, 16.0);
+        path.push((0.0, 0.0));
+        invalid.write_outset_path(2.0, 0.0, &mut path);
+        assert!(path.is_empty());
     }
 
     #[test]

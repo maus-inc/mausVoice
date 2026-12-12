@@ -53,7 +53,8 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
             pill_position(state, ww, wh),
             state.expand_t.get(),
         );
-        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.has_deformed_contour()) {
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
             draw_flash_blue(cr, state, ww, wh, Some(&plan.outline));
         } else {
             paint_pill_attached(cr, state, ww, wh, |cr| {
@@ -90,10 +91,19 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     // pill" and the long-press ring is the only feedback for a hold that arms a
     // drag, which the panel does not disable.
     if state.ring.alpha() > 0.0 || rust_pill_shared::pulse_is_running(state.ring.arm_pulse()) {
-        paint_pill_attached(cr, state, ww, wh, |cr| {
-            let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-            draw_long_press_ring(cr, rx, ry, pill_w, pill_h, state);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_long_press_ring(cr, state, ww, wh, Some(&plan));
+        } else {
+            paint_pill_attached(cr, state, ww, wh, |cr| {
+                draw_long_press_ring(cr, state, ww, wh, None);
+            });
+        }
     }
 
     cr.restore().ok();
@@ -214,27 +224,10 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Push the body's own deformation around an overlay that is still drawn from the
-/// laid-out rectangle. Register click regions in unscaled coordinates and preserve
-/// overlay order.
-///
-/// The pill body is deliberately not a caller: it is drawn from
-/// [`rust_pill_shared::boundary::PillTransform::body_rect`], which has already
-/// applied both deformation sources, so wrapping it again deformed it twice.
-///
-/// This used to push the seam alone -- a centred scale about the laid-out centre,
-/// which is exact for a crossing -- and left the *window* half unpushed on the
-/// argument that a centred transform cannot move one edge without the other. That
-/// argument was right about the transform and wrong about the conclusion: a dent is
-/// not a scale, so it needs a different transform rather than no transform, and the
-/// shared [`outline_follows_body`] maps the rectangles, but not the sampled dent or
-/// lean. Leaving it out left the ring painted on the laid-out rectangle while the body
-/// moved inward on the pressed side, so at a full press the ring's near edge sat ~7px
-/// outside the body it is
-/// supposed to follow. macOS and Windows already mapped to the painted body; this is
-/// the same rule, not a second one.
-///
-/// [`outline_follows_body`]: rust_pill_shared::boundary::outline_follows_body
+/// Map a legacy rounded overlay to the body box in resting frames.
+/// Deformed and seam-crossing frames use the contour-aware path instead: an
+/// affine map cannot reproduce their actual rounded or dented silhouette. Never wrap the body or the contour-aware path here,
+/// because their geometry already contains the deformation.
 fn paint_pill_attached(
     cr: &cairo::Context,
     state: &PillState,
@@ -402,21 +395,28 @@ rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI, |cr| cr
 
 fn draw_long_press_ring(
     cr: &cairo::Context,
-    rx: f64,
-    ry: f64,
-    pill_w: f64,
-    pill_h: f64,
     state: &PillState,
+    ww: f64,
+    wh: f64,
+    body: Option<&rust_pill_shared::boundary::BodyPlan>,
 ) {
+    let (x, y, w, h) = pill_position(state, ww, wh);
+    let pill = rust_pill_shared::PillRect::new(x, y, w, h);
     cr.save().ok();
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);
-    rust_pill_shared::paint_ring_frame(
-        &mut CairoRing(cr),
-        state,
-        rust_pill_shared::PillRect::new(rx, ry, pill_w, pill_h),
-        LONG_PRESS_OUTLINE_COLOR,
-    );
+    let mut painter = CairoRing(cr);
+    if let Some(body) = body {
+        rust_pill_shared::paint_ring_frame_on_body(
+            &mut painter,
+            state,
+            pill,
+            body,
+            LONG_PRESS_OUTLINE_COLOR,
+        );
+    } else {
+        rust_pill_shared::paint_ring_frame(&mut painter, state, pill, LONG_PRESS_OUTLINE_COLOR);
+    }
     cr.restore().ok();
 }
 

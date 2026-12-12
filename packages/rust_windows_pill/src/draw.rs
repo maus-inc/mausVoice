@@ -53,7 +53,8 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
             pill_position(state, ww, wh),
             state.expand_t.get(),
         );
-        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.has_deformed_contour()) {
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
             draw_flash_blue(gfx, state, ww, wh, Some(&plan.outline));
         } else {
             paint_pill_attached(gfx, state, ww, wh, |gfx| {
@@ -89,9 +90,19 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     // pill" and the long-press ring is the only feedback for a hold that arms a
     // drag, which the panel does not disable. GTK draws it the same way.
     if state.ring.alpha() > 0.0 || rust_pill_shared::pulse_is_running(state.ring.arm_pulse()) {
-        paint_pill_attached(gfx, state, ww, wh, |gfx| {
-            draw_long_press_ring(gfx, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_long_press_ring(gfx, state, ww, wh, Some(&plan));
+        } else {
+            paint_pill_attached(gfx, state, ww, wh, |gfx| {
+                draw_long_press_ring(gfx, state, ww, wh, None);
+            });
+        }
     }
 
     gfx.restore();
@@ -198,9 +209,10 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Map attached outlines to the body box without changing interaction geometry.
-/// The affine map does not follow the body's non-affine dent and lean contour.
-/// Register click regions in unscaled coordinates and preserve overlay order.
+/// Map a legacy rounded overlay to the body box in resting frames.
+/// Deformed and seam-crossing frames use the contour-aware path instead: an
+/// affine map cannot reproduce their actual rounded or dented silhouette. Never wrap the body or the contour-aware path here,
+/// because their geometry already contains the deformation.
 fn paint_pill_attached(
     gfx: &mut Gfx,
     state: &PillState,
@@ -208,21 +220,6 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&mut Gfx),
 ) {
-    // An attached outline is drawn *outside* the body, so it has to follow the body
-    // wherever the body goes rather than stay on the laid-out rectangle.
-    //
-    // Both deformation sources go through one map about the drawn body's own centre,
-    // which maps each body rectangle without a per-source case. A seam is a scale about
-    // the pill's centre, and this is that same scale about that same centre while the
-    // body is still the laid-out rectangle. Window contact is deliberately *not* a
-    // scale about the centre -- it holds the far edge where the layout put it and moves
-    // only the pressed one, which is why the body rect carries it -- so mapping the
-    // laid-out rectangle onto the body rect follows the box, not the sampled dent.
-    // At a full press that edge travels `WINDOW_SQUEEZE` of the
-    // pill's width, several times the ring's own 2px inset.
-    //
-    // The body is painted from `body_rect`, so it must never be drawn through this:
-    // applying both sources again would deform it twice.
     let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
     let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
         state,
@@ -2623,14 +2620,27 @@ impl rust_pill_shared::RingPainter for D2DRing<'_> {
     }
 }
 
-fn draw_long_press_ring(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
+fn draw_long_press_ring(
+    gfx: &Gfx,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    body: Option<&rust_pill_shared::boundary::BodyPlan>,
+) {
     let (x, y, w, h) = pill_position(state, ww, wh);
-    rust_pill_shared::paint_ring_frame(
-        &mut D2DRing::new(gfx, state.path_scratch.borrow_mut()),
-        state,
-        rust_pill_shared::PillRect::new(x, y, w, h),
-        LONG_PRESS_OUTLINE_COLOR,
-    );
+    let pill = rust_pill_shared::PillRect::new(x, y, w, h);
+    let mut painter = D2DRing::new(gfx, state.path_scratch.borrow_mut());
+    if let Some(body) = body {
+        rust_pill_shared::paint_ring_frame_on_body(
+            &mut painter,
+            state,
+            pill,
+            body,
+            LONG_PRESS_OUTLINE_COLOR,
+        );
+    } else {
+        rust_pill_shared::paint_ring_frame(&mut painter, state, pill, LONG_PRESS_OUTLINE_COLOR);
+    }
 }
 
 #[cfg(test)]

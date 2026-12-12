@@ -4064,11 +4064,33 @@ mod painted_deformation_tests {
         assert_eq!(widths.first(), widths.last(), "back to the resting width");
     }
 
+    fn engage_test_seam(state: &PillState) {
+        let mut frame = rust_pill_shared::deform::CrossingFrame {
+            monitor_x: 0.0,
+            monitor_y: 0.0,
+            monitor_width: 1920.0,
+            monitor_height: 1080.0,
+            pill_cx: 1900.0,
+            pill_cy: 500.0,
+            now: 0.0,
+            dt: 1.0 / 60.0,
+            stiffness: SPRING_STIFFNESS,
+            reduced_motion: false,
+        };
+        state.crossing.borrow_mut().advance(&frame);
+        frame.monitor_x = 1920.0;
+        frame.pill_cx = 2000.0;
+        for step in 1..8 {
+            frame.now = step as f64 / 60.0;
+            state.crossing.borrow_mut().advance(&frame);
+        }
+    }
+
     #[test]
     fn blue_flash_follows_painted_press_and_lean_contours() {
         with_gtk(|| {
             use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
-            for case in 0..4 {
+            for case in 0..5 {
                 let state = recording_state();
                 let contact = match case {
                     0 => WindowContact {
@@ -4092,6 +4114,9 @@ mod painted_deformation_tests {
                     _ => WindowContact::NONE,
                 };
                 state.boundary.borrow_mut().set_target(contact);
+                if case == 4 {
+                    engage_test_seam(&state);
+                }
                 for frame in 0..60 {
                     if case == 3 {
                         state.boundary.borrow().note_travel(
@@ -4113,7 +4138,10 @@ mod painted_deformation_tests {
                     state.expand_t.get(),
                 )
                 .expect("body");
-                assert!(transform.has_deformed_contour());
+                assert!(transform.requires_contour_overlay());
+                if case == 4 {
+                    assert!(!transform.has_deformed_contour());
+                }
                 let baseline = paint(&state);
                 let mut expected = cairo::ImageSurface::create_for_data(
                     baseline.pixels,
@@ -4160,6 +4188,141 @@ mod painted_deformation_tests {
                 assert!(
                     delta < 1000,
                     "case {case}: flash differs from independently stroked body contour by {delta}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn long_press_ring_and_pulse_follow_the_painted_contour() {
+        with_gtk(|| {
+            use rust_pill_shared::{
+                boundary::{frame_for, WindowContact, PRESS_RIGHT},
+                RingPainter,
+            };
+            struct ReferenceRing<'a>(&'a cairo::Context);
+            impl RingPainter for ReferenceRing<'_> {
+                fn set_round_caps(&mut self) {
+                    self.0.set_line_cap(cairo::LineCap::Round);
+                }
+                fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
+                    self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    self.0.set_line_width(width);
+                    self.0.new_sub_path();
+                }
+                fn move_to(&mut self, x: f64, y: f64) {
+                    self.0.move_to(x, y);
+                }
+                fn line_to(&mut self, x: f64, y: f64) {
+                    self.0.line_to(x, y);
+                }
+                fn stroke(&mut self) {
+                    self.0.stroke().unwrap();
+                }
+                fn fill_circle(&mut self, x: f64, y: f64, radius: f64, rgba: [f64; 4]) {
+                    self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    self.0.new_sub_path();
+                    self.0.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+                    self.0.fill().unwrap();
+                }
+                fn shaded_segments<I: Iterator<Item = rust_pill_shared::RingSegment>>(
+                    &mut self,
+                    segments: I,
+                ) {
+                    for s in segments {
+                        self.0.set_line_width(s.width);
+                        self.0
+                            .set_source_rgba(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3]);
+                        self.0.move_to(s.x1, s.y1);
+                        self.0.line_to(s.x2, s.y2);
+                        self.0.stroke().unwrap();
+                    }
+                }
+            }
+            for (ticks, seam) in [(8, false), (24, false), (8, true)] {
+                let state = recording_state();
+                if seam {
+                    engage_test_seam(&state);
+                }
+                let contact = if seam {
+                    WindowContact::NONE
+                } else {
+                    WindowContact {
+                        depth_x: 1.0,
+                        depth_y: 0.0,
+                        toward_x: PRESS_RIGHT,
+                        toward_y: 0,
+                    }
+                };
+                state.boundary.borrow_mut().set_target(contact);
+                for frame in 0..60 {
+                    if !seam {
+                        state
+                            .boundary
+                            .borrow()
+                            .note_travel(frame as f64 * 5.0, 0.0, 1.0 / 60.0);
+                    }
+                    state
+                        .boundary
+                        .borrow_mut()
+                        .advance(200.0, 1.0 / 60.0, false);
+                }
+                let (ww, wh) = (state.draw_width.get(), state.draw_height.get());
+                let (x, y, w, h) = crate::draw::pill_position(&state, ww, wh);
+                let (transform, body) =
+                    frame_for(&*state, (x, y, w, h), state.expand_t.get()).unwrap();
+                assert!(transform.requires_contour_overlay());
+                if seam {
+                    assert!(!transform.has_deformed_contour());
+                }
+                let baseline = paint(&state);
+                state.ring.start_locate(Default::default());
+                for _ in 0..ticks {
+                    state.ring.tick(Default::default(), 1.0 / 60.0);
+                }
+                state.ring.arm();
+                for _ in 0..12 {
+                    state.ring.tick(Default::default(), 1.0 / 60.0);
+                }
+                assert!(state.ring.alpha() > 0.0);
+                assert!(rust_pill_shared::pulse_is_running(state.ring.arm_pulse()));
+                assert!(
+                    rust_pill_shared::pulse_progress(state.ring.arm_pulse())
+                        > rust_pill_shared::RING_PULSE_ECHO_DELAY,
+                    "both halos must be active"
+                );
+                let mut expected = cairo::ImageSurface::create_for_data(
+                    baseline.pixels,
+                    cairo::Format::ARgb32,
+                    DICTATION_WINDOW_WIDTH,
+                    DICTATION_WINDOW_HEIGHT,
+                    baseline.stride as i32,
+                )
+                .unwrap();
+                {
+                    let cr = cairo::Context::new(&expected).unwrap();
+                    let (ox, oy) = state.content_offset();
+                    cr.translate(ox, oy);
+                    cr.set_line_cap(cairo::LineCap::Round);
+                    cr.set_line_join(cairo::LineJoin::Round);
+                    assert!(rust_pill_shared::paint_ring_frame_on_body(
+                        &mut ReferenceRing(&cr),
+                        &*state,
+                        rust_pill_shared::PillRect::new(x, y, w, h),
+                        &body,
+                        rust_pill_shared::LONG_PRESS_OUTLINE_COLOR
+                    ));
+                }
+                let actual = paint(&state);
+                let reference = expected.data().unwrap();
+                let delta: u64 = reference
+                    .iter()
+                    .zip(&actual.pixels)
+                    .map(|(&a, &b)| a.abs_diff(b) as u64)
+                    .sum();
+                assert!(
+                    delta < 1000,
+                    "at tick {ticks}, ring pixels differ from the contour reference by {delta}"
                 );
             }
         });

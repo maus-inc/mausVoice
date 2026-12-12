@@ -2512,24 +2512,18 @@ fn content_within(
 pub struct PillTransform {
     /// The combined paint scale about the pill centre on each axis.
     ///
-    /// Kept for the outlines that are painted as a whole surface -- the long-press
-    /// ring, the flash -- and for anything that wants one number for "how deformed
-    /// is this frame". The body itself is not scaled by this: it is drawn from
+    /// Kept for the boundary response and for anything that wants one number for
+    /// "how deformed is this frame". The body itself is not scaled by this: it is drawn from
     /// [`Self::body_rect`], which separates the two sources so the window holds the
     /// pressed edge still and the monitor seam stays centred.
     pub scale_x: f64,
     pub scale_y: f64,
     /// The monitor-crossing scale alone, 1.0 when the pill is not on a seam.
     ///
-    /// [`Self::body_rect`] has already applied this, so the body must be painted
-    /// without it. The renderer pushes it only around outlines that are drawn from
-    /// the laid-out rectangle instead of the body rect -- the long-press ring, the
-    /// flash -- because a display seam is a whole-pill squish about the pill's own
-    /// centre, which is what it looks like when half the pill hangs over the edge of
-    /// one screen. That transform reproduces the seam exactly for a surface that has
-    /// not been scaled yet, and applying it to the body as well scaled the seam
-    /// twice: an over-deformed pill whose painted bounds no longer matched
-    /// `body_rect`, the painted geometry.
+    /// [`Self::body_rect`] has already applied this, so the body and contour-following
+    /// overlays must be painted without an additional transform. Applying it again
+    /// scales the seam twice. The remaining legacy box-mapped path is used only
+    /// when the contour does not need to follow a seam, press or lean.
     ///
     /// The window deformation is the opposite shape: it must leave the far edge
     /// exactly where the layout put it, so it cannot be expressed as a transform
@@ -2689,6 +2683,16 @@ impl PillTransform {
             || y > 0.0
             || (self.lean_x.is_finite() && self.lean_x != 0.0)
             || (self.lean_y.is_finite() && self.lean_y != 0.0)
+    }
+
+    /// Whether a body-attached overlay must follow the painted contour rather
+    /// than an affine copy of the layout. A seam can scale the two axes
+    /// differently, while the body recomputes a circular corner radius; scaling
+    /// the old rounded path would instead make elliptical corners.
+    pub fn requires_contour_overlay(&self) -> bool {
+        self.has_deformed_contour()
+            || (self.crossing_x.is_finite() && self.crossing_x != 1.0)
+            || (self.crossing_y.is_finite() && self.crossing_y != 1.0)
     }
 
     /// The body rectangle and the radius its corners should use.
@@ -2915,6 +2919,16 @@ mod tests {
     fn attached_contour_detection_matches_the_body_shape_gate() {
         let rest = PillTransform::IDENTITY;
         assert!(!rest.has_deformed_contour());
+        assert!(!rest.requires_contour_overlay());
+        let seam = PillTransform {
+            crossing_x: 0.9,
+            ..rest
+        };
+        assert!(!seam.has_deformed_contour());
+        assert!(
+            seam.requires_contour_overlay(),
+            "a seam changes the body's corner geometry"
+        );
         assert!(
             !PillTransform {
                 depth_x: 1.0,

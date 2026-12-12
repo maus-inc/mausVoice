@@ -4179,22 +4179,28 @@ describe("native gesture adapter contracts", () => {
       const draw = source[`${platform}Draw`];
       const flat = draw.replace(/\s+/g, " ");
       // Non-affine silhouettes use the already-transformed body contour; only
-      // the no-dent/no-lean case keeps the old box map. Requiring both arms and
+      // the resting case keeps the old box map. Requiring both arms and
       // their order protects seam-once rendering without enforcing the old defect.
       assert.match(
         flat,
         new RegExp(
-          `frame\\.filter\\(\\|\\(transform, _\\)\\| transform\\.has_deformed_contour\\(\\)\\).*?draw_flash_blue\\(${context}, state, ww, wh, Some\\(&plan\\.outline\\)\\).*?paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{ draw_flash_blue\\(${context}, state, ww, wh, None\\);`,
+          `frame\\.filter\\(\\|\\(transform, _\\)\\| transform\\.requires_contour_overlay\\(\\)\\).*?draw_flash_blue\\(${context}, state, ww, wh, Some\\(&plan\\.outline\\)\\).*?paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{ draw_flash_blue\\(${context}, state, ww, wh, None\\);`,
         ),
         `${platform}: flash must follow the body contour or the resting box`,
       );
       const flash = scope(`${platform}Draw`, "fn draw_flash_blue(");
       assert.match(flash, /outline\.outset\(FLASH_BLUE_INSET \+ 1\.5\)/);
       assert.match(flash, /outline\.outset\(FLASH_BLUE_INSET\)/);
-      if (platform !== "gtk") {
-        const expected = `paint_pill_attached(${context}, state, ww, wh, |${context}| { draw_long_press_ring(${context}, state, ww, wh); });`;
-        assert.ok(flat.includes(expected), `${platform}:ring`);
-      }
+      assert.match(
+        flat,
+        new RegExp(
+          `frame\\.filter\\(\\|\\(transform, _\\)\\| transform\\.requires_contour_overlay\\(\\)\\).*?draw_long_press_ring\\(${context}, state, ww, wh, Some\\(&plan\\)\\).*?paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{ draw_long_press_ring\\(${context}, state, ww, wh, None\\);`,
+        ),
+        `${platform}: ring must follow the contour or the resting box`,
+      );
+      const ring = scope(`${platform}Draw`, "fn draw_long_press_ring(");
+      assert.match(ring, /paint_ring_frame_on_body\(/);
+      assert.match(ring, /paint_ring_frame\(/);
       // The body must NOT. `PillTransform::body_rect` already applies the crossing
       // scale about the laid-out centre, so wrapping the body too applied it twice:
       // the pill painted narrower than the body rectangle the

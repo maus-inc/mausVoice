@@ -56,23 +56,20 @@ rect. The seam is a property of where the pill sits on the desktop, so it anchor
 layout; the contact is a property of what the pill is touching, so it anchors to the far
 edge.
 
-The renderers push no extra surface transform around the **body** for a window contact:
-the body rectangle already carries that deformation. The long-press ring still uses
-`paint_pill_attached` to map its laid-out box to the painted body's bounds. That affine
-map does not reproduce a non-affine dent or lean, so the ring remains an open visual
-finding, including its progress and pulse halos.
+The renderers push no extra surface transform around the **body**: the body plan
+already carries the contact and crossing deformation. During a press, lean or seam
+crossing, the long-press ring and blue success flash follow normal outsets of that same
+sampled contour, without a second transform. The ring's progress, release drift and
+both expanding pulse halos use the attached outline; the flash retains its border and
+glow layers. The resting rounded paths are unchanged. A seam also uses the contour:
+scaling a rounded path non-uniformly makes elliptical corners, but the body recomputes
+its circular corner radius after scaling.
 
-The blue success flash now follows the body's sampled contour during a dent or lean:
-its border and glow are outsets along that contour's local normals. It is painted without
-the box transform, because the contour already carries the seam and window deformation.
-When the contour is not deformed, the flash keeps the previous box-mapped rounded path,
-so the resting appearance and seam-only behavior stay unchanged. The local-normal
-outset is a sampled approximation, not proof of a pixel-perfect offset, and the
-transition and native compositor output still need visual verification.
-
-For overlays that still use it, `outline_follows_body` maps the laid-out rectangle onto
-`frame.body` on both axes. Removing that mapping would detach the ring from its body box;
-applying it to the body or the contour-following flash would apply deformation twice.
+Outsets are sampled local-normal approximations, not proof of a pixel-perfect offset.
+Shared geometry and GTK Xvfb raster tests exercise the track, halos, press, lean and
+seam paths, but the transition and real native compositor output still need visual
+verification. The legacy box-mapping helper remains for resting or missing-body frames;
+applying it to contour-following overlays would apply deformation twice.
 
 ## Consequences
 
