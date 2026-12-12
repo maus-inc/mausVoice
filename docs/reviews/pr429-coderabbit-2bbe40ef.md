@@ -273,3 +273,26 @@ Historical fork-workflow and patch copies also matched. These locators are for
 private investigation, not proof of a live credential or an authorization to
 publish its contents. Neither this classification nor deleting current files
 makes the trusted history scan clean.
+
+A private lexical check of the 11 Stripe-rule findings at `9951283a` found
+reported tokens with publishable-key prefixes: seven live-prefixed matches
+representing two distinct values, and four test-prefixed matches representing
+two distinct values. This is a format classification, not a check of the
+accounts, associated access, or whether every historical copy is expected. The
+trusted policy still reports all 11, and no allowlist was changed.
+
+The native-preference queue previously bounded how long it waited but not how
+many timed-out calls remained in flight. It now keeps at most two unresolved
+calls, coalesces further choices, and resumes when a slot actually settles; a
+late stale completion still triggers repair. Deferred-promise tests cover two
+stalls, successive choices, late success and rejection, and a synchronous send
+failure; removing the cap made the boundedness test fail. The queue and hook
+suite passed 18 tests, and workspace type/lint checks passed 12 tasks (10
+cached). This is a deliberate availability tradeoff: if both native calls never
+settle, the newest choice remains queued until one does. A timeout does not
+cancel either call, acknowledge a paint, or promise automatic recovery from a
+permanent channel failure.
+
+A fresh workspace test at `15455293` completed four package tasks, but its
+uncached desktop task was stopped before completion; it is not a full passing
+workspace run. Earlier workspace results above are for their stated heads.

@@ -135,11 +135,17 @@ describe("usePushPillLoadingIndicator", () => {
     expect(sent()).toEqual(["text-only", "line-only"]);
   });
 
-  it("keeps the queue moving when a native push never settles", async () => {
+  it("keeps the queue moving while one native push is stalled", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finish: () => void = () => {};
     try {
-      // The first push never settles, as a hung native call would not.
-      mocks.push.mockImplementationOnce(() => new Promise<void>(() => {}));
+      // The first push remains unresolved while the timeout and next choice run.
+      mocks.push.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
 
       await act(async () => {
         root.render(<Probe isMainWindow />);
@@ -161,6 +167,11 @@ describe("usePushPillLoadingIndicator", () => {
       expect(mocks.warning).toHaveBeenCalledTimes(1);
       expect(mocks.warning.mock.calls[0][0]).toContain("timed out");
     } finally {
+      // The production queue retains a slot until the work really settles.
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+      });
       vi.useRealTimers();
     }
   });
