@@ -33,12 +33,11 @@ jobs:
     permissions:
       contents: read
     # The provider credential is deliberately absent from this job, so it is
-    # safe to run on any push and on fork pull requests. The one provider-backed
+    # safe on any push and on a pull request from a fork. The one provider-backed
     # test skips itself when GROQ_API_KEY is unset, so this job still verifies
-    # the whole secret-free integration surface.
-    if: |
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    # the whole secret-free integration surface. Restricting it to same-repo
+    # branches would leave a fork PR with no desktop integration coverage at all,
+    # because the credentialed job is main-only.
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

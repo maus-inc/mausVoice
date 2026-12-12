@@ -31,10 +31,16 @@ fi
 
 sha="${ref% *}"
 type="${ref#* }"
-if [ "$type" = "tag" ]; then
-  # An annotated tag points at a tag object; the commit is one hop further.
-  sha="$(gh api "repos/$repo/git/tags/$sha" --jq '.object.sha')"
-fi
+# A tag can point at another tag object, so dereference until the object is a
+# commit. Git allows arbitrary depth; release validation does not bound it.
+while [ "$type" = "tag" ]; do
+  if ! target="$(gh api "repos/$repo/git/tags/$sha" --jq '.object.sha + " " + .object.type' 2>"$err")"; then
+    echo "::error::Cannot dereference tag object $sha: $(cat "$err")" >&2
+    exit 1
+  fi
+  sha="${target% *}"
+  type="${target#* }"
+done
 
 if [ "$sha" != "$expected" ]; then
   echo "::error::Tag $tag already points at $sha, not the dispatch commit $expected. Refusing to publish installers under a tag that names different source." >&2

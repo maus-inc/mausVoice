@@ -71,7 +71,7 @@ change:
 | Finding | Severity | Branch | Evidence | Exploitability | Impact | Remediation | Regression test | Verification | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GROQ_API_KEY` was in a job that ran on every branch push | Critical | consolidation | `test-desktop-integration.yml` before this change: one `push` job with `GROQ_API_KEY` | Push access to any branch | Any branch could read the integration credential | Secret-free job on every push/PR; provider job gated on `refs/heads/main` inside `integration`; it rebuilds instead of consuming the other job's workspace | `scripts/ci/workflow-security-policy.test.mjs` | Local suite passes; CI pending | A repository admin can still add a secret to a PR job; the test fails that diff |
-| Secret scanner exempted `.github/workflows/` and `docs/` | High | consolidation | `gitleaks.toml` allowlist before this change | Commit to an exempt path | A credential pasted into a workflow or doc was never reported | Exemptions removed; exact-file allowlist only; live probe writes a fixture into both trees | `gitleaks-policy.test.mjs`; `secret-scan.yml` probe step | 8/8 local tests pass; probe reproduced locally | Shape allowlists still exist for public Firebase keys and `pk_live_` fixtures |
+| Secret scanner exempted `.github/workflows/` and `docs/` | High | consolidation | `gitleaks.toml` allowlist before this change | Commit to an exempt path | A credential pasted into a workflow or doc was never reported | Exemptions removed from the workflow and docs trees; `reports/` stays directory-exempt for generated review artifacts; live probe writes a fixture into both trees | `gitleaks-policy.test.mjs`; `secret-scan.yml` probe step | 8/8 local tests pass; probe reproduced locally | Shape allowlists still exist for public Firebase keys and `pk_live_` fixtures, and `reports/` is still a directory exemption |
 | Gitleaks 8.18.0, checksum fetched from the same release | Medium | consolidation | `secret-scan.yml` install step | Compromised release account | Unverified scanner binary | 8.30.1 with an in-repo SHA-256 and an exact version guard | `release-shell-contracts.test.mjs` | Local checks pass; CI pending | The pin is manual; a scheduled "latest release" check is not added |
 | Desktop build, lint, unit, docs gates were push-only | High | consolidation | `build-desktop.yml`, `lint-desktop.yml`, `test-desktop-unit.yml`, `test-docs.yml` before this change | Fork PR | A fork contribution got partial coverage | `pull_request` added; push scoped to `main`; read-only permissions; `persist-credentials: false` | `workflow-security-policy.test.mjs` | Local suite passes; CI pending | Path filters still decide which checks run; a change outside a filter is not verified by that workflow |
 | Release tag could point at a later commit | High | consolidation | `release.yml` publish job before this change | Maintainer dispatch, branch advances during build | Installers built from A published under a tag naming B | `target_commitish` set to the dispatch SHA; pre-existing tag must point at that SHA | `release-tag-verification.test.mjs` (6 cases, including tag left on the parent) | 6/6 local tests pass | A tag can still be deleted and recreated by a repository admin |
@@ -122,11 +122,16 @@ These are repository settings. A workflow file cannot perform them, and this
 branch does not change them.
 
 1. Protect `main` and `arena/0.1.6-consolidation`: require a pull request, one
-   approving review, CODEOWNERS review, up-to-date branches, and the checks
-   `Build Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop
-   Integration`, `Test Docs`, `Secret Scan`, `Fallow`, `Dependency Review`, and
-   `Verify Vendored Skills`. Disable force pushes and branch deletion. Do not
-   grant administrators an unconditional bypass.
+   approving review, CODEOWNERS review, up-to-date branches, and the
+   always-running checks `Secret Scan`, `Fallow`, `Dependency Review`,
+   `Full-diff coding standards review`, and `Body and visual evidence`. Disable
+   force pushes and branch deletion. Do not grant administrators an
+   unconditional bypass. Do not make a path-filtered workflow (`Build Desktop`,
+   `Lint Desktop`, `Test Desktop Unit`, `Test Desktop Integration`, `Test Docs`,
+   `Verify Vendored Skills`) a required check on its own: a change outside its
+   paths leaves it pending and blocks the pull request. Either keep those as
+   advisory or add one always-running aggregator job that reports their
+   conditional result.
 2. Create the `integration` environment with required reviewers and move
    `GROQ_API_KEY` to an environment secret.
 3. Create `HOMEBREW_TAP_TOKEN` scoped to `maus-inc/homebrew-mausvoice` only, and

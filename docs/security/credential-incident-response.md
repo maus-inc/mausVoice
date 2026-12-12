@@ -14,13 +14,19 @@ it escaped. Rotation is cheap; a stolen token with a window is not.
 2. If the credential is a GitHub PAT, revoke it in **Settings → Developer
    settings → Personal access tokens**, then check **Settings → Applications**
    for any OAuth app that was granted access.
-3. If the credential is an environment secret, rotate it in the environment and
-   re-run the workflow that consumes it. Environment secrets are not inherited by
-   other jobs, so a repository secret with the same name is a separate value and
-   must be rotated too.
+3. If the credential is an environment secret, rotate it in the environment.
+   Before re-running the workflow, quarantine it and remove or replace the code
+   that exposed the value; re-running the unchanged workflow can leak the
+   replacement the same way. Environment secrets are not inherited by other
+   jobs, so a repository secret with the same name is a separate value and must
+   be rotated too.
 4. If the credential signed a release, treat the release as untrusted. Delete the
    release and its tag, rotate `UPDATER_PRIVATE_KEY` and `UPDATER_PUBLIC_KEY`,
-   and publish a new signed release from a known-good commit.
+   and publish a new signed release from a known-good commit. Installed clients
+   verify against the public key built into the app, so a release signed only
+   with the replacement key fails on every client built before the rotation.
+   Ship a new app build that carries the new public key, or keep the old key
+   available for the update path, before you rely on automatic updates again.
 
 ## 2. Rotate every credential that could have been exposed
 
@@ -36,9 +42,12 @@ not only the one you found in the log:
 - `GITHUB_TOKEN` — no action needed; it expires with the job. Confirm the job
   did not have a write scope it should not have had.
 
-After rotating, search the repository and its history for the old value. The
-secret scan runs on every pull request and push; a clean scan after rotation is
-the evidence that the value is gone from the tree and from the range.
+After rotating, search the repository and its history for the old value
+directly, for example `git grep <value> $(git rev-list --all)`. A clean secret
+scan is supplementary, not proof: the scan covers the changed range, the
+working-tree check fails only on updater-key findings, and `reports/` is
+directory-exempt. A green scan can therefore coexist with an old value outside
+the range or in an exempt directory.
 
 ## 3. Remove the exposure
 
