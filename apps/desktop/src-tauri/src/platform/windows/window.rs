@@ -62,6 +62,13 @@ pub fn keep_webview_active(app_handle: &tauri::AppHandle, label: &str) {
     }
 }
 
+pub fn hide_main_window(window: &WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|err| err.to_string())?;
+    keep_webview_active(window.app_handle(), "main");
+    set_webview_keepalive(true);
+    Ok(())
+}
+
 pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
     let window_for_handle = window.clone();
     let (tx, rx) = mpsc::channel();
@@ -70,9 +77,15 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
         .run_on_main_thread(move || {
             let result = (|| -> Result<(), String> {
                 let hwnd: HWND = window_for_handle.hwnd().map_err(|err| err.to_string())?;
+                let was_minimized = window_for_handle.is_minimized().unwrap_or(false);
 
                 unsafe {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    // Only call `SW_RESTORE` when the window is minimized: in
+                    // Win32, `SW_RESTORE` on a maximized non-minimized window
+                    // unmaximizes it to its normal rect.
+                    if was_minimized {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    }
                     let _ = ShowWindow(hwnd, SW_SHOW);
                     let _ = SetForegroundWindow(hwnd);
                     let _ = SetWindowPos(
@@ -96,17 +109,51 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                     let _ = BringWindowToTop(hwnd);
                 }
 
-                if let Err(err) = window_for_handle.unminimize() {
-                    log::error!("Failed to unminimize window: {err}");
-                }
-                if let Err(err) = window_for_handle.show() {
-                    log::error!("Failed to show window: {err}");
-                }
+                let restored = crate::platform::window_surface::best_effort(
+                    "unminimize window",
+                    window_for_handle.unminimize(),
+                );
+                let shown = crate::platform::window_surface::best_effort(
+                    "show window",
+                    window_for_handle.show(),
+                );
                 if let Err(err) = window_for_handle.set_focus() {
+                    // Focus is best-effort: `SetForegroundWindow` is refused
+                    // whenever this process is not the foreground one, and a
+                    // visible unfocused window still runs its webview, so a
+                    // refused focus is not treated as a failure to surface.
                     log::error!("Failed to focus window: {err}");
                 }
 
-                Ok(())
+                // A12: Clear the WebView2 keepalive only once the window is
+                // confirmed to be on screen. `is_visible` alone is not that
+                // confirmation: a minimized window keeps the WS_VISIBLE style,
+                // so it reports visible while WebView2 is free to stop
+                // dispatching, and clearing the keepalive then freezes
+                // background JS and with it global hotkey detection. Both
+                // the surface calls and the window's own minimized state have
+                // to agree, and an unreadable state counts as minimized so
+                // the keepalive stays on. The same agreement decides what this
+                // call reports, because a window the person cannot see has not
+                // surfaced.
+                let visible = window_for_handle.is_visible().unwrap_or(false);
+                let minimized = window_for_handle.is_minimized().unwrap_or(true);
+                if restored && shown && keepalive_can_be_released(visible, minimized) {
+                    set_webview_keepalive(false);
+                } else {
+                    log::warn!(
+                        "Window not confirmed on screen; leaving the WebView2 keepalive running"
+                    );
+                }
+
+                // "Surfaced" has to mean on screen: the startup first show and
+                // the elevation decline dialog both recover from a failed one,
+                // and neither can if a logged and swallowed error reports
+                // success.
+                crate::platform::window_surface::confirm_on_screen(
+                    &window_for_handle,
+                    restored && shown && !minimized,
+                )
             })();
 
             let _ = tx.send(result);
@@ -115,6 +162,20 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
 
     rx.recv()
         .map_err(|_| "failed to surface window on main thread".to_string())?
+}
+
+/// Whether the WebView2 keepalive can be released, given the window's
+/// reported visibility and minimized state.
+///
+/// A minimized window still reports itself visible, so visibility on its own
+/// clears the keepalive for a window that is not actually on screen, which is
+/// the state WebView2 is allowed to stop rendering in. Being merely
+/// unfocused is not part of this: an unfocused window that is on screen runs
+/// its webview normally, and `SetForegroundWindow` is refused whenever this
+/// process is not the foreground one, so requiring focus would leave the
+/// keepalive running for the ordinary case.
+fn keepalive_can_be_released(is_visible: bool, is_minimized: bool) -> bool {
+    is_visible && !is_minimized
 }
 
 pub fn find_pid_by_window_title(title_substring: &str) -> Option<i32> {
@@ -155,4 +216,28 @@ pub fn find_pid_by_window_title(title_substring: &str) -> Option<i32> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keepalive_can_be_released;
+
+    #[test]
+    fn a_minimized_window_keeps_the_keepalive_running() {
+        // The regression: a minimized window reports WS_VISIBLE, so
+        // visibility on its own released the keepalive for a window that was
+        // not on screen.
+        assert!(!keepalive_can_be_released(true, true));
+    }
+
+    #[test]
+    fn a_restored_visible_window_releases_the_keepalive() {
+        assert!(keepalive_can_be_released(true, false));
+    }
+
+    #[test]
+    fn a_hidden_window_keeps_the_keepalive_running() {
+        assert!(!keepalive_can_be_released(false, false));
+        assert!(!keepalive_can_be_released(false, true));
+    }
 }

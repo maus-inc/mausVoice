@@ -1,16 +1,78 @@
-import { SendRounded } from "@mui/icons-material";
-import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
+import { ArrowDownwardRounded } from "@mui/icons-material";
+import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { sendChatMessage } from "../../actions/chat.actions";
+import { showErrorSnackbar } from "../../actions/app.actions";
+import { loadChatMessages, sendChatMessage } from "../../actions/chat.actions";
 import { useAppStore } from "../../store";
 import { getLogger } from "../../utils/log.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
+import { ChatPromptBox } from "./ChatPromptBox";
 import { ToolPermissionCard } from "./ToolPermissionCard";
 
 type ConversationLayoutProps = {
   conversationId: string;
+  compact?: boolean;
+};
+
+const MESSAGE_SKELETON_ROWS = [
+  {
+    id: "user-prompt",
+    align: "flex-end",
+    width: "42%",
+    secondLineWidth: null,
+  },
+  {
+    id: "assistant-reply",
+    align: "flex-start",
+    width: "68%",
+    secondLineWidth: "48%",
+  },
+  {
+    id: "user-followup",
+    align: "flex-end",
+    width: "36%",
+    secondLineWidth: null,
+  },
+] as const;
+
+const ConversationMessagesSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="conversation-messages-skeleton"
+      spacing={1.5}
+      sx={{ py: 2, minWidth: 0 }}
+    >
+      {MESSAGE_SKELETON_ROWS.map((row) => (
+        <Stack
+          key={row.id}
+          spacing={0.75}
+          sx={{
+            alignSelf: row.align,
+            width: row.width,
+            maxWidth: 420,
+            px: 2,
+            py: 1.25,
+            borderRadius: 2,
+            bgcolor: "action.hover",
+          }}
+        >
+          <Box sx={{ ...barSx, width: "100%", height: 12 }} />
+          {row.secondLineWidth ? (
+            <Box sx={{ ...barSx, width: row.secondLineWidth, height: 12 }} />
+          ) : null}
+        </Stack>
+      ))}
+    </Stack>
+  );
 };
 
 const AUTO_SCROLL_THRESHOLD_PX = 32;
@@ -19,23 +81,14 @@ const isNearBottom = (node: HTMLDivElement) =>
   node.scrollHeight - node.clientHeight - node.scrollTop <=
   AUTO_SCROLL_THRESHOLD_PX;
 
-export const ConversationLayout = ({
+const useStickToBottom = ({
   conversationId,
-}: ConversationLayoutProps) => {
-  const intl = useIntl();
-  const messageIds = useAppStore(
-    (s) => s.chatMessageIdsByConversationId[conversationId] ?? [],
-  );
-  const toolPermissions = useAppStore((s) => s.toolPermissionById);
-  const conversationPermissions = useMemo(
-    () =>
-      Object.values(toolPermissions).filter(
-        (p) => p.conversationId === conversationId && p.status === "pending",
-      ),
-    [toolPermissions, conversationId],
-  );
-  const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
+  messageCount,
+}: {
+  conversationId: string;
+  messageCount: number;
+}) => {
+  const [stuck, setStuck] = useState(true);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const shouldStickToBottomRef = useRef(true);
@@ -50,6 +103,7 @@ export const ConversationLayout = ({
     const node = scrollViewportRef.current;
     if (!node) return;
     shouldStickToBottomRef.current = isNearBottom(node);
+    setStuck(shouldStickToBottomRef.current);
   }, []);
 
   useEffect(() => {
@@ -62,7 +116,7 @@ export const ConversationLayout = ({
     if (shouldStickToBottomRef.current) {
       scrollToBottom();
     }
-  }, [messageIds.length, scrollToBottom]);
+  }, [messageCount, scrollToBottom]);
 
   useEffect(() => {
     const contentNode = contentRef.current;
@@ -82,21 +136,177 @@ export const ConversationLayout = ({
     return () => observer.disconnect();
   }, [conversationId, scrollToBottom]);
 
-  const handleSend = async () => {
-    const text = input.trim();
-    if (!text || sending) return;
+  return {
+    stuck,
+    scrollViewportRef,
+    contentRef,
+    handleScroll,
+    scrollToBottom,
+    pinToBottom: () => {
+      shouldStickToBottomRef.current = true;
+      setStuck(true);
+    },
+  };
+};
 
-    shouldStickToBottomRef.current = true;
-    setInput("");
+const ConversationZeroMessagesView = ({
+  conversationId,
+  messageLoadStatus,
+  intl,
+  onPrompt,
+}: {
+  conversationId: string;
+  messageLoadStatus: "idle" | "loading" | "success" | "error" | undefined;
+  intl: ReturnType<typeof useIntl>;
+  onPrompt: (text: string) => Promise<void>;
+}) => {
+  if (messageLoadStatus === "loading") {
+    return (
+      <ConversationMessagesSkeleton
+        label={intl.formatMessage({ defaultMessage: "Loading messages" })}
+      />
+    );
+  }
+
+  if (messageLoadStatus === "error") {
+    return (
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <ListLoadErrorState
+          title={<FormattedMessage defaultMessage="Couldn't load messages." />}
+          onRetry={() =>
+            void loadChatMessages(conversationId).catch(showErrorSnackbar)
+          }
+        />
+      </Box>
+    );
+  }
+
+  return (
+    <Box
+      sx={{
+        flex: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Stack sx={{ alignItems: "center", gap: 1.5, maxWidth: 420 }}>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="No messages yet" />
+        </Typography>
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ flexWrap: "wrap", justifyContent: "center" }}
+        >
+          <Chip
+            label={
+              <FormattedMessage defaultMessage="Polish my last dictation" />
+            }
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Polish my last dictation",
+                }),
+              )
+            }
+          />
+          <Chip
+            label={<FormattedMessage defaultMessage="Fix the grammar" />}
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Fix the grammar in my last dictation.",
+                }),
+              )
+            }
+          />
+          <Chip
+            label={<FormattedMessage defaultMessage="Summarize it briefly" />}
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Summarize my last dictation briefly.",
+                }),
+              )
+            }
+          />
+        </Stack>
+      </Stack>
+    </Box>
+  );
+};
+
+export const ConversationLayout = ({
+  conversationId,
+  compact = false,
+}: ConversationLayoutProps) => {
+  const intl = useIntl();
+  const messageIds = useAppStore(
+    (s) => s.chatMessageIdsByConversationId[conversationId] ?? [],
+  );
+  const messageLoadStatus = useAppStore(
+    (s) => s.chat.messageLoadStatusByConversationId?.[conversationId],
+  );
+  const latestMessage = useAppStore((s) => {
+    const ids = s.chatMessageIdsByConversationId[conversationId];
+    const latestId = ids?.[ids.length - 1];
+    return latestId ? s.chatMessageById[latestId] : undefined;
+  });
+  const toolPermissions = useAppStore((s) => s.toolPermissionById);
+  const agentRunning = useAppStore((s) => {
+    const status = s.agentStateByConversationId?.[conversationId]?.status;
+    return status === "calling-llm" || status === "processing-tools";
+  });
+  const conversationPermissions = useMemo(
+    () =>
+      Object.values(toolPermissions).filter(
+        (p) =>
+          p.conversationId === conversationId &&
+          p.status === "pending" &&
+          !p.toolCallId,
+      ),
+    [toolPermissions, conversationId],
+  );
+  const [sending, setSending] = useState(false);
+  const {
+    stuck,
+    scrollViewportRef,
+    contentRef,
+    handleScroll,
+    scrollToBottom,
+    pinToBottom,
+  } = useStickToBottom({ conversationId, messageCount: messageIds.length });
+
+  const handlePrompt = async (text: string) => {
+    if (sending) return;
+    pinToBottom();
     setSending(true);
-
     try {
       await sendChatMessage(conversationId, text);
     } catch (error) {
-      getLogger().error("Failed to send message", error);
+      getLogger().error("Failed to send message");
+      showErrorSnackbar(error);
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSent = () => {
+    pinToBottom();
   };
 
   return (
@@ -104,40 +314,35 @@ export const ConversationLayout = ({
       sx={{
         flexGrow: 1,
         minWidth: 0,
+        minHeight: 0,
         height: "100%",
         overflow: "hidden",
       }}
     >
+      <AgentLiveAnnouncer
+        agentRunning={agentRunning}
+        latestMessageId={messageIds.at(-1) ?? null}
+        latestMessageRole={latestMessage?.role ?? null}
+      />
       <FadingScrollArea
         fadeHeight={32}
         viewportRef={scrollViewportRef}
         onScroll={handleScroll}
-        sx={{ pt: 5, pb: 5, px: 2 }}
+        sx={{ pt: compact ? 1 : 5, pb: compact ? 1 : 5, px: 2 }}
       >
         <Stack
           ref={contentRef}
           sx={{ minHeight: "100%", justifyContent: "flex-end" }}
         >
           {messageIds.length === 0 ? (
-            <Box
-              sx={{
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Typography
-                variant="body2"
-                sx={{
-                  color: "text.secondary",
-                }}
-              >
-                <FormattedMessage defaultMessage="No messages yet" />
-              </Typography>
-            </Box>
+            <ConversationZeroMessagesView
+              conversationId={conversationId}
+              messageLoadStatus={messageLoadStatus}
+              intl={intl}
+              onPrompt={handlePrompt}
+            />
           ) : (
-            <Stack spacing={1.5}>
+            <Stack spacing={1.5} sx={{ minWidth: 0 }}>
               {messageIds.map((id) => (
                 <ChatMessageBubble key={id} id={id} />
               ))}
@@ -149,42 +354,30 @@ export const ConversationLayout = ({
         </Stack>
       </FadingScrollArea>
 
-      <Box sx={{ px: 2, pb: 2 }}>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            p: 1,
-            borderRadius: 1,
-            border: 1,
-            borderColor: "divider",
-          }}
-        >
-          <InputBase
-            fullWidth
-            placeholder={intl.formatMessage({
-              defaultMessage: "Type a message…",
-            })}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            sx={{ px: 1 }}
-          />
-          <IconButton
-            onClick={handleSend}
-            color="primary"
+      {!stuck && messageIds.length > 0 && (
+        <Box sx={{ display: "flex", justifyContent: "center", mt: -4 }}>
+          <Button
             size="small"
-            disabled={sending}
+            variant="contained"
+            startIcon={<ArrowDownwardRounded />}
+            onClick={() => {
+              pinToBottom();
+              scrollToBottom();
+            }}
+            sx={{ zIndex: 1 }}
           >
-            <SendRounded />
-          </IconButton>
+            <FormattedMessage defaultMessage="Back to latest" />
+          </Button>
         </Box>
+      )}
+
+      <Box sx={{ px: 2, pb: 2 }}>
+        <ChatPromptBox
+          key={conversationId}
+          conversationId={conversationId}
+          running={agentRunning}
+          onSend={handleSent}
+        />
       </Box>
     </Stack>
   );

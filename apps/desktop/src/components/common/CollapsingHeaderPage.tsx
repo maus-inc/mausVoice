@@ -1,0 +1,446 @@
+import {
+  Box,
+  Container,
+  Stack,
+  Typography,
+  type BoxProps,
+  type ContainerProps,
+  type SxProps,
+  type Theme,
+} from "@mui/material";
+import type { SystemStyleObject } from "@mui/system";
+import { collapsingHeaderDisabledQuery } from "../../styles/motion";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  COLLAPSE_ANIM_ATTR,
+  COLLAPSING_ATTR,
+  SUBTITLE_HIDDEN_ATTR,
+  INITIAL_HEADER_METRICS,
+  attachCollapsingHeader,
+  collapseSpacerExpr,
+  headerHeightExpr,
+  measureHeaderMetrics,
+  sameHeaderMetrics,
+  titleHeightExpr,
+  titleScaleRange,
+  type CollapsingHeaderHandle,
+  type HeaderMetrics,
+} from "./collapsingHeader";
+
+type BandContainerProps = Omit<ContainerProps, "children" | "sx"> & {
+  sx?: SystemStyleObject<Theme>;
+};
+
+export type CollapsingHeaderPageProps = Omit<
+  BoxProps,
+  "title" | "children" | "sx"
+> & {
+  /** The page name: an `h1` at `h4` expanded, shrunk to `h5` once collapsed. */
+  title: ReactNode;
+  /**
+   * A line under the title. Fades and scales away as the header collapses.
+   * Pass no subtitle rather than an element that renders nothing: the band
+   * is measured with whatever it is given, and an empty node still counts.
+   * The hidden measure clone mounts it a second time, so keep it to text.
+   */
+  subtitle?: ReactNode;
+  /** A control on the title row that stays put while the header collapses. */
+  action?: ReactNode;
+  subtitleSx?: SystemStyleObject<Theme>;
+  /** Props for the band's inner container. The measure clones share them. */
+  headerContainerProps?: BandContainerProps;
+  /**
+   * The pane returns to its top whenever this value changes to a non-null
+   * value. A persistent shell that swaps its page in place passes the page
+   * identity, and `null` while an anchor owns the scroll destination.
+   */
+  resetKey?: string | null;
+  /** The page body, scrolled under the band. Callers own its width and gutters. */
+  children: ReactNode;
+};
+
+const rootSx: SxProps<Theme> = {
+  position: "relative",
+  flexGrow: 1,
+  display: "flex",
+  flexDirection: "column",
+  height: "100%",
+  overflow: "hidden",
+};
+
+const titleRowSx: SxProps<Theme> = {
+  alignItems: "flex-start",
+  justifyContent: "space-between",
+};
+
+const titleTypographySx: SxProps<Theme> = {
+  fontWeight: 700,
+  display: "block",
+};
+
+const measureRootSx: SxProps<Theme> = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  width: "100%",
+  // Visibility keeps the clones out of the tab order and hit testing, but a
+  // descendant may set itself visible again, as the 3D keycap legend does.
+  // Opacity groups the whole subtree at nothing, so nothing in here paints.
+  visibility: "hidden",
+  opacity: 0,
+  pointerEvents: "none",
+  overflow: "hidden",
+};
+
+const expandedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 4 };
+const collapsedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 1 };
+/**
+ * A clone's line height in px, so a wrapped title can be read per line. A
+ * computed line height is px in every engine that draws the band; anything
+ * else, such as `normal` or a bare multiplier, is not a length to divide by.
+ */
+const lineHeightOf = (element: HTMLElement): number | undefined => {
+  const lineHeight = getComputedStyle(element).lineHeight;
+  return lineHeight.endsWith("px") ? Number.parseFloat(lineHeight) : undefined;
+};
+
+/**
+ * A page whose caption title shrinks and sticks to the top as the page
+ * scrolls under it, so the page keeps its name in view without spending the
+ * whole header on it.
+ *
+ * The page owns its scroll. A scroller that also carries other routes cannot
+ * host the band, because the band must be the first thing in the scrollport
+ * and the only sticky thing in it. The body is the caller's: list pages wrap
+ * their rows, Settings has no gutter.
+ *
+ * The visible title is the collapsed `h5`, scaled up to the `h4` size. The two
+ * header sizes come from hidden clones of the band, measured once and on
+ * resize, so the collapse never measures the element it is animating.
+ *
+ * The scroller's `scroll-padding-top` tracks the band, which keeps keyboard
+ * focus and `scrollIntoView` from parking a row underneath it.
+ *
+ * See `collapsingHeader.ts` for the scroll-to-progress mapping.
+ */
+
+/**
+ * Attaches the collapse engine to the scroller and keeps the measured band
+ * sizes in state. `resetKey` returns the pane to its top when it changes;
+ * `hasSubtitle` tells it when the subtitle mounts or leaves, so the engine
+ * can apply the hidden state to the node that is there now. Returns the refs
+ * the measure clones and the scroller take and the metrics the band's
+ * `calc()` rules are built from.
+ */
+const useCollapsingHeader = ({
+  resetKey,
+  hasSubtitle,
+}: {
+  resetKey: string | null | undefined;
+  hasSubtitle: boolean;
+}) => {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const subtitleRef = useRef<HTMLDivElement>(null);
+  const expandedHeaderMeasureRef = useRef<HTMLDivElement>(null);
+  const collapsedHeaderMeasureRef = useRef<HTMLDivElement>(null);
+  const expandedTitleMeasureRef = useRef<HTMLSpanElement>(null);
+  const collapsedTitleMeasureRef = useRef<HTMLSpanElement>(null);
+  const [headerMetrics, setHeaderMetrics] = useState<HeaderMetrics>(
+    INITIAL_HEADER_METRICS,
+  );
+  const collapseRef = useRef<CollapsingHeaderHandle | null>(null);
+  const lastMeasureGenerationRef = useRef(0);
+  const previousResetKeyRef = useRef(resetKey);
+  const hasResizeObserver = typeof ResizeObserver !== "undefined";
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const expandedHeader = expandedHeaderMeasureRef.current;
+    const collapsedHeader = collapsedHeaderMeasureRef.current;
+    const expandedTitle = expandedTitleMeasureRef.current;
+    const collapsedTitle = collapsedTitleMeasureRef.current;
+    if (
+      !scroller ||
+      !expandedHeader ||
+      !collapsedHeader ||
+      !expandedTitle ||
+      !collapsedTitle
+    ) {
+      return;
+    }
+
+    const handle = attachCollapsingHeader({
+      scroller,
+      readSubtitle: () => subtitleRef.current,
+      measureElements: [
+        expandedHeader,
+        collapsedHeader,
+        expandedTitle,
+        collapsedTitle,
+      ],
+      readMetrics: () =>
+        measureHeaderMetrics({
+          expandedHeader: expandedHeader.getBoundingClientRect().height,
+          collapsedHeader: collapsedHeader.getBoundingClientRect().height,
+          expandedTitle: expandedTitle.getBoundingClientRect().height,
+          collapsedTitle: collapsedTitle.getBoundingClientRect().height,
+          expandedTitleLineHeight: lineHeightOf(expandedTitle),
+          collapsedTitleLineHeight: lineHeightOf(collapsedTitle),
+        }),
+      onMetrics: (next) => {
+        setHeaderMetrics((current) =>
+          sameHeaderMetrics(current, next) ? current : next,
+        );
+      },
+    });
+    collapseRef.current = handle;
+    return () => {
+      handle.disconnect();
+      if (collapseRef.current === handle) {
+        collapseRef.current = null;
+      }
+    };
+  }, []);
+
+  // No ResizeObserver: re-measure after commits that attach did not already
+  // measure (prop/content changes). Skip if attach or a window-resize
+  // listener just ran measure — otherwise mount and resize double-read.
+  useLayoutEffect(() => {
+    if (hasResizeObserver) {
+      return;
+    }
+    const handle = collapseRef.current;
+    if (!handle) {
+      return;
+    }
+    if (handle.generation === lastMeasureGenerationRef.current) {
+      handle.refresh();
+    }
+    lastMeasureGenerationRef.current = handle.generation;
+  });
+
+  // The subtitle is rendered conditionally, so a commit can mount or replace
+  // it while the band is collapsed, with no scroll to follow and let the
+  // engine see the new node. Re-apply the state it mounts into.
+  useLayoutEffect(() => {
+    collapseRef.current?.syncSubtitle();
+  }, [hasSubtitle]);
+
+  useLayoutEffect(() => {
+    const previous = previousResetKeyRef.current;
+    previousResetKeyRef.current = resetKey;
+    if (resetKey === null || resetKey === previous) {
+      return;
+    }
+    if (scrollerRef.current) {
+      scrollerRef.current.scrollTop = 0;
+    }
+  }, [resetKey]);
+
+  return {
+    refs: {
+      scroller: scrollerRef,
+      subtitle: subtitleRef,
+      expandedHeader: expandedHeaderMeasureRef,
+      collapsedHeader: collapsedHeaderMeasureRef,
+      expandedTitle: expandedTitleMeasureRef,
+      collapsedTitle: collapsedTitleMeasureRef,
+    },
+    metrics: headerMetrics,
+  };
+};
+
+export function CollapsingHeaderPage({
+  title,
+  subtitle,
+  action,
+  subtitleSx,
+  headerContainerProps,
+  resetKey,
+  children,
+  ...rootProps
+}: CollapsingHeaderPageProps) {
+  // One rule for whether a subtitle is mounted, read by the hook that syncs
+  // it and by the two places that render it, so they can never disagree.
+  const hasSubtitle = Boolean(subtitle);
+  const { refs, metrics } = useCollapsingHeader({ resetKey, hasSubtitle });
+
+  const scaleRange = titleScaleRange(metrics.titleScale);
+  const headerHeight = headerHeightExpr(metrics);
+  const titleHeight = titleHeightExpr(metrics);
+  const collapseSpacer = collapseSpacerExpr(metrics.collapseDistance);
+  // MUI's Container defaults to `lg`; the list pages this shell came from
+  // centre their header at `sm`, so that stays the default.
+  const { sx: headerContainerSx, ...headerContainerRest } =
+    headerContainerProps ?? {};
+  const bandContainerProps: Omit<ContainerProps, "children" | "sx"> = {
+    maxWidth: "sm",
+    ...headerContainerRest,
+  };
+  const expandedBandSx = { ...expandedBandPadding, ...headerContainerSx };
+  const collapsedBandSx = { ...collapsedBandPadding, ...headerContainerSx };
+
+  return (
+    <Box {...rootProps} data-collapsing-header-page="" sx={rootSx}>
+      <Box
+        ref={refs.scroller}
+        data-collapsing-header-scroller=""
+        sx={{
+          "--p": 0,
+          // A tall expanded header can cover every focused row in a short
+          // window. In that case, let it scroll away instead of shrinking
+          // and sticking over the page.
+          [`@media ${collapsingHeaderDisabledQuery}`]: {
+            "--p": "0 !important",
+            scrollPaddingTop: 0,
+            // A fixed inset can exceed the scrollport when a tip is shown.
+            scrollPaddingBottom: "min(80px, 50%)",
+          },
+          flex: 1,
+          overflowY: "auto",
+          overflowX: "hidden",
+          overscrollBehavior: "contain",
+          // Focus scrolling and scrollIntoView stop below the band at every
+          // collapse state, the same expression the band's height uses.
+          scrollPaddingTop: headerHeight,
+          [`&[${COLLAPSING_ATTR}]`]: {
+            overflowAnchor: "none",
+          },
+          [`&[${COLLAPSING_ATTR}] [${COLLAPSE_ANIM_ATTR}]`]: {
+            willChange: "transform, opacity",
+          },
+          // Clipped and transparent is not the same as gone: the engine marks
+          // the subtitle inert at the same threshold, and this takes it out
+          // of the pointer, so nothing invisible can be clicked. The
+          // descendant combinator survives only in the universal form here.
+          [`&[${SUBTITLE_HIDDEN_ATTR}] *`]: {
+            "&[data-subtitle], &[data-subtitle] *": {
+              pointerEvents: "none",
+            },
+          },
+        }}
+      >
+        <Box
+          sx={(theme) => ({
+            // The page canvas is `level0`, so the sticky band must sit on the
+            // same tier or it reads as an off-colour seam over the page.
+            backgroundColor:
+              theme.vars?.palette.level0 ?? theme.palette.background.default,
+            position: "sticky",
+            [`@media ${collapsingHeaderDisabledQuery}`]: {
+              position: "relative",
+            },
+            top: 0,
+            zIndex: theme.zIndex.appBar,
+            height: headerHeight,
+            overflow: "hidden",
+            overflowAnchor: "none",
+          })}
+        >
+          <Container {...bandContainerProps} sx={expandedBandSx}>
+            <Stack spacing={1.5}>
+              <Stack direction="row" spacing={2} sx={titleRowSx}>
+                <Box sx={{ height: titleHeight, flex: 1, minWidth: 0 }}>
+                  <Typography
+                    component="h1"
+                    variant="h5"
+                    {...{ [COLLAPSE_ANIM_ATTR]: "" }}
+                    sx={{
+                      ...titleTypographySx,
+                      transformOrigin: "top left",
+                      transform: `scale(calc(1 + ${scaleRange} * (1 - var(--p, 0))))`,
+                    }}
+                  >
+                    {title}
+                  </Typography>
+                </Box>
+                {action}
+              </Stack>
+              {hasSubtitle ? (
+                <Typography
+                  ref={refs.subtitle}
+                  data-subtitle=""
+                  variant="subtitle1"
+                  component="div"
+                  {...{ [COLLAPSE_ANIM_ATTR]: "" }}
+                  sx={{
+                    color: "text.secondary",
+                    ...subtitleSx,
+                    opacity: "clamp(0, calc(1 - var(--p, 0) * 2), 1)",
+                    transformOrigin: "top left",
+                    transform:
+                      "scale(calc(1 - 0.1 * var(--p, 0))) translateY(calc(-4px * var(--p, 0)))",
+                  }}
+                >
+                  {subtitle}
+                </Typography>
+              ) : null}
+            </Stack>
+          </Container>
+        </Box>
+        {children}
+        {collapseSpacer ? (
+          <Box
+            aria-hidden
+            // Grows by the same amount the sticky header shrinks so
+            // scrollHeight stays constant. Without this, mid-collapse
+            // scrollTop is re-clamped and --p oscillates.
+            sx={{
+              height: collapseSpacer,
+              flexShrink: 0,
+              pointerEvents: "none",
+              overflowAnchor: "none",
+            }}
+          />
+        ) : null}
+      </Box>
+      <Box aria-hidden sx={measureRootSx}>
+        <Container
+          {...bandContainerProps}
+          ref={refs.expandedHeader}
+          sx={expandedBandSx}
+        >
+          <Stack spacing={1.5}>
+            <Stack direction="row" spacing={2} sx={titleRowSx}>
+              <Typography
+                component="span"
+                ref={refs.expandedTitle}
+                variant="h4"
+                sx={titleTypographySx}
+              >
+                {title}
+              </Typography>
+              {action}
+            </Stack>
+            {hasSubtitle ? (
+              <Typography
+                variant="subtitle1"
+                component="div"
+                sx={{ color: "text.secondary", ...subtitleSx }}
+              >
+                {subtitle}
+              </Typography>
+            ) : null}
+          </Stack>
+        </Container>
+        <Container
+          {...bandContainerProps}
+          ref={refs.collapsedHeader}
+          sx={collapsedBandSx}
+        >
+          <Stack direction="row" spacing={2} sx={titleRowSx}>
+            <Typography
+              component="span"
+              ref={refs.collapsedTitle}
+              variant="h5"
+              sx={titleTypographySx}
+            >
+              {title}
+            </Typography>
+            {action}
+          </Stack>
+        </Container>
+      </Box>
+    </Box>
+  );
+}

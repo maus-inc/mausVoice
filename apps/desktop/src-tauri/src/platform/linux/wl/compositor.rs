@@ -88,8 +88,10 @@ fn trigger_script_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir.join("trigger-hotkey.sh"))
 }
 
+static XDG_CURRENT_DESKTOP: &str = "XDG_CURRENT_DESKTOP";
+
 fn detect_compositor() -> Compositor {
-    if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
+    if let Ok(desktop) = std::env::var(XDG_CURRENT_DESKTOP) {
         let lower = desktop.to_lowercase();
         if lower.contains("gnome") {
             return Compositor::Gnome;
@@ -131,7 +133,7 @@ fn detect_compositor() -> Compositor {
         }
     }
 
-    Compositor::Unknown(std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+    Compositor::Unknown(std::env::var(XDG_CURRENT_DESKTOP).unwrap_or_default())
 }
 
 pub fn sync_compositor_hotkeys(
@@ -139,7 +141,7 @@ pub fn sync_compositor_hotkeys(
     bindings: &[CompositorBinding],
 ) -> Result<(), String> {
     let script_path = trigger_script_path(app)?;
-    if !script_path.exists() {
+    if !bindings.is_empty() && !script_path.exists() {
         return Err("Trigger script not deployed yet".into());
     }
 
@@ -159,15 +161,38 @@ pub fn sync_compositor_hotkeys(
 
 // --- Key translation ---
 
+fn is_super_modifier(lower: &str) -> bool {
+    let n = lower.len();
+    n >= 4
+        && ((lower.starts_with("super") || lower.starts_with("meta")) && n >= 5
+            || lower.starts_with("os")
+            || lower.starts_with("win"))
+}
+
+fn is_ctrl_modifier(lower: &str) -> bool {
+    let n = lower.len();
+    lower.starts_with("control") && n >= 7
+}
+
+fn is_shift_modifier(lower: &str) -> bool {
+    let n = lower.len();
+    lower.starts_with("shift") && n >= 5
+}
+
+fn is_alt_modifier(lower: &str) -> bool {
+    let n = lower.len();
+    (lower.starts_with("alt") && n >= 3) || (lower.starts_with("option") && n >= 6)
+}
+
 fn classify_key(key: &str) -> Option<(&'static str, bool)> {
     let lower = key.to_lowercase();
-    if lower.starts_with("meta") {
+    if is_super_modifier(&lower) {
         Some(("super", true))
-    } else if lower.starts_with("control") {
+    } else if is_ctrl_modifier(&lower) {
         Some(("ctrl", true))
-    } else if lower.starts_with("shift") {
+    } else if is_shift_modifier(&lower) {
         Some(("shift", true))
-    } else if lower.starts_with("alt") || lower.starts_with("option") {
+    } else if is_alt_modifier(&lower) {
         Some(("alt", true))
     } else {
         None
@@ -186,8 +211,8 @@ fn extract_non_modifier_key(key: &str) -> String {
 }
 
 fn keys_to_gnome_binding(keys: &[String]) -> String {
-    let mut modifiers = Vec::new();
-    let mut non_mod = String::new();
+    let mut modifiers = Vec::default();
+    let mut non_mod = String::default();
 
     for key in keys {
         if let Some((name, _)) = classify_key(key) {
@@ -233,8 +258,8 @@ fn keys_to_sway_binding(keys: &[String]) -> String {
 }
 
 fn keys_to_hyprland_binding(keys: &[String]) -> (String, String) {
-    let mut modifiers = Vec::new();
-    let mut non_mod = String::new();
+    let mut modifiers = Vec::default();
+    let mut non_mod = String::default();
 
     for key in keys {
         if let Some((name, _)) = classify_key(key) {
@@ -498,8 +523,8 @@ fn sync_hyprland(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(
 const KDE_DESKTOP_PREFIX: &str = "mausvoice-hotkey-";
 
 fn keys_to_kde_binding(keys: &[String]) -> String {
-    let mut modifiers = Vec::new();
-    let mut non_mod = String::new();
+    let mut modifiers = Vec::default();
+    let mut non_mod = String::default();
 
     for key in keys {
         if let Some((name, _)) = classify_key(key) {
@@ -693,8 +718,8 @@ fn cosmic_shortcuts_file() -> PathBuf {
 }
 
 fn keys_to_cosmic_binding(keys: &[String]) -> (Vec<String>, String) {
-    let mut modifiers: Vec<String> = Vec::new();
-    let mut non_mod = String::new();
+    let mut modifiers: Vec<String> = Vec::default();
+    let mut non_mod = String::default();
 
     for key in keys {
         if let Some((name, _)) = classify_key(key) {
@@ -766,23 +791,31 @@ fn split_cosmic_entries(body: &str) -> Vec<String> {
 }
 
 fn sync_cosmic(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
-    let shortcut_file = cosmic_shortcuts_file();
+    sync_cosmic_at(&cosmic_shortcuts_file(), script_path, bindings)
+}
+
+fn sync_cosmic_at(
+    shortcut_file: &Path,
+    script_path: &Path,
+    bindings: &[CompositorBinding],
+) -> Result<(), String> {
     let parent = shortcut_file
         .parent()
         .ok_or("Invalid cosmic shortcut path")?;
     fs::create_dir_all(parent)
         .map_err(|err| format!("Failed to create cosmic shortcut dir: {err}"))?;
 
-    let preserved: Vec<String> = if shortcut_file.exists() {
-        let content = fs::read_to_string(&shortcut_file).unwrap_or_default();
-        let trimmed = content.trim();
-        let body = trimmed.trim_start_matches('{').trim_end_matches('}');
-        split_cosmic_entries(body)
-            .into_iter()
-            .filter(|e| !e.contains(MAUSVOICE_COSMIC_MARKER))
-            .collect()
-    } else {
-        Vec::new()
+    let preserved: Vec<String> = match fs::read_to_string(shortcut_file) {
+        Ok(content) => {
+            let trimmed = content.trim();
+            let body = trimmed.trim_start_matches('{').trim_end_matches('}');
+            split_cosmic_entries(body)
+                .into_iter()
+                .filter(|e| !e.contains(MAUSVOICE_COSMIC_MARKER))
+                .collect()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("Failed to read cosmic shortcuts: {error}")),
     };
 
     let mut all_entries = preserved;
@@ -822,29 +855,222 @@ fn sync_cosmic(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(),
         format!("{{\n{body},\n}}\n")
     };
 
-    fs::write(&shortcut_file, &content)
+    fs::write(shortcut_file, &content)
         .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
 
     log::info!("Synced {synced} Cosmic compositor hotkeys");
     Ok(())
 }
 
+static XDG_DATA_HOME: &str = "XDG_DATA_HOME";
+static XDG_CONFIG_HOME: &str = "XDG_CONFIG_HOME";
+static HOME: &str = "HOME";
+
 fn data_home() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+    if let Ok(xdg) = std::env::var(XDG_DATA_HOME) {
         return PathBuf::from(xdg);
     }
-    if let Ok(home) = std::env::var("HOME") {
+    if let Ok(home) = std::env::var(HOME) {
         return PathBuf::from(home).join(".local/share");
     }
-    PathBuf::from("/tmp")
+    std::env::temp_dir()
 }
 
 fn config_home() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+    if let Ok(xdg) = std::env::var(XDG_CONFIG_HOME) {
         return PathBuf::from(xdg);
     }
-    if let Ok(home) = std::env::var("HOME") {
+    if let Ok(home) = std::env::var(HOME) {
         return PathBuf::from(home).join(".config");
     }
-    PathBuf::from("/tmp")
+    std::env::temp_dir()
+}
+
+#[cfg(test)]
+mod classify_key_tests {
+    use super::classify_key;
+
+    #[test]
+    fn maps_meta_prefix_to_super() {
+        assert_eq!(classify_key("MetaLeft"), Some(("super", true)));
+        assert_eq!(classify_key("MetaRight"), Some(("super", true)));
+        assert_eq!(classify_key("MetaL"), Some(("super", true)));
+    }
+
+    #[test]
+    fn maps_os_prefix_to_super() {
+        assert_eq!(classify_key("OSLeft"), Some(("super", true)));
+        assert_eq!(classify_key("OSRight"), Some(("super", true)));
+    }
+
+    #[test]
+    fn maps_super_prefix_to_super() {
+        assert_eq!(classify_key("SuperL"), Some(("super", true)));
+        assert_eq!(classify_key("SuperLeft"), Some(("super", true)));
+    }
+
+    #[test]
+    fn maps_win_prefix_to_super() {
+        assert_eq!(classify_key("WinL"), Some(("super", true)));
+        assert_eq!(classify_key("WinLeft"), Some(("super", true)));
+    }
+
+    #[test]
+    fn is_case_insensitive() {
+        assert_eq!(classify_key("metaleft"), Some(("super", true)));
+        assert_eq!(classify_key("OSLEFT"), Some(("super", true)));
+        assert_eq!(classify_key("SuPeR"), Some(("super", true)));
+    }
+
+    #[test]
+    fn maps_other_modifiers() {
+        assert_eq!(classify_key("ControlLeft"), Some(("ctrl", true)));
+        assert_eq!(classify_key("ShiftRight"), Some(("shift", true)));
+        assert_eq!(classify_key("AltLeft"), Some(("alt", true)));
+        assert_eq!(classify_key("Option"), Some(("alt", true)));
+    }
+
+    #[test]
+    fn returns_none_for_non_modifier() {
+        assert_eq!(classify_key("KeyA"), None);
+        assert_eq!(classify_key("Escape"), None);
+        assert_eq!(classify_key("Digit1"), None);
+    }
+
+    #[test]
+    fn does_not_match_oem_like_keys() {
+        assert_eq!(classify_key("oem102"), None);
+        assert_eq!(classify_key("oem1"), None);
+        assert_eq!(classify_key("o"), None);
+        assert_eq!(classify_key("ordinary"), None);
+        assert_eq!(classify_key("ose"), None);
+    }
+}
+
+#[cfg(test)]
+mod compositor_config_tests {
+    use super::sync_cosmic_at;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "mausvoice-cosmic-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&path).expect("create isolated COSMIC shortcut directory");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn shortcut_file(root: &ScratchDir) -> PathBuf {
+        root.path()
+            .join("cosmic")
+            .join("com.system76.CosmicSettings.Shortcuts")
+            .join("v1")
+            .join("custom")
+    }
+
+    #[test]
+    fn missing_cosmic_file_is_created_for_an_empty_binding_set() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+
+        sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect("missing user config is an empty starting point");
+
+        assert_eq!(fs::read_to_string(file).unwrap(), "{}\n");
+    }
+
+    #[test]
+    fn read_failure_returns_before_writing_over_the_cosmic_shortcut_path() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(&file).expect("make the existing path unreadable as a file");
+        let sentinel = file.join("unrelated-shortcut");
+        fs::write(&sentinel, "keep this user data").unwrap();
+
+        let error = sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect_err("an existing path that cannot be read must not be treated as empty");
+
+        assert!(
+            error.starts_with("Failed to read cosmic shortcuts:"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(sentinel).unwrap(), "keep this user data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_only_cosmic_file_is_not_truncated_when_its_contents_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = "unrelated shortcut config";
+        fs::write(&file, original).unwrap();
+
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_mode(0o200);
+        fs::set_permissions(&file, permissions).unwrap();
+        if fs::read_to_string(&file).is_ok() {
+            // Root can bypass mode bits. The directory-path test above still
+            // exercises a read error in that environment.
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(&file, permissions).unwrap();
+            return;
+        }
+
+        let result = sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[]);
+
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_mode(0o600);
+        fs::set_permissions(&file, permissions).unwrap();
+
+        let error = result.expect_err("unreadable existing data must not be treated as empty");
+        assert!(
+            error.starts_with("Failed to read cosmic shortcuts:"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), original);
+    }
+
+    #[test]
+    fn empty_sync_removes_only_mausvoice_entries_from_a_readable_cosmic_file() {
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            r#"{(modifiers: [Ctrl], key: "A", description: Some("User shortcut")): Spawn("user-command"), (modifiers: [Ctrl], key: "B", description: Some("mausVoice dictate")): Spawn("mausvoice-trigger")}"#,
+        )
+        .unwrap();
+
+        sync_cosmic_at(&file, Path::new("/unused/trigger-hotkey.sh"), &[])
+            .expect("a readable file can be filtered while clearing mausVoice bindings");
+
+        let saved = fs::read_to_string(file).unwrap();
+        assert!(saved.contains("User shortcut"));
+        assert!(saved.contains("user-command"));
+        assert!(!saved.contains("mausVoice dictate"));
+        assert!(!saved.contains("mausvoice-trigger"));
+    }
 }

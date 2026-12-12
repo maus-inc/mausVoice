@@ -7,6 +7,8 @@ sidebar:
 
 Current public artifacts are intentionally unsigned and are not notarized. macOS therefore requires an explicit first-open confirmation even when the download is valid.
 
+Releases need macOS 13.4 or newer. The bundled ONNX Runtime is built against that version, so an older system cannot load the local transcription engine. One universal disk image covers both Apple Silicon and Intel, and macOS picks the matching slice when the app launches.
+
 ## Disk image
 
 1. Open the latest [mausVoice release](https://github.com/maus-inc/mausVoice/releases) and download the macOS `.dmg`.
@@ -18,7 +20,7 @@ A warning by itself does not establish whether a file is safe. Verify that the d
 
 ## Homebrew cask
 
-The release workflow also updates a Homebrew cask after publishing a normal release:
+The release workflow updates a Homebrew cask only after a stable release. It validates the cask with Homebrew on macOS and verifies the published DMG checksum before it pushes to `maus-inc/homebrew-mausvoice`. Prereleases never reach the tap.
 
 ```bash
 brew tap maus-inc/mausvoice
@@ -29,6 +31,12 @@ Upgrade it later with:
 
 ```bash
 brew upgrade --cask mausvoice-desktop
+```
+
+Check the stable version the tap can see with:
+
+```bash
+brew livecheck --cask mausvoice-desktop
 ```
 
 If macOS permissions were denied, open **System Settings → Privacy & Security** and review Microphone and Accessibility/Input Monitoring access for mausVoice. Permission labels can differ between macOS versions. Restart mausVoice after changing them so the native event tap and recorder are recreated.

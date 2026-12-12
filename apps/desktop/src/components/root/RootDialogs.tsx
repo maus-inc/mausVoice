@@ -3,14 +3,13 @@ import { AIPostProcessingDialog } from "../settings/AIPostProcessingDialog";
 import { AITranscriptionDialog } from "../settings/AITranscriptionDialog";
 import { AppKeybindingsDialog } from "../settings/AppKeybindingsDialog";
 import { AudioDialog } from "../settings/AudioDialog";
-import { ClearLocalDataDialog } from "../settings/ClearLocalDataDialog";
+import { ChangePasswordDialog } from "../settings/ChangePasswordDialog";
 import { DeleteAccountDialog } from "../settings/DeleteAccountDialog";
 import { DictationLanguageDialog } from "../settings/DictationLanguageDialog";
+import { StyleHotkeysDialog } from "../settings/StyleHotkeysDialog";
 import { DiagnosticsDialog } from "../settings/DiagnosticsDialog";
-import { ElevationDeclinedDialog } from "./ElevationDeclinedDialog";
 import { MicrophoneDialog } from "../settings/MicrophoneDialog";
 import { MultiDeviceDialog } from "../settings/MultiDeviceDialog";
-import { MoreSettingsDialog } from "../settings/MoreSettingsDialog";
 import { ProfileDialog } from "../settings/ProfileDialog";
 import { ShortcutsDialog } from "../settings/ShortcutsDialog";
 import { ToneEditorDialog } from "../tones/ToneEditorDialog";
@@ -28,14 +27,13 @@ export const RootDialogs = () => {
       <MicrophoneDialog />
       <AudioDialog />
       <ShortcutsDialog />
-      <ClearLocalDataDialog />
       <DeleteAccountDialog />
-      <MoreSettingsDialog />
+      <ChangePasswordDialog />
       <MultiDeviceDialog />
       <DictationLanguageDialog />
+      <StyleHotkeysDialog />
       <AppKeybindingsDialog />
       <DiagnosticsDialog />
-      <ElevationDeclinedDialog />
     </>
   );
 };

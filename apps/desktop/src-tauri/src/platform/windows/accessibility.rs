@@ -1,10 +1,12 @@
 use crate::commands::{
     AccessibilityDumpResult, FieldValueRequest, FieldValueResult, ScreenContextInfo, TextFieldInfo,
 };
+use crate::platform::uia_text_field::{text_field_error_disposition, TextFieldErrorDisposition};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use windows::core::{Interface, BSTR};
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
@@ -28,6 +30,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId, UIA_TreeControlTypeId,
     UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
 
 // ---------------------------------------------------------------------------
 // Dedicated STA thread for all UIA work.
@@ -121,10 +124,17 @@ fn empty_text_field_info() -> TextFieldInfo {
 pub fn get_text_field_info() -> TextFieldInfo {
     run_on_uia_thread(|| match try_get_text_field_info() {
         Ok(info) => info,
-        Err(e) => {
-            log::error!("Error getting text field info: {:?}", e);
-            empty_text_field_info()
-        }
+        // A missing focus target, or a control that does not support
+        // TextPattern, is a normal empty-metadata result and stays unlogged.
+        // The classification is shared with its tests so the branch that logs
+        // is the branch those tests cover.
+        Err(error) => match text_field_error_disposition(error.code().0) {
+            TextFieldErrorDisposition::EmptyMetadata => empty_text_field_info(),
+            TextFieldErrorDisposition::UnexpectedFailure => {
+                log::error!("Error getting text field info: {error:?}");
+                empty_text_field_info()
+            }
+        },
     })
 }
 
@@ -220,7 +230,7 @@ pub fn get_screen_context() -> ScreenContextInfo {
     run_on_uia_thread(|| match try_get_screen_context() {
         Ok(info) => info,
         Err(e) => {
-            log::error!("Error getting screen context: {:?}", e);
+            log::error!("Error getting screen context: {e:?}");
             ScreenContextInfo {
                 screen_context: None,
             }
@@ -237,7 +247,7 @@ pub fn gather_accessibility_dump() -> AccessibilityDumpResult {
     run_on_uia_thread(|| match try_gather_accessibility_dump() {
         Ok(result) => result,
         Err(e) => {
-            log::error!("Error gathering accessibility dump: {:?}", e);
+            log::error!("Error gathering accessibility dump: {e:?}");
             AccessibilityDumpResult {
                 dump: None,
                 window_title: None,
@@ -279,14 +289,14 @@ fn try_gather_accessibility_dump() -> Result<AccessibilityDumpResult, windows::c
         // Build window header line
         let mut header = format!("[Window] \"{}\"", window_title.as_deref().unwrap_or(""));
         if pid > 0 {
-            header.push_str(&format!(" (pid={})", pid));
+            header.push_str(&format!(" (pid={pid})"));
         }
         if let Some(ref name) = process_name {
-            header.push_str(&format!(" process={}", name));
+            header.push_str(&format!(" process={name}"));
         }
         let framework = get_string_property(&window_element, UIA_FrameworkIdPropertyId);
         if let Some(ref fw) = framework {
-            header.push_str(&format!(" framework={}", fw));
+            header.push_str(&format!(" framework={fw}"));
             if fw == "Java" || fw == "JavaFX" {
                 is_java_app = true;
             }
@@ -307,9 +317,7 @@ fn try_gather_accessibility_dump() -> Result<AccessibilityDumpResult, windows::c
         // Java app with few UIA elements: fall back to direct JAB DLL interop
         if is_java_app && element_count < 10 {
             log::info!(
-                "Java process detected with only {} UIA elements, trying direct JAB API",
-                element_count
-            );
+                "Java process detected with only {element_count} UIA elements, trying direct JAB API");
             if let Some((jab_dump, jab_count)) = super::jab::gather_jab_dump(hwnd) {
                 return Ok(AccessibilityDumpResult {
                     dump: Some(format!(
@@ -434,18 +442,18 @@ unsafe fn format_dump_element(
 
     // Build the line: [Type] "Name"
     let display_name = name.as_deref().unwrap_or("");
-    let mut line = format!("{}[{}] \"{}\"", indent, type_name, display_name);
+    let mut line = format!("{indent}[{type_name}] \"{display_name}\"");
 
     // Append value (truncated if long)
     if let Some(ref v) = value {
         let v = v.trim();
         if !v.is_empty() {
-            let display = if v.len() > 100 {
-                format!("{}...", &v[..100])
-            } else {
-                v.to_string()
-            };
-            line.push_str(&format!(" value=\"{}\"", display));
+            // `v` is already `&str` after `trim()`, so borrowing it again is a
+            // `&&str` and clippy's `needless_borrow` rejects it under the gate's
+            // `-D warnings`. This file is `cfg(windows)`, so a Linux clippy run
+            // never compiles it and cannot see this class of error.
+            let display = crate::utils::truncate_display(v, 100, "...");
+            line.push_str(&format!(" value=\"{display}\""));
         }
     }
 
@@ -459,23 +467,23 @@ unsafe fn format_dump_element(
     }
     if let Some(ref id) = automation_id {
         if !id.is_empty() {
-            annotations.push(format!("id={}", id));
+            annotations.push(format!("id={id}"));
         }
     }
     if let Some(ref cls) = class_name {
         if !cls.is_empty() {
-            annotations.push(format!("class={}", cls));
+            annotations.push(format!("class={cls}"));
         }
     }
     if let Some(ref fw) = framework_id {
         if !fw.is_empty() {
-            annotations.push(format!("framework={}", fw));
+            annotations.push(format!("framework={fw}"));
         }
     }
     if let Some(ref ht) = help_text {
         let ht = ht.trim();
         if !ht.is_empty() && ht.len() < 200 {
-            annotations.push(format!("help=\"{}\"", ht));
+            annotations.push(format!("help=\"{ht}\""));
         }
     }
 
@@ -535,7 +543,7 @@ unsafe fn gather_context_outward(
             if let Some(name) = get_element_name(&parent) {
                 let t = name.trim();
                 if !t.is_empty() {
-                    texts.push(format!("[Window: {}]", t));
+                    texts.push(format!("[Window: {t}]"));
                 }
             }
             break;
@@ -672,14 +680,19 @@ unsafe fn extract_text_from_element(
     Ok(texts)
 }
 
-fn get_control_type(element: &IUIAutomationElement) -> i32 {
+fn try_get_control_type(element: &IUIAutomationElement) -> windows::core::Result<i32> {
     unsafe {
-        element
-            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
-            .ok()
-            .map(|v| v.Anonymous.Anonymous.Anonymous.lVal)
-            .unwrap_or(0)
+        Ok(element
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)?
+            .Anonymous
+            .Anonymous
+            .Anonymous
+            .lVal)
     }
+}
+
+fn get_control_type(element: &IUIAutomationElement) -> i32 {
+    try_get_control_type(element).unwrap_or(0)
 }
 
 fn get_element_name(element: &IUIAutomationElement) -> Option<String> {
@@ -914,7 +927,7 @@ unsafe fn find_matching_child(
     if idx < count {
         return children
             .GetElement(idx)
-            .map_err(|e| format!("Fallback index {} failed: {e}", idx));
+            .map_err(|e| format!("Fallback index {idx} failed: {e}"));
     }
 
     Err("No matching child found for fingerprint".to_string())
@@ -1021,19 +1034,13 @@ unsafe fn resolve_element_by_subtree_search(
         if let Some(actual_name) = get_element_name(&found) {
             if &actual_name != expected_name {
                 log::debug!(
-                    "Subtree search: AutomationId matched but Name differs ('{}' vs '{}')",
-                    actual_name,
-                    expected_name
-                );
+                    "Subtree search: AutomationId matched but Name differs ('{actual_name}' vs '{expected_name}')");
                 // Still return it — AutomationId is more stable than Name
             }
         }
     }
 
-    log::info!(
-        "Subtree search resolved element via AutomationId='{}'",
-        auto_id
-    );
+    log::info!("Subtree search resolved element via AutomationId='{auto_id}'");
     Ok(found)
 }
 
@@ -1074,7 +1081,7 @@ pub fn get_focused_field_info() -> Option<crate::commands::AccessibilityFieldInf
     run_on_uia_thread(|| match try_get_focused_field_info() {
         Ok(info) => info,
         Err(e) => {
-            log::error!("Error getting focused field info: {:?}", e);
+            log::error!("Error getting focused field info: {e:?}");
             None
         }
     })
@@ -1895,11 +1902,7 @@ pub fn resolve_app_pids(
         log::warn!("resolve_app_pids: empty identity, returning no matches");
         return Vec::new();
     }
-    log::info!(
-        "resolve_app_pids: searching for path={:?} name={:?}",
-        expected_path,
-        expected_name
-    );
+    log::info!("resolve_app_pids: searching for path={expected_path:?} name={expected_name:?}");
 
     let mut pid_buf = vec![0u32; 4096];
     let mut bytes_returned: u32 = 0;
@@ -1916,7 +1919,7 @@ pub fn resolve_app_pids(
     }
     let pid_count = bytes_returned as usize / std::mem::size_of::<u32>();
     pid_buf.truncate(pid_count);
-    log::info!("resolve_app_pids: enumerated {} PIDs", pid_count);
+    log::info!("resolve_app_pids: enumerated {pid_count} PIDs");
 
     let titles_by_pid = enumerate_visible_window_titles();
 
@@ -2098,6 +2101,65 @@ pub fn check_focused_paste_target() -> crate::commands::PasteTargetState {
         Ok(false) => PasteTargetState::NotEditable,
         Err(_) => PasteTargetState::Unknown,
     }
+}
+
+pub(crate) fn check_typing_tip_target_eligibility(
+) -> crate::platform::typing_tip::TypingTipTargetEligibility {
+    use crate::platform::typing_tip::{classify_windows_focus, WindowsFocusMetadata};
+
+    let fg = super::input::get_foreground_window_target_info();
+    let fg_hwnd = fg.hwnd;
+    let uia_probe = run_on_uia_thread(move || {
+        with_automation(|automation| unsafe {
+            let focused = automation.GetFocusedElement()?;
+            // The queued closure runs after the foreground snapshot above, so
+            // prove the focused element still belongs to that window before
+            // its title and process metadata are trusted together.
+            let focused_hwnd = focused.CurrentNativeWindowHandle()?;
+            let focused_root = GetAncestor(focused_hwnd, GA_ROOT);
+            let focused_root = if focused_root.0.is_null() {
+                focused_hwnd
+            } else {
+                focused_root
+            };
+            if Some(focused_root.0 as isize) != fg_hwnd {
+                return Err(windows::core::Error::new(
+                    E_FAIL,
+                    "foreground window changed during the typing tip probe",
+                ));
+            }
+            let is_password = focused.CurrentIsPassword()?.as_bool();
+            // A failed control-type read must fail the probe instead of
+            // reading as a text control.
+            let control_type = try_get_control_type(&focused)?;
+            let pid = focused.CurrentProcessId().ok().unwrap_or(0);
+            let identity = if pid > 0 {
+                capture_app_identity(pid as u32)
+            } else {
+                None
+            };
+            Ok((
+                is_password,
+                is_non_text_control(control_type),
+                identity.as_ref().and_then(|id| id.exe_name.clone()),
+                identity.and_then(|id| id.exe_path),
+            ))
+        })
+    });
+
+    let (is_password, is_non_text, exe_name, exe_path) = match uia_probe {
+        Ok((pw, non_text, name, path)) => (Some(pw), Some(non_text), name, path),
+        Err(_) => (None, None, None, None),
+    };
+
+    classify_windows_focus(&WindowsFocusMetadata {
+        window_class: fg.class_name,
+        window_title: fg.title,
+        exe_name,
+        exe_path,
+        is_password,
+        is_non_text_control: is_non_text,
+    })
 }
 
 fn try_get_selected_text_uia() -> Result<Option<String>, windows::core::Error> {

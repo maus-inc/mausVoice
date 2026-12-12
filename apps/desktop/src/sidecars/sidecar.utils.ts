@@ -1,4 +1,4 @@
-import { fetch } from "@tauri-apps/plugin-http";
+import { secureFetch as fetch } from "../utils/secure-fetch.utils";
 
 export type Deferred<T> = {
   promise: Promise<T>;
@@ -41,19 +41,40 @@ export const fetchWithTimeout = async (
   init: RequestInit | undefined,
   timeoutMs: number,
 ): Promise<Response> => {
+  // A timeout that only rejects the race leaves the underlying fetch running,
+  // and with it the native inference behind it. Abort the request itself so a
+  // timed-out finalize stops at the sidecar instead of continuing unowned.
+  const controller = new AbortController();
+  const callerSignal = init?.signal ?? null;
+  const abortFromCaller = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", abortFromCaller, { once: true });
+    }
+  }
+
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutHandle = setTimeout(() => {
+      // Reject first so the race settles with the timeout error rather than the
+      // AbortError the fetch produces a microtask later.
       reject(new Error(`Request timed out: ${url}`));
+      controller.abort();
     }, timeoutMs);
   });
 
   try {
-    return await Promise.race([fetch(url, init), timeoutPromise]);
+    return await Promise.race([
+      fetch(url, { ...init, signal: controller.signal }),
+      timeoutPromise,
+    ]);
   } finally {
     if (timeoutHandle) {
       clearTimeout(timeoutHandle);
     }
+    callerSignal?.removeEventListener("abort", abortFromCaller);
   }
 };

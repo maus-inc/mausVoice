@@ -1,34 +1,98 @@
 name: Test Desktop Integration
 
 on:
+  # `main` is the only branch whose pushes run here. Every other branch reaches
+  # this workflow through `pull_request`, so listing both unscoped would run the
+  # whole suite twice per change and, worse, would let an arbitrary branch push
+  # start a job. See the two jobs below for how the provider credential is kept
+  # off every ref except `main`.
   push:
+    branches:
+      - main
     paths:
       - "apps/desktop/**"
       - "packages/**"
       - ".github/workflows/test-desktop-integration.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "packages/**"
+      - ".github/workflows/test-desktop-integration.yml"
+permissions: {}
 
-# Run every stacked PR independently, but cancel superseded runs for the same
-# PR (or the same branch for push/manual events) to avoid consuming runner slots.
+# trigger-manual: false
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   integration-tests:
     name: Desktop Integration Tests
     runs-on: ubuntu-latest
-    # Provider-backed tests need the repository secret. Keep fork PRs from
-    # failing solely because GitHub withholds secrets from fork workflows.
+    permissions:
+      contents: read
+    # The provider credential is deliberately absent from this job, so it is
+    # safe to run on any push and on fork pull requests. The one provider-backed
+    # test skips itself when GROQ_API_KEY is unset, so this job still verifies
+    # the whole secret-free integration surface.
     if: |
       github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build dependencies
+        run: pnpm exec turbo run build --filter=desktop^... --verbosity=2 --continue
+      - name: Create empty .env file since no secrets are injected here
+        run: |
+          echo '' > apps/desktop/test/helpers/.env
+      - name: Run integration tests
+        run: pnpm --filter desktop run test:integration
+
+  integration-tests-credentialed:
+    name: Desktop Integration Tests (provider-backed)
+    runs-on: ubuntu-latest
+    # Only the trusted default branch may spend the provider credential, and the
+    # credential is scoped to the protected `integration` environment. Every
+    # other ref, including a pull request from a fork, never starts this job.
+    #
+    # The condition keeps the fork guard as defence in depth: if the ref guard is
+    # ever loosened, a pull request from a fork still cannot reach the secret.
+    if: |
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    environment: integration
+    permissions:
+      contents: read
+    # This job repeats the setup steps rather than consuming the secret-free
+    # job's workspace. A privileged job must never execute build output produced
+    # by an earlier job, because that output is exactly what an untrusted ref
+    # could have tampered with. Rebuilding from the trusted ref is the cost of
+    # keeping the credential isolated.
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -41,7 +105,7 @@ jobs:
       - name: Create empty .env file since secrets are injected via env vars
         run: |
           echo '' > apps/desktop/test/helpers/.env
-      - name: Run integration tests
+      - name: Run provider-backed integration tests
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: pnpm --filter desktop run test:integration

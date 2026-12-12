@@ -8,15 +8,9 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
+import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
 
 export type ScrollListPageProps<Item> = {
   title: ReactNode;
@@ -30,10 +24,159 @@ export type ScrollListPageProps<Item> = {
   itemWrapperSx?: SxProps<Theme>;
   itemContainerSx?: SxProps<Theme>;
   emptyState?: ReactNode;
+  /**
+   * True only while the initial load is in flight and no settled rows exist yet.
+   * Callers with cached rows must pass `false` on background refresh so the list
+   * never re-skeletons over data the user already has (#406 §4).
+   */
+  loading?: boolean;
+  /** Content-shaped skeleton rendered in the list slot while `loading` is true. */
+  loadingState?: ReactNode;
   hasMore?: boolean;
   onLoadMore?: () => void;
 };
 
+const pageSx: SxProps<Theme> = {
+  position: "relative",
+  flexGrow: 1,
+  display: "flex",
+  flexDirection: "column",
+  height: "100%",
+  overflow: "hidden",
+};
+
+/**
+ * A list with nothing in it keeps its full header: there is no row to scroll
+ * under it, so a caption that shrinks would only make the empty message look
+ * like it had pushed the title away.
+ */
+const EmptyScrollListView = ({
+  title,
+  action,
+  subtitle,
+  headerMaxWidth,
+  contentMaxWidth,
+  loading = false,
+  loadingState,
+  emptyState,
+}: {
+  title: ReactNode;
+  action?: ReactNode;
+  subtitle?: ReactNode;
+  headerMaxWidth: ContainerProps["maxWidth"];
+  contentMaxWidth: ContainerProps["maxWidth"];
+  loading?: boolean;
+  loadingState?: ReactNode;
+  emptyState?: ReactNode;
+}) => {
+  const body = loading
+    ? loadingState
+    : emptyState || (
+        <Stack
+          spacing={1}
+          sx={{
+            alignItems: "center",
+          }}
+        >
+          <Typography
+            variant="h6"
+            component="h2"
+            sx={{
+              color: "text.secondary",
+            }}
+          >
+            <FormattedMessage defaultMessage="It's quiet in here" />
+          </Typography>
+          <Typography
+            variant="body2"
+            sx={{
+              color: "text.secondary",
+            }}
+          >
+            <FormattedMessage defaultMessage="There are no items to display." />
+          </Typography>
+        </Stack>
+      );
+  return (
+    <>
+      <Box
+        sx={(theme) => ({
+          pr: 2,
+          // The page canvas is `level0` (PageLayout), so the sticky header
+          // band must sit on the same tier or it reads as an off-colour
+          // seam over the list content.
+          backgroundColor:
+            theme.vars?.palette.level0 ?? theme.palette.background.default,
+          position: "sticky",
+          top: 0,
+          zIndex: theme.zIndex.appBar,
+        })}
+      >
+        <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
+          <Stack spacing={1.5}>
+            <Stack
+              direction="row"
+              spacing={2}
+              sx={{
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+              }}
+            >
+              <Typography
+                variant="h4"
+                component="h1"
+                sx={{
+                  fontWeight: 700,
+                }}
+              >
+                {title}
+              </Typography>
+              {action}
+            </Stack>
+            {subtitle ? (
+              <Typography
+                variant="subtitle1"
+                component="div"
+                sx={{
+                  color: "text.secondary",
+                }}
+              >
+                {subtitle}
+              </Typography>
+            ) : null}
+          </Stack>
+        </Container>
+      </Box>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          // A skeleton stands in for rows that start under the header, so it
+          // sits at the top of the list region; only a settled empty message
+          // centers itself in the viewport.
+          alignItems: loading ? "flex-start" : "center",
+          justifyContent: "center",
+          overflow: "auto",
+        }}
+      >
+        {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
+        <Container
+          maxWidth={contentMaxWidth}
+          sx={{ pb: 8, my: loading ? 0 : "auto" }}
+        >
+          {body}
+        </Container>
+      </Box>
+    </>
+  );
+};
+
+/**
+ * A titled list page whose caption title shrinks and sticks to the top as the
+ * rows scroll under it. The collapsing mechanism is `CollapsingHeaderPage`;
+ * this component adds the list concerns: a row per item in a centred column,
+ * an empty or loading state, and a pager.
+ */
 export function ScrollListPage<Item>({
   title,
   action,
@@ -46,440 +189,55 @@ export function ScrollListPage<Item>({
   itemWrapperSx,
   itemContainerSx,
   emptyState,
+  loading,
+  loadingState,
   hasMore,
   onLoadMore,
 }: ScrollListPageProps<Item>) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const expandedHeaderMeasureRef = useRef<HTMLDivElement>(null);
-  const collapsedHeaderMeasureRef = useRef<HTMLDivElement>(null);
-  const expandedTitleMeasureRef = useRef<HTMLSpanElement>(null);
-  const collapsedTitleMeasureRef = useRef<HTMLSpanElement>(null);
-  const collapseDistanceRef = useRef(0);
-  const [headerMetrics, setHeaderMetrics] = useState({
-    collapsedHeight: 0,
-    collapseDistance: 0,
-    collapsedTitleHeight: 0,
-    titleHeightDelta: 0,
-    titleScale: 1,
-  });
-
-  useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
-    const expandedHeader = expandedHeaderMeasureRef.current;
-    const collapsedHeader = collapsedHeaderMeasureRef.current;
-    const expandedTitle = expandedTitleMeasureRef.current;
-    const collapsedTitle = collapsedTitleMeasureRef.current;
-    if (
-      !scroller ||
-      !expandedHeader ||
-      !collapsedHeader ||
-      !expandedTitle ||
-      !collapsedTitle
-    ) {
-      return;
-    }
-
-    let frameId: number | null = null;
-
-    const updateLayout = () => {
-      frameId = null;
-
-      const expandedHeaderHeight =
-        expandedHeader.getBoundingClientRect().height;
-      const collapsedHeaderHeight =
-        collapsedHeader.getBoundingClientRect().height;
-      const expandedTitleHeight = expandedTitle.getBoundingClientRect().height;
-      const collapsedTitleHeight =
-        collapsedTitle.getBoundingClientRect().height;
-      const collapseDistance = Math.max(
-        expandedHeaderHeight - collapsedHeaderHeight,
-        0,
-      );
-      const titleScale =
-        collapsedTitleHeight > 0
-          ? expandedTitleHeight / collapsedTitleHeight
-          : 1;
-      const titleHeightDelta = Math.max(
-        expandedTitleHeight - collapsedTitleHeight,
-        0,
-      );
-      const progress =
-        collapseDistance > 0
-          ? Math.min(scroller.scrollTop / collapseDistance, 1)
-          : 1;
-
-      collapseDistanceRef.current = collapseDistance;
-      scroller.style.setProperty("--p", `${progress}`);
-
-      setHeaderMetrics((current) => {
-        if (
-          current.collapsedHeight === collapsedHeaderHeight &&
-          current.collapseDistance === collapseDistance &&
-          current.collapsedTitleHeight === collapsedTitleHeight &&
-          current.titleHeightDelta === titleHeightDelta &&
-          current.titleScale === titleScale
-        ) {
-          return current;
-        }
-
-        return {
-          collapsedHeight: collapsedHeaderHeight,
-          collapseDistance,
-          collapsedTitleHeight,
-          titleHeightDelta,
-          titleScale,
-        };
-      });
-    };
-
-    const scheduleUpdate = () => {
-      if (frameId !== null) {
-        return;
-      }
-
-      frameId = requestAnimationFrame(updateLayout);
-    };
-
-    scheduleUpdate();
-
-    if (typeof ResizeObserver === "undefined") {
-      return () => {
-        if (frameId !== null) {
-          cancelAnimationFrame(frameId);
-        }
-      };
-    }
-
-    const observer = new ResizeObserver(scheduleUpdate);
-    observer.observe(scroller);
-    observer.observe(expandedHeader);
-    observer.observe(collapsedHeader);
-    observer.observe(expandedTitle);
-    observer.observe(collapsedTitle);
-
-    return () => {
-      observer.disconnect();
-      if (frameId !== null) {
-        cancelAnimationFrame(frameId);
-      }
-    };
-  }, [action, headerMaxWidth, items.length, subtitle, title]);
-
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-
-    let rafId: number | null = null;
-
-    const handleScroll = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        const collapseDistance = collapseDistanceRef.current;
-        const p =
-          collapseDistance > 0
-            ? Math.min(scroller.scrollTop / collapseDistance, 1)
-            : 1;
-        scroller.style.setProperty("--p", `${p}`);
-        rafId = null;
-      });
-    };
-
-    const collapseDistance = collapseDistanceRef.current;
-    const progress =
-      collapseDistance > 0
-        ? Math.min(scroller.scrollTop / collapseDistance, 1)
-        : 1;
-    scroller.style.setProperty("--p", `${progress}`);
-    scroller.addEventListener("scroll", handleScroll, { passive: true });
-
-    return () => {
-      scroller.removeEventListener("scroll", handleScroll);
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [items.length]);
-
-  const handleLoadMore = useCallback(() => {
-    onLoadMore?.();
-  }, [onLoadMore]);
-  const titleScaleRange = Math.max(headerMetrics.titleScale - 1, 0);
-  const headerHeight =
-    headerMetrics.collapseDistance > 0 || headerMetrics.collapsedHeight > 0
-      ? `calc(${headerMetrics.collapsedHeight}px + ${headerMetrics.collapseDistance}px * (1 - var(--p, 0)))`
-      : undefined;
-  const titleHeight =
-    headerMetrics.titleHeightDelta > 0 || headerMetrics.collapsedTitleHeight > 0
-      ? `calc(${headerMetrics.collapsedTitleHeight}px + ${headerMetrics.titleHeightDelta}px * (1 - var(--p, 0)))`
-      : undefined;
+  if (items.length === 0) {
+    return (
+      <Box data-scroll-list-page="" sx={pageSx}>
+        <EmptyScrollListView
+          title={title}
+          action={action}
+          subtitle={subtitle}
+          headerMaxWidth={headerMaxWidth}
+          contentMaxWidth={contentMaxWidth}
+          loading={loading}
+          loadingState={loadingState}
+          emptyState={emptyState}
+        />
+      </Box>
+    );
+  }
 
   return (
-    <Box
-      sx={{
-        position: "relative",
-        flexGrow: 1,
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        overflow: "hidden",
-      }}
+    <CollapsingHeaderPage
+      data-scroll-list-page=""
+      title={title}
+      subtitle={subtitle}
+      action={action}
+      headerContainerProps={{ maxWidth: headerMaxWidth }}
     >
-      {items.length === 0 ? (
-        <>
-          <Box
-            sx={(theme) => ({
-              pr: 2,
-              // The page canvas is `level0` (PageLayout), so the sticky header
-              // band must sit on the same tier or it reads as an off-colour
-              // seam over the list content.
-              backgroundColor:
-                theme.vars?.palette.level0 ?? theme.palette.background.default,
-              position: "sticky",
-              top: 0,
-              zIndex: theme.zIndex.appBar,
-            })}
-          >
-            <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
-              <Stack spacing={1.5}>
-                <Stack
-                  direction="row"
-                  spacing={2}
-                  sx={{
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Typography
-                    variant="h4"
-                    sx={{
-                      fontWeight: 700,
-                    }}
-                  >
-                    {title}
-                  </Typography>
-                  {action}
-                </Stack>
-                {subtitle ? (
-                  <Typography
-                    variant="subtitle1"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    {subtitle}
-                  </Typography>
-                ) : null}
-              </Stack>
-            </Container>
-          </Box>
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "auto",
-            }}
-          >
-            <Container maxWidth={contentMaxWidth} sx={{ pb: 8 }}>
-              {emptyState || (
-                <Stack
-                  spacing={1}
-                  sx={{
-                    alignItems: "center",
-                  }}
-                >
-                  <Typography
-                    variant="h6"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    It's quiet in here
-                  </Typography>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    There are no items to display.
-                  </Typography>
-                </Stack>
-              )}
-            </Container>
-          </Box>
-        </>
-      ) : (
-        <Box
-          ref={scrollerRef}
-          sx={{
-            "--p": 0,
-            flex: 1,
-            overflowY: "auto",
-            overflowX: "hidden",
-            overscrollBehavior: "contain",
-          }}
+      {items.map((item, index) => (
+        <Container
+          key={computeItemKey ? computeItemKey(item, index) : index}
+          maxWidth={contentMaxWidth}
+          sx={itemContainerSx}
         >
-          <Box
-            sx={(theme) => ({
-              pr: 2,
-              backgroundColor:
-                theme.vars?.palette.level0 ?? theme.palette.background.default,
-              position: "sticky",
-              top: 0,
-              zIndex: theme.zIndex.appBar,
-              height: headerHeight,
-              overflow: "hidden",
-            })}
-          >
-            <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
-              <Stack spacing={1.5}>
-                <Stack
-                  direction="row"
-                  spacing={2}
-                  sx={{
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Box sx={{ height: titleHeight, flex: 1, minWidth: 0 }}>
-                    <Typography
-                      component="span"
-                      variant="h5"
-                      sx={{
-                        fontWeight: 700,
-                        display: "block",
-                        transformOrigin: "top left",
-                        transform: `scale(calc(1 + ${titleScaleRange} * (1 - var(--p, 0))))`,
-                        willChange: "transform",
-                      }}
-                    >
-                      {title}
-                    </Typography>
-                  </Box>
-                  {action}
-                </Stack>
-                {subtitle ? (
-                  <Typography
-                    variant="subtitle1"
-                    sx={{
-                      color: "text.secondary",
-                      opacity: "clamp(0, calc(1 - var(--p, 0) * 2), 1)",
-                      transformOrigin: "top left",
-
-                      transform:
-                        "scale(calc(1 - 0.1 * var(--p, 0))) translateY(calc(-4px * var(--p, 0)))",
-
-                      willChange: "opacity, transform",
-                    }}
-                  >
-                    {subtitle}
-                  </Typography>
-                ) : null}
-              </Stack>
-            </Container>
+          <Box sx={itemWrapperSx}>{renderItem(item, index)}</Box>
+        </Container>
+      ))}
+      {hasMore && (
+        <Container maxWidth={contentMaxWidth}>
+          <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
+            <Button variant="text" onClick={() => onLoadMore?.()}>
+              <FormattedMessage defaultMessage="Show more" />
+            </Button>
           </Box>
-          {items.map((item, index) => (
-            <Container
-              key={computeItemKey ? computeItemKey(item, index) : index}
-              maxWidth={contentMaxWidth}
-              sx={itemContainerSx}
-            >
-              <Box sx={itemWrapperSx}>{renderItem(item, index)}</Box>
-            </Container>
-          ))}
-          {hasMore && (
-            <Container maxWidth={contentMaxWidth}>
-              <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
-                <Button variant="text" onClick={handleLoadMore}>
-                  <FormattedMessage defaultMessage="Show more" />
-                </Button>
-              </Box>
-            </Container>
-          )}
-          <Box sx={{ height: 32 }} />
-        </Box>
+        </Container>
       )}
-      {items.length > 0 ? (
-        <Box
-          aria-hidden
-          sx={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: "100%",
-            visibility: "hidden",
-            pointerEvents: "none",
-            overflow: "hidden",
-          }}
-        >
-          <Container
-            maxWidth={headerMaxWidth}
-            ref={expandedHeaderMeasureRef}
-            sx={{ pt: 1, pb: 4 }}
-          >
-            <Stack spacing={1.5}>
-              <Stack
-                direction="row"
-                spacing={2}
-                sx={{
-                  alignItems: "flex-start",
-                  justifyContent: "space-between",
-                }}
-              >
-                <Typography
-                  component="span"
-                  ref={expandedTitleMeasureRef}
-                  variant="h4"
-                  sx={{
-                    fontWeight: 700,
-                    display: "block",
-                  }}
-                >
-                  {title}
-                </Typography>
-                {action}
-              </Stack>
-              {subtitle ? (
-                <Typography
-                  variant="subtitle1"
-                  sx={{
-                    color: "text.secondary",
-                  }}
-                >
-                  {subtitle}
-                </Typography>
-              ) : null}
-            </Stack>
-          </Container>
-          <Container
-            maxWidth={headerMaxWidth}
-            ref={collapsedHeaderMeasureRef}
-            sx={{ pt: 1, pb: 1 }}
-          >
-            <Stack
-              direction="row"
-              spacing={2}
-              sx={{
-                alignItems: "flex-start",
-                justifyContent: "space-between",
-              }}
-            >
-              <Typography
-                component="span"
-                ref={collapsedTitleMeasureRef}
-                variant="h5"
-                sx={{
-                  fontWeight: 700,
-                  display: "block",
-                }}
-              >
-                {title}
-              </Typography>
-              {action}
-            </Stack>
-          </Container>
-        </Box>
-      ) : null}
-    </Box>
+      <Box sx={{ height: 32 }} />
+    </CollapsingHeaderPage>
   );
 }

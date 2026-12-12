@@ -1,97 +1,160 @@
+import type {
+  PasteOutcome,
+  SimulatedTypingOutcome,
+} from "@maus-inc/desktop-native-apis";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   RouteTranscriptOutputArgs,
   RouteTranscriptOutputResult,
 } from "@maus-inc/types";
+import { beginEditWatch } from "../actions/edit-watch.actions";
+import {
+  beginClipboardFallbackOutput,
+  completeClipboardFallbackOutput,
+  showClipboardFallbackNotification,
+} from "../actions/clipboard-fallback.actions";
+import { runClipboardWriteInOrder } from "./clipboard-write-queue";
+import { runToast } from "../actions/toast.actions";
 import { getIntl } from "../i18n/intl";
-import { getAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
+import { getEffectiveHandsFreeDelayMs } from "./hands-free-delay.utils";
+import { reviewTranscriptBeforeInsert } from "../actions/pill-review.actions";
 import { getLogger } from "./log.utils";
-import { sendPillFlashMessage } from "./overlay.utils";
+import { sendPillStageText } from "./overlay.utils";
+import { markPipeline, type PipelineTrace } from "./pipeline-trace";
+import {
+  beginSimulatedTypingGuard,
+  endSimulatedTypingGuard,
+} from "./simulated-typing-guard";
 import { sanitizeIndentation } from "./string.utils";
 import { getMyUserPreferences } from "./user.utils";
+import { withLocalDataWrite } from "./local-data-write-gate";
 
-type PasteOutcome = "pasted" | "copied_to_clipboard";
+let handsFreeSessionId = 0;
 
-export const routeTranscriptOutput = async (
-  args: RouteTranscriptOutputArgs,
-): Promise<RouteTranscriptOutputResult> => {
+type OutputContext = {
+  state: ReturnType<typeof getAppState>;
+  prefs: ReturnType<typeof getMyUserPreferences>;
+  currentApp: ReturnType<typeof getAppState>["appTargetById"][string] | null;
+};
+
+export type RouteTranscriptOutputHooks = {
+  onSimulatedTypingStart?: () => void;
+  onSimulatedTypingEnd?: () => void;
+};
+
+const getOutputContext = (args: RouteTranscriptOutputArgs): OutputContext => {
   const state = getAppState();
-  const prefs = getMyUserPreferences(state);
-  const currentApp = args.currentAppId
-    ? (state.appTargetById[args.currentAppId] ?? null)
-    : null;
-
-  if (prefs?.remoteOutputEnabled && prefs.remoteTargetDeviceId) {
-    if (!args.text.trim()) {
-      return {
-        delivered: false,
-        remote: true,
-      };
-    }
-
-    await invoke<void>("remote_sender_deliver_final_text", {
-      args: {
-        targetDeviceId: prefs.remoteTargetDeviceId,
-        text: args.text,
-        mode: args.mode,
-      },
-    });
-
-    return {
-      delivered: true,
-      remote: true,
-    };
-  }
-
-  const insertionMethod =
-    currentApp?.insertionMethod ?? prefs?.insertionMethod ?? "paste";
-
-  const typingSpeedMs = currentApp?.typingSpeedMs ?? prefs?.typingSpeedMs ?? 5;
-
-  if (insertionMethod === "type") {
-    await insertLocalTranscriptOutputViaTyping(args.text, typingSpeedMs);
-  } else {
-    const pasteKeybind =
-      state.supportsPasteKeybinds === "global"
-        ? (prefs?.pasteKeybind ?? null)
-        : (currentApp?.pasteKeybind ?? prefs?.pasteKeybind ?? null);
-
-    await insertLocalTranscriptOutputViaPaste(args.text, pasteKeybind);
-  }
-
   return {
-    delivered: true,
-    remote: false,
+    state,
+    prefs: getMyUserPreferences(state),
+    currentApp: args.currentAppId
+      ? (state.appTargetById[args.currentAppId] ?? null)
+      : null,
   };
+};
+
+const deliverRemoteOutput = async (
+  args: RouteTranscriptOutputArgs,
+  prefs: NonNullable<OutputContext["prefs"]>,
+): Promise<RouteTranscriptOutputResult> => {
+  if (!args.text.trim()) {
+    return { delivered: false, remote: true, deliveredText: null };
+  }
+  await invoke<void>("remote_sender_deliver_final_text", {
+    args: {
+      targetDeviceId: prefs.remoteTargetDeviceId,
+      text: args.text,
+      mode: args.mode,
+    },
+  });
+  return { delivered: true, remote: true, deliveredText: args.text };
+};
+
+const reviewOutputText = async (
+  text: string,
+  prefs: OutputContext["prefs"],
+  skipReview?: boolean,
+): Promise<string | null> => {
+  if (skipReview || prefs?.reviewBeforeInsert !== true || !text.trim()) {
+    return text;
+  }
+  // NOTE: the pill intentionally keeps its processing phase while this
+  // review is open. The review await sits inside the caller's
+  // handleTranscript chain, which also gates `isStoppingRef`, so
+  // advertising an idle pill here would promise interactions the flow
+  // cannot honor yet — and the wrapper's timeout must stay larger than
+  // the composer's own decision window so a long read can never be
+  // misclassified as a hang and skip history persistence. True phase
+  // decoupling needs the review wait lifted out of stopRecording and is
+  // tracked as a follow-up.
+  return reviewTranscriptBeforeInsert(text, "dictation");
+};
+
+const reviewOutputTextWithStage = async (
+  text: string,
+  prefs: OutputContext["prefs"],
+  skipReview: boolean | undefined,
+  trace: PipelineTrace | null,
+): Promise<string | null> => {
+  if (!skipReview && prefs?.reviewBeforeInsert === true && text.trim()) {
+    sendPillStageText(getIntl().formatMessage({ defaultMessage: "Reviewing" }));
+    markPipeline(trace, "reviewing");
+  }
+  return reviewOutputText(text, prefs, skipReview);
 };
 
 export const insertLocalTranscriptOutputViaPaste = async (
   text: string,
   keybind: string | null,
-): Promise<void> => {
+  isInterim?: boolean,
+  outputGeneration?: number,
+  /**
+   * Asked again inside the clipboard queue, immediately before the paste.
+   *
+   * The checks before this point run before the write joins the shared queue,
+   * which can sit behind an earlier paste or fallback copy. A cancel that lands
+   * during that wait is not seen by them, and the paste would still reach the
+   * focused app.
+   */
+  isCancelled?: () => boolean,
+): Promise<PasteOutcome | "cancelled_before_start"> => {
+  const fallbackGeneration = isInterim
+    ? null
+    : (outputGeneration ?? beginClipboardFallbackOutput());
   const sanitized = sanitizeIndentation(text);
 
-  const outcome = await invoke<PasteOutcome>("paste", {
-    text: sanitized,
-    keybind,
-  });
+  return runClipboardWriteInOrder(async () => {
+    if (isCancelled?.()) {
+      getLogger().info("Skipped a cancelled paste that was queued");
+      return "cancelled_before_start" as const;
+    }
+    const outcome = await invoke<PasteOutcome>("paste", {
+      text: sanitized,
+      keybind,
+    });
 
-  if (outcome === "copied_to_clipboard") {
-    getLogger().info(
-      "Focused element was not editable, transcription copied to clipboard",
-    );
-    sendPillFlashMessage(
-      getIntl().formatMessage({
-        defaultMessage: "Transcript copied to clipboard",
-      }),
-    );
-  }
+    if (fallbackGeneration !== null) {
+      const isCurrentCompletion =
+        completeClipboardFallbackOutput(fallbackGeneration);
+      if (outcome === "copied_to_clipboard" && isCurrentCompletion) {
+        getLogger().info(
+          "Focused element was not editable, transcription copied to clipboard",
+        );
+        runToast(
+          showClipboardFallbackNotification(sanitized, fallbackGeneration),
+        );
+      }
+    }
+
+    return outcome;
+  });
 };
 
 export const insertLocalTranscriptOutputViaTyping = async (
   text: string,
   delayMs: number,
-): Promise<void> => {
+): Promise<SimulatedTypingOutcome> => {
   const sanitized = sanitizeIndentation(text);
 
   // ReentryGuard serializes simulate_type, so cancel_typing always
@@ -111,14 +174,428 @@ export const insertLocalTranscriptOutputViaTyping = async (
     }
   };
   window.addEventListener("keydown", keydownHandler);
+  beginSimulatedTypingGuard();
 
   try {
-    await invoke("simulate_type", {
+    return await invoke<SimulatedTypingOutcome>("simulate_type", {
       text: sanitized,
       delayMs,
     });
   } finally {
+    endSimulatedTypingGuard();
     window.removeEventListener("blur", handleCancel);
     window.removeEventListener("keydown", keydownHandler);
   }
+};
+
+/** Resolve app override, user preference, then paste for delivery and persistence. */
+export const resolveInsertionMethod = (
+  currentApp: { insertionMethod?: string | null } | null | undefined,
+  prefs: { insertionMethod?: string | null } | null | undefined,
+): string => currentApp?.insertionMethod ?? prefs?.insertionMethod ?? "paste";
+
+const getInsertionMethod = (context: OutputContext): string =>
+  resolveInsertionMethod(context.currentApp, context.prefs);
+
+const runWithSimulatedTypingHooks = async <T>(
+  context: OutputContext,
+  hooks: RouteTranscriptOutputHooks,
+  operation: () => Promise<T>,
+): Promise<T> => {
+  if (getInsertionMethod(context) !== "type") {
+    return operation();
+  }
+
+  try {
+    hooks.onSimulatedTypingStart?.();
+  } catch (error) {
+    getLogger().warning(`Simulated typing start hook failed: ${error}`);
+  }
+  try {
+    return await operation();
+  } finally {
+    try {
+      hooks.onSimulatedTypingEnd?.();
+    } catch (error) {
+      getLogger().warning(`Simulated typing end hook failed: ${error}`);
+    }
+  }
+};
+
+const getTypingSpeedMs = (context: OutputContext): number =>
+  context.currentApp?.typingSpeedMs ?? context.prefs?.typingSpeedMs ?? 5;
+
+const getPasteKeybind = (context: OutputContext): string | null => {
+  if (context.state.supportsPasteKeybinds === "global") {
+    return context.prefs?.pasteKeybind ?? null;
+  }
+  return (
+    context.currentApp?.pasteKeybind ?? context.prefs?.pasteKeybind ?? null
+  );
+};
+
+const insertLocalOutput = async (
+  context: OutputContext,
+  text: string,
+  isInterim?: boolean,
+  outputGeneration?: number,
+  isCancelled?: () => boolean,
+): Promise<PasteOutcome | SimulatedTypingOutcome> => {
+  if (getInsertionMethod(context) === "type") {
+    return insertLocalTranscriptOutputViaTyping(
+      text,
+      getTypingSpeedMs(context),
+    );
+  }
+
+  return insertLocalTranscriptOutputViaPaste(
+    text,
+    getPasteKeybind(context),
+    isInterim,
+    outputGeneration,
+    isCancelled,
+  );
+};
+
+const waitForHandsFreeDelay = async (
+  prefs: ReturnType<typeof getMyUserPreferences>,
+  sessionId: number,
+  isInterim: boolean | undefined,
+): Promise<boolean> => {
+  const handsFreeDelayMs = getEffectiveHandsFreeDelayMs(prefs);
+  if (handsFreeDelayMs <= 0 || isInterim) {
+    return true;
+  }
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, handsFreeDelayMs);
+  });
+  return sessionId === handsFreeSessionId;
+};
+
+const deliverWithInsertionStage = async (
+  isInterim: boolean | undefined,
+  trace: PipelineTrace | null,
+  deliver: () => Promise<RouteTranscriptOutputResult>,
+  suppressProgressLabel?: boolean,
+): Promise<RouteTranscriptOutputResult> => {
+  // The caller decides whether this utterance may draw on the pill. The
+  // strategy's own label writer already refuses for a take that no longer owns
+  // it; this label is written here, so it needs the same answer.
+  if (!isInterim && !suppressProgressLabel) {
+    sendPillStageText(getIntl().formatMessage({ defaultMessage: "Inserting" }));
+  }
+  const result = await deliver();
+  if (!isInterim && result.delivered) markPipeline(trace, "inserted");
+  return result;
+};
+
+const resolveLocalInsertResult = (
+  args: RouteTranscriptOutputArgs,
+  outputText: string,
+  outcome: Awaited<ReturnType<typeof insertLocalOutput>>,
+): RouteTranscriptOutputResult => {
+  if (
+    outcome === "cancelled_before_start" ||
+    (args.isInterim && outcome === "copied_to_clipboard")
+  ) {
+    return { delivered: false, remote: false, deliveredText: null };
+  }
+
+  // After a final dictation lands in the target app, watch for corrections
+  // the user makes there and offer to learn them. Interim streamed segments
+  // are excluded: there is no single "final" paste to diff against.
+  if (!args.isInterim && args.mode === "dictation") {
+    beginEditWatch(outputText);
+  }
+
+  return { delivered: true, remote: false, deliveredText: outputText };
+};
+
+export const routeTranscriptOutput = async (
+  args: RouteTranscriptOutputArgs,
+  trace: PipelineTrace | null = null,
+  hooks: RouteTranscriptOutputHooks = {},
+): Promise<RouteTranscriptOutputResult> => {
+  const outputGeneration = args.isInterim
+    ? null
+    : beginClipboardFallbackOutput();
+  const context = getOutputContext(args);
+  const { prefs } = context;
+  const sessionId = ++handsFreeSessionId;
+
+  const remotePrefs =
+    prefs?.remoteOutputEnabled && prefs.remoteTargetDeviceId ? prefs : null;
+  const outputText = await reviewOutputTextWithStage(
+    args.text,
+    prefs,
+    args.skipReview,
+    trace,
+  );
+  if (!outputText?.trim()) {
+    return {
+      delivered: false,
+      remote: remotePrefs !== null,
+      deliveredText: null,
+    };
+  }
+  // The review is the longest wait before insertion and it happens after the
+  // caller's check: a cancel during it must not be followed by a paste.
+  if (args.isCancelled?.()) {
+    getLogger().info("Output routing dropped a cancelled delivery");
+    return {
+      delivered: false,
+      remote: remotePrefs !== null,
+      deliveredText: null,
+    };
+  }
+  if (remotePrefs) {
+    const result = await deliverWithInsertionStage(
+      args.isInterim,
+      trace,
+      () =>
+        withLocalDataWrite(() =>
+          deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
+        ),
+      args.suppressProgressLabel,
+    );
+    if (result.delivered && outputGeneration !== null) {
+      completeClipboardFallbackOutput(outputGeneration);
+    }
+    return result;
+  }
+
+  const result = await deliverWithInsertionStage(
+    args.isInterim,
+    trace,
+    () =>
+      runWithSimulatedTypingHooks(context, hooks, async () => {
+        const canProceed = await waitForHandsFreeDelay(
+          prefs,
+          sessionId,
+          args.isInterim,
+        );
+        if (!canProceed) {
+          return { delivered: false, remote: false, deliveredText: null };
+        }
+
+        // The delay is the widest window this side of the caller's check: a
+        // cancel that lands inside it has already asked the native side to stop
+        // typing, and typing now would ignore that. Asked again immediately
+        // before the insert for the same reason.
+        if (args.isCancelled?.()) {
+          getLogger().info("Output routing dropped a cancelled delivery");
+          return { delivered: false, remote: false, deliveredText: null };
+        }
+
+        const outcome = await insertLocalOutput(
+          context,
+          outputText,
+          args.isInterim,
+          outputGeneration ?? undefined,
+          args.isCancelled,
+        );
+
+        return resolveLocalInsertResult(args, outputText, outcome);
+      }),
+    args.suppressProgressLabel,
+  );
+  if (result.delivered && outputGeneration !== null) {
+    completeClipboardFallbackOutput(outputGeneration);
+  }
+  return result;
+};
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Dictation backlog state management
+// ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The shared backlog is leased to one utterance.
+ *
+ * The backlog lives in app state because it survives the async delivery of a
+ * segment, but two utterances can now overlap: a stop releases the pill while
+ * its transcript is still being produced, so the next take can start recording
+ * before the previous one has delivered the text it could not paste yet. The
+ * backlog is therefore leased to one take at a time. A take claims the lease
+ * before it appends or drains, and claiming it from a different take discards
+ * whatever was left behind -- the earlier take is finished by then, because its
+ * delivery holds the queue slot the later take waits on.
+ *
+ * The owner is one of the three fields that describe the buffer, so it lives in
+ * the store beside the buffer and the nonce: a claim or a release has to change
+ * all three atomically or a reader can see a lease that does not match the text
+ * it protects.
+ */
+
+/** True when the backlog is non-empty. */
+export const hasDictationBacklog = (): boolean => {
+  return getAppState().dictationBacklog.length > 0;
+};
+
+/**
+ * Claim the backlog for one take.
+ *
+ * Leftovers from another take are discarded, never delivered: they belong to an
+ * utterance whose position in the text field is already behind the caller's.
+ * That ordering is the delivery queue's, not a guess here: a take waits on the
+ * barrier of the take before it (`apps/desktop/src/components/root/dictation-delivery-queue.ts`)
+ * before it appends, so the older utterance has had its turn by the time this
+ * runs.
+ */
+export const claimDictationBacklog = (owner: string): void => {
+  produceAppState((draft) => {
+    if (draft.dictationBacklogOwner === owner) return;
+    draft.dictationBacklogOwner = owner;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
+  });
+};
+
+/** Give the backlog back once the take that held it is finished. */
+export const releaseDictationBacklog = (owner: string): void => {
+  produceAppState((draft) => {
+    if (draft.dictationBacklogOwner !== owner) return;
+    draft.dictationBacklogOwner = null;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
+  });
+};
+
+/** Whether the backlog may be read or written by this take. */
+export const ownsDictationBacklog = (owner: string): boolean => {
+  const { dictationBacklogOwner } = getAppState();
+  return dictationBacklogOwner === null || dictationBacklogOwner === owner;
+};
+
+/**
+ * Empty the buffer after a delivery.
+ *
+ * The lease is left alone: the take that drained it still owns it until it
+ * releases in its own cleanup, and releasing here would let the next take claim
+ * a buffer this one is about to write to.
+ */
+const clearDictationBacklog = (): void => {
+  produceAppState((draft) => {
+    draft.dictationBacklog = [];
+  });
+};
+
+/** Append a segment to the backlog. No side effects. */
+export const appendToDictationBacklog = (text: string): void => {
+  produceAppState((draft) => {
+    draft.dictationBacklog.push(text);
+  });
+};
+
+/**
+ * Snapshot of backlog + session nonce. Consumers compare the nonce against
+ * the current value before acting on old data (e.g. a queued drain that
+ * completed after a new session started).
+ */
+type BacklogSnapshot = { segments: string[]; nonce: number };
+
+const takeBacklogSnapshot = (): BacklogSnapshot => {
+  const { dictationBacklog, dictationBacklogNonce } = getAppState();
+  return { segments: [...dictationBacklog], nonce: dictationBacklogNonce };
+};
+
+/**
+ * Drain the dictation backlog (and optionally a newSegment) into the
+ * currently focused field via the standard paste pipeline.
+ *
+ * - If an editable target is focused: paste and return
+ *   `{ delivered: true, copiedToClipboard: false }`.
+ * - If NOT editable: single clipboard write + actionable Copy toast, return
+ *   `{ delivered: true, copiedToClipboard: true }`.
+ * - Empty backlog + no newSegment → return
+ *   `{ delivered: false, copiedToClipboard: false }`.
+ *
+ * The backlog is CLEARED on successful delivery. If the drain fails, the
+ * backlog is preserved so the user doesn't lose text.
+ *
+ * @param newSegment  Optional additional segment to deliver with the backlog.
+ * @param currentAppId  Optional app target id for resolving app-specific
+ *                      insertion method and paste keybind preferences.
+ * @param owner  The take draining the backlog. Another take's text is never
+ *               delivered into this one's position in the field.
+ * @param isCancelled  Asked again inside the clipboard queue, immediately before
+ *                     the paste. The drain runs inside the take's queued work,
+ *                     but the write itself can still sit behind an earlier one,
+ *                     and a cancel that lands during that wait must win.
+ */
+export const drainDictationBacklog = async (
+  newSegment?: string,
+  currentAppId?: string | null,
+  hooks: RouteTranscriptOutputHooks = {},
+  owner?: string,
+  isCancelled?: () => boolean,
+): Promise<{ delivered: boolean; copiedToClipboard: boolean }> => {
+  if (owner !== undefined && !ownsDictationBacklog(owner)) {
+    return { delivered: false, copiedToClipboard: false };
+  }
+  const snap = takeBacklogSnapshot();
+  if (snap.segments.length === 0 && !newSegment?.trim()) {
+    return { delivered: false, copiedToClipboard: false };
+  }
+
+  // Build the combined text: backlog segments joined with spaces (same
+  // separator used by the live path when it accumulates streamedText).
+  // Then apply the same trailing-space/newline logic as handleInterimSegment
+  // so the backlog text behaves identically to live segments.
+  const segments = [...snap.segments];
+  if (newSegment?.trim()) {
+    segments.push(newSegment.trim());
+  }
+  const raw = segments.join(" ");
+  const combinedText = raw.endsWith("\n") ? raw : `${raw} `;
+
+  // Check nonce BEFORE delivery — if the session already advanced, this
+  // backlog belongs to a prior session and must not be delivered.
+  if (getAppState().dictationBacklogNonce !== snap.nonce) {
+    return { delivered: false, copiedToClipboard: false };
+  }
+  const outputGeneration = beginClipboardFallbackOutput();
+
+  // Deliver the combined backlog text through the standard output path so
+  // app- and user-specific insertion methods and paste keybinds are
+  // respected.
+  const state = getAppState();
+  const context: OutputContext = {
+    state,
+    prefs: getMyUserPreferences(state),
+    currentApp: currentAppId
+      ? (state.appTargetById[currentAppId] ?? null)
+      : null,
+  };
+  const pasteOutcome = await runWithSimulatedTypingHooks(context, hooks, () =>
+    insertLocalOutput(
+      context,
+      combinedText,
+      false,
+      outputGeneration,
+      isCancelled,
+    ),
+  );
+
+  if (pasteOutcome === "cancelled_before_start") {
+    return { delivered: false, copiedToClipboard: false };
+  }
+  completeClipboardFallbackOutput(outputGeneration);
+
+  // Post-delivery nonce check: session may have advanced during the
+  // async deliver call.
+  if (getAppState().dictationBacklogNonce !== snap.nonce) {
+    return {
+      delivered: true,
+      copiedToClipboard: pasteOutcome === "copied_to_clipboard",
+    };
+  }
+
+  // Clear the backlog on successful delivery.
+  clearDictationBacklog();
+
+  return {
+    delivered: true,
+    copiedToClipboard: pasteOutcome === "copied_to_clipboard",
+  };
 };

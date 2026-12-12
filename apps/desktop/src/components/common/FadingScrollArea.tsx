@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { cssTransition } from "../../styles/motion";
 
 type FadingScrollAreaProps = {
   fadeHeight?: number;
@@ -113,7 +114,7 @@ export const FadingScrollArea = ({
           zIndex: 1,
           pointerEvents: "none",
           opacity: topOpacity,
-          transition: "opacity 150ms ease",
+          transition: cssTransition("opacity"),
         }}
       />
       <Box
@@ -137,7 +138,7 @@ export const FadingScrollArea = ({
           zIndex: 1,
           pointerEvents: "none",
           opacity: bottomOpacity,
-          transition: "opacity 150ms ease",
+          transition: cssTransition("opacity"),
         }}
       />
     </Box>

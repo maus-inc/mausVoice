@@ -1,0 +1,40 @@
+{
+  "name": "desktop-home-odometer",
+  "description": "The Home metric cards roll after a dictation lands, twice, in the simulated desktop.",
+  "url": "http://127.0.0.1:1420/dashboard?scenario=populated&previewPopup=shown",
+  "viewport": { "width": 1152, "height": 720 },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1400,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "home-odometer" },
+    { "action": "subtitle", "text": "Home totals before the dictation" },
+    { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "before" },
+
+    { "action": "subtitle", "text": "A dictation lands and the totals roll" },
+    {
+      "action": "move",
+      "selector": "button:has-text(\"Simulate a dictation\")",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "button:has-text(\"Simulate a dictation\")",
+      "ms": 0
+    },
+    { "action": "wait", "ms": 3400 },
+    { "action": "screenshot", "label": "after" },
+
+    { "action": "subtitle", "text": "A second dictation rolls again" },
+    {
+      "action": "click",
+      "selector": "button:has-text(\"Simulate a dictation\")",
+      "ms": 0
+    },
+    { "action": "wait", "ms": 3400 },
+    { "action": "screenshot", "label": "after-second" }
+  ]
+}

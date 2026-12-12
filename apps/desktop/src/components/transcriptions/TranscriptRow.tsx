@@ -1,300 +1,348 @@
-import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
-import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
-import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
-import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
-import SendRoundedIcon from "@mui/icons-material/SendRounded";
-import {
-  Chip,
-  CircularProgress,
-  Divider,
-  IconButton,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import { getRec } from "@maus-inc/utilities";
-import { invoke } from "@tauri-apps/api/core";
-import dayjs from "dayjs";
-import { useCallback, useMemo } from "react";
+import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
+import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
-import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
-import { sendTextToActiveRemoteTarget } from "../../actions/remote-output.actions";
+import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
+import { ink, onDark } from "../../styles/palette";
+import { cssTransition, duration } from "../../styles/motion";
+import { useAppStore } from "../../store";
 import {
-  openRetranscribeDialog,
-  openTranscriptionDetailsDialog,
-} from "../../actions/transcriptions.actions";
-import { getTranscriptionRepo } from "../../repos";
-import { produceAppState, useAppStore } from "../../store";
-import { getActiveRemoteTarget } from "../../utils/device.utils";
+  selectIsRetranscribing,
+  selectTranscription,
+} from "./transcription-selectors";
+import { formatShortTime } from "../../utils/date.utils";
 import { TypographyWithMore } from "../common/TypographyWithMore";
 import { AudioPlayerPill } from "./AudioPlayerPill";
+import {
+  TranscriptionOptionsMenu,
+  useTranscriptionMenuItems,
+} from "./TranscriptionOptionsMenu";
+import {
+  transcriptionCardSx,
+  transcriptionDividerSx,
+} from "./transcription-card.styles";
 
 export type TranscriptionRowProps = {
   id: string;
 };
 
-export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
-  const intl = useIntl();
-  const transcription = useAppStore((state) =>
-    getRec(state.transcriptionById, id),
-  );
+const resolveTimeAndDate = (
+  intl: ReturnType<typeof useIntl>,
+  createdAt: string | undefined,
+): { timeLabel: string; dateLabel: string } => {
+  if (!createdAt) return { timeLabel: "", dateLabel: "" };
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.valueOf())) {
+    return { timeLabel: "", dateLabel: "" };
+  }
+  return {
+    timeLabel: formatShortTime(intl, createdAt),
+    dateLabel: intl.formatDate(parsed, { dateStyle: "medium" }),
+  };
+};
 
-  const hasMetadata = useMemo(() => {
-    const model = transcription?.modelSize?.trim();
-    const device = transcription?.inferenceDevice?.trim();
-    return Boolean(model || device);
-  }, [transcription?.inferenceDevice, transcription?.modelSize]);
-
-  const isRetranscribing = useAppStore((state) =>
-    state.transcriptions.retranscribingIds.includes(id),
-  );
-  const didRetranscribe = useAppStore((state) =>
-    state.transcriptions.retranscriptionSuccessIds.includes(id),
-  );
-
-  const audioSnapshot = transcription?.audio;
-  const activeRemoteTarget = useAppStore(getActiveRemoteTarget);
-  const isRemoteTranscript = transcription?.remoteStatus === "received";
-  const isSentToRemote = transcription?.remoteStatus === "sent";
-  const retranscribeTooltip = isRetranscribing
-    ? intl.formatMessage({ defaultMessage: "Retranscribing audio clip" })
-    : didRetranscribe
-      ? intl.formatMessage({ defaultMessage: "Retranscribed audio clip" })
-      : intl.formatMessage({ defaultMessage: "Retranscribe audio clip" });
-
-  const handleDetailsOpen = useCallback(() => {
-    openTranscriptionDetailsDialog(id);
-  }, [id]);
-
-  const handleCopyTranscript = useCallback(
-    async (content: string) => {
-      try {
-        await navigator.clipboard.writeText(content);
-        showSnackbar(
-          intl.formatMessage({ defaultMessage: "Copied successfully" }),
-          { mode: "success" },
-        );
-      } catch (error) {
-        showErrorSnackbar(error);
-      }
-    },
-    [intl],
-  );
-
-  const handleDeleteTranscript = useCallback(
-    async (id: string) => {
-      try {
-        produceAppState((draft) => {
-          delete draft.transcriptionById[id];
-          draft.transcriptions.transcriptionIds =
-            draft.transcriptions.transcriptionIds.filter(
-              (transcriptionId) => transcriptionId !== id,
-            );
-        });
-        await getTranscriptionRepo().deleteTranscription(id);
-        showSnackbar(
-          intl.formatMessage({ defaultMessage: "Delete successful" }),
-          { mode: "success" },
-        );
-      } catch (error) {
-        showErrorSnackbar(error);
-      }
-    },
-    [intl],
-  );
-
-  const handleExport = useCallback(async () => {
-    try {
-      const saved = await invoke<boolean>("export_transcription", { id });
-      if (saved) {
-        showSnackbar(
-          intl.formatMessage({ defaultMessage: "Export saved successfully" }),
-          { mode: "success" },
-        );
-      }
-    } catch (error) {
-      showErrorSnackbar(error);
-    }
-  }, [id, intl]);
-
-  const handleSendToReceiver = useCallback(async () => {
-    try {
-      await sendTextToActiveRemoteTarget(transcription?.transcript || "");
-    } catch (error) {
-      showErrorSnackbar(error);
-    }
-  }, [transcription?.transcript]);
-
+const StatusChips = ({
+  isRemoteTranscript,
+  isSentToRemote,
+  intl,
+}: {
+  isRemoteTranscript: boolean;
+  isSentToRemote: boolean;
+  intl: ReturnType<typeof useIntl>;
+}) => {
+  const chips = [
+    ...(isRemoteTranscript
+      ? [
+          {
+            id: "remote",
+            label: intl.formatMessage({ defaultMessage: "Remote" }),
+          },
+        ]
+      : []),
+    ...(isSentToRemote
+      ? [
+          {
+            id: "sent",
+            label: intl.formatMessage({ defaultMessage: "Sent" }),
+          },
+        ]
+      : []),
+  ];
+  if (chips.length === 0) {
+    return null;
+  }
   return (
     <>
-      <Stack
-        direction="row"
-        spacing={1}
-        sx={{
-          justifyContent: "space-between",
-          alignItems: "center",
-          mt: 1.5,
-        }}
-      >
-        <Stack
-          direction="row"
-          spacing={1}
+      {chips.map(({ id, label }) => (
+        <Chip
+          key={id}
+          size="small"
+          variant="outlined"
+          label={label}
           sx={{
-            alignItems: "center",
-            flexWrap: "wrap",
+            height: 24,
+            fontSize: 11.5,
+            fontWeight: 600,
+            letterSpacing: "0.02em",
           }}
-        >
-          <Typography
-            variant="subtitle2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            {dayjs(transcription?.createdAt).format("MMM D, YYYY h:mm A")}
-          </Typography>
-          {isRemoteTranscript && (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={intl.formatMessage({ defaultMessage: "Remote" })}
-            />
-          )}
-          {isSentToRemote && (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={intl.formatMessage({ defaultMessage: "Sent" })}
-            />
-          )}
-        </Stack>
-        <Stack direction="row" spacing={1}>
-          <Tooltip
-            title={intl.formatMessage({
-              defaultMessage: "View transcription details",
-            })}
-            placement="top"
-          >
-            <IconButton
-              aria-label={intl.formatMessage({
-                defaultMessage: "View transcription details",
-              })}
-              onClick={handleDetailsOpen}
-              size="small"
-              color={hasMetadata ? "primary" : "default"}
-            >
-              <InfoOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <Tooltip
-            title={intl.formatMessage({ defaultMessage: "Copy transcript" })}
-            placement="top"
-          >
-            <IconButton
-              aria-label={intl.formatMessage({
-                defaultMessage: "Copy transcript",
-              })}
-              onClick={() =>
-                handleCopyTranscript(transcription?.transcript || "")
-              }
-              size="small"
-            >
-              <ContentCopyRoundedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <Tooltip
-            title={intl.formatMessage({ defaultMessage: "Delete transcript" })}
-            placement="top"
-          >
-            <IconButton
-              aria-label={intl.formatMessage({
-                defaultMessage: "Delete transcript",
-              })}
-              onClick={() => handleDeleteTranscript(id)}
-              size="small"
-            >
-              <DeleteOutlineRoundedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          {!isRemoteTranscript && activeRemoteTarget && (
-            <Tooltip
-              title={intl.formatMessage(
-                { defaultMessage: "Send to {name}" },
-                { name: activeRemoteTarget.name },
-              )}
-              placement="top"
-            >
-              <IconButton
-                aria-label={intl.formatMessage(
-                  { defaultMessage: "Send to {name}" },
-                  { name: activeRemoteTarget.name },
-                )}
-                onClick={handleSendToReceiver}
-                size="small"
-              >
-                <SendRoundedIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Stack>
-      </Stack>
-      <TypographyWithMore
-        variant="body2"
-        color="text.primary"
-        maxLines={3}
-        sx={{ my: 1 }}
-      >
-        {transcription?.transcript}
-      </TypographyWithMore>
-      {audioSnapshot && (
-        <AudioPlayerPill
-          transcriptionId={id}
-          durationMs={audioSnapshot.durationMs}
-          disabled={isRetranscribing}
-          actions={
-            <>
-              <Tooltip title={retranscribeTooltip} placement="top">
-                <IconButton
-                  aria-label={intl.formatMessage({
-                    defaultMessage: "Retranscribe audio",
-                  })}
-                  size="small"
-                  onClick={() => openRetranscribeDialog(id)}
-                  disabled={isRetranscribing}
-                  sx={{ p: 0.5 }}
-                >
-                  {isRetranscribing ? (
-                    <CircularProgress size={18} color="inherit" />
-                  ) : didRetranscribe ? (
-                    <CheckCircleRoundedIcon color="success" fontSize="small" />
-                  ) : (
-                    <ReplayRoundedIcon fontSize="small" />
-                  )}
-                </IconButton>
-              </Tooltip>
-              <Tooltip
-                title={intl.formatMessage({
-                  defaultMessage: "Export transcription",
-                })}
-                placement="top"
-              >
-                <IconButton
-                  aria-label={intl.formatMessage({
-                    defaultMessage: "Export transcription",
-                  })}
-                  size="small"
-                  onClick={handleExport}
-                  sx={{ p: 0.5 }}
-                >
-                  <FileDownloadOutlinedIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            </>
-          }
         />
-      )}
-      <Divider sx={{ mt: 2 }} />
+      ))}
     </>
+  );
+};
+
+const footerExpandSx = (theme: Theme) => ({
+  textTransform: "none",
+  minWidth: 0,
+  minHeight: 20,
+  py: 0,
+  px: 0.5,
+  fontSize: 12,
+  fontWeight: theme.typography.fontWeightMedium,
+  color: ink(0.62),
+  textDecoration: "underline",
+  textDecorationColor: "transparent",
+  textUnderlineOffset: 3,
+  transition: `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
+  "&:hover": {
+    color: ink(0.9),
+    textDecorationColor: "currentColor",
+  },
+  "&:active": {
+    transform: "scale(0.97)",
+  },
+  "&.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: theme.vars?.palette.chrome,
+    outlineOffset: "2px",
+  },
+  ...theme.applyStyles("dark", {
+    color: onDark(0.6),
+    "&:hover": {
+      color: onDark(0.95),
+    },
+  }),
+});
+
+const TranscriptFooter = ({
+  dateLabel,
+  isRemoteTranscript,
+  isSentToRemote,
+  transcriptOverflowing,
+  transcriptExpanded,
+  onToggleExpanded,
+  intl,
+}: {
+  dateLabel: string;
+  isRemoteTranscript: boolean;
+  isSentToRemote: boolean;
+  transcriptOverflowing: boolean;
+  transcriptExpanded: boolean;
+  onToggleExpanded: () => void;
+  intl: ReturnType<typeof useIntl>;
+}) => (
+  <Stack
+    direction="row"
+    sx={{
+      alignItems: "center",
+      mt: 0.75,
+      flexWrap: "wrap",
+      rowGap: 0.5,
+      columnGap: 1.5,
+    }}
+  >
+    {dateLabel ? (
+      <Typography
+        component="span"
+        sx={(theme) => ({
+          fontSize: 12,
+          lineHeight: 1.4,
+          whiteSpace: "nowrap",
+          color: ink(0.62),
+          ...theme.applyStyles("dark", {
+            color: onDark(0.54),
+          }),
+        })}
+      >
+        {dateLabel}
+      </Typography>
+    ) : null}
+    <Stack
+      direction="row"
+      spacing={0.75}
+      sx={{ alignItems: "center", marginLeft: "auto" }}
+    >
+      <StatusChips
+        isRemoteTranscript={isRemoteTranscript}
+        isSentToRemote={isSentToRemote}
+        intl={intl}
+      />
+      {transcriptOverflowing ? (
+        <Button
+          variant="text"
+          size="small"
+          onClick={onToggleExpanded}
+          sx={footerExpandSx}
+        >
+          {transcriptExpanded
+            ? intl.formatMessage({ defaultMessage: "Show less" })
+            : intl.formatMessage({ defaultMessage: "Show more" })}
+        </Button>
+      ) : null}
+    </Stack>
+  </Stack>
+);
+
+const TranscriptHeader = ({
+  id,
+  timeLabel,
+  hasAudio,
+  durationMs,
+  isRetranscribing,
+  optionsItems,
+  quickActions,
+  onOpenChange,
+}: {
+  id: string;
+  timeLabel: string;
+  hasAudio: boolean;
+  durationMs?: number | null;
+  isRetranscribing: boolean;
+  optionsItems: ReturnType<typeof useTranscriptionMenuItems>["optionsItems"];
+  quickActions: ReturnType<typeof useTranscriptionMenuItems>["quickActions"];
+  onOpenChange: (isOpen: boolean) => void;
+}) => (
+  <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: "center" }}>
+    <Box
+      sx={{
+        flex: "1 1 0px",
+        minWidth: "max-content",
+        display: "flex",
+        alignItems: "center",
+      }}
+    >
+      <Typography
+        component="span"
+        sx={(theme) => ({
+          fontSize: 12,
+          lineHeight: 1,
+          fontWeight: theme.typography.fontWeightMedium,
+          fontFeatureSettings: '"tnum"',
+          whiteSpace: "nowrap",
+          flexShrink: 0,
+          color: ink(0.62),
+          ...theme.applyStyles("dark", {
+            color: onDark(0.66),
+          }),
+        })}
+      >
+        {timeLabel}
+      </Typography>
+    </Box>
+    {hasAudio ? (
+      <AudioPlayerPill
+        transcriptionId={id}
+        durationMs={durationMs}
+        disabled={isRetranscribing}
+      />
+    ) : null}
+    <Box
+      sx={{
+        flex: "1 1 0px",
+        minWidth: "max-content",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "flex-end",
+      }}
+    >
+      <TranscriptionOptionsMenu
+        items={optionsItems}
+        quickActions={quickActions}
+        onOpenChange={onOpenChange}
+      />
+    </Box>
+  </Stack>
+);
+
+export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
+  const intl = useIntl();
+  const transcription = useAppStore(selectTranscription(id));
+
+  const isRetranscribing = useAppStore(selectIsRetranscribing(id));
+  const audioSnapshot = transcription?.audio;
+  const isRemoteTranscript = transcription?.remoteStatus === "received";
+  const isSentToRemote = transcription?.remoteStatus === "sent";
+
+  const { optionsItems, contextMenuItems, quickActions } =
+    useTranscriptionMenuItems(id);
+  const ctxMenu = useContextMenu();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [transcriptExpanded, setTranscriptExpanded] = useState(false);
+  const [transcriptOverflowing, setTranscriptOverflowing] = useState(false);
+
+  const createdAt = transcription?.createdAt;
+  const { timeLabel, dateLabel } = useMemo(
+    () => resolveTimeAndDate(intl, createdAt),
+    [createdAt, intl],
+  );
+
+  const handleContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      // Yield right-clicks on editable text to the provider's clipboard menu.
+      if (isEditableTarget(event.target)) return;
+      ctxMenu.handleContextMenu(event.nativeEvent, contextMenuItems);
+    },
+    [ctxMenu, contextMenuItems],
+  );
+
+  const handleToggleExpanded = useCallback(() => {
+    setTranscriptExpanded((value) => !value);
+  }, []);
+
+  return (
+    <Box
+      component="div"
+      data-transcription-row={id}
+      onContextMenu={handleContextMenu}
+    >
+      <Box
+        data-menu-open={menuOpen ? "true" : undefined}
+        sx={transcriptionCardSx}
+      >
+        <TranscriptHeader
+          id={id}
+          timeLabel={timeLabel}
+          hasAudio={Boolean(audioSnapshot)}
+          durationMs={audioSnapshot?.durationMs}
+          isRetranscribing={isRetranscribing}
+          optionsItems={optionsItems}
+          quickActions={quickActions}
+          onOpenChange={setMenuOpen}
+        />
+        <TypographyWithMore
+          variant="body2"
+          color="text.primary"
+          maxLines={3}
+          expanded={transcriptExpanded}
+          onExpandedChange={setTranscriptExpanded}
+          onOverflowChange={setTranscriptOverflowing}
+          hideToggle
+          sx={{ mt: 0.75, lineHeight: 1.36 }}
+        >
+          {transcription?.transcript}
+        </TypographyWithMore>
+        <TranscriptFooter
+          dateLabel={dateLabel}
+          isRemoteTranscript={isRemoteTranscript}
+          isSentToRemote={isSentToRemote}
+          transcriptOverflowing={transcriptOverflowing}
+          transcriptExpanded={transcriptExpanded}
+          onToggleExpanded={handleToggleExpanded}
+          intl={intl}
+        />
+      </Box>
+      <Divider sx={transcriptionDividerSx} />
+      {ctxMenu.renderMenu()}
+    </Box>
   );
 };
