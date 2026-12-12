@@ -15,7 +15,7 @@ import type {
   CustomStreamingAuth,
   CustomWebSocketTranscriptionConfig,
 } from "@maus-inc/types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import type { ReactNode } from "react";
 import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
@@ -26,6 +26,7 @@ type Props = {
   onChange: (value: string) => void;
   onInvalidJsonChange?: (invalid: boolean) => void;
   disabled?: boolean;
+  required?: boolean;
 };
 
 const stringify = (value: CustomWebSocketTranscriptionConfig) =>
@@ -34,7 +35,8 @@ const stringify = (value: CustomWebSocketTranscriptionConfig) =>
 const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {
   try {
     const result: unknown = JSON.parse(value);
-    if (typeof result !== "object" || result === null) return null;
+    if (typeof result !== "object" || result === null || Array.isArray(result))
+      return null;
     const saved = result as Partial<CustomWebSocketTranscriptionConfig>;
     const defaults = DEFAULT_CUSTOM_WEBSOCKET_CONFIG();
     return {
@@ -921,40 +923,61 @@ export const CustomStreamingConfigEditor = ({
   onChange,
   onInvalidJsonChange,
   disabled = false,
+  required = false,
 }: Props) => {
   const intl = useIntl();
+  const labelId = useId();
   const format = (copy: string): string => {
     const message = customStreamingEditorMessagesByCopy.get(copy);
     return message ? intl.formatMessage(message) : copy;
   };
   const config = useMemo(() => parse(value), [value]);
-  if (!config) {
-    return (
-      <Box sx={{ display: "grid", gap: 1 }}>
-        <Alert severity="error">
-          {format(
-            "The saved configuration is not valid JSON. Correct it below to return to the structured editor.",
-          )}
-        </Alert>
-        <TextField
-          label={format("Streaming configuration (JSON)")}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          multiline
-          minRows={8}
-          fullWidth
-          disabled={disabled}
-        />
-      </Box>
-    );
-  }
+  useEffect(() => {
+    if (!config) onInvalidJsonChange?.(true);
+  }, [config, onInvalidJsonChange]);
+
   return (
-    <StructuredStreamingConfigEditor
-      config={config}
-      onChange={onChange}
-      onInvalidJsonChange={onInvalidJsonChange}
-      disabled={disabled}
-      format={format}
-    />
+    <Box
+      role={required ? "group" : undefined}
+      aria-labelledby={required ? labelId : undefined}
+      aria-required={required || undefined}
+      sx={{ display: "grid", gap: 1, minWidth: 0 }}
+    >
+      {required && (
+        <Typography id={labelId} variant="body2" sx={{ fontWeight: 500 }}>
+          {format("Streaming configuration (JSON)")}
+          <Box component="span" aria-hidden="true">
+            *
+          </Box>
+        </Typography>
+      )}
+      {!config ? (
+        <Box sx={{ display: "grid", gap: 1 }}>
+          <Alert severity="error">
+            {format(
+              "The saved configuration must be a JSON object. Correct it below to return to the structured editor.",
+            )}
+          </Alert>
+          <TextField
+            label={format("Streaming configuration (JSON)")}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            multiline
+            minRows={8}
+            fullWidth
+            disabled={disabled}
+            required={required}
+          />
+        </Box>
+      ) : (
+        <StructuredStreamingConfigEditor
+          config={config}
+          onChange={onChange}
+          onInvalidJsonChange={onInvalidJsonChange}
+          disabled={disabled}
+          format={format}
+        />
+      )}
+    </Box>
   );
 };

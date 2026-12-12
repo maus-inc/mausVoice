@@ -17,6 +17,8 @@ export type ApiTranscriptionPrefs = BaseTranscriptionPrefs & {
   apiKeyId: string;
   apiKeyValue: string;
   baseUrl?: string | null;
+  includeV1Path?: boolean | null;
+  transcriptionPath?: string | null;
   transcriptionModel: string | null;
   customStreamingConfig?: SavedStreamingConfig | null;
 };

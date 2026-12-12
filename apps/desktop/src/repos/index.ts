@@ -384,22 +384,14 @@ const providerVocabulary = (
 const buildOpenAICompatibleTranscribeRepo = (
   prefs: ApiTranscriptionPrefs,
 ): BaseTranscribeAudioRepo => {
-  const state = getAppState();
-  const apiKeyRecord = getRec(state.apiKeyById, prefs.apiKeyId);
-  if (!apiKeyRecord) {
-    throw new Error("OpenAI-compatible endpoint configuration is missing.");
-  }
-  const baseUrl = apiKeyRecord.baseUrl;
   const model = prefs.transcriptionModel || "whisper-1";
-  const providerApiKey = apiKeyRecord.keyFull || undefined;
-  const includeV1Path = apiKeyRecord.includeV1Path;
-  const fullUrl = buildOpenAICompatibleUrl(baseUrl, includeV1Path);
+  const fullUrl = buildOpenAICompatibleUrl(prefs.baseUrl, prefs.includeV1Path);
   return new OpenAICompatibleTranscribeAudioRepo(
-    apiKeyRecord.id,
+    prefs.apiKeyId,
     fullUrl,
     model,
-    providerApiKey,
-    apiKeyRecord.transcriptionPath ?? undefined,
+    prefs.apiKeyValue || undefined,
+    prefs.transcriptionPath ?? undefined,
   );
 };
 

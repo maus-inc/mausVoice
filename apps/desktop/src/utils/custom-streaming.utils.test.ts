@@ -377,6 +377,31 @@ describe("custom streaming configuration", () => {
     expect(shouldSendCustomInitialization(false)).toBe(true);
   });
 
+  it("rejects non-string JSON audio types and empty final event names", () => {
+    const base = config();
+    expect(
+      validateCustomWebSocketConfig({
+        ...base,
+        audio: {
+          ...base.audio,
+          mode: "base64-json",
+          jsonType: 12,
+        } as never,
+      }),
+    ).toContain(
+      "Base64 JSON audio needs a message type and a safe field path.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...base,
+        transcriptMapping: {
+          ...base.transcriptMapping,
+          finalEventValue: "",
+        },
+      }),
+    ).toContain("Final transcript event name cannot be empty.");
+  });
+
   it("rejects missing and reserved JSON paths without throwing", () => {
     expect(parseJsonPath(undefined)).toBeNull();
     expect(parseJsonPath(null)).toBeNull();
@@ -460,6 +485,21 @@ describe("custom streaming configuration", () => {
       getJsonPath({ data: { transcript: "ready" } }, "data.transcript"),
     ).toBe("ready");
     expect(getJsonPath({}, "constructor.prototype")).toBeUndefined();
+  });
+
+  it("creates arrays for numeric JSON audio path segments", () => {
+    const encoded = encodeCustomAudioChunk(Float32Array.of(0), 16_000, {
+      mode: "base64-json",
+      encoding: "pcm_s16le",
+      chunkDurationMs: 100,
+      jsonType: "audio.append",
+      jsonAudioPath: "data.0.audio",
+    }) as string;
+
+    expect(JSON.parse(encoded)).toMatchObject({
+      type: "audio.append",
+      data: [{ audio: "AAA=" }],
+    });
   });
 
   it("encodes little-endian PCM16 and WAV or JSON-wrapped audio", () => {

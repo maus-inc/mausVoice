@@ -52,6 +52,43 @@ describe("CustomWebSocketTranscriptionSession", () => {
     disconnect.mockResolvedValue(undefined);
   });
 
+  it("shares one in-flight result when finalize is called more than once", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Repeated finalization"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+      },
+      "",
+    );
+    await session.onRecordingStart(16_000);
+
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+    });
+    const first = session.finalize(STOP_AUDIO);
+    const second = session.finalize(STOP_AUDIO);
+    await vi.waitFor(() =>
+      expect(socketSend).toHaveBeenCalledWith(JSON.stringify({ type: "stop" })),
+    );
+    expect(
+      socketSend.mock.calls.filter(
+        ([message]) => message === JSON.stringify({ type: "stop" }),
+      ),
+    ).toHaveLength(1);
+    const listener = addListener.mock.calls[0]?.[0];
+    listener?.({
+      type: "Text",
+      data: JSON.stringify({ type: "final", text: "finished words" }),
+    });
+    listener?.({ type: "Text", data: JSON.stringify({ type: "done" }) });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      expect.objectContaining({ rawTranscript: "finished words" }),
+      expect.objectContaining({ rawTranscript: "finished words" }),
+    ]);
+  });
+
   it("requests a fresh temporary token after a failed startup connection", async () => {
     secureFetch
       .mockResolvedValueOnce(
@@ -93,6 +130,25 @@ describe("CustomWebSocketTranscriptionSession", () => {
       ),
     ).toEqual(["first-token", "second-token"]);
     session.cleanup();
+  });
+
+  it("surfaces a native read failure instead of waiting for completion timeout", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Read failure provider"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+      },
+      "",
+    );
+    await session.onRecordingStart(16_000);
+
+    addListener.mock.calls[0]?.[0]("WebSocket read failed" as never);
+
+    await expect(session.finalize(STOP_AUDIO)).resolves.toMatchObject({
+      warnings: [expect.stringContaining("WebSocket read failed")],
+    });
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it("preserves startup cancellation instead of retrying a failed connection", async () => {
@@ -139,6 +195,34 @@ describe("CustomWebSocketTranscriptionSession", () => {
     );
     expect(socketSend).toHaveBeenCalledOnce();
     expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("retries a failed initialization handshake within the configured startup attempts", async () => {
+    let failFirstInitialization = true;
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (
+        message === JSON.stringify({ type: "start" }) &&
+        failFirstInitialization
+      ) {
+        failFirstInitialization = false;
+        throw new Error("temporary initialization write failure");
+      }
+    });
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Retry initialization provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      reconnect: { maxAttempts: 1, delayMs: 100 },
+      initialization: { payload: { type: "start" } },
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+
+    await session.onRecordingStart(16_000);
+
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(socketSend).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledOnce();
+    session.cleanup();
   });
 
   it("bounds a stalled audio write before starting finalization waits", async () => {

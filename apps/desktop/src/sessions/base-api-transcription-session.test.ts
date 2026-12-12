@@ -180,6 +180,45 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
   });
 
+  it("does not deliver a recovered transcript after session cleanup", async () => {
+    let resolveRecovery!: (result: {
+      rawTranscript: string;
+      metadata: { transcriptionMode: "api" };
+      warnings: string[];
+    }) => void;
+    mocks.batchFinalize.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRecovery = resolve;
+      }),
+    );
+    const session = new TestTranscriptionSession();
+    const onInterim = vi.fn();
+    session.setInterimResultCallback(onInterim);
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(async () => ({
+        transcript: "Hello",
+        settlement: "timeout" as const,
+      })),
+    });
+    await session.beginWith(async () => undefined);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(mocks.batchFinalize).toHaveBeenCalledOnce());
+    session.cleanup();
+    resolveRecovery({
+      rawTranscript: "Hello world",
+      metadata: { transcriptionMode: "api" },
+      warnings: [],
+    });
+
+    await expect(finalizing).resolves.toMatchObject({ rawTranscript: "Hello" });
+    expect(onInterim).not.toHaveBeenCalled();
+  });
+
   it("keeps conflicting batch recovery in History without replaying over inserted text", async () => {
     mocks.batchFinalize.mockResolvedValue({
       rawTranscript: "Different replacement",

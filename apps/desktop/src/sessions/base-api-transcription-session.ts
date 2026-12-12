@@ -224,6 +224,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     }
 
     const fallback = new BatchTranscriptionSession();
+    const recoveryGeneration = this.lifecycleGeneration;
     const fallbackOptions = {
       ...options,
       transcriptionPrefsSnapshot: prefs,
@@ -238,13 +239,15 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         undefined,
         fallbackOptions,
       );
-      if (!this.isCurrentRecovery(fallback)) return streamed;
+      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+        return streamed;
       const recovered = await this.finalizeBatchRecovery(
         fallback,
         audio,
         fallbackOptions,
       );
-      if (this.cancellationRequested) return streamed;
+      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+        return streamed;
       if (!recovered) {
         return this.batchRecoveryTimeoutResult(streamed, recoveryWarning);
       }
@@ -254,7 +257,8 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         recoveryWarning,
       );
     } catch (error) {
-      if (this.cancellationRequested) return streamed;
+      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+        return streamed;
       return this.batchRecoveryFailureResult(error, streamed, recoveryWarning);
     } finally {
       if (this.recoverySession === fallback) {
@@ -284,8 +288,15 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     );
   }
 
-  private isCurrentRecovery(fallback: BatchTranscriptionSession): boolean {
-    return !this.cancellationRequested && this.recoverySession === fallback;
+  private isCurrentRecovery(
+    fallback: BatchTranscriptionSession,
+    recoveryGeneration: number,
+  ): boolean {
+    return (
+      !this.cancellationRequested &&
+      this.lifecycleGeneration === recoveryGeneration &&
+      this.recoverySession === fallback
+    );
   }
 
   private async finalizeBatchRecovery(

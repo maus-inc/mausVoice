@@ -566,6 +566,9 @@ describe("ApiKeyList", () => {
     expect(container.textContent).toContain(
       "Enter valid JSON before saving or testing this provider.",
     );
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
 
     setFieldValue(payload, "{}");
     expect(container.textContent).not.toContain(
@@ -651,6 +654,8 @@ describe("ApiKeyList", () => {
       provider: "custom-websocket",
       createdAt: "2026-01-01T00:00:00.000Z",
       keyFull: null,
+      credentialStatus: "needs_reentry",
+      credentialIssue: "legacy_encryption",
       customStreamingConfig: {
         ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
         endpointUrl: "wss://speech.example.test/transcribe",
@@ -664,6 +669,11 @@ describe("ApiKeyList", () => {
       .querySelector("svg.lucide-pencil")
       ?.closest("button") as HTMLButtonElement | null;
     await act(async () => editButton?.click());
+    expect(
+      [...container.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === "Use without key",
+      ),
+    ).toBe(true);
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
     ].find((button) => button.textContent?.includes("2. Authentication"));
@@ -693,6 +703,35 @@ describe("ApiKeyList", () => {
       "Enter an API key for this authentication method.",
     );
     expect(mocks.updateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("does not offer keyless reset for an authenticated custom provider", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-authenticated-custom",
+      name: "Authenticated custom service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: null,
+      credentialStatus: "needs_reentry",
+      credentialIssue: "legacy_encryption",
+      customStreamingConfig: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+        endpointUrl: "wss://speech.example.test/transcribe",
+        auth: { type: "bearer" },
+      },
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+
+    expect(
+      [...container.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === "Use without key",
+      ),
+    ).toBe(false);
   });
 
   it("validates WebSocket subprotocol auth against the key being saved", async () => {

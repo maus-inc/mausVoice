@@ -1717,6 +1717,9 @@ export const DictationSideEffects = () => {
   const audioIntakeSubscriptionFailedRef = useRef(false);
   /** Session kind of the open recording; read at stop by the empty-result handler. */
   const recordingSessionKindRef = useRef<TranscriptionSessionKind>("local");
+  const recordingSessionKindBySessionRef = useRef(
+    new WeakMap<TranscriptionSession, TranscriptionSessionKind>(),
+  );
   const recordingAudioDisclosureRef = useRef(
     getTranscriptionAudioDisclosure(getAppState()),
   );
@@ -2998,7 +3001,8 @@ export const DictationSideEffects = () => {
     // recording's own liveness is re-read at.
     const sealLiveAudio = (): boolean => {
       const discontinuous = sealAndCheckLiveAudioDiscontinuity(
-        recordingSessionKindRef.current,
+        recordingSessionKindBySessionRef.current.get(session) ??
+          recordingSessionKindRef.current,
         ownedAudioIntake,
         audio,
       );
@@ -3031,7 +3035,6 @@ export const DictationSideEffects = () => {
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
-      const recordingSessionKind = recordingSessionKindRef.current;
       const tones = utteranceTonesRef.current.read();
       // Read once, at this take's own stop. Finalization uses these values
       // instead of the live ones: a switch made while this take finalizes is a
@@ -3066,6 +3069,9 @@ export const DictationSideEffects = () => {
       if (captured.status === "failed") return captured;
       const { audio, context, createdAt, persistAllowedAtCapture } = captured;
       const { session, strategy } = captured;
+      const recordingSessionKind =
+        recordingSessionKindBySessionRef.current.get(session) ??
+        recordingSessionKindRef.current;
 
       // The second window an abort can land in, and the one wait a stop cannot
       // move behind the gate; the helper says why liveness is read after it.
@@ -3616,7 +3622,9 @@ export const DictationSideEffects = () => {
         // decides whether a lost subscription is a live-provider failure
         // (live-streaming kind) or only lost pause pretranscription
         // (batch/after-stop/local kinds still transcribe the recording).
-        recordingSessionKindRef.current = resolveSessionKind(transcriptPrefs);
+        const takeSessionKind = resolveSessionKind(transcriptPrefs);
+        recordingSessionKindRef.current = takeSessionKind;
+        recordingSessionKindBySessionRef.current.set(session, takeSessionKind);
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
@@ -3629,7 +3637,7 @@ export const DictationSideEffects = () => {
               (segment) => {
                 if (
                   shouldForwardInterimSegment(
-                    recordingSessionKindRef.current,
+                    takeSessionKind,
                     intake.hasDiscontinuity(),
                   )
                 ) {

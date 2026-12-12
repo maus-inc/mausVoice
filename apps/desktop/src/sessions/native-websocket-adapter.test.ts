@@ -123,6 +123,7 @@ describe("NativeWebSocketAdapter", () => {
       code: 1006,
       reason: "WebSocket read failed",
     });
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it("reports a close event when the native connection is rejected", async () => {

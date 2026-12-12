@@ -682,7 +682,8 @@ const validateAudio = (
   }
   if (
     audio?.mode === "base64-json" &&
-    (!audio.jsonType ||
+    (typeof audio.jsonType !== "string" ||
+      !audio.jsonType.trim() ||
       audio.jsonType.length > 128 ||
       !parseJsonPath(audio.jsonAudioPath) ||
       parseJsonPath(audio.jsonAudioPath)?.[0] === "type")
@@ -725,6 +726,12 @@ const validateTranscriptEventNames = (
     mapping?.completionEventValue,
     mapping?.errorEventValue,
   ];
+  if (
+    typeof mapping?.finalEventValue !== "string" ||
+    !mapping.finalEventValue.trim()
+  ) {
+    issues.push("Final transcript event name cannot be empty.");
+  }
   for (const name of names) {
     if (
       typeof name !== "string" ||
@@ -1310,12 +1317,19 @@ export const encodeCustomAudioChunk = (
   const path = parseJsonPath(config.jsonAudioPath);
   if (!path || path[0] === "type")
     throw new Error("Base64 audio path is invalid.");
-  let target = message;
-  for (const key of path.slice(0, -1)) {
-    const next: Record<string, unknown> = {};
-    target[key] = next;
+  let target: Record<string, unknown> | unknown[] = message;
+  for (let index = 0; index < path.length - 1; index += 1) {
+    const key = path[index]!;
+    const nextSegment = path[index + 1]!;
+    const next: Record<string, unknown> | unknown[] = /^\d+$/.test(nextSegment)
+      ? []
+      : {};
+    if (Array.isArray(target)) target[Number(key)] = next;
+    else target[key] = next;
     target = next;
   }
-  target[path.at(-1)!] = toBase64(audio);
+  const finalKey = path.at(-1)!;
+  if (Array.isArray(target)) target[Number(finalKey)] = toBase64(audio);
+  else target[finalKey] = toBase64(audio);
   return JSON.stringify(message);
 };

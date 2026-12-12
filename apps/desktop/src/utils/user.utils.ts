@@ -371,6 +371,8 @@ const buildApiTranscriptionPrefs = (
   apiKeyId,
   apiKeyValue: selectedApiKey.keyFull ?? "",
   baseUrl: selectedApiKey.baseUrl ?? null,
+  includeV1Path: selectedApiKey.includeV1Path ?? null,
+  transcriptionPath: selectedApiKey.transcriptionPath ?? null,
   transcriptionModel: selectedApiKey.transcriptionModel ?? null,
   customStreamingConfig: selectedApiKey.customStreamingConfig ?? null,
   warnings,

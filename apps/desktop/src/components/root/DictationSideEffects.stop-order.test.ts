@@ -649,6 +649,28 @@ describe("detached finalize", () => {
     expect(begin).toContain("strategyRef.current");
   });
 
+  it("uses the session's captured kind throughout stop handling", () => {
+    const begin = beginDictationTakeBody();
+    const capture = begin.indexOf(
+      "const captured = await captureStopForTake();",
+    );
+    const session = begin.indexOf("const { session, strategy } = captured;");
+    const sessionKind = begin.indexOf(
+      "recordingSessionKindBySessionRef.current.get(session)",
+    );
+    expect(capture).toBeGreaterThanOrEqual(0);
+    expect(session).toBeGreaterThan(capture);
+    expect(sessionKind).toBeGreaterThan(session);
+
+    const start = bodyBetween(
+      "const takeSessionKind = resolveSessionKind(transcriptPrefs);",
+      "await strategy.onBeforeStart();",
+    );
+    expect(start).toContain(
+      "shouldForwardInterimSegment(\n                    takeSessionKind,",
+    );
+  });
+
   it("gives a new take the delivery barrier it must not insert past", () => {
     expect(source).toContain(
       "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",

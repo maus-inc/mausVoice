@@ -210,7 +210,11 @@ export class NativeWebSocketAdapter {
     this.connectionTimer = null;
     this.removeListener?.();
     this.removeListener = null;
+    const nativeSocket = this.nativeSocket;
     this.nativeSocket = null;
+    if (!this.closing) {
+      void nativeSocket?.disconnect().catch(() => undefined);
+    }
     if (alreadyClosed) return;
     this.onclose?.call(
       this as unknown as WebSocket,

@@ -1053,6 +1053,48 @@ describe("OpenAI-compatible transcription path override", () => {
       transcriptionPath: "/custom/transcriptions",
     });
   });
+
+  it("uses the take-start endpoint and key snapshot for recovery", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = "compat-key";
+    state.apiKeyById["compat-key"] = {
+      id: "compat-key",
+      name: "Changed endpoint",
+      provider: "openai-compatible",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "later-key",
+      baseUrl: "https://later.example.test",
+      transcriptionModel: "later-model",
+      transcriptionPath: "/later/transcriptions",
+    };
+    setAppState(state, true);
+    transcribeUtilMock.mockResolvedValue({ text: "recovered", segments: [] });
+    const { repo } = getTranscribeAudioRepo({
+      mode: "api",
+      provider: "openai-compatible",
+      apiKeyId: "compat-key",
+      apiKeyValue: "take-key",
+      baseUrl: "https://take.example.test",
+      includeV1Path: false,
+      transcriptionPath: "/take/transcriptions",
+      transcriptionModel: "take-model",
+      warnings: [],
+    });
+
+    await repo.transcribeAudio({
+      samples: new Float32Array(1600).fill(0.5),
+      sampleRate: 16000,
+      language: "en",
+    });
+
+    expect(transcribeUtilMock.mock.calls[0]?.[0]).toMatchObject({
+      baseUrl: "https://take.example.test",
+      apiKey: "take-key",
+      model: "take-model",
+      transcriptionPath: "/take/transcriptions",
+    });
+  });
 });
 
 import {

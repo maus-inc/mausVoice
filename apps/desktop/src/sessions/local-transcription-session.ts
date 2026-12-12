@@ -90,6 +90,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       ASSUMED_STARTUP_SAMPLE_RATE,
     );
   private startupBufferOverflowed = false;
+  private lifecycleGeneration = 0;
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
@@ -100,6 +101,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   // pretranscriber exists. Otherwise the opening words never reach it.
   async onBeforeRecordingStart(): Promise<void> {
     this.cleanup();
+    this.abortScope = new SessionAbortScope();
+    const generation = this.lifecycleGeneration;
     try {
       // Subscribe first, then prepare the model. The order is the whole point:
       // the caller is still holding the microphone shut at this point, so
@@ -110,9 +113,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // whole of it and every word spoken was lost. Subscribing first is what
       // makes the comment true: the download now happens while chunks are
       // already landing in the startup buffer.
-      await this.startListening();
+      await this.startListening(generation);
+      if (!this.isCurrentStart(generation)) return;
       await this.warmModel(getAppState().settings.aiTranscription);
+      if (!this.isCurrentStart(generation)) return;
     } catch (error) {
+      if (!this.isCurrentStart(generation)) return;
       getLogger().warning(
         `[local-stream-session] early audio subscription failed (${this.toErrorMessage(error)})`,
       );
@@ -129,11 +135,13 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     // subscription and the startup buffer holding the words captured so far.
     this.abortScope.abort();
     this.abortScope = new SessionAbortScope();
+    const generation = ++this.lifecycleGeneration;
     this.startupWarnings = [];
 
     try {
       const state = getAppState();
       const dictationLanguage = await loadMyEffectiveDictationLanguage(state);
+      if (!this.isCurrentStart(generation)) return;
       const prompt = buildLocalizedTranscriptionPrompt({
         entries: collectDictionaryEntries(state),
         dictationLanguage,
@@ -156,8 +164,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // model has to be ready, and the warm is idempotent because it is
       // awaited once per recording here and at most once in the early hook.
       await this.warmModel(state.settings.aiTranscription);
+      if (!this.isCurrentStart(generation)) return;
       if (!this.unlisten) {
-        await this.startListening();
+        await this.startListening(generation);
+        if (!this.isCurrentStart(generation)) return;
       }
 
       const pretranscriber = createActionPretranscriber(sampleRate, {
@@ -197,6 +207,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       this.startupBuffer.setSink(null);
       this.startupBufferOverflowed = false;
     } catch (error) {
+      if (!this.isCurrentStart(generation)) return;
       const message = this.toErrorMessage(error);
       this.startupWarnings.push(
         `Local pretranscription unavailable, transcribing the whole recording (${message})`,
@@ -218,6 +229,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   async finalize(
     audio: StopRecordingResponse,
   ): Promise<TranscriptionSessionResult> {
+    // Invalidate a start still waiting on model setup before choosing whether
+    // the pretranscriber exists; a later warm-up completion must not attach new
+    // resources while the whole-recording fallback is running.
+    this.lifecycleGeneration += 1;
     const warnings = [...this.startupWarnings];
     // A user-initiated discard must not come back looking like a failure.
     // `handleEmptyTranscriptionResult` treats a null transcript *with* warnings
@@ -263,6 +278,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   }
 
   cleanup(): void {
+    this.lifecycleGeneration += 1;
     this.abortScope.abort();
     getLogger().info(
       `[local-session] cleanup (hasUnlisten=${Boolean(this.unlisten)}, hasPretranscriber=${Boolean(this.pretranscriber)})`,
@@ -318,8 +334,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     };
   }
 
-  private async startListening(): Promise<void> {
-    this.unlisten = await listenToAudioChunks((samples, offset, admission) => {
+  private async startListening(generation: number): Promise<void> {
+    const unlisten = await listenToAudioChunks((samples, offset, admission) => {
       const expected = this.getAdmission();
       // Admission is published before native start; earlier chunks belong to another recording.
       if (
@@ -330,6 +346,17 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         this.handleAudioChunk(samples, offset);
       }
     });
+    if (!this.isCurrentStart(generation)) {
+      unlisten();
+      return;
+    }
+    this.unlisten = unlisten;
+  }
+
+  private isCurrentStart(generation: number): boolean {
+    return (
+      generation === this.lifecycleGeneration && !this.abortScope.isAborted
+    );
   }
 
   /**

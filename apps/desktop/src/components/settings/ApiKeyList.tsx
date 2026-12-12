@@ -407,6 +407,11 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
           </MenuItem>
         ))}
       </TextField>
+      {hasInvalidJsonDraft && (
+        <Alert severity="error">
+          <FormattedMessage defaultMessage="Enter valid JSON before saving or testing this provider." />
+        </Alert>
+      )}
       <ProviderFormFields
         config={config}
         values={fieldValues}
@@ -604,7 +609,9 @@ const EditApiKeyCard = ({
   );
   const canResetToKeyless =
     apiKeyNeedsReentry(apiKey) &&
-    !config.fields.some((f) => f.key === "apiKey" && f.required);
+    !config.fields.some((f) => f.key === "apiKey" && f.required) &&
+    (apiKey.provider !== "custom-websocket" ||
+      apiKey.customStreamingConfig?.auth.type === "none");
   const testDisabled =
     hasInvalidJsonDraft || isEditTestDisabled(apiKey, fieldValues.apiKey);
 
@@ -742,6 +749,11 @@ const EditApiKeyCard = ({
         fullWidth
         disabled={saving}
       />
+      {hasInvalidJsonDraft && (
+        <Alert severity="error">
+          <FormattedMessage defaultMessage="Enter valid JSON before saving or testing this provider." />
+        </Alert>
+      )}
       <ProviderFormFields
         config={config}
         values={fieldValues}

@@ -89,6 +89,28 @@ describe("CustomStreamingConfigEditor", () => {
     container = null;
   });
 
+  it("marks saved non-object JSON as invalid until it is corrected", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onInvalidJsonChange = vi.fn();
+    const onChange = vi.fn();
+
+    renderEditor(root, {
+      value: "[]",
+      onChange,
+      onInvalidJsonChange,
+      required: true,
+    });
+
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
+    expect(
+      container.querySelector('[role="group"][aria-required="true"]'),
+    ).not.toBeNull();
+    expect(container.textContent).toContain("Streaming configuration (JSON)*");
+    expect(container.textContent).toContain("must be a JSON object");
+  });
+
   it("releases invalid drafts that are hidden when keepalive is disabled", () => {
     container = document.createElement("div");
     document.body.appendChild(container);

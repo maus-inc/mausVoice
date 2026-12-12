@@ -185,6 +185,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     let removeListener: (() => void) | null = null;
     let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
     let finalized = false;
+    let finalizationPromise: Promise<FinalizationOutcome> | null = null;
     let sessionError: Error | null = null;
     let setupReady = false;
     let completionSeen = false;
@@ -449,8 +450,12 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       waitForCompletion?.("socket_closed");
     };
 
-    const handleMessage = (message: NativeMessage): void => {
+    const handleMessage = (message: NativeMessage | string): void => {
       if (generation !== this.generation) return;
+      if (typeof message === "string") {
+        setError("Custom provider WebSocket read failed.");
+        return;
+      }
       if (isTextMessage(message)) {
         handleTextMessage(message.data);
         return;
@@ -567,24 +572,28 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       return settlement;
     };
 
-    const finalize = async (): Promise<FinalizationOutcome> => {
-      if (finalized) return alreadyFinalizedOutcome();
-      throwIfSessionFailed();
-      finalized = true;
-      flushAudioTail();
-      if (!(await waitForSendQueue(config.connectionTimeoutMs))) {
-        setError("Custom provider audio send timed out during finalization.");
-        return unconfirmedOutcome();
-      }
-      throwIfSessionFailed();
-      if (!(await sendFinalizationPayload())) return unconfirmedOutcome();
-      throwIfSessionFailed();
-      const outcome = closeAfterFinalize({
-        transcript: readText(),
-        settlement: await waitForFinalization(),
-      });
-      cleanup();
-      return outcome;
+    const finalize = (): Promise<FinalizationOutcome> => {
+      if (finalizationPromise) return finalizationPromise;
+      if (finalized) return Promise.resolve(alreadyFinalizedOutcome());
+      finalizationPromise = (async () => {
+        throwIfSessionFailed();
+        finalized = true;
+        flushAudioTail();
+        if (!(await waitForSendQueue(config.connectionTimeoutMs))) {
+          setError("Custom provider audio send timed out during finalization.");
+          return unconfirmedOutcome();
+        }
+        throwIfSessionFailed();
+        if (!(await sendFinalizationPayload())) return unconfirmedOutcome();
+        throwIfSessionFailed();
+        const outcome = closeAfterFinalize({
+          transcript: readText(),
+          settlement: await waitForFinalization(),
+        });
+        cleanup();
+        return outcome;
+      })();
+      return finalizationPromise;
     };
 
     const session: CustomStreamingSession = {
@@ -620,37 +629,6 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         config.connectionTimeoutMs,
         signal,
       );
-    };
-
-    const connectSocketWithRetries = async (): Promise<NativeSocket> => {
-      let lastConnectError: Error | null = null;
-      for (
-        let attempt = 0;
-        attempt <= config.reconnect.maxAttempts;
-        attempt += 1
-      ) {
-        try {
-          socket = await connectOnce();
-          lastConnectError = null;
-          break;
-        } catch (error) {
-          if (signal?.aborted) throw getStartupAbortReason(signal);
-          lastConnectError = new Error(
-            "Custom provider WebSocket connection failed.",
-            { cause: error },
-          );
-          if (attempt < config.reconnect.maxAttempts) {
-            await delay(config.reconnect.delayMs * (attempt + 1), signal);
-          }
-        }
-      }
-      if (!socket || lastConnectError) {
-        throw (
-          lastConnectError ??
-          new Error("Custom provider WebSocket connection failed.")
-        );
-      }
-      return socket;
     };
 
     const sendKeepalive = (): void => {
@@ -749,9 +727,45 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     };
 
     try {
-      socket = await connectSocketWithRetries();
-      await initializeSessionSocket();
-      return session;
+      for (
+        let attempt = 0;
+        attempt <= config.reconnect.maxAttempts;
+        attempt += 1
+      ) {
+        try {
+          socket = await connectOnce();
+          await initializeSessionSocket();
+          return session;
+        } catch (error) {
+          const hadSocket = socket !== null;
+          cleanup();
+          if (signal?.aborted) throw getStartupAbortReason(signal);
+          if (
+            generation !== this.generation ||
+            attempt === config.reconnect.maxAttempts
+          ) {
+            if (!hadSocket) {
+              throw new Error("Custom provider WebSocket connection failed.", {
+                cause: error,
+              });
+            }
+            throw error;
+          }
+          sessionError = null;
+          setupReady = false;
+          completionSeen = false;
+          socketClosedAfterFinalize = false;
+          latestInterim = "";
+          transcript = "";
+          storedCharacters = 0;
+          finalSegmentCount = 0;
+          timestampedSegments.length = 0;
+          seenSegmentIds.clear();
+          callbackEmitted = false;
+          await delay(config.reconnect.delayMs * (attempt + 1), signal);
+        }
+      }
+      throw new Error("Custom provider WebSocket initialization failed.");
     } catch (error) {
       cleanup();
       throw error;

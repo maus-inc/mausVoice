@@ -9,7 +9,7 @@
     html_favicon_url = "https://github.com/tauri-apps/tauri/raw/dev/app-icon.png"
 )]
 
-use futures_util::{stream::SplitSink, SinkExt, StreamExt};
+use futures_util::{stream::SplitSink, SinkExt, StreamExt, TryStreamExt};
 use http::header::{HeaderName, HeaderValue};
 use serde::{ser::Serializer, Deserialize, Serialize};
 use tauri::{
@@ -31,7 +31,7 @@ use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream,
 };
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use std::str::FromStr;
 
 type Id = u32;
@@ -65,7 +65,14 @@ impl Serialize for Error {
 }
 
 #[derive(Default)]
-struct ConnectionManager(Mutex<HashMap<Id, WebSocketWriter>>);
+struct ConnectionManager(Mutex<HashMap<Id, Arc<Mutex<WebSocketWriter>>>>);
+
+fn normalize_host(host: &str) -> String {
+    host.trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+}
 
 /// Exact hostnames approved by the application from trusted provider defaults
 /// and saved API-key streaming configurations. The renderer cannot grant
@@ -77,7 +84,7 @@ impl AllowedHosts {
     pub fn replace(&self, hosts: impl IntoIterator<Item = String>) {
         let normalized = hosts
             .into_iter()
-            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+            .map(|host| normalize_host(&host))
             .collect();
         *self
             .0
@@ -89,18 +96,38 @@ impl AllowedHosts {
         self.0
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&host.trim_end_matches('.').to_ascii_lowercase())
+            .contains(&normalize_host(host))
     }
 }
 
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 struct TlsConnector(Mutex<Option<Connector>>);
 
-#[derive(Deserialize)]
-#[serde(untagged, rename_all = "camelCase")]
 enum Max {
     None,
     Number(usize),
+}
+
+impl<'de> Deserialize<'de> for Max {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            String(String),
+            Number(usize),
+        }
+
+        match Value::deserialize(deserializer)? {
+            Value::String(value) if value == "none" => Ok(Self::None),
+            Value::String(_) => Err(serde::de::Error::custom(
+                "expected a size or the string none",
+            )),
+            Value::Number(size) => Ok(Self::Number(size)),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -187,10 +214,7 @@ async fn connect<R: Runtime>(
     }
     let host = target.host_str().ok_or(Error::DestinationNotAllowed)?;
     let local_plaintext = target.scheme() == "ws"
-        && matches!(
-            host.to_ascii_lowercase().as_str(),
-            "localhost" | "127.0.0.1" | "::1"
-        );
+        && matches!(normalize_host(host).as_str(), "localhost" | "127.0.0.1" | "::1");
     if (target.scheme() == "ws" && !local_plaintext) || !allowed_hosts.permits(host) {
         return Err(Error::DestinationNotAllowed);
     }
@@ -218,47 +242,68 @@ async fn connect<R: Runtime>(
     #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
     let (ws_stream, _) = connect_async_with_config(request, config.map(Into::into), false).await?;
 
-    tauri::async_runtime::spawn(async move {
-        let (write, read) = ws_stream.split();
+    let (write, read) = ws_stream.split();
+    {
         let manager = window.state::<ConnectionManager>();
-        manager.0.lock().await.insert(id, write);
-        read.for_each(move |message| {
-            let window_ = window.clone();
-            let on_message_ = on_message.clone();
-            async move {
-                if let Ok(Message::Close(_)) = message {
-                    let manager = window_.state::<ConnectionManager>();
-                    manager.0.lock().await.remove(&id);
+        manager
+            .0
+            .lock()
+            .await
+            .insert(id, Arc::new(Mutex::new(write)));
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let reader_window = window.clone();
+        let reader_channel = on_message.clone();
+        let result = read
+            .try_for_each(move |message| {
+                let window_ = reader_window.clone();
+                let on_message_ = reader_channel.clone();
+                async move {
+                    if let Message::Close(_) = &message {
+                        window_
+                            .state::<ConnectionManager>()
+                            .0
+                            .lock()
+                            .await
+                            .remove(&id);
+                    }
+                    let response = match message {
+                        Message::Text(t) => {
+                            serde_json::to_value(WebSocketMessage::Text(t.to_string())).unwrap()
+                        }
+                        Message::Binary(t) => {
+                            serde_json::to_value(WebSocketMessage::Binary(t.to_vec())).unwrap()
+                        }
+                        Message::Ping(t) => {
+                            serde_json::to_value(WebSocketMessage::Ping(t.to_vec())).unwrap()
+                        }
+                        Message::Pong(t) => {
+                            serde_json::to_value(WebSocketMessage::Pong(t.to_vec())).unwrap()
+                        }
+                        Message::Close(t) => {
+                            serde_json::to_value(WebSocketMessage::Close(t.map(|v| CloseFrame {
+                                code: v.code.into(),
+                                reason: v.reason.to_string(),
+                            })))
+                            .unwrap()
+                        }
+                        Message::Frame(_) => serde_json::Value::Null,
+                    };
+                    let _ = on_message_.send(response);
+                    Ok::<(), tokio_tungstenite::tungstenite::Error>(())
                 }
-
-                let response = match message {
-                    Ok(Message::Text(t)) => {
-                        serde_json::to_value(WebSocketMessage::Text(t.to_string())).unwrap()
-                    }
-                    Ok(Message::Binary(t)) => {
-                        serde_json::to_value(WebSocketMessage::Binary(t.to_vec())).unwrap()
-                    }
-                    Ok(Message::Ping(t)) => {
-                        serde_json::to_value(WebSocketMessage::Ping(t.to_vec())).unwrap()
-                    }
-                    Ok(Message::Pong(t)) => {
-                        serde_json::to_value(WebSocketMessage::Pong(t.to_vec())).unwrap()
-                    }
-                    Ok(Message::Close(t)) => {
-                        serde_json::to_value(WebSocketMessage::Close(t.map(|v| CloseFrame {
-                            code: v.code.into(),
-                            reason: v.reason.to_string(),
-                        })))
-                        .unwrap()
-                    }
-                    Ok(Message::Frame(_)) => serde_json::Value::Null, // This value can't be recieved.
-                    Err(e) => serde_json::to_value(Error::from(e)).unwrap(),
-                };
-
-                let _ = on_message_.send(response);
-            }
-        })
-        .await;
+            })
+            .await;
+        if let Err(error) = result {
+            let _ = on_message.send(serde_json::to_value(Error::from(error)).unwrap());
+        }
+        window
+            .state::<ConnectionManager>()
+            .0
+            .lock()
+            .await
+            .remove(&id);
     });
 
     Ok(id)
@@ -280,15 +325,27 @@ async fn send(
             reason: v.reason.into(),
         })),
     };
+    let writer = manager
+        .0
+        .lock()
+        .await
+        .get(&id)
+        .cloned()
+        .ok_or(Error::ConnectionNotFound(id))?;
     let sent = {
-        let mut connections = manager.0.lock().await;
-        let Some(write) = connections.get_mut(&id) else {
-            return Err(Error::ConnectionNotFound(id));
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(10), write.send(message)).await
+        let mut writer = writer.lock().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            writer.send(message),
+        )
+        .await
     };
     match sent {
-        Ok(result) => result.map_err(Error::from),
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            manager.0.lock().await.remove(&id);
+            Err(Error::from(error))
+        }
         Err(_) => {
             // A timed-out SinkExt::send may have written only part of a frame.
             // Drop the writer so later commands cannot mistake that connection

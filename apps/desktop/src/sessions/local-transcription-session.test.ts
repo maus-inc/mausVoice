@@ -155,6 +155,43 @@ beforeEach(() => {
 });
 
 describe("LocalTranscriptionSession pretranscription wiring", () => {
+  it("does not recreate startup resources after finalize races model warmup", async () => {
+    let resolveModelStatus!: (status: {
+      downloaded: boolean;
+      valid: boolean;
+      checked: boolean;
+    }) => void;
+    mocks.getModelStatus.mockReturnValue(
+      new Promise((resolve) => {
+        resolveModelStatus = resolve;
+      }),
+    );
+    let resolveTranscription!: (result: ReturnType<typeof spanResult>) => void;
+    mocks.transcribeAudio.mockReturnValue(
+      new Promise((resolve) => {
+        resolveTranscription = resolve;
+      }),
+    );
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalledOnce());
+
+    const finalizing = session.finalize({
+      samples: recording,
+      sampleRate: RATE,
+    });
+    await vi.waitFor(() =>
+      expect(mocks.transcribeAudio).toHaveBeenCalledOnce(),
+    );
+    resolveModelStatus({ downloaded: true, valid: true, checked: true });
+    await starting;
+    expect(mocks.listen).not.toHaveBeenCalled();
+
+    resolveTranscription(spanResult(recording));
+    const result = await finalizing;
+    expect(result.rawTranscript).toBe(`raw ${recording.length}`);
+  });
+
   it("listens for audio chunks on start and unlistens on cleanup", async () => {
     const session = makeSession();
     await session.onRecordingStart(RATE);

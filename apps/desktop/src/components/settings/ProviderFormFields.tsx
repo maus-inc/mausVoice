@@ -78,6 +78,7 @@ const ProviderField = ({
         onChange={onChange}
         onInvalidJsonChange={onInvalidJsonChange}
         disabled={disabled}
+        required={field.required}
       />
     );
   }
