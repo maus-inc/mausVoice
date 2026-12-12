@@ -1727,5 +1727,4 @@ content bounds, name and alert message widths, and hit targets for Edit, Delete
 and Re-enter key. At 360 × 380 the content width changed from 336 px of scroll
 width in a 294 px viewport to 294 px; the name grew from about 10 px to 157 px.
 [Before and after images](../assets/437-key-narrow/) show these cases. The
-preview uses seeded credential state, not a real key or native persistence. GIF
-capture, native Tauri and screen-reader verification are still outstanding.
+preview uses seeded credential state, not a real key or native persistence. The narrow-layout GIF attempts showed the intended interaction, but caption OCR failed; they are not counted as validated evidence. Native Tauri and screen-reader verification are still outstanding.
