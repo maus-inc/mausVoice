@@ -50,6 +50,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { logOnRejection } from "../../utils/promise.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { SettingSection } from "../common/SettingSection";
+import { LinkHostSection } from "./LinkHostSection";
 
 const ReceiverStatusDetails = ({
   receiverStatus,
@@ -1293,6 +1294,7 @@ export const MultiDeviceDialog = () => {
               onCopyInvite={receiver.handleCopyInvite}
               onImportInvite={() => invite.setImportDialogOpen(true)}
             />
+            <LinkHostSection />
             <SenderSettingsSection
               remoteOutputEnabled={remoteOutputEnabled}
               remoteTargetSummary={sender.remoteTargetSummary}

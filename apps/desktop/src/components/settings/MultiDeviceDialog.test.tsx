@@ -11,6 +11,10 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 import { MultiDeviceDialog } from "./MultiDeviceDialog";
 
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => undefined),
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");
@@ -53,6 +57,7 @@ it("names switches, bounds its width and preserves composing device names", asyn
     ).toEqual([
       "Receive transcript from another device",
       "Start receiver automatically",
+      "Secure phone link",
       "Send transcript to another device",
     ]);
     const add = [...dialog.querySelectorAll("button")].find(

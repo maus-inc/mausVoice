@@ -1,0 +1,181 @@
+# Mobile verification record
+
+Recorded 2026-12-08 on Linux x86-64 at head `4f472f8`, based on `arena/0.1.6-consolidation` at `a091a1d`. Commands ran from the repository root unless a path is shown.
+
+## Passed
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date |
+| Root lint | `pnpm run lint` | 4 tasks passed |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Desktop tests | `pnpm --filter desktop test` | 5541 passed, 54 skipped, one `PreviewApp.test.tsx` timeout under full-suite load. The same test passed alone in under 5 seconds |
+| Package tests | `pnpm run test` | mobile-link 17, voice-ai 555, agent 24, preview 26 passed |
+| Android unit tests | `cd apps/android && ./gradlew --no-daemon testDebugUnitTest` | 47 tests, 0 failures |
+| Android lint | `cd apps/android && ./gradlew --no-daemon :app:lintDebug` | 0 errors, 41 warnings |
+| Android APK | `cd apps/android && ./gradlew --no-daemon :app:assembleDebug` | `app-debug.apk`, 20 MB |
+| Desktop Rust lib | `cargo test --locked --lib` | 1011 passed, 55 ignored |
+| Link host tests | `cargo test --lib system::link::` | 21 passed |
+| Rust clippy | `cargo clippy --locked -- -D warnings` | No warnings in this crate |
+| Rust format | `cargo fmt --check` | Clean |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified |
+| Secret scan | `pnpm run test:secret-scan` | Offline and live phases passed |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 631 passed |
+
+The debug APK was inspected with `aapt2 dump badging`. It declares `com.mausvoice.mobile.debug`, version `0.1.0-debug`, and no `android.service.inputmethod` component. The SHA-256 of the inspected build was `eb5fee05252c8277c28d205d1a5103034b60089485277fbd0be88b35659a71ab`.
+
+## Not run
+
+| Check | Reason |
+| --- | --- |
+| Install and launch on a physical phone | No physical Android device is attached. The debug APK installed and launched on the API 30 (Android 11) emulator. Android 12 to 17 were not run. |
+| Accessibility overlay above a third-party keyboard | Needs a physical device with a third-party keyboard. The emulator has no keyboard stack to layer over. |
+| Pairing and sync against a running desktop | Needs a desktop build and two devices on one LAN. |
+| Release workflow | The workflow only runs on `refs/heads/main` and needs signing secrets. |
+
+`pnpm gen:bindings` ran on `f56398ee` against the vendored sysroot with `LIBRARY_PATH` pointing at the vendored `libunistring`. It added `history.write`, `chat.manage` and `usage.write` to the generated `LinkCapability` union, and the committed file matches the Rust enum.
+
+The full `pnpm run test` pass reported one timeout in `PreviewApp.test.tsx` under load. It passed alone in under 5 seconds, and CI `Desktop TS Unit Tests` passed on the same head.
+
+## 2026-12-08: Desktop dictionary and replacement sync
+
+Ran at `b45fef6c` on Linux x86-64. The desktop Link store now projects `dictionary` and `replacements` records into `terms`, captures desktop term edits into `link_sync_records`, and backfills existing terms when the host starts.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Link host tests | `cargo test --locked --lib system::link::` | 28 passed, 0 failed |
+| Desktop Rust lib | `CARGO_BUILD_JOBS=1 cargo test --locked --lib` | 1018 passed, 55 ignored |
+| Rust clippy | `cargo clippy --locked -- -D warnings` | Clean |
+| Rust format | `cargo fmt --check` | Clean |
+
+The Link tests cover dictionary and replacement projection, term tombstones, rejection of invalid term payloads, a stale push that must not overwrite the newer projection, desktop capture, backfill, deletion tombstones, and capture before Link has an identity.
+
+Not run in this slice: Android unit tests, an install on a phone, and an end-to-end sync between the desktop host and a device.
+
+## 2026-12-09: Android visual redesign
+
+Ran on Linux x86-64 against code head `92dc829` (this record lands in the following docs-only commit). The base stayed at `7196d9e22c9c7d011f2f823a972d68ffe6a4971e`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.3s |
+| Root lint | `pnpm run lint` | 4 tasks passed, desktop UI lint ok |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Desktop tests | `pnpm run test` | 5568 passed, 54 skipped, one `PreviewApp.test.tsx` timeout under full-suite load. The file passed alone in 8.3s |
+| Package tests | same run | voice-ai 555, agent 24, mobile-link 19, preview 27 passed |
+| Android unit tests | `./gradlew --no-daemon :app:testDebugUnitTest` | 53 tests, 0 failures, 0 errors, 0 skipped in 14 XML files |
+| Android lint | `./gradlew --no-daemon :app:lintDebug` | 0 errors, 44 warnings, 1 information |
+| Android APK | `./gradlew --no-daemon :app:assembleDebug` | 21 MB, SHA-256 `c307e8f94af633b687e840192bb99e019a76cf2dadc940a17757164ca9d8fe3c` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, label `mausVoice`, no input method component |
+| Emulator install and launch | `visual-harness.mjs install --serial emulator-5554` | Installed and opened on the API 30 (Android 11) emulator |
+| Accessibility tree | `uiautomator dump` on Home | `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` are present |
+| Visual captures | `visual-harness.mjs capture --themes light,dark` | 22 screenshots, 11 screens in both themes, 4.0 MB under the ignored `artifacts/android-redesign` |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline and live phases passed |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 682 passed |
+| Changed-code audit | `pnpm run fallow:audit --base 7196d9e22c9c` | Exit 0. One inherited `DictationSideEffects` complexity warning got worse and remains non-blocking |
+
+The visual harness opened every screen in light and dark. Review confirmed the TAN Paradiso titles, Satoshi body text, warm cream and onyx panels, hairline borders, pill filters, 48dp section actions and a Desktop destination in the bottom bar. The Light and dark Home, History, Settings, Link, Chat, Sync, Provider, Permissions and three onboarding steps were inspected. The History filters keep their 36dp visual while the wrapper supplies a 48dp touch target. Settings shows the version once, in the profile card. The Home status pill and Start dictation control expose their accessibility descriptions in the emulator tree.
+
+The 22 captures are ignored build artifacts. Nine representative frames were pinned at commit `92dc829` for the pull request and removed from the tree in the following commit.
+
+Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and one other keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. The release workflow and keystore secrets remain unverified here.
+
+## 2026-12-09: Android Phase 2 polish and provider gating
+
+Ran on Linux x86-64 against merge head `09c0b527`. The branch merged base tip `dc7cbb3c` before these runs. This record lands in the following docs-only commit.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.5s |
+| Root lint | `pnpm run lint` | 4 tasks passed, desktop UI lint ok |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Root tests | `pnpm run test` | desktop 5581 passed, 54 skipped; mobile-link 19, voice-ai 555, agent 24, preview 27 passed |
+| Android unit tests | `./gradlew --no-daemon :app:testDebugUnitTest` | 66 tests, 0 failures, 0 errors, 0 skipped in 15 XML files |
+| Android lint | `./gradlew --no-daemon :app:lintDebug` | 0 errors, 44 warnings, 1 information |
+| Android APK | `./gradlew --no-daemon :app:assembleDebug` | 21 MB, SHA-256 `cb9b1fdaf2b966e69d5dcd9a544c7ae28a3fb0975368616557bd66e458ff3871` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, minSdk 26, targetSdk 35, no input method component |
+| Visual captures | emulator capture across 14 screens in light and dark | 28 screenshots on API 30 (Android 11) under the ignored `artifacts/android-redesign` |
+| Release scripts | `node --test scripts/ci/release-notes.test.mjs scripts/ci/release-body.test.mjs scripts/ci/verify-release-artifacts.test.mjs` | 18 passed |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+| Changed-code audit | `pnpm run fallow:audit --base dc7cbb3c` | Exit 0; 16 inherited complexity warnings, none introduced by this pass |
+
+The polish pass changed the launcher and splash foreground to the wordmark, inverted the selected provider chip to a primary fill, added URL and model validation before provider save, disabled the style rewrite for providers without a chat endpoint, and labelled the Azure language field. It also raised placeholder contrast, added a dark raised surface for selected segments, and updated the Android user page so Link v2, seven providers and the remaining sync gaps match the code.
+
+The captures cover onboarding, permissions, Home with recent history, Home with the setup checklist, Link, Chat, Sync, Styles, Dictionary, Provider, Settings, Diagnostics and Gallery in both themes. The API 30 emulator tree exposed `content-desc="Desktop link, Not linked"` and `content-desc="Start dictation"` on Home.
+
+Not run: Rust format, clippy and lib tests because this sandbox has no Rust toolchain; desktop integration tests; Android 12 to 17 and a physical Redmi 15C device; overlay layering above a third-party keyboard; microphone capture and permission denial on a device; LAN Link pairing between the phone and a desktop; instrumentation tests; and a signed release APK. The release workflow now builds an unsigned engineering APK when signing secrets are absent and removes it from the public release.
+
+## 2026-12-09: Android Phase 2 final polish
+
+Ran on Linux x86-64 against Android code head `1537ca21` and desktop code head `3d0de7e5` (this record lands in the following docs-only commit). The Android tree is unchanged between those commits. The branch merged base tip `dc7cbb3c` before these runs, so the head contains the base.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.4s |
+| Root lint | `pnpm run lint` | 4 tasks passed, desktop UI lint ok |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Root tests | `pnpm run test` | desktop 5581 passed, 54 skipped; mobile-link 19, voice-ai 555, agent 24, preview 27 passed |
+| Android unit tests | `./gradlew :app:testDebugUnitTest` | 66 tests, 0 failures, 0 errors, 0 skipped in 15 XML files |
+| Android lint | `./gradlew :app:lintDebug` | 0 errors, 44 warnings, 0 fatal |
+| Android APK | `./gradlew :app:assembleDebug` | 20 MB, SHA-256 `ac3850ecff0b06e379733fa2c620d22f2b46de3f056d9030520db5a240d55121` |
+| APK identity | `aapt2 dump badging app-debug.apk` | `com.mausvoice.mobile.debug`, version `0.1.0-debug`, minSdk 26, targetSdk 35, no input method component |
+| Visual captures | `visual-harness.mjs capture --themes light,dark` | 26 screenshots, 13 screens in both themes, on the API 30 (Android 11) emulator under the ignored `artifacts/android-visual` |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+
+This pass moved the last Save action into the Writing styles top bar, gave every preset a visible radio control, and centred the History, Chat and Dictionary empty states in the content area. Settings now uses a single `SYSTEM` eyebrow so `APP` remains unique. The prompt and History search fields take the page container colour, so the floating label blends with its surface instead of showing a white chip on cream. The record pulse runs only while a take is active. The debug preview gallery now respects the status bar inset, so its title no longer sits under the clock.
+
+Both themes were inspected across onboarding, Home, History, Settings, Provider, Writing styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and Gallery. The review confirmed selected pills invert to a primary fill in dark, the bottom bar keeps a visible selected indicator in both themes, the label and border contrast survives the cream and onyx backgrounds, and the sparse screens keep one clear primary action. The APK on the emulator is the same SHA-256 listed above.
+
+Still not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard and a second keyboard, microphone capture and permission denial on a device, Android-to-desktop pairing and sync on one LAN, instrumentation tests, and a signed release APK. This sandbox has no `cargo`, so the Rust proof is the branch-push job on `57cf9ad0`, not a local run. A desktop Sonar pass then found two nested ternaries and two async functions without `await` in `apps/desktop/src/components/root/DictationSideEffects.tsx`. The overlay phase mapping moved to a switch helper and the cancel callbacks return their promises directly. Desktop typecheck, lint and the 5581-test suite passed again on `7b957168`. The branch-push Rust job then caught the Link store test still including `102_link_v2_host.sql` after the base merge moved the migration to 103. The test now uses `crate::db::LINK_V2_HOST_MIGRATION_SQL`, and the desktop Rust and Windows-gated jobs passed on `57cf9ad0`. The visual harness cannot show the record pulse animation, so the motion was not recorded. The gate that limits the animation to active takes is covered by compilation and the unit suite only.
+
+## 2026-12-10: Base merge and final gates
+
+The base branch moved from `dc7cbb3c` to `62601506` after the Phase 2 runs. The branch merged that tip in merge commit `29a27a77`, then reran the root gates on the merged tree. The Android tree is unchanged between `1537ca21` and this head, with `git diff --stat 1537ca21..HEAD -- apps/android` returning no lines, so the 66 Android tests, lint run and APK hash above remain the Android proof.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frozen install | `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` | Lockfile up to date, 2.1s |
+| Root lint | `pnpm run lint` | 4 tasks passed |
+| Type check | `pnpm run check-types` | 10 tasks passed, docs 0 errors |
+| Build | `pnpm run build` | 12 tasks passed |
+| Root tests | `pnpm run test` | desktop 5637 passed, 54 skipped; mobile-link, voice-ai, agent and preview passed |
+| Format | `pnpm run format:check` | All matched files formatted |
+| Skills | `pnpm run skills:verify` | 54 locked skills verified, 6 unrecorded |
+| Secret scan | `pnpm run test:secret-scan` | Offline phases passed, live phase skipped because gitleaks is absent |
+| CI guards | `node --test scripts/ci/*.test.mjs` | 748 passed |
+
+The first desktop suite run timed out in `src/preview/PreviewApp.test.tsx` after 20s under full-suite load. The test passed alone in 7.47s, and the desktop suite rerun passed with 5637 tests and 54 skipped. This is the known load-sensitive test recorded in the earlier sections, not a regression from the merge.
+
+This sandbox has no `cargo`, so the Rust proof is the branch-push job on the merged head. The merge brought one desktop commit, `desktop: wait for saved shortcuts before showing the dashboard (#459)`, which touched the desktop startup path, preview runtime, keyboard utilities, i18n catalogs and generated bindings. The Link bindings and the Android sources were not changed by that commit.
+
+## 2026-12-12: Android Phase 2 final polish and dictation hardening
+
+Ran on Linux x86-64 against code head `c983b1591ab35f480ac73f086c0da108354c3e63`, based on `arena/0.1.6-consolidation` at `5efdb22f68567368fba7ff389efd6caf716ac79d`. This record lands in the following docs commit. `pnpm` and `cargo` are absent from this sandbox, so the root JavaScript and Rust gates were not run here.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest` | 123 tests, 0 failures, 0 errors, 0 skipped in 22 XML files |
+| Android lint | `cd apps/android && ./gradlew :app:lintDebug` | BUILD SUCCESSFUL, 0 errors, 42 warnings from the generated report |
+| Android release APK | `cd apps/android && ./gradlew :app:assembleRelease` | `app-release-unsigned.apk`, 14 MB, SHA-256 `fc5eeb59139de93ad9b55b8d070c3383c776381801c8b8553f07d992928ab6b3` |
+| APK manifest | `aapt2 dump xmltree app-release-unsigned.apk --file AndroidManifest.xml` | Main activity exported, `DictationLaunchActivity` not exported, accessibility service exported only with `android.permission.BIND_ACCESSIBILITY_SERVICE`, no input method service |
+| Docs format | `node_modules/.bin/prettier --check apps/android/README.md apps/docs/src/content/docs/mobile/index.md docs/mobile/*.md` | All matched files use Prettier code style |
+| Visual captures | `:app:testDebugUnitTest --tests '*PreviewScreenshotTest*'` | 23 rendered PNGs in light and dark, including narrow and wide layouts, under the system temp directory |
+
+The pass finished the desktop-derived shell with a phone bottom strip and a 600 dp navigation rail, rebuilt Home, History, Settings, Provider, Styles, Dictionary, Permissions, Link, Sync, Chat, Diagnostics and onboarding, and inspected both themes. The selected provider field is a dropdown, provider URLs reject cleartext outside `127.0.0.1` and `localhost`, retained audio is transcribed again only from app-private storage, and the history undo window keeps its audio until the user dismisses the snackbar. A startup prune removes orphaned retained audio.
+
+The test suite added `HistoryAudioTest` for undo retention and orphan cleanup, `ManifestSecurityTest` for the foreground launch activity and accessibility bind permission, `ProviderCatalogTest` for the cleartext policy, `GladiaProviderTest` for live and batch Gladia, `RetranscriptionTest` for retained audio and path confinement, and `PreferencesSyncTest` for synced style state.
+
+Not run here: root install, lint, type check, build, package tests, skills and secret scan because `pnpm` is absent; Rust format, clippy and Link host tests because `cargo` is absent; a physical Redmi 15C or Android 17 device; overlay layering above Gboard; real microphone and permission denial; LAN pairing and sync; instrumentation tests; and a signed release. The release workflow remains unverified without the four Android signing secrets.

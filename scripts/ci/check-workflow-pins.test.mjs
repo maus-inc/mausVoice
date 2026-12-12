@@ -56,6 +56,8 @@ pnpm-action-setup pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 v5 
 rust-cache Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c v2 node24
 setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 v2 node24
 rust-toolchain dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c stable composite
+setup-java actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 v6.3.0 node24
+cache actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 v6.1.0 node24
 action-gh-release softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 v3.0.5 node24
 dependency-review actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec v5.0.1 node24
 `

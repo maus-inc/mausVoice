@@ -1,0 +1,107 @@
+name: Build Android
+
+on:
+  push:
+    paths:
+      - "apps/android/**"
+      - "packages/mobile-link/**"
+      - ".github/workflows/build-android.yml"
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - "packages/mobile-link/**"
+      - ".github/workflows/build-android.yml"
+
+permissions: {}
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Android unit tests and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-checks-${{ hashFiles('apps/android/**/*.gradle*', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      - name: Run Android checks
+        shell: bash
+        run: |
+          cd apps/android
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon
+
+  apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-apk-${{ hashFiles('apps/android/**/*.gradle*', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      - name: Build debug APK
+        shell: bash
+        run: |
+          cd apps/android
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon \
+            -PmausvoiceVersionName="0.1.0-ci" \
+            -PmausvoiceVersionCode="${{ github.run_number }}"
+      - name: Inspect and checksum the APK
+        shell: bash
+        run: |
+          APK="apps/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          "$AAPT2" dump badging "$APK" | tee "$RUNNER_TEMP/apk-badging.txt"
+          if grep -q "android.service.inputmethod" "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "::error::The APK must not declare an input method service" >&2
+            exit 1
+          fi
+          sha256sum "$APK" | tee "$APK.sha256"
+      - name: Upload Android APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mausvoice-android
+          path: |
+            apps/android/app/build/outputs/apk/debug/app-debug.apk
+            apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 7

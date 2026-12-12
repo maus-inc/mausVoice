@@ -46,6 +46,27 @@ pub async fn fetch_terms(pool: SqlitePool) -> Result<Vec<Term>, sqlx::Error> {
     Ok(terms)
 }
 
+pub async fn fetch_term(pool: SqlitePool, id: &str) -> Result<Option<Term>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted
+         FROM terms
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await?;
+
+    Ok(row.map(|row| Term {
+        id: row.get::<String, _>("id"),
+        created_at: row.get::<i64, _>("created_at"),
+        created_by_user_id: row.get::<String, _>("created_by_user_id"),
+        source_value: row.get::<String, _>("source_value"),
+        destination_value: row.get::<String, _>("destination_value"),
+        is_replacement: row.get::<i64, _>("is_replacement") != 0,
+        is_deleted: row.get::<i64, _>("is_deleted") != 0,
+    }))
+}
+
 pub async fn update_term(pool: SqlitePool, term: &Term) -> Result<Term, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE terms

@@ -169,3 +169,4 @@ nohup.out
 # folder is ignored, and until this rule existed it was not, so a recording run
 # left every captured frame as untracked noise in `git status`.
 .qa-artifacts/
+/artifacts/
