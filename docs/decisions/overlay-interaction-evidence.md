@@ -1427,3 +1427,22 @@ show the nested confirmation; the dark short-window image was visually
 inspected. The preview-only eye overlaps the parent wizard's footer in that
 image, not the confirmation. This checks a synthetic unsaved draft, not a saved
 style, native persistence, translations, or screen-reader announcements.
+
+## Edit-style and style-row confirmations
+
+A separate Chromium preview pass created a synthetic style, opened Edit, changed
+its name, and pressed Escape. In verified light and dark at 360 × 380 and
+800 × 600, the nested discard confirmation fit without horizontal paper overflow
+and focused Cancel. Escape returned to the editor with its changed draft; a
+second Escape followed by Discard closed the editor and returned focus to the
+style's options button. Opening that button's Delete action showed a separate
+confirmation with Cancel focused; Escape closed it, preserved the style row and
+returned focus to its options button. Delete was not confirmed.
+
+The [screenshots](../assets/437-style-confirmations/) include both dialogs in
+both sizes; the two dark short-window images were visually inspected. The mock
+creation-success toast overlaps the parent editor footer in the edit screenshot,
+though not the confirmation. The preview's eye control intercepted the short
+wizard's Next button during setup, so the wizard was advanced by keyboard rather
+than pointer. These checks do not establish native creation or deletion, durable
+persistence, translated layouts, or screen-reader announcements.
