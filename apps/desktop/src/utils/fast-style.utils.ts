@@ -247,6 +247,39 @@ const mergeSpansFrom = (
   return { start: span.start, end, next };
 };
 
+/** The same spans read as one interval each, with overlapping spans joined. */
+const mergeRanges = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): { start: number; end: number }[] => {
+  const merged: { start: number; end: number }[] = [];
+  let index = 0;
+  while (index < spans.length) {
+    const span = mergeSpansFrom(spans, index);
+    merged.push({ start: span.start, end: span.end });
+    index = span.next;
+  }
+  return merged;
+};
+
+/** Applies `step` to the parts of `text` that no span covers. */
+export const mapOutsideRanges = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  step: (part: string) => string,
+): string => {
+  const merged = mergeRanges(
+    [...spans].sort((left, right) => left.start - right.start),
+  );
+  let out = "";
+  let cursor = 0;
+  for (const span of merged) {
+    out += step(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + step(text.slice(cursor));
+};
+
 /** The merged interval that covers `offset`, when one does. */
 const mergedSpanCovering = (
   spans: ReadonlyArray<{ start: number; end: number }>,
@@ -1002,7 +1035,9 @@ const removeFillerWords = (
   // A repeated number word is a number, not a stutter: "twenty twenty six" is a
   // year and "nine nine nine" is what it looks like, and the written-form pass
   // reads the repetition to tell both apart from a count.
-  out = collapseRepeatedWords(out);
+  // A quote or a code span is the speaker's exact text, so the repair reads
+  // around it.
+  out = mapOutsideRanges(out, findProtectedSpans(out), collapseRepeatedWords);
   out = out.replace(/\s{2,}/g, " ").trim();
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
   // to `^` and it DELETES, so on a chunk cut at whitespace it would take a connective the
@@ -2079,8 +2114,18 @@ const applyToneAcrossChunks = (
   raw: string,
   toneId: string,
   prepared: boolean,
-  extraSpans: ReadonlyArray<{ start: number; end: number }> = [],
+  options: {
+    extraSpans?: ReadonlyArray<{ start: number; end: number }>;
+    /**
+     * Repairs a run of one word cut across a chunk seam. Off for the
+     * formatting-only path, where the caller already collapsed repeats under
+     * the profile's own setting and a second collapse would restore a category
+     * the profile turned off.
+     */
+    collapseRepeats?: boolean;
+  } = {},
 ): string => {
+  const { extraSpans = [], collapseRepeats = true } = options;
   // A cut that lands inside a URL, a number or a masked code span would split
   // it, and the join puts a space where the split fell.
   const spans = [...findProtectedSpans(raw), ...extraSpans].sort(
@@ -2108,31 +2153,53 @@ const applyToneAcrossChunks = (
   const chunks = splitIntoChunks(raw, spans);
 
   const lastIndex = chunks.length - 1;
-  const styled = chunks
-    .map((chunk, index) => {
-      if (chunk.indivisible) return chunk.text;
-      const chunkEnd = chunk.start + chunk.text.length;
-      return applyStyleToChunk(
-        chunk.text,
-        toneId,
-        {
-          isFirst: index === 0,
-          isLast: index === lastIndex,
-          startsSentence: chunk.startsSentence,
-        },
-        prepared,
-        spans
-          .filter((span) => span.start >= chunk.start && span.end <= chunkEnd)
-          .map((span) => ({
-            start: span.start - chunk.start,
-            end: span.end - chunk.start,
-          })),
-      );
-    })
-    .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
+  const separator = CHUNK_JOIN_BY_TONE[toneId] ?? " ";
+  const parts: string[] = [];
+  // Where each chunk kept whole lands in the join, so the seam repair below can
+  // leave it alone.
+  const opaque: { start: number; end: number }[] = [];
+  let cursor = 0;
+  chunks.forEach((chunk, index) => {
+    if (index > 0) {
+      parts.push(separator);
+      cursor += separator.length;
+    }
+    const chunkEnd = chunk.start + chunk.text.length;
+    const text = chunk.indivisible
+      ? chunk.text
+      : applyStyleToChunk(
+          chunk.text,
+          toneId,
+          {
+            isFirst: index === 0,
+            isLast: index === lastIndex,
+            startsSentence: chunk.startsSentence,
+          },
+          prepared,
+          spans
+            .filter((span) => span.start >= chunk.start && span.end <= chunkEnd)
+            .map((span) => ({
+              start: span.start - chunk.start,
+              end: span.end - chunk.start,
+            })),
+        );
+    if (chunk.indivisible) {
+      opaque.push({ start: cursor, end: cursor + text.length });
+    }
+    parts.push(text);
+    cursor += text.length;
+  });
+  const styled = parts.join("");
+  if (!collapseRepeats) return styled;
   // A run of one word cut across two chunks collapses to one word in each, and
-  // the join holds two. The seam is where the run becomes whole again.
-  return collapseRepeatedWords(styled);
+  // the join holds two. The seam is where the run becomes whole again. A quote,
+  // a code span or a token the split had to keep whole is not prose, so the
+  // repair reads around it.
+  return mapOutsideRanges(
+    styled,
+    [...findProtectedSpans(styled), ...opaque],
+    collapseRepeatedWords,
+  );
 };
 
 /**
@@ -2432,12 +2499,13 @@ export const applyFastStyleFormatting = (
   }
   try {
     // The spans describe `raw`, and every one of them moves with the trim.
-    return applyToneAcrossChunks(
-      trimmed,
-      toneId,
-      true,
-      rebaseSpans(protectedSpans, raw.length - raw.trimStart().length),
-    );
+    return applyToneAcrossChunks(trimmed, toneId, true, {
+      extraSpans: rebaseSpans(
+        protectedSpans,
+        raw.length - raw.trimStart().length,
+      ),
+      collapseRepeats: false,
+    });
   } catch {
     return raw;
   }

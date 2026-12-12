@@ -2318,6 +2318,33 @@ describe("a run of the same word collapses to one", () => {
     );
   });
 
+  it("leaves a repeat inside a quote or a code span alone", () => {
+    // A quote and a code span are the speaker's exact text, so the repair reads
+    // around them.
+    expect(applyFastStyle('he said "very very good" twice', "default")).toBe(
+      'He said "very very good" twice.',
+    );
+    expect(applyFastStyle("the code is `x x` here", "default")).toBe(
+      "The code is `x x` here.",
+    );
+  });
+
+  it("closes a run cut across a chunk seam", () => {
+    // The run is longer than a chunk, so each half collapsed on its own and the
+    // join held two words.
+    expect(applyFastStyle(`${"alpha ".repeat(3000)}omega`, "default")).toBe(
+      "Alpha omega.",
+    );
+  });
+
+  it("leaves the repeat to a caller that already decided", () => {
+    // The local engine collapses repeats only when the profile enables
+    // stutters, so the formatting-only path must not do it a second time.
+    expect(applyFastStyleFormatting("word word.", "default")).toBe(
+      "word word.",
+    );
+  });
+
   it("reads a value with a long run of sentence marks", () => {
     // The strip was anchored to the end of the string, so it rescanned the tail
     // once per start position. A run of marks has to read like a single one.

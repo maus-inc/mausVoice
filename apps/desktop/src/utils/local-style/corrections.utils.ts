@@ -22,6 +22,7 @@ import {
   ensureSentencePunctuation,
   isGrammaticalDoubling,
   isSelfCorrection,
+  mapOutsideRanges,
   repeatUntilStable,
   selfCorrectionHead,
   splitIntoChunks,
@@ -1671,18 +1672,8 @@ const mapOutsideProtected = (
   text: string,
   dictionaryTerms: readonly string[],
   transform: (part: string) => string,
-): string => {
-  const spans = findProtectedSpans(text, dictionaryTerms);
-  if (spans.length === 0) return transform(text);
-  let out = "";
-  let cursor = 0;
-  for (const span of spans) {
-    out += transform(text.slice(cursor, span.start));
-    out += text.slice(span.start, span.end);
-    cursor = span.end;
-  }
-  return out + transform(text.slice(cursor));
-};
+): string =>
+  mapOutsideRanges(text, findProtectedSpans(text, dictionaryTerms), transform);
 
 /**
  * Spoken forms are rewritten across the whole string rather than through an

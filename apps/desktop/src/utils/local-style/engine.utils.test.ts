@@ -1507,3 +1507,12 @@ describe("engine review findings", () => {
     expect(run("run `echo monday`")).toContain("`echo monday`");
   });
 });
+
+describe("a profile that turns stutters off", () => {
+  it("keeps the repeat the speaker said", () => {
+    expect(run("word word.")).toBe("Word.");
+    expect(run("word word.", { cleanup: { stutters: false } })).toBe(
+      "Word word.",
+    );
+  });
+});
