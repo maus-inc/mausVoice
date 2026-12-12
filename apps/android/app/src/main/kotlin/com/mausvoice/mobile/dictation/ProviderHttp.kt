@@ -1,5 +1,6 @@
 package com.mausvoice.mobile.dictation
 
+import com.mausvoice.mobile.core.readBoundedText
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
@@ -40,7 +41,7 @@ internal fun networkFailure(error: Throwable): TranscriptionResult.Failure =
         retryable = true,
     )
 
-internal fun responseText(response: Response): String = response.body?.string().orEmpty()
+internal fun responseText(response: Response): String = response.readBoundedText()
 
 internal fun providerEndpoint(
     baseUrl: String,

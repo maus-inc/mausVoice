@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlin.random.Random
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -246,7 +247,9 @@ private class GladiaLiveSession(
 ) : StreamingTranscriptionSession {
     private val socketUrl = when {
         websocketUrl.startsWith("wss://") -> websocketUrl.replaceFirst("wss://", "https://")
-        else -> websocketUrl.replaceFirst("ws://", "http://")
+        websocketUrl.startsWith("ws://") && baseUrl.startsWith("http://") ->
+            websocketUrl.replaceFirst("ws://", "http://")
+        else -> null
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connected = CompletableDeferred<Unit>()
@@ -275,6 +278,15 @@ private class GladiaLiveSession(
     private var reconnectAttempts = 0
 
     suspend fun awaitOpen(): StreamingSessionResult {
+        if (socketUrl == null) {
+            return StreamingSessionResult.Failure(
+                TranscriptionResult.Failure(
+                    code = "invalid_response",
+                    message = "Gladia returned an insecure live URL.",
+                    retryable = false,
+                ),
+            )
+        }
         connect()
         val opened = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             runCatching { connected.await() }.isSuccess
@@ -295,7 +307,8 @@ private class GladiaLiveSession(
             closed = CompletableDeferred()
             if (reconnectAttempts > 0) ended = CompletableDeferred()
         }
-        val request = Request.Builder().url(socketUrl).build()
+        val url = socketUrl ?: return
+        val request = Request.Builder().url(url).build()
         socket = client.newWebSocket(request, listener)
     }
 
@@ -378,9 +391,10 @@ private class GladiaLiveSession(
     private fun scheduleReconnect() {
         if (closing.get() || reconnectAttempts >= MAX_RECONNECTS) return
         if (!reconnecting.compareAndSet(false, true)) return
-        reconnectAttempts += 1
+        val attempt = ++reconnectAttempts
         scope.launch {
-            delay(500L * reconnectAttempts)
+            val backoff = 500L * (1L shl (attempt - 1))
+            delay(backoff + Random.nextLong(0, 500))
             if (!closing.get()) connect()
             reconnecting.set(false)
         }

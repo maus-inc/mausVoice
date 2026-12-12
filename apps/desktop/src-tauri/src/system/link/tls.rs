@@ -80,6 +80,10 @@ impl LinkTlsIdentity {
         })
     }
 
+    /// TLS authenticates the desktop to the phone through leaf-certificate
+    /// pinning. The phone authenticates to the desktop inside the application
+    /// protocol with its per-device credential, so no client certificate is
+    /// required at the TLS layer.
     pub fn server_config(&self) -> Result<rustls::ServerConfig, String> {
         install_crypto_provider();
         let certs = vec![rustls::pki_types::CertificateDer::from(

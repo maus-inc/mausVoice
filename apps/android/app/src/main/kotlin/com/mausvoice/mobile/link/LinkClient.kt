@@ -2,6 +2,7 @@ package com.mausvoice.mobile.link
 
 import com.mausvoice.mobile.core.LINK_PROTOCOL_VERSION
 import com.mausvoice.mobile.core.LinkCodec
+import com.mausvoice.mobile.core.readBoundedText
 import com.mausvoice.mobile.core.LinkDevicePlatform
 import com.mausvoice.mobile.core.LinkMessage
 import com.mausvoice.mobile.core.PairChallenge
@@ -104,7 +105,7 @@ class LinkClient {
     private fun execute(client: OkHttpClient, request: Request): String {
         return try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = response.readBoundedText(maxBytes = 1024 * 1024)
                 if (!response.isSuccessful) {
                     throw LinkTransportException(
                         "Host returned HTTP ${response.code}. ${text.take(160)}".trim(),

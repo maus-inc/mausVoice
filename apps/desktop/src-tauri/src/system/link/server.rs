@@ -576,7 +576,10 @@ async fn challenge(host: &LinkHost, body: &[u8]) -> Vec<u8> {
     };
     if request.client_device_name.trim().is_empty()
         || request.client_device_id.trim().is_empty()
+        || request.client_device_name.len() > 80
+        || request.client_device_id.len() > 200
         || request.client_nonce.len() < 16
+        || request.client_nonce.len() > 256
     {
         return error_body(
             LinkErrorCode::InvalidRequest,
@@ -623,6 +626,17 @@ async fn pair_request(host: &LinkHost, body: &[u8]) -> Vec<u8> {
     let Ok(request) = serde_json::from_slice::<PairRequest>(body) else {
         return error_body(LinkErrorCode::InvalidRequest, "Invalid pair request");
     };
+    if request.client_device_id.len() > 200
+        || request.client_device_name.len() > 80
+        || request.client_nonce.len() > 256
+        || request.capabilities.len() > 13
+    {
+        return error_body(
+            LinkErrorCode::InvalidRequest,
+            "Pair request exceeds a limit",
+        );
+    }
+    let capabilities = allowed_scopes(&request.capabilities);
     let (proof_key, server_nonce, expires_at) = {
         let pairing_state = host.pairing.lock().await;
         let Some(session) = pairing_state.sessions.get(&request.client_device_id) else {
@@ -672,14 +686,13 @@ async fn pair_request(host: &LinkHost, body: &[u8]) -> Vec<u8> {
                 return reject_body(LinkErrorCode::PairingExpired, "Pairing session expired");
             };
             session.approval = Some(tx);
-            session.scopes = request.capabilities.clone();
+            session.scopes = capabilities.clone();
         }
         let event = PairingRequestEvent {
             device_id: request.client_device_id.clone(),
             device_name: request.client_device_name.clone(),
             platform: request.client_platform.as_str().to_string(),
-            scopes: request
-                .capabilities
+            scopes: capabilities
                 .iter()
                 .map(|capability| capability.as_str().to_string())
                 .collect(),
@@ -698,7 +711,7 @@ async fn pair_request(host: &LinkHost, body: &[u8]) -> Vec<u8> {
         );
     }
     let secret = pairing::random_secret(32);
-    let scopes = allowed_scopes(&request.capabilities);
+    let scopes = capabilities;
     let device = match host
         .store
         .create_device(
@@ -1381,9 +1394,23 @@ async fn write_settings(host: &LinkHost, values: &Map<String, Value>) -> Result<
         "theme",
         "language",
     ];
+    let mut total = 0usize;
     for (key, value) in values {
         if !ALLOWED.contains(&key.as_str()) {
             return Err(format!("Setting {key} is not remotely writable"));
+        }
+        if !(value.is_boolean() || value.is_string() || value.is_number()) {
+            return Err(format!("Setting {key} must be a scalar value"));
+        }
+        let size = serde_json::to_vec(value)
+            .map_err(|err| format!("Setting {key} could not be sized: {err}"))?
+            .len();
+        if size > 64 * 1024 {
+            return Err(format!("Setting {key} exceeds the size limit"));
+        }
+        total = total.saturating_add(size);
+        if total > 256 * 1024 {
+            return Err("Settings update exceeds the size limit".to_string());
         }
         host.store.write_setting(key, value).await?;
     }

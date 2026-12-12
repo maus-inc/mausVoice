@@ -47,7 +47,6 @@ class SyncEngine(
         deleted: Boolean = false,
     ): SyncRecord {
         val seq = store.lastOriginSeq() + 1
-        store.setLastOriginSeq(seq)
         val record = SyncRecord(
             groupId = group,
             schemaVersion = CURRENT_SCHEMA_VERSION,
@@ -60,7 +59,7 @@ class SyncEngine(
             payload = if (deleted) null else payload,
         )
         val merged = SyncMerge.resolve(store.get(group, id), record, SyncGroupPolicies.policyFor(group))
-        store.put(merged)
+        store.putWithOriginSeq(merged, seq)
         queue.enqueue(merged)
         onLocalChange?.invoke()
         return merged

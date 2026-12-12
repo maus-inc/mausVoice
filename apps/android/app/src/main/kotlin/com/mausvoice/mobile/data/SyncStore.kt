@@ -11,6 +11,7 @@ interface SyncStore {
     fun get(group: SyncGroupId, id: String): SyncRecord?
     fun put(record: SyncRecord)
     fun putAll(records: List<SyncRecord>)
+    fun putWithOriginSeq(record: SyncRecord, seq: Long)
     fun lastOriginSeq(): Long
     fun setLastOriginSeq(seq: Long)
 }
@@ -39,6 +40,20 @@ class LocalSyncStore(context: Context) : SyncStore {
         val stored = load().toMutableMap()
         records.forEach { stored[key(it.groupId, it.id)] = it }
         persist(stored)
+    }
+
+    @Synchronized
+    override fun putWithOriginSeq(record: SyncRecord, seq: Long) {
+        val stored = load().toMutableMap()
+        stored[key(record.groupId, record.id)] = record
+        val encoded = json.encodeToString(
+            ListSerializer(SyncRecord.serializer()),
+            stored.values.toList(),
+        )
+        prefs.edit()
+            .putString(KEY_RECORDS, encoded)
+            .putLong(KEY_LAST_SEQ, seq)
+            .commit()
     }
 
     @Synchronized
@@ -92,6 +107,12 @@ class InMemorySyncStore : SyncStore {
     @Synchronized
     override fun putAll(records: List<SyncRecord>) {
         records.forEach { this.records[it.groupId to it.id] = it }
+    }
+
+    @Synchronized
+    override fun putWithOriginSeq(record: SyncRecord, seq: Long) {
+        records[record.groupId to record.id] = record
+        this.seq = seq
     }
 
     @Synchronized

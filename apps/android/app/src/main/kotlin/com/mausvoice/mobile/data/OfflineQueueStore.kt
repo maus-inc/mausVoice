@@ -21,7 +21,7 @@ class SharedPreferencesOfflineQueueStore(context: Context) : OfflineQueueStore {
     @Synchronized
     override fun save(records: List<SyncRecord>) {
         val encoded = json.encodeToString(ListSerializer(SyncRecord.serializer()), records)
-        prefs.edit().putString(KEY_RECORDS, encoded).commit()
+        prefs.edit().putString(KEY_RECORDS, encoded).apply()
     }
 
     private companion object {

@@ -737,7 +737,7 @@ class LinkManager(
     }
 
     private fun derivePinKey(pin: String, salt: String): String {
-        val spec = PBEKeySpec(pin.toCharArray(), salt.toByteArray(Charsets.UTF_8), 200_000, 256)
+        val spec = PBEKeySpec(pin.toCharArray(), salt.toByteArray(Charsets.UTF_8), 600_000, 256)
         val encoded = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             .generateSecret(spec)
             .encoded

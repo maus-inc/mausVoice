@@ -208,6 +208,9 @@ where
         if length > MAX_FRAME_BYTES {
             return Err("Link frame exceeds the size limit".to_string());
         }
+        if matches!(opcode, 0x0 | 0x1) && length > MAX_FRAME_BYTES.saturating_sub(assembled.len()) {
+            return Err("Link message exceeds the size limit".to_string());
+        }
         let mut mask = [0u8; 4];
         stream
             .read_exact(&mut mask)

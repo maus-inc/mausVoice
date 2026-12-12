@@ -9,7 +9,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-pub const PIN_ITERATIONS: u32 = 200_000;
+pub const PIN_ITERATIONS: u32 = 600_000;
 
 pub fn random_hex(bytes: usize) -> String {
     use rand::RngCore;
@@ -117,11 +117,11 @@ mod tests {
     #[test]
     fn pbkdf2_matches_the_standard_vector() {
         // Python hashlib.pbkdf2_hmac("sha256", b"123456",
-        // b"servernonceclientnonce", 200_000, 32).hex(). The Kotlin client uses
+        // b"servernonceclientnonce", 600_000, 32).hex(). The Kotlin client uses
         // PBEKeySpec with the same parameters.
         assert_eq!(
             proof_key("123456", "servernonce", "clientnonce"),
-            "063fdad86a9adf58c9215b2021bd5e9b4b6c1d79c1b6107801178ff2f6cb5fb8"
+            "8eaef36ce0261e326cec839345d734b6b538399f0c09c4b1fffde36a75844a04"
         );
     }
 

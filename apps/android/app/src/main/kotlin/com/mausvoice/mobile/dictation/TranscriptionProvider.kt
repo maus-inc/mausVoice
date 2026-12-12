@@ -99,7 +99,7 @@ class OpenAiCompatibleProvider(
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = responseText(response)
                 if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val transcript = parsed["text"]?.jsonPrimitive?.content
@@ -152,7 +152,7 @@ class OpenAiCompatibleProvider(
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = responseText(response)
                 if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val content = parsed["choices"]?.jsonArray?.firstOrNull()
@@ -197,7 +197,7 @@ class OpenAiCompatibleProvider(
             .build()
         runCatching {
             client.newCall(httpRequest).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = responseText(response)
                 if (!response.isSuccessful) return@use providerFailure(response.code, text)
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val content = parsed["choices"]?.jsonArray?.firstOrNull()

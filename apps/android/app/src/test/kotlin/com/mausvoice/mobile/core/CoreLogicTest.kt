@@ -354,6 +354,8 @@ class PairingCryptoTest {
     fun proofComparisonIsCaseInsensitiveAndRejectsMismatch() {
         assertTrue(PairingCrypto.verifyProof("ABCDEF", "abcdef"))
         assertFalse(PairingCrypto.verifyProof("abcdef", "abcdee"))
+        assertFalse(PairingCrypto.verifyProof("abc", "abcdef"))
+        assertFalse(PairingCrypto.verifyProof("zzzz", "zzzz"))
     }
 
     @Test
