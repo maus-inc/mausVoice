@@ -70,3 +70,18 @@ test("rust format hook passes when every crate passes", () => {
   const result = runWithStubs("rust fmt check", { cargo: "exit 0" });
   assert.equal(result.status, 0);
 });
+
+test("both desktop workflow triggers include the hook test and configuration", () => {
+  const workflow = readFileSync(
+    ".github/workflows/test-desktop-unit.yml",
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const triggers = [...workflow.matchAll(/^ {4}paths:\n((?: {6}.*\n)+)/gm)].map(
+    (match) => match[1],
+  );
+  assert.equal(triggers.length, 2, "expected push and pull-request filters");
+  for (const paths of triggers) {
+    assert.match(paths, /^\s+- "scripts\/ci\/lefthook\.test\.mjs"$/m);
+    assert.match(paths, /^\s+- "lefthook\.yml"$/m);
+  }
+});

@@ -127,6 +127,8 @@ on:
       - "scripts/check-bindings.sh"
       - "scripts/bindings.sh"
       - "scripts/ci/check-bindings-guard.test.mjs"
+      - "scripts/ci/lefthook.test.mjs"
+      - "lefthook.yml"
       - "scripts/ci/bindings-command-parity.test.mjs"
       - "apps/desktop/src-tauri/src/app.rs"
       - "apps/desktop/src-tauri/examples/gen_bindings.rs"
