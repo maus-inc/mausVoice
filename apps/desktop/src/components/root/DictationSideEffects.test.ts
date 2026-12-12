@@ -1654,6 +1654,25 @@ describe("endVoiceTake", () => {
     expect(cue.current).toBeNull();
   });
 
+  it("ends a voice take when the halt reaches it", () => {
+    // Rust only declines to emit a stop when the retired worker does not own
+    // the take, and that is never a voice take: ownership survives every
+    // dictating state. So a halt that arrives for a voice take must reach the
+    // controller, or the recording and its listening indicator never end.
+    const { cue, refs } = setup();
+    const toggle = vi.fn();
+    const controller = {
+      current: { isActive: true, isStopping: false, toggle },
+    };
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    // The take's own stop path drops ownership, so a second halt cannot cut
+    // whatever records next.
+    expect(claimVoiceTakeForStop(refs.takeActivated)).toBe(true);
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
   it("drops the voice ownership when the take stops", () => {
     const ref = { current: true };
     expect(claimVoiceTakeForStop(ref)).toBe(true);

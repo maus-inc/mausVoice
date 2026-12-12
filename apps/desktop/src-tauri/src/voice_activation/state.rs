@@ -200,7 +200,15 @@ impl VoiceActivationMachine {
             VaEvent::Decline => self.decline(),
             VaEvent::Failed(reason) => self.fail(reason, effects),
             VaEvent::Recover => self.recover(effects),
-            VaEvent::TakeReleased => self.owns_take = false,
+            // Ownership may only drop when no take this worker started is
+            // dictating. While `Dictating` the renderer is recording a voice
+            // take whose only stop phrase detector is this worker, so clearing
+            // here would leave it recording with nothing to end it.
+            VaEvent::TakeReleased => {
+                if self.state != VaState::Dictating {
+                    self.owns_take = false;
+                }
+            }
         }
     }
 
@@ -605,6 +613,28 @@ mod tests {
         assert!(effects.is_empty(), "ownership is not a status change");
         assert!(!machine.owns_take());
         assert_eq!(machine.state(), VaState::Unavailable);
+    }
+
+    #[test]
+    fn take_released_while_dictating_keeps_ownership() {
+        // The renderer is recording a voice take here, and this worker is the
+        // only thing that can end it. Dropping ownership now would leave that
+        // take recording with no stop phrase detector, which is the stranded
+        // listening state this guard exists to prevent.
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        assert_eq!(machine.state(), VaState::Dictating);
+        let effects = machine.reduce(VaEvent::TakeReleased, now);
+        assert!(effects.is_empty());
+        assert!(machine.owns_take());
+        assert_eq!(machine.state(), VaState::Dictating);
     }
 
     #[test]
