@@ -95,6 +95,16 @@ impl EdgeMask {
         top: true,
         bottom: true,
     };
+
+    /// Convert between y-up and y-down coordinates, preserving horizontal sides.
+    pub const fn flipped_y(self) -> Self {
+        Self {
+            left: self.left,
+            right: self.right,
+            top: self.bottom,
+            bottom: self.top,
+        }
+    }
 }
 
 /// A monitor rectangle in the platform's absolute drag-coordinate space.
@@ -748,6 +758,36 @@ mod tests {
 
     const MIN: f64 = 0.0;
     const MAX: f64 = 1920.0;
+
+    #[test]
+    fn cocoa_vertical_seams_remain_open_after_conversion_for_parked_pressure() {
+        use crate::boundary::masked_edge_pressure;
+        let display = MonitorRect::without_id(0.0, 0.0, 1000.0, 800.0);
+        let above = MonitorRect::without_id(0.0, 800.0, 1000.0, 800.0);
+        let below = MonitorRect::without_id(0.0, -800.0, 1000.0, 800.0);
+        let top_pill = MonitorRect::without_id(400.0, 0.0, 120.0, 30.0);
+        let bottom_pill = MonitorRect::without_id(400.0, 770.0, 120.0, 30.0);
+        for (neighbor, open_is_top) in [(above, true), (below, false)] {
+            let cocoa_mask = drag_region(display, display, &[neighbor], (460.0, 400.0)).edge_mask;
+            let top_down_mask = cocoa_mask.flipped_y();
+            assert_eq!(top_down_mask.flipped_y(), cocoa_mask);
+            let top = masked_edge_pressure(top_pill, display, top_down_mask)
+                .axes()
+                .1
+                 .0;
+            let bottom = masked_edge_pressure(bottom_pill, display, top_down_mask)
+                .axes()
+                .1
+                 .0;
+            if open_is_top {
+                assert_eq!(top, 0.0, "the upper shared seam is not a wall");
+                assert!(bottom > 0.0, "the exposed floor remains a wall");
+            } else {
+                assert!(top > 0.0, "the exposed ceiling remains a wall");
+                assert_eq!(bottom, 0.0, "the lower shared seam is not a wall");
+            }
+        }
+    }
 
     /// Equality is geometry, so a geometry-only rectangle matches a named one.
     ///

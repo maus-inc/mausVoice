@@ -269,8 +269,8 @@ pub(crate) struct PillState {
     /// Which sides of the work area the resolver treated as real edges.
     ///
     /// A side another display continues past is an open seam: the resolver lets the
-    /// pill cross, and pressure must not read it as a wall. Recorded in the placement
-    /// pass because the contact composer runs afterwards.
+    /// pill cross, and pressure must not read it as a wall. Recorded in top-down
+    /// coordinates by the placement pass because the contact composer runs afterwards.
     pub(crate) parked_edge_mask: Cell<rust_pill_shared::edge::EdgeMask>,
     /// Selector-placement state machine: picks above or below from the live
     /// headroom and eases the blend between them. See

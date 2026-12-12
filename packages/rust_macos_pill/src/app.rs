@@ -3449,9 +3449,10 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
         } else {
             rust_pill_shared::edge::EdgeMask::ALL
         };
-        // The contact composer runs after this and needs the same answer: a side the
-        // resolver opened is a seam, not a wall.
-        state.parked_edge_mask.set(edge_work_mask);
+        // The parked composer uses top-down rectangles, while the resolver's
+        // mask is in Cocoa's y-up coordinates. Preserve the topology even when
+        // parking uses fully closed clamp bounds: a shared seam is not a wall.
+        state.parked_edge_mask.set(edge_mask.flipped_y());
         bounds.collapse_inverted(edge_work_mask, (win_frame.origin.x, win_frame.origin.y));
 
         if dragging || settling {

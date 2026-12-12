@@ -4528,6 +4528,28 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("keeps macOS parked pressure off shared seams in top-down space", () => {
+    const placement = codeOf("macApp", "fn reposition_window(");
+    assert.match(
+      placement,
+      /resolve_placement\(state, screen, frame, displays, seam_point, dragging\)/,
+    );
+    assert.match(
+      placement,
+      /parked_edge_mask\.set\(edge_mask\.flipped_y\(\)\)/,
+    );
+    const spatial = codeOf("macApp", "fn tick_spatial_feedback(");
+    assert.match(
+      spatial,
+      /edge_pressure_for\(pill_rect, work, state\.parked_edge_mask\.get\(\)\)/,
+    );
+    const drag = codeOf("macApp", "fn drive_drag_frame(");
+    assert.match(
+      drag,
+      /drag_edge_contact\.set\(\s*rust_pill_shared::boundary::requested_edge_pressure_masked\([\s\S]*?\)\.in_bottom_up_y\(\)/,
+    );
+  });
+
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
     assert.match(body, /let changed = advance_selector_placement/);
