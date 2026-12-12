@@ -59,6 +59,7 @@ import {
 import { getAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
+import { uniqueProfileLabels } from "../../utils/local-style/profile-labels.utils";
 import {
   diffPreviewText,
   type PreviewDiff,
@@ -1250,20 +1251,20 @@ const useLocalProfileEditor = () => {
     }));
     // A custom profile may carry a built-in name, and a rename that reaches one
     // after a locale change is no different. The suffix keeps two options that
-    // edit different profiles apart, in the picker and in the accessible name,
-    // so it is compared against every label already handed out rather than
-    // against the built-in names alone.
-    const usedLabels = new Set(
-      builtIn.map((option) => option.label.trim().toLowerCase()),
+    // edit different profiles apart, in the picker and in the accessible name.
+    const customLabels = uniqueProfileLabels(
+      builtIn.map((option) => option.label),
+      config.custom.map((definition) => definition.name),
+      (name, attempt) =>
+        intl.formatMessage(
+          { defaultMessage: "{name} (custom)" },
+          { name: attempt === 1 ? name : `${name} ${attempt}` },
+        ),
     );
-    const custom = config.custom.map((definition) => {
-      const { name } = definition;
-      const label = usedLabels.has(name.trim().toLowerCase())
-        ? intl.formatMessage({ defaultMessage: "{name} (custom)" }, { name })
-        : name;
-      usedLabels.add(label.trim().toLowerCase());
-      return { value: localProfileToneId(definition.id), label };
-    });
+    const custom = config.custom.map((definition, index) => ({
+      value: localProfileToneId(definition.id),
+      label: customLabels[index] ?? definition.name,
+    }));
     return [...builtIn, ...custom];
   }, [config.custom, intl, toneById]);
 

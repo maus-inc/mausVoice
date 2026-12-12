@@ -103,6 +103,22 @@ describe("findProtectedSpans", () => {
     expect(span?.kinds).toEqual(["dictionary"]);
   });
 
+  it("protects an address whose letters are decomposed", () => {
+    const text = "mail jose\u0301@example.com now";
+
+    const span = findProtectedSpans(text, []).find((candidate) =>
+      candidate.kinds.includes("email"),
+    );
+
+    expect(text.slice(span?.start, span?.end)).toBe("jose\u0301@example.com");
+  });
+
+  it("matches a term written with a long s", () => {
+    const text = "the \u017Fecret plan ships today";
+
+    expect(spanAt(text, 4, 10, ["secret"])?.kinds).toContain("dictionary");
+  });
+
   it("matches a term whatever case the speaker used", () => {
     const text = "ship MAUSVOICE today";
 

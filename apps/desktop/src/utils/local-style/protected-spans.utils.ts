@@ -46,9 +46,12 @@ type ProtectedPattern = {
 // The local part may hold every RFC 5322 atext character, so `recieve=dev@`
 // is one address rather than a bare domain after the sign. The apostrophe is
 // common in names, so `o'brien@example.com` stays one address too.
-const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}!#$%&'*+/=?^_`{|}~.-]/u;
+// A decomposed letter is a base plus combining marks, so a mark continues the
+// address; without it the span stopped at the accent and the tail was free to
+// be corrected.
+const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~.-]/u;
 const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
-const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}-]/u;
+const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}\p{M}-]/u;
 
 /**
  * The character at `index` with the width it occupies. `charAt` returns one
@@ -393,10 +396,14 @@ const foldedCodeUnit = (char: string | undefined): string => {
   if (char === undefined) return "";
   const folded = char.toLowerCase();
   if (folded.length !== 1) return "";
+  // Characters that fold to themselves here but not under the regex `i` flag.
   // Greek writes the same letter as a final sigma at the end of a word, and the
-  // two code units fold to themselves. Sharing one edge keeps a term matching
-  // either spelling, which the boundary regex already treats as equal.
-  return folded === "\u03C2" ? "\u03C3" : folded;
+  // long s matches a plain s in a case-insensitive pattern. Sharing one edge
+  // keeps a term matching either spelling, which the boundary regex already
+  // treats as equal.
+  if (folded === "\u03C2") return "\u03C3";
+  if (folded === "\u017F") return "s";
+  return folded;
 };
 
 const emptyTrieNode = (): TermTrieNode => ({

@@ -1335,6 +1335,52 @@ describe("LocalStyleProfilesSettings", () => {
     );
   });
 
+  it("keeps labels distinct when a name matches a generated one first", () => {
+    // The reverse order of the case above: the custom named after the suffix is
+    // listed before the one that takes the suffix, so the generated label was
+    // handed out twice.
+    seed((draft) => {
+      draft.toneById.default = {
+        id: "default",
+        name: "Polished",
+        promptTemplate: "",
+        isSystem: true,
+        createdAt: 0,
+        sortOrder: 0,
+      };
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "Polished (custom)",
+            baseToneId: "default",
+            overrides: {},
+          },
+          { id: "p2", name: "Polished", baseToneId: "default", overrides: {} },
+        ],
+      };
+      for (const id of ["p1", "p2"]) {
+        draft.toneById[`local:${id}`] = {
+          id: `local:${id}`,
+          name: id,
+          promptTemplate: "",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 10_000,
+          localProfileId: id,
+        };
+      }
+    });
+    render();
+
+    const labels = profileOptionLabels();
+
+    expect(labels).toHaveLength(new Set(labels).size);
+    expect(labels).toContain("Polished (custom)");
+    expect(labels).toContain("Polished 2 (custom)");
+  });
+
   it("resets one section without touching the others", () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {
