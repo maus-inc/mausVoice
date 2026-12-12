@@ -215,7 +215,7 @@ usable.
 | `styling/StylingDialog.tsx` | The managed-style explanation is now a named status button, separate from the dialog's accessible title. Chromium component checks covered focus and Escape in both themes. The Edit style button's tooltip also appeared on keyboard focus; Escape dismissed both that label tooltip and the dialog. |
 | `tones/ToneSelect.tsx` | The explanation for a non-editable global style is visible within its option. Chromium component checks covered geometry and Escape in both themes. |
 | `transcriptions/RetranscribeDialog.tsx` and `TranscriptionsPage.tsx` | Style and language selects in Retranscribe and Import audio; Chromium keyboard, focus and paper geometry are recorded in `overlay-interaction-evidence.md`. |
-| `transcriptions/TranscriptionOptionsMenu.tsx` | In Chromium preview at 720 × 620, Copy text, Retranscribe and Options received focus with a 2px outline, showed their named tooltips, and Escape dismissed each tooltip in both schemes. Options opened Export, Transcription Details and Delete; Escape returned focus. Copy, export, deletion and actual retranscription were not executed. |
+| `transcriptions/TranscriptionOptionsMenu.tsx` | Copy text, Retranscribe and Options now retain their label tooltips when the pointer leaves a focused control. Chromium preview checked mixed input, tooltip bounds and Escape in both verified schemes at 360 × 380 and 800 × 600; Options still opens its menu and returns focus. Copy, export, deletion and actual retranscription were not executed. |
 | `preview/PreviewRoot.tsx` | Preview-only toolbar tooltip, not shipped desktop UI. |
 
 The `OpenRouterModelPicker` row is worth stating plainly. An expander that looks like a

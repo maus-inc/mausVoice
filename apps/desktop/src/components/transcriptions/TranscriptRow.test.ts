@@ -190,6 +190,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => {
     root?.unmount();
   });
@@ -200,6 +201,94 @@ afterEach(() => {
 });
 
 describe("TranscriptionRow card composition", () => {
+  it.each(["Copy text", "Retranscribe", "Options"])(
+    "keeps the %s tooltip open when a focused action loses hover",
+    async (label) => {
+      root = await renderRow(container);
+      const button = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
+      )!;
+      expect(button).toBeTruthy();
+      vi.useFakeTimers();
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        button.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const tooltip = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect(tooltip).toBeTruthy();
+      act(() => {
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        button.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((tooltip.firstElementChild as HTMLElement).style.opacity).toBe(
+        "1",
+      );
+      act(() =>
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((tooltip.firstElementChild as HTMLElement).style.opacity).toBe(
+        "0",
+      );
+      expect(document.activeElement).toBe(button);
+      act(() => button.blur());
+      act(() =>
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const hovered = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect((hovered.firstElementChild as HTMLElement).style.opacity).toBe(
+        "1",
+      );
+      act(() =>
+        button.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((hovered.firstElementChild as HTMLElement).style.opacity).toBe(
+        "0",
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        button.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const focusedAgain = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect(
+        (focusedAgain.firstElementChild as HTMLElement).style.opacity,
+      ).toBe("1");
+      act(() => button.blur());
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(
+        (focusedAgain.firstElementChild as HTMLElement).style.opacity,
+      ).toBe("0");
+    },
+  );
+
   it("renders the time, transcript, player, footer date, quick icons, chevron and thin line separator", async () => {
     root = await renderRow(container);
 

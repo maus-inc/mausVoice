@@ -1746,3 +1746,26 @@ after image were inspected. The [preview clip](../assets/437-chip-focus/keyboard
 shows sender focus, pointer departure and Escape. It passed motion and caption
 OCR checks; sampled frames, caption strip and named stills were inspected. This
 is a component fixture, not a native pairing, routing or screen-reader test.
+
+## History action labels under mixed input
+
+In History, Copy text, Retranscribe and Options lost their visible labels when
+the pointer left a still-focused control. Each now keeps its tooltip through
+that movement; blur, Escape and pointer-only departure still dismiss it. A
+regression test for each action failed before the change and passes afterward.
+
+Chromium preview checked all three actions in verified light and dark schemes
+at 360 × 380 and 800 × 600: focus and its outline remained, the tooltip stayed
+within the viewport, and Escape dismissed it without moving focus. Options
+continued to open its menu, hide the Options tooltip while open, and restore
+focus on Escape in the four theme/size cases. [Before and after images](../assets/437-history-tooltip-focus/)
+cover the twelve cases; the dark 360px Options pair and light 800px Copy after
+image were inspected. A tip card appeared behind the menu during the separate
+small-window menu check.
+
+The [preview clip](../assets/437-history-tooltip-focus/keyboard-help.gif) shows
+Options focus, pointer departure and Escape. It passed motion and caption OCR
+checks; the sampled frames, caption strip and named stills were inspected. A
+Retranscribe tooltip appears momentarily as the pointer crosses its neighbor.
+This preview does not verify native copy, audio, retranscription, export or
+screen-reader announcements.
