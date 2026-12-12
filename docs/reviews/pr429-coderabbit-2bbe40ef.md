@@ -199,3 +199,12 @@ After the presented-frame changes, the full workspace test at `3154a656` passed:
 `8d23f04a` reused all five Turbo results. CI scripts passed 946 tests at that head;
 the new path-filter test rejected removing the second test argument's PR trigger.
 The current tests do not replace native-platform or final remote CI verification.
+
+A further binding audit found that the boundary command was made fallible while
+its checked-in TypeScript wrapper still declared `Promise<void>`. The wrapper now
+matches the neighboring Specta `Result<(), String>` pattern, and a scoped contract
+rejects the old signature; the desktop-native-apis build, desktop type-check and
+946 CI-script tests passed. This correction was reconciled against the existing
+generated patterns, **not regenerated**: the full `gen:bindings` gate still needs
+to run on a host with sufficient build space before the result can be accepted as
+generator-identical.

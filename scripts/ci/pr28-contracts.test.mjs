@@ -4655,6 +4655,22 @@ describe("native gesture adapter contracts", () => {
       command,
       /notify_pill_boundary_deformation\(&app, enabled\)\s*\}/,
     );
+    // The generated wrapper must reflect Rust's fallible command, not the
+    // earlier infallible signature. Scope to this method, not a neighbor.
+    const bindings = readRaw("packages/desktop-native-apis/src/bindings.ts");
+    const start = bindings.indexOf("async setPillBoundaryDeformation(");
+    const end = bindings.indexOf("\nasync setPillPlacement(", start);
+    assert.ok(
+      start >= 0 && end > start,
+      "generated boundary method is missing",
+    );
+    const method = bindings.slice(start, end);
+    assert.match(method, /Promise<Result<null, string>>/);
+    assert.match(
+      method,
+      /status: "ok", data: await TAURI_INVOKE\("set_pill_boundary_deformation", \{ enabled \}\)/,
+    );
+    assert.match(method, /status: "error", error: e/);
     for (const [name, message] of [
       ["pillProcess", /pill\.send\(&msg\)\s*\}$/],
       [

@@ -897,8 +897,13 @@ async setPhase(phase: string) : Promise<Result<null, string>> {
  * leaning, and nothing else changes. The value is a bool, so unlike the loading
  * indicator there is no accept-list to validate.
  */
-async setPillBoundaryDeformation(enabled: boolean) : Promise<void> {
-    await TAURI_INVOKE("set_pill_boundary_deformation", { enabled });
+async setPillBoundaryDeformation(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_pill_boundary_deformation", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 async setPillPlacement(placement: string) : Promise<Result<null, string>> {
     try {
