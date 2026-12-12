@@ -131,16 +131,42 @@ const rollbackVoiceActivation = async (): Promise<void> => {
 };
 
 /**
+ * How a restart treats a missing model and a failed start.
+ *
+ * A settings edit is a user action, so it may install a missing model and turns
+ * the saved switch off when the worker cannot start. An automatic recovery runs
+ * without the user asking, so it does neither: a model it would have to fetch is
+ * theirs to install from Settings, and a failed recovery leaves the preference
+ * alone instead of silently disabling the feature.
+ */
+type RestartPolicy = {
+  allowDownload: boolean;
+  rollbackOnFailure: boolean;
+};
+
+const USER_RESTART: RestartPolicy = {
+  allowDownload: true,
+  rollbackOnFailure: true,
+};
+
+const RECOVERY_RESTART: RestartPolicy = {
+  allowDownload: false,
+  rollbackOnFailure: false,
+};
+
+/**
  * Restart the worker so it picks up a new phrase or sensitivity. The worker
  * reads these at startup, so persisting alone leaves the running one stale.
  * Skip when the new phrases are invalid so a bad edit does not stop a working
  * worker.
  */
-const restartVoiceActivationNow = async (): Promise<boolean> => {
+const restartVoiceActivationNow = async (
+  policy: RestartPolicy,
+): Promise<boolean> => {
   if (!resolveActivationConfig()) return true;
   await stopVoiceActivation();
-  const started = await startVoiceActivation(true);
-  if (!started) {
+  const started = await startVoiceActivation(policy.allowDownload);
+  if (!started && policy.rollbackOnFailure) {
     // Roll back so the toggle never reports "on" while the worker is stopped,
     // matching setVoiceActivationEnabled. A failed restart would otherwise
     // leave the preference enabled with no recognition running.
@@ -159,9 +185,11 @@ const restartVoiceActivationNow = async (): Promise<boolean> => {
  * never turned off. Each restart reads the saved phrases when it runs, so the
  * last queued restart arms the newest pair.
  */
-export const restartVoiceActivationIfEnabled = (): Promise<boolean> => {
+export const restartVoiceActivationIfEnabled = (
+  policy: RestartPolicy = USER_RESTART,
+): Promise<boolean> => {
   const chain = runtimeState().restartChain ?? Promise.resolve();
-  const run = chain.then(restartVoiceActivationNow);
+  const run = chain.then(() => restartVoiceActivationNow(policy));
   updateRuntimeState({
     restartChain: run.then(() => undefined).catch(() => undefined),
   });
@@ -216,7 +244,7 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
   getLogger().warning(
     `Voice activation sidecar moved from ${activeSidecarUrl ?? "none"} to ${baseUrl}; restarting the worker`,
   );
-  await restartVoiceActivationIfEnabled();
+  await restartVoiceActivationIfEnabled(RECOVERY_RESTART);
 };
 
 export const setVoiceActivationEnabled = async (
@@ -230,6 +258,16 @@ export const setVoiceActivationEnabled = async (
     await updateUserPreferences((preferences) => {
       preferences.voiceActivationEnabled = false;
     }, saveError());
+    // A restart queued before the write can arm a worker between the stop above
+    // and this commit. Stop again now that the preference is durable, so the
+    // command never returns with a live microphone behind a switch that reads
+    // off. The preference is saved either way, so a failed stop is logged
+    // rather than reported as a failed save.
+    await stopVoiceActivation().catch((error: unknown) => {
+      getLogger().warning(
+        `Voice activation could not confirm the disable: ${String(error)}`,
+      );
+    });
     return true;
   }
   await updateUserPreferences((preferences) => {
@@ -410,6 +448,12 @@ const startVoiceActivationInner = async (
     // SenseVoice is multilingual and maps an unsupported code to auto, so the
     // user's dictation language is safe to pass and non-English phrases work.
     const language = await loadMyEffectiveDictationLanguage(getAppState());
+    // The language load can suspend, and a disable that lands during it would
+    // otherwise be followed by a start that arms the worker anyway.
+    if (!isVoiceActivationEnabled()) {
+      releaseActivationLease();
+      return false;
+    }
     await getVoiceActivationRepo().start({
       sidecarUrl: prepared.sidecarUrl,
       model: prepared.model,
@@ -423,8 +467,15 @@ const startVoiceActivationInner = async (
     // Report the start as failed and do not record this URL as live, so the
     // caller rolls back instead of showing voice activation on.
     if (!isVoiceActivationEnabled()) {
-      // Release the sidecar lease this start acquired; otherwise the sidecar
-      // stays pinned with no worker behind it.
+      // The disable's stop can run before this start's invoke, so the worker
+      // this start armed is still live. Stop it, then release the sidecar lease
+      // this start acquired; otherwise the sidecar stays pinned with no worker
+      // behind it.
+      await stopVoiceActivation().catch((error: unknown) => {
+        getLogger().warning(
+          `Voice activation could not stop after a disable: ${String(error)}`,
+        );
+      });
       releaseActivationLease();
       return false;
     }

@@ -28,6 +28,13 @@ pub const TARGET_RATE: u32 = 16_000;
 /// the state machine armed with no working audio path.
 const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
 
+/// How long an armed worker waits without a capture block before it reports the
+/// microphone as unavailable. A silent microphone still delivers blocks, so a
+/// gap this long means the stream stopped delivering rather than that the room
+/// went quiet. Without this the worker keeps reporting `Armed` while it cannot
+/// hear anything.
+const CAPTURE_QUIET_LIMIT: Duration = Duration::from_secs(5);
+
 /// Consecutive sidecar failures. The count is cleared only by a successful
 /// request, so a worker that reached the threshold recovers on the next good
 /// request instead of staying unavailable.
@@ -64,6 +71,13 @@ fn should_recover(
     failures.succeeded()
         && state == VaState::Unavailable
         && reason == Some(UnavailableReason::Worker)
+}
+
+/// Whether a worker that can still hear has gone quiet for long enough that its
+/// stream stopped delivering. Unavailable already reports the fault, and a
+/// disabled worker is not listening, so both are excluded.
+fn capture_went_quiet(state: VaState, quiet_for: Duration) -> bool {
+    !matches!(state, VaState::Disabled | VaState::Unavailable) && quiet_for >= CAPTURE_QUIET_LIMIT
 }
 
 /// Whether a capture block belongs to a manual recording rather than voice
@@ -184,12 +198,17 @@ impl WorkerHandle {
     /// A handle with no thread behind it, so a test can exercise the service's
     /// ownership rules without a sidecar or a microphone.
     pub fn idle_for_test() -> Self {
+        Self::for_test(VaState::Disabled)
+    }
+
+    /// The same handle, reporting the state a test needs it to hold.
+    pub fn for_test(state: VaState) -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(false)),
             decline: Arc::new(AtomicBool::new(false)),
             stop_tx: watch::channel(false).0,
             join: None,
-            state: Arc::new(Mutex::new(VaState::Disabled)),
+            state: Arc::new(Mutex::new(state)),
             retired: Arc::new(Mutex::new(None)),
         }
     }
@@ -828,15 +847,26 @@ fn run(
     worker.publish(VaEvent::Enable);
     worker.publish(VaEvent::Ready);
 
+    let mut last_block = Instant::now();
     while !worker.stop.load(Ordering::SeqCst) {
         if worker.decline.swap(false, Ordering::SeqCst) {
             worker.decline_wake();
         }
         let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok((samples, offset, rate, generation, recording)) => {
+                last_block = Instant::now();
                 worker.ingest(&samples, offset, rate, generation, recording)
             }
-            Err(RecvTimeoutError::Timeout) => !worker.pending.is_empty(),
+            Err(RecvTimeoutError::Timeout) => {
+                if capture_went_quiet(worker.machine.state(), last_block.elapsed()) {
+                    log::warn!(
+                        "voice activation received no audio for {:?}; reporting the microphone as unavailable",
+                        last_block.elapsed()
+                    );
+                    worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
+                }
+                !worker.pending.is_empty()
+            }
             Err(RecvTimeoutError::Disconnected) => break,
         };
         if flush {
@@ -1436,8 +1466,8 @@ fn publish<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_stop_boundary, capture_is_excluded, guard_window_is_silent, map_device,
-        phrase_span_seconds, plan_gap, process_segment, prune_maps, should_recover,
+        accepted_stop_boundary, capture_is_excluded, capture_went_quiet, guard_window_is_silent,
+        map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, should_recover,
         CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, Sensitivity, UnavailableReason,
         VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
     };
@@ -1663,6 +1693,30 @@ mod tests {
     #[test]
     fn a_sample_before_the_map_has_no_boundary() {
         assert_eq!(map_device(10, &[]), None);
+    }
+
+    #[test]
+    fn a_quiet_stream_reports_the_microphone_only_while_it_can_hear() {
+        // A silent room still delivers blocks, so only a gap this long means the
+        // stream stopped. Reporting it is what stops the worker claiming Armed.
+        assert!(capture_went_quiet(VaState::Armed, Duration::from_secs(5)));
+        assert!(capture_went_quiet(
+            VaState::Dictating,
+            Duration::from_secs(5)
+        ));
+        assert!(!capture_went_quiet(
+            VaState::Armed,
+            Duration::from_millis(4_999)
+        ));
+        // Already reported, or not listening at all: nothing to add.
+        assert!(!capture_went_quiet(
+            VaState::Unavailable,
+            Duration::from_secs(60)
+        ));
+        assert!(!capture_went_quiet(
+            VaState::Disabled,
+            Duration::from_secs(60)
+        ));
     }
 
     #[test]

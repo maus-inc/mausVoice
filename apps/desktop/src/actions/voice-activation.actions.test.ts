@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     ),
     downloadModel: vi.fn(() => Promise.resolve()),
     prepareVoiceActivation: vi.fn(() => Promise.resolve()),
+    loadLanguage: vi.fn((): Promise<string> => Promise.resolve("en")),
     warning: vi.fn(),
     error: vi.fn(),
   };
@@ -63,7 +64,7 @@ vi.mock("./toast.actions", () => ({
 }));
 vi.mock("../utils/user.utils", () => ({
   getMyUserPreferences: (state: { userPrefs: unknown }) => state.userPrefs,
-  loadMyEffectiveDictationLanguage: () => Promise.resolve("en"),
+  loadMyEffectiveDictationLanguage: () => mocks.loadLanguage(),
 }));
 
 import { getAppState, setAppState } from "../store";
@@ -118,6 +119,8 @@ beforeEach(() => {
   mocks.getModelStatus.mockImplementation(() =>
     Promise.resolve({ downloaded: true, valid: true }),
   );
+  mocks.loadLanguage.mockReset();
+  mocks.loadLanguage.mockImplementation(() => Promise.resolve("en"));
   mocks.warning.mockClear();
   vi.mocked(updateUserPreferences).mockReset();
   vi.mocked(runToast).mockClear();
@@ -190,12 +193,58 @@ describe("restoreVoiceActivation", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     expect(mocks.releaseLease).not.toHaveBeenCalled();
-    // A preference change only: no stop runs, so only the start can release.
     prefs.voiceActivationEnabled = false;
     releaseStart();
     await restoring;
 
     expect(mocks.releaseLease).toHaveBeenCalled();
+  });
+
+  it("does not arm the worker when activation is turned off while the language loads", async () => {
+    setPrefs(enabledPrefs);
+    let resolveLanguage: (language: string) => void = () => undefined;
+    mocks.loadLanguage.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveLanguage = resolve;
+        }),
+    );
+
+    const restoring = restoreVoiceActivation();
+    await vi.waitFor(() => expect(mocks.loadLanguage).toHaveBeenCalled());
+    setPrefs({ ...enabledPrefs, voiceActivationEnabled: false });
+    resolveLanguage("en");
+    await restoring;
+
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
+  });
+
+  it("stops a worker whose start resolves after the user turned activation off", async () => {
+    // The disable's stop can run before this start reaches the native side, so
+    // the worker this start armed has to be stopped by the start itself.
+    setPrefs(enabledPrefs);
+    mocks.invoke.mockImplementation((command: unknown) => {
+      if (command === "voice_activation_start") {
+        setPrefs({ ...enabledPrefs, voiceActivationEnabled: false });
+      }
+      return Promise.resolve();
+    });
+
+    await restoreVoiceActivation();
+
+    const startOrder = mocks.invoke.mock.invocationCallOrder.find(
+      (_order, index) =>
+        mocks.invoke.mock.calls[index]?.[0] === "voice_activation_start",
+    );
+    const stopOrder = mocks.invoke.mock.invocationCallOrder.find(
+      (_order, index) =>
+        mocks.invoke.mock.calls[index]?.[0] === "voice_activation_stop",
+    );
+    expect(stopOrder).toBeDefined();
+    expect(stopOrder).toBeGreaterThan(startOrder ?? 0);
   });
 
   it("asks the user to download a missing model instead of fetching it", async () => {
@@ -246,6 +295,30 @@ describe("recoverVoiceActivationSidecar", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("voice_activation_start", {
       args: expect.objectContaining({ sidecarUrl: "http://sidecar-2" }),
     });
+  });
+
+  it("does not download a missing model when it recovers on its own", async () => {
+    await stopVoiceActivation();
+    mocks.invoke.mockClear();
+    setPrefs(enabledPrefs);
+    await restoreVoiceActivation();
+    mocks.invoke.mockClear();
+    mocks.downloadModel.mockClear();
+    mocks.prepareVoiceActivation.mockClear();
+    mocks.getModelStatus.mockResolvedValue({ downloaded: false, valid: false });
+    mocks.getBaseUrl.mockResolvedValue("http://sidecar-2");
+
+    await recoverVoiceActivationSidecar();
+
+    expect(mocks.downloadModel).not.toHaveBeenCalled();
+    expect(mocks.prepareVoiceActivation).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
+    // A recovery that cannot start must not turn the saved switch off.
+    expect(userPrefs().voiceActivationEnabled).toBe(true);
+    expect(updateUserPreferences).not.toHaveBeenCalled();
   });
 
   it("leaves the worker alone when the sidecar URL is unchanged", async () => {
@@ -640,7 +713,11 @@ describe("setVoiceActivationPhrases", () => {
 });
 
 describe("setVoiceActivationEnabled turning off", () => {
-  it("stops the worker before it writes the preference off", async () => {
+  it("stops the worker before the write and again after it", async () => {
+    // The stop before the write keeps a failed write from reporting off over a
+    // live microphone. The stop after it closes the window in which a queued
+    // restart could have armed a worker, so the disable never returns with one
+    // live behind a switch that reads off.
     const prefs: Record<string, unknown> = { ...enabledPrefs };
     setPrefs(prefs);
     const order: string[] = [];
@@ -655,7 +732,7 @@ describe("setVoiceActivationEnabled turning off", () => {
 
     await setVoiceActivationEnabled(false);
 
-    expect(order).toEqual(["stop", "write"]);
+    expect(order).toEqual(["stop", "write", "stop"]);
     expect(prefs.voiceActivationEnabled).toBe(false);
   });
 

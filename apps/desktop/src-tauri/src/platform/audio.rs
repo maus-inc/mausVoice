@@ -3541,6 +3541,15 @@ mod cpal_impl {
                 if index < samples.len() {
                     trimmed_samples = (samples.len() - index) as u32;
                     samples.truncate(index);
+                    // The held stream also copied every block into the next
+                    // press's pre-roll, so the stop phrase the trim just removed
+                    // is still in the ring. Drop it, or a take that starts before
+                    // the tail expires prepends the phrase to its transcript.
+                    if let Some(preroll) = recording.preroll_after_stop.as_ref() {
+                        if let Ok(mut ring) = preroll.lock() {
+                            ring.clear();
+                        }
+                    }
                 }
             }
         }
@@ -3828,6 +3837,34 @@ mod cpal_impl {
             receiver.recv().map_err(|_| {
                 self.failed.store(true, Ordering::SeqCst);
                 WorkerUnavailable
+            })
+        }
+
+        /// Runs a task on the worker, giving up after `timeout`. A caller that
+        /// has to finish anyway, such as a local-data wipe, must not wait out a
+        /// device operation that wedged. The task is submitted without blocking,
+        /// because a wedged worker leaves the channel full and a blocking send
+        /// would wait forever before the deadline even starts. A timeout leaves
+        /// the worker marked healthy: it is busy, not dead.
+        fn call_timeout<R: Send + 'static>(
+            &self,
+            task: impl FnOnce(&T) -> R + Send + 'static,
+            timeout: Duration,
+        ) -> Result<R, String> {
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            self.try_send_latest(move |resource| {
+                let result = task(resource);
+                let _ = sender.send(result);
+            })
+            .map_err(|error| error.to_string())?;
+            receiver.recv_timeout(timeout).map_err(|error| match error {
+                std::sync::mpsc::RecvTimeoutError::Timeout => {
+                    format!("recording worker did not answer within {timeout:?}")
+                }
+                std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                    self.failed.store(true, Ordering::SeqCst);
+                    "recording worker is unavailable".to_owned()
+                }
             })
         }
     }
@@ -4280,6 +4317,21 @@ mod cpal_impl {
             {
                 log::error!("Failed to set the voice activation audio tap: {error}");
             }
+        }
+
+        fn detach_audio_tap(&self, timeout: Duration) -> Result<(), String> {
+            self.worker
+                .call_timeout(move |recorder| recorder.set_audio_tap(None), timeout)
+        }
+
+        fn finish_capture_teardown(&self, timeout: Duration) -> Result<(), String> {
+            self.worker.call_timeout(
+                move |recorder| {
+                    recorder.clear_wake_seed();
+                    recorder.close_warm();
+                },
+                timeout,
+            )
         }
 
         fn clear_wake_seed(&self) {
@@ -5168,8 +5220,8 @@ mod cpal_impl {
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
             seal_capture_audio, seed_label_for_generation, seed_only_capture, try_hosts, warm_ring,
             ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll,
-            RecorderActivity, RecordingError, SinkMode, StreamSink, STALE_WARM_SILENCE,
-            WARM_FOREVER_MS, WARM_READY_GRACE,
+            RecorderActivity, RecordingError, SinkMode, StreamSink, ThreadBoundWorker,
+            STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
         use crate::voice_activation::boundary::KEEP_ALL;
@@ -5647,6 +5699,74 @@ mod cpal_impl {
             let sealed = seal_capture_audio(&build(1000, 0), None, expected, None);
             assert_eq!(sealed.audio.samples.len(), 1000);
             assert_eq!(sealed.audio.trimmed_samples, 0);
+        }
+
+        #[test]
+        fn a_voice_stop_clears_the_next_prerolls_stop_phrase() {
+            // The held stream copies its blocks into the next press's pre-roll,
+            // so the phrase the trim removes is still in the ring. A take that
+            // starts before the tail expires would prepend it to its transcript.
+            let build = |ring: Option<Arc<Mutex<Preroll>>>| ActiveRecording {
+                stream: None,
+                sink: None,
+                preroll_after_stop: ring,
+                seed_samples: 0,
+                buffer_origin: 0,
+                cold_seed: false,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1000]))),
+                sample_rate: 16_000,
+                device_label: String::default(),
+                preferred: None,
+                channels: 1,
+            };
+            let ring = Arc::new(Mutex::new(Preroll::new(64)));
+            ring.lock().unwrap().push(&[9.0; 32]);
+            let sealed = seal_capture_audio(
+                &build(Some(Arc::clone(&ring))),
+                None,
+                Duration::from_secs(1),
+                Some(600),
+            );
+            assert_eq!(sealed.audio.trimmed_samples, 400);
+            assert_eq!(
+                ring.lock().unwrap().len(),
+                0,
+                "the stop phrase must not survive"
+            );
+
+            // A manual stop keeps the pre-roll it collected: there is no phrase
+            // to remove, and the next press still wants that context.
+            let ring = Arc::new(Mutex::new(Preroll::new(64)));
+            ring.lock().unwrap().push(&[9.0; 32]);
+            let sealed = seal_capture_audio(
+                &build(Some(Arc::clone(&ring))),
+                None,
+                Duration::from_secs(1),
+                None,
+            );
+            assert_eq!(sealed.audio.trimmed_samples, 0);
+            assert_eq!(ring.lock().unwrap().len(), 32);
+        }
+
+        #[test]
+        fn a_busy_worker_times_out_without_being_marked_failed() {
+            // A local-data wipe must not wait out a device operation that wedged,
+            // and a worker that is merely busy must still be usable afterwards.
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let worker = ThreadBoundWorker::new(|| (), |_| {});
+            let result = worker.call_timeout(
+                move |_| {
+                    let _ = blocked.recv();
+                },
+                Duration::from_millis(20),
+            );
+            assert!(result.is_err(), "the caller must not wait forever");
+            assert!(
+                !worker.failed.load(Ordering::SeqCst),
+                "a busy worker is not a dead one"
+            );
+            drop(release);
         }
 
         #[test]

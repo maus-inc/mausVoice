@@ -4,6 +4,15 @@ use std::sync::Mutex;
 use crate::voice_activation::state::RetiredWorker;
 use crate::voice_activation::worker::WorkerHandle;
 
+/// What one start did with the worker it was given.
+pub struct ReplaceOutcome {
+    /// Whether this start installed its worker and tap.
+    pub accepted: bool,
+    /// Whether the worker it replaced owned a take at the moment it retired.
+    /// That take has no stop phrase detector now, so the caller closes it.
+    pub retired_take: bool,
+}
+
 /// Holds the running worker so a start replaces the previous one and a stop
 /// releases the audio tap. The generation counter lets a stop invalidate a
 /// start whose blocking transcriber build was still in flight.
@@ -23,18 +32,25 @@ impl VoiceActivationState {
         worker: WorkerHandle,
         generation: u64,
         install_tap: F,
-    ) -> bool {
+    ) -> ReplaceOutcome {
         let mut guard = self.worker.lock().unwrap();
         if self.generation.load(Ordering::SeqCst) != generation {
             drop(guard);
             worker.stop();
-            return false;
+            return ReplaceOutcome {
+                accepted: false,
+                retired_take: false,
+            };
         }
-        if let Some(previous) = guard.replace(worker) {
-            previous.stop();
-        }
+        let retired_take = match guard.replace(worker) {
+            Some(previous) => previous.stop().owns_take,
+            None => false,
+        };
         install_tap();
-        true
+        ReplaceOutcome {
+            accepted: true,
+            retired_take,
+        }
     }
 
     pub fn generation(&self) -> u64 {
@@ -75,6 +91,7 @@ impl VoiceActivationState {
 #[cfg(test)]
 mod tests {
     use super::VoiceActivationState;
+    use crate::voice_activation::state::VaState;
 
     #[test]
     fn generation_starts_at_zero() {
@@ -105,12 +122,13 @@ mod tests {
         let generation = state.generation();
         state.bump_generation();
         let mut installed = false;
-        let accepted = state.replace_if_current(
+        let outcome = state.replace_if_current(
             crate::voice_activation::worker::WorkerHandle::idle_for_test(),
             generation,
             || installed = true,
         );
-        assert!(!accepted, "a stale start must not be accepted");
+        assert!(!outcome.accepted, "a stale start must not be accepted");
+        assert!(!outcome.retired_take, "a stale start retires nothing");
         assert!(!installed, "a stale start must not install its tap");
         assert_eq!(state.status(), "Disabled");
     }
@@ -120,13 +138,37 @@ mod tests {
         let state = VoiceActivationState::default();
         let generation = state.generation();
         let mut installed = false;
-        let accepted = state.replace_if_current(
+        let outcome = state.replace_if_current(
             crate::voice_activation::worker::WorkerHandle::idle_for_test(),
             generation,
             || installed = true,
         );
-        assert!(accepted);
+        assert!(outcome.accepted);
+        assert!(!outcome.retired_take);
         assert!(installed);
+    }
+
+    #[test]
+    fn replacing_a_worker_that_owns_a_take_reports_the_take() {
+        // A take the retired worker owned has no stop phrase detector once the
+        // replacement arms, so the caller has to close it.
+        let state = VoiceActivationState::default();
+        let generation = state.generation();
+        let first = state.replace_if_current(
+            crate::voice_activation::worker::WorkerHandle::for_test(VaState::Dictating),
+            generation,
+            || {},
+        );
+        assert!(first.accepted);
+        assert!(!first.retired_take);
+
+        let outcome = state.replace_if_current(
+            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+            generation,
+            || {},
+        );
+        assert!(outcome.accepted);
+        assert!(outcome.retired_take);
     }
 
     #[test]

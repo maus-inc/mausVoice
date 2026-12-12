@@ -367,6 +367,25 @@ pub trait WarmCapture: Send + Sync {
     /// recognition. `None` removes it and releases the worker.
     fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
 
+    /// Removes the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A wedged device operation must not block a caller that has to
+    /// finish anyway, such as a local-data wipe, so the failure comes back as an
+    /// error the caller can report instead of waiting it out.
+    fn detach_audio_tap(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(None);
+        Ok(())
+    }
+
+    /// Drops any unused wake seed and closes the held stream, waiting at most
+    /// `timeout` for the capture worker to confirm.
+    fn finish_capture_teardown(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.clear_wake_seed();
+        self.warm_close();
+        Ok(())
+    }
+
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}
 

@@ -30,6 +30,11 @@ const MAX_AUDIO_SNAPSHOT_RESERVATION_IDS: usize = 4_096;
 const AUDIO_SNAPSHOT_RESERVATION_LIMIT_REACHED: &str =
     "Audio snapshot reservation capacity is exhausted";
 
+/// How long a local-data wipe waits for each capture teardown step before it
+/// reports the step and carries on. The wipe deletes the user's data and must
+/// finish even when a device operation wedged.
+const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 struct AudioSnapshotReservations {
     pending: HashSet<String>,
@@ -3635,13 +3640,20 @@ pub async fn clear_local_data(
     // whose start resumed after the JS stop but before this gate closed. A
     // take it owned is still closed, then the warm stream is released.
     voice_activation.bump_generation();
-    warm.set_audio_tap(None);
+    // Each teardown step has a deadline. A capture worker wedged in a driver
+    // operation must not stop the wipe from reaching the marker and the
+    // database, so a step that does not confirm is reported and the wipe
+    // continues.
+    if let Err(error) = warm.detach_audio_tap(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        log::warn!("voice activation tap teardown did not confirm before the wipe: {error}");
+    }
     let activation_final = voice_activation.stop();
-    warm.clear_wake_seed();
+    if let Err(error) = warm.finish_capture_teardown(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        log::warn!("capture teardown did not confirm before the wipe: {error}");
+    }
     if activation_final.is_some_and(|worker| worker.owns_take) {
         crate::voice_activation::worker::emit_stop(&app);
     }
-    warm.warm_close();
     // Read the database pool only after acquiring the write gate so an active
     // Voquill migration retry cannot swap out and close the captured pool
     // before the clear query executes. If a prior failed migration retry left
@@ -13283,7 +13295,9 @@ pub async fn voice_activation_start(
         };
         // Install the tap under the same lock that replaces the worker, so a stale
         // start that loses the generation check never overwrites a newer tap.
-        if !service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap))) {
+        let outcome =
+            service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
+        if !outcome.accepted {
             // A stop or clear landed while this start was opening the stream. The
             // worker is already stopped and no tap was installed, so nothing owns
             // the warm stream this attempt opened. Close it unless readiness owned
@@ -13292,6 +13306,12 @@ pub async fn voice_activation_start(
                 warm.warm_close();
             }
             return Err("voice activation was stopped while it was starting".to_owned());
+        }
+        // The replaced worker owned a take, so that take lost its stop phrase
+        // detector. Close it, or it keeps recording until the user stops it by
+        // hand.
+        if outcome.retired_take {
+            crate::voice_activation::worker::emit_stop(&app);
         }
         Ok(())
     })
