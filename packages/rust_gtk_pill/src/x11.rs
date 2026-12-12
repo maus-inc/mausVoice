@@ -266,12 +266,10 @@ fn is_client_marker(has_wm_state: bool) -> bool {
     has_wm_state
 }
 
-/// Where a candidate sits in the manager's own stacking order, or `None`.
-///
-/// The list runs front to back, so the first index is the frontmost client and
-/// the lowest wins when more than one candidate is under the point.
-fn client_rank(client: XWindow, stacking: &[XWindow]) -> Option<usize> {
-    stacking.iter().position(|entry| *entry == client)
+/// Whether the window manager names this client. The root-window walk, not
+/// the order of this membership list, determines which visible window wins.
+fn is_listed_client(client: XWindow, stacking: &[XWindow]) -> bool {
+    stacking.contains(&client)
 }
 
 /// Whether a candidate stops the walk.
@@ -795,7 +793,7 @@ unsafe fn resolve_client(
     budget: &ClientResolutionBudget,
 ) -> XWindow {
     unsafe {
-        if client_rank(frame, stacking).is_some()
+        if is_listed_client(frame, stacking)
             || is_client_marker(has_wm_state(display, xdisplay, frame, marker, budget))
         {
             return frame;
@@ -840,7 +838,7 @@ unsafe fn resolve_client(
                 // stacking list already failed to name it.
                 let nested =
                     descend_to_client(display, xdisplay, child_under, stacking, marker, budget);
-                if client_rank(nested, stacking).is_some()
+                if is_listed_client(nested, stacking)
                     || is_client_marker(has_wm_state(display, xdisplay, nested, marker, budget))
                 {
                     return nested;
@@ -882,7 +880,7 @@ unsafe fn resolve_client(
         // frame itself, which is what this function already does when it finds nothing.
         for index in 0..(count as usize).min(MAX_CLIENT_CHILD_PROBES) {
             let child = *children.add(index);
-            if client_rank(child, stacking).is_some() {
+            if is_listed_client(child, stacking) {
                 client = Some(child);
                 break;
             }
@@ -902,7 +900,7 @@ unsafe fn resolve_client(
             fast,
             |window, out| query_client_children(display, xdisplay, window, out, budget),
             |window| {
-                client_rank(window, stacking).is_some()
+                is_listed_client(window, stacking)
                     || is_client_marker(has_wm_state(display, xdisplay, window, marker, budget))
             },
         )
@@ -1020,7 +1018,7 @@ unsafe fn descend_to_client(
             let mut next = None;
             for index in 0..(count as usize).min(MAX_CLIENT_CHILD_PROBES) {
                 let child = *children.add(index);
-                if client_rank(child, stacking).is_some() {
+                if is_listed_client(child, stacking) {
                     next = Some(child);
                     break;
                 }
@@ -3128,25 +3126,13 @@ mod client_identity_tests {
     }
 
     #[test]
-    fn the_stacking_list_ranks_the_frontmost_client_lowest() {
-        let stacking = [70_u64, 60, 50];
-        assert_eq!(client_rank(70, &stacking), Some(0));
-        assert_eq!(client_rank(50, &stacking), Some(2));
-    }
-
-    #[test]
-    fn a_client_the_manager_never_listed_has_no_rank() {
-        // A manager that publishes nothing, and a window it does not own, both
-        // answer None so the caller falls back to the marker.
-        assert_eq!(client_rank(42, &[]), None);
-        assert_eq!(client_rank(42, &[70, 60]), None);
-    }
-
-    #[test]
-    fn a_candidate_outside_the_stacking_list_still_resolves_by_marker() {
-        // The list is an optimisation, not the only answer: with no manager, or
-        // one that omits the property, the marker decides.
-        assert_eq!(client_rank(9, &[]), None);
+    fn client_list_is_membership_not_stacking_priority() {
+        assert!(is_listed_client(70, &[70, 60, 50]));
+        assert!(is_listed_client(70, &[50, 60, 70]));
+        assert!(!is_listed_client(42, &[]));
+        assert!(!is_listed_client(42, &[70, 60]));
+        // A window not listed by the manager can still be recognised by marker.
+        assert!(!is_listed_client(9, &[]));
         assert!(is_client_marker(true));
     }
 }
@@ -3333,7 +3319,9 @@ mod cover_verdict_tests {
             "a failed type read has to be distinguishable from an absent type"
         );
         assert!(
-            source.contains("if !types_read {"),
+            source
+                .lines()
+                .any(|line| line.trim_start() == "if !types_read {"),
             "the caller must refuse to guess a type it could not read"
         );
     }

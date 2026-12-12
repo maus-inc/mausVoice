@@ -566,13 +566,7 @@ fn rest_axis_between_edges(pos: f64, min: f64, max: f64, rest_min: bool, rest_ma
     // clamp instead of pushing the pill past the far edge to honour it. A span
     // that fits the gaps exactly does have room: two lines meet in the middle,
     // and one exposed side has its gap all the way along.
-    let needed = match (rest_min, rest_max) {
-        (true, true) => 2.0 * EDGE_REST_GAP,
-        (true, false) | (false, true) => EDGE_REST_GAP,
-        (false, false) => 0.0,
-    };
-    let span = max - min;
-    if span < needed {
+    if !edge_band_fits(min, max, rest_min, rest_max) {
         return pos.clamp(min, max);
     }
     let mut out = pos;
