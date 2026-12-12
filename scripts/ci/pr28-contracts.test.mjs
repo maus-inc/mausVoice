@@ -4608,7 +4608,7 @@ describe("native gesture adapter contracts", () => {
     assert.match(overlay, /presented_edit_layout\.get\(\)/);
     assert.match(
       overlay,
-      /!state\.presented_entry_is_current\(\)[\s\S]*?SW_HIDE/,
+      /!state\.presented_entry_is_current\(\)[\s\S]*?invalidate_edit_control/,
     );
     assert.doesNotMatch(
       overlay,
@@ -4620,11 +4620,51 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       codeOf("windowsPill", "fn handle_edit_message("),
-      /presented_entry_is_current/,
+      /edit_input_is_current/,
     );
     assert.match(
       source.windowsInput,
       /fn submitted_text_must_belong_to_the_presented_entry/,
+    );
+  });
+
+  it("rejects native Windows editor input until its presented generation is loaded", () => {
+    // A failed GetWindowRect or SetWindowPos hides the editor and clears its
+    // loaded generation. Previously queued key or paste events still passed
+    // the owner-only guard, and Enter could submit while the editor was hidden.
+    const guard = codeOf("windowsPill", "fn edit_input_is_current(");
+    assert.match(guard, /presented_entry_is_current\(\)/);
+    assert.match(
+      guard,
+      /owns_editor\(true,\s*TYPING_ACTIVE\.with\(Cell::get\)\)/,
+    );
+    for (const marker of ["fn handle_edit_message(", "unsafe fn on_wm_char("]) {
+      assert.match(codeOf("windowsPill", marker), /edit_input_is_current/);
+    }
+    assert.match(
+      codeOf("windowsPill", 'unsafe extern "system" fn edit_container_proc('),
+      /edit_input_is_current/,
+    );
+    const overlay = codeOf("windowsPill", "fn update_edit_overlay(");
+    assert.match(
+      overlay,
+      /if !set_edit_text\(&text\)[\s\S]*?invalidate_edit_control\(\)[\s\S]*?return/,
+    );
+    assert.match(
+      overlay,
+      /if !positioned[\s\S]*?return;[\s\S]*?active\.set\(Some\(generation\)\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn set_edit_text("),
+      /SetWindowTextW\([\s\S]*?\)\.is_ok\(\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "pub(crate) fn clear_edit_control("),
+      /if !set_edit_text\(\"\"\)[\s\S]*?invalidate_edit_control\(\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn invalidate_edit_control("),
+      /active\.set\(None\)[\s\S]*?SW_HIDE/,
     );
   });
 

@@ -885,7 +885,7 @@ unsafe fn on_wm_char(wparam: WPARAM) -> LRESULT {
     if let Some(ch) = ch {
         STATE.with(|s| {
             if let Some(ref state) = *s.borrow() {
-                if !state.presented_entry_is_current() {
+                if !edit_input_is_current(state) {
                     return;
                 }
                 if ch == '\r' || ch == '\n' {
@@ -893,7 +893,7 @@ unsafe fn on_wm_char(wparam: WPARAM) -> LRESULT {
                     // transcript is under review, a message to the
                     // assistant otherwise.
                     if input::submit_entry(state) {
-                        set_edit_text("");
+                        clear_edit_control();
                     }
                 } else if ch == '\u{8}' {
                     // Backspace
@@ -4950,10 +4950,7 @@ unsafe extern "system" fn edit_container_proc(
                 let text = get_edit_text();
                 STATE.with(|s| {
                     if let Some(ref state) = *s.borrow() {
-                        if state.presented_entry_is_current()
-                            && TYPING_ACTIVE.with(Cell::get)
-                                == state.presented_owner.borrow().presented()
-                        {
+                        if edit_input_is_current(state) {
                             *state.entry_text.borrow_mut() = text;
                         }
                     }
@@ -4963,6 +4960,16 @@ unsafe extern "system" fn edit_container_proc(
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+/// Queued editor input belongs to the current frame only after its text was loaded
+/// and the native editor was positioned successfully.
+fn edit_input_is_current(state: &PillState) -> bool {
+    state.presented_entry_is_current()
+        && state
+            .presented_owner
+            .borrow()
+            .owns_editor(true, TYPING_ACTIVE.with(Cell::get))
 }
 
 /// Intercepts messages for the Edit control before TranslateMessage/DispatchMessage.
@@ -4975,11 +4982,8 @@ fn handle_edit_message(msg: &MSG) -> bool {
     if matches!(
         msg.message,
         WM_KEYDOWN | WM_CHAR | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO
-    ) && !STATE.with(|s| {
-        s.borrow()
-            .as_ref()
-            .is_some_and(PillState::presented_entry_is_current)
-    }) {
+    ) && !STATE.with(|s| s.borrow().as_ref().is_some_and(edit_input_is_current))
+    {
         return true;
     }
 
@@ -4997,9 +5001,7 @@ fn handle_edit_message(msg: &MSG) -> bool {
                     None => false,
                 });
                 if sent {
-                    unsafe {
-                        let _ = SetWindowTextW(edit, w!(""));
-                    }
+                    clear_edit_control();
                 }
                 return true;
             } else if msg.wParam.0 == VK_ESCAPE.0 as usize {
@@ -5089,21 +5091,13 @@ fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
     // bitmap would let the user edit or submit an owner they have not seen.
     let layout = state.presented_edit_layout.get();
     if !state.presented_entry_is_current() || layout.is_none() {
-        TYPING_ACTIVE.with(|active| active.set(None));
-        unsafe {
-            if IsWindowVisible(container).as_bool() {
-                let _ = ShowWindow(container, SW_HIDE);
-            }
-        }
+        invalidate_edit_control();
         return;
     }
     let layout = layout.expect("checked above");
     let mut win_rect = RECT::default();
     if unsafe { GetWindowRect(main_hwnd, &mut win_rect) }.is_err() {
-        TYPING_ACTIVE.with(|active| active.set(None));
-        unsafe {
-            let _ = ShowWindow(container, SW_HIDE);
-        }
+        invalidate_edit_control();
         return;
     }
     let generation = state
@@ -5111,15 +5105,14 @@ fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
         .borrow()
         .presented()
         .expect("current owner");
-    let activate = TYPING_ACTIVE.with(|active| {
-        let changed = active.get() != Some(generation);
-        active.set(Some(generation));
-        changed
-    });
+    let activate = TYPING_ACTIVE.with(|active| active.get() != Some(generation));
     if activate {
         // Do not replace the Edit contents until its owner is actually presented.
         let text = state.entry_text.borrow().clone();
-        set_edit_text(&text);
+        if !set_edit_text(&text) {
+            invalidate_edit_control();
+            return;
+        }
     }
 
     let positioned = unsafe {
@@ -5152,12 +5145,10 @@ fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
             .is_ok()
     };
     if !positioned {
-        TYPING_ACTIVE.with(|active| active.set(None));
-        unsafe {
-            let _ = ShowWindow(container, SW_HIDE);
-        }
+        invalidate_edit_control();
         return;
     }
+    TYPING_ACTIVE.with(|active| active.set(Some(generation)));
     if activate {
         focus_edit_control();
     }
@@ -5165,7 +5156,7 @@ fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
     // If an accepted send cleared the model, clear its native editor too.
     let state_text = state.entry_text.borrow().clone();
     if state_text.is_empty() && !get_edit_text().is_empty() {
-        set_edit_text("");
+        clear_edit_control();
     }
 }
 
@@ -5182,16 +5173,26 @@ fn get_edit_text() -> String {
     }
 }
 
-fn set_edit_text(text: &str) {
+fn set_edit_text(text: &str) -> bool {
     let edit = EDIT_HWND.with(Cell::get);
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())).is_ok() }
+}
+
+fn invalidate_edit_control() {
+    TYPING_ACTIVE.with(|active| active.set(None));
+    let container = EDIT_CONTAINER.with(Cell::get);
     unsafe {
-        let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
+        if IsWindowVisible(container).as_bool() {
+            let _ = ShowWindow(container, SW_HIDE);
+        }
     }
 }
 
 pub(crate) fn clear_edit_control() {
-    set_edit_text("");
+    if !set_edit_text("") {
+        invalidate_edit_control();
+    }
 }
 
 pub(crate) fn focus_edit_control() {
@@ -5249,6 +5250,23 @@ mod tests {
         state.staged_edit_layout.set(Some(first));
         draw::publish_staged_regions(&state);
         assert!(state.presented_entry_is_current());
+        TYPING_ACTIVE.with(|active| active.set(None));
+        assert!(
+            !edit_input_is_current(&state),
+            "an unloaded editor must refuse queued input"
+        );
+        let generation = state.presented_owner.borrow().presented();
+        TYPING_ACTIVE.with(|active| active.set(generation));
+        assert!(
+            edit_input_is_current(&state),
+            "the loaded current editor accepts input"
+        );
+        TYPING_ACTIVE.with(|active| active.set(None));
+        assert!(
+            !edit_input_is_current(&state),
+            "a hidden editor must refuse queued input"
+        );
+        TYPING_ACTIVE.with(|active| active.set(generation));
         *state.entry_text.borrow_mut() = "edited".into();
         on_assistant_state(&state, snapshot("a", "original"));
         assert!(
@@ -5258,6 +5276,10 @@ mod tests {
         assert_eq!(state.entry_text.borrow().as_str(), "edited");
 
         on_assistant_state(&state, snapshot("b", "replacement"));
+        assert!(
+            !edit_input_is_current(&state),
+            "a stale editor must refuse input"
+        );
         state.presented_owner.borrow_mut().stage();
         state.staged_edit_layout.set(Some(second)); // rejected upload
         assert!(!state.presented_entry_is_current());

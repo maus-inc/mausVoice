@@ -296,3 +296,27 @@ permanent channel failure.
 A fresh workspace test at `15455293` completed four package tasks, but its
 uncached desktop task was stopped before completion; it is not a full passing
 workspace run. Earlier workspace results above are for their stated heads.
+
+### Windows editor follow-up to review `4894546590`
+
+A further source trace found that a queued Edit message used the accepted-owner
+check but did not check whether the native editor had actually loaded that owner.
+After a positioning failure hid the control and cleared its active generation,
+a queued Enter or edit operation could still pass that guard. Also,
+`SetWindowTextW` failure was discarded before the editor was marked active.
+The local adapter now requires the current loaded generation for native Edit
+messages and character dispatch, publishes that generation only after text load
+and positioning succeed, and hides/invalidates the editor if loading or clearing
+text fails. The existing accepted-frame generation rule is unchanged. The Windows
+unit fixture covers loaded, hidden, and superseded generations; a source contract
+rejected bypassing the loaded-generation check. Windows MSVC all-target Clippy
+and 957 CI-script tests passed. The Windows unit fixture was cross-compiled, not
+executed, and real Win32 message ordering and API failure behavior remain unverified.
+
+At the user's request a fresh full review was requested from CodeRabbit and a
+review from CodeAnt on the current **remote** head `2bbe40ef`. CodeRabbit reported
+its included review allowance exhausted; a request is not a completed review.
+CodeAnt had not responded at the time of this entry. Neither request reviews the
+later local-only commits. A fresh coverage scan of the remote discussion returned
+nine unanswered inline comments and additional review-body and issue-comment
+entries; local disposition documents do not themselves close those GitHub threads.
