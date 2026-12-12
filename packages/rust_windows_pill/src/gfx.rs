@@ -966,13 +966,16 @@ impl Gfx {
             // Geometry creation talks to the D2D factory and the sink must be
             // closed before the geometry can be drawn. Both can fail for real
             // reasons (device loss, resource exhaustion) on a path that runs
-            // every frame while the ring is held, so failures skip this pass
-            // instead of panicking: one missing shadow layer is invisible,
-            // a panic would take the whole overlay down.
+            // every frame while the ring is held. A failed pass is counted so
+            // the incomplete frame is retried rather than presented as complete.
             let Ok(geom) = self.factory.CreatePathGeometry() else {
+                self.frame_incomplete.skip();
                 return;
             };
-            let Ok(sink) = geom.Open() else { return };
+            let Ok(sink) = geom.Open() else {
+                self.frame_incomplete.skip();
+                return;
+            };
             sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
             for &(x, y, _) in &points[1..] {
                 sink.AddLine(vec2(x, y));
@@ -981,6 +984,7 @@ impl Gfx {
             if sink.Close().is_err() {
                 // An unclosed sink leaves the geometry unusable — drawing it
                 // would be a no-op at best.
+                self.frame_incomplete.skip();
                 return;
             }
             // Skipped, not fatal: brush creation fails on device loss and resource

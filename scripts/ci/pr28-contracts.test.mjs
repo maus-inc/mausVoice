@@ -2250,6 +2250,27 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("counts each Windows polyline geometry failure as an incomplete frame", () => {
+    const line = codeOf("windowsGfx", "pub(crate) fn stroke_polyline(");
+    assert.match(
+      line,
+      /CreatePathGeometry\(\) else \{ self\.frame_incomplete\.skip\(\); return; \}/,
+    );
+    assert.match(
+      line,
+      /geom\.Open\(\) else \{ self\.frame_incomplete\.skip\(\); return; \}/,
+    );
+    assert.match(
+      line,
+      /if sink\.Close\(\)\.is_err\(\) \{ self\.frame_incomplete\.skip\(\); return; \}/,
+    );
+    assert.match(
+      line,
+      /if points\.len\(\) < 2 \|\| width <= 0\.0 \{ return; \}/,
+      "degenerate geometry is a deliberate no-op",
+    );
+  });
+
   it("deselects the Windows bitmap before deleting it and rejects selection failures", () => {
     const drop = codeOf("windowsGfx", "fn drop(&mut self)");
     assert.ok(
