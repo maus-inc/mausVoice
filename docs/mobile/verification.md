@@ -179,3 +179,15 @@ The pass finished the desktop-derived shell with a phone bottom strip and a 600 
 The test suite added `HistoryAudioTest` for undo retention and orphan cleanup, `ManifestSecurityTest` for the foreground launch activity and accessibility bind permission, `ProviderCatalogTest` for the cleartext policy, `GladiaProviderTest` for live and batch Gladia, `RetranscriptionTest` for retained audio and path confinement, and `PreferencesSyncTest` for synced style state.
 
 Not run here: root install, lint, type check, build, package tests, skills and secret scan because `pnpm` is absent; Rust format, clippy and Link host tests because `cargo` is absent; a physical Redmi 15C or Android 17 device; overlay layering above Gboard; real microphone and permission denial; LAN pairing and sync; instrumentation tests; and a signed release. The release workflow remains unverified without the four Android signing secrets.
+
+## 2026-12-12: Signed release path and merged-head CI
+
+Ran on Linux x86-64 against code head `1c79f25674bb6d37a87387f6bc9f2294877f03b1`, based on `arena/0.1.6-consolidation` at `6cdeb69dfa4748c6c2d5da8f698f3c5c8299a6cb`. This record lands in the following documentation commit.
+
+A throwaway RSA keystore was generated under `/tmp`, never committed, and passed through `MAUSVOICE_ANDROID_SIGNING_PROPERTIES` to prove the release-signing path. The result was a signed `app-release.apk`, 14,100,206 bytes, SHA-256 `704dc61fd86ae2e132c1f0e3464cd5884091bfef78d12c11e1bc02fcdb8ea90f`. `apksigner verify` reported `CN=Android Test, OU=QA, O=maus, L=Test, ST=Test, C=US` with certificate SHA-256 `e13384b7ebb7178e1725d134d8b12de6a39324e7dc0e965346651f2730425b7f`. `aapt2 dump badging` reported `com.mausvoice.mobile` version `0.1.6` (code 106), `targetSdkVersion 35`. The test keystore and its properties file were deleted after verification. The repository secret list contains no `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` or `ANDROID_KEY_PASSWORD`, so the production signature and public release remain blocked.
+
+The Android unit suite reported 123 tests, 0 failures, 0 errors and 0 skipped across 22 XML files. Lint reported 0 errors. `./gradlew :app:dependencies --configuration debugUnitTestRuntimeClasspath` resolved `org.bouncycastle:bcprov-jdk18on:1.78.1 -> 1.80.2`, which clears GHSA-574f-3g2m-x479.
+
+The pull request CI on `1c79f256` passed every required check, including both Android jobs, all five `Build Desktop` legs, Linux, Windows and macOS lint, TS and Rust unit tests, integration tests, docs, Fallow, Prettier, Gitleaks, SonarCloud, Socket, Dependency Review and all three Rust transcription jobs. The pull request had 0 unresolved review threads and reported `CLEAN` and `MERGEABLE` while still a draft.
+
+Not run in this record: a physical Redmi 15C or Android 17 device, overlay layering above Gboard or a second keyboard, real microphone capture and permission denial, LAN pairing and sync between Android and desktop, and instrumentation tests. Production signing secrets are absent, so no public release was published.
