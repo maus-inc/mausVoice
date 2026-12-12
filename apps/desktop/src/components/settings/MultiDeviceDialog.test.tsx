@@ -318,6 +318,7 @@ it("guards invite pairing against duplicate submission and permits retry", async
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    const notificationsBeforeFailure = getAppState().snackbarCounter;
     await act(async () => {
       rejectPairing?.(new Error("pairing failed"));
       await Promise.resolve();
@@ -330,6 +331,7 @@ it("guards invite pairing against duplicate submission and permits retry", async
       "Could not pair. Check the invite and receiver, then try again.",
     );
     expect(dialog.textContent).not.toContain("pairing failed");
+    expect(getAppState().snackbarCounter).toBe(notificationsBeforeFailure);
     act(() => {
       setter.call(input, "corrected-fixture-invite");
       input.dispatchEvent(new Event("input", { bubbles: true }));
