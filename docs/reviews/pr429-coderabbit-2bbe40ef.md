@@ -47,7 +47,7 @@ synthetic numbering. These assessments do not cover the whole review body.
 
 | Finding | Assessment |
 |---|---|
-| Recompute the resting target when bounds or exposed edges change | **Open:** `track_settle` hard-clamps a cached target on subsequent frames but does not recompute its resting gap when the work area or mask changes. The reported transition needs a regression test and a decision about preserving the release trajectory. |
+| Recompute the resting target when bounds or exposed edges change | Fixed locally: the capped, unmapped glide destination is retained and re-mapped when bounds or exposed edges change. Current spring position is retained (subject to the hard clamp), velocity is bounded to the new target, and the new target receives its own timeout. Tests reproduce the stale bound and seam targets, check repeated seam changes without accumulated mapping or retarget-only motion, and pass with 707 shared unit tests and 4 allocation tests; shared Clippy passes. Native display changes remain unverified. |
 | Stop the frame if `BindDC` fails | Addressed locally: `begin_frame` checks `BindDC` and maps failures through `frame_outcome` before `BeginDraw`. Native Direct2D failure injection remains unverified. |
 | Deselect the bitmap before deleting it during target replacement | **Open:** `Gfx::drop` calls `DeleteObject` on its selected bitmap before `DeleteDC`; recovery can repeat this path. A GDI lifetime test must cover replacement as well as final teardown. |
 | Count a missing flash icon as an incomplete frame | **Open:** `stroke_polyline` returns on path creation, sink opening or closure failure without adding to the frame tally. The short/zero-width guard is a deliberate no-op. |

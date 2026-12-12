@@ -221,6 +221,9 @@ pub struct DragController {
     settle_vx: f64,
     settle_vy: f64,
     settle_target: Option<(f64, f64)>,
+    /// Unmapped glide destination and geometry used for the cached target.
+    settle_raw_target: Option<(f64, f64)>,
+    settle_geometry: Option<(DragBounds, Option<EdgeMask>)>,
     settle_elapsed: f64,
     seam_tracker: SeamTracker,
     /// Pointer velocity captured at release, bounded by the settle target.
@@ -272,6 +275,8 @@ impl DragController {
             settle_vx: 0.0,
             settle_vy: 0.0,
             settle_target: None,
+            settle_raw_target: None,
+            settle_geometry: None,
             settle_elapsed: 0.0,
             seam_tracker: SeamTracker::default(),
             launch_vx: 0.0,
@@ -345,6 +350,8 @@ impl DragController {
         self.release_vx = 0.0;
         self.release_vy = 0.0;
         self.settle_target = None;
+        self.settle_raw_target = None;
+        self.settle_geometry = None;
         self.settle_elapsed = 0.0;
         self.seam_tracker.reset();
         self.launch_vx = 0.0;
@@ -383,6 +390,8 @@ impl DragController {
         self.release_vx = 0.0;
         self.release_vy = 0.0;
         self.settle_target = None;
+        self.settle_raw_target = None;
+        self.settle_geometry = None;
         self.settle_elapsed = 0.0;
         self.launch_vx = 0.0;
         self.launch_vy = 0.0;
@@ -461,6 +470,8 @@ impl DragController {
         self.settle_vx = vx;
         self.settle_vy = vy;
         self.settle_target = None;
+        self.settle_raw_target = None;
+        self.settle_geometry = None;
         self.settle_elapsed = 0.0;
         self.phase = DragPhase::Settling;
     }
@@ -516,6 +527,8 @@ impl DragController {
                     self.grab_origin = Some((self.window_x, self.window_y));
                     self.phase = DragPhase::Held;
                     self.settle_target = None;
+                    self.settle_raw_target = None;
+                    self.settle_geometry = None;
                     self.track_held(frame)
                 } else {
                     self.track_settle(frame, dt)
@@ -571,8 +584,42 @@ impl DragController {
     /// approach the clamped target without overshooting it.
     fn track_settle(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
         let speed = (self.release_vx * self.release_vx + self.release_vy * self.release_vy).sqrt();
+        // Work dimensions only control whether edge mapping is active; bounds and
+        // exposed sides determine the map itself. Ignore invalid work sizes so a
+        // NaN does not look like a topology change on every frame.
+        let geometry = (
+            frame.bounds,
+            frame
+                .edge_work
+                .filter(EdgeWork::active)
+                .map(|work| work.edges),
+        );
         let (tx, ty) = match self.settle_target {
-            Some((tx, ty)) => frame.bounds.clamp_point(tx, ty),
+            Some((tx, ty)) if self.settle_geometry == Some(geometry) => (tx, ty),
+            Some((tx, ty)) => {
+                // Re-map the original unmapped glide destination, not the already
+                // mapped target or spring position. That lets an exposed edge gain
+                // its gap and an opened seam recover the original destination.
+                let raw = self.settle_raw_target.unwrap_or((tx, ty));
+                let raw = frame.bounds.clamp_point(raw.0, raw.1);
+                let bounds = frame.bounds;
+                let mapped = rest_point(
+                    raw.0,
+                    raw.1,
+                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+                    frame.edge_work,
+                );
+                let target = frame.bounds.clamp_point(mapped.0, mapped.1);
+                self.settle_target = Some(target);
+                self.settle_geometry = Some(geometry);
+                // Keep the current trajectory, but bound its velocity to the new
+                // target. A new target also gets a full settle instead of snapping
+                // immediately because the old target had nearly timed out.
+                self.settle_vx = bounded_launch_velocity(self.settle_vx, target.0 - self.settle_x);
+                self.settle_vy = bounded_launch_velocity(self.settle_vy, target.1 - self.settle_y);
+                self.settle_elapsed = 0.0;
+                target
+            }
             None => {
                 // Recover the raw release origin, not the already edge-mapped
                 // held output. Map the destination exactly once; both spring
@@ -626,14 +673,17 @@ impl DragController {
                 // `rest_point` again rather than adding `correction` back by hand: a
                 // capped glide can cross into a different edge's transition, and the
                 // map is the answer, not the delta it happened to apply this time.
+                let raw_target = (self.settle_x + glide.0, self.settle_y + glide.1);
                 let mapped = rest_point(
-                    self.settle_x + glide.0,
-                    self.settle_y + glide.1,
+                    raw_target.0,
+                    raw_target.1,
                     (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
                     frame.edge_work,
                 );
                 let clamped = frame.bounds.clamp_point(mapped.0, mapped.1);
                 self.settle_target = Some(clamped);
+                self.settle_raw_target = Some(raw_target);
+                self.settle_geometry = Some(geometry);
                 // Critical damping alone cannot prevent overshoot when the
                 // launch velocity exceeds the distance remaining to the cap.
                 let room_x = clamped.0 - self.settle_x;
@@ -650,6 +700,8 @@ impl DragController {
             self.window_y = ty;
             self.phase = DragPhase::Idle;
             self.settle_target = None;
+            self.settle_raw_target = None;
+            self.settle_geometry = None;
             return DragOutput {
                 x: tx,
                 y: ty,
@@ -692,6 +744,8 @@ impl DragController {
             self.window_y = ty;
             self.phase = DragPhase::Idle;
             self.settle_target = None;
+            self.settle_raw_target = None;
+            self.settle_geometry = None;
             return DragOutput {
                 x: tx,
                 y: ty,
@@ -1351,6 +1405,100 @@ mod tests {
             travelled <= SETTLE_MAX_GLIDE + 1e-6,
             "the glide must stay capped, travelled {travelled}"
         );
+    }
+
+    #[test]
+    fn settle_retargets_when_bounds_or_exposed_edges_change() {
+        for open_seam in [false, true] {
+            let mut drag = DragController::new();
+            drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+            let mut frame = held_frame(0.0, 500.0, 0.0);
+            frame.bounds = DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1000.0,
+                max_y: 800.0,
+            };
+            frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+            drag.advance(&frame);
+            drag.end_drag(frame.now);
+            frame.held = false;
+            frame.now += FRAME_DT;
+            let first = drag.advance(&frame);
+            assert!(!first.settled, "fixture must be in flight");
+            assert_eq!(drag.settle_target.unwrap().0, crate::edge::EDGE_REST_GAP);
+            if open_seam {
+                frame.edge_work.as_mut().unwrap().edges.left = false;
+            } else {
+                frame.bounds.min_x = 5.0;
+            }
+            frame.now += FRAME_DT;
+            let changed = drag.advance(&frame);
+            let expected = if open_seam {
+                0.0
+            } else {
+                5.0 + crate::edge::EDGE_REST_GAP
+            };
+            assert_eq!(
+                drag.settle_target.unwrap().0,
+                expected,
+                "target not updated: {changed:?}"
+            );
+            let mut last = changed;
+            for _ in 0..120 {
+                frame.now += FRAME_DT;
+                last = drag.advance(&frame);
+                if last.settled {
+                    break;
+                }
+            }
+            assert!(last.settled);
+            assert!(
+                (last.x - expected).abs() < 1e-9,
+                "wrong final drop: {last:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_topology_changes_remap_the_original_glide_without_drift() {
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 800.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+        drag.advance(&frame);
+        drag.end_drag(frame.now);
+        frame.held = false;
+        frame.now += FRAME_DT;
+        drag.advance(&frame);
+        // Keep the spring away from both destinations while examining topology.
+        drag.settle_x = 5.0;
+        drag.window_x = 5.0;
+        drag.settle_vx = 0.0;
+        frame.dt = 0.0;
+        for exposed in [false, true, false] {
+            frame.edge_work.as_mut().unwrap().edges.left = exposed;
+            drag.settle_elapsed = SETTLE_MAX_TIME - 0.001;
+            let out = drag.advance(&frame);
+            assert!(
+                !out.settled,
+                "a changed target must not inherit its predecessor's timeout"
+            );
+            assert_eq!(drag.settle_elapsed, 0.0);
+            let expected = if exposed {
+                crate::edge::EDGE_REST_GAP
+            } else {
+                0.0
+            };
+            assert_eq!(drag.settle_target.unwrap().0, expected);
+            assert_eq!(out.x, 5.0, "retargeting alone must not move the spring");
+        }
     }
 
     #[test]
