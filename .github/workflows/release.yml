@@ -1046,6 +1046,18 @@ jobs:
             dist/latest.json
             dist/changelog.json
 
+      # The pre-check above can pass and the tag can still be moved before the
+      # action attaches assets to it. Re-read it after publishing so the job
+      # fails instead of reporting a release whose tag names another commit.
+      # Tag protection is the control that prevents the move; this step is the
+      # detection that the control held.
+      - name: Re-verify the release tag after publishing
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci/verify-release-tag.sh "$TAG" "$GITHUB_SHA" "$GITHUB_REPOSITORY"
+
       # The beta channel reads one rolling asset, so every beta publish
       # refreshes it under the dedicated beta-channel release (created once,
       # then updated in place).
@@ -1264,12 +1276,21 @@ jobs:
             exit 1
           fi
 
-      - name: Render and publish the cask
+      - name: Render the cask
         shell: bash
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           TAG: ${{ needs.validate.outputs.tag }}
           SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+          CASK_FILE: ${{ runner.temp }}/mausvoice-desktop.rb
+        run: |
+          set -euo pipefail
+          node scripts/ci/render-cask.mjs > "$CASK_FILE"
+          ruby -c "$CASK_FILE"
+
+      - name: Publish the cask
+        shell: bash
+        env:
           TAP_REPO: maus-inc/homebrew-mausvoice
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           CASK_FILE: ${{ runner.temp }}/mausvoice-desktop.rb
@@ -1277,6 +1298,4 @@ jobs:
           MAX_ATTEMPTS: "3"
         run: |
           set -euo pipefail
-          node scripts/ci/render-cask.mjs > "$CASK_FILE"
-          ruby -c "$CASK_FILE"
           node scripts/ci/publish-cask.mjs
