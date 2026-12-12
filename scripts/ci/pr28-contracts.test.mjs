@@ -4485,6 +4485,59 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("binds macOS panel and editor events to the current drawn owner", () => {
+    const change = rustBody("macApp", "fn on_assistant_state(");
+    assert.match(
+      change,
+      /previous_owner != next_owner[\s\S]*?presented_owner\.borrow_mut\(\)\.changed\(\)/,
+    );
+    assert.match(change, /setHidden\s*:\s*YES/);
+    assert.doesNotMatch(change, /set_entry_text\(/);
+    assert.match(change, /stale\.set\(true\)/);
+    const draw = rustBody("macApp", "fn draw_rect(");
+    assert.match(
+      draw,
+      /presented_owner\.borrow_mut\(\)\.stage\(\)[\s\S]*?draw::draw_all\([\s\S]*?presented_owner\.borrow_mut\(\)\.publish\(\)/,
+    );
+    const click = rustBody("macInput", "fn handle_click(");
+    assert.match(
+      click,
+      /if\s*!state\.presented_owner\.borrow\(\)\.is_current\(\)\s*\{\s*return\s*;/,
+    );
+    assert.match(
+      rustBody("macInput", "fn submit_entry("),
+      /submit_entry_with\([\s\S]*?state\.entry_generation\.get\(\)/,
+    );
+    assert.match(
+      rustBody("macInput", "fn submit_entry_with("),
+      /if\s*!owner\.owns_editor\(is_typing,\s*entry_generation\)\s*\{\s*return false/,
+    );
+    for (const marker of [
+      "fn text_field_action(",
+      "fn control_text_did_change(",
+    ]) {
+      assert.match(
+        rustBody("macApp", marker),
+        /if\s*![\w.]+\.presented_entry_is_current\(\)\s*\{\s*return/,
+      );
+    }
+    assert.match(
+      rustBody("macApp", "fn cancel_pending_review("),
+      /!ctx\.state\.presented_owner\.borrow\(\)\.is_current\(\)/,
+    );
+    const frame = rustBody("macApp", "fn finish_frame(");
+    assert.match(frame, /show_entry[\s\S]*?owner\.is_current\(\)/);
+    assert.match(
+      frame,
+      /entry_generation\.get\(\) != generation[\s\S]*?setStringValue[\s\S]*?entry_generation\.set\(generation\)/,
+    );
+    assert.match(frame, /if\s+ctx\.state\.presented_entry_is_current\(\)/);
+    assert.match(
+      rustBody("macState", "fn presented_entry_is_current("),
+      /owns_editor\(self\.is_typing\(\),\s*self\.entry_generation\.get\(\)\)/,
+    );
+  });
+
   it("binds Windows panel input and the native editor to the accepted owner and frame", () => {
     const change = codeOf("windowsPill", "fn on_assistant_state(");
     assert.match(change, /let previous_owner = state\.panel_identity\(\)/);

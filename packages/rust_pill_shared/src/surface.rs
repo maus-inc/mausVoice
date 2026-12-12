@@ -7,10 +7,8 @@
 //! request that outlived the frame that spent it, or a loss that outlived the resize
 //! that ended it -- so the state lives here, where it can be driven without a device.
 //!
-//! Only Windows uses this today. It lives in the shared crate rather than in the
-//! Windows renderer because that crate cannot build its test binary off Windows (the
-//! MSVC toolchain links it), so anything that has to run in a test has to live where a
-//! test binary can run.
+//! The recovery state is used by Windows; semantic frame ownership is also used by
+//! macOS. The shared policy can run in tests without either native window system.
 //!
 //! Three facts are held separately:
 //!
@@ -111,6 +109,12 @@ impl PresentedOwner {
 
     pub fn presented(&self) -> Option<u64> {
         self.presented
+    }
+
+    /// An editor can accept input only when its loaded text and the visible
+    /// frame both belong to the current owner and the editor is applicable.
+    pub fn owns_editor(&self, typing: bool, editor_generation: Option<u64>) -> bool {
+        typing && self.is_current() && editor_generation == self.presented
     }
 }
 
@@ -296,6 +300,29 @@ mod tests {
         owner.publish();
         assert!(owner.is_current());
         assert_ne!(owner.presented(), Some(first));
+    }
+
+    #[test]
+    fn editor_accepts_only_its_drawn_owner_and_loaded_generation() {
+        let mut owner = super::PresentedOwner::default();
+        assert!(!owner.owns_editor(true, None));
+        owner.stage();
+        owner.publish();
+        let first = owner.presented();
+        assert!(!owner.owns_editor(false, first));
+        assert!(!owner.owns_editor(true, None));
+        assert!(owner.owns_editor(true, first));
+        owner.changed(); // B arrives while A is visible.
+        assert!(!owner.owns_editor(true, first));
+        owner.stage(); // B draw is not yet published.
+        assert!(!owner.owns_editor(true, first));
+        owner.changed(); // A returns; identical ID is still a new generation.
+        owner.publish(); // late publication of B must not authorize A.
+        assert!(!owner.owns_editor(true, owner.presented()));
+        owner.stage();
+        owner.publish();
+        assert!(!owner.owns_editor(true, first)); // field has not been reloaded.
+        assert!(owner.owns_editor(true, owner.presented()));
     }
 
     #[test]

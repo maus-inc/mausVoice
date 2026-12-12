@@ -150,19 +150,44 @@ pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bo
 /// Returns true when something was sent, so the caller can clear the platform
 /// text control only then.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
-    // Send the text exactly as the user left it. Spacing at either end can be
-    // deliberate when the transcript lands in a document, so trimming is only
-    // ever used to decide whether there is anything to send.
-    let text = state.entry_text.borrow().clone();
+    let owner = *state.presented_owner.borrow();
+    let review_id = state.pending_review_id();
+    submit_entry_with(
+        &state.entry_text,
+        review_id.as_deref(),
+        owner,
+        state.is_typing(),
+        state.entry_generation.get(),
+        ipc::send,
+    )
+}
+
+fn submit_entry_with(
+    entry: &std::cell::RefCell<String>,
+    review_id: Option<&str>,
+    owner: rust_pill_shared::surface::PresentedOwner,
+    is_typing: bool,
+    entry_generation: Option<u64>,
+    send: impl FnOnce(&OutMessage) -> bool,
+) -> bool {
+    if !owner.owns_editor(is_typing, entry_generation) {
+        return false;
+    }
+    // Preserve surrounding whitespace; trim only to decide whether text exists.
+    let text = entry.borrow().clone();
     if text.trim().is_empty() {
         return false;
     }
-    let sent = match state.pending_review_id() {
-        Some(review_id) => send_review_decision(&review_id, "insert", Some(text)),
-        None => ipc::send(&OutMessage::TypedMessage { text }),
+    let message = match review_id {
+        Some(review_id) => OutMessage::ReviewDecision {
+            review_id: review_id.to_string(),
+            action: "insert".to_string(),
+            text: Some(text),
+        },
+        None => OutMessage::TypedMessage { text },
     };
-    if sent {
-        *state.entry_text.borrow_mut() = String::new();
+    if send(&message) {
+        entry.borrow_mut().clear();
         true
     } else {
         false
@@ -170,6 +195,10 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+    // The drawn controls belong to an older review/session until the new draw.
+    if !state.presented_owner.borrow().is_current() {
+        return;
+    }
     let Some(geometry) = state.presented_hit_geometry.get() else {
         return;
     };
@@ -469,6 +498,79 @@ pub(crate) fn is_interactive_at(state: &PillState, x: f64, y: f64) -> bool {
     };
     let (x, y) = geometry.local_point(x, y);
     geometry.contains(x, y) || has_flash_action_at(state, x, y)
+}
+
+#[cfg(test)]
+mod presented_entry_tests {
+    use super::submit_entry_with;
+    use rust_pill_shared::surface::PresentedOwner;
+    use std::cell::RefCell;
+
+    #[test]
+    fn stale_editor_cannot_submit_or_overwrite_a_replacement_review() {
+        let mut owner = PresentedOwner::default();
+        owner.stage();
+        owner.publish();
+        let old_editor = owner.presented();
+        let entry = RefCell::new("  replacement transcript  ".to_string());
+        owner.changed();
+        owner.stage();
+        assert!(!submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            old_editor,
+            |_| { panic!("a stale editor must not send") }
+        ));
+        assert_eq!(&*entry.borrow(), "  replacement transcript  ");
+        owner.publish();
+        assert!(!submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            old_editor,
+            |_| { panic!("the field must be reloaded after the draw") }
+        ));
+        let current_editor = owner.presented();
+        let mut sent = None;
+        assert!(submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            current_editor,
+            |msg| {
+                sent = Some(serde_json::to_string(msg).unwrap());
+                true
+            }
+        ));
+        assert_eq!(
+            sent.as_deref(),
+            Some(
+                r#"{"type":"review_decision","review_id":"review-b","action":"insert","text":"  replacement transcript  "}"#
+            )
+        );
+        assert!(entry.borrow().is_empty());
+    }
+
+    #[test]
+    fn failed_delivery_preserves_the_current_entry() {
+        let mut owner = PresentedOwner::default();
+        owner.stage();
+        owner.publish();
+        let entry = RefCell::new("keep me".to_string());
+        assert!(!submit_entry_with(
+            &entry,
+            None,
+            owner,
+            true,
+            owner.presented(),
+            |_| false
+        ));
+        assert_eq!(&*entry.borrow(), "keep me");
+    }
 }
 
 #[cfg(test)]

@@ -95,7 +95,7 @@ synthetic numbering. The overflow assessments follow separately.
 | `7636419855-5` — selector staging comment | Addressed locally: `stage_selector_click_regions` and `refresh_selector_regions` describe staging and accepted-frame input. |
 | `7636419855-6` — resize and target-loss comment | Addressed locally: the `surface` field documents that only a successful rebuild retires loss. |
 | `7636419855-7` — overlapping Windows body and input row | Fixed locally in source: body-press eligibility now selects the topmost hit region, matching click dispatch. A unit test for both stacking orders is cross-compiled, and the source contract failed before the fix; 241 contracts and Windows MSVC all-target Clippy pass. Native panel-close interaction remains unverified. |
-| `7636419855-8` — failed preference delivery | Fixed locally in source: the Windows/Linux and macOS notifiers return unavailable and send errors through the command to the existing frontend warning. Rapid boolean changes now share the bounded, coalescing native-push queue with the loading indicator; a late timed-out old value triggers repair. The ordering regression failed before the change, 15 hook tests pass, and a source contract rejected swallowing a pipe error. Desktop typecheck and lint pass; the desktop Rust check was stopped before completion because the disk was nearly full. Delivery is not a paint acknowledgement and a failed send is logged rather than automatically retried without a later change. |
+| `7636419855-8` — failed preference delivery | Fixed locally in source: the Windows/Linux and macOS notifiers return unavailable and send errors through the command to the existing frontend warning. Rapid boolean changes now share the bounded, coalescing native-push queue with the loading indicator; a late timed-out old value triggers repair. The ordering regression failed before the change, 15 hook tests pass, and a source contract rejected swallowing a pipe error. Desktop typecheck and lint pass; after freeing disposable build artifacts, the offline Linux desktop Rust library check also passed (6m 43s). Delivery is not a paint acknowledgement and a failed send is logged rather than automatically retried without a later change. |
 | `7636419855-9` — redundant picture comments | Removed locally while retaining provenance, shared scale and clip rationale. |
 | `7636419855-10`, `-11` — localized labels | Traditional Chinese names the pill and Korean describes deformation rather than movement; native language review is not independently established. |
 | `7636419855-12` — screen-edge polling | The bot's claim that the entire pressure composition is on the window poll is not borne out by the current adapter paths. The documentation now distinguishes the independent composition from platform geometry calls and Windows parked-topology enumeration; actual scheduling and cost remain unmeasured. |
@@ -114,6 +114,24 @@ synthetic numbering. The overflow assessments follow separately.
 | `7636421181-2` — contact sent to the composer | Fixed locally by the shared macOS pressure adapter and scoped source contract described above. The contract rejected removal of the y mirror; native AppKit testing remains open. |
 
 The fully paginated comments and reviews were refreshed again after these records appeared: 116 issue comments, 806 inline comments and 598 reviews, with no additional changed records relative to the prior refresh. The bot monitor was stopped after an extended wait without an explicit full-review completion message; the submitted review above is for remote `2bbe40ef`, not this local head.
+
+## macOS panel ownership follow-up
+
+A source trace after the hit-geometry snapshot found that a replacement review or
+assistant session could arrive before the next draw while the old panel's controls
+and native text field still routed to the new state. The macOS adapter now advances
+a semantic owner generation on session, input-mode or review changes, refuses old
+clicks and Escape decisions, and hides the editor until the new owner is drawn and
+its text is loaded. Enter and editor-change callbacks check the loaded generation.
+Assistant snapshots also request a frame even when animation springs are idle.
+
+The shared owner/editor policy is exercised with a stale draw, delayed publication,
+A→B→A replacement and an unloaded field. Its stale-owner mutation failed. A source
+contract rejected removing the click guard; macOS submit tests for stale text and
+failed delivery compile under arm64 all-target Clippy, but could not run here.
+AppKit draw callbacks are not compositor presentation acknowledgements: partial
+clipping, field-editor focus and native event/presentation timing remain unverified.
+Toast replacement ownership is a separate, still-open path.
 
 ## Local continuation checks
 

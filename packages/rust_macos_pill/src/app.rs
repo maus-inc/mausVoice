@@ -714,8 +714,11 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         let cg_ctx: gfx::CGContextRef = msg_send![ns_ctx, CGContext];
         let bounds: NSRect = msg_send![this, bounds];
         let gfx_ctx = Ctx::new(cg_ctx);
+        ctx.state.presented_owner.borrow_mut().stage();
         draw::draw_all(&gfx_ctx, &ctx.state, bounds.size.width, bounds.size.height);
         input::capture_presented_hit_geometry(&ctx.state);
+        // This is the draw callback, not a compositor presentation acknowledgement.
+        ctx.state.presented_owner.borrow_mut().publish();
         // Record what reached the screen, so the boundary rig's gate can ask
         // "is this different from what was drawn?" rather than watching a spring
         // that legitimately stops moving on the frame the landed shape appears.
@@ -1100,6 +1103,9 @@ unsafe fn field_string(field: id) -> String {
 
 extern "C" fn text_field_action(_this: &Object, _sel: Sel, sender: id) {
     with_ctx(|ctx| {
+        if !ctx.state.presented_entry_is_current() {
+            return;
+        }
         unsafe {
             *ctx.state.entry_text.borrow_mut() = field_string(sender);
         }
@@ -1118,6 +1124,9 @@ extern "C" fn text_field_action(_this: &Object, _sel: Sel, sender: id) {
 /// the last frame instead of the text on screen.
 extern "C" fn control_text_did_change(_this: &Object, _sel: Sel, notification: id) {
     with_ctx(|ctx| unsafe {
+        if !ctx.state.presented_entry_is_current() {
+            return;
+        }
         let control: id = msg_send![notification, object];
         *ctx.state.entry_text.borrow_mut() = field_string(control);
         // ...and the other direction: the mirror emptied without the field being told, so
@@ -1162,12 +1171,19 @@ extern "C" fn cancel_operation(_this: &Object, _sel: Sel, _sender: id) {
 /// Send a cancel decision for the transcript under review, if there is one.
 /// Returns whether a review was cancelled.
 fn cancel_pending_review() -> bool {
-    with_ctx(|ctx| match ctx.state.pending_review_id() {
-        Some(review_id) => {
-            input::send_review_decision(&review_id, "cancel", None);
-            true
+    with_ctx(|ctx| {
+        if !ctx.state.presented_owner.borrow().is_current() {
+            // Consume Escape for a pending replacement without answering it or
+            // passing the key up to a window that could close underneath it.
+            return ctx.state.pending_review_id().is_some();
         }
-        None => false,
+        match ctx.state.pending_review_id() {
+            Some(review_id) => {
+                input::send_review_decision(&review_id, "cancel", None);
+                true
+            }
+            None => false,
+        }
     })
     .unwrap_or(false)
 }
@@ -1357,6 +1373,27 @@ fn on_assistant_state(ctx: &AppContext, msg: InMessage) {
     else {
         return;
     };
+    let previous_owner = ctx.state.panel_identity();
+    let next_review_id = review.as_ref().map(|r| r.id.clone());
+    let next_owner = (
+        active,
+        input_mode.clone(),
+        conversation_id.clone(),
+        next_review_id,
+    );
+    if previous_owner != next_owner {
+        // Disable the old editor before replacing its owner. Its callbacks cannot
+        // copy old field contents into the incoming review, even on A→B→A changes.
+        ctx.state.presented_owner.borrow_mut().changed();
+        unsafe {
+            let _: () = msg_send![ctx.entry, setHidden:YES];
+            let _: () = msg_send![ctx.window, makeFirstResponder:nil];
+            let _: () = msg_send![ctx.window, resignKeyWindow];
+        }
+        ctx.state.entry_generation.set(None);
+    }
+    // Assistant snapshots may change while all animation springs are settled.
+    ctx.state.stale.set(true);
     let was_active = ctx.state.assistant_active.get();
     let previous_review_id = ctx
         .state
@@ -1373,8 +1410,7 @@ fn on_assistant_state(ctx: &AppContext, msg: InMessage) {
     // again. An unchanged id leaves the user's edits alone.
     if review_id != previous_review_id {
         let text = review_text.unwrap_or_default();
-        *ctx.state.entry_text.borrow_mut() = text.clone();
-        set_entry_text(&text);
+        *ctx.state.entry_text.borrow_mut() = text;
     }
     ctx.state.assistant_active.set(active);
     *ctx.state.assistant_input_mode.borrow_mut() = input_mode;
@@ -1567,24 +1603,32 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
 
     tick(&ctx.state, ctx.window, dt);
 
-    // Show/hide entry for typing mode
-    let is_typing = ctx.state.is_typing();
+    // The editor is a separate native view. Hide it until a draw belongs to its
+    // current owner, then load that owner's mirror before accepting callbacks.
+    let owner = ctx.state.presented_owner.borrow();
+    let generation = owner.presented();
+    let show_entry = ctx.state.is_typing() && owner.is_current();
+    drop(owner);
     unsafe {
         let entry = ctx.entry;
         let entry_hidden: BOOL = msg_send![entry, isHidden];
-        if is_typing && entry_hidden != NO {
+        if show_entry && ctx.state.entry_generation.get() != generation {
+            let text = ctx.state.entry_text.borrow().clone();
+            with_ns_string(&text, |ns| {
+                let _: () = msg_send![entry, setStringValue:ns];
+            });
+            ctx.state.entry_generation.set(generation);
+        }
+        if show_entry && entry_hidden != NO {
             let _: () = msg_send![entry, setHidden:NO];
             let _: () = msg_send![ctx.window, makeKeyWindow];
             let _: () = msg_send![ctx.window, makeFirstResponder:entry];
-        } else if !is_typing && entry_hidden == NO {
+        } else if !show_entry && entry_hidden == NO {
             let _: () = msg_send![entry, setHidden:YES];
             let _: () = msg_send![ctx.window, resignKeyWindow];
         }
-
-        // Sync entry text to state. `controlTextDidChange:` already does
-        // this on every keystroke; this covers changes the delegate does
-        // not see, such as a paste routed by the system.
-        if is_typing {
+        // Paste and other system edits may not have reached the delegate yet.
+        if ctx.state.presented_entry_is_current() {
             *ctx.state.entry_text.borrow_mut() = field_string(entry);
         }
     }
@@ -4333,6 +4377,8 @@ unsafe fn setup(
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
         presented_hit_geometry: Cell::new(None),
+        presented_owner: RefCell::new(Default::default()),
+        entry_generation: Cell::new(None),
         entry_text: RefCell::new(String::new()),
         pause_t: Cell::new(0.0),
         pause_velocity: Cell::new(0.0),

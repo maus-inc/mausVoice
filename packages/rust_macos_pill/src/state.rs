@@ -151,6 +151,10 @@ pub(crate) struct PillState {
     // Click regions and routing geometry from the latest draw callback.
     pub(crate) click_regions: RefCell<Vec<ClickRegion>>,
     pub(crate) presented_hit_geometry: Cell<Option<crate::input::PresentedHitGeometry>>,
+    /// Semantic owner of the last draw; old controls must not act on a replacement.
+    pub(crate) presented_owner: RefCell<rust_pill_shared::surface::PresentedOwner>,
+    /// Owner whose text is currently loaded into the native field.
+    pub(crate) entry_generation: Cell<Option<u64>>,
 
     // Entry text (for typing mode)
     pub(crate) entry_text: RefCell<String>,
@@ -410,6 +414,22 @@ impl PillState {
     /// when no assistant session is open.
     pub(crate) fn owns_panel(&self) -> bool {
         self.assistant_active.get() || self.assistant_review.borrow().is_some()
+    }
+
+    /// Session and mode that own the panel's controls and editor.
+    pub(crate) fn panel_identity(&self) -> (bool, String, Option<String>, Option<String>) {
+        (
+            self.assistant_active.get(),
+            self.assistant_input_mode.borrow().clone(),
+            self.assistant_conversation_id.borrow().clone(),
+            self.pending_review_id(),
+        )
+    }
+
+    pub(crate) fn presented_entry_is_current(&self) -> bool {
+        self.presented_owner
+            .borrow()
+            .owns_editor(self.is_typing(), self.entry_generation.get())
     }
 
     /// The window mode to lay the content out in.
