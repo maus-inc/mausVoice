@@ -18,6 +18,19 @@ const WORKFLOW_DIR = join(
   "workflows",
 );
 
+// The fallback copies under `personal-fork-ci/workflows/` are re-applied in
+// place of the live workflows when a push token cannot write to
+// `.github/workflows/`. They are a second place where an action pin is
+// declared, so an unpinned action there would restore a weaker supply-chain
+// policy than the workflow it replaces. Scanned with the same rules.
+const FALLBACK_WORKFLOW_DIR = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "personal-fork-ci",
+  "workflows",
+);
+
 // Every pinned action and the version comment next to it. Each SHA was
 // resolved through the GitHub API while writing this test: the commit must be
 // the exact commit of the claimed tag, and its action.yml must declare a
@@ -43,7 +56,8 @@ pnpm-action-setup pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 v5 
 rust-cache Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c v2 node24
 setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 v2 node24
 rust-toolchain dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c stable composite
-action-gh-release softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 v3.0.3 node24
+action-gh-release softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 v3.0.5 node24
+dependency-review actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec v5.0.1 node24
 `
     .trim()
     .split("\n")
@@ -140,7 +154,7 @@ function collectPins(file, lines, pins, setupNodeSteps) {
   }
 }
 
-function collectWorkflowFacts(dir = WORKFLOW_DIR) {
+function collectWorkflowFacts(dir = WORKFLOW_DIR, label = "") {
   const pins = [];
   const setupNodeSteps = [];
 
@@ -148,14 +162,27 @@ function collectWorkflowFacts(dir = WORKFLOW_DIR) {
   // otherwise carry an unpinned action past this guard entirely.
   for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
     const lines = readFileSync(join(dir, file), "utf8").split("\n");
-    collectPins(file, lines, pins, setupNodeSteps);
+    const name = label ? `${label}/${file}` : file;
+    collectPins(name, lines, pins, setupNodeSteps);
   }
 
   return { pins, setupNodeSteps };
 }
 
+function collectAllWorkflowFacts() {
+  const live = collectWorkflowFacts(WORKFLOW_DIR);
+  const fallback = collectWorkflowFacts(
+    FALLBACK_WORKFLOW_DIR,
+    "personal-fork-ci/workflows",
+  );
+  return {
+    pins: [...live.pins, ...fallback.pins],
+    setupNodeSteps: [...live.setupNodeSteps, ...fallback.setupNodeSteps],
+  };
+}
+
 describe("GitHub Actions pin guard", () => {
-  const { pins, setupNodeSteps } = collectWorkflowFacts();
+  const { pins, setupNodeSteps } = collectAllWorkflowFacts();
 
   it("pins every action to a commit SHA", () => {
     const floating = pins.filter((p) => !p.pin);
