@@ -870,6 +870,13 @@ used by the earlier tests or the provenance of the manifest itself. Native Tauri
 end-to-end verification remains outstanding; neither the browser preview nor the
 earlier socket-level tests substitute for a native restart and rollback check.
 
+A later source review also found an unresolved receiver fault path: if the
+accept loop returns an error, it logs and exits, dropping the listener, but does
+not mark the receiver status disabled. A subsequent start can therefore report
+the stale enabled status instead of binding a new listener. This path has not
+been fault-injected or fixed; it must be addressed before the receiver lifecycle
+work is considered complete.
+
 ## Add term draft protection
 
 A browser-preview check found that Escape closed Add term and discarded typed
