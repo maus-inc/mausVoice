@@ -88,6 +88,16 @@ const reloaded = (failureNotice?: string): RestoreBackupOutcome => {
   return { status: "reloaded", message: failureNotice, keepGateClosed: true };
 };
 
+const combineFailureMessages = (...errors: unknown[]): string => {
+  const messages: string[] = [];
+  for (const error of errors) {
+    if (error == null) continue;
+    const message = backupErrorMessage(error);
+    if (message && !messages.includes(message)) messages.push(message);
+  }
+  return messages.join(" ");
+};
+
 const failedWithMessage = (
   error: unknown,
   keepGateClosed: boolean,
@@ -102,7 +112,7 @@ const handleNativeOnlyFailure = async (
 ): Promise<RestoreBackupOutcome> => {
   const abort = await abortProfile();
   if (abort.ok) return reloaded(backupErrorMessage(error));
-  return failedWithMessage(abort.error ?? error, true);
+  return failedWithMessage(combineFailureMessages(error, abort.error), true);
 };
 
 const handleBrowserAppliedFailure = async (
@@ -122,6 +132,7 @@ const handleBrowserAppliedFailure = async (
     return {
       status: "failed",
       reason: RESTORED_NOT_FINISHED,
+      message: combineFailureMessages(error, abort.error),
       keepGateClosed: true,
     };
   }
@@ -140,6 +151,7 @@ const handleBrowserAppliedFailure = async (
     return {
       status: "failed",
       reason: "browser-rollback-failed",
+      message: backupErrorMessage(error),
       keepGateClosed: true,
     };
   }
@@ -158,15 +170,22 @@ const handleBrowserRollbackFailure = async (
       markError,
     );
   }
+  const applyError = isBrowserStateRollbackError(error)
+    ? error.applyError
+    : error;
   const abort = await abortProfile();
   if (abort.ok) {
     return {
       status: "failed",
       reason: "browser-rollback-failed",
+      message: backupErrorMessage(applyError),
       keepGateClosed: true,
     };
   }
-  return failedWithMessage(abort.error ?? error, true);
+  return failedWithMessage(
+    combineFailureMessages(applyError, abort.error),
+    true,
+  );
 };
 
 const handleUnappliedFailure = (error: unknown): RestoreBackupOutcome => {
@@ -205,6 +224,7 @@ const handleRestoreFailure = async (
     return {
       status: "failed",
       reason: RESTORED_NOT_FINISHED,
+      message: backupErrorMessage(error),
       keepGateClosed: true,
     };
   }
@@ -236,7 +256,10 @@ export const restoreBackupProfile = async (
     throwIfCancelled();
     if (hasPendingBrowserStateRecovery()) {
       throw new Error(
-        "A previous restore still needs to finish. Restart mausVoice before restoring again.",
+        getIntl().formatMessage({
+          defaultMessage:
+            "A previous restore still needs to finish. Restart mausVoice before restoring again.",
+        }),
       );
     }
     release = await beginLocalDataRestore();

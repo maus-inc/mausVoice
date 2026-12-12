@@ -65,12 +65,12 @@ const renderSummary = () => {
 };
 
 describe("BackupSummary", () => {
-  it("shows missing recordings in a warning alert", () => {
+  it("shows missing recordings in a polite warning status", () => {
     renderSummary();
 
-    const alert = container?.querySelector<HTMLElement>('[role="alert"]');
-    expect(alert).not.toBeNull();
-    expect(alert?.textContent).toContain(
+    const status = container?.querySelector<HTMLElement>('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.textContent).toContain(
       "2 recordings were already missing when this backup was made.",
     );
   });
@@ -78,8 +78,8 @@ describe("BackupSummary", () => {
   it("draws warnings as a dashed outline without a filled surface", () => {
     renderSummary();
 
-    const alert = container?.querySelector<HTMLElement>('[role="alert"]');
-    const style = window.getComputedStyle(alert!);
+    const status = container?.querySelector<HTMLElement>('[role="status"]');
+    const style = window.getComputedStyle(status!);
     expect(style.borderStyle).toBe("dashed");
     expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
   });

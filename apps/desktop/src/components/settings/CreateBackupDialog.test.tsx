@@ -124,6 +124,7 @@ describe("CreateBackupDialog", () => {
     expect(passwords).toHaveLength(2);
     for (const input of passwords) {
       expect(input.maxLength).toBe(1024);
+      expect(input.required).toBe(true);
     }
   });
 

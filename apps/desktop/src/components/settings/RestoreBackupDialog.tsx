@@ -106,24 +106,44 @@ const restoreOutcomeView = (
   if (outcome.status === "cancelled") {
     return { latchRestart, cancelled: true, errorMessage: null };
   }
+  const withRestartInstruction = (
+    message: string | undefined,
+    fallback: string,
+    instruction: string,
+  ): string => {
+    if (!message) return fallback;
+    return message.includes(instruction)
+      ? message
+      : `${message} ${instruction}`;
+  };
   if (outcome.reason === "restored-not-finished") {
     return {
       latchRestart,
       cancelled: false,
-      errorMessage: intl.formatMessage({
-        defaultMessage:
-          "The restored profile is in place, but mausVoice could not finish. Restart mausVoice to continue.",
-      }),
+      errorMessage: withRestartInstruction(
+        outcome.message,
+        intl.formatMessage({
+          defaultMessage:
+            "The restored profile is in place, but mausVoice could not finish. Restart mausVoice to continue.",
+        }),
+        intl.formatMessage({
+          defaultMessage: "Restart mausVoice to continue.",
+        }),
+      ),
     };
   }
   if (outcome.reason === "browser-rollback-failed") {
     return {
       latchRestart,
       cancelled: false,
-      errorMessage: intl.formatMessage({
-        defaultMessage:
-          "The previous profile was restored, but this window could not restore its settings. Restart mausVoice.",
-      }),
+      errorMessage: withRestartInstruction(
+        outcome.message,
+        intl.formatMessage({
+          defaultMessage:
+            "The previous profile was restored, but this window could not restore its settings. Restart mausVoice.",
+        }),
+        intl.formatMessage({ defaultMessage: "Restart mausVoice." }),
+      ),
     };
   }
   return {

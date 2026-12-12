@@ -359,6 +359,20 @@ describe("local data write gate", () => {
     expect(isLocalDataClearRequested()).toBe(false);
   });
 
+  it("refuses a clear during a restore without leaving a clear latch", async () => {
+    const release = await beginLocalDataRestore();
+
+    await expect(beginLocalDataClear()).rejects.toThrow(
+      "Finish the restore before clearing local data.",
+    );
+    expect(storageEntries.has(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY)).toBe(
+      false,
+    );
+
+    release();
+    expect(isLocalDataClearRequested()).toBe(false);
+  });
+
   it("rejects a restore started outside the main window", async () => {
     getCurrentWindowMock.mockReturnValue({ label: "composer" });
 

@@ -264,6 +264,7 @@ describe("restoreBackupProfile", () => {
     expect(outcome).toEqual({
       status: "failed",
       reason: "restored-not-finished",
+      message: "Could not reopen writes.",
       keepGateClosed: true,
     });
     expect(mocks.repo.abortRestore).not.toHaveBeenCalled();
@@ -284,6 +285,7 @@ describe("restoreBackupProfile", () => {
     expect(outcome).toEqual({
       status: "failed",
       reason: "browser-rollback-failed",
+      message: "Could not apply the restored settings.",
       keepGateClosed: true,
     });
     expect(mocks.markSnapshot).toHaveBeenCalledOnce();
@@ -304,7 +306,8 @@ describe("restoreBackupProfile", () => {
 
     expect(outcome).toEqual({
       status: "failed",
-      message: "The restored profile is still waiting.",
+      message:
+        "The restored store is not an object. The restored profile is still waiting.",
       keepGateClosed: true,
     });
     expect(release).not.toHaveBeenCalled();

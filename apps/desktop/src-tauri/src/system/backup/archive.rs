@@ -2,9 +2,11 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use age::secrecy::SecretString;
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 use zip::ZipArchive;
 
 use super::{
@@ -44,6 +46,24 @@ impl<R: Read> Read for CountingReader<'_, R> {
         if self.processed >= self.next_report {
             (self.report)(self.processed, self.total);
             self.next_report = self.processed + PROGRESS_STEP_BYTES;
+        }
+        Ok(read)
+    }
+}
+
+struct HashingReader<R> {
+    inner: R,
+    hasher: Arc<Mutex<Sha256>>,
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        if read > 0 {
+            self.hasher
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .update(&buffer[..read]);
         }
         Ok(read)
     }
@@ -113,10 +133,12 @@ pub fn decrypt_file(
 ) -> BackupResult<String> {
     let source =
         File::open(input).map_err(|error| io_context("Could not open the backup file", error))?;
-    let mut digest_source = source
-        .try_clone()
-        .map_err(|error| io_context("Could not read the backup file", error))?;
-    let decryptor = age::Decryptor::new(std::io::BufReader::new(source)).map_err(|_| {
+    let archive_hasher = Arc::new(Mutex::new(Sha256::new()));
+    let hashing_source = HashingReader {
+        inner: source,
+        hasher: Arc::clone(&archive_hasher),
+    };
+    let decryptor = age::Decryptor::new(std::io::BufReader::new(hashing_source)).map_err(|_| {
         BackupError::Unsupported("This file is not a mausVoice backup archive.".to_string())
     })?;
     let mut identity = age::scrypt::Identity::new(SecretString::from(password.to_owned()));
@@ -170,24 +192,10 @@ pub fn decrypt_file(
     destination
         .flush()
         .map_err(|error| io_context("Could not flush the decrypted staging file", error))?;
-    digest_source
-        .seek(SeekFrom::Start(0))
-        .map_err(|error| io_context("Could not rewind the backup file", error))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 256 * 1024];
-    loop {
-        if cancelled() {
-            return Err(BackupError::Cancelled);
-        }
-        let read = digest_source
-            .read(&mut buffer)
-            .map_err(|error| io_context("Could not read the backup file", error))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
+    let hasher = archive_hasher
+        .lock()
+        .map_err(|_| BackupError::Io("Could not read the backup hash.".to_string()))?;
+    Ok(format!("{:x}", hasher.clone().finalize()))
 }
 
 pub fn read_manifest(zip_path: &Path) -> BackupResult<BackupManifest> {
@@ -396,7 +404,8 @@ fn open_archive(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
 }
 
 fn record_entry_name(name: &str, state: &mut ExtractionState) -> BackupResult<()> {
-    if !state.seen.insert(name.to_string()) || !state.seen_folded.insert(name.to_lowercase()) {
+    let folded = name.nfc().collect::<String>().to_lowercase();
+    if !state.seen.insert(name.to_string()) || !state.seen_folded.insert(folded) {
         return Err(BackupError::Unsupported(
             "The archive contains the same file twice.".to_string(),
         ));
@@ -445,7 +454,10 @@ fn copy_entry_to_staging(
         std::fs::create_dir_all(parent)
             .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
     }
-    let mut output = File::create(destination)
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
         .map_err(|error| io_context("Could not write a restore staging file", error))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 256 * 1024];
@@ -771,6 +783,21 @@ mod tests {
     }
 
     #[test]
+    fn normalized_filename_aliases_are_rejected() {
+        let mut state = ExtractionState {
+            seen: HashSet::new(),
+            seen_folded: HashSet::new(),
+            extracted_total: 0,
+            processed: 0,
+            next_report: PROGRESS_STEP_BYTES,
+            declared_total: 0,
+        };
+
+        record_entry_name("assets/storage/caf\u{e9}.bin", &mut state).unwrap();
+        assert!(record_entry_name("assets/storage/cafe\u{301}.bin", &mut state).is_err());
+    }
+
+    #[test]
     fn encrypted_archive_round_trips_and_rejects_a_wrong_password() {
         let dir = tempfile::tempdir().unwrap();
         let zip_path = dir.path().join("payload.zip");
@@ -794,7 +821,7 @@ mod tests {
         .unwrap();
 
         let decrypted = dir.path().join("decrypted.zip");
-        decrypt_file(
+        let digest = decrypt_file(
             &archive,
             &decrypted,
             "correct horse battery",
@@ -803,6 +830,10 @@ mod tests {
             &mut ignore_progress,
         )
         .unwrap();
+        assert_eq!(
+            digest,
+            crate::system::backup::sha256_hex(&std::fs::read(&archive).unwrap())
+        );
         let read = read_manifest(&decrypted).unwrap();
         assert_eq!(read.entries.len(), 2);
 

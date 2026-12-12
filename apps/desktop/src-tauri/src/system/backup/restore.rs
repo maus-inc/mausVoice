@@ -503,6 +503,9 @@ pub async fn recover_pending_restore(
                 "The restored profile is waiting to be completed, but its recovery marker is missing. Restart mausVoice.".to_string(),
             ));
         }
+        if take_restore_rolled_back(app)? {
+            return Ok("rolled-back".to_string());
+        }
         return Ok("none".to_string());
     };
     match marker.phase.as_str() {
@@ -569,6 +572,7 @@ fn close_transient_windows(app: &AppHandle) {
 }
 
 const RESTORE_MARKER_FILE: &str = "backup-restore-marker.json";
+const RESTORE_ROLLED_BACK_FILE: &str = "backup-restore-rolled-back";
 const RESTORE_PHASE_PREPARED: &str = "prepared";
 const RESTORE_PHASE_APPLIED: &str = "applied";
 
@@ -584,6 +588,50 @@ fn restore_marker_path(app: &AppHandle) -> BackupResult<PathBuf> {
         .app_data_dir()
         .map_err(|error| io_context("Could not resolve the app data directory", error))?;
     Ok(app_data.join(RESTORE_MARKER_FILE))
+}
+
+fn restore_rolled_back_path(app: &AppHandle) -> BackupResult<PathBuf> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    Ok(app_data.join(RESTORE_ROLLED_BACK_FILE))
+}
+
+fn record_restore_rolled_back_at(path: &Path) -> BackupResult<()> {
+    let temp = path.with_extension("tmp");
+    {
+        let mut file = File::create(&temp)
+            .map_err(|error| io_context("Could not record the restore rollback", error))?;
+        file.write_all(b"rolled-back")
+            .map_err(|error| io_context("Could not record the restore rollback", error))?;
+        file.sync_all()
+            .map_err(|error| io_context("Could not flush the restore rollback", error))?;
+    }
+    super::replace_file(&temp, path, "Could not record the restore rollback")?;
+    super::sync_parent_dir(path)
+}
+
+fn record_restore_rolled_back(app: &AppHandle) -> BackupResult<()> {
+    record_restore_rolled_back_at(&restore_rolled_back_path(app)?)
+}
+
+fn take_restore_rolled_back_at(path: &Path) -> BackupResult<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {
+            super::sync_parent_dir(path)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_context(
+            "Could not clear the restore rollback record",
+            error,
+        )),
+    }
+}
+
+fn take_restore_rolled_back(app: &AppHandle) -> BackupResult<bool> {
+    take_restore_rolled_back_at(&restore_rolled_back_path(app)?)
 }
 
 fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> BackupResult<()> {
@@ -609,7 +657,7 @@ fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> Ba
 fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
     let path = restore_marker_path(app)?;
     match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
+        Ok(()) => super::sync_parent_dir(&path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_context("Could not clear the restore marker", error)),
     }
@@ -684,6 +732,7 @@ pub fn recover_interrupted_restore(app: &AppHandle) -> BackupResult<()> {
         .map_err(|error| io_context("Could not resolve the database path", error))?;
     verify_recovery_snapshot(&recovery.join("profile.sqlite"))?;
     recover_prepared_restore(&app_data, &db_path, &recovery)?;
+    record_restore_rolled_back(app)?;
     remove_restore_marker(app)?;
     let _ = std::fs::remove_dir_all(&recovery);
     cleanup_stale_recovery_dirs(&app_data);
@@ -779,6 +828,7 @@ async fn perform_restore(
         .map_err(|error| io_context("Could not resolve the database path", error))?;
     let old_pool = database.pool();
     snapshot_current_database(old_pool.clone(), recovery_dir.join("profile.sqlite")).await?;
+    super::sync_parent_dir(&recovery_dir.join("profile.sqlite"))?;
     write_restore_marker(&app, &recovery_dir, RESTORE_PHASE_PREPARED)?;
     old_pool.close().await;
 
@@ -1328,7 +1378,7 @@ async fn rollback_restore(
     match crate::db::open::open_app_database_strict(&db_path).await {
         Ok(pool) => {
             let _ = database.replace_pool(pool);
-            if remove_restore_marker(&app).is_err() {
+            if record_restore_rolled_back(&app).is_err() || remove_restore_marker(&app).is_err() {
                 return false;
             }
             let _ = tokio::fs::remove_dir_all(&recovery_dir).await;
@@ -1377,7 +1427,23 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{recover_prepared_restore, rollback_dir, verify_recovery_snapshot};
+    use super::{
+        record_restore_rolled_back_at, recover_prepared_restore, rollback_dir,
+        take_restore_rolled_back_at, verify_recovery_snapshot,
+    };
+
+    #[test]
+    fn rollback_record_is_cleared_once_the_renderer_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-restore-rolled-back");
+
+        assert!(!take_restore_rolled_back_at(&path).unwrap());
+        record_restore_rolled_back_at(&path).unwrap();
+        assert!(path.is_file());
+        assert!(take_restore_rolled_back_at(&path).unwrap());
+        assert!(!path.exists());
+        assert!(!take_restore_rolled_back_at(&path).unwrap());
+    }
 
     #[test]
     fn recovery_snapshot_must_be_a_readable_database() {

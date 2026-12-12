@@ -166,15 +166,21 @@ const showRestoreFailureNotice = (): void => {
 };
 
 const finishBrowserState = (outcome: string): boolean => {
-  let reload = outcome === "rolled-back" || outcome === "completed";
+  let reload = outcome === "completed";
   let restoreSnapshot = false;
+  let markedPending = false;
   try {
     restoreSnapshot =
       outcome === "rolled-back" ||
       (outcome !== "completed" && hasPendingBrowserStateRecovery());
     if (restoreSnapshot) {
-      restoreBrowserStateFromRecoverySnapshot();
-      reload = true;
+      if (outcome === "rolled-back") {
+        // Keep the snapshot pending until the restore finishes. A crash while
+        // the browser state is being put back must retry on the next launch.
+        markBrowserStateRecoveryPending();
+        markedPending = true;
+      }
+      reload = restoreBrowserStateFromRecoverySnapshot() || reload;
     } else {
       clearBrowserStateRecoverySnapshot();
     }
@@ -184,17 +190,20 @@ const finishBrowserState = (outcome: string): boolean => {
       error,
     );
     if (restoreSnapshot) {
-      try {
-        // A throw can leave the snapshot partly applied. Mark it so the next
-        // launch retries instead of clearing the only copy of the old state.
-        markBrowserStateRecoveryPending();
-      } catch (markError) {
-        getLogger().error(
-          "Failed to keep the browser-state recovery snapshot",
-          markError,
-        );
+      if (!markedPending) {
+        try {
+          // A throw can leave the snapshot partly applied. Mark it so the next
+          // launch retries instead of clearing the only copy of the old state.
+          markBrowserStateRecoveryPending();
+        } catch (markError) {
+          getLogger().error(
+            "Failed to keep the browser-state recovery snapshot",
+            markError,
+          );
+        }
       }
       showRestartRequired();
+      reload = true;
     }
   }
   return reload;

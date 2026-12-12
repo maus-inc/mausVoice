@@ -55,6 +55,7 @@ export const hasPendingLocalDataClear = (): boolean =>
 
 let activeWrites = 0;
 let activeClears = 0;
+let activeRestores = 0;
 let clearRequestGeneration = 0;
 let clearRequested = readPendingLocalDataClearMarker() !== false;
 let writesDrained: Promise<void> | null = null;
@@ -313,10 +314,14 @@ const beginExclusiveLocalDataOperation = async (
     action,
     getBrowserStorage(),
   );
+  if (markClearPending && activeRestores > 0) {
+    throw new Error("Finish the restore before clearing local data.");
+  }
   if (markClearPending) writeClearLatch(storage);
 
   clearRequested = true;
   activeClears += 1;
+  if (!markClearPending) activeRestores += 1;
   clearRequestGeneration += 1;
   const stopping = Promise.all(
     Array.from(
@@ -338,6 +343,7 @@ const beginExclusiveLocalDataOperation = async (
     if (!active) return;
     active = false;
     activeClears -= 1;
+    if (!markClearPending) activeRestores -= 1;
     if (activeClears === 0 && readPendingLocalDataClearMarker() === false) {
       clearRequested = false;
       writesDrained = null;

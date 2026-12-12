@@ -73,7 +73,7 @@ Stored API keys are decrypted from the archive and re-encrypted with the destina
 
 ## If a restore is interrupted
 
-A restore takes a snapshot of the current profile before it changes the database or any managed folder. If the app stops before the restore reaches its commit point, the next launch finds the recovery marker and puts the snapshot back before it opens the database. The commit point is recorded after the restored settings are written, so a stop in the narrow window after the settings are written but before that record leaves the previous database in place with the restored settings. Open the backup again to finish the restore. If the app stops after the commit point, the restored profile is already committed and the next launch keeps it.
+A restore takes a snapshot of the current profile before it changes the database or any managed folder. If the app stops before the restore is recorded as applied, the next launch restores the database and the browser settings from the snapshot before it opens the database. Open the backup again to finish the restore. If the app stops after the restore is recorded as applied, the restored profile is already committed and the next launch keeps it.
 
 The snapshot lives in the app data directory under a `backup-recovery-` folder. mausVoice removes it after a successful restore or a successful rollback. If both the restore and the automatic rollback fail, the folder is kept and the error names its path so you can recover the database and managed files by hand.
 

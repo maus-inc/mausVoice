@@ -12,6 +12,7 @@ export type BackupPasswordFieldProps = {
   label?: string;
   helperText?: string;
   error?: boolean;
+  required?: boolean;
   inputRef?: Ref<HTMLInputElement>;
 };
 
@@ -27,6 +28,7 @@ export const BackupPasswordField = ({
   label: labelProp,
   helperText,
   error,
+  required = true,
   inputRef,
 }: BackupPasswordFieldProps) => {
   const intl = useIntl();
@@ -48,6 +50,7 @@ export const BackupPasswordField = ({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       disabled={disabled}
+      required={required}
       autoComplete={autoComplete}
       autoCapitalize="off"
       autoCorrect="off"

@@ -63,6 +63,7 @@ describe("backup restore startup recovery", () => {
     localStorage.clear();
     mocks.showToast.mockResolvedValue(undefined);
     mocks.hasPendingBrowserSnapshot.mockReturnValue(false);
+    mocks.restoreBrowserSnapshot.mockReturnValue(true);
     vi.useFakeTimers();
   });
 
@@ -189,6 +190,18 @@ describe("backup restore startup recovery", () => {
     expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
     expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("does not reload a rolled-back restore without a browser snapshot", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("rolled-back");
+    mocks.restoreBrowserSnapshot.mockReturnValue(false);
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("drops the recovery snapshot when the restore completed", async () => {

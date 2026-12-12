@@ -24,6 +24,7 @@ import { getLogger } from "../../utils/log.utils";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { SettingSection } from "../common/SettingSection";
 import { BackupPasswordField } from "./BackupPasswordField";
+import { settingGlyphProps } from "./setting-row-chassis";
 import {
   BackupDialogSection,
   BackupFileField,
@@ -228,7 +229,7 @@ const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
             color: "success.main",
           }}
         >
-          <CircleCheck size={22} strokeWidth={1.9} />
+          <CircleCheck {...settingGlyphProps} />
         </Box>
         <Box sx={{ minWidth: 0 }}>
           <BackupSavedStatus>
