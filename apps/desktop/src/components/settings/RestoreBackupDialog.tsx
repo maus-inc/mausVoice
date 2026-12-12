@@ -264,15 +264,7 @@ const useRestoreBackupDialog = (open: boolean) => {
 
   const cancel = async () => {
     cancelRequestedRef.current = true;
-    const cancelled = await cancelBackupOperation();
-    if (!cancelled) {
-      setErrorMessage(
-        intl.formatMessage({
-          defaultMessage:
-            "mausVoice could not cancel the restore. It is still running.",
-        }),
-      );
-    }
+    await cancelBackupOperation();
   };
 
   const restore = async () => {

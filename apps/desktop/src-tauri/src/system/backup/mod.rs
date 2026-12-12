@@ -47,6 +47,8 @@ pub const MAX_SINGLE_ENTRY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 pub const MAX_PASSWORD_CHARS: usize = 1024;
 
+const BACKUP_WORK_DIR: &str = "backup-work";
+
 pub const EVT_BACKUP_PROGRESS: &str = "backup-progress";
 pub const EVT_BACKUP_RESTORED: &str = "backup-restored";
 
@@ -78,14 +80,73 @@ pub fn io_context(context: &str, error: impl std::fmt::Display) -> BackupError {
     BackupError::Io(format!("{context}: {error}"))
 }
 
+/// Publish `temp` at `destination`. An approved overwrite replaces the
+/// destination atomically. Otherwise the file is linked into place, which
+/// fails instead of replacing a file that appeared after validation.
+pub fn publish_file(
+    temp: &Path,
+    destination: &Path,
+    replace_existing: bool,
+    context: &str,
+) -> BackupResult<()> {
+    if replace_existing {
+        return replace_file(temp, destination, context);
+    }
+    let source = platform_path(temp);
+    let target = platform_path(destination);
+    match std::fs::hard_link(&source, &target) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(temp);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(temp);
+            Err(BackupError::InvalidInput(
+                "A backup appeared at that path while it was being created. Choose another name so the existing file is not replaced."
+                    .to_string(),
+            ))
+        }
+        // A filesystem without hard links still reserves the destination with
+        // create_new, so a file that appeared late is never replaced.
+        Err(_) if !destination.exists() => copy_to_new_file(&source, &target, temp, context),
+        Err(error) => {
+            let _ = std::fs::remove_file(temp);
+            Err(io_context(context, error))
+        }
+    }
+}
+
+fn copy_to_new_file(source: &Path, target: &Path, temp: &Path, context: &str) -> BackupResult<()> {
+    let mut created = false;
+    let result = (|| {
+        let mut source = std::fs::File::open(source)?;
+        let mut target = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        created = true;
+        std::io::copy(&mut source, &mut target)?;
+        target.sync_all()
+    })();
+    match result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(temp);
+            Ok(())
+        }
+        Err(error) => {
+            if created {
+                let _ = std::fs::remove_file(target);
+            }
+            let _ = std::fs::remove_file(temp);
+            Err(io_context(context, error))
+        }
+    }
+}
+
 /// Replace `destination` with `temp` in one step where the platform allows it.
 /// On Windows a plain rename cannot overwrite, and moving the old file aside
 /// first leaves the destination missing if the process stops in between.
-pub fn replace_file(
-    temp: &std::path::Path,
-    destination: &std::path::Path,
-    context: &str,
-) -> BackupResult<()> {
+pub fn replace_file(temp: &Path, destination: &Path, context: &str) -> BackupResult<()> {
     #[cfg(not(target_os = "windows"))]
     {
         std::fs::rename(temp, destination).map_err(|error| {
@@ -107,8 +168,8 @@ pub fn replace_file(
                 .chain(std::iter::once(0))
                 .collect::<Vec<u16>>()
         };
-        let source = wide(temp);
-        let target = wide(destination);
+        let source = wide(&platform_path(temp));
+        let target = wide(&platform_path(destination));
         let result = unsafe {
             MoveFileExW(
                 PCWSTR(source.as_ptr()),
@@ -121,6 +182,33 @@ pub fn replace_file(
             io_context(context, std::io::Error::other(error.to_string()))
         })
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn platform_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+#[cfg(target_os = "windows")]
+fn platform_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    if !path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let raw = path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    if raw.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]) {
+        return path.to_path_buf();
+    }
+    let mut prefixed = Vec::with_capacity(raw.len() + 8);
+    if raw.starts_with(&[b'\\' as u16, b'\\' as u16]) {
+        prefixed.extend("\\\\?\\UNC\\".encode_utf16());
+        prefixed.extend(&raw[2..]);
+    } else {
+        prefixed.extend("\\\\?\\".encode_utf16());
+        prefixed.extend(raw);
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&prefixed))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -577,12 +665,13 @@ impl StagingDir {
             .map_err(|error| io_context("Could not resolve the app data directory", error))?;
         std::fs::create_dir_all(&app_data)
             .map_err(|error| io_context("Could not create the app data directory", error))?;
-        remove_stale_staging(&app_data, prefix);
+        let root = ensure_work_subdir(&app_data, "staging")?;
+        remove_entries(&root);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
-        let path = app_data.join(format!("{prefix}-{}-{stamp}", std::process::id()));
+        let path = root.join(format!("{prefix}-{}-{stamp}", std::process::id()));
         std::fs::create_dir(&path)
             .map_err(|error| io_context("Could not create a private staging directory", error))?;
         restrict_to_owner(&path)?;
@@ -601,29 +690,41 @@ impl Drop for StagingDir {
 }
 
 /// A crash can leave a decrypted payload behind. Backup operations are
-/// serialized, so any directory with these prefixes is stale.
+/// serialized, so every child of the app-owned staging folder is stale.
 pub fn cleanup_stale_staging(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Ok(app_data) = app.path().app_data_dir() else {
         return;
     };
-    remove_stale_staging(&app_data, "backup-staging");
-    remove_stale_staging(&app_data, "backup-inspect");
-    remove_stale_staging(&app_data, "backup-restore");
+    remove_entries(&work_subdir_path(&app_data, "staging"));
 }
 
-fn remove_stale_staging(app_data: &std::path::Path, prefix: &str) {
-    let Ok(entries) = std::fs::read_dir(app_data) else {
+pub(crate) fn work_subdir_path(app_data: &Path, name: &str) -> PathBuf {
+    app_data.join(BACKUP_WORK_DIR).join(name)
+}
+
+pub(crate) fn ensure_work_subdir(app_data: &Path, name: &str) -> BackupResult<PathBuf> {
+    let root = app_data.join(BACKUP_WORK_DIR);
+    std::fs::create_dir_all(&root)
+        .map_err(|error| io_context("Could not create the backup work folder", error))?;
+    restrict_to_owner(&root)?;
+    let path = root.join(name);
+    std::fs::create_dir_all(&path)
+        .map_err(|error| io_context("Could not create the backup work folder", error))?;
+    restrict_to_owner(&path)?;
+    Ok(path)
+}
+
+pub(crate) fn remove_entries(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let marker = format!("{prefix}-");
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if name.starts_with(&marker) {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(path);
+        } else {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -726,10 +827,63 @@ pub fn validate_entry_path(path: &str) -> BackupResult<Vec<&str>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        frontend_payload_problem, is_safe_component, portable_credential_problem,
-        validate_entry_path, validate_password, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
-        MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
+        copy_to_new_file, frontend_payload_problem, is_safe_component, portable_credential_problem,
+        publish_file, remove_entries, validate_entry_path, validate_password, work_subdir_path,
+        FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
     };
+
+    #[test]
+    fn the_no_link_fallback_refuses_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("payload.part");
+        let destination = dir.path().join("profile.mvbackup");
+        std::fs::write(&temp, b"new").unwrap();
+        std::fs::write(&destination, b"old").unwrap();
+
+        assert!(copy_to_new_file(&temp, &destination, &temp, "publish").is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"old");
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn the_no_link_fallback_copies_a_new_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("payload.part");
+        let destination = dir.path().join("profile.mvbackup");
+        std::fs::write(&temp, b"new").unwrap();
+
+        copy_to_new_file(&temp, &destination, &temp, "publish").unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn publishing_without_overwrite_keeps_a_file_that_appeared_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("payload.part");
+        let destination = dir.path().join("profile.mvbackup");
+        std::fs::write(&temp, b"new").unwrap();
+        std::fs::write(&destination, b"old").unwrap();
+
+        assert!(publish_file(&temp, &destination, false, "publish").is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"old");
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn staging_cleanup_stays_inside_the_work_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path();
+        let legacy = app_data.join("backup-staging-1-1");
+        std::fs::create_dir(&legacy).unwrap();
+        let staging = work_subdir_path(app_data, "staging");
+        std::fs::create_dir_all(staging.join("backup-staging-1-1")).unwrap();
+
+        remove_entries(&staging);
+
+        assert!(legacy.exists());
+        assert!(!staging.join("backup-staging-1-1").exists());
+    }
 
     #[test]
     fn sha256_file_matches_the_in_memory_digest() {

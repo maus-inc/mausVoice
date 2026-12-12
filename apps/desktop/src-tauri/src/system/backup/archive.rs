@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use age::secrecy::SecretString;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
+use zip::read::{ArchiveOffset, Config};
 use zip::ZipArchive;
 
 use super::{
@@ -200,11 +201,7 @@ pub fn decrypt_file(
 
 pub fn read_manifest(zip_path: &Path) -> BackupResult<BackupManifest> {
     reject_duplicate_central_names(zip_path)?;
-    let file = File::open(zip_path)
-        .map_err(|error| io_context("Could not open the decrypted archive", error))?;
-    let mut archive = ZipArchive::new(file).map_err(|_| {
-        BackupError::Unsupported("The archive payload is not a valid ZIP file.".to_string())
-    })?;
+    let mut archive = open_zip(zip_path)?;
     let entry = archive
         .by_name(MANIFEST_ENTRY)
         .map_err(|_| BackupError::Unsupported("The archive has no manifest.".to_string()))?;
@@ -388,11 +385,19 @@ fn reject_duplicate_central_names(zip_path: &Path) -> BackupResult<()> {
     Ok(())
 }
 
-fn open_archive(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
+/// The writer always starts the ZIP at offset zero. Pin that offset so a
+/// crafted file cannot make the parser scan for a directory that is not there.
+fn open_zip(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
     reject_duplicate_central_names(zip_path)?;
     let file = File::open(zip_path)
         .map_err(|error| io_context("Could not open the decrypted archive", error))?;
-    let archive = ZipArchive::new(file).map_err(|_| {
+    let archive = ZipArchive::with_config(
+        Config {
+            archive_offset: ArchiveOffset::Known(0),
+        },
+        file,
+    )
+    .map_err(|_| {
         BackupError::Unsupported("The archive payload is not a valid ZIP file.".to_string())
     })?;
     if archive.len() > MAX_ARCHIVE_ENTRIES + 1 {
@@ -555,7 +560,7 @@ pub fn extract_verified(
     report: &mut dyn FnMut(u64, u64),
 ) -> BackupResult<()> {
     let (declared, declared_total) = declared_entries(manifest)?;
-    let mut archive = open_archive(zip_path)?;
+    let mut archive = open_zip(zip_path)?;
     let mut state = ExtractionState {
         seen: HashSet::new(),
         seen_folded: HashSet::new(),

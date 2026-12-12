@@ -114,7 +114,7 @@ describe("CreateBackupDialog", () => {
     });
   };
 
-  it("bounds the password fields at the native character limit", () => {
+  it("bounds the password fields at the native code-point limit", async () => {
     openDialog();
     render();
 
@@ -123,9 +123,11 @@ describe("CreateBackupDialog", () => {
     );
     expect(passwords).toHaveLength(2);
     for (const input of passwords) {
-      expect(input.maxLength).toBe(1024);
+      expect(input.hasAttribute("maxlength")).toBe(false);
       expect(input.required).toBe(true);
     }
+    await setInput(passwords[0], "😀".repeat(1025));
+    expect(Array.from(passwords[0].value)).toHaveLength(1024);
   });
 
   it("requires a destination and matching passwords before creating", async () => {

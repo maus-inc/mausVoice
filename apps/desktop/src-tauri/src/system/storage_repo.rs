@@ -2,7 +2,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose, Engine as _};
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use tauri::AppHandle;
 
@@ -108,7 +108,11 @@ impl StorageRepo {
         };
         let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
         let mut options = OpenOptions::new();
-        options.write(true).create(true).follow(FollowSymlinks::No);
+        options
+            .write(true)
+            .create(true)
+            .follow(FollowSymlinks::No)
+            .nonblock(true);
         let target = dir.open_with(name, &options)?;
         let mut target = audio_store::into_proved_std_file(target, false, "write")?;
         target.set_len(0)?;
@@ -156,7 +160,7 @@ impl StorageRepo {
         };
         let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
         let mut options = OpenOptions::new();
-        options.read(true).follow(FollowSymlinks::No);
+        options.read(true).follow(FollowSymlinks::No).nonblock(true);
         let file = dir.open_with(name, &options)?;
         audio_store::into_proved_std_file(file, false, "read")
     }
@@ -268,6 +272,22 @@ mod tests {
     fn rejects_empty_path() {
         let (_root, repo) = test_repo();
         assert!(repo.resolve_relative_path("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_fifo_without_blocking_the_open() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (root, repo) = test_repo();
+        let fifo = root.0.join(STORAGE_DIR_NAME).join("pipe");
+        let path = CString::new(fifo.as_os_str().as_bytes()).expect("path has no nul");
+        // SAFETY: the path is a valid C string and the mode is a plain literal.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+        assert!(repo.open_file_for_read("pipe").is_err());
+        assert!(repo.upload_data("pipe", b"asset").is_err());
     }
 
     #[test]

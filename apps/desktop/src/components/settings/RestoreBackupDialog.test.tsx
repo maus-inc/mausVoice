@@ -325,7 +325,7 @@ describe("RestoreBackupDialog", () => {
     expect(window.location.reload).not.toHaveBeenCalled();
   });
 
-  it("reports a cancellation the backend declines", async () => {
+  it("does not report a failed cancel before the native restore starts", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {
         return Promise.resolve("/tmp/profile.mvbackup");
@@ -355,15 +355,14 @@ describe("RestoreBackupDialog", () => {
       expect(button("Cancel operation")).toBeTruthy();
     });
     await act(async () => button("Cancel operation")?.click());
+    await act(async () => undefined);
 
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain(
-        "mausVoice could not cancel the restore. It is still running.",
-      );
-    });
+    expect(document.body.textContent).not.toContain(
+      "mausVoice could not cancel the restore. It is still running.",
+    );
   });
 
-  it("reports a cancellation the backend rejects", async () => {
+  it("does not report a rejected cancel request", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {
         return Promise.resolve("/tmp/profile.mvbackup");
@@ -393,12 +392,11 @@ describe("RestoreBackupDialog", () => {
       expect(button("Cancel operation")).toBeTruthy();
     });
     await act(async () => button("Cancel operation")?.click());
+    await act(async () => undefined);
 
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain(
-        "mausVoice could not cancel the restore. It is still running.",
-      );
-    });
+    expect(document.body.textContent).not.toContain(
+      "mausVoice could not cancel the restore. It is still running.",
+    );
   });
 
   it("releases the browser gate when the restore fails cleanly", async () => {

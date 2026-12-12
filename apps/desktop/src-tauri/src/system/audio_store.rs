@@ -2,7 +2,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt, OpenOptionsMaybeDirExt};
+use cap_fs_ext::{
+    FollowSymlinks, OpenOptionsFollowExt, OpenOptionsMaybeDirExt, OpenOptionsSyncExt,
+};
 use cap_std::fs::{Dir, OpenOptions};
 use tauri::Manager;
 
@@ -192,7 +194,8 @@ pub(crate) fn open_dir_no_follow(parent: &Dir, name: impl AsRef<Path>) -> io::Re
     options
         .read(true)
         .follow(FollowSymlinks::No)
-        .maybe_dir(true);
+        .maybe_dir(true)
+        .nonblock(true);
     let child = parent.open_with(name, &options)?;
 
     Ok(Dir::from_std_file(into_proved_std_file(
@@ -208,7 +211,7 @@ pub(crate) fn open_file_no_follow(
     name: impl AsRef<Path>,
 ) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let target = parent.open_with(name, &options)?;
     into_proved_std_file(target, false, "read")
 }
@@ -437,7 +440,8 @@ pub fn save_transcription_audio(
         .read(true)
         .write(true)
         .create(true)
-        .follow(FollowSymlinks::No);
+        .follow(FollowSymlinks::No)
+        .nonblock(true);
     let audio_file = managed_directory.open_with(&file_name, &options)?;
     // Truncate through the opened handle only after proving it is a regular
     // file. This prevents Windows' reparse-point semantics from turning a
@@ -510,7 +514,7 @@ pub(crate) fn open_managed_file_for_read(
     name: &std::ffi::OsStr,
 ) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = dir.open_with(name, &options)?;
     into_proved_std_file(file, false, "read")
 }
@@ -532,7 +536,8 @@ pub(crate) fn write_managed_file(
         .read(true)
         .write(true)
         .create(true)
-        .follow(FollowSymlinks::No);
+        .follow(FollowSymlinks::No)
+        .nonblock(true);
     let file = dir.open_with(name, &options)?;
     let mut file = into_proved_std_file(file, false, "write")?;
     file.set_len(0)?;
@@ -549,7 +554,7 @@ pub(crate) fn open_audio_file_for_read(
     transcription_id: &str,
 ) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let audio_file = audio_dir.open_with(audio_file_name_for(transcription_id), &options)?;
     into_proved_std_file(audio_file, false, "read")
 }
@@ -744,6 +749,25 @@ mod tests {
             );
             assert!(name.ends_with(".wav"), "{id:?} produced {name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_rejected_without_blocking_the_open() {
+        use super::{open_file_no_follow, write_managed_file};
+        use std::ffi::{CString, OsStr};
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp = TemporaryDirectory::create();
+        let fifo = temp.0.join("pipe");
+        let path = CString::new(fifo.as_os_str().as_bytes()).expect("path has no nul");
+        // SAFETY: the path is a valid C string and the mode is a plain literal.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let dir = Dir::open_ambient_dir(&temp.0, cap_std::ambient_authority())
+            .expect("the fixture directory must open");
+
+        assert!(open_file_no_follow(&dir, "pipe").is_err());
+        assert!(write_managed_file(&dir, OsStr::new("pipe"), &b"audio"[..]).is_err());
     }
 
     #[test]

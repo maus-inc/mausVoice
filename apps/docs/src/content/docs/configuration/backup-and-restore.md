@@ -75,7 +75,7 @@ Stored API keys are decrypted from the archive and re-encrypted with the destina
 
 A restore takes a snapshot of the current profile before it changes the database or any managed folder. If the app stops before the restore is recorded as applied, the next launch restores the database and the browser settings from the snapshot before it opens the database. Open the backup again to finish the restore. If the app stops after the restore is recorded as applied, the restored profile is already committed and the next launch keeps it.
 
-The snapshot lives in the app data directory under a `backup-recovery-` folder. mausVoice removes it after a successful restore or a successful rollback. If both the restore and the automatic rollback fail, the folder is kept and the error names its path so you can recover the database and managed files by hand.
+The snapshot lives in the app data directory under `backup-work/recovery/`. mausVoice removes it after a successful restore or a successful rollback. If both the restore and the automatic rollback fail, the folder is kept and the error names its path so you can recover the database and managed files by hand.
 
 ## Backup format and compatibility
 
@@ -91,6 +91,6 @@ Downloaded models can be several gigabytes, so leave them out when you need a sm
 
 ## Related pages
 
-- [Clear local data](./clear-local-data/)
-- [Data locations](../reference/data-locations/)
-- [API key encryption](../privacy-security/api-key-encryption/)
+- [Clear local data](../clear-local-data/)
+- [Data locations](../../reference/data-locations/)
+- [API key encryption](../../privacy-security/api-key-encryption/)

@@ -107,6 +107,7 @@ pub async fn create_backup(
     validate_password(&request.password)?;
     let destination = normalize_destination(&request.destination)?;
     let selected = Path::new(request.destination.trim());
+    let replace_existing = selected == destination.as_path() && destination.exists();
     if selected != destination.as_path() && destination.exists() {
         return Err(BackupError::InvalidInput(
             "A backup already exists at the .mvbackup path for that name. Choose another name so the existing file is not replaced without confirmation."
@@ -220,6 +221,7 @@ pub async fn create_backup(
             schema_version,
             integrity,
             &destination_for_blocking,
+            replace_existing,
             &password,
             state,
             &operation,
@@ -367,15 +369,17 @@ async fn read_audio_rows(pool: &SqlitePool) -> BackupResult<Vec<(String, String)
     .fetch_all(pool)
     .await
     .map_err(|error| BackupError::Io(format!("Could not read the recording list: {error}")))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.get::<String, _>("id"),
-                row.get::<String, _>("audio_path"),
-            )
-        })
-        .collect())
+    let mut audio_rows = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: String = row
+            .try_get("id")
+            .map_err(|error| BackupError::Io(format!("Could not read a recording id: {error}")))?;
+        let audio_path: String = row.try_get("audio_path").map_err(|error| {
+            BackupError::Io(format!("Could not read a recording path: {error}"))
+        })?;
+        audio_rows.push((id, audio_path));
+    }
+    Ok(audio_rows)
 }
 
 async fn collect_credentials(pool: &SqlitePool) -> BackupResult<PortableCredentials> {
@@ -800,10 +804,12 @@ fn build_manifest(
     Ok(manifest_json)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_archive(
     staging: &Path,
     zip_path: &Path,
     destination: &Path,
+    replace_existing: bool,
     password: &str,
     total: u64,
     emitter: &mut ProgressEmitter,
@@ -869,9 +875,10 @@ fn finalize_archive(
         return Err(error);
     }
     emitter.stage("finalizing");
-    super::replace_file(
+    super::publish_file(
         &temp_destination,
         destination,
+        replace_existing,
         "Could not publish the backup file",
     )?;
     emitter.report(total);
@@ -893,6 +900,7 @@ fn write_archive(
     schema_version: i64,
     integrity: String,
     destination: &Path,
+    replace_existing: bool,
     password: &str,
     state: &'static BackupOperationState,
     operation: &str,
@@ -957,6 +965,7 @@ fn write_archive(
         staging,
         &zip_path,
         destination,
+        replace_existing,
         password,
         total,
         &mut emitter,

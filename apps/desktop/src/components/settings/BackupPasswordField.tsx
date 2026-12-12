@@ -2,7 +2,7 @@ import { IconButton, InputAdornment, TextField } from "@mui/material";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type Ref } from "react";
 import { useIntl } from "react-intl";
-import { BACKUP_MAX_PASSWORD_LENGTH } from "./backup-dialog.utils";
+import { clampBackupPassword } from "./backup-dialog.utils";
 
 export type BackupPasswordFieldProps = {
   value: string;
@@ -48,7 +48,7 @@ export const BackupPasswordField = ({
       label={label}
       type={visible ? "text" : "password"}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(clampBackupPassword(event.target.value))}
       disabled={disabled}
       required={required}
       autoComplete={autoComplete}
@@ -58,7 +58,6 @@ export const BackupPasswordField = ({
       helperText={helperText}
       error={error}
       slotProps={{
-        htmlInput: { maxLength: BACKUP_MAX_PASSWORD_LENGTH },
         input: {
           endAdornment: (
             <InputAdornment position="end">

@@ -356,6 +356,11 @@ pub async fn restore_backup(
         state,
         &operation,
     )?;
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    ensure_archive_outside_replaced_folders(&app_data, Path::new(&archive), &manifest.included)?;
     let payload = staging.path().join("payload");
     let staged_db = payload.join(DATABASE_ENTRY);
 
@@ -619,7 +624,7 @@ fn record_restore_rolled_back(app: &AppHandle) -> BackupResult<()> {
 fn take_restore_rolled_back_at(path: &Path) -> BackupResult<bool> {
     match std::fs::remove_file(path) {
         Ok(()) => {
-            super::sync_parent_dir(path)?;
+            sync_parent_after_unlink(path);
             Ok(true)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -627,6 +632,15 @@ fn take_restore_rolled_back_at(path: &Path) -> BackupResult<bool> {
             "Could not clear the restore rollback record",
             error,
         )),
+    }
+}
+
+/// The entry is already gone, so a failed directory sync must not turn a
+/// completed state change into a stuck write gate. Retry once; a crash before
+/// the retry can replay the marker, and recovery handles that replay.
+fn sync_parent_after_unlink(path: &Path) {
+    if super::sync_parent_dir(path).is_err() {
+        let _ = super::sync_parent_dir(path);
     }
 }
 
@@ -657,7 +671,10 @@ fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> Ba
 fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
     let path = restore_marker_path(app)?;
     match std::fs::remove_file(&path) {
-        Ok(()) => super::sync_parent_dir(&path),
+        Ok(()) => {
+            sync_parent_after_unlink(&path);
+            Ok(())
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_context("Could not clear the restore marker", error)),
     }
@@ -689,11 +706,12 @@ fn recovery_dir_from_marker(app: &AppHandle, marker: &RestoreMarker) -> BackupRe
         .app_data_dir()
         .map_err(|error| io_context("Could not resolve the app data directory", error))?;
     let recovery = PathBuf::from(&marker.recovery_dir);
+    let root = super::work_subdir_path(&app_data, "recovery");
     let valid_name = recovery
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|name| name.starts_with("backup-recovery-"));
-    if recovery.parent() != Some(app_data.as_path()) || !valid_name {
+        .is_some_and(|name| name.starts_with("recovery-"));
+    if recovery.parent() != Some(root.as_path()) || !valid_name {
         return Err(BackupError::Unsupported(
             "The restore marker points outside the recovery folder.".to_string(),
         ));
@@ -743,18 +761,7 @@ pub fn recover_interrupted_restore(app: &AppHandle) -> BackupResult<()> {
 /// from a completed restore whose cleanup was interrupted. It holds plaintext
 /// personal data, so it must not linger.
 fn cleanup_stale_recovery_dirs(app_data: &Path) {
-    let Ok(entries) = std::fs::read_dir(app_data) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if name.starts_with("backup-recovery-") {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
+    super::remove_entries(&super::work_subdir_path(app_data, "recovery"));
 }
 
 /// Prove the rollback source opens before startup replaces the live database
@@ -794,16 +801,62 @@ fn recover_prepared_restore(app_data: &Path, db_path: &Path, recovery: &Path) ->
     Ok(())
 }
 
+/// A restore moves the managed folders aside and deletes them after the
+/// commit. An archive stored inside one of them would be destroyed by the
+/// restore that reads it, so refuse before any destructive work starts.
+fn ensure_archive_outside_replaced_folders(
+    app_data: &Path,
+    archive: &Path,
+    included: &super::IncludedCategories,
+) -> BackupResult<()> {
+    let archive = std::fs::canonicalize(archive)
+        .map_err(|error| io_context("Could not locate the selected backup", error))?;
+    let replaced = [
+        (included.recordings, "transcription-audio"),
+        (included.assets, "storage"),
+        (included.models, "transcription-models"),
+    ];
+    for (is_included, name) in replaced {
+        if !is_included {
+            continue;
+        }
+        let Ok(folder) = std::fs::canonicalize(app_data.join(name)) else {
+            continue;
+        };
+        if path_is_within(&archive, &folder) {
+            return Err(BackupError::InvalidInput(
+                "Move the selected backup file outside the recordings, assets, and models folders before restoring it."
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn path_is_within(path: &Path, folder: &Path) -> bool {
+    path.starts_with(folder)
+}
+
+#[cfg(target_os = "windows")]
+fn path_is_within(path: &Path, folder: &Path) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    let folder = folder.to_string_lossy().to_lowercase();
+    let folder = folder.trim_end_matches('\\');
+    path == folder || path.starts_with(&format!("{folder}\\"))
+}
+
 fn recovery_directory(app: &AppHandle) -> BackupResult<PathBuf> {
     let app_data = app
         .path()
         .app_data_dir()
         .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    let root = super::ensure_work_subdir(&app_data, "recovery")?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    let path = app_data.join(format!("backup-recovery-{}-{stamp}", std::process::id()));
+    let path = root.join(format!("recovery-{}-{stamp}", std::process::id()));
     std::fs::create_dir(&path)
         .map_err(|error| io_context("Could not create a recovery snapshot folder", error))?;
     super::restrict_to_owner(&path)?;
@@ -1145,13 +1198,13 @@ async fn restore_models(
 
 async fn copy_model_with_cancel(
     source: &Path,
-    target: &Path,
+    target_path: &Path,
     state: &'static BackupOperationState,
 ) -> BackupResult<()> {
     let mut source = tokio::fs::File::open(source)
         .await
         .map_err(|error| io_context("Could not read a staged model file", error))?;
-    let mut target = tokio::fs::File::create(target)
+    let mut target = tokio::fs::File::create(target_path)
         .await
         .map_err(|error| io_context("Could not create a model file", error))?;
     let mut buffer = vec![0u8; 1024 * 1024];
@@ -1177,6 +1230,7 @@ async fn copy_model_with_cancel(
         .sync_all()
         .await
         .map_err(|error| io_context("Could not flush a restored model file", error))?;
+    super::sync_parent_dir(target_path)?;
     Ok(())
 }
 
@@ -1428,9 +1482,33 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        record_restore_rolled_back_at, recover_prepared_restore, rollback_dir,
-        take_restore_rolled_back_at, verify_recovery_snapshot,
+        ensure_archive_outside_replaced_folders, record_restore_rolled_back_at,
+        recover_prepared_restore, rollback_dir, take_restore_rolled_back_at,
+        verify_recovery_snapshot,
     };
+    use crate::system::backup::IncludedCategories;
+
+    #[test]
+    fn an_archive_inside_a_replaced_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path();
+        let recordings = app_data.join("transcription-audio");
+        std::fs::create_dir(&recordings).unwrap();
+        let inside = recordings.join("profile.mvbackup");
+        std::fs::write(&inside, b"archive").unwrap();
+        let outside = app_data.join("profile.mvbackup");
+        std::fs::write(&outside, b"archive").unwrap();
+
+        let mut included = IncludedCategories {
+            recordings: true,
+            ..IncludedCategories::default()
+        };
+        assert!(ensure_archive_outside_replaced_folders(app_data, &inside, &included).is_err());
+        assert!(ensure_archive_outside_replaced_folders(app_data, &outside, &included).is_ok());
+
+        included.recordings = false;
+        assert!(ensure_archive_outside_replaced_folders(app_data, &inside, &included).is_ok());
+    }
 
     #[test]
     fn rollback_record_is_cleared_once_the_renderer_reads_it() {
