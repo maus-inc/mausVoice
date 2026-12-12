@@ -233,6 +233,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     environment: release
     timeout-minutes: 60
+    outputs:
+      signing_enabled: ${{ steps.signing.outputs.enabled }}
     # One declaration of the macOS floor, consumed by the Tauri build, the
     # CMake build and the bundle check below. `tauri.conf.json`
     # `minimumSystemVersion` and this value are kept equal by
@@ -303,6 +305,9 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
+          # The build executes dependency and application code; a persisted
+          # token would be readable by every later step.
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
@@ -487,23 +492,24 @@ jobs:
         run: pnpm exec turbo run build --filter=desktop...
 
       # The updater trust anchor lives entirely in repository secrets. When
-      # UPDATER_PRIVATE_KEY is absent the build stays exactly as it was before
+      # UPDATER_PUBLIC_KEY is absent the build stays exactly as it was before
       # signing existed: unsigned installers, no updater artifacts. A prerelease
       # can still publish like that, but a stable release is blocked at the
       # manifest-eligibility gate (clients would otherwise 404 on latest.json).
+      # The real private key is only in the sign job; this build uses an
+      # ephemeral key that the sign job replaces.
       - name: Resolve updater signing mode
         id: signing
         shell: bash
         env:
-          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           UPDATER_PUBLIC_KEY: ${{ secrets.UPDATER_PUBLIC_KEY }}
         run: |
-          if [ -n "$UPDATER_PRIVATE_KEY" ] && [ -n "$UPDATER_PUBLIC_KEY" ]; then
+          if [ -n "$UPDATER_PUBLIC_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "Updater signing enabled."
+            echo "Updater signing enabled; the build signs with an ephemeral key and the release job re-signs with the real key."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::UPDATER_PRIVATE_KEY/UPDATER_PUBLIC_KEY are not configured - building unsigned installers. Publication of either channel will be blocked at the manifest-eligibility gate."
+            echo "::warning::UPDATER_PUBLIC_KEY is not configured - building unsigned installers. Publication of either channel will be blocked at the manifest-eligibility gate."
           fi
 
       - name: Enable updater artifacts for the signed build
@@ -522,6 +528,26 @@ jobs:
             console.log('Updater artifacts enabled for this build.');
           "
 
+      # The build executes dependency and application code, so it must never
+      # hold the real updater key. It signs with a per-run ephemeral key to make
+      # Tauri emit the updater bundles, and the isolated sign job replaces every
+      # signature with one made by the real key.
+      - name: Generate an ephemeral signing key for the build
+        if: steps.signing.outputs.enabled == 'true'
+        id: ephemeral
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/ephemeral-updater.key"
+          rm -f "$key_path" "$key_path.pub"
+          pnpm --filter desktop exec tauri signer generate \
+            --write-keys "$key_path" --password "" --force >/dev/null
+          {
+            echo "key<<EPHEMERAL_KEY"
+            cat "$key_path"
+            echo "EPHEMERAL_KEY"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri app
         # Runs on the OS matrix including windows-latest, so the POSIX
         # conditional below must not land on the default pwsh shell.
@@ -534,8 +560,8 @@ jobs:
           # AppImage packaging mounts a squashfs image, and the hosted Linux
           # runners expose no FUSE, so the tool has to unpack itself instead.
           APPIMAGE_EXTRACT_AND_RUN: "1"
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.ephemeral.outputs.key }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
           # Dispatcher prereleases opt into the compile-time DevTools surface
           # (`debug-assist`); stable releases omit it so DevTools is removed at
           # compile time and cannot be toggled by an environment variable.
@@ -579,63 +605,6 @@ jobs:
             --require-archs arm64,x86_64 \
             "${{ env.BUNDLE_DIR }}/macos"
 
-      - name: Sign macOS DMG for manual updater
-        # Tauri's updater only signs `.app.tar.gz` -> `.app.tar.gz.sig`. The
-        # manual-installer fallback verifies the standalone DMG against a
-        # detached `.dmg.sig`, so sign it explicitly with the same updater
-        # private key. The resulting `.dmg.sig` is picked up by the existing
-        # `**/*.sig` upload/publish globs and the updater manifest builder.
-        #
-        # `matrix.bundle_dir` is repository-root-relative, so it is resolved
-        # against $GITHUB_WORKSPACE (NOT the desktop package dir). The signer is
-        # invoked through the locked Tauri CLI via `pnpm --filter desktop exec`
-        # so the absolute DMG path works regardless of the working directory.
-        if: matrix.tauri_platform == 'macos' && steps.signing.outputs.enabled == 'true'
-        env:
-          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
-          UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # `-print -quit` rather than piping to `head`: find then stops at the first
-          # match and exits 0, so there is no early-closing pipe to take SIGPIPE on a
-          # multi-DMG bundle. `|| true` covers the case the guard below exists for --
-          # a `bundle_dir` that does not exist, because the build that should have produced
-          # it failed.
-          #
-          # Without it the guard was unreachable for that case. Under `set -euo pipefail`
-          # a failing pipeline makes the ASSIGNMENT fail, so the step aborted on the
-          # assignment line and the `::error::` never printed: the operator got a bare exit 1
-          # from "Sign macOS DMG for manual updater" with nothing pointing at the missing
-          # bundle directory.
-          #
-          # Measured, this body against the one with `| head -n1` in place of
-          # `-print -quit`. Note that NO exit code changes -- every failing case is 1 either
-          # way, which is why the bug was invisible from the check alone. What changes is
-          # whether the diagnostic is printed:
-          #
-          #     case                       | head -n1        -print -quit
-          #     -------------------------- | --------------- | ----------------
-          #     directory missing          | 1, no ::error:: | 1, with ::error::
-          #     directory present, empty   | 1, with ::error:: | 1, with ::error::
-          #     directory with one .dmg    | 0, proceeds     | 0, proceeds
-          #
-          # The one row that moved is the row the guard exists for.
-          DMG=$(find "${{ env.BUNDLE_DIR }}" -name '*.dmg' -print -quit) || true
-          if [ -z "$DMG" ]; then
-            echo "::error::No macOS DMG found under ${{ env.BUNDLE_DIR }} to sign" >&2
-            exit 1
-          fi
-          echo "Signing $DMG with the updater private key"
-          pnpm --filter desktop exec tauri signer sign \
-            --private-key "$UPDATER_PRIVATE_KEY" \
-            ${UPDATER_PRIVATE_KEY_PASSWORD:+--password "$UPDATER_PRIVATE_KEY_PASSWORD"} \
-            "$DMG"
-          if [ ! -f "$DMG.sig" ]; then
-            echo "::error::DMG signature was not produced at $DMG.sig" >&2
-            exit 1
-          fi
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -654,15 +623,85 @@ jobs:
             ${{ env.BUNDLE_DIR }}/**/*.rpm
             ${{ env.BUNDLE_DIR }}/**/*.AppImage
             ${{ env.BUNDLE_DIR }}/**/*.AppImage.tar.gz
-            ${{ env.BUNDLE_DIR }}/**/*.sig
+          # The .sig files this build produced use the ephemeral key. The sign
+          # job uploads the real signatures instead.
           # A matrix leg that produced no package is a failed leg. `warn`
           # let an empty build upload nothing and leave the release green.
           if-no-files-found: error
           retention-days: 7
 
+  sign:
+    name: Sign updater artifacts
+    needs: [validate, build]
+    if: needs.build.outputs.signing_enabled == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Download unsigned build artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: unsigned
+
+      - name: Require the updater signing key
+        shell: bash
+        env:
+          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::UPDATER_PRIVATE_KEY is empty. The build produced updater artifacts, so refusing to publish unsigned ones." >&2
+            exit 1
+          fi
+
+      - name: Record artifact hashes before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          find unsigned -type f ! -name '*.sig' -print0 \
+            | sort -z | xargs -0 sha256sum > unsigned-sha256.txt
+          cat unsigned-sha256.txt
+
+      - name: Sign updater artifacts
+        shell: bash
+        env:
+          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+          UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
+          TAURI_CLI_VERSION: "2.10.1"
+        run: |
+          set -euo pipefail
+          # The signer is a pinned CLI, not the application or its dependency
+          # tree. This job checks out no source and compiles nothing.
+          find unsigned -type f \( \
+            -name '*.app.tar.gz' -o -name '*.dmg' -o -name '*.msi' -o -name '*.msi.zip' \
+            -o -name '*.exe' -o -name '*.nsis.zip' -o -name '*.AppImage' -o -name '*.AppImage.tar.gz' \
+          \) -print0 | while IFS= read -r -d '' file; do
+            echo "Signing $file"
+            npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" signer sign \
+              --private-key "$UPDATER_PRIVATE_KEY" \
+              ${UPDATER_PRIVATE_KEY_PASSWORD:+--password "$UPDATER_PRIVATE_KEY_PASSWORD"} \
+              "$file"
+            test -f "$file.sig"
+          done
+
+      - name: Upload signatures
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mausvoice-signatures
+          path: |
+            unsigned/**/*.sig
+            unsigned-sha256.txt
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish GitHub Release
-    needs: [validate, build]
+    needs: [validate, build, sign]
+    # A skipped sign job means signing is disabled; an unsigned prerelease must
+    # still publish. A failed sign job must not.
+    if: always() && needs.validate.result == 'success' && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -695,6 +734,38 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: dist
+
+      # `Download all artifacts` already fetched the signature artifact. Put
+      # its files next to the bundles the manifest builder reads, keep the hash
+      # list for the verification step, and remove the staging directory so the
+      # release upload cannot publish each signature twice.
+      - name: Place signatures next to the artifacts
+        if: needs.sign.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' sig; do
+            rel="${sig#dist/mausvoice-signatures/unsigned/}"
+            dest="dist/$rel"
+            mkdir -p "$(dirname "$dest")"
+            cp "$sig" "$dest"
+          done < <(find dist/mausvoice-signatures/unsigned -name '*.sig' -print0)
+          cp dist/mausvoice-signatures/unsigned-sha256.txt dist/unsigned-sha256.txt
+          rm -rf dist/mausvoice-signatures
+
+      - name: Verify artifacts are unchanged since signing
+        if: needs.sign.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          while read -r hash path; do
+            rel="${path#unsigned/}"
+            actual=$(sha256sum "dist/$rel" | cut -d' ' -f1)
+            if [ "$actual" != "$hash" ]; then
+              echo "::error::$rel changed between build and signing" >&2
+              exit 1
+            fi
+          done < dist/unsigned-sha256.txt
 
       # The cask job points at the same DMG this job publishes. Require exactly
       # one file with the expected name and hash it here, before the release
