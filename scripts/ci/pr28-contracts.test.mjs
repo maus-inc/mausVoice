@@ -4559,6 +4559,11 @@ describe("native gesture adapter contracts", () => {
       placement,
       /parked_edge_mask\.set\(edge_mask\.flipped_y\(\)\)/,
     );
+    assert.match(
+      placement,
+      /pressure: drag_pressure_geometry\(clamp_frame, win_h, \(fx, fy\), \(pw, ph\)\)/,
+    );
+    assert.match(placement, /clamp_bounds\(state, clamp_frame,/);
     const spatial = codeOf("macApp", "fn tick_spatial_feedback(");
     assert.match(
       spatial,
@@ -4567,7 +4572,12 @@ describe("native gesture adapter contracts", () => {
     const drag = codeOf("macApp", "fn drive_drag_frame(");
     assert.match(
       drag,
-      /drag_edge_contact\.set\(\s*rust_pill_shared::boundary::requested_edge_pressure_masked\([\s\S]*?\)\.in_bottom_up_y\(\)/,
+      /drag_edge_contact\.set\(tick\.pressure\.contact\(output\.requested, tick\.edges\)\)/,
+    );
+    const adapter = codeOf("macApp", "fn contact(");
+    assert.match(
+      adapter,
+      /requested_edge_pressure_masked\([\s\S]*?\)\.in_bottom_up_y\(\)/,
     );
   });
 

@@ -20,11 +20,11 @@ describe("the macOS edge contact is measured in the space it is drawn in", () =>
   // A pure helper can be right and still be called with the wrong rectangle, so the
   // call site is what gets pinned. The macOS crate does not compile on Linux, which
   // is why this is a source contract and not a test in the crate.
-  it("hands the composer the work area the clamp was built from", () => {
+  it("hands the tested pressure adapter the work area the clamp was built from", () => {
     assert.match(
       app,
-      /work: clamp_frame,/,
-      "the drag tick must pass the unshifted work area",
+      /pressure: drag_pressure_geometry\(clamp_frame, win_h, \(fx, fy\), \(pw, ph\)\)/,
+      "the drag tick must pass the unshifted work area to the tested adapter",
     );
     assert.doesNotMatch(
       app,
@@ -33,11 +33,18 @@ describe("the macOS edge contact is measured in the space it is drawn in", () =>
     );
   });
 
-  it("mirrors the contact into the composer's y-up convention", () => {
+  it("feeds the tested, mirrored contact into the drag composer", () => {
+    assert.match(
+      app,
+      /state\.drag_edge_contact\.set\(\s*tick\.pressure\.contact\(output\.requested, tick\.edges\),?\s*\)/,
+    );
     assert.match(
       app,
       /requested_edge_pressure_masked\([^;]*?\)\s*\.in_bottom_up_y\(\)/,
-      "an unmapped contact names the ceiling for a press into the floor",
+    );
+    assert.match(
+      app,
+      /fn the_edge_pressure_request_is_measured_in_cocoa_space\(\)[\s\S]*?drag_pressure_geometry\(/,
     );
   });
 

@@ -3467,26 +3467,7 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                     bounds,
                     visible,
                     edges: edge_work_mask,
-                    // The same rectangle `bounds` was built from, in the space the
-                    // controller reports a request in. That space is Cocoa's: the
-                    // controller subtracts the grab from a screen pointer and hands
-                    // the result straight to `set_window_origin`. Shifting this
-                    // rectangle up by the window height, as it used to, compared the
-                    // request with a work area a window-height away and named the
-                    // wrong end of the pill -- a pill on the floor read as a press
-                    // into the ceiling, with the far end denting.
-                    work: clamp_frame,
-                    footprint: (pw, ph),
-                    // Flipped out of the view's y-down axis, not the work area's:
-                    // `fy` is `content_offset.1 + pill_position.1`, measured downward
-                    // from the top of the window, and the controller adds this to a
-                    // Cocoa origin whose y grows upward. `win_h - fy - ph` is the
-                    // distance from the window's bottom edge to the pill's bottom.
-                    // This is the same quantity `apply_shared_seam_bounds` is handed
-                    // directly above as `win_h - fy - ph / 2` before the half-extent
-                    // is added. Passing the view's raw `fy` instead measured the pill
-                    // a window-height away on that axis.
-                    offset_in_drag_space: (fx, win_h - fy - ph),
+                    pressure: drag_pressure_geometry(clamp_frame, win_h, (fx, fy), (pw, ph)),
                     dragging,
                     settling,
                 },
@@ -3518,29 +3499,46 @@ struct DragTick {
     bounds: rust_pill_shared::drag::DragBounds,
     visible: NSRect,
     edges: rust_pill_shared::edge::EdgeMask,
-    /// The work area the `bounds` were built from, in the space the controller
-    /// reports a request in -- Cocoa's own, unshifted. Kept beside `bounds` on
-    /// purpose: the request is a window origin in that space, so measuring it
-    /// against a rectangle from anywhere else compares a point with a rectangle a
-    /// window-height away and names the wrong end of the pill.
-    work: rust_pill_shared::edge::MonitorRect,
-    /// The painted pill's size in that same space.
-    footprint: (f64, f64),
-    /// Where the painted pill's bottom-left corner sits, relative to the window
-    /// origin, **in the controller's space** -- not the view's.
-    ///
-    /// The controller works top-down from a window origin that has already been
-    /// shifted up by the window height, while the view is y-down from the window's
-    /// top. So the vertical component is `win_h - fy - ph`, not `fy`; a raw `fy`
-    /// names a point a window-height away and every vertical press is measured in
-    /// the wrong place.
-    ///
-    /// The controller reports a request as that window origin, so the pill's centre
-    /// is the origin plus this plus half the footprint -- not the origin plus half
-    /// the footprint, which describes a pill the clamp never bounded.
-    offset_in_drag_space: (f64, f64),
+    pressure: DragPressureGeometry,
     dragging: bool,
     settling: bool,
+}
+
+/// Inputs for screen-edge pressure in Cocoa's unshifted, bottom-up space.
+struct DragPressureGeometry {
+    work: rust_pill_shared::edge::MonitorRect,
+    offset: (f64, f64),
+    footprint: (f64, f64),
+}
+
+fn drag_pressure_geometry(
+    work: rust_pill_shared::edge::MonitorRect,
+    window_height: f64,
+    view_origin: (f64, f64),
+    footprint: (f64, f64),
+) -> DragPressureGeometry {
+    DragPressureGeometry {
+        work,
+        offset: (view_origin.0, window_height - view_origin.1 - footprint.1),
+        footprint,
+    }
+}
+
+impl DragPressureGeometry {
+    fn contact(
+        &self,
+        requested: (f64, f64),
+        edges: rust_pill_shared::edge::EdgeMask,
+    ) -> rust_pill_shared::boundary::EdgeContact {
+        rust_pill_shared::boundary::requested_edge_pressure_masked(
+            requested,
+            self.offset,
+            (self.footprint.0 / 2.0, self.footprint.1 / 2.0),
+            self.work,
+            edges,
+        )
+        .in_bottom_up_y()
+    }
 }
 
 /// Advance the shared drag controller and move the window to where it lands.
@@ -3578,16 +3576,9 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
     // Mirrored into the composer's y-up convention last: Cocoa's minimum y is the
     // floor, the arithmetic reads it as the top, so an unmapped contact named the
     // ceiling for a press into the floor and dented the wrong end of the pill.
-    state.drag_edge_contact.set(
-        rust_pill_shared::boundary::requested_edge_pressure_masked(
-            output.requested,
-            tick.offset_in_drag_space,
-            (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
-            tick.work,
-            tick.edges,
-        )
-        .in_bottom_up_y(),
-    );
+    state
+        .drag_edge_contact
+        .set(tick.pressure.contact(output.requested, tick.edges));
     unsafe { set_window_origin(window, NSPoint::new(output.x, output.y)) };
     if tick.settling && output.settled {
         persist_drag_position(state, window);
@@ -4588,29 +4579,23 @@ mod typing_geometry_tests {
         // anything: whatever the first one did, the second asserted the same thing.
         let gap = rust_pill_shared::edge::EDGE_REST_GAP;
         let at_rest = floor_min_y + gap;
-        let resting = rust_pill_shared::boundary::requested_edge_pressure(
-            (500.0, at_rest),
-            (fx, offset_y),
-            (pw / 2.0, ph / 2.0),
-            work,
-        );
+        let pressure = drag_pressure_geometry(work, win_h, (fx, fy), (pw, ph));
+        let resting = pressure.contact((500.0, at_rest), rust_pill_shared::edge::EdgeMask::ALL);
         assert_eq!(
-            resting.in_bottom_up_y().axes().1,
+            resting.axes().1,
             (0.0, 0),
             "a pill resting one gap inside the floor must not press it: {resting:?}"
         );
         let pressed = (500.0, floor_min_y);
-        let contact = rust_pill_shared::boundary::requested_edge_pressure(
-            pressed,
-            (fx, offset_y),
-            (pw / 2.0, ph / 2.0),
-            work,
-        );
+        let contact = pressure.contact(pressed, rust_pill_shared::edge::EdgeMask::ALL);
         assert_eq!(
-            contact.in_bottom_up_y().axes().1 .1,
+            contact.axes().1 .1,
             rust_pill_shared::boundary::PRESS_BOTTOM,
             "and a pill pushed onto the floor must press its bottom end: {contact:?}"
         );
+        let mut open_floor = rust_pill_shared::edge::EdgeMask::ALL;
+        open_floor.top = false; // Cocoa's minimum y is the floor.
+        assert_eq!(pressure.contact(pressed, open_floor).axes().1, (0.0, 0));
         let _ = win_w;
     }
 
