@@ -12,7 +12,66 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { movementStillAt, validateHeldDuration } from "./lib/harness.mjs";
+import {
+  claimLock,
+  dragSegments,
+  movementStillAt,
+  releaseInjectedButton,
+  validateHeldDuration,
+} from "./lib/harness.mjs";
+
+it("bounds gesture segments before injecting a press", () => {
+  assert.equal(dragSegments(undefined), 12);
+  assert.equal(dragSegments(1), 1);
+  assert.equal(dragSegments(200), 200);
+  for (const value of [0, 201, 1000000, Infinity, NaN, 1.5]) {
+    assert.throws(() => dragSegments(value), /drag.steps/);
+  }
+});
+
+it("retries failed button releases and refuses a quarantined display lock", () => {
+  const calls = [];
+  const attempt = (xdo, args, options) => {
+    calls.push([xdo, args, options]);
+    return { status: calls.length === 2 ? 0 : 1, stderr: "failed" };
+  };
+  const result = releaseInjectedButton(
+    { display: ":89", xdo: "xdotool", env: {} },
+    attempt,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][2].timeout, 2000);
+  let failures = 0;
+  const failed = releaseInjectedButton(
+    { display: ":89", xdo: "xdotool", env: {} },
+    () => {
+      failures += 1;
+      return { status: 1, stderr: "lost connection" };
+    },
+  );
+  assert.equal(failures, 3);
+  assert.match(failed.error, /:89.*lost connection/);
+  const dir = mkdtempSync(join(tmpdir(), "pill-lock-test-"));
+  try {
+    const lock = join(dir, "display.pid");
+    writeFileSync(lock, "QUARANTINED: button release failed");
+    assert.throws(
+      () =>
+        claimLock({
+          lock,
+          describe: "display :89",
+          fail: (message) => {
+            throw new Error(message);
+          },
+        }),
+      /quarantined/i,
+    );
+    assert.match(readFileSync(lock, "utf8"), /QUARANTINED/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("requires a measured movement-only press shorter than the hold-to-arm threshold", () => {
   const scenario = JSON.parse(
@@ -50,6 +109,24 @@ it("brackets the real button commands and stores the measured hold in the timeli
   const end = drag.indexOf("const heldMs = performance.now() - pressedAt");
   const check = drag.indexOf("validateHeldDuration(heldMs, drag.maxHeldMs)");
   assert.ok(start >= 0 && start < down && down < up && up < end && end < check);
+  assert.ok(drag.indexOf("heldButton = { display: DISPLAY, xdo }") < down);
+  assert.ok(drag.indexOf("dragSegments(drag.steps)") < down);
+  const reap = source.slice(
+    source.indexOf("const reap ="),
+    source.indexOf("// The button this process pressed"),
+  );
+  assert.ok(
+    reap.indexOf("releaseHeldButton()") < reap.indexOf('child.kill("SIGTERM")'),
+  );
+  assert.match(reap, /QUARANTINED: mouse button release failed/);
+  const release = source.slice(
+    source.indexOf("const releaseHeldButton ="),
+    source.indexOf("for (const [signal, code]"),
+  );
+  assert.match(
+    release,
+    /if \(!result\.ok\)[\s\S]*?return false;[\s\S]*?heldButton = null/,
+  );
   const step = source.slice(
     source.indexOf("const runStep ="),
     source.indexOf("/* ------------------------------- captions"),

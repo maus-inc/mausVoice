@@ -43,7 +43,9 @@ import {
   listBundled,
   positional,
   createLogger,
+  dragSegments,
   printDoctor,
+  releaseInjectedButton,
   probeTool,
   readOption,
   releaseArtifactDir,
@@ -727,6 +729,19 @@ const waitChildren = (pending) => {
 };
 
 const reap = () => {
+  // Release while a display we started is still alive. A failed release is
+  // quarantined before the lock can be reclaimed by another recording.
+  const released = releaseHeldButton();
+  if (!released && displayLock) {
+    try {
+      writeFileSync(
+        displayLock,
+        `QUARANTINED: mouse button release failed on ${DISPLAY}`,
+      );
+    } catch (error) {
+      say(`could not quarantine display ${DISPLAY}: ${error.message}`);
+    }
+  }
   const server = xvfb;
   for (const child of children) {
     try {
@@ -748,14 +763,13 @@ const reap = () => {
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
-  // Before the display is released: the button belongs to this display, and once the
-  // lock is gone another run can start against it.
-  releaseHeldButton();
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
-  releaseArtifactDir(displayLock, { log: say });
-  displayLock = null;
+  if (released) {
+    releaseArtifactDir(displayLock, { log: say });
+    displayLock = null;
+  }
 };
 
 // The button this process pressed and has not released yet, if any.
@@ -771,13 +785,19 @@ let heldButton = null;
 /// Release a press this process still owns. Synchronous on purpose: it runs inside a
 /// signal handler, where nothing after it is guaranteed to execute.
 const releaseHeldButton = () => {
-  if (!heldButton) return;
+  if (!heldButton) return true;
   const { display, xdo } = heldButton;
-  heldButton = null;
-  spawnSync(xdo, ["mouseup", "1"], {
+  const result = releaseInjectedButton({
+    display,
+    xdo,
     env: xEnv({ DISPLAY: display }),
-    encoding: "utf8",
   });
+  if (!result.ok) {
+    say(result.error);
+    return false;
+  }
+  heldButton = null;
+  return true;
 };
 
 for (const [signal, code] of [
@@ -1168,13 +1188,14 @@ const runDrag = async (drag) => {
   const moveMs = duration(drag.moveMs, 300, "moveMs");
   const dwellMs = duration(drag.dwellMs, 220, "dwellMs");
   const settleMs = duration(drag.settleMs, 900, "settleMs");
-  // The step count is the one that cannot be repaired by a default: a `NaN` here
-  // skips the travel loop entirely, so the drag presses, holds and releases at
-  // the starting point and records a gesture with no movement in it.
-  const steps = drag.steps === undefined ? 12 : Number(drag.steps);
-  if (!Number.isFinite(steps) || steps < 1)
-    fail("drag.steps must be at least one step");
-  const segments = Math.max(1, Math.round(steps));
+  // Validate before pressing: each segment is a synchronous subprocess while
+  // the button is down, so an unbounded count could leave it held indefinitely.
+  let segments;
+  try {
+    segments = dragSegments(drag.steps);
+  } catch (error) {
+    fail(error.message);
+  }
   // A failed command while the button is down cannot exit here: the gesture has
   // to be abandoned through the `finally`, or the pointer stays pressed after
   // the process is gone and every later run inherits a drag that never ended.
@@ -1184,9 +1205,10 @@ const runDrag = async (drag) => {
     const result = spawnSync(xdo, args, {
       env: xEnv({ DISPLAY }),
       encoding: "utf8",
+      timeout: 2000,
     });
     if (result.status !== 0) {
-      const message = `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`;
+      const message = `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || result.error?.message || `exit ${result.status}`}`;
       if (buttonDown) throw new Error(message);
       fail(message);
     }
@@ -1198,9 +1220,11 @@ const runDrag = async (drag) => {
   // Include both subprocess calls in the bound; this conservatively brackets the
   // time the X server could have held the button, rather than trusting sleep totals.
   const pressedAt = performance.now();
+  // A timed-out command may have delivered the press before it failed. Retain
+  // cleanup ownership before issuing it, not only after a successful exit.
+  heldButton = { display: DISPLAY, xdo };
   run("mousedown", "1");
   buttonDown = true;
-  heldButton = { display: DISPLAY, xdo };
   let gestureError = null;
   let travelAtWall;
   let releasedAtWall;

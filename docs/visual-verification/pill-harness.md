@@ -193,9 +193,14 @@ well as on the hold, so `pressHoldMs` only has to clear the 0.45s long press whe
 the step is testing hold-based arming: a step that travels further than 8px arms
 the drag on its own, which is what `pressHoldMs: 0` relies on. `dwellMs` is a
 stationary hold before release; it does not trigger positional motion. Release
-starts the settle. On failure the harness attempts to release the button and retries during
-exit if it still tracks a held button. A failed release command cannot confirm the
-button is up; a confirmed release or display shutdown is needed for that guarantee.
+starts the settle. `steps` defaults to 12 and must be an integer from 1 to 200;
+each step injects a separate pointer move. Durations may be zero.
+
+On failure the harness retries release up to three times before stopping its
+children. If it still cannot confirm release, it quarantines the display lock
+and refuses later recordings on that display. Release the button manually or
+reset the display, then remove the lock named in the error before retrying.
+A failed release command does not itself confirm that the button is up.
 
 A scenario that drives the pointer also wants `"cursor": true`. The capture is
 `x11grab`, whose `-draw_mouse` has to be on for the cursor to be in the frames at

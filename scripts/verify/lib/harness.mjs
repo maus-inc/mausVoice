@@ -174,7 +174,13 @@ export const claimLock = ({ lock, describe, fail }) => {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
+    const contents = readFileSync(lock, "utf8").trim();
+    if (contents.startsWith("QUARANTINED:")) {
+      fail(
+        `${describe} is quarantined: ${contents.slice(12).trim()}. Release the button or reset the display, then remove ${lock}.`,
+      );
+    }
+    const holder = Number(contents || "0");
     if (holder && holder !== process.pid && alive(holder)) {
       fail(
         `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
@@ -279,6 +285,41 @@ export const listBundled = ({ dir, noun, say, log, fail }) => {
     log(`    ${flow.description ?? flow.name}`);
   }
   log("");
+};
+
+// A scenario drives one synchronous subprocess per segment while the button is held.
+// Keep malformed or hostile input from extending that gesture without bound.
+export const dragSegments = (value) => {
+  const steps = value === undefined ? 12 : Number(value);
+  if (!Number.isInteger(steps) || steps < 1 || steps > 200) {
+    throw new Error("drag.steps must be an integer from 1 to 200");
+  }
+  return steps;
+};
+
+/** Retry release synchronously; do not assume a failed injection released the button. */
+export const releaseInjectedButton = (
+  { display, xdo, env },
+  run = spawnSync,
+) => {
+  let detail = "unknown failure";
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = run(xdo, ["mouseup", "1"], {
+      env,
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    if (result.status === 0) return { ok: true };
+    detail = (
+      result.stderr ||
+      result.error?.message ||
+      `exit ${result.status}`
+    ).slice(0, 200);
+  }
+  return {
+    ok: false,
+    error: `display ${display}: mouseup failed after 3 attempts: ${detail}`,
+  };
 };
 
 /** Fail closed when a movement-only gesture lasted long enough to arm by holding. */
