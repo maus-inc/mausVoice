@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { INITIAL_APP_STATE } from "../../state/app.state";
@@ -72,7 +80,7 @@ ensureUiHarness();
 describe("AiModels page generative-provider tip action", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot> | null = null;
-  let focusSetting: ReturnType<typeof vi.fn>;
+  let focusSetting: Mock<(key: string) => void>;
   /** jsdom does not run rAF, so queued frames are driven explicitly. */
   let frames: Array<FrameRequestCallback>;
 
@@ -91,7 +99,7 @@ describe("AiModels page generative-provider tip action", () => {
     vi.stubGlobal("cancelAnimationFrame", (handle: number) => {
       frames[handle - 1] = () => undefined;
     });
-    focusSetting = vi.fn();
+    focusSetting = vi.fn<(key: string) => void>();
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     container = document.createElement("div");
     document.body.appendChild(container);

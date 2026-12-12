@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { MAX_RETRY_AFTER_MS } from "@maus-inc/utilities";
+import type { CustomFetch } from "./types";
 import { assemblyaiTranscribeAudio } from "./assemblyai.utils";
 
 /**
@@ -19,7 +20,7 @@ const jsonResponse = (
 /** A 429 for the first `rateLimited` attempts, then the usual happy path. */
 const rateLimitedFetch = (headers: Record<string, string>, rateLimited = 1) => {
   let seen = 0;
-  return vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+  return vi.fn<CustomFetch>((url, init) => {
     const path = String(url);
     if (path.endsWith("/upload")) {
       seen += 1;
@@ -41,7 +42,7 @@ const rateLimitedFetch = (headers: Record<string, string>, rateLimited = 1) => {
   });
 };
 
-const transcribe = (customFetch: ReturnType<typeof vi.fn>) =>
+const transcribe = (customFetch: Mock<CustomFetch>) =>
   assemblyaiTranscribeAudio({
     apiKey: "key",
     blob: new Uint8Array([1, 2]).buffer,
