@@ -13,6 +13,7 @@ import {
   accent,
   chalkSolid,
   darkInk,
+  darkSwitchThumbInk,
   highlight,
   ink,
   inkSolid,
@@ -178,7 +179,7 @@ export const theme = createTheme({
     light: {
       palette: {
         primary: { main: inkSolid.base },
-        secondary: { main: "#4A443C" },
+        secondary: { main: "#484A4F" },
         text: text.light,
         divider: ink(0.08),
 
@@ -569,7 +570,7 @@ export const theme = createTheme({
           },
           ...theme.applyStyles("dark", {
             "&.Mui-checked:not(.Mui-disabled)": {
-              color: inkSolid.base,
+              color: darkSwitchThumbInk,
               "& + .MuiSwitch-track": {
                 backgroundColor: chalkSolid.base,
                 opacity: 1,

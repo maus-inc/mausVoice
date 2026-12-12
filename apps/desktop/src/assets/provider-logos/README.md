@@ -69,7 +69,7 @@ That leaves three kinds of mark, and one rule each:
    the 3:1 contrast floor for a non-text graphic on both app surfaces.
 2. **Ink marks** (`assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`,
    `xai`) are published as a single colour with no brand chrome. They are drawn
-   in `currentColor` and inherit the surrounding text ink — near-black on cream,
+   in `currentColor` and inherit the surrounding text ink — near-black on white,
    off-white on onyx — which is exactly the "positive / reversed" pair each of
    these brands publishes. AssemblyAI is here because its mark is published in
    black or white only: the indigo two-tone rendering that circulates is not the
@@ -79,24 +79,24 @@ That leaves three kinds of mark, and one rule each:
    - **Gladia** publishes its mark on a navy tile. The tile is background, not
      mark, so it is dropped: `gladia.svg` is the mark in the tile's own navy for
      light surfaces, and `gladia-dark.svg` is the same mark in white for the
-     onyx one. Both are transparent. Navy measures 16.79:1 on cream and 1.04:1
+     onyx one. Both are transparent. Navy measures 17.34:1 on white and 1.04:1
      on onyx, which is why the white rendering is not optional.
-   - **OpenRouter** publishes one violet mark (`#7624f4`): 6.11:1 on cream,
+   - **OpenRouter** publishes one violet mark (`#7624f4`): 6.31:1 on white,
      2.87:1 on onyx. The onyx surface gets the same silhouette in
      `currentColor`, which is the mono rendering the brand also publishes.
 
-Measured on the app's own surfaces, not on pure black or white:
+Measured on the app's own surfaces:
 
-| Mark       | Fill      | Cream `#FDFBF8` | Onyx `#161617`   |
+| Mark       | Fill      | White `#FFFFFF` | Onyx `#161617`   |
 | ---------- | --------- | --------------- | ---------------- |
-| Azure      | `#0089D6` | 3.66            | 4.78             |
-| Cerebras   | `#f15a29` | 3.26            | 5.37             |
-| Claude     | `#d97757` | 3.02            | 5.79             |
-| DeepSeek   | `#4d6bfe` | 4.19            | 4.18             |
-| Gemini     | `#3186FF` | 3.40            | 5.15             |
-| Groq       | `#F55036` | 3.34            | 5.24             |
-| OpenRouter | `#7624f4` | 6.11            | **2.87** → mono  |
-| Gladia     | `#141A2A` | 16.79           | **1.04** → white |
+| Azure      | `#0089D6` | 3.78            | 4.78             |
+| Cerebras   | `#f15a29` | 3.37            | 5.37             |
+| Claude     | `#d97757` | 3.12            | 5.79             |
+| DeepSeek   | `#4d6bfe` | 4.33            | 4.18             |
+| Gemini     | `#3186FF` | 3.51            | 5.15             |
+| Groq       | `#F55036` | 3.45            | 5.24             |
+| OpenRouter | `#7624f4` | 6.31            | **2.87** → mono  |
+| Gladia     | `#141A2A` | 17.34           | **1.04** → white |
 
 `ProviderLogo.test.tsx` recomputes every one of these from the artwork, so a
 re-export that dulls a fill fails the suite instead of shipping.

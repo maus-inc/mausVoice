@@ -42,7 +42,7 @@ export const ColorDemo = () => {
   const dark = (mode === "system" ? systemMode : mode) === "dark";
   return (
     <>
-      <DemoSection title="Surface ladder — light (cream paper)">
+      <DemoSection title="Surface ladder — light (silver-white)">
         <Row>
           {(Object.entries(surfaces.light) as [string, string][]).map(
             ([tier, hex]) => (

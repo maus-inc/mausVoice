@@ -24,30 +24,30 @@ const SPECS = [
     `# Color · surface ladder & accents (\`color\`)
 
 - Status: **reused** — rendered from \`${D}/styles/palette.ts\` + \`${D}/theme.ts\` colorSchemes.
-- Source of truth: \`${D}/styles/palette.ts\`, \`${D}/theme.ts\` (colorSchemes), \`${D}/mui.d.ts\` (level0–3, blue/blueHover/blueActive/onBlue).
+- Source of truth: \`${D}/styles/palette.ts\`, \`${D}/theme.ts\` (colorSchemes), \`${D}/mui.d.ts\` (level0–3, chrome/chromeHover/chromeActive/onChrome).
 - Used in: every themed surface (global).
 
 ## Purpose
-The 4-tier surface ladder plus the single blue accent. Light is warm cream paper; dark is neutral onyx. Elevation reads from luminance + hairlines, never pure black/white.
+The 4-tier surface ladder and silver/ink accent. Light uses silver-white surfaces; dark stays neutral onyx. Elevation reads from luminance and hairlines.
 
 ## Visual tokens
 | Token | Light | Dark |
 | --- | --- | --- |
-| level0 (canvas) | \`#F5F2ED\` | \`#0C0C0D\` |
-| level1 (surface) | \`#FDFBF8\` | \`#161617\` |
-| level2 (raised) | \`#ECE8E1\` | \`#1F1F21\` |
-| level3 (elevated) | \`#E0DBD2\` | \`#2A2A2C\` |
-| primary.main (CTA) | \`#1A1712\` inkSolid.base | \`#FFFFFF\` chalkSolid.base |
-| blue / hover / active | \`#1b8af8\` / \`#1a7cd4\` / \`#166bbf\` | \`#3198ff\` / \`#2787e6\` / \`#1f76cc\` |
-| text primary/secondary/disabled | \`#1A1712\` / ink(.62) / ink(.36) | \`rgb(242,241,238)\` / onDark(.64) / onDark(.38) |
+| level0 (canvas) | \`#F3F4F6\` | \`#0C0C0D\` |
+| level1 (surface) | \`#FFFFFF\` | \`#161617\` |
+| level2 (raised) | \`#E9EBEE\` | \`#1F1F21\` |
+| level3 (elevated) | \`#DADDE1\` | \`#2A2A2C\` |
+| primary.main (CTA) | \`#1C1D20\` inkSolid.base | \`#FFFFFF\` chalkSolid.base |
+| chrome accent | \`#444850\` | \`#C4C0B8\` |
+| text primary/secondary/disabled | \`#1C1D20\` / ink(.66) / ink(.36) | \`rgb(242,241,238)\` / onDark(.64) / onDark(.38) |
 | divider | ink(.08) | highlight(.08) |
-| inkSolid raised/pressed | \`#282420\` / \`#100E0B\` | — |
+| inkSolid raised/pressed | \`#2A2C30\` / \`#111214\` | — |
 | chalkSolid raised/pressed | — | \`#F2F0EC\` / \`#FFFFFF\` |
 
 \`surfaceAlpha(hex, α)\` builds translucent chrome from the same hex so faces never drift. \`gold\` is reward-only (inactive); \`red\` destructive-only.
 
 ## Motion
-Body background-color transitions 220ms easeOut on scheme change (\`theme.ts\` MuiCssBaseline).
+Explicit user choices crossfade through the scoped theme transition. Startup and system changes snap; reduced motion disables the transition.
 
 ## States
 Light / dark / system (via \`useColorScheme\`, storage key \`mui-mode\`).
@@ -56,7 +56,7 @@ Light / dark / system (via \`useColorScheme\`, storage key \`mui-mode\`).
 Status vocabulary must be semantic, never color-only (DESIGN.md). Text ramps keep contrast without pure black/white extremes.
 
 ## Live-spec mapping
-Each ladder/accent field targets the MUI CSS variable (\`--app-palette-*\`) scheme-scoped — edits recolor every themed instance site-wide. To persist: edit \`styles/palette.ts\` (ladder/ink/accent) or \`theme.ts\` (blueHover/blueActive), affecting every file in the app.
+Each ladder/accent field targets the MUI CSS variable (\`--app-palette-*\`) scheme-scoped — edits recolor every themed instance site-wide. To persist: edit \`styles/palette.ts\` (ladder/ink/accent) or \`theme.ts\` (chromeHover/chromeActive), affecting every file in the app.
 `,
   ],
   [
@@ -107,9 +107,9 @@ Shape radius field is live (derived theme). Family/scale edits are patch-only: e
 Machined-keycap treatment: 2px inner top emboss + multi-stop soft drop. Borders (1px translucent hairlines) separate faces; shadows only on layered/floating surfaces.
 
 ## Visual tokens
-- \`premiumSurface.{light,dark}.{rest,hover,active,selected}\` — same stop geometry both schemes, mode-tuned alphas (light tinted with warm ink, dark neutral black). Light rest: inset white .42/.14 + drops ink .1/.12/.1; hover .58/.2 + .12/.16/.13; active inner ink .07 + white .18 + contact; selected .18/.06 + .2/.26. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
+- \`premiumSurface.{light,dark}.{rest,hover,active,selected}\` — same stop geometry both schemes, mode-tuned alphas (light neutral ink, dark black). Light rest: inset white .28/.08 + drops ink .06/.06/.035; hover .4/.12 + .08/.09/.06; active inner ink .06 + white .18 + contact; selected .18/.06 + .12/.14. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
 - \`accentSurface\`: same emboss, accent-tinted drop \`rgba(accent, .35)\` 0 6px 16px.
-- \`titleBarShadow\`: inset bottom rim + one soft drop (light \`white .3 / ink .14\`; dark \`white .04 / black .35\`).
+- \`titleBarShadow\`: one inset bottom rim, with no drop (light \`white .5\`; dark \`white .07\`).
 - \`hairline\`: \`1px solid ink(α)\` / \`highlight(α)\`, default α .06 (call sites use .04–.08).
 
 ## Motion
@@ -188,13 +188,13 @@ Patch-only (choreography lives in the component). Persist: edit \`AnimateIn.tsx\
 - Used in: every MUI Button app-wide (dialog actions, forms, onboarding, settings).
 
 ## Purpose
-Primary actions. contained = main CTA (ink/white); text = quiet; flat = machined surface; blue = the single accent CTA.
+Primary actions. contained = main CTA (ink/white); text = quiet; flat = machined surface; chrome = the silver accent CTA.
 
 ## Visual tokens
-Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · elevation off. contained: ink base/\`#FDFBF8\` text (light), white/\`#0C0C0D\` (dark); flat: level1→2→3; blue: blue/blueHover/blueActive + onBlue text + accentSurface. Hover: contained/flat lift −1px + hover shadow; text hovers level2, actives level3.
+Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · elevation off. contained: ink base/\`#FFFFFF\` text (light), white/\`#0C0C0D\` (dark); flat: level1→2→3; chrome: chrome/chromeHover/chromeActive + onChrome text + accentSurface. Hover: contained/flat lift −1px + hover shadow; text hovers level2, actives level3.
 
 ## Motion
-Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat/blue press scale(0.98) + active shadow. No input blocking; hover responds on pointerenter.
+Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat/chrome press scale(0.98) + active shadow. No input blocking; hover responds on pointerenter.
 
 ## States
 default / hover / focus-visible (global 2px brand ring, offset 2) / active / disabled (MUI) / loading (app pattern: disabled + spinner + label swap).
@@ -863,16 +863,16 @@ compatible — have no verifiable published mark and render nothing.
 Colour marks clear the 3:1 floor for a non-text graphic on the surface they are
 drawn on, measured by \`ProviderLogo.test.tsx\`:
 
-| Mark | Fill | Cream \`#FDFBF8\` | Onyx \`#161617\` |
+| Mark | Fill | White \`#FFFFFF\` | Onyx \`#161617\` |
 | --- | --- | --- | --- |
-| Azure | \`#0089D6\` | 3.66 | 4.78 |
-| Cerebras | \`#f15a29\` | 3.26 | 5.37 |
-| Claude | \`#d97757\` | 3.02 | 5.79 |
-| DeepSeek | \`#4d6bfe\` | 4.19 | 4.18 |
-| Gemini | \`#3186FF\` | 3.40 | 5.15 |
-| Groq | \`#F55036\` | 3.34 | 5.24 |
-| OpenRouter | \`#7624f4\` | 6.11 | 2.87 → onyx uses the mono mark |
-| Gladia | \`#141A2A\` | 16.79 | 1.04 → onyx uses the white mark |
+| Azure | \`#0089D6\` | 3.78 | 4.78 |
+| Cerebras | \`#f15a29\` | 3.37 | 5.37 |
+| Claude | \`#d97757\` | 3.12 | 5.79 |
+| DeepSeek | \`#4d6bfe\` | 4.33 | 4.18 |
+| Gemini | \`#3186FF\` | 3.51 | 5.15 |
+| Groq | \`#F55036\` | 3.45 | 5.24 |
+| OpenRouter | \`#7624f4\` | 6.31 | 2.87 → onyx uses the mono mark |
+| Gladia | \`#141A2A\` | 17.34 | 1.04 → onyx uses the white mark |
 
 ## Sizes
 12px (default) and 13px (crisp preset and automatic optical step for wide or

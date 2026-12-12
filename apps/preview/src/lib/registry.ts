@@ -227,7 +227,7 @@ export const REGISTRY: RegistryEntry[] = [
         key: "level0-light",
         label: "Level 0 · light (canvas)",
         type: "color",
-        default: "#F5F2ED",
+        default: "#F3F4F6",
         target: { kind: "palette", scheme: "light", token: "level0" },
         mapsTo: `${D}styles/palette.ts → surfaces.light.level0`,
       },
@@ -235,7 +235,7 @@ export const REGISTRY: RegistryEntry[] = [
         key: "level1-light",
         label: "Level 1 · light (surface)",
         type: "color",
-        default: "#FDFBF8",
+        default: "#FFFFFF",
         target: { kind: "palette", scheme: "light", token: "level1" },
         mapsTo: `${D}styles/palette.ts → surfaces.light.level1`,
       },
@@ -243,7 +243,7 @@ export const REGISTRY: RegistryEntry[] = [
         key: "level2-light",
         label: "Level 2 · light (raised)",
         type: "color",
-        default: "#ECE8E1",
+        default: "#E9EBEE",
         target: { kind: "palette", scheme: "light", token: "level2" },
         mapsTo: `${D}styles/palette.ts → surfaces.light.level2`,
       },
@@ -251,7 +251,7 @@ export const REGISTRY: RegistryEntry[] = [
         key: "level3-light",
         label: "Level 3 · light (elevated)",
         type: "color",
-        default: "#E0DBD2",
+        default: "#DADDE1",
         target: { kind: "palette", scheme: "light", token: "level3" },
         mapsTo: `${D}styles/palette.ts → surfaces.light.level3`,
       },
@@ -289,7 +289,7 @@ export const REGISTRY: RegistryEntry[] = [
       },
       {
         // The palette deliberately has no hue-blue: `accent` is a silver/ink chrome accent
-        // ("never hue-blue", palette.ts:99) and `accent.light.main` is #6B6760, not a blue.
+        // ("never hue-blue", palette.ts:99) and `accent.light.main` is #444850, not a blue.
         // These six demo swatches keep their blue so the preview has something to show, but
         // they no longer claim to mirror a desktop token that does not exist -- an earlier
         // version cited `palette.ts -> accent.light.main (#1b8af8ff)` and `theme.ts ->
@@ -315,7 +315,7 @@ export const REGISTRY: RegistryEntry[] = [
         type: "color",
         default: "#1b8af8",
         target: { kind: "palette", scheme: "light", token: "chrome" },
-        mapsTo: `${D}styles/palette.ts → accent.light.main (#6B6760, silver — NOT this swatch)`,
+        mapsTo: `${D}styles/palette.ts → accent.light.main (#444850, silver — NOT this swatch)`,
       },
       {
         key: "blue-dark",
@@ -331,7 +331,7 @@ export const REGISTRY: RegistryEntry[] = [
         type: "color",
         default: "#1a7cd4",
         target: { kind: "palette", scheme: "light", token: "chromeHover" },
-        mapsTo: `${D}styles/palette.ts → accent.light.main (#6B6760, silver — NOT this swatch)`,
+        mapsTo: `${D}styles/palette.ts → accent.light.main (#444850, silver — NOT this swatch)`,
       },
       {
         key: "blue-hover-dark",
@@ -347,7 +347,7 @@ export const REGISTRY: RegistryEntry[] = [
         type: "color",
         default: "#166bbf",
         target: { kind: "palette", scheme: "light", token: "chromeActive" },
-        mapsTo: `${D}styles/palette.ts → accent.light.main (#6B6760, silver — NOT this swatch)`,
+        mapsTo: `${D}styles/palette.ts → accent.light.main (#444850, silver — NOT this swatch)`,
       },
       {
         key: "blue-active-dark",
@@ -431,7 +431,7 @@ export const REGISTRY: RegistryEntry[] = [
           line: "hairline()",
         },
         mapsTo: `${D}styles/shadows.ts → hairline.light/dark(alpha) — baked into component borders; patch-only`,
-        patch: `hairline.light(0.06) // → 1px solid rgba(26, 23, 18, 0.06)`,
+        patch: `hairline.light(0.06) // → 1px solid rgba(28, 29, 32, 0.06)`,
       },
     ],
   },
