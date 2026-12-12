@@ -124,11 +124,11 @@ branch does not change them.
 1. Protect `main` and `arena/0.1.6-consolidation`: require a pull request, one
    approving review, CODEOWNERS review, up-to-date branches, and the
    always-running checks `Secret Scan`, `Fallow`, `Dependency Review`,
-   `Verify Vendored Skills`, `Full-diff coding standards review`, and `Body and
-   visual evidence`. Disable force pushes and branch deletion. Do not grant
-   administrators an unconditional bypass. Do not make a path-filtered workflow
-   (`Build Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop
-   Integration`, `Test Docs`) a required check on its own: a change outside its
+   `Full-diff coding standards review`, and `Body and visual evidence`. Disable
+   force pushes and branch deletion. Do not grant administrators an
+   unconditional bypass. Do not make a path-filtered workflow (`Build Desktop`,
+   `Lint Desktop`, `Test Desktop Unit`, `Test Desktop Integration`, `Test Docs`,
+   `Verify Vendored Skills`) a required check on its own: a change outside its
    paths leaves it pending and blocks the pull request. Either keep those as
    advisory or add one always-running aggregator job that reports their
    conditional result.
