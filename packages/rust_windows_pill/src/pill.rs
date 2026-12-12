@@ -979,8 +979,9 @@ fn on_anim_tick(hwnd: HWND) {
     if !drain_messages(hwnd) {
         return;
     }
-    let dt = frame_delta();
-    advance_frame(hwnd, dt);
+    let elapsed = frame_elapsed();
+    let dt = rust_pill_shared::spring::animation_frame_dt(elapsed);
+    advance_frame(hwnd, dt, elapsed);
     paint_frame(hwnd);
 }
 
@@ -1008,24 +1009,21 @@ fn drain_messages(hwnd: HWND) -> bool {
     true
 }
 
-/// The `dt` this frame gets, clamped so a stall cannot jump the springs.
-///
-/// The first tick of a session has no previous sample, so it takes a nominal
-/// frame rather than the duration since boot.
-fn frame_delta() -> f64 {
+/// Actual elapsed frame time; animation callers clamp it separately.
+fn frame_elapsed() -> f64 {
     let now = Instant::now();
     LAST_TICK.with(|cell| {
         let prev = cell.get();
         cell.set(Some(now));
         match prev {
-            Some(prev) => now.duration_since(prev).as_secs_f64().clamp(0.001, 0.05),
+            Some(prev) => now.duration_since(prev).as_secs_f64(),
             None => 1.0 / 60.0,
         }
     })
 }
 
 /// Everything a frame advances before it paints.
-fn advance_frame(hwnd: HWND, dt: f64) {
+fn advance_frame(hwnd: HWND, dt: f64, elapsed: f64) {
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
             // Safety net: if the button was released without us receiving the
@@ -1046,7 +1044,7 @@ fn advance_frame(hwnd: HWND, dt: f64) {
             tick_drag_frame(hwnd, state, dt);
             tick(state, dt);
             tick_selector_placement(hwnd, state, dt);
-            tick_crossing(hwnd, state, dt);
+            tick_crossing(hwnd, state, dt, elapsed);
             update_visibility(hwnd, state);
         }
     });
@@ -3573,7 +3571,7 @@ fn monitor_work_area_at(x: f64, y: f64) -> Option<rust_pill_shared::edge::Monito
 /// the monitor under the pill center. The transparent canvas may straddle a
 /// boundary the pill itself has not crossed, so the window monitor is not
 /// enough. A reduced-motion trigger arms the border flash instead.
-fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
+fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64, elapsed: f64) {
     let (rect, _) = current_pill_geometry(hwnd);
     let (offset, size) = live_pill_footprint(state);
     let (cx, cy) = visible_pill_centre((rect.x, rect.y), (offset, size));
@@ -3805,7 +3803,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     state.boundary.borrow().note_travel(
         pill_rect.x + pill_rect.width / 2.0,
         pill_rect.y + pill_rect.height / 2.0,
-        dt,
+        elapsed,
     );
     state
         .boundary

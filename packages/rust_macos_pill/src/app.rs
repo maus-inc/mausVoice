@@ -1210,16 +1210,13 @@ fn perform_tick() {
         let borrow = cell.borrow();
         let Some(ctx) = borrow.as_ref() else { return };
 
-        // Measured delta time, bounded after stalls; sampled curves can differ
-        // with frame timing, especially when the bound is reached.
+        // Keep the real elapsed time for travel staleness; cap the separate
+        // animation step so a stall cannot jump the springs.
         let now = drag_now();
         let prev = ctx.last_tick_time.get();
         ctx.last_tick_time.set(now);
-        let dt = if prev == 0.0 {
-            1.0 / 60.0
-        } else {
-            (now - prev).clamp(0.001, 0.05)
-        };
+        let elapsed = if prev == 0.0 { 1.0 / 60.0 } else { now - prev };
+        let dt = rust_pill_shared::spring::animation_frame_dt(elapsed);
 
         // Process IPC messages
         let rx = ctx.receiver.borrow();
@@ -1233,7 +1230,7 @@ fn perform_tick() {
             return;
         }
 
-        finish_frame(ctx, dt, now);
+        finish_frame(ctx, dt, elapsed, now);
     });
 }
 
@@ -1596,7 +1593,7 @@ fn quit_app(ctx: &AppContext) {
 }
 
 /// Advances hover, animation, entry visibility and layout, then requests a redraw.
-fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
+fn finish_frame(ctx: &AppContext, dt: f64, elapsed: f64, now: f64) {
     // A mouseUp can be missed (another app steals the event, the session
     // locks). Poll the real button state so a released button can never
     // leave hover pinned open — the same backstop the Windows pill uses.
@@ -1668,7 +1665,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
     // Reposition window: follow cursor when dragging, auto-center otherwise
     reposition_window(ctx.window, &ctx.state, dt, now);
     // Reset/rehome must finish before the detector seeds its next sample.
-    tick_spatial_feedback(ctx.window, &ctx.state, dt, now);
+    tick_spatial_feedback(ctx.window, &ctx.state, dt, elapsed, now);
 
     // Request a redraw only when the frame has something new to show. The display
     // link ticks at the refresh rate, so asking every time repainted a resting pill
@@ -2465,7 +2462,7 @@ unsafe fn window_bounds(dict: id) -> Option<CGRect> {
     Some(rect)
 }
 
-fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
+fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, now: f64) {
     // Monitor crossing from the pill center: deformation is paint-only, so
     // hit regions and saved positions never see it. A reduced-motion trigger
     // arms the border flash instead.
@@ -2682,10 +2679,10 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             edge,
         ));
     // How far the pill travelled this frame, with the frame's dt, so the silhouette can
-    // lean into the move. Skipped when the geometry walk above did not run, which is the
-    // case where there is no honest origin to measure from.
+    // lean into the move. Use actual elapsed time so a stalled sample is discarded,
+    // while the springs below keep the bounded animation step.
     if let Some((tx, ty)) = travelled_from {
-        state.boundary.borrow().note_travel(tx, ty, dt);
+        state.boundary.borrow().note_travel(tx, ty, elapsed);
     }
     // The frame gate observes the rig's pending paint and animation state after
     // this step; the draw callback records the pose it actually rendered.

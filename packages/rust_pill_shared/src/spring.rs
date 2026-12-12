@@ -44,6 +44,12 @@ const SNAP_01_VEL: f64 = 0.5;
 const SNAP_PX_POS: f64 = 0.5;
 const SNAP_PX_STEP: f64 = 0.5;
 
+/// Bound the animation step without altering the elapsed time used for motion samples.
+/// Native frame clocks keep the original elapsed duration for stall detection.
+pub fn animation_frame_dt(elapsed: f64) -> f64 {
+    elapsed.clamp(0.001, MAX_DT)
+}
+
 /// Sanitizes a caller-supplied frame step: non-finite becomes zero (hold
 /// position), the rest clamps to [`MAX_DT`].
 fn clamp_dt(dt: f64) -> f64 {
@@ -194,6 +200,13 @@ mod tests {
     use super::*;
 
     const STIFFNESS: f64 = 200.0;
+
+    #[test]
+    fn native_frame_animation_step_remains_bounded() {
+        assert_eq!(animation_frame_dt(0.0), 0.001);
+        assert_eq!(animation_frame_dt(1.0 / 60.0), 1.0 / 60.0);
+        assert_eq!(animation_frame_dt(1.0), 0.05);
+    }
 
     #[test]
     fn non_positive_or_unknown_time_never_snaps_near_target_state() {

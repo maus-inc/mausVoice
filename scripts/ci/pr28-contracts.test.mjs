@@ -6159,8 +6159,8 @@ describe("native gesture adapter contracts", () => {
     // a Wayland drag never leaned at all while the pill visibly moved. The drag's own
     // draw offset is the only measurement of that travel the backend has, so it stands
     // in when the root position is not finite. What is pinned here is that the call
-    // still happens on the frame path with the frame's `dt`.
-    assert.match(source.gtkPill, /note_travel\(lean_x, lean_y, dt\)/);
+    // still happens on the frame path with the measured elapsed time.
+    assert.match(source.gtkPill, /note_travel\(lean_x, lean_y, elapsed\)/);
     assert.match(
       source.gtkPill,
       /let \(lean_x, lean_y\) = if cx\.is_finite\(\) && cy\.is_finite\(\) \{[\s\S]{0,200}?drag_draw_offset_x\.get\(\)/,
@@ -6179,6 +6179,46 @@ describe("native gesture adapter contracts", () => {
       source.macApp,
       /Some\(\(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\)\)/,
       "macApp: the lean must be measured from the pill's centre, not its corner",
+    );
+  });
+
+  it("samples native lean with real elapsed time, not the capped spring step", () => {
+    // A one-second pause followed by 30px of displacement is a stale sample,
+    // not 600px/s of travel. All three animation clocks used to clamp the
+    // elapsed time to 50ms before handing it to the 250ms sample guard.
+    const gtkFrame = codeOf("gtkPill", "fn frame_tick(");
+    assert.match(gtkFrame, /let elapsed = frame_elapsed\(\)/);
+    assert.match(gtkFrame, /animation_frame_dt\(elapsed\)/);
+    assert.match(gtkFrame, /tick_crossing_frame\([^;]*dt_tick, elapsed,/);
+    assert.match(
+      codeOf("gtkPill", "fn tick_crossing_frame("),
+      /note_travel\(lean_x, lean_y, elapsed\)/,
+    );
+
+    const winFrame = codeOf("windowsPill", "fn on_anim_tick(");
+    assert.match(winFrame, /let elapsed = frame_elapsed\(\)/);
+    assert.match(winFrame, /animation_frame_dt\(elapsed\)/);
+    assert.match(winFrame, /advance_frame\(hwnd, dt, elapsed\)/);
+    assert.match(
+      codeOf("windowsPill", "fn advance_frame("),
+      /tick_crossing\(hwnd, state, dt, elapsed\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn tick_crossing("),
+      /note_travel\([^;]*elapsed,?\s*\)/,
+    );
+
+    const macTick = codeOf("macApp", "fn perform_tick(");
+    assert.match(macTick, /let elapsed = if prev == 0\.0/);
+    assert.match(macTick, /animation_frame_dt\(elapsed\)/);
+    assert.match(macTick, /finish_frame\(ctx, dt, elapsed, now\)/);
+    assert.match(
+      codeOf("macApp", "fn finish_frame("),
+      /tick_spatial_feedback\(ctx\.window, &ctx\.state, dt, elapsed, now\)/,
+    );
+    assert.match(
+      codeOf("macApp", "fn tick_spatial_feedback("),
+      /note_travel\(tx, ty, elapsed\)/,
     );
   });
 

@@ -208,3 +208,19 @@ tests passed. The actual `scripts/check-bindings.sh` generator completed without
 diff at `f1859ef3` using the vendored toolchain and LLD after the standard linker
 exceeded the sandbox's memory limit. The workspace test at that head also passed
 all five tasks, with 5,660 desktop tests passed and 54 skipped.
+
+The base later advanced to `066e41abd5928162dc0c273f248f37e4f0a0e784` and
+was merged locally as `52d7893f`. Its trusted Gitleaks policy still reports 111
+branch-history findings; the private credential-owner and other adjudication work
+above remains open. CI scripts passed 954 tests after that merge.
+
+A subsequent timing audit found that all three native adapters capped elapsed time
+to 50 ms before passing it to a 250 ms travel-staleness guard. A stalled frame
+could consequently be read as a fast movement. The adapters now retain actual
+elapsed time for the travel sample while keeping the bounded step for animation.
+A shared behavioral test rejects the old capped sample, and adapter source
+contracts pin the elapsed-time wiring. Locally, shared tests passed 721 plus five
+allocation tests, GTK passed 126 tests under Xvfb, all four shared/GTK/Windows
+MSVC/macOS arm64 all-target Clippy checks passed, and CI scripts passed 955 tests.
+The Windows and macOS checks are cross-compilation, not native stall tests; the
+other outstanding review, security, and final-head CI gates remain open.

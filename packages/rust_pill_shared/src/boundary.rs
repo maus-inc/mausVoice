@@ -5732,6 +5732,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_stalled_native_frame_cannot_invent_a_lean() {
+        let mut rig = BoundaryRig::default();
+        rig.note_travel(0.0, 0.0, 1.0 / 60.0);
+        let elapsed = 1.0;
+        let animation_dt = crate::spring::animation_frame_dt(elapsed);
+        assert_eq!(animation_dt, 0.05, "spring integration stays bounded");
+        // The pill moved 30px across a one-second pause. The sample is stale;
+        // dividing by the bounded animation step would invent 600px/s of lean.
+        rig.note_travel(30.0, 0.0, elapsed);
+        for _ in 0..60 {
+            rig.advance(RENDERER_STIFFNESS, animation_dt, false);
+        }
+        assert_eq!(rig.lean(), (0.0, 0.0), "a stall invented motion");
+        // Sampling resumes from the new location rather than losing the next drag.
+        rig.note_travel(50.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 6);
+        assert!(rig.lean().0 > 0.3, "fresh movement must still lean");
+    }
+
     /// An unusable travel sample clears the lean rather than holding the last one.
     #[test]
     fn a_broken_travel_sample_does_not_leave_a_stale_lean() {

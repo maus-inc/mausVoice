@@ -570,10 +570,10 @@ fn frame_tick(
     if backend_tick == Backend::X11 {
         poll_display_layout(win_tick, state_tick);
     }
-    // One measured step for the whole frame: the transition springs and
-    // the drag controller share it, so a long frame slows everything
-    // together instead of each measuring a different slice.
-    let dt_tick = frame_dt();
+    // Springs and drag share a bounded step; travel gets the real elapsed
+    // duration so it can discard a stalled frame instead of inventing speed.
+    let elapsed = frame_elapsed();
+    let dt_tick = rust_pill_shared::spring::animation_frame_dt(elapsed);
     let was_pending = state_tick.long_press_active.get();
     tick(state_tick, dt_tick);
     if cancelled_hold_needs_cursor_reset(was_pending, state_tick) {
@@ -596,7 +596,13 @@ fn frame_tick(
     }
     tick_hover_frame(state_tick);
     tick_selector_placement(win_tick, state_tick, dt_tick);
-    tick_crossing_frame(win_tick, state_tick, dt_tick, state_tick.dragging.get());
+    tick_crossing_frame(
+        win_tick,
+        state_tick,
+        dt_tick,
+        elapsed,
+        state_tick.dragging.get(),
+    );
 
     // Show/hide entry for typing mode
     let is_typing = state_tick.is_typing();
@@ -2314,15 +2320,14 @@ thread_local! {
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// Measured frame step shared by the transition springs and the drag
-/// motion, clamped like the other pills so a stall cannot explode a spring.
-fn frame_dt() -> f64 {
+/// Actual elapsed frame time; animation callers clamp it separately.
+fn frame_elapsed() -> f64 {
     let now = Instant::now();
     LAST_FRAME.with(|c| {
         let prev = c.get();
         c.set(Some(now));
         match prev {
-            Some(p) => now.duration_since(p).as_secs_f64().clamp(0.001, 0.05),
+            Some(p) => now.duration_since(p).as_secs_f64(),
             None => 1.0 / 60.0,
         }
     })
@@ -2673,7 +2678,7 @@ fn crossing_monitor(window: &gtk::Window, state: &PillState) -> (f64, f64, f64, 
 /// Advances the shared crossing-deformation controller once per frame from
 /// the monitor under the pill center. A reduced-motion trigger arms the
 /// border flash instead of deforming.
-fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: bool) {
+fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, elapsed: f64, drag: bool) {
     let (mx, my, mw, mh, cx, cy) = crossing_monitor(window, state);
     // The work area is what the drag clamp holds the pill inside, so it is the
     // rectangle edge pressure is measured against. The full monitor is not: on a
@@ -2815,7 +2820,7 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: b
             state.drag_draw_offset_y.get(),
         )
     };
-    state.boundary.borrow().note_travel(lean_x, lean_y, dt);
+    state.boundary.borrow().note_travel(lean_x, lean_y, elapsed);
     state
         .boundary
         .borrow_mut()
