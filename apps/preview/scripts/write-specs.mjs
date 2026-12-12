@@ -181,7 +181,7 @@ Patch-only (choreography lives in the component). Persist: edit \`AnimateIn.tsx\
   ],
   [
     "button",
-    `# Button — contained · text · flat · blue (\`button\`)
+    `# Button — contained · text · flat · chrome (\`button\`)
 
 - Status: **reused** — real MUI Button + real theme overrides.
 - Source of truth: \`${D}/theme.ts\` (MuiButton).
