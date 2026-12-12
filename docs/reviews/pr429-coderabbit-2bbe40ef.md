@@ -16,10 +16,10 @@ or edited record with its complete body and metadata; seven older inline comment
 were edited to append an addressed marker. The older complete-body snapshot is in
 `pr429-raw/`. This is a timestamped snapshot, not a live coverage guarantee.
 
-This is an **incomplete triage**, not a clean-review claim. The nine new inline
-and all review-body findings are assessed below; most overflow findings still
-require individual assessment. Source inspection and cross-compilation are not
-native failure-injection or event-loop verification.
+This is a triage of the fetched review snapshot, not a clean-review claim. The
+nine inline findings, review-body findings and both overflow parts are assessed
+below. Source inspection and cross-compilation are not native failure-injection
+or event-loop verification, and the snapshot does not cover later heads.
 
 | Inline finding | Current-tree assessment |
 |---|---|
@@ -38,7 +38,7 @@ match answers by their finding title, like issue-digest entries. Its regression
 failed with all three entries open before the change and passes with only the two
 unanswered entries open. Overflow finding `7636421181-4` is already addressed
 locally by `formatFinding`, which has both labels, `where` and synthetic IDs.
-The remaining overflow findings still require assessment.
+Both overflow parts are accounted for below; some behavioral verification remains open.
 
 ## Review-body assessments
 
@@ -91,8 +91,18 @@ synthetic numbering. The separate overflow assessments remain incomplete.
 | `7636419855-1` — retain selected window class | Fixed locally in source: the callback carries its shell classification alongside the tested bounds, rather than reading the class again after the walk stops. A failed first read still continues the walk. The source contract failed before the change; 239 contracts and Windows MSVC all-target Clippy pass. Native window-destruction timing remains unverified. |
 | `7636419855-2` — default non-client cursor handling | Fixed locally in source: `WM_SETCURSOR` now passes its original parameters to `DefWindowProcW` for non-client hits and continues to handle client hits. The source contract failed before the change; 240 contracts and Windows MSVC all-target Clippy pass. Native cursor behavior is unverified. |
 | `7636419855-3` — DPI poll overwrites a pending resize | Fixed locally: the poll uses the client size only when no explicit request is pending, and still retries the pending size. The shared recovery regression rejects an overwrite mutation; 239 source contracts and Windows MSVC all-target Clippy pass. Native failed-resize injection is unverified. |
+| `7636419855-4` — skipped clip comment | Addressed locally: `clip_contour` documents the balanced skipped clip and rejection of the incomplete frame. Native Direct2D failure injection remains unverified. |
+| `7636419855-5` — selector staging comment | Addressed locally: `stage_selector_click_regions` and `refresh_selector_regions` describe staging and accepted-frame input. |
+| `7636419855-6` — resize and target-loss comment | Addressed locally: the `surface` field documents that only a successful rebuild retires loss. |
 | `7636419855-7` — overlapping Windows body and input row | Fixed locally in source: body-press eligibility now selects the topmost hit region, matching click dispatch. A unit test for both stacking orders is cross-compiled, and the source contract failed before the fix; 241 contracts and Windows MSVC all-target Clippy pass. Native panel-close interaction remains unverified. |
 | `7636419855-8` — failed preference delivery | Fixed locally in source: the Windows/Linux and macOS notifiers return unavailable and send errors through the command to the existing frontend warning. Rapid boolean changes now share the bounded, coalescing native-push queue with the loading indicator; a late timed-out old value triggers repair. The ordering regression failed before the change, 15 hook tests pass, and a source contract rejected swallowing a pipe error. Desktop typecheck and lint pass; the desktop Rust check was stopped before completion because the disk was nearly full. Delivery is not a paint acknowledgement and a failed send is logged rather than automatically retried without a later change. |
+| `7636419855-9` — redundant picture comments | Removed locally while retaining provenance, shared scale and clip rationale. |
+| `7636419855-10`, `-11` — localized labels | Traditional Chinese names the pill and Korean describes deformation rather than movement; native language review is not independently established. |
+| `7636419855-12` — screen-edge polling | The bot's claim that the entire pressure composition is on the window poll is not borne out by the current adapter paths. The documentation now distinguishes the independent composition from platform geometry calls and Windows parked-topology enumeration; actual scheduling and cost remain unmeasured. |
+| `7636419855-13` — cancel ring | The refusal description limits the visible cancel ring to GTK. |
+| `7636419855-14` — sandbox paths | Troubleshooting now uses a configured vendor-directory log and repository-relative binary example. |
+| `7636419855-15`, `-16`, `-17` — source contract false positives | The contracts now require the crossing accessor body, the Windows conjunction, and executable GTK movement calls after stripping comments and strings. Each corresponding production mutation failed its intended guard; the combined contracts and GIF tests passed 256. These source checks do not replace native input tests. |
+| `7636419855-19` — GIF code-stream observation | The decoder records code widths and table state from the emitted stream, and a valid early-clear control distinguishes that stream from a full-table clear. The combined contracts and GIF tests passed 256. |
 | `7636419855-18` — macOS pressed motion | Fixed locally in source as described in the review-body assessment above. The selector, motion arm and release wiring are covered by source contracts and cross-compilation; native AppKit event delivery is unverified. |
 | `7636419855-20` — failed injected-button release | Fixed locally: release retries are bounded, failure retains ownership, and cleanup quarantines the display lock before terminating children. Another recording refuses the quarantine until manual release or display reset and lock removal. Tests inject failure and retry success and assert the wiring; a real X server release failure has not been injected. A filesystem error while writing the quarantine is reported but cannot guarantee persistent exclusion. |
 | `7636419855-21` — unbounded drag steps | Fixed locally: validated integer steps are limited to 1–200 before the press, with default 12. Tests reject non-finite, fractional and excessive counts; zero durations remain supported. |
