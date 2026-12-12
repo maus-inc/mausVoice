@@ -1453,6 +1453,21 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("enables macOS panel mouse-moved events before installing tracking areas", () => {
+    // NSTrackingMouseMoved alone does not opt an NSWindow into mouse-moved
+    // delivery. Both standalone and embedded modes pass through setup.
+    const setup = codeOf("macApp", "unsafe fn setup(");
+    const enable = setup.indexOf(
+      "msg_send![window, setAcceptsMouseMovedEvents:YES]",
+    );
+    const install = setup.indexOf("msg_send![view, updateTrackingAreas]");
+    assert.ok(enable >= 0, "macOS: panel never enables mouse-moved events");
+    assert.ok(
+      install > enable,
+      "macOS: motion delivery must be enabled before tracking setup",
+    );
+  });
+
   it("names the macOS cursor on interior motion, not only on entry", () => {
     // `cursorUpdate:` is an entry notification and does not repeat inside an
     // area that covers the whole partly transparent window, so a pointer that

@@ -4165,6 +4165,9 @@ unsafe fn setup(
         defer:NO
     ];
 
+    // The tracking area's mouse-moved option does not by itself opt the
+    // window into delivering mouseMoved: events while the pointer moves inside.
+    let _: () = msg_send![window, setAcceptsMouseMovedEvents:YES];
     let _: () = msg_send![window, setBecomesKeyOnlyIfNeeded:YES];
     window.setLevel_(1000); // NSScreenSaverWindowLevel
     window.setOpaque_(NO);

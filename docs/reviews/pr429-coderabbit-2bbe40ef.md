@@ -320,3 +320,14 @@ CodeAnt had not responded at the time of this entry. Neither request reviews the
 later local-only commits. A fresh coverage scan of the remote discussion returned
 nine unanswered inline comments and additional review-body and issue-comment
 entries; local disposition documents do not themselves close those GitHub threads.
+
+### CodeAnt follow-up on remote `2bbe40ef`
+
+CodeAnt provided fresh inline feedback after the review request. Its mouse-moved
+observation (`4900657335`) identifies a missing panel opt-in: the shared macOS
+setup now calls `setAcceptsMouseMovedEvents:YES` before installing tracking areas.
+A source-wiring regression failed before that call and passed afterward; macOS
+arm64 all-target Clippy passed. This does not establish delivery on an inactive
+non-activating panel or demonstrate behavior on AppKit, which still needs a native
+run. Other new comments require individual assessment; this feedback reviews the
+remote head, not these local changes.
