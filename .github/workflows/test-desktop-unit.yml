@@ -32,6 +32,7 @@ on:
       - "scripts/ci/release-tag-verification.test.mjs"
       - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
+      - ".gitleaksignore"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
       # The counter's own suite, and the script it reads: editing either is the
@@ -147,6 +148,7 @@ on:
       - "scripts/ci/release-tag-verification.test.mjs"
       - "scripts/ci/verify-release-tag.sh"
       - "gitleaks.toml"
+      - ".gitleaksignore"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
       - "scripts/verify/install-chromium.mjs"
