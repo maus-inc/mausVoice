@@ -3283,7 +3283,11 @@ fn api_key_to_view(api_key: ApiKey) -> ApiKeyView {
 pub async fn api_key_create(
     api_key: ApiKeyCreateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        api_key.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let ApiKeyCreateRequest {
         id,
@@ -3294,6 +3298,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     } = api_key;
 
     let protected = protect_api_key(&key);
@@ -3315,12 +3320,197 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     };
 
-    crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
+    let created = crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
         .await
-        .map(api_key_to_view)
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    refresh_native_websocket_policy_after_key_change(&database, &allowed_hosts).await;
+    Ok(api_key_to_view(created))
+}
+
+fn saved_speaches_websocket_host(base_url: Option<&str>) -> Option<String> {
+    let base_url = base_url
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or("http://localhost:8000");
+    let endpoint = Url::parse(base_url).ok()?;
+    if endpoint.username() != ""
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return None;
+    }
+    let host = endpoint.host_str()?;
+    let local_http = endpoint.scheme() == "http"
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1"
+        );
+    if endpoint.scheme() == "https" || local_http {
+        Some(host.trim_end_matches('.').to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod saved_speaches_websocket_host_tests {
+    use super::{
+        clear_local_data_from_database, load_native_websocket_hosts, saved_speaches_websocket_host,
+    };
+
+    #[test]
+    fn allows_only_secure_remote_and_loopback_saved_speaches_hosts() {
+        assert_eq!(
+            saved_speaches_websocket_host(Some("https://speech.example.test:8443/v1")),
+            Some("speech.example.test".to_string())
+        );
+        assert_eq!(
+            saved_speaches_websocket_host(Some("http://localhost:8000")),
+            Some("localhost".to_string())
+        );
+        assert_eq!(
+            saved_speaches_websocket_host(None),
+            Some("localhost".to_string())
+        );
+        assert_eq!(
+            saved_speaches_websocket_host(Some("http://speech.example.test")),
+            None
+        );
+        assert_eq!(
+            saved_speaches_websocket_host(Some("https://user:secret@speech.example.test")),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn loading_websocket_hosts_drops_saved_custom_hosts_after_local_data_clear() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory pool must open");
+        for migration in crate::db::migrations() {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "apply migration {} ({}): {error}",
+                        migration.version, migration.description
+                    )
+                });
+        }
+        sqlx::query(
+            "INSERT INTO api_keys \
+             (id, name, provider, created_at, salt, key_hash, key_ciphertext, custom_streaming_config) \
+             VALUES ('custom-key', 'Custom', 'custom-websocket', 1, '', '', '', ?1)",
+        )
+        .bind(r#"{"protocol":"custom-websocket","endpointUrl":"wss://configured.example.test"}"#)
+        .execute(&pool)
+        .await
+        .expect("seed saved custom endpoint");
+        let database = crate::state::OptionKeyDatabase::new(pool.clone());
+
+        let before_clear = load_native_websocket_hosts(&database)
+            .await
+            .expect("load configured destinations");
+        assert!(before_clear.contains("configured.example.test"));
+
+        clear_local_data_from_database(&pool)
+            .await
+            .expect("clear saved API keys");
+
+        let after_clear = load_native_websocket_hosts(&database)
+            .await
+            .expect("reload configured destinations");
+        assert!(!after_clear.contains("configured.example.test"));
+        assert!(after_clear.contains("api.openai.com"));
+        assert!(after_clear.contains("api.x.ai"));
+    }
+}
+
+async fn load_native_websocket_hosts(
+    database: &crate::state::OptionKeyDatabase,
+) -> Result<HashSet<String>, String> {
+    let pool = database.pool();
+    let configurations = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+        "SELECT provider, base_url, custom_streaming_config FROM api_keys WHERE custom_streaming_config IS NOT NULL OR provider = 'speaches'",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|error| format!("Could not load saved WebSocket destinations: {error}"))?;
+    let mut hosts: HashSet<String> = ["api.openai.com", "api.x.ai"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    for (provider, base_url, config) in configurations {
+        if provider == "speaches" {
+            if let Some(host) = saved_speaches_websocket_host(base_url.as_deref()) {
+                hosts.insert(host);
+            }
+        }
+        let Some(config) = config else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&config) else {
+            continue;
+        };
+        if !matches!(
+            value.get("protocol").and_then(serde_json::Value::as_str),
+            Some("custom-websocket" | "openai-realtime")
+        ) {
+            continue;
+        }
+        let Some(endpoint) = value
+            .get("endpointUrl")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|endpoint| Url::parse(endpoint).ok())
+        else {
+            continue;
+        };
+        let Some(host) = endpoint.host_str() else {
+            continue;
+        };
+        let local_ws =
+            endpoint.scheme() == "ws" && matches!(host, "localhost" | "127.0.0.1" | "::1");
+        if endpoint.scheme() == "wss" || local_ws {
+            hosts.insert(host.trim_end_matches('.').to_ascii_lowercase());
+        }
+    }
+    Ok(hosts)
+}
+
+async fn refresh_native_websocket_host_policy(
+    database: &crate::state::OptionKeyDatabase,
+    allowed_hosts: &tauri_plugin_websocket::AllowedHosts,
+) -> Result<(), String> {
+    allowed_hosts.replace(load_native_websocket_hosts(database).await?);
+    Ok(())
+}
+
+async fn refresh_native_websocket_policy_after_key_change(
+    database: &crate::state::OptionKeyDatabase,
+    allowed_hosts: &tauri_plugin_websocket::AllowedHosts,
+) {
+    if let Err(error) = refresh_native_websocket_host_policy(database, allowed_hosts).await {
+        log::warn!(
+            "Could not refresh saved WebSocket destinations; clearing native access: {error}"
+        );
+        allowed_hosts.replace(std::iter::empty::<String>());
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn refresh_native_websocket_hosts(
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
+) -> Result<(), String> {
+    refresh_native_websocket_host_policy(&database, &allowed_hosts).await
 }
 
 #[tauri::command]
@@ -3339,11 +3529,14 @@ pub async fn api_key_list(
 pub async fn api_key_delete(
     id: String,
     database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
 ) -> Result<(), String> {
     let _write_guard = acquire_local_data_write_guard().await?;
     crate::db::api_key_queries::delete_api_key(database.pool(), &id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    refresh_native_websocket_policy_after_key_change(&database, &allowed_hosts).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -3351,7 +3544,11 @@ pub async fn api_key_delete(
 pub async fn api_key_update(
     request: crate::domain::ApiKeyUpdateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        request.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {
@@ -3401,6 +3598,7 @@ pub async fn api_key_update(
     )
     .await
     .map_err(|err| err.to_string())?;
+    refresh_native_websocket_policy_after_key_change(&database, &allowed_hosts).await;
 
     // Re-fetch the updated key to return fresh, verified credential status.
     let all_keys = crate::db::api_key_queries::fetch_api_keys(database.pool())
@@ -3596,6 +3794,7 @@ async fn clear_local_data_from_database(
 pub async fn clear_local_data(
     app: AppHandle,
     database: State<'_, crate::state::OptionKeyDatabase>,
+    allowed_hosts: State<'_, tauri_plugin_websocket::AllowedHosts>,
     receiver_state: State<'_, crate::state::RemoteReceiverState>,
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     ownership: State<'_, RecordingOwnerState>,
@@ -3691,6 +3890,9 @@ pub async fn clear_local_data(
         let audio_ids = clear_local_data_from_database(&pool)
             .await
             .map_err(|err| err.to_string())?;
+        // Saved custom endpoints are no longer authorized once their rows have
+        // been wiped. Keep only the built-in provider destinations in memory.
+        refresh_native_websocket_policy_after_key_change(&database, &allowed_hosts).await;
         reservations.cancel_pending();
 
         // After commit, open the managed root once, delete every filename derived

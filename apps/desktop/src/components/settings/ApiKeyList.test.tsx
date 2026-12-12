@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   showErrorSnackbar: vi.fn(),
   getTranscriptionModels: vi.fn(() => Promise.resolve([] as string[])),
   getGenerativeTextModels: vi.fn(() => Promise.resolve([] as string[])),
+  testOpenAIRealtimeConnection: vi.fn(() => Promise.resolve(true)),
   onChange: vi.fn(),
   holdTest: false,
   releaseTest: null as null | (() => void),
@@ -32,6 +33,10 @@ vi.mock("../../actions/api-key.actions", () => ({
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.showSnackbar,
   showErrorSnackbar: mocks.showErrorSnackbar,
+}));
+
+vi.mock("../../utils/openai-realtime-test.utils", () => ({
+  testOpenAIRealtimeConnection: mocks.testOpenAIRealtimeConnection,
 }));
 
 vi.mock("../../repos", () => ({
@@ -105,6 +110,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../theme";
 import { ApiKeyList } from "./ApiKeyList";
+import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
 
 ensureUiHarness();
 
@@ -487,6 +493,297 @@ describe("ApiKeyList", () => {
     });
 
     expect(editTestButton()?.disabled).toBe(false);
+  });
+
+  it("blocks save and test for invalid JSON drafts without discarding them on other edits", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-websocket",
+      name: "Custom speech service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "custom-api-key",
+      customStreamingConfig: DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    expect(editButton).not.toBeNull();
+    await act(async () => editButton?.click());
+
+    const section = (title: string) =>
+      [
+        ...container.querySelectorAll<HTMLButtonElement>(
+          "button[aria-expanded]",
+        ),
+      ].find((button) => button.textContent?.includes(title));
+    await act(async () => section("4. Session initialization")?.click());
+
+    const field = (labelText: string) => {
+      const label = [
+        ...container.querySelectorAll<HTMLLabelElement>("label"),
+      ].find((candidate) => candidate.textContent?.includes(labelText));
+      return label ? document.getElementById(label.htmlFor) : null;
+    };
+    const setFieldValue = (
+      element: HTMLInputElement | HTMLTextAreaElement,
+      value: string,
+    ) => {
+      const prototype =
+        element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      act(() => {
+        Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(
+          element,
+          value,
+        );
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+
+    const payload = field("Initialization payload") as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    setFieldValue(payload, "{");
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    const action = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent?.trim() === label,
+      );
+    expect(action("Save")?.disabled).toBe(true);
+    expect(action("Test")?.disabled).toBe(true);
+
+    await act(async () => section("3. Model and audio")?.click());
+    const model = field("Model identifier") as HTMLInputElement;
+    expect(model).not.toBeNull();
+    setFieldValue(model, "custom-model");
+    expect(payload.value).toBe("{");
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+
+    setFieldValue(payload, "{}");
+    expect(container.textContent).not.toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    expect(action("Save")?.disabled).toBe(false);
+    expect(action("Test")?.disabled).toBe(false);
+  });
+
+  it("blocks the add form while a custom JSON draft is invalid", async () => {
+    seedApiKeys([]);
+    await renderList("transcription", null);
+    const addButton = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Add API key");
+    expect(addButton).toBeDefined();
+    await act(async () => addButton?.click());
+
+    const keyNameLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Key name"));
+    const keyName = document.getElementById(
+      keyNameLabel?.htmlFor ?? "",
+    ) as HTMLInputElement;
+    expect(keyName).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(keyName, "Custom speech service");
+      keyName.dispatchEvent(new Event("input", { bubbles: true }));
+      keyName.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const providerSelect =
+      container.querySelector<HTMLElement>("[role=combobox]");
+    expect(providerSelect).not.toBeNull();
+    await act(async () => {
+      providerSelect?.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true }),
+      );
+    });
+    const customOption = [
+      ...document.querySelectorAll<HTMLElement>("li[role=option]"),
+    ].find((option) => option.textContent?.includes("Custom WebSocket"));
+    expect(customOption).toBeDefined();
+    await act(async () => customOption?.click());
+
+    const section = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ].find((button) =>
+      button.textContent?.includes("4. Session initialization"),
+    );
+    expect(section).toBeDefined();
+    await act(async () => section?.click());
+    const payloadLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Initialization payload"));
+    const payload = document.getElementById(
+      payloadLabel?.htmlFor ?? "",
+    ) as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(payload, "{");
+      payload.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    expect(save?.disabled).toBe(true);
+  });
+
+  it("requires an effective key when an edit enables authentication", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-keyless",
+      name: "Keyless custom service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: null,
+      customStreamingConfig: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+        endpointUrl: "wss://speech.example.test/transcribe",
+        auth: { type: "none" },
+      },
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+    const section = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ].find((button) => button.textContent?.includes("2. Authentication"));
+    await act(async () => section?.click());
+    const authMethod = [
+      ...container.querySelectorAll<HTMLElement>("[role=combobox]"),
+    ].find((control) =>
+      control
+        .closest(".MuiFormControl-root")
+        ?.textContent?.includes("Authentication method"),
+    );
+    await act(async () => {
+      authMethod?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      authMethod?.click();
+    });
+    const bearer = [
+      ...document.querySelectorAll<HTMLElement>("li[role=option]"),
+    ].find((option) => option.textContent?.trim() === "Bearer authorization");
+    await act(async () => bearer?.click());
+
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    await act(async () => save?.click());
+
+    expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(
+      "Enter an API key for this authentication method.",
+    );
+    expect(mocks.updateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("validates WebSocket subprotocol auth against the key being saved", async () => {
+    const customKey: SettingsApiKey = {
+      id: "key-custom-subprotocol",
+      name: "Custom service",
+      provider: "custom-websocket",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "valid-key",
+      customStreamingConfig: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+        endpointUrl: "wss://speech.example.test/transcribe",
+        auth: { type: "subprotocol", protocolPrefix: "" },
+      },
+    };
+    seedApiKeys([customKey]);
+    await renderList("transcription", customKey.id);
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+
+    const password = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    expect(password).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(password, "bad key");
+      password?.dispatchEvent(new Event("input", { bubbles: true }));
+      password?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    await act(async () => save?.click());
+
+    expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(
+      "The API key cannot be used as a WebSocket subprotocol.",
+    );
+    expect(mocks.updateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("tests a Realtime configuration without requiring unsaved HTTP baseUrl changes", async () => {
+    const compatibleKey: SettingsApiKey = {
+      id: "key-openai-realtime-edit",
+      name: "Local Realtime server",
+      provider: "openai-compatible",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      keyFull: "valid-key",
+      baseUrl: "http://localhost:8080",
+      customStreamingConfig: {
+        protocol: "openai-realtime",
+        endpointUrl:
+          "wss://speech.example.test/v1/realtime?intent=transcription",
+        model: "gpt-4o-transcribe",
+        sampleRate: 24_000,
+        auth: { type: "bearer" },
+        connectionTimeoutMs: 5_000,
+      },
+    };
+    seedApiKeys([compatibleKey]);
+    await renderList("transcription", compatibleKey.id);
+
+    const editButton = container
+      .querySelector("svg.lucide-pencil")
+      ?.closest("button") as HTMLButtonElement | null;
+    await act(async () => editButton?.click());
+    const baseUrlLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Base URL"));
+    const baseUrl = document.getElementById(
+      baseUrlLabel?.htmlFor ?? "",
+    ) as HTMLInputElement;
+    expect(baseUrl).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(baseUrl, "http://localhost:9000");
+      baseUrl.dispatchEvent(new Event("input", { bubbles: true }));
+      baseUrl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await act(async () => testButton().click());
+    expect(mocks.testOpenAIRealtimeConnection).toHaveBeenCalledOnce();
+    expect(mocks.showErrorSnackbar).not.toHaveBeenCalledWith(
+      "Save endpoint URL changes before testing them.",
+    );
   });
 
   it("shows Azure keys missing both region and baseUrl in both lists so they can be repaired or deleted", async () => {

@@ -225,6 +225,7 @@ pub fn safe_provider_display_name(provider: &str) -> String {
         "ollama" => "Ollama".to_string(),
         "speaches" => "Speaches".to_string(),
         "openai-compatible" => "OpenAI-compatible".to_string(),
+        "custom-websocket" => "Custom streaming provider".to_string(),
         _ => "Custom provider".to_string(),
     }
 }

@@ -1024,6 +1024,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_websocket::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -1131,6 +1132,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::set_tray_visible,
             crate::commands::api_key_create,
             crate::commands::api_key_list,
+            crate::commands::refresh_native_websocket_hosts,
             crate::commands::api_key_delete,
             crate::commands::api_key_update,
             crate::commands::voquill_migration_status,

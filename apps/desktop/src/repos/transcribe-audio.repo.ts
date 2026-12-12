@@ -9,6 +9,7 @@ import {
   elevenlabsTranscribeAudio,
   geminiTranscribeAudio,
   GeminiTranscriptionModel,
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
   GEMINI_TRANSCRIPTION_MODELS,
   isGeminiTranscribeModel,
   gladiaTranscribeAudio,
@@ -36,6 +37,7 @@ import {
   normalizeLocalWhisperModel,
 } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
+import { toSpeechmaticsLanguageCode } from "../utils/speechmatics.utils";
 import { openaiCompatibleTranscribeAudio } from "../utils/openai-compatible-transcribe.utils";
 import {
   gateSilentSegments,
@@ -66,7 +68,7 @@ type TranscribeAudioMetadata = {
   transcriptionMode?: Nullable<TranscriptionMode>;
 };
 
-export type TranscribeAudioInput = {
+type RepoTranscribeAudioInput = {
   samples: AudioSamples;
   sampleRate: number;
   prompt?: Nullable<string>;
@@ -218,7 +220,7 @@ export abstract class BaseTranscribeAudioRepo extends BaseRepo {
    * and merging the results.
    */
   async transcribeAudio(
-    input: TranscribeAudioInput,
+    input: RepoTranscribeAudioInput,
   ): Promise<TranscribeAudioOutput> {
     // Keep one defensive Float32 copy without routing typed input through a
     // temporary number[]; hour-long provider chunks make that extra allocation
@@ -266,19 +268,26 @@ export abstract class BaseTranscribeAudioRepo extends BaseRepo {
       });
     }
 
-    // Split into overlapping segments
+    return this.transcribeLongAudio(
+      input,
+      floatSamples,
+      filterEnabled,
+      segmentDurationSec,
+    );
+  }
+
+  private async transcribeLongAudio(
+    input: RepoTranscribeAudioInput,
+    floatSamples: Float32Array,
+    filterEnabled: boolean,
+    segmentDurationSec: number,
+  ): Promise<TranscribeAudioOutput> {
     const segments = splitAudioTranscription({
       sampleRate: input.sampleRate,
       samples: floatSamples,
       segmentDurationSec,
       overlapDurationSec: this.getOverlapDurationSec(),
     });
-
-    // Create promise factories for batched execution. Skip chunks that are
-    // near-silent so their glossary-prompt bias cannot produce a dictionary
-    // hallucination (and so we don't pay to transcribe room noise).
-    // Factories are async so an abort rejects inside the batch's Promise.all
-    // instead of throwing past sibling requests that are already in flight.
     const transcriptionTasks = segments.map((segmentSamples) => async () => {
       input.signal?.throwIfAborted();
       if (
@@ -296,39 +305,24 @@ export abstract class BaseTranscribeAudioRepo extends BaseRepo {
         signal: input.signal,
       });
     });
-
-    // Execute in batches
     const results = await batchAsync(
       this.getBatchChunkCount(),
       transcriptionTasks,
     );
-
-    // Gate each provider chunk by its `no_speech_prob` segments BEFORE merging,
-    // so audio longer than one provider segment still benefits from the
-    // probability-gated silence handling that single-segment audio gets in the
-    // action layer. Chunks without verbose segments fall back to their raw text.
-    // When the user disables the filter, merge every raw chunk text unchanged so
-    // the off switch preserves the provider transcript for long audio too.
-    const transcriptionTexts = results.map((r) => {
-      const gated = filterEnabled ? gateSilentSegments(r.segments) : null;
-      return gated ?? r.text;
+    const transcriptionTexts = results.map((result) => {
+      const gated = filterEnabled ? gateSilentSegments(result.segments) : null;
+      return gated ?? result.text;
     });
-    const mergedText = mergeTranscriptions(transcriptionTexts);
-
-    // Use metadata from first non-null result (all segments use same provider/device)
     const metadata = results.find((result) => result.metadata !== null)
       ?.metadata ?? {
       transcriptionMode: this.transcriptionMode,
     };
-
     return {
-      text: mergedText,
+      text: mergeTranscriptions(transcriptionTexts),
       metadata,
       warnings: Array.from(
         new Set(results.flatMap((result) => result.warnings ?? [])),
       ),
-      // Do not flatten overlapping chunk segments: a later join would undo
-      // mergeTranscriptions() and reintroduce duplicated overlap words.
     };
   }
 }
@@ -654,6 +648,7 @@ export class GladiaTranscribeAudioRepo extends BaseTranscribeAudioRepo {
       blob: wavBuffer,
       language: input.language ?? "auto",
       customizations: this.customizations,
+      signal: input.signal,
     });
 
     return {
@@ -696,6 +691,296 @@ export class XaiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
       metadata: {
         inferenceDevice: "API • Grok",
         modelSize: "xAI Speech to Text",
+        transcriptionMode: "api",
+      },
+    };
+  }
+}
+
+const SPEECHMATICS_BATCH_JOBS_URL =
+  "https://eu1.asr.api.speechmatics.com/v2/jobs";
+const SPEECHMATICS_BATCH_POLL_MS = 2_000;
+const SPEECHMATICS_BATCH_TIMEOUT_MS = 120_000;
+const SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS = 200_000;
+
+type SpeechmaticsJobResponse = {
+  id?: unknown;
+  status?: unknown;
+  txt?: unknown;
+  job?: { status?: unknown };
+};
+
+export class SpeechmaticsTranscribeAudioRepo extends BaseTranscribeAudioRepo {
+  private readonly apiKey: string;
+
+  constructor(apiKey: string) {
+    super();
+    this.apiKey = apiKey;
+  }
+
+  protected async transcribeSegment(
+    input: TranscribeSegmentInput,
+  ): Promise<TranscribeAudioOutput> {
+    const deadline = Date.now() + SPEECHMATICS_BATCH_TIMEOUT_MS;
+    const submitted = await this.submitJob(input, deadline);
+    const initialStatus = this.readJobStatus(submitted);
+    this.assertJobCanContinue(initialStatus, deadline, input.signal);
+    if (initialStatus === "rejected") {
+      throw new Error("Speechmatics rejected the transcription job");
+    }
+    if (initialStatus === "done" && typeof submitted.txt === "string") {
+      return this.speechmaticsOutput(submitted.txt);
+    }
+    const jobId = this.requireJobId(submitted.id);
+    await this.waitForCompletion(jobId, initialStatus, deadline, input.signal);
+    this.assertJobCanContinue("done", deadline, input.signal);
+    return this.downloadTranscript(jobId, deadline, input.signal);
+  }
+
+  private async beforeDeadline<T>(
+    operation: (signal: AbortSignal) => Promise<T>,
+    deadline: number,
+    outerSignal?: AbortSignal,
+  ): Promise<T> {
+    if (outerSignal?.aborted) {
+      throw outerSignal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error("Speechmatics batch transcription timed out");
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let abortListener: (() => void) | null = null;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("Speechmatics batch transcription timed out");
+        controller.abort(error);
+        reject(error);
+      }, remaining);
+    });
+    const aborted = new Promise<never>((_resolve, reject) => {
+      abortListener = () => {
+        const reason =
+          outerSignal?.reason ?? new DOMException("Aborted", "AbortError");
+        controller.abort(reason);
+        reject(reason);
+      };
+      outerSignal?.addEventListener("abort", abortListener, { once: true });
+      if (outerSignal?.aborted) abortListener();
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => operation(controller.signal)),
+        timeout,
+        aborted,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (abortListener)
+        outerSignal?.removeEventListener("abort", abortListener);
+    }
+  }
+
+  private async readResponse<T>(
+    response: Response,
+    signal: AbortSignal,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    if (signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    let abortListener: (() => void) | null = null;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      abortListener = () => {
+        void response.body?.cancel(signal.reason).catch(() => undefined);
+        reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", abortListener, { once: true });
+      if (signal.aborted) abortListener();
+    });
+    try {
+      return await Promise.race([read(), aborted]);
+    } finally {
+      if (abortListener) signal.removeEventListener("abort", abortListener);
+    }
+  }
+
+  private async submitJob(
+    input: TranscribeSegmentInput,
+    deadline: number,
+  ): Promise<SpeechmaticsJobResponse> {
+    const wav = buildSpeechUploadWav(input.samples, input.sampleRate);
+    const form = new FormData();
+    form.append(
+      "data_file",
+      new Blob([wav], { type: "audio/wav" }),
+      "audio.wav",
+    );
+    const language =
+      toSpeechmaticsLanguageCode(input.language || "en", {
+        allowAutomatic: true,
+      }) ?? "en";
+    const transcriptionConfig: Record<string, unknown> = { language };
+    if (language === "auto") {
+      // Speechmatics may reject auto-detected jobs when confidence is low
+      // unless an explicit policy is supplied. Keep the best available result
+      // instead of turning short/noisy dictation into a terminal job failure.
+      transcriptionConfig.language_identification_config = {
+        low_confidence_action: "allow",
+      };
+    }
+    form.append(
+      "config",
+      JSON.stringify({
+        type: "transcription",
+        transcription_config: transcriptionConfig,
+      }),
+    );
+    return this.beforeDeadline(
+      async (signal) => {
+        const request = withAbortSignal(secureFetch, signal);
+        const response = await request(SPEECHMATICS_BATCH_JOBS_URL, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+          body: form,
+          signal,
+        });
+        if (!response.ok) {
+          throw new Error(
+            `Speechmatics batch submission failed (${response.status})`,
+          );
+        }
+        return this.readResponse(
+          response,
+          signal,
+          () => response.json() as Promise<SpeechmaticsJobResponse>,
+        );
+      },
+      deadline,
+      input.signal,
+    );
+  }
+
+  private requireJobId(value: unknown): string {
+    if (typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value)) {
+      return value;
+    }
+    throw new Error("Speechmatics returned an invalid batch job identifier");
+  }
+
+  private async waitForCompletion(
+    jobId: string,
+    initialStatus: string,
+    deadline: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const jobUrl = `${SPEECHMATICS_BATCH_JOBS_URL}/${encodeURIComponent(jobId)}`;
+    let status = initialStatus;
+    while (status !== "done") {
+      this.assertJobCanContinue(status, deadline, signal);
+      const remaining = deadline - Date.now();
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let abortPoll: (() => void) | null = null;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          pollTimer = setTimeout(
+            resolve,
+            Math.min(SPEECHMATICS_BATCH_POLL_MS, remaining),
+          );
+          abortPoll = () => {
+            if (pollTimer) clearTimeout(pollTimer);
+            reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          };
+          signal?.addEventListener("abort", abortPoll, { once: true });
+          if (signal?.aborted) abortPoll();
+        });
+      } finally {
+        if (pollTimer) clearTimeout(pollTimer);
+        if (abortPoll) signal?.removeEventListener("abort", abortPoll);
+      }
+      this.assertJobCanContinue(status, deadline, signal);
+      const job = await this.beforeDeadline(
+        async (requestSignal) => {
+          const request = withAbortSignal(secureFetch, requestSignal);
+          const response = await request(jobUrl, {
+            headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+            signal: requestSignal,
+          });
+          if (!response.ok) {
+            throw new Error(
+              `Speechmatics batch status request failed (${response.status})`,
+            );
+          }
+          return this.readResponse(
+            response,
+            requestSignal,
+            () => response.json() as Promise<SpeechmaticsJobResponse>,
+          );
+        },
+        deadline,
+        signal,
+      );
+      status = this.readJobStatus(job);
+      this.assertJobCanContinue(status, deadline, signal);
+    }
+  }
+
+  private assertJobCanContinue(
+    status: string,
+    deadline: number,
+    signal?: AbortSignal,
+  ): void {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    if (["rejected", "deleted", "expired"].includes(status)) {
+      throw new Error("Speechmatics could not complete the transcription job");
+    }
+    if (Date.now() >= deadline) {
+      throw new Error("Speechmatics batch transcription timed out");
+    }
+  }
+
+  private readJobStatus(job: SpeechmaticsJobResponse): string {
+    if (typeof job.status === "string") return job.status;
+    return typeof job.job?.status === "string" ? job.job.status : "";
+  }
+
+  private async downloadTranscript(
+    jobId: string,
+    deadline: number,
+    signal?: AbortSignal,
+  ): Promise<TranscribeAudioOutput> {
+    const jobUrl = `${SPEECHMATICS_BATCH_JOBS_URL}/${encodeURIComponent(jobId)}`;
+    const text = await this.beforeDeadline(
+      async (requestSignal) => {
+        const request = withAbortSignal(secureFetch, requestSignal);
+        const response = await request(`${jobUrl}/transcript?format=txt`, {
+          headers: { Authorization: `Bearer ${this.apiKey.trim()}` },
+          signal: requestSignal,
+        });
+        if (!response.ok) {
+          throw new Error(
+            `Speechmatics transcript download failed (${response.status})`,
+          );
+        }
+        return this.readResponse(response, requestSignal, () =>
+          response.text(),
+        );
+      },
+      deadline,
+      signal,
+    );
+    return this.speechmaticsOutput(text);
+  }
+
+  private speechmaticsOutput(text: string): TranscribeAudioOutput {
+    return {
+      text: text.slice(0, SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS),
+      metadata: {
+        inferenceDevice: "API • Speechmatics (Batch)",
         transcriptionMode: "api",
       },
     };
@@ -789,13 +1074,10 @@ export class GeminiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
     return text;
   }
 
-  // `GEMINI_TRANSCRIPTION_MODELS` holds exactly one dedicated `-transcribe` id,
-  // so this find always lands on a general model -- and
-  // `transcribeWithGeneralModel` accepts neither `customVocabulary` nor
-  // `transcriptionMode`. The dictionary the user configured was therefore
-  // dropped for the rest of the recording, with no entry in `warnings` and so
-  // nothing on the history row. There is no second transcribe model to fall
-  // back to, so the fallback stays and reports itself.
+  // The live transcription model is not a valid target for this batch path.
+  // On access failures, select a general batch-capable model, not another
+  // dedicated transcription model or the Realtime-only model; the fallback
+  // reports that model switch and its vocabulary limitation in history.
   private fallbackModelMessage(
     effectiveModel: GeminiTranscriptionModel,
     fallbackModel: GeminiTranscriptionModel,
@@ -832,7 +1114,9 @@ export class GeminiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
         this.isModelAccessFailure(error);
       const fallbackModel = canFallBack
         ? (GEMINI_TRANSCRIPTION_MODELS.find(
-            (m) => !isGeminiTranscribeModel(m),
+            (m) =>
+              !isGeminiTranscribeModel(m) &&
+              m !== GEMINI_LIVE_TRANSCRIPTION_MODEL,
           ) as GeminiTranscriptionModel | undefined)
         : undefined;
       if (!fallbackModel) throw error;

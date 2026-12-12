@@ -1,4 +1,5 @@
 import type { ApiKeyProvider } from "@maus-inc/types";
+export { supportsBatchTranscription } from "./transcription-capabilities";
 import { Nullable } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppState } from "../store";
@@ -20,7 +21,11 @@ import {
   GEMINI_CUSTOM_VOCABULARY_BUDGET,
   VocabularyBudget,
 } from "../utils/prompt.utils";
-import { isGeminiTranscribeModel } from "@maus-inc/voice-ai";
+import {
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
+  GEMINI_TRANSCRIPTION_MODELS,
+  isGeminiTranscribeModel,
+} from "@maus-inc/voice-ai";
 import {
   ApiGenerativePrefs,
   GenerativePrefs,
@@ -75,6 +80,8 @@ import {
   OpenAIModelProviderRepo,
   OpenRouterModelProviderRepo,
   SpeachesModelProviderRepo,
+  SonioxModelProviderRepo,
+  SpeechmaticsModelProviderRepo,
   XaiModelProviderRepo,
 } from "./model-provider.repo";
 import {
@@ -106,6 +113,7 @@ import {
   LocalTranscribeAudioRepo,
   OpenAICompatibleTranscribeAudioRepo,
   OpenAITranscribeAudioRepo,
+  SpeechmaticsTranscribeAudioRepo,
   OpenRouterTranscribeAudioRepo,
   SpeachesTranscribeAudioRepo,
   XaiTranscribeAudioRepo,
@@ -115,7 +123,6 @@ import {
   LocalTranscriptionRepo,
 } from "./transcription.repo";
 import { BaseUserRepo, LocalUserRepo } from "./user.repo";
-export { BaseModelProviderRepo } from "./model-provider.repo";
 
 // The mausVoice Cloud backend (hosted AI, membership, billing) and the
 // enterprise self-hosted gateway were both deprecated and removed in 0.1.6.
@@ -399,9 +406,7 @@ const buildOpenAICompatibleTranscribeRepo = (
 const buildSpeachesTranscribeRepo = (
   prefs: ApiTranscriptionPrefs,
 ): BaseTranscribeAudioRepo => {
-  const state = getAppState();
-  const apiKeyRecord = getRec(state.apiKeyById, prefs.apiKeyId);
-  const baseUrl = apiKeyRecord?.baseUrl || "http://localhost:8000";
+  const baseUrl = prefs.baseUrl || "http://localhost:8000";
   const configuredModel = prefs.transcriptionModel;
   if (!configuredModel) {
     prefs.warnings.push("No model configured for Speaches transcription.");
@@ -425,31 +430,183 @@ const buildOpenRouterTranscribeRepo = (
   );
 };
 
-const buildGroqFallbackTranscribeRepo = (
+const buildOpenAITranscribeRepo = (
   prefs: ApiTranscriptionPrefs,
-): { repo: BaseTranscribeAudioRepo; apiKeyId: string } => {
-  const state = getAppState();
-  const groqRecord = Object.values(state.apiKeyById).find(
-    (record) => record?.provider === "groq" && Boolean(record.keyFull),
-  );
-  if (!groqRecord?.keyFull) {
-    throw new Error(
-      `No transcription implementation for provider "${prefs.provider}" and no Groq API key is configured for fallback transcription.`,
+): BaseTranscribeAudioRepo => {
+  const model =
+    prefs.transcriptionModel === "gpt-live-transcribe"
+      ? "gpt-4o-transcribe"
+      : prefs.transcriptionModel;
+  if (model !== prefs.transcriptionModel) {
+    prefs.warnings.push(
+      "gpt-live-transcribe is Realtime-only; OpenAI batch recovery used gpt-4o-transcribe.",
     );
   }
-  prefs.warnings.push(
-    `No transcription implementation for provider "${prefs.provider}". Using the Groq repository as a fallback.`,
-  );
-  const repo = new GroqTranscribeAudioRepo(
-    groqRecord.keyFull,
-    groqRecord.transcriptionModel ?? null,
-  );
-  return { repo, apiKeyId: groqRecord.id };
+  return new OpenAITranscribeAudioRepo(prefs.apiKeyValue, model);
 };
 
-export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
-  const prefs = getTranscriptionPrefs(getAppState());
+const buildAssemblyAITranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo =>
+  new AssemblyAITranscribeAudioRepo(
+    prefs.apiKeyValue,
+    prefs.transcriptionModel,
+    secureFetch,
+    providerVocabulary(
+      ASSEMBLYAI_WORD_BOOST_BUDGET,
+      "AssemblyAI",
+      prefs.warnings,
+    ),
+  );
 
+const buildAzureTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => {
+  const apiKeyRecord = getRec(getAppState().apiKeyById, prefs.apiKeyId);
+  const region = apiKeyRecord?.azureRegion || "eastus";
+  return new AzureTranscribeAudioRepo(
+    prefs.apiKeyValue,
+    region,
+    providerVocabulary(AZURE_PHRASE_LIST_BUDGET, "Azure", prefs.warnings),
+  );
+};
+
+const buildGeminiTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => {
+  const batchModel =
+    prefs.transcriptionModel === GEMINI_LIVE_TRANSCRIPTION_MODEL
+      ? (GEMINI_TRANSCRIPTION_MODELS.find(
+          (model) => model !== GEMINI_LIVE_TRANSCRIPTION_MODEL,
+        ) ?? GEMINI_TRANSCRIPTION_MODELS[0])
+      : prefs.transcriptionModel;
+  if (batchModel !== prefs.transcriptionModel) {
+    prefs.warnings.push(
+      `${GEMINI_LIVE_TRANSCRIPTION_MODEL} is Realtime-only; Gemini batch recovery used ${batchModel}.`,
+    );
+  }
+  const honoursVocabulary = !batchModel || isGeminiTranscribeModel(batchModel);
+  if (!honoursVocabulary) {
+    prefs.warnings.push(
+      `${prefs.transcriptionModel} does not accept dictionary terms, so the custom vocabulary was not sent with this dictation. Choose a dedicated transcribe model to have it applied.`,
+    );
+  }
+  const vocabulary = honoursVocabulary
+    ? providerVocabulary(
+        GEMINI_CUSTOM_VOCABULARY_BUDGET,
+        "Gemini",
+        prefs.warnings,
+      )
+    : [];
+  return new GeminiTranscribeAudioRepo(
+    prefs.apiKeyValue,
+    batchModel,
+    vocabulary,
+  );
+};
+
+const buildElevenLabsTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => {
+  const keytermsEnabled =
+    getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ?? false;
+  const keyterms = keytermsEnabled
+    ? providerVocabulary(
+        ELEVENLABS_BATCH_KEYTERMS_BUDGET,
+        "ElevenLabs",
+        prefs.warnings,
+      )
+    : [];
+  return new ElevenLabsTranscribeAudioRepo(prefs.apiKeyValue, keyterms);
+};
+
+const buildDeepgramTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo =>
+  new DeepgramTranscribeAudioRepo(
+    prefs.apiKeyValue,
+    prefs.transcriptionModel,
+    secureFetch,
+    providerVocabulary(DEEPGRAM_KEYTERM_BUDGET, "Deepgram", prefs.warnings),
+  );
+
+const buildGladiaTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo =>
+  new GladiaTranscribeAudioRepo(
+    prefs.apiKeyValue,
+    prefs.transcriptionModel,
+    buildGladiaCustomizations(collectDictionaryEntries(getAppState())),
+  );
+
+const buildGroqTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo =>
+  new GroqTranscribeAudioRepo(prefs.apiKeyValue, prefs.transcriptionModel);
+
+const buildXaiTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => new XaiTranscribeAudioRepo(prefs.apiKeyValue);
+
+const buildSpeechmaticsTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo =>
+  new SpeechmaticsTranscribeAudioRepo(prefs.apiKeyValue);
+
+const buildAldeaTranscribeRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => new AldeaTranscribeAudioRepo(prefs.apiKeyValue);
+
+const buildBatchOnlyProviderRepo = (
+  prefs: ApiTranscriptionPrefs,
+): BaseTranscribeAudioRepo => {
+  if (prefs.provider === "custom-websocket") {
+    throw new Error(
+      "This custom provider is configured for live WebSocket transcription only and has no batch fallback endpoint.",
+    );
+  }
+  if (prefs.provider === "soniox") {
+    throw new Error(
+      "Soniox is configured for live transcription and has no batch transcription route in mausVoice.",
+    );
+  }
+  throw new Error(
+    `No batch transcription route is implemented for provider "${prefs.provider}".`,
+  );
+};
+
+const TRANSCRIBE_REPO_FACTORIES: Record<
+  ApiKeyProvider,
+  (prefs: ApiTranscriptionPrefs) => BaseTranscribeAudioRepo
+> = {
+  openai: buildOpenAITranscribeRepo,
+  assemblyai: buildAssemblyAITranscribeRepo,
+  aldea: buildAldeaTranscribeRepo,
+  azure: buildAzureTranscribeRepo,
+  gemini: buildGeminiTranscribeRepo,
+  "openai-compatible": buildOpenAICompatibleTranscribeRepo,
+  "custom-websocket": buildBatchOnlyProviderRepo,
+  soniox: buildBatchOnlyProviderRepo,
+  speaches: buildSpeachesTranscribeRepo,
+  elevenlabs: buildElevenLabsTranscribeRepo,
+  deepgram: buildDeepgramTranscribeRepo,
+  gladia: buildGladiaTranscribeRepo,
+  xai: buildXaiTranscribeRepo,
+  speechmatics: buildSpeechmaticsTranscribeRepo,
+  groq: buildGroqTranscribeRepo,
+  openrouter: buildOpenRouterTranscribeRepo,
+  claude: buildBatchOnlyProviderRepo,
+  cerebras: buildBatchOnlyProviderRepo,
+  deepseek: buildBatchOnlyProviderRepo,
+  ollama: buildBatchOnlyProviderRepo,
+};
+
+export const getTranscribeAudioRepo = (
+  prefsSnapshot?: ApiTranscriptionPrefs,
+): TranscribeAudioRepoOutput => {
+  const prefs = prefsSnapshot
+    ? { ...prefsSnapshot, warnings: [...prefsSnapshot.warnings] }
+    : getTranscriptionPrefs(getAppState());
   if (prefs.mode !== "api") {
     return {
       repo: new LocalTranscribeAudioRepo(),
@@ -457,178 +614,43 @@ export const getTranscribeAudioRepo = (): TranscribeAudioRepoOutput => {
       warnings: prefs.warnings,
     };
   }
-
-  let repo: BaseTranscribeAudioRepo;
-  let apiKeyId = prefs.apiKeyId;
-
-  switch (prefs.provider) {
-    case "openai":
-      repo = new OpenAITranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-      );
-      break;
-    case "assemblyai":
-      repo = new AssemblyAITranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-        secureFetch,
-        providerVocabulary(
-          ASSEMBLYAI_WORD_BOOST_BUDGET,
-          "AssemblyAI",
-          prefs.warnings,
-        ),
-      );
-      break;
-    case "aldea":
-      repo = new AldeaTranscribeAudioRepo(prefs.apiKeyValue);
-      break;
-    case "azure": {
-      const state = getAppState();
-      const apiKeyRecord = getRec(state.apiKeyById, prefs.apiKeyId);
-      const region = apiKeyRecord?.azureRegion || "eastus";
-      repo = new AzureTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        region,
-        providerVocabulary(AZURE_PHRASE_LIST_BUDGET, "Azure", prefs.warnings),
-      );
-      break;
-    }
-    case "gemini": {
-      // Only a dedicated `-transcribe` model accepts a custom vocabulary:
-      // `geminiTranscribeAudio` routes a general model to
-      // `transcribeWithGeneralModel`, which takes neither `customVocabulary`
-      // nor `transcriptionMode`.
-      //
-      // `getTranscriptionModels` offers general Gemini models as valid
-      // transcription choices, so this gate used to disagree with the picker:
-      // a user who picked one got an empty vocabulary and nothing said about it.
-      // The warning is what makes the difference visible, and the action layer
-      // already propagates `prefs.warnings` onto the history row.
-      const honoursVocabulary =
-        !prefs.transcriptionModel ||
-        isGeminiTranscribeModel(prefs.transcriptionModel);
-      if (!honoursVocabulary) {
-        prefs.warnings.push(
-          `${prefs.transcriptionModel} does not accept dictionary terms, so the custom vocabulary was not sent with this dictation. Choose a dedicated transcribe model to have it applied.`,
-        );
-      }
-      repo = new GeminiTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-        honoursVocabulary
-          ? providerVocabulary(
-              GEMINI_CUSTOM_VOCABULARY_BUDGET,
-              "Gemini",
-              prefs.warnings,
-            )
-          : [],
-      );
-      break;
-    }
-    case "openai-compatible":
-      repo = buildOpenAICompatibleTranscribeRepo(prefs);
-      break;
-    case "speaches":
-      repo = buildSpeachesTranscribeRepo(prefs);
-      break;
-    case "elevenlabs": {
-      // ElevenLabs keyterms add a 20% transcription surcharge, so they are
-      // sent only when the user has explicitly opted in. Off by default, so
-      // the dictionary never reaches ElevenLabs without consent.
-      const keytermsEnabled =
-        getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ?? false;
-      repo = new ElevenLabsTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        keytermsEnabled
-          ? providerVocabulary(
-              ELEVENLABS_BATCH_KEYTERMS_BUDGET,
-              "ElevenLabs",
-              prefs.warnings,
-            )
-          : [],
-      );
-      break;
-    }
-    case "deepgram":
-      repo = new DeepgramTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-        secureFetch,
-        providerVocabulary(DEEPGRAM_KEYTERM_BUDGET, "Deepgram", prefs.warnings),
-      );
-      break;
-    case "gladia":
-      repo = new GladiaTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-        buildGladiaCustomizations(collectDictionaryEntries(getAppState())),
-      );
-      break;
-    case "xai":
-      repo = new XaiTranscribeAudioRepo(prefs.apiKeyValue);
-      break;
-    case "groq":
-      repo = new GroqTranscribeAudioRepo(
-        prefs.apiKeyValue,
-        prefs.transcriptionModel,
-      );
-      break;
-    case "openrouter":
-      repo = buildOpenRouterTranscribeRepo(prefs);
-      break;
-    default: {
-      const fallback = buildGroqFallbackTranscribeRepo(prefs);
-      repo = fallback.repo;
-      apiKeyId = fallback.apiKeyId;
-      break;
-    }
-  }
-
   return {
-    repo,
-    apiKeyId,
+    repo: TRANSCRIBE_REPO_FACTORIES[prefs.provider](prefs),
+    apiKeyId: prefs.apiKeyId,
     warnings: prefs.warnings,
   };
 };
 
+const MODEL_PROVIDER_FACTORIES: Record<
+  ApiKeyProvider,
+  () => BaseModelProviderRepo
+> = {
+  groq: () => new GroqModelProviderRepo(),
+  openai: () => new OpenAIModelProviderRepo(),
+  claude: () => new ClaudeModelProviderRepo(),
+  cerebras: () => new CerebrasModelProviderRepo(),
+  deepseek: () => new DeepSeekModelProviderRepo(),
+  gemini: () => new GeminiModelProviderRepo(),
+  azure: () => new AzureModelProviderRepo(),
+  ollama: () => new OllamaModelProviderRepo(),
+  "openai-compatible": () => new OpenAICompatibleModelProviderRepo(),
+  speaches: () => new SpeachesModelProviderRepo(),
+  openrouter: () => new OpenRouterModelProviderRepo(),
+  aldea: () => new AldeaModelProviderRepo(),
+  assemblyai: () => new AssemblyAIModelProviderRepo(),
+  elevenlabs: () => new ElevenLabsModelProviderRepo(),
+  deepgram: () => new DeepgramModelProviderRepo(),
+  gladia: () => new GladiaModelProviderRepo(),
+  soniox: () => new SonioxModelProviderRepo(),
+  speechmatics: () => new SpeechmaticsModelProviderRepo(),
+  xai: () => new XaiModelProviderRepo(),
+  "custom-websocket": () => {
+    throw new Error(
+      "Custom WebSocket providers do not expose a model-list endpoint.",
+    );
+  },
+};
+
 export const getModelProviderRepo = (
   provider: ApiKeyProvider,
-): BaseModelProviderRepo => {
-  switch (provider) {
-    case "groq":
-      return new GroqModelProviderRepo();
-    case "openai":
-      return new OpenAIModelProviderRepo();
-    case "claude":
-      return new ClaudeModelProviderRepo();
-    case "cerebras":
-      return new CerebrasModelProviderRepo();
-    case "deepseek":
-      return new DeepSeekModelProviderRepo();
-    case "gemini":
-      return new GeminiModelProviderRepo();
-    case "azure":
-      return new AzureModelProviderRepo();
-    case "ollama":
-      return new OllamaModelProviderRepo();
-    case "openai-compatible":
-      return new OpenAICompatibleModelProviderRepo();
-    case "speaches":
-      return new SpeachesModelProviderRepo();
-    case "openrouter":
-      return new OpenRouterModelProviderRepo();
-    case "aldea":
-      return new AldeaModelProviderRepo();
-    case "assemblyai":
-      return new AssemblyAIModelProviderRepo();
-    case "elevenlabs":
-      return new ElevenLabsModelProviderRepo();
-    case "deepgram":
-      return new DeepgramModelProviderRepo();
-    case "gladia":
-      return new GladiaModelProviderRepo();
-    case "xai":
-      return new XaiModelProviderRepo();
-  }
-};
+): BaseModelProviderRepo => MODEL_PROVIDER_FACTORIES[provider]();

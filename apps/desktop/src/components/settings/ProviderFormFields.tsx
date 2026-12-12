@@ -9,21 +9,100 @@ import {
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import type { ProviderFormConfig } from "./api-key-provider-config";
+import { CustomStreamingConfigEditor } from "./CustomStreamingConfigEditor";
 
 type ProviderFormFieldsProps = {
   config: ProviderFormConfig;
   values: Record<string, string>;
   onChange: (key: string, value: string) => void;
+  onInvalidJsonChange?: (invalid: boolean) => void;
   disabled: boolean;
   includeV1Path?: boolean;
   onIncludeV1PathChange?: (value: boolean) => void;
   isEditing?: boolean;
 };
 
+type ProviderFieldProps = {
+  field: ProviderFormConfig["fields"][number];
+  value: string;
+  providerName: string;
+  disabled: boolean;
+  isEditing?: boolean;
+  onChange: (value: string) => void;
+  onInvalidJsonChange?: (invalid: boolean) => void;
+};
+
+const isRetainedPassword = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+): boolean => isEditing === true && field.type === "password";
+
+const providerFieldPlaceholder = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+): string | undefined =>
+  isRetainedPassword(field, isEditing)
+    ? "Leave blank to keep current key"
+    : field.placeholder;
+
+const providerFieldHelperText = (
+  field: ProviderFormConfig["fields"][number],
+  isEditing: boolean | undefined,
+) =>
+  isRetainedPassword(field, isEditing) ? (
+    <FormattedMessage defaultMessage="Leave blank to keep current key" />
+  ) : (
+    field.helperText
+  );
+
+const providerFieldMinRows = (
+  field: ProviderFormConfig["fields"][number],
+): number | undefined => (field.multiline ? (field.minRows ?? 4) : undefined);
+
+const ProviderField = ({
+  field,
+  value,
+  providerName,
+  disabled,
+  isEditing,
+  onChange,
+  onInvalidJsonChange,
+}: ProviderFieldProps) => {
+  if (
+    field.key === "customStreamingConfig" &&
+    providerName === "Custom WebSocket"
+  ) {
+    return (
+      <CustomStreamingConfigEditor
+        value={value}
+        onChange={onChange}
+        onInvalidJsonChange={onInvalidJsonChange}
+        disabled={disabled}
+      />
+    );
+  }
+  return (
+    <TextField
+      label={field.label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={providerFieldPlaceholder(field, isEditing)}
+      size="small"
+      fullWidth
+      type={field.type ?? "text"}
+      multiline={field.multiline}
+      minRows={providerFieldMinRows(field)}
+      disabled={disabled}
+      helperText={providerFieldHelperText(field, isEditing)}
+    />
+  );
+};
+
 export const ProviderFormFields = ({
   config,
   values,
   onChange,
+  onInvalidJsonChange,
   disabled,
   includeV1Path,
   onIncludeV1PathChange,
@@ -32,27 +111,15 @@ export const ProviderFormFields = ({
   return (
     <>
       {config.fields.map((field) => (
-        <TextField
+        <ProviderField
           key={field.key}
-          label={field.label}
+          field={field}
           value={values[field.key] ?? ""}
-          onChange={(e) => onChange(field.key, e.target.value)}
-          placeholder={
-            isEditing && field.type === "password"
-              ? "Leave blank to keep current key"
-              : field.placeholder
-          }
-          size="small"
-          fullWidth
-          type={field.type ?? "text"}
+          providerName={config.displayName}
+          onChange={(value) => onChange(field.key, value)}
+          onInvalidJsonChange={onInvalidJsonChange}
           disabled={disabled}
-          helperText={
-            isEditing && field.type === "password" ? (
-              <FormattedMessage defaultMessage="Leave blank to keep current key" />
-            ) : (
-              field.helperText
-            )
-          }
+          isEditing={isEditing}
         />
       ))}
       {config.showIncludeV1Path && (

@@ -3,6 +3,7 @@ import type {
   TranscribeAudioMetadata,
 } from "./transcription-metadata.types";
 import type { StopRecordingResponse } from "./recording.types";
+import type { ApiTranscriptionPrefs } from "./transcription-prefs.types";
 
 export type { StopRecordingResponse } from "./recording.types";
 
@@ -28,6 +29,8 @@ export type InterimResultCallback = (segment: string) => void;
  */
 export type RecordingSessionOptions = {
   dictationLanguage?: string | null;
+  /** API selection captured at take start so a later fallback cannot switch providers. */
+  transcriptionPrefsSnapshot?: ApiTranscriptionPrefs;
 };
 
 export interface TranscriptionSession {
@@ -51,6 +54,8 @@ export interface TranscriptionSession {
   cleanup(): void;
   /** Whether the session exposes committed interim transcript segments to the UI. */
   supportsStreaming(): boolean;
+  /** Whether finalize() uses the complete captured stop waveform via batch transcription. */
+  readonly usesCapturedAudioForFinalize?: boolean;
   /**
    * Accepts one ordered live-audio chunk. `offset` is the chunk's absolute
    * sample index in the recording, so a session that aligns the live stream

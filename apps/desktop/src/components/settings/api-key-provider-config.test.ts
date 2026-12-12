@@ -2,14 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 // vi.mock is hoisted above module-level consts, so the fakes must be created
 // inside vi.hoisted to exist by the time the factory runs.
-const { secureFetch, createOpenAICompatibleFetch } = vi.hoisted(() => ({
+const {
+  secureFetch,
+  createOpenAICompatibleFetch,
+  testOpenAIRealtimeConnection,
+} = vi.hoisted(() => ({
   secureFetch: vi.fn(),
   createOpenAICompatibleFetch: vi.fn(() => vi.fn()),
+  testOpenAIRealtimeConnection: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("../../utils/secure-fetch.utils", () => ({
   secureFetch,
   createOpenAICompatibleFetch,
+}));
+
+vi.mock("../../utils/openai-realtime-test.utils", () => ({
+  testOpenAIRealtimeConnection,
 }));
 
 vi.mock("@maus-inc/voice-ai", async (importOriginal) => {
@@ -56,7 +65,10 @@ const firstCallArgOf = (
   return call[0] as Record<string, unknown>;
 };
 import { API_KEY_PROVIDERS } from "@maus-inc/types";
-import { getProviderFormConfig } from "./api-key-provider-config";
+import {
+  getProviderFormConfig,
+  getProviderLocation,
+} from "./api-key-provider-config";
 
 describe("provider form config coverage", () => {
   // Regression: `gladia` was a valid ApiKeyProvider with no STANDARD_PROVIDERS
@@ -106,6 +118,20 @@ describe("provider form config coverage", () => {
   });
 });
 
+describe("custom endpoint locations", () => {
+  it("recognizes a loopback custom WebSocket endpoint as local", () => {
+    expect(
+      getProviderLocation("custom-websocket", "ws://127.0.0.1:9000/stt"),
+    ).toBe("local");
+  });
+
+  it("does not claim a remote custom endpoint is a cloud service", () => {
+    expect(
+      getProviderLocation("custom-websocket", "wss://speech.example.test"),
+    ).toBe("unknown");
+  });
+});
+
 describe("getProviderFormConfig", () => {
   it("includes a transcription model field for AssemblyAI", () => {
     const config = getProviderFormConfig("assemblyai", "transcription");
@@ -115,6 +141,17 @@ describe("getProviderFormConfig", () => {
 
     expect(modelField).toBeDefined();
     expect(modelField?.required).toBe(false);
+  });
+
+  it("offers a JSON configuration editor for the custom WebSocket provider", () => {
+    const config = getProviderFormConfig("custom-websocket", "transcription");
+    expect(config.displayName).toBe("Custom WebSocket");
+    expect(
+      config.fields.find((field) => field.key === "customStreamingConfig"),
+    ).toMatchObject({
+      multiline: true,
+      required: true,
+    });
   });
 
   it("keeps the API key required for AssemblyAI", () => {
@@ -130,6 +167,28 @@ describe("getProviderFormConfig", () => {
     expect(
       config.fields.some((field) => field.key === "transcriptionModel"),
     ).toBe(false);
+  });
+
+  it("tests Speechmatics keys by requesting a short-lived Realtime credential", async () => {
+    secureFetch.mockResolvedValueOnce({ ok: true });
+    const config = getProviderFormConfig("speechmatics", "transcription");
+
+    await expect(
+      config.testIntegration(
+        { id: "key-1", keyFull: "secret" } as Parameters<
+          typeof config.testIntegration
+        >[0],
+        "transcription",
+      ),
+    ).resolves.toBe(true);
+    expect(secureFetch).toHaveBeenCalledWith(
+      "https://mp.speechmatics.com/v1/jwts?type=rt",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer secret" }),
+        body: JSON.stringify({ ttl: 60 }),
+      }),
+    );
   });
 });
 
@@ -168,6 +227,26 @@ describe("provider test-integration transport", () => {
     expect(firstCallArgOf(spy, fnName)).toMatchObject({
       customFetch: secureFetch,
     });
+  });
+
+  it("uses Realtime testing only for the transcription context", async () => {
+    const realtimeConfig = {
+      protocol: "openai-realtime",
+      endpointUrl: "wss://speech.example.test/realtime",
+      model: "gpt-4o-transcribe",
+      sampleRate: 24_000,
+      auth: { type: "bearer" },
+      connectionTimeoutMs: 10_000,
+    };
+    const keyWithRealtime = key({ customStreamingConfig: realtimeConfig });
+    const config = getProviderFormConfig("openai-compatible", "transcription");
+    testOpenAIRealtimeConnection.mockClear();
+
+    await config.testIntegration(keyWithRealtime, "post-processing");
+    expect(testOpenAIRealtimeConnection).not.toHaveBeenCalled();
+
+    await config.testIntegration(keyWithRealtime, "transcription");
+    expect(testOpenAIRealtimeConnection).toHaveBeenCalledOnce();
   });
 
   it("openai-compatible routes through the saved-endpoint transport", async () => {

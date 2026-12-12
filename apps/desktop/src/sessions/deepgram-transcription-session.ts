@@ -8,6 +8,7 @@ import {
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
@@ -140,74 +141,83 @@ const startDeepgramStreaming = async (
       settler.resolveStartup();
     };
 
+    const handleFinalResultMessage = (
+      transcriptText: string,
+      speechFinal: boolean,
+    ): void => {
+      transcriptState.appendFinal(transcriptText);
+      transcriptState.setPartial("");
+      getLogger().verbose(
+        `[${LOGGER_PREFIX}] Final transcript received, length:`,
+        transcriptState.finalLength(),
+      );
+      if (onInterimResult) onInterimResult(transcriptText);
+      // `speech_final` marks a pause, not the end of the recording: only the
+      // closing Metadata summary proves all sent audio has been processed.
+      if (speechFinal && isFinalized) {
+        getLogger().verbose(
+          `[${LOGGER_PREFIX}] Utterance ended after stop, still waiting for the closing Metadata`,
+        );
+      }
+    };
+
+    const handleResultsMessage = (data: {
+      channel?: { alternatives?: Array<{ transcript?: string }> };
+      is_final?: boolean;
+      speech_final?: boolean;
+    }): void => {
+      const transcriptText = data.channel?.alternatives?.[0]?.transcript || "";
+      const isFinal = data.is_final === true;
+      if (isFinal && transcriptText) {
+        handleFinalResultMessage(transcriptText, data.speech_final === true);
+      } else if (!isFinal && transcriptText) {
+        transcriptState.setPartial(transcriptText);
+      }
+    };
+
+    const handleServerError = (data: {
+      message?: unknown;
+      error?: unknown;
+    }): void => {
+      getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
+      if (!settler.settled) {
+        settler.rejectStartup(
+          new Error("Deepgram rejected the streaming session"),
+        );
+        return;
+      }
+      sessionError = new Error(
+        String(
+          data.message ??
+            data.error ??
+            "Deepgram rejected the streaming session",
+        ),
+      );
+      cleanup();
+    };
+
     ws.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
-        const messageType = data.type;
+        const data = JSON.parse(event.data) as {
+          type?: string;
+          channel?: { alternatives?: Array<{ transcript?: string }> };
+          is_final?: boolean;
+          speech_final?: boolean;
+          message?: unknown;
+          error?: unknown;
+        };
         getLogger().verbose(
           `[${LOGGER_PREFIX}] Received message:`,
-          messageType,
+          data.type,
           data,
         );
-
-        if (messageType === "Results") {
-          const transcriptText =
-            data.channel?.alternatives?.[0]?.transcript || "";
-          const isFinal = data.is_final === true;
-          const speechFinal = data.speech_final === true;
-
-          if (isFinal && transcriptText) {
-            transcriptState.appendFinal(transcriptText);
-            transcriptState.setPartial("");
-            getLogger().verbose(
-              `[${LOGGER_PREFIX}] Final transcript received, length:`,
-              transcriptState.finalLength(),
-            );
-            if (onInterimResult) {
-              onInterimResult(transcriptText);
-            }
-            // `speech_final` marks a pause, not the end of the recording: a
-            // delayed one for an earlier utterance can arrive after the stop
-            // while the audio this session just sent is still being
-            // transcribed, and settling on it would close the socket over the
-            // words that have not come back yet. Only the closing `Metadata`
-            // summary proves the server processed everything sent, so an
-            // unfinished utterance here is logged and the wait continues.
-            if (speechFinal && isFinalized) {
-              getLogger().verbose(
-                `[${LOGGER_PREFIX}] Utterance ended after stop, still waiting for the closing Metadata`,
-              );
-            }
-          } else if (!isFinal && transcriptText) {
-            transcriptState.setPartial(transcriptText);
-          }
-        } else if (messageType === "Metadata") {
-          // CloseStream (and finalization in general) ends with a summary
-          // Metadata object before the server closes the connection.
+        if (data.type === "Results") {
+          handleResultsMessage(data);
+        } else if (data.type === "Metadata") {
           getLogger().verbose(`[${LOGGER_PREFIX}] Metadata received:`, data);
-          if (isFinalized) {
-            bookkeeper.complete("confirmed");
-          }
-        } else if (messageType === "Error" || data.error) {
-          getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
-          if (!settler.settled) {
-            settler.rejectStartup(
-              new Error("Deepgram rejected the streaming session"),
-            );
-          } else {
-            // Deepgram can reject a session that already opened (for example
-            // when the key loses access mid-recording). The socket will not
-            // deliver further transcripts, so the recording's empty result
-            // must carry this failure, not pass as warning-free.
-            sessionError = new Error(
-              String(
-                data.message ??
-                  data.error ??
-                  "Deepgram rejected the streaming session",
-              ),
-            );
-            cleanup();
-          }
+          if (isFinalized) bookkeeper.complete("confirmed");
+        } else if (data.type === "Error" || data.error) {
+          handleServerError(data);
         }
       } catch (error) {
         getLogger().error(`[${LOGGER_PREFIX}] Error parsing message:`, error);
@@ -242,17 +252,20 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    this.startupPromise = (async () => {
-      try {
+    this.startupPromise = this.startRealtimeWithBatchFallback(
+      async () => {
         const state = getAppState();
-        const deepgramLanguage = await loadMyEffectiveDictationLanguage(state);
+        const deepgramLanguage =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
         if (signal?.aborted) throw getStartupAbortReason(signal);
         const { terms: keyterms, warning } = buildProviderVocabulary(
           collectDictionaryEntries(state),
@@ -275,20 +288,21 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
         getLogger().verbose(
           "[Deepgram] Streaming session started successfully",
         );
-      } catch (error) {
-        getLogger().error("[Deepgram] Failed to start streaming:", error);
-        throw error;
-      }
-    })();
+      },
+      sampleRate,
+      signal,
+      options,
+    );
     await this.startupPromise;
   }
 
   async finalize(
     audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+    options?: RecordingSessionOptions,
   ) {
     if (this.startupPromise) {
       await this.startupPromise.catch(() => undefined);
     }
-    return super.finalize(audio);
+    return super.finalize(audio, options);
   }
 }

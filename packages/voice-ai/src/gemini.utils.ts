@@ -27,8 +27,12 @@ export const GEMINI_GENERATE_TEXT_MODELS = [
 export type GeminiGenerateTextModel =
   (typeof GEMINI_GENERATE_TEXT_MODELS)[number] | DiscoveredModelId;
 
+export const GEMINI_LIVE_TRANSCRIPTION_MODEL =
+  "gemini-3.5-transcribe-live" as const;
+
 export const GEMINI_TRANSCRIPTION_MODELS = [
   "gemini-3.5-transcribe",
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
   "gemini-3.8-flash",
   "gemini-3.7-flash",
   "gemini-3.6-flash",
@@ -158,6 +162,19 @@ class GeminiEmptyTranscriptionError extends Error {
 // the whole audio body for nothing. Abort/cancel must also stop retrying —
 // including the deadline path: AbortSignal.timeout rejects with a
 // "TimeoutError"-named reason, not "AbortError".
+const isAbortLikeGeminiFailure = (error: unknown): boolean => {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "AbortError" || name === "TimeoutError") return true;
+  const cause = (error as { cause?: unknown })?.cause;
+  return Boolean(
+    error instanceof Error &&
+    (error.message.toLowerCase().includes("aborted") ||
+      (cause instanceof Error &&
+        (cause.name === "AbortError" ||
+          cause.message.toLowerCase().includes("aborted")))),
+  );
+};
+
 const isGeminiFailureRetryable = (
   error: unknown,
   signal?: AbortSignal,
@@ -168,21 +185,7 @@ const isGeminiFailureRetryable = (
   if (error instanceof GeminiHttpError) {
     return error.status === 429 || error.status >= 500;
   }
-  const name = error instanceof Error ? error.name : "";
-  if (name === "AbortError" || name === "TimeoutError") {
-    return false;
-  }
-  const cause = (error as { cause?: unknown })?.cause;
-  if (
-    error instanceof Error &&
-    (error.message.toLowerCase().includes("aborted") ||
-      (cause instanceof Error &&
-        (cause.name === "AbortError" ||
-          cause.message.toLowerCase().includes("aborted"))))
-  ) {
-    return false;
-  }
-  return true;
+  return !isAbortLikeGeminiFailure(error);
 };
 
 // Non-streaming calls get a generous absolute deadline — one signal minted
@@ -783,6 +786,11 @@ type FilePollOutcome = "active" | "pending";
  * later. Anything else is the endpoint being briefly unavailable while the
  * upload finishes, which is what the next attempt is for.
  */
+const isPermanentGeminiFilePollError = (error: unknown): boolean =>
+  error instanceof GeminiHttpError &&
+  error.status < 500 &&
+  error.status !== RATE_LIMITED_STATUS;
+
 const pollGeminiFileState = async (
   fileUri: string,
   apiKey: string,
@@ -814,13 +822,7 @@ const pollGeminiFileState = async (
     // is also the place the class's own doc comment describes: preserving `retryAfter` "so
     // retry helpers can distinguish a permanent client error (400/401/403/404) from a
     // transient rate limit or server failure".
-    if (
-      error instanceof GeminiHttpError &&
-      error.status < 500 &&
-      error.status !== RATE_LIMITED_STATUS
-    ) {
-      throw error;
-    }
+    if (isPermanentGeminiFilePollError(error)) throw error;
     return "pending";
   }
 };
@@ -879,52 +881,72 @@ type AudioTranscriptionConfig = {
 export const GEMINI_MAX_CUSTOM_VOCABULARY_TERMS = 1000;
 export const GEMINI_MAX_CUSTOM_VOCABULARY_TERM_LENGTH = 100;
 
-const buildAudioTranscriptionConfig = (args: {
+type AudioTranscriptionOptions = {
   language?: string;
   rawVocabulary?: string[];
   transcriptionMode: "verbatim" | "smart";
   enableDiarization: boolean;
   enableWordTimestamps: boolean;
-}): AudioTranscriptionConfig => {
-  const languageCodes =
-    args.language && args.language !== "auto"
-      ? [normalizeGeminiLanguageCode(args.language)]
-      : [];
+};
 
-  const vocab = args.rawVocabulary
-    ? args.rawVocabulary
-        .map((s) => s.trim().slice(0, GEMINI_MAX_CUSTOM_VOCABULARY_TERM_LENGTH))
-        .filter(Boolean)
-        .slice(0, GEMINI_MAX_CUSTOM_VOCABULARY_TERMS)
-    : undefined;
+const resolveGeminiAudioLanguageCodes = (
+  language: string | undefined,
+): string[] =>
+  language && language !== "auto"
+    ? [normalizeGeminiLanguageCode(language)]
+    : [];
 
+const resolveGeminiAudioVocabulary = (
+  rawVocabulary: string[] | undefined,
+): string[] | undefined =>
+  rawVocabulary
+    ?.map((term) =>
+      term.trim().slice(0, GEMINI_MAX_CUSTOM_VOCABULARY_TERM_LENGTH),
+    )
+    .filter(Boolean)
+    .slice(0, GEMINI_MAX_CUSTOM_VOCABULARY_TERMS);
+
+const buildGeminiAudioConfigFields = (
+  args: AudioTranscriptionOptions,
+  languageCodes: string[],
+  vocabulary: string[] | undefined,
+): AudioTranscriptionConfig => {
   const config: AudioTranscriptionConfig = {
-    ...(languageCodes.length > 0 ? { languageCodes } : {}),
-    ...(vocab && vocab.length > 0 ? { customVocabulary: vocab } : {}),
     mode: args.transcriptionMode.toUpperCase(),
-    ...(args.enableDiarization ? { diarization: true } : {}),
-    ...(args.enableWordTimestamps ? { wordTimestamp: true } : {}),
   };
+  if (languageCodes.length > 0) config.languageCodes = languageCodes;
+  if (vocabulary && vocabulary.length > 0) {
+    config.customVocabulary = vocabulary;
+  }
+  if (args.enableDiarization) config.diarization = true;
+  if (args.enableWordTimestamps) config.wordTimestamp = true;
+  return config;
+};
 
-  // API constraint: custom_vocabulary is incompatible with diarization and
-  // word timestamps. Documented at https://ai.google.dev/gemini-api/docs/transcribe
-  if (
-    vocab &&
-    vocab.length > 0 &&
-    (args.enableDiarization || args.enableWordTimestamps)
-  ) {
+const applyGeminiAudioConfigConstraints = (
+  config: AudioTranscriptionConfig,
+  args: AudioTranscriptionOptions,
+  vocabulary: string[] | undefined,
+): void => {
+  const hasAdditionalAudioFeatures =
+    args.enableDiarization || args.enableWordTimestamps;
+  // The API rejects custom vocabulary with diarization or word timestamps.
+  if (vocabulary?.length && hasAdditionalAudioFeatures) {
     delete config.customVocabulary;
   }
-
-  // API constraint: SMART mode is incompatible with diarization/timestamps.
-  // Fall back to VERBATIM per docs.
-  if (
-    args.transcriptionMode === "smart" &&
-    (args.enableDiarization || args.enableWordTimestamps)
-  ) {
+  // SMART mode is incompatible with diarization and timestamps.
+  if (args.transcriptionMode === "smart" && hasAdditionalAudioFeatures) {
     config.mode = "VERBATIM";
   }
+};
 
+const buildAudioTranscriptionConfig = (
+  args: AudioTranscriptionOptions,
+): AudioTranscriptionConfig => {
+  const languageCodes = resolveGeminiAudioLanguageCodes(args.language);
+  const vocabulary = resolveGeminiAudioVocabulary(args.rawVocabulary);
+  const config = buildGeminiAudioConfigFields(args, languageCodes, vocabulary);
+  applyGeminiAudioConfigConstraints(config, args, vocabulary);
   return config;
 };
 
@@ -1213,6 +1235,26 @@ export type GeminiGenerateResponseOutput = {
  * One absolute deadline per operation, shared across attempts, with
  * AbortController that is aborted on timeout or on caller's signal.
  */
+const buildGeminiGenerationConfig = (
+  model: string,
+  maxTokens: number | undefined,
+  jsonResponse: JsonResponse | undefined,
+): Record<string, unknown> | undefined => {
+  const generationConfig: Record<string, unknown> = {};
+  if (maxTokens !== undefined) generationConfig.maxOutputTokens = maxTokens;
+  const thinkingConfig = buildGeminiThinkingConfig(model);
+  if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+  if (jsonResponse) {
+    generationConfig.responseMimeType = "application/json";
+    if (jsonResponse.schema) {
+      generationConfig.responseJsonSchema = jsonResponse.schema;
+    }
+  }
+  return Object.keys(generationConfig).length > 0
+    ? generationConfig
+    : undefined;
+};
+
 export const geminiGenerateTextResponse = ({
   apiKey,
   model = GEMINI_GENERATE_TEXT_MODELS[0],
@@ -1235,42 +1277,19 @@ export const geminiGenerateTextResponse = ({
     // is left at its 2s default, far short of the five-minute deadline.
     signal: deadlineSignal,
     fn: async () => {
-      let fullPrompt = prompt;
-      if (system) {
-        fullPrompt = `${system}\n\n${prompt}`;
-      }
-
-      const generationConfig: Record<string, unknown> = {};
-      if (maxTokens !== undefined) {
-        generationConfig.maxOutputTokens = maxTokens;
-      }
-      // Thinking tokens are charged against maxOutputTokens, so a default
-      // thinking pass can consume the whole post-processing budget before any
-      // JSON is written. See reasoning.utils.
-      const thinkingConfig = buildGeminiThinkingConfig(model);
-      if (thinkingConfig) {
-        generationConfig.thinkingConfig = thinkingConfig;
-      }
-      if (jsonResponse) {
-        generationConfig.responseMimeType = "application/json";
-        if (jsonResponse.schema) {
-          // JSON Schema is not the legacy OpenAPI/protobuf Schema dialect that
-          // Gemini generateContent historically used; we pass through as-is for
-          // forward compat but note it may be ignored on older models.
-          generationConfig.responseJsonSchema = jsonResponse.schema;
-        }
-      }
-
+      const fullPrompt = system ? `${system}\n\n${prompt}` : prompt;
+      const generationConfig = buildGeminiGenerationConfig(
+        model,
+        maxTokens,
+        jsonResponse,
+      );
       const httpResponse = await requestGemini(
         apiKey,
         model,
         "generateContent",
         {
           contents: [{ role: "user", parts: [{ text: fullPrompt }] }],
-          generationConfig:
-            Object.keys(generationConfig).length > 0
-              ? generationConfig
-              : undefined,
+          generationConfig,
         },
         customFetch,
         deadlineSignal,
@@ -1490,33 +1509,23 @@ const geminiTurnFinishReason = (state: GeminiChunkState): LlmFinishReason =>
     ? "tool-calls"
     : state.finishReason;
 
-const processGeminiChunk = (
+const updateGeminiUsage = (
   chunk: GeminiGenerateContentResponse,
+  state: GeminiChunkState,
+): void => {
+  if (!chunk.usageMetadata) return;
+  state.promptTokens = chunk.usageMetadata.promptTokenCount ?? undefined;
+  state.completionTokens =
+    chunk.usageMetadata.candidatesTokenCount ?? undefined;
+};
+
+const processGeminiCandidate = (
+  candidate: NonNullable<GeminiGenerateContentResponse["candidates"]>[number],
   state: GeminiChunkState,
 ): GeminiChunkEvent[] => {
   const events: GeminiChunkEvent[] = [];
-  // Usage is read BEFORE the candidate check, because the two are independent and a frame
-  // can carry one without the other. It used to be read after, which meant the early return
-  // below discarded `usageMetadata` on any frame without `candidates` -- and the frame that
-  // reports token counts is exactly the kind that need not carry content, since a turn cut
-  // short by a content filter or a max-token stop has a finish reason and nothing to say.
-  //
-  // Measured on one payload differing only in the presence of `candidates`:
-  //
-  //     with candidates   finish{finishReason:"stop", usage:{promptTokens:111, ...}}
-  //     usage only        finish{finishReason:"stop"}
-  if (chunk.usageMetadata) {
-    state.promptTokens = chunk.usageMetadata.promptTokenCount ?? undefined;
-    state.completionTokens =
-      chunk.usageMetadata.candidatesTokenCount ?? undefined;
-  }
-  const candidate = chunk.candidates?.[0];
-  if (!candidate) return events;
   for (const part of candidate.content?.parts ?? []) {
-    if (part.text) {
-      events.push({ type: "text-delta", text: part.text });
-    }
-
+    if (part.text) events.push({ type: "text-delta", text: part.text });
     if (part.functionCall) {
       state.pendingToolCalls.push({
         id: `gemini-tc-${state.toolCallCounter++}`,
@@ -1525,12 +1534,20 @@ const processGeminiChunk = (
       });
     }
   }
-
   if (candidate.finishReason) {
     state.finishReason = geminiFinishReason(candidate.finishReason as string);
   }
-
   return events;
+};
+
+const processGeminiChunk = (
+  chunk: GeminiGenerateContentResponse,
+  state: GeminiChunkState,
+): GeminiChunkEvent[] => {
+  // Usage can be reported independently of the response candidate.
+  updateGeminiUsage(chunk, state);
+  const candidate = chunk.candidates?.[0];
+  return candidate ? processGeminiCandidate(candidate, state) : [];
 };
 
 const parseGeminiSseEvent = (

@@ -34,6 +34,25 @@ describe("live provider startup", () => {
     expect(controller.signal.reason).toMatchObject({ name: "TimeoutError" });
   });
 
+  it("passes the recording language snapshot into provider startup", async () => {
+    const controller = new AbortController();
+    const onRecordingStart = vi.fn().mockResolvedValue(undefined);
+    const options = { dictationLanguage: "fr-FR" };
+
+    await startLiveProviderSession({
+      session: pendingSession(onRecordingStart),
+      sampleRate: 16_000,
+      controller,
+      options,
+    });
+
+    expect(onRecordingStart).toHaveBeenCalledWith(
+      16_000,
+      controller.signal,
+      options,
+    );
+  });
+
   it("returns as soon as the provider reports startup readiness", async () => {
     const controller = new AbortController();
     const onRecordingStart = vi.fn().mockResolvedValue(undefined);

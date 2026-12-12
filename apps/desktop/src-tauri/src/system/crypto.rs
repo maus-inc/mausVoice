@@ -176,7 +176,10 @@ pub struct CredentialInspection {
 /// Providers that can legitimately operate against a local or self-hosted
 /// server without an API key when their ciphertext decrypts cleanly to empty.
 pub fn provider_allows_empty_key(provider: &str) -> bool {
-    matches!(provider, "ollama" | "speaches" | "openai-compatible")
+    matches!(
+        provider,
+        "ollama" | "speaches" | "openai-compatible" | "custom-websocket"
+    )
 }
 
 fn is_valid_http_endpoint(raw: Option<&str>) -> bool {

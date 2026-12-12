@@ -7,7 +7,12 @@ const { invokeMock } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import type { ApiKeyView } from "@maus-inc/desktop-native-apis";
-import type { ApiKeyProvider, OpenRouterConfig } from "@maus-inc/types";
+import type {
+  ApiKeyProvider,
+  OpenRouterConfig,
+  CustomWebSocketTranscriptionConfig,
+} from "@maus-inc/types";
+import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../utils/custom-streaming.utils";
 import { LocalApiKeyRepo } from "./api-key.repo";
 import {
   OPENAI_COMPATIBLE_DEFAULT_TRANSCRIPTION_PATH,
@@ -137,6 +142,93 @@ describe("LocalApiKeyRepo - transcription path persistence and clear contract", 
 type ApiKeyViewWire = Omit<ApiKeyView, "provider"> & {
   provider: ApiKeyProvider;
 };
+
+describe("LocalApiKeyRepo - custom streaming configuration", () => {
+  let repo: LocalApiKeyRepo;
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    repo = new LocalApiKeyRepo();
+  });
+
+  it("does not expose malformed stored streaming JSON as a saved config", async () => {
+    const wire: ApiKeyViewWire = {
+      id: "custom-ws-key",
+      name: "Local speech",
+      provider: "custom-websocket",
+      createdAt: 1000,
+      credentialStatus: "usable",
+      credentialIssue: null,
+      customStreamingConfig: JSON.stringify({
+        protocol: "custom-websocket",
+        endpointUrl: "wss://speech.example.test",
+        auth: { type: "temporary-token", tokenUrl: "http://insecure.test" },
+      }),
+    };
+    invokeMock.mockResolvedValueOnce([wire]);
+
+    const [loaded] = await repo.listApiKeys();
+
+    expect(loaded?.customStreamingConfig).toBeNull();
+  });
+
+  it("serializes, reloads, and explicitly clears the saved configuration", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Local speech server"),
+      endpointUrl: "ws://127.0.0.1:9000/stt",
+      auth: { type: "none" },
+    };
+    let wire: ApiKeyViewWire = {
+      id: "custom-ws-key",
+      name: "Local speech",
+      provider: "custom-websocket",
+      createdAt: 1000,
+      credentialStatus: "usable",
+      credentialIssue: null,
+      customStreamingConfig: null,
+    };
+
+    invokeMock.mockImplementationOnce((_command, { apiKey }) => {
+      expect(apiKey.customStreamingConfig).toBe(JSON.stringify(config));
+      wire = { ...wire, customStreamingConfig: apiKey.customStreamingConfig };
+      return Promise.resolve(wire);
+    });
+    const created = await repo.createApiKey({
+      id: wire.id,
+      name: wire.name,
+      provider: "custom-websocket",
+      key: "",
+      customStreamingConfig: config,
+    });
+    expect(created.customStreamingConfig).toEqual(config);
+
+    invokeMock.mockImplementationOnce((_command, { request }) => {
+      expect(request.customStreamingConfig).toBe(JSON.stringify(config));
+      expect(request).not.toHaveProperty("custom_streaming_config");
+      wire = { ...wire, customStreamingConfig: request.customStreamingConfig };
+      return Promise.resolve(wire);
+    });
+    await repo.updateApiKey({
+      id: wire.id,
+      customStreamingConfig: config,
+    });
+
+    invokeMock.mockResolvedValueOnce([wire]);
+    const [reloaded] = await repo.listApiKeys();
+    expect(reloaded.customStreamingConfig).toEqual(config);
+
+    invokeMock.mockImplementationOnce((_command, { request }) => {
+      expect(request.clearCustomStreamingConfig).toBe(true);
+      expect(request).not.toHaveProperty("customStreamingConfig");
+      wire = { ...wire, customStreamingConfig: null };
+      return Promise.resolve(wire);
+    });
+    await repo.updateApiKey({
+      id: wire.id,
+      customStreamingConfig: null,
+    });
+  });
+});
 
 describe("LocalApiKeyRepo - openRouterConfig wire key casing", () => {
   let repo: LocalApiKeyRepo;

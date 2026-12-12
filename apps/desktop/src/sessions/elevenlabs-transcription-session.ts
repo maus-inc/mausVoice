@@ -3,6 +3,7 @@ import {
   convertFloat32ToBase64PCM16,
 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { getMyUserPreferences } from "../utils/user.utils";
 import { getLogger, redactQueryParamValues } from "../utils/log.utils";
 import {
@@ -250,49 +251,38 @@ const startElevenLabsStreaming = async (
       return available;
     };
 
-    const flushPendingSamples = (force = false) => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        return;
-      }
-
-      if (force && pendingSampleCountRef.value === 0) {
-        // A forced flush with nothing queued still sends the closing commit. It
-        // carries no audio and no padding, and it is what asks the server to
-        // commit whatever it is still holding as a partial.
-        sendTerminalCommit();
-        return;
-      }
-
+    const drainPendingSamples = (force: boolean): void => {
       while (
         pendingSampleCountRef.value >= minSamplesPerChunk ||
         (force && pendingSampleCountRef.value > 0)
       ) {
         const available = pendingSampleCountRef.value;
         const chunkSize = resolveChunkSize(available, force);
-        if (chunkSize === 0) {
-          break;
-        }
+        if (chunkSize === 0) break;
 
         // A forced flush sends the tail as it is. Padding it up to the 20 ms
         // minimum would add audio the user never spoke, and the commit rides
         // this frame, so the padding would be part of the recording.
         const chunk = drain(chunkSize);
-        if (chunk.length === 0) {
-          break;
-        }
+        if (chunk.length === 0) break;
 
         // Only the last drained frame carries the commit. Earlier frames are
         // ordinary audio and must not close the utterance early.
         const isLastChunk = force && pendingSampleCountRef.value === 0;
         sendAudioChunk(chunk, isLastChunk);
-
-        if (isLastChunk) {
-          // A closing commit behind the flagged frame, so the server commits
-          // even if the flag on that frame is not honoured. Empty audio, the
-          // same frame the no-audio branch above sends.
-          sendTerminalCommit();
-        }
+        if (isLastChunk) sendTerminalCommit();
       }
+    };
+
+    const flushPendingSamples = (force = false) => {
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      if (force && pendingSampleCountRef.value === 0) {
+        // A forced flush with nothing queued still sends the closing commit. It
+        // carries no audio and asks the server to commit its partial.
+        sendTerminalCommit();
+        return;
+      }
+      drainPendingSamples(force);
     };
 
     const writeAudioChunk = (rawChunk: Float32Array) => {
@@ -569,42 +559,46 @@ export class ElevenLabsTranscriptionSession extends BaseApiTranscriptionSession 
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    try {
-      getLogger().verbose("[ElevenLabs] Starting streaming session...");
-      const keytermsEnabled =
-        getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ?? false;
-      let keyterms: string[] = [];
-      if (keytermsEnabled) {
-        const { terms: computedKeyterms, warning } = buildProviderVocabulary(
-          collectDictionaryEntries(getAppState()),
-          ELEVENLABS_REALTIME_KEYTERMS_BUDGET,
-          "ElevenLabs",
-        );
-        if (warning) {
-          getLogger().warning(warning);
+    await this.startRealtimeWithBatchFallback(
+      async () => {
+        getLogger().verbose("[ElevenLabs] Starting streaming session...");
+        const keytermsEnabled =
+          getMyUserPreferences(getAppState())?.elevenLabsKeytermsEnabled ??
+          false;
+        let keyterms: string[] = [];
+        if (keytermsEnabled) {
+          const { terms: computedKeyterms, warning } = buildProviderVocabulary(
+            collectDictionaryEntries(getAppState()),
+            ELEVENLABS_REALTIME_KEYTERMS_BUDGET,
+            "ElevenLabs",
+          );
+          if (warning) {
+            getLogger().warning(warning);
+          }
+          keyterms = computedKeyterms;
         }
-        keyterms = computedKeyterms;
-      }
-      this.streamSession = await startElevenLabsStreaming(
-        this.apiKey,
-        sampleRate,
-        keyterms,
-        this.interimCallback ?? undefined,
-        signal,
-      );
-      getLogger().verbose(
-        "[ElevenLabs] Streaming session started successfully",
-      );
-    } catch (error) {
-      getLogger().error("[ElevenLabs] Failed to start streaming:", error);
-      throw error;
-    }
+        this.streamSession = await startElevenLabsStreaming(
+          this.apiKey,
+          sampleRate,
+          keyterms,
+          this.interimCallback ?? undefined,
+          signal,
+        );
+        getLogger().verbose(
+          "[ElevenLabs] Streaming session started successfully",
+        );
+      },
+      sampleRate,
+      signal,
+      options,
+    );
   }
 }

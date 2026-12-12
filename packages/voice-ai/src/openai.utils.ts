@@ -43,11 +43,18 @@ export type OpenAIGenerateTextModel =
 
 export const OPENAI_TRANSCRIPTION_MODELS = [
   "whisper-1",
+  "gpt-live-transcribe",
   "gpt-4o-transcribe",
   "gpt-4o-mini-transcribe",
 ] as const;
 export type OpenAITranscriptionModel =
   (typeof OPENAI_TRANSCRIPTION_MODELS)[number] | DiscoveredModelId;
+
+/** Models documented for OpenAI's Realtime transcription session protocol. */
+export const isOpenAIRealtimeTranscriptionModel = (model: string): boolean =>
+  model === "gpt-live-transcribe" ||
+  model.startsWith("gpt-4o-transcribe") ||
+  model.startsWith("gpt-4o-mini-transcribe");
 
 // Legacy chat models that predate Structured Outputs and therefore REJECT
 // `response_format: { type: "json_schema" }` (400 from the API). Only these
@@ -441,21 +448,32 @@ type OpenAIChunkState = {
   modelId: string | undefined;
 };
 
+const mergeOpenAIToolCall = (
+  toolCall: NonNullable<
+    ChatCompletionChunk.Choice["delta"]["tool_calls"]
+  >[number],
+  toolCalls: OpenAIChunkState["toolCalls"],
+): void => {
+  const index = toolCall.index ?? toolCalls.size;
+  const current = toolCalls.get(index) ?? {
+    id: "",
+    name: "",
+    arguments: "",
+  };
+  if (toolCall.id) current.id = toolCall.id;
+  if (toolCall.function?.name) current.name = toolCall.function.name;
+  if (toolCall.function?.arguments) {
+    current.arguments += toolCall.function.arguments;
+  }
+  toolCalls.set(index, current);
+};
+
 const applyOpenAIToolCalls = (
   choice: ChatCompletionChunk.Choice,
   toolCalls: OpenAIChunkState["toolCalls"],
 ): void => {
-  for (const tc of choice.delta?.tool_calls ?? []) {
-    const index = tc.index ?? toolCalls.size;
-    const current = toolCalls.get(index) ?? {
-      id: "",
-      name: "",
-      arguments: "",
-    };
-    if (tc.id) current.id = tc.id;
-    if (tc.function?.name) current.name = tc.function.name;
-    if (tc.function?.arguments) current.arguments += tc.function.arguments;
-    toolCalls.set(index, current);
+  for (const toolCall of choice.delta?.tool_calls ?? []) {
+    mergeOpenAIToolCall(toolCall, toolCalls);
   }
 };
 
