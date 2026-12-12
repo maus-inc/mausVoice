@@ -1101,7 +1101,7 @@ fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
     GFX.with(|g| {
         STATE.with(|s| {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
-                if state.needs_redraw() && state.surface.borrow().has_target() {
+                if state.needs_redraw() && state.surface.borrow().can_present() {
                     if let Some(size) = draw_and_present(hwnd, gfx, state) {
                         lost_surface = Some(size);
                     }
@@ -1236,14 +1236,18 @@ fn poll_display_layout(hwnd: HWND, state: &PillState) {
     // surface was built for is the only signal left.
     let window_scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } as f64 / 96.0;
     if window_scale > 0.0 && (window_scale - state.content_scale.get()).abs() > 0.001 {
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(hwnd, &mut client) }.is_ok() {
-            state
-                .surface
-                .borrow_mut()
-                .resize_refused((client.right - client.left, client.bottom - client.top));
-            retry_pending_surface(state);
+        // A DPI message may already have requested a newer size. A client
+        // read here is only a fallback, never a replacement for that request.
+        if state.surface.borrow().pending().is_none() {
+            let mut client = RECT::default();
+            if unsafe { GetClientRect(hwnd, &mut client) }.is_ok() {
+                state.surface.borrow_mut().resize_refused_if_none((
+                    client.right - client.left,
+                    client.bottom - client.top,
+                ));
+            }
         }
+        retry_pending_surface(state);
     }
     let previous = state.layout_poll.borrow().signature();
     let outcome = state

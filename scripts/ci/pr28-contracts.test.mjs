@@ -2250,6 +2250,26 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("does not present or overwrite a pending Windows resize", () => {
+    const draw = codeOf("windowsPill", "fn draw_if_needed(");
+    assert.match(
+      draw,
+      /state\.surface\.borrow\(\)\.can_present\(\)/,
+      "old-sized surfaces must not present while a resize is pending",
+    );
+    const poll = codeOf("windowsPill", "fn poll_display_layout(");
+    assert.match(
+      poll,
+      /if state\.surface\.borrow\(\)\.pending\(\)\.is_none\(\) \{ [\s\S]*?resize_refused_if_none\(/,
+      "a DPI poll must not replace the pending requested size",
+    );
+    assert.match(
+      poll,
+      /retry_pending_surface\(state\)/,
+      "a preserved request still needs a retry",
+    );
+  });
+
   it("counts each Windows polyline geometry failure as an incomplete frame", () => {
     const line = codeOf("windowsGfx", "pub(crate) fn stroke_polyline(");
     assert.match(
@@ -5685,7 +5705,7 @@ describe("native gesture adapter contracts", () => {
     const draw = codeOf("windowsPill", "fn draw_if_needed(");
     assert.match(
       draw,
-      /if state\.needs_redraw\(\) && state\.surface\.borrow\(\)\.has_target\(\)\s*\{[\s\S]*?draw_and_present\(/,
+      /if state\.needs_redraw\(\) && state\.surface\.borrow\(\)\.can_present\(\)\s*\{[\s\S]*?draw_and_present\(/,
       "windowsPill: do not draw through a target that failed to rebuild",
     );
     assert.doesNotMatch(

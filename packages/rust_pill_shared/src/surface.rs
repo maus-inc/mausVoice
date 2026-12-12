@@ -24,8 +24,8 @@
 //!   that still exists.
 //!
 //! The invariant is that no request survives the frame that satisfied it: a rebuild
-//! that took the pending size retires it, and a resize of the parked target ends the
-//! loss.
+//! that took the pending size retires it. A bitmap resize alone cannot repair a lost
+//! Direct2D target; only a successful rebuild retires the loss.
 
 /// Coordinate mapping staged with a frame's hit regions and published with it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,6 +145,13 @@ impl SurfaceRecovery {
         self.pending = Some(size);
     }
 
+    /// Use a polled client size only when no explicit resize is already owed.
+    pub fn resize_refused_if_none(&mut self, size: (i32, i32)) {
+        if self.pending.is_none() {
+            self.pending = Some(size);
+        }
+    }
+
     /// A resize was applied.
     ///
     /// A resize says nothing about the render target. `Gfx::resize` swaps the DIB and
@@ -220,6 +227,11 @@ impl SurfaceRecovery {
         self.has_target
     }
 
+    /// A live target with an unapplied resize must not publish its old dimensions.
+    pub fn can_present(&self) -> bool {
+        self.has_target && self.pending.is_none() && self.lost.is_none()
+    }
+
     /// A scale of zero or a NaN cannot describe a pixel, so it is not adopted.
     fn adopt_scale(&mut self, scale: f64) {
         if scale.is_finite() && scale > 0.0 {
@@ -286,6 +298,34 @@ mod tests {
     }
 
     /// A resize with no loss standing is just a request being spent.
+    #[test]
+    fn a_pending_resize_blocks_presentation_until_applied() {
+        let mut surface = SurfaceRecovery::default();
+        assert!(surface.can_present());
+        surface.resize_refused((900, 600));
+        assert!(surface.has_target());
+        assert!(!surface.can_present());
+        surface.resize_refused_if_none((600, 400));
+        assert_eq!(
+            surface.pending(),
+            Some((900, 600)),
+            "a poll cannot replace the explicit request"
+        );
+        surface.resize_applied((900, 600), 1.5);
+        assert!(surface.can_present());
+        surface.target_lost((900, 600));
+        assert!(!surface.can_present());
+        surface.resize_refused((1200, 800));
+        surface.rebuild_succeeded((900, 600), 1.5);
+        assert!(surface.has_target());
+        assert!(
+            !surface.can_present(),
+            "newer pending size still blocks presentation"
+        );
+        surface.resize_applied((1200, 800), 2.0);
+        assert!(surface.can_present());
+    }
+
     #[test]
     fn a_resize_without_a_loss_leaves_the_target_live() {
         let mut surface = SurfaceRecovery::default();
