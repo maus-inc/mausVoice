@@ -2,6 +2,8 @@ name: Test Package Rust Transcription
 
 on:
   push:
+    branches:
+      - main
     paths:
       - ".github/workflows/build-desktop.yml"
       - ".github/workflows/release.yml"

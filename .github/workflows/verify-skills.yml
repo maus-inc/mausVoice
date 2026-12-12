@@ -2,6 +2,17 @@ name: Verify Vendored Skills
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - ".agents/skills/**"
+      - "skills-lock.json"
+      - ".gitignore"
+      - ".gitattributes"
+      - "scripts/ci/verify-skills.mjs"
+      - "scripts/ci/verify-skills.test.mjs"
+      - ".github/workflows/verify-skills.yml"
+  pull_request:
     paths:
       - ".agents/skills/**"
       - "skills-lock.json"
