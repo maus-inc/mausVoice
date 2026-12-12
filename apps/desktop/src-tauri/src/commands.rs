@@ -33,7 +33,27 @@ const AUDIO_SNAPSHOT_RESERVATION_LIMIT_REACHED: &str =
 /// How long a local-data wipe waits for each capture teardown step before it
 /// reports the step and carries on. The wipe deletes the user's data and must
 /// finish even when a device operation wedged.
-const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+///
+/// The capture worker picks a queued task up on its 25 ms tick, so 500 ms is
+/// twenty ticks: enough for the close the task performs on a real backend, and
+/// at most one second of the wipe across the two steps.
+const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The error a wipe reports when a capture teardown step did not confirm.
+///
+/// The wipe erases the user's data before this is checked, so the message says
+/// the data is gone and names the step that still holds the device. An empty
+/// list is the only success: a step that did not confirm leaves a microphone
+/// open, and reporting success would hide it.
+fn unconfirmed_capture_teardown_message(steps: &[&str]) -> Option<String> {
+    if steps.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Local data was cleared, but the microphone could not be released ({steps}). Quit and reopen the app to release it.",
+        steps = steps.join(", ")
+    ))
+}
 
 #[derive(Default)]
 struct AudioSnapshotReservations {
@@ -3642,14 +3662,18 @@ pub async fn clear_local_data(
     voice_activation.bump_generation();
     // Each teardown step has a deadline. A capture worker wedged in a driver
     // operation must not stop the wipe from reaching the marker and the
-    // database, so a step that does not confirm is reported and the wipe
-    // continues.
+    // database, so a step that does not confirm is collected and the wipe
+    // continues. The result reports every collected step, because a wipe that
+    // says it succeeded while a microphone is still open is a lie.
+    let mut unconfirmed_capture_teardown: Vec<&'static str> = Vec::new();
     if let Err(error) = warm.detach_audio_tap(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
         log::warn!("voice activation tap teardown did not confirm before the wipe: {error}");
+        unconfirmed_capture_teardown.push("voice activation tap");
     }
     let activation_final = voice_activation.stop();
     if let Err(error) = warm.finish_capture_teardown(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
         log::warn!("capture teardown did not confirm before the wipe: {error}");
+        unconfirmed_capture_teardown.push("warm capture stream");
     }
     if activation_final.is_some_and(|worker| worker.owns_take) {
         crate::voice_activation::worker::emit_stop(&app);
@@ -3833,6 +3857,11 @@ pub async fn clear_local_data(
             "Database cleared, but recording or keyboard monitoring could not be stopped"
                 .to_string(),
         );
+    }
+
+    if let Some(message) = unconfirmed_capture_teardown_message(&unconfirmed_capture_teardown) {
+        log::error!("{message}");
+        return Err(message);
     }
 
     // The pill still holds the pre-clear position in memory. Tell it to forget
@@ -13748,6 +13777,38 @@ pub fn voice_activation_sample_audio(app: AppHandle, id: String) -> Result<Vec<u
 #[specta::specta]
 pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), String> {
     delete_sample_file(&app, &id)
+}
+
+#[cfg(test)]
+mod capture_teardown_tests {
+    use super::{unconfirmed_capture_teardown_message, VOICE_ACTIVATION_TEARDOWN_TIMEOUT};
+
+    #[test]
+    fn a_confirmed_teardown_is_the_only_success() {
+        assert_eq!(unconfirmed_capture_teardown_message(&[]), None);
+    }
+
+    #[test]
+    fn a_step_that_did_not_confirm_fails_the_wipe_and_is_named() {
+        let message = unconfirmed_capture_teardown_message(&["warm capture stream"])
+            .expect("an unconfirmed step must not report success");
+        assert!(message.contains("warm capture stream"));
+        assert!(message.contains("could not be released"));
+
+        let both =
+            unconfirmed_capture_teardown_message(&["voice activation tap", "warm capture stream"])
+                .expect("both unconfirmed steps must be reported");
+        assert!(both.contains("voice activation tap, warm capture stream"));
+    }
+
+    #[test]
+    fn the_teardown_deadline_covers_the_worker_tick_and_stays_bounded() {
+        // The capture worker picks a task up on its 25 ms tick, so the deadline
+        // has to cover several ticks or a healthy teardown is cut off. It also
+        // runs twice inside a wipe, so it has to stay well inside a second.
+        assert!(VOICE_ACTIVATION_TEARDOWN_TIMEOUT >= std::time::Duration::from_millis(200));
+        assert!(VOICE_ACTIVATION_TEARDOWN_TIMEOUT <= std::time::Duration::from_secs(1));
+    }
 }
 
 #[cfg(test)]

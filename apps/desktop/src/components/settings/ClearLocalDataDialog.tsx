@@ -55,6 +55,13 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
   if (error instanceof Error) {
     return error.message;
   }
+  // Tauri rejects a `Result<_, String>` command with the string itself, so the
+  // native message arrives here unwrapped. Dropping it would leave the person
+  // reading a generic failure after a wipe that named the step that held the
+  // microphone.
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error;
+  }
   return intl.formatMessage({
     defaultMessage: "Failed to clear local data.",
   });
