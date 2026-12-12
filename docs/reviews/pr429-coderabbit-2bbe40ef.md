@@ -158,3 +158,13 @@ presence there does not establish that they are harmless. They still require pri
 assessment. The scanner operates on commit history, so a later deletion from the
 working tree would not make its historical findings disappear. No matched value is
 recorded here. A branch-side ignore cannot replace the trusted base's scan policy.
+
+Further private classification found seven historical matches in OAuth client-secret
+assignments across desktop environment files, representing two distinct values with
+the expected Google OAuth client-secret format. The matched values are absent from
+the same paths on the current head and base, but their validity and revocation status
+are unknown. Treat them as potentially exposed: the credential owner must verify and,
+if applicable, revoke or rotate them through the provider. Historical removal or age
+is not evidence of revocation. The outgoing-only scan under the updated base policy
+also reports the five public GitHub App client IDs above; the trusted history gate
+therefore remains red. Other historical findings remain to be individually assessed.
