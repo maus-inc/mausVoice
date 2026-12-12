@@ -33,7 +33,8 @@ jobs:
     permissions:
       contents: read
     # The provider credential is deliberately absent from this job, so it is
-    # safe on a push to `main` and on a pull request from a fork. The one provider-backed
+    # safe on any push to `main` and on a pull request from a fork. The one
+    # provider-backed
     # test skips itself when GROQ_API_KEY is unset, so this job still verifies
     # the whole secret-free integration surface. Restricting it to same-repo
     # branches would leave a fork PR with no desktop integration coverage at all,
