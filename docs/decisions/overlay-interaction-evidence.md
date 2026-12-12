@@ -1689,3 +1689,23 @@ shows focus, pointer movement and Escape, and passed motion and caption OCR
 checks. Its sampled frames, caption strip and state stills were inspected; one
 sample also shows a momentary heatmap tooltip as the pointer crosses the chart.
 This does not test native Tauri or screen-reader announcements.
+
+## Shortcut-summary explanation under mixed input
+
+On the Settings overview, moving the pointer away from a focused shortcut
+summary also hid its explanation and removed `aria-describedby`. The row now
+retains that help while focused; blur, Escape and pointer-only departure still
+close it. A component test failed before the change and checks mixed input and
+pointer-only hover. The existing navigation tests continue to pass.
+
+In the Chromium desktop preview, the Hold to dictate summary was checked in
+verified light and dark themes at 360 × 380 and 800 × 600. Tab focused the row,
+then moving the pointer over and away left the explanation visible and linked;
+Escape dismissed it while preserving focus. [Before and after images](../assets/437-summary-focus/)
+cover all four cases; the short dark pair and light 800px after image were
+inspected. The [preview clip](../assets/437-summary-focus/keyboard-help.gif)
+shows the focus path, pointer departure and Escape, and passed motion and
+caption OCR checks. Its sampled frames, caption strip and state stills were
+inspected; a different row's tooltip appears briefly as the pointer crosses it.
+Other summary rows share this component but were not individually rechecked for
+mixed input. Native Tauri and screen-reader announcements remain untested.
