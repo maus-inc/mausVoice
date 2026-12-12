@@ -56,12 +56,27 @@ describe("native pill review surface", () => {
 
   it("shapes the clickable Linux window around panel ownership", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const region = extractRustBlock(
+    // The region is built at paint time, then the published snapshot -- not a
+    // later model state -- decides which input shape the window receives.
+    const region = extractRustBlock(input, "fn expanded_input_region(");
+    const capture = extractRustBlock(
       input,
-      "pub(crate) fn set_expanded_input_region(",
+      "pub(crate) fn capture_presented_input_shape(",
     );
-
-    expect(region).toContain("state.owns_panel()");
+    const update = extractRustBlock(
+      input,
+      "pub(crate) fn update_input_region(",
+    );
+    const paint = extractRustBlock(
+      readRepoSource("packages/rust_gtk_pill/src/pill.rs"),
+      "fn record_draw_outcome(",
+    );
+    expect(region).toContain("if state.owns_panel()");
+    expect(capture).toContain("expanded: expanded_input_region(state)");
+    expect(capture).toContain("panel: state.owns_panel()");
+    expect(paint).toContain("input::capture_presented_input_shape(state)");
+    expect(update).toContain("shape.panel || hovered || is_active");
+    expect(update).toContain("&shape.expanded");
   });
 
   it.each(PILL_CRATES)(
@@ -71,13 +86,22 @@ describe("native pill review surface", () => {
       // The GTK pill factors the decision out so it can be tested against an
       // injected `send`, so the contract is asserted against whichever function
       // holds the logic rather than against a fixed name.
-      const submit = extractRustBlock(
-        input,
-        "fn submit_entry_inner(",
-        "pub(crate) fn submit_entry(",
+      const isMac = crate === "packages/rust_macos_pill";
+      const submit = isMac
+        ? extractRustBlock(input, "fn submit_entry_with(")
+        : extractRustBlock(
+            input,
+            "fn submit_entry_inner(",
+            "pub(crate) fn submit_entry(",
+          );
+      if (isMac) {
+        const caller = extractRustBlock(input, "pub(crate) fn submit_entry(");
+        expect(caller).toContain("submit_entry_with(");
+        expect(caller).toContain("&state.entry_text");
+      }
+      expect(submit).toContain(
+        isMac ? "entry.borrow().clone()" : "entry_text.borrow().clone()",
       );
-
-      expect(submit).toContain("entry_text.borrow().clone()");
       // Trimming is only allowed to answer "is there anything to send".
       expect(submit).not.toContain("borrow().trim().to_string()");
       expect(submit).toContain("text.trim().is_empty()");
