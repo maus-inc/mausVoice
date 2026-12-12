@@ -1498,5 +1498,8 @@ component test covers duplicate activation, retained draft and focus, error,
 editing, and successful retry; the new alert assertion failed against the old
 implementation. These checks use an invalid preview invite and mock the retry;
 they do not establish real pairing, native persistence or screen-reader output.
-No recording was captured for this change. Other global notifications can still
+The [preview recording](../assets/437-invite-error/invalid-invite.gif) shows
+an invalid invite, the inline error and editing to clear it; it passed motion,
+caption OCR and click-position checks, and its sampled frames were inspected.
+It does not show a successful real pairing. Other global notifications can still
 overlap dialogs.
