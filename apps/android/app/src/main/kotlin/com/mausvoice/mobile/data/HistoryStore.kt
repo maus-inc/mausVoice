@@ -2,6 +2,7 @@ package com.mausvoice.mobile.data
 
 import android.content.Context
 import com.mausvoice.mobile.core.SyncGroupId
+import com.mausvoice.mobile.dictation.TranscriptAudio
 import com.mausvoice.mobile.sync.SyncEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +12,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
 import java.time.Instant
 import java.util.UUID
 
@@ -22,6 +24,7 @@ data class TranscriptEntry(
     val providerId: String,
     val model: String,
     val isIncognito: Boolean = false,
+    val audioPath: String? = null,
 )
 
 /**
@@ -35,13 +38,18 @@ class HistoryStore(
 ) {
     private val prefs = context.getSharedPreferences("mausvoice_history", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val audioRoot = File(context.filesDir, "transcript-audio").apply { mkdirs() }
     private val _entries = MutableStateFlow(all())
     val entries: StateFlow<List<TranscriptEntry>> = _entries.asStateFlow()
+
+    init {
+        pruneOrphanAudio()
+    }
 
     @Synchronized
     fun add(entry: TranscriptEntry) {
         if (entry.isIncognito) return
-        val entries = (listOf(entry) + all()).take(MAX_ENTRIES)
+        val entries = trim(ordered(all().filterNot { it.id == entry.id } + entry))
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), entries)).apply()
         _entries.value = entries
         syncEngine?.recordLocal(
@@ -73,30 +81,65 @@ class HistoryStore(
     }
 
     @Synchronized
-    fun delete(id: String) {
+    fun delete(id: String, keepAudio: Boolean = false) {
+        val target = all().firstOrNull { it.id == id }
         val remaining = all().filterNot { it.id == id }
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), remaining)).apply()
         _entries.value = remaining
+        if (!keepAudio) deleteAudio(target?.audioPath)
         syncEngine?.deleteLocal(SyncGroupId.HISTORY, id)
+    }
+
+    fun discardAudio(path: String?) {
+        deleteAudio(path)
+    }
+
+    @Synchronized
+    fun updateText(id: String, text: String): TranscriptEntry? {
+        val existing = all().firstOrNull { it.id == id } ?: return null
+        val updated = existing.copy(text = text)
+        val entries = all().map { if (it.id == id) updated else it }
+        prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), entries)).apply()
+        _entries.value = entries
+        syncEngine?.recordLocal(
+            group = SyncGroupId.HISTORY,
+            id = updated.id,
+            payload = JsonObject(
+                mapOf(
+                    "transcript" to JsonPrimitive(updated.text),
+                    "timestamp" to JsonPrimitive(updated.createdAtEpochMs),
+                    "modelSize" to JsonPrimitive(updated.model),
+                    "transcriptionMode" to JsonPrimitive(updated.providerId),
+                ),
+            ),
+        )
+        return updated
     }
 
     @Synchronized
     fun upsertFromSync(entry: TranscriptEntry) {
-        val entries = (listOf(entry) + all().filterNot { it.id == entry.id }).take(MAX_ENTRIES)
+        val localAudio = all().firstOrNull { it.id == entry.id }?.audioPath
+        val merged = entry.copy(audioPath = localAudio)
+        val entries = trim(ordered(all().filterNot { it.id == entry.id } + merged))
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), entries)).apply()
         _entries.value = entries
     }
 
     @Synchronized
     fun removeFromSync(id: String) {
+        val target = all().firstOrNull { it.id == id }
         val remaining = all().filterNot { it.id == id }
+        deleteAudio(target?.audioPath)
         prefs.edit().putString(KEY_ENTRIES, json.encodeToString(ListSerializer(TranscriptEntry.serializer()), remaining)).apply()
         _entries.value = remaining
     }
 
     @Synchronized
     fun clear() {
-        all().forEach { syncEngine?.deleteLocal(SyncGroupId.HISTORY, it.id) }
+        all().forEach {
+            deleteAudio(it.audioPath)
+            syncEngine?.deleteLocal(SyncGroupId.HISTORY, it.id)
+        }
         prefs.edit().remove(KEY_ENTRIES).apply()
         _entries.value = emptyList()
     }
@@ -106,6 +149,7 @@ class HistoryStore(
         providerId: String,
         model: String,
         incognito: Boolean,
+        audioPath: String? = null,
     ): TranscriptEntry = TranscriptEntry(
         id = UUID.randomUUID().toString(),
         text = text,
@@ -113,7 +157,29 @@ class HistoryStore(
         providerId = providerId,
         model = model,
         isIncognito = incognito,
+        audioPath = audioPath,
     )
+
+    private fun ordered(entries: List<TranscriptEntry>): List<TranscriptEntry> =
+        entries.sortedByDescending { it.createdAtEpochMs }
+
+    private fun trim(entries: List<TranscriptEntry>): List<TranscriptEntry> {
+        entries.drop(MAX_ENTRIES).forEach { deleteAudio(it.audioPath) }
+        return entries.take(MAX_ENTRIES)
+    }
+
+    private fun deleteAudio(path: String?) {
+        TranscriptAudio.delete(path, audioRoot)
+    }
+
+    private fun pruneOrphanAudio() {
+        val referenced = all().mapNotNull { it.audioPath }.toSet()
+        audioRoot.listFiles()?.forEach { file ->
+            if (file.isFile && file.absolutePath !in referenced) {
+                runCatching { file.delete() }
+            }
+        }
+    }
 
     private companion object {
         const val KEY_ENTRIES = "entries"

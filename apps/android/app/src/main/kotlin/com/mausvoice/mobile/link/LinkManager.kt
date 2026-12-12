@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import com.mausvoice.mobile.R
+import com.mausvoice.mobile.core.CommandAuthorization
 import com.mausvoice.mobile.core.DeviceRevoke
 import com.mausvoice.mobile.core.DictationCancel
 import com.mausvoice.mobile.core.DictationStart
@@ -165,8 +166,14 @@ class LinkManager(
         expectedFingerprint: String? = null,
         onFingerprint: (String) -> Unit,
     ): Result<PairedDesktop> = withContext(Dispatchers.IO) {
+        val target = host.trim()
+        if (!isValidPairHost(target) || port !in 1..65535) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Enter the desktop address and port from the Link screen."),
+            )
+        }
         try {
-            Result.success(doPair(host.trim(), port, secret, expectedFingerprint, onFingerprint))
+            Result.success(doPair(target, port, secret, expectedFingerprint, onFingerprint))
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -306,6 +313,11 @@ class LinkManager(
         if (!preferences.syncEnabled) return false
         return group.name.lowercase() in preferences.enabledSyncGroups()
     }
+
+    private fun grantedScopes(): Set<LinkCapability> =
+        credentials.currentPairing()?.scopes.orEmpty().mapNotNull { scope ->
+            LinkCapability.entries.firstOrNull { it.name.equals(scope.replace('.', '_'), ignoreCase = true) }
+        }.toSet()
 
     private fun connectedSession(): LinkSession? =
         session?.takeIf { mutableStatus.value.connection is LinkConnection.Connected }
@@ -553,6 +565,20 @@ class LinkManager(
             }
             return
         }
+        val required = CommandAuthorization.requiredFor(message)
+        if (required.isNotEmpty() && !CommandAuthorization.isAuthorized(message, grantedScopes())) {
+            session?.send(
+                LinkError(
+                    messageId = UUID.randomUUID().toString(),
+                    sentAt = Instant.now().toString(),
+                    code = LinkErrorCode.FORBIDDEN,
+                    message = "The desktop has not granted this phone that capability.",
+                    retryable = false,
+                    requestId = message.messageId,
+                ),
+            )
+            return
+        }
         when (message) {
             is SyncAck -> {
                 val batch = pendingBatches.remove(message.batchId) ?: return
@@ -729,12 +755,16 @@ class LinkManager(
         val port = uri.getQueryParameter("port")?.toIntOrNull() ?: return null
         val fingerprint = uri.getQueryParameter("fp") ?: return null
         val token = uri.getQueryParameter("token") ?: return null
+        if (!isValidPairHost(host) || port !in 1..65535) return null
+        if (!fingerprint.matches(FINGERPRINT_PATTERN)) return null
         if (token.length < 32) return null
-        return PairingPayload(host = host, port = port, fingerprint = fingerprint, token = token)
+        return PairingPayload(host = host, port = port, fingerprint = fingerprint.lowercase(), token = token)
     }
 
     private companion object {
         const val REMOTE_COMMAND_TIMEOUT_MS = 15_000L
+        val FINGERPRINT_PATTERN = Regex("^[0-9a-fA-F]{64}$")
+        val IPV6_PATTERN = Regex("^[0-9a-fA-F:.]+$")
         val SUPPORTED_SYNC_GROUPS = setOf(
             SyncGroupId.PROFILE,
             SyncGroupId.PREFERENCES,
@@ -753,6 +783,18 @@ class LinkManager(
             "language",
             "theme",
         )
+    }
+
+    private fun isValidPairHost(host: String): Boolean {
+        if (host.isBlank() || host.length > 253) return false
+        if (host.contains(':')) return host.length <= 45 && IPV6_PATTERN.matches(host) && !host.contains(":::")
+        return host.split('.').all { label ->
+            label.isNotEmpty() &&
+                label.length <= 63 &&
+                label.first().isLetterOrDigit() &&
+                label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
     }
 
     private data class PairingPayload(

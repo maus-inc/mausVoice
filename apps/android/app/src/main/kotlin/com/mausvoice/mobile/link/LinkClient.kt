@@ -169,7 +169,8 @@ class LinkSession(
                         ready = true
                         listener.onReady(message)
                         while (pending.isNotEmpty()) {
-                            webSocket.send(pending.removeFirst())
+                            if (!webSocket.send(pending.first())) break
+                            pending.removeFirst()
                         }
                     }
                     startHeartbeat()
@@ -194,11 +195,8 @@ class LinkSession(
         val encoded = LinkCodec.encode(message)
         synchronized(lock) {
             val current = socket
-            if (ready && current != null) {
-                current.send(encoded)
-            } else {
-                pending.addLast(encoded)
-            }
+            if (ready && current != null && current.send(encoded)) return
+            pending.addLast(encoded)
         }
     }
 
@@ -211,7 +209,7 @@ class LinkSession(
     }
 
     private fun startHeartbeat() {
-        heartbeat.scheduleAtFixedRate(
+        heartbeat.schedule(
             object : java.util.TimerTask() {
                 override fun run() {
                     heartbeatSequence += 1

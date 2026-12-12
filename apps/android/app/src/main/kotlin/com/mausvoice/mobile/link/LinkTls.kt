@@ -33,6 +33,8 @@ object LinkTls {
             )
         }
         return OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .sslSocketFactory(context.socketFactory, trustManager)
             .hostnameVerifier(verifier)
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -53,6 +55,8 @@ object LinkTls {
             init(null, arrayOf(trustManager), SecureRandom())
         }
         return OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .sslSocketFactory(context.socketFactory, trustManager)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(15, TimeUnit.SECONDS)

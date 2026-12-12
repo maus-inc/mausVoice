@@ -33,7 +33,6 @@ fun DiagnosticsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Diagnostics",
-        eyebrow = "Support",
         subtitle = "What this phone stores and how it is connected",
         onBack = onBack,
     ) {

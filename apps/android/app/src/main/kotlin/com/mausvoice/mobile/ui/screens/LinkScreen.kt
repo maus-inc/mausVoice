@@ -109,15 +109,14 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
 
     MvScreen(
         title = "Desktop link",
-        eyebrow = "Connection",
         subtitle = "Pair once, then stay in sync on your network",
         onBack = onBack,
     ) {
         if (pairing != null) {
             PairedDesktopPanel(
                 connected = connected,
-                connection = status.connection,
                 pairingName = pairing.deviceName,
+                platform = pairing.platform,
                 host = "${pairing.host}:${pairing.port}",
                 lastSeen = pairing.lastSeenAt?.let(::formatInstant) ?: "Not yet this session",
                 scopes = pairing.scopes,
@@ -236,7 +235,7 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
                         enabled = !viewModel.pairingBusy &&
                             host.isNotBlank() &&
                             pin.length == 6 &&
-                            port.toIntOrNull() != null,
+                            port.toIntOrNull()?.let { it in 1..65535 } == true,
                         onClick = { viewModel.pair(host.trim(), port.toIntOrNull() ?: 0, pin) },
                     )
                 }
@@ -323,8 +322,8 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
 @Composable
 private fun PairedDesktopPanel(
     connected: Boolean,
-    connection: LinkConnection,
     pairingName: String,
+    platform: String,
     host: String,
     lastSeen: String,
     scopes: Set<String>,
@@ -347,12 +346,7 @@ private fun PairedDesktopPanel(
                     color = colors.textPrimary,
                 )
                 Text(
-                    text = when (connection) {
-                        is LinkConnection.Connected -> "Connected on your network"
-                        is LinkConnection.Connecting -> "Connecting"
-                        is LinkConnection.Failed -> connection.message
-                        is LinkConnection.Disconnected -> "Offline"
-                    },
+                    text = platformLabel(platform),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
@@ -379,6 +373,13 @@ private fun PairedDesktopPanel(
             color = colors.textDisabled,
         )
     }
+}
+
+private fun platformLabel(platform: String): String = when (platform.lowercase()) {
+    "macos" -> "macOS"
+    "windows" -> "Windows"
+    "linux" -> "Linux"
+    else -> platform.trim().take(24).ifBlank { "Paired desktop" }
 }
 
 @Composable

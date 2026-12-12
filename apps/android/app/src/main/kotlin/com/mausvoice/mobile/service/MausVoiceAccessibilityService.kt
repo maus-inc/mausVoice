@@ -24,6 +24,7 @@ import com.mausvoice.mobile.core.FieldSignals
 import com.mausvoice.mobile.core.InsertionPlan
 import com.mausvoice.mobile.core.TextInsertionPlanner
 import com.mausvoice.mobile.dictation.DictationBus
+import com.mausvoice.mobile.ui.DictationLaunchActivity
 import com.mausvoice.mobile.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -234,15 +235,28 @@ class MausVoiceAccessibilityService : AccessibilityService() {
         ) {
             val started = runCatching { DictationService.start(this) }
             if (started.isSuccess) return
+            startFromForegroundActivity()
+        } else {
+            openMainActivityForPermission()
         }
-        openMainActivity()
     }
 
-    private fun openMainActivity() {
+    private fun startFromForegroundActivity() {
+        startActivity(
+            Intent(this, DictationLaunchActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    private fun openMainActivityForPermission() {
+        Toast.makeText(
+            this,
+            "Microphone permission is required. Open Permissions to enable it.",
+            Toast.LENGTH_LONG,
+        ).show()
         startActivity(
             Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_START_DICTATION, true),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 

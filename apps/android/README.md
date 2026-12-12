@@ -6,7 +6,7 @@ Native Android companion for mausVoice. It keeps the user's keyboard and adds a 
 
 - JDK 17.
 - Android SDK with compile SDK 35.
-- An OpenAI-compatible transcription endpoint and an API key for local dictation.
+- A supported transcription provider and an API key for local dictation. The app lists OpenAI, Groq, Azure Speech, Azure OpenAI, Deepgram, AssemblyAI, ElevenLabs, Gemini, Gladia and a compatible custom endpoint.
 
 ## Build
 
@@ -53,7 +53,6 @@ Version metadata comes from `-PmausvoiceVersionName` and `-PmausvoiceVersionCode
 ## What is not in this build
 
 - On-device transcription models.
-- Streaming interim transcripts.
 - Arbitrary desktop tool execution over Link. Settings, history, styles, agent settings, chat and usage sync through capability-scoped groups, and tool approvals stay on the desktop.
 - A physical-device proof of keyboard layering, instrumentation tests and a signed public release.
 

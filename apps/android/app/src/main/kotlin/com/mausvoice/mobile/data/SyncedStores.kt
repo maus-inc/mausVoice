@@ -90,7 +90,10 @@ data class ToneEntry(
     val outputLength: String = "",
     val sortOrder: Int = 0,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
-)
+) {
+    val isBuiltIn: Boolean
+        get() = id.startsWith("seed-") || (id.startsWith("android-") && id != "android-custom")
+}
 
 class StyleStore(
     context: Context,
@@ -137,7 +140,7 @@ class StyleStore(
     @Synchronized
     fun upsertFromSync(tone: ToneEntry) {
         val remaining = all().filterNot {
-            it.id == tone.id || (it.isSeed() && it.name.equals(tone.name, ignoreCase = true))
+            it.id == tone.id || (it.isBuiltIn && it.name.equals(tone.name, ignoreCase = true))
         }
         persist((remaining + tone).sortedBy { it.sortOrder })
     }
@@ -154,9 +157,6 @@ class StyleStore(
         ).apply()
         _tones.value = tones.sortedBy { it.sortOrder }
     }
-
-    private fun ToneEntry.isSeed(): Boolean =
-        id.startsWith("seed-") || (id.startsWith("android-") && id != "android-custom")
 
     private companion object {
         const val KEY_TONES = "tones"

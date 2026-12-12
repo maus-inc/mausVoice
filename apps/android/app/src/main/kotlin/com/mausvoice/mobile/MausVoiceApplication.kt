@@ -4,9 +4,9 @@ import android.app.Application
 import android.content.Context
 import com.mausvoice.mobile.data.AppContainer
 
-class MausVoiceApplication : Application() {
+open class MausVoiceApplication : Application() {
     lateinit var container: AppContainer
-        private set
+        protected set
 
     override fun onCreate() {
         super.onCreate()

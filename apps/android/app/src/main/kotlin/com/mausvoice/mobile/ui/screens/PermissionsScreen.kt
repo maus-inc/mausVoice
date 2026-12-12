@@ -73,7 +73,6 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Permissions",
-        eyebrow = "Access",
         subtitle = "Each one is used for one visible purpose",
         onBack = onBack,
     ) {
@@ -133,18 +132,14 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         MvGroup {
             MvSettingsRow(
                 title = "Unrestricted background",
-                subtitle = "Optional. Keeps the desktop link alive when the phone is idle.",
+                subtitle = "Optional. Opens Android's battery settings so the link can stay alive.",
                 icon = Icons.Outlined.BatteryChargingFull,
                 trailing = { MvStatusPill(if (battery) "On" else "Off", battery) },
                 onClick = {
-                    if (!battery) {
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                Uri.parse("package:${context.packageName}"),
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
+                    context.startActivity(
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
                 },
             )
             MvSettingsRow(

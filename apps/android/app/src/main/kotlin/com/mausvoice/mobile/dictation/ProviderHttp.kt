@@ -4,6 +4,9 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
 
+internal fun HttpUrl.allowsProviderTraffic(): Boolean =
+    scheme == "https" || host == "localhost" || host == "127.0.0.1"
+
 internal fun providerFailure(status: Int, body: String): TranscriptionResult.Failure {
     val code = when (status) {
         401, 403 -> "unauthorized"
@@ -44,9 +47,9 @@ internal fun providerEndpoint(
     path: String,
     query: List<Pair<String, String>> = emptyList(),
 ): HttpUrl? {
-    val builder = baseUrl.trim().trimEnd('/').toHttpUrlOrNull()?.newBuilder()
-        ?.addPathSegments(path)
-        ?: return null
+    val base = baseUrl.trim().trimEnd('/').toHttpUrlOrNull() ?: return null
+    if (!base.allowsProviderTraffic()) return null
+    val builder = base.newBuilder().addPathSegments(path)
     for ((name, value) in query) {
         if (value.isNotBlank()) builder.addQueryParameter(name, value)
     }

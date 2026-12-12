@@ -553,6 +553,28 @@ class RemoteControlPolicyTest {
     }
 
     @Test
+    fun desktopResponsesAreAcceptedWithoutExtraConsent() {
+        val state = DictationStateMessage(
+            messageId = "m-8",
+            sentAt = "2026-01-01T00:00:00.000Z",
+            commandId = "c-4",
+            state = DictationStateName.RECORDING,
+            sequence = 1,
+            interimText = null,
+            finalText = null,
+            errorCode = null,
+        )
+        val value = SettingsValue(
+            messageId = "m-9",
+            sentAt = "2026-01-01T00:00:00.000Z",
+            requestId = "r-3",
+            values = mapOf("dictation.language" to JsonPrimitive("en")),
+        )
+        assertTrue(RemoteControlPolicy.allows(state, RemoteControlConsent(), syncEnabled = false))
+        assertTrue(RemoteControlPolicy.allows(value, RemoteControlConsent(), syncEnabled = false))
+    }
+
+    @Test
     fun unknownMessagesAreRejectedByDefault() {
         val unknown = SettingsGet(
             messageId = "m-6",

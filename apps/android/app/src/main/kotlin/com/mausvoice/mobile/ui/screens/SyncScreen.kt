@@ -54,7 +54,6 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Sync",
-        eyebrow = "Desktop",
         subtitle = "Offline first for the groups below",
         onBack = onBack,
     ) {

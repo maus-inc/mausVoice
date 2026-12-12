@@ -76,6 +76,13 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+    }
+
+    providers.environmentVariable("ROBOLECTRIC_MAVEN_MIRROR").orNull?.let { mirror ->
+        tasks.withType<Test>().configureEach {
+            systemProperty("robolectric.dependency.repo.url", mirror)
+        }
     }
 
     lint {
@@ -122,6 +129,8 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)

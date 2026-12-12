@@ -1,6 +1,7 @@
 package com.mausvoice.mobile.ui.components
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -12,6 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,15 +40,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -57,11 +65,19 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -69,30 +85,87 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mausvoice.mobile.R
+import com.mausvoice.mobile.ui.theme.MvMotion
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import kotlin.math.PI
 import kotlin.math.sin
 
 @Composable
+fun MvPageHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    titleStyle: TextStyle? = null,
+) {
+    val colors = mvColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = if (onBack != null) MvSpacing.xs else MvSpacing.gutter,
+                end = MvSpacing.gutter,
+                top = MvSpacing.lg,
+                bottom = MvSpacing.md,
+            ),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = titleStyle ?: MaterialTheme.typography.headlineSmall,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        actions()
+    }
+}
+
+@Composable
 fun MvScaffold(
     title: String,
     subtitle: String? = null,
-    eyebrow: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     val colors = mvColors()
@@ -100,58 +173,26 @@ fun MvScaffold(
         containerColor = colors.level0,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = if (onBack != null) MvSpacing.xs else MvSpacing.gutter,
-                        end = MvSpacing.gutter,
-                        top = MvSpacing.md,
-                        bottom = MvSpacing.md,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-            ) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.textPrimary,
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    if (eyebrow != null) {
-                        Text(
-                            text = eyebrow.uppercase(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (subtitle != null) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 2,
-                        )
-                    }
-                }
-                actions()
-            }
+            MvPageHeader(
+                title = title,
+                subtitle = subtitle,
+                onBack = onBack,
+                actions = actions,
+            )
         },
         snackbarHost = snackbarHost,
+        bottomBar = bottomBar,
     ) { padding ->
-        content(padding)
+        val rootFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { rootFocus.requestFocus() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRequester(rootFocus)
+                .focusTarget(),
+        ) {
+            content(padding)
+        }
     }
 }
 
@@ -159,17 +200,17 @@ fun MvScaffold(
 fun MvScreen(
     title: String,
     subtitle: String? = null,
-    eyebrow: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    footer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     MvScaffold(
         title = title,
         subtitle = subtitle,
-        eyebrow = eyebrow,
         onBack = onBack,
         actions = actions,
+        bottomBar = footer,
     ) { padding ->
         Column(
             modifier = Modifier
@@ -177,7 +218,7 @@ fun MvScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MvSpacing.gutter)
-                .padding(top = MvSpacing.xs, bottom = 48.dp),
+                .padding(bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(MvSpacing.section),
         ) {
             content()
@@ -234,83 +275,21 @@ fun MvSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary,
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
         )
         if (actionLabel != null && onAction != null) {
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = colors.textPrimary,
+                color = colors.textSecondary,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(MaterialTheme.shapes.small)
                     .clickable(role = Role.Button, onClick = onAction)
                     .padding(horizontal = MvSpacing.xs, vertical = 4.dp),
             )
-        }
-    }
-}
-
-@Composable
-fun MvStat(value: String, label: String, modifier: Modifier = Modifier) {
-    val colors = mvColors()
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontSize = 24.sp,
-                fontFeatureSettings = "tnum",
-            ),
-            color = colors.textPrimary,
-            maxLines = 1,
-        )
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.textSecondary,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-fun MvFilterPill(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = mvColors()
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .clickable(role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            color = if (selected) colors.textPrimary else Color.Transparent,
-            contentColor = if (selected) colors.level0 else colors.textSecondary,
-            shape = CircleShape,
-            border = BorderStroke(1.dp, if (selected) Color.Transparent else colors.hairline),
-        ) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }
@@ -357,12 +336,11 @@ fun MvDivider() {
 fun MvSectionLabel(
     text: String,
     modifier: Modifier = Modifier,
-    uppercase: Boolean = true,
 ) {
     Text(
-        text = if (uppercase) text.uppercase() else text,
-        style = MaterialTheme.typography.labelMedium,
-        color = mvColors().textSecondary,
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = mvColors().textPrimary,
         modifier = modifier.padding(horizontal = MvSpacing.xs),
     )
 }
@@ -483,9 +461,9 @@ fun MvToggleRow(
             onCheckedChange = null,
             enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = colors.textPrimary,
-                checkedTrackColor = colors.level3,
-                checkedBorderColor = colors.hairline,
+                checkedThumbColor = colors.level0,
+                checkedTrackColor = colors.textPrimary,
+                checkedBorderColor = colors.textPrimary,
                 uncheckedThumbColor = colors.textSecondary,
                 uncheckedTrackColor = colors.level2,
                 uncheckedBorderColor = colors.hairline,
@@ -511,6 +489,45 @@ fun MvPrimaryButton(
         disabledContainerColor = mvColors().level2,
         disabledContentColor = mvColors().textDisabled,
     )
+}
+
+@Composable
+fun MvSaveFooter(
+    label: String,
+    saved: Boolean,
+    error: String?,
+    onSave: () -> Unit,
+) {
+    val colors = mvColors()
+    Surface(color = colors.level0) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MvSpacing.gutter, vertical = MvSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+        ) {
+            MvDivider()
+            if (saved) {
+                Text(
+                    text = "Saved.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                )
+            }
+            error?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.destructive,
+                )
+            }
+            MvPrimaryButton(
+                text = label,
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
 @Composable
@@ -634,6 +651,103 @@ fun MvTextField(
     )
 }
 
+data class MvSelectOption(
+    val id: String,
+    val label: String,
+    val detail: String? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MvSelectField(
+    label: String,
+    selectedId: String,
+    options: List<MvSelectOption>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = mvColors()
+    val focusManager = LocalFocusManager.current
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.id == selectedId }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        OutlinedTextField(
+            value = selected?.label.orEmpty(),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label, style = MaterialTheme.typography.bodySmall) },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = colors.level1,
+                unfocusedContainerColor = colors.level1,
+                focusedBorderColor = colors.textPrimary,
+                unfocusedBorderColor = colors.hairline,
+                focusedLabelColor = colors.textPrimary,
+                unfocusedLabelColor = colors.textSecondary,
+                focusedTextColor = colors.textPrimary,
+                unfocusedTextColor = colors.textPrimary,
+            ),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = {
+                expanded = false
+                focusManager.clearFocus()
+            },
+            containerColor = colors.level1,
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textPrimary,
+                            )
+                            if (option.detail != null) {
+                                Text(
+                                    text = option.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    },
+                    trailingIcon = if (option.id == selectedId) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        onSelect(option.id)
+                        expanded = false
+                        focusManager.clearFocus()
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun MvStatusPill(text: String, active: Boolean, modifier: Modifier = Modifier) {
     val colors = mvColors()
@@ -719,54 +833,92 @@ fun MvDetailRow(label: String, value: String) {
 }
 
 @Composable
-fun MvEyebrow(text: String, modifier: Modifier = Modifier) {
+fun MvWordmark(modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = mvColors().textSecondary,
+        text = "mausVoice",
+        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 20.sp),
+        color = mvColors().textPrimary,
         modifier = modifier,
     )
 }
 
 @Composable
-fun MvRecordButton(
+fun MvMetric(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = mvColors()
+    Surface(
+        modifier = modifier,
+        color = colors.level1,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, colors.hairline),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = MvSpacing.md, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 22.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.textPrimary,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun MvTransportButton(
     recording: Boolean,
     busy: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = mvColors()
-    val pulseScale = if (recording) {
-        val pulse = rememberInfiniteTransition(label = "record-pulse")
-        val scale by pulse.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.08f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1100, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "record-pulse-scale",
-        )
-        scale
-    } else {
-        1f
-    }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = tween(MvMotion.instant, easing = MvMotion.easeOut),
+        label = "transport-press",
+    )
     Box(
-        modifier = modifier.size(112.dp),
+        modifier = modifier
+            .size(56.dp)
+            .scale(scale),
         contentAlignment = Alignment.Center,
     ) {
+        if (recording) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .border(2.dp, colors.accent, CircleShape),
+            )
+        }
         Box(
             modifier = Modifier
-                .size(104.dp)
-                .scale(pulseScale)
-                .border(1.dp, colors.hairline, CircleShape),
-        )
-        Box(
-            modifier = Modifier
-                .size(88.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(colors.textPrimary)
-                .clickable(enabled = !busy, role = Role.Button, onClick = onClick)
+                .clickable(
+                    enabled = !busy,
+                    interactionSource = interaction,
+                    indication = ripple(bounded = false, radius = 28.dp),
+                    role = Role.Button,
+                    onClick = onClick,
+                )
                 .semantics {
                     contentDescription = when {
                         recording -> "Stop dictation"
@@ -778,7 +930,7 @@ fun MvRecordButton(
         ) {
             if (busy) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(22.dp),
                     color = colors.level0,
                     strokeWidth = 2.dp,
                 )
@@ -787,7 +939,7 @@ fun MvRecordButton(
                     imageVector = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
                     contentDescription = null,
                     tint = colors.level0,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -909,6 +1061,8 @@ fun MvSliderRow(
                 thumbColor = colors.textPrimary,
                 activeTrackColor = colors.accent,
                 inactiveTrackColor = colors.level3,
+                activeTickColor = colors.textSecondary.copy(alpha = 0.45f),
+                inactiveTickColor = colors.textDisabled.copy(alpha = 0.45f),
             ),
             thumb = {
                 Box(
@@ -933,7 +1087,7 @@ fun MvSegmentedControl(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(colors.level2)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -943,7 +1097,7 @@ fun MvSegmentedControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .background(if (selected) colors.raised else Color.Transparent)
                     .clickable(role = Role.Tab, onClick = { onSelect(index) })
                     .defaultMinSize(minHeight = 40.dp)

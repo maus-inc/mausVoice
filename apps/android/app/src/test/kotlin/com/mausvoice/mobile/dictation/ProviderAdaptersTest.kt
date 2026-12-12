@@ -146,11 +146,161 @@ class ProviderAdaptersTest {
     }
 
     @Test
+    fun azureOpenAiTranscribesThroughTheDeploymentRoute() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"text":" hello "}"""))
+        val result = AzureOpenAiProvider(OkHttpClient())
+            .transcribe(request(model = "whisper", language = "en"), baseUrl(), "secret")
+        assertIs<TranscriptionResult.Success>(result)
+        assertEquals("hello", result.text)
+        val recorded = server.takeRequest()
+        assertEquals("secret", recorded.getHeader("api-key"))
+        assertTrue(
+            recorded.path.orEmpty().startsWith(
+                "/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01",
+            ),
+        )
+    }
+
+    @Test
+    fun azureOpenAiRewritesThroughTheChatDeploymentRoute() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"choices":[{"message":{"content":" rewritten "}}]}""",
+            ),
+        )
+        val result = AzureOpenAiProvider(OkHttpClient())
+            .process("raw text", "Short sentences.", "gpt-4o-mini", baseUrl(), "secret")
+        assertIs<TranscriptionResult.Success>(result)
+        assertEquals("rewritten", result.text)
+        val recorded = server.takeRequest()
+        assertEquals("secret", recorded.getHeader("api-key"))
+        assertTrue(
+            recorded.path.orEmpty().startsWith(
+                "/openai/deployments/gpt-4o-mini/chat/completions?api-version=2024-10-21",
+            ),
+        )
+        assertTrue(recorded.body.readUtf8().contains("Short sentences."))
+    }
+
+    @Test
+    fun azureOpenAiChatsThroughTheDeploymentRoute() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"choices":[{"message":{"content":" hello "}}]}""",
+            ),
+        )
+        val result = AzureOpenAiProvider(OkHttpClient())
+            .chat(listOf(ChatTurn("user", "Say hello")), "gpt-4o-mini", baseUrl(), "secret")
+        assertIs<TranscriptionResult.Success>(result)
+        assertEquals("hello", result.text)
+        val recorded = server.takeRequest()
+        assertEquals("secret", recorded.getHeader("api-key"))
+        assertTrue(
+            recorded.path.orEmpty().startsWith(
+                "/openai/deployments/gpt-4o-mini/chat/completions?api-version=2024-10-21",
+            ),
+        )
+        val body = recorded.body.readUtf8()
+        assertTrue(body.contains("Say hello"))
+        assertFalse(body.contains("Rewrite the dictated text"))
+    }
+
+    @Test
+    fun providerClientDoesNotFollowARedirectWithCredentials() = runBlocking {
+        val target = MockWebServer()
+        target.start()
+        try {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", target.url("/steal").toString()),
+            )
+            val result = DeepgramProvider(OpenAiCompatibleProvider.defaultClient())
+                .transcribe(request(model = "nova-3"), baseUrl(), "secret")
+            assertIs<TranscriptionResult.Failure>(result)
+            assertEquals(0, target.requestCount)
+            assertEquals("Token secret", server.takeRequest().getHeader("Authorization"))
+        } finally {
+            target.shutdown()
+        }
+    }
+
+    @Test
+    fun catalogProvidesChatForAzureOpenAi() {
+        assertIs<ChatCompletionProvider>(ProviderCatalog.chatFor("azure-openai"))
+    }
+
+    @Test
+    fun azureOpenAiRejectsAnUnsafeDeploymentWithoutARequest() = runBlocking {
+        val result = AzureOpenAiProvider(OkHttpClient())
+            .transcribe(request(model = "../admin"), baseUrl(), "secret")
+        assertIs<TranscriptionResult.Failure>(result)
+        assertEquals("invalid_configuration", result.code)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun azureOpenAiAcceptsAResourceOrDeploymentsBase() {
+        assertEquals(
+            "https://example.openai.azure.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01",
+            azureOpenAiEndpoint(
+                "https://example.openai.azure.com",
+                "whisper",
+                "audio/transcriptions",
+                "2024-06-01",
+            ).toString(),
+        )
+        assertEquals(
+            "https://example.openai.azure.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01",
+            azureOpenAiEndpoint(
+                "https://example.openai.azure.com/openai/deployments",
+                "whisper",
+                "audio/transcriptions",
+                "2024-06-01",
+            ).toString(),
+        )
+        assertNull(
+            azureOpenAiEndpoint(
+                "https://example.openai.azure.com/openai/deployments/whisper",
+                "whisper",
+                "audio/transcriptions",
+                "2024-06-01",
+            ),
+        )
+    }
+
+    @Test
+    fun azureOpenAiRejectsCleartextToAPublicHost() {
+        assertNull(
+            azureOpenAiEndpoint(
+                "http://example.openai.azure.com",
+                "whisper",
+                "audio/transcriptions",
+                "2024-06-01",
+            ),
+        )
+    }
+
+    @Test
     fun providerEndpointTrimsWhitespaceAndTrailingSlashes() {
         val url = providerEndpoint("  ${baseUrl()}/  ", "audio/transcriptions")
         assertEquals("${baseUrl()}/audio/transcriptions", url.toString())
         assertNull(providerEndpoint("ftp://example.com", "audio/transcriptions"))
         assertNull(providerEndpoint("not a url", "audio/transcriptions"))
+    }
+
+    @Test
+    fun providerEndpointRejectsCleartextToAPublicHost() {
+        assertNull(providerEndpoint("http://api.example.com/v1", "audio/transcriptions"))
+        assertNull(providerEndpoint("http://192.168.1.20:8000/v1", "audio/transcriptions"))
+    }
+
+    @Test
+    fun providerEndpointAllowsLoopbackCleartext() {
+        assertEquals(
+            "http://127.0.0.1:8000/v1/audio/transcriptions",
+            providerEndpoint("http://127.0.0.1:8000/v1", "audio/transcriptions").toString(),
+        )
     }
 
     @Test

@@ -2,13 +2,9 @@ package com.mausvoice.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,20 +23,22 @@ import com.mausvoice.mobile.dictation.ProviderCatalog
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
-import com.mausvoice.mobile.ui.components.MvPrimaryButton
+import com.mausvoice.mobile.ui.components.MvSaveFooter
 import com.mausvoice.mobile.ui.components.MvScreen
 import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSelectField
+import com.mausvoice.mobile.ui.components.MvSelectOption
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvTextField
 import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val providerPresets = ProviderCatalog.specs
+private val rewriteProviders = providerPresets.filter { it.supportsRewrite }.joinToString(", ") { it.label }
+private val plainProviders = providerPresets.filterNot { it.supportsRewrite }.joinToString(", ") { it.label }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val colors = mvColors()
@@ -62,46 +60,83 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     LaunchedEffect(providerId) {
         apiKey = viewModel.apiKey(providerId)
+        showKey = false
+        saved = false
+        saveError = null
+    }
+    LaunchedEffect(baseUrl, apiKey, model, postModel, stylePrompt, language, postProcessing, incognito, review) {
         saved = false
         saveError = null
     }
 
+    val save = {
+        val url = baseUrl.trim()
+        val urlError = ProviderCatalog.baseUrlError(url)
+        saveError = when {
+            urlError != null -> urlError
+            model.isBlank() -> "Enter a transcription model."
+            postProcessing && rewriteAvailable && postModel.isBlank() ->
+                "Enter a rewrite model."
+            postProcessing && rewriteAvailable && stylePrompt.isBlank() ->
+                "Enter a style prompt."
+            else -> null
+        }
+        if (saveError == null) {
+            viewModel.saveApiKey(providerId, apiKey.trim())
+            viewModel.saveDictation(
+                viewModel.dictationPrefs.copy(
+                    providerId = providerId,
+                    baseUrl = url,
+                    transcriptionModel = model.trim(),
+                    postProcessingEnabled = postProcessing && rewriteAvailable,
+                    postProcessingModel = postModel.trim(),
+                    stylePrompt = stylePrompt,
+                    language = language.trim(),
+                    incognito = incognito,
+                    reviewBeforeInsert = review,
+                ),
+            )
+            saved = true
+        } else {
+            saved = false
+        }
+    }
+
     MvScreen(
         title = "Provider",
-        eyebrow = "Dictation",
+        footer = {
+            MvSaveFooter(
+                label = "Save provider settings",
+                saved = saved,
+                error = saveError,
+                onSave = save,
+            )
+        },
         subtitle = "Bring your own transcription and rewrite provider",
         onBack = onBack,
     ) {
         MvSectionLabel("Service")
         MvGroup {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
-                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                providerPresets.forEach { preset ->
-                    FilterChip(
-                        selected = providerId == preset.id,
-                        onClick = {
-                            providerId = preset.id
-                            baseUrl = preset.baseUrl
-                            model = preset.transcriptionModel
-                            postModel = preset.chatModel
-                            if (!preset.supportsRewrite) postProcessing = false
-                        },
-                        label = { Text(preset.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.textPrimary,
-                            selectedLabelColor = colors.level0,
-                            labelColor = colors.textSecondary,
-                        ),
-                    )
-                }
-            }
-            MvDivider()
             Column(modifier = Modifier.padding(MvSpacing.lg), verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                MvSelectField(
+                    label = "Provider",
+                    selectedId = providerId,
+                    options = providerPresets.map { preset ->
+                        MvSelectOption(
+                            id = preset.id,
+                            label = preset.label,
+                            detail = preset.baseUrl.ifBlank { null },
+                        )
+                    },
+                    onSelect = { id ->
+                        val preset = providerPresets.first { it.id == id }
+                        providerId = preset.id
+                        baseUrl = preset.baseUrl
+                        model = preset.transcriptionModel
+                        postModel = preset.chatModel
+                        if (!preset.supportsRewrite) postProcessing = false
+                    },
+                )
                 MvTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
@@ -120,15 +155,17 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                         PasswordVisualTransformation()
                     },
                 )
-                MvTextButton(
-                    text = if (showKey) "Hide key" else "Show key",
-                    onClick = { showKey = !showKey },
-                    modifier = Modifier.align(Alignment.End),
-                )
+                if (apiKey.isNotBlank()) {
+                    MvTextButton(
+                        text = if (showKey) "Hide key" else "Show key",
+                        onClick = { showKey = !showKey },
+                        modifier = Modifier.align(Alignment.End),
+                    )
+                }
                 MvInlineNote("Keys stay in Android Keystore on this phone and are never synced to the desktop.")
+                MvInlineNote("Provider URLs use HTTPS. Loopback servers on 127.0.0.1 or localhost may use HTTP.")
                 MvInlineNote(
-                    "OpenAI, Groq and compatible endpoints support the style rewrite. " +
-                        "Azure, Deepgram, AssemblyAI, ElevenLabs and Gemini transcribe without it.",
+                    "Style rewrite: $rewriteProviders. Transcription only: $plainProviders.",
                 )
             }
         }
@@ -139,8 +176,16 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 MvTextField(
                     value = model,
                     onValueChange = { model = it },
-                    label = if (providerId == "azure") "Recognition language" else "Transcription model",
-                    placeholder = if (providerId == "azure") "en-US" else "whisper-1",
+                    label = when (providerId) {
+                        "azure" -> "Recognition language"
+                        "azure-openai" -> "Transcription deployment"
+                        else -> "Transcription model"
+                    },
+                    placeholder = when (providerId) {
+                        "azure" -> "en-US"
+                        "azure-openai" -> "whisper"
+                        else -> "whisper-1"
+                    },
                 )
                 MvTextField(
                     value = language,
@@ -166,7 +211,7 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     MvTextField(
                         value = postModel,
                         onValueChange = { postModel = it },
-                        label = "Rewrite model",
+                        label = if (providerId == "azure-openai") "Rewrite deployment" else "Rewrite model",
                         placeholder = "gpt-4o-mini",
                     )
                 }
@@ -224,47 +269,5 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             }
             MvInlineNote("These provider records came from the desktop. Their API keys stay on the desktop and are never sent to this phone.")
         }
-
-        if (saved) {
-            MvInlineNote("Provider settings saved.")
-        }
-        saveError?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.destructive,
-            )
-        }
-        MvPrimaryButton(
-            text = "Save provider settings",
-            onClick = {
-                val url = baseUrl.trim()
-                saveError = when {
-                    url.toHttpUrlOrNull() == null ->
-                        "Enter a provider URL that starts with http:// or https://."
-                    model.isBlank() -> "Enter a transcription model."
-                    else -> null
-                }
-                if (saveError == null) {
-                    viewModel.saveApiKey(providerId, apiKey)
-                    viewModel.saveDictation(
-                        viewModel.dictationPrefs.copy(
-                            providerId = providerId,
-                            baseUrl = url,
-                            transcriptionModel = model.trim(),
-                            postProcessingEnabled = postProcessing && rewriteAvailable,
-                            postProcessingModel = postModel.trim(),
-                            stylePrompt = stylePrompt,
-                            language = language.trim(),
-                            incognito = incognito,
-                            reviewBeforeInsert = review,
-                        ),
-                    )
-                    saved = true
-                } else {
-                    saved = false
-                }
-            },
-        )
     }
 }

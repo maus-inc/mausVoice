@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -21,12 +22,17 @@ import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.dictation.ChatTurn
 import com.mausvoice.mobile.dictation.DictationBus
 import com.mausvoice.mobile.dictation.ProviderCatalog
+import com.mausvoice.mobile.dictation.Retranscription
+import com.mausvoice.mobile.dictation.RetranscriptionOutcome
+import com.mausvoice.mobile.dictation.TranscriptAudio
 import com.mausvoice.mobile.dictation.TranscriptionResult
 import com.mausvoice.mobile.link.LinkStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = application.container()
@@ -55,7 +61,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var desktopTargets by mutableStateOf(container.targets.all())
         private set
-    var usageWords by mutableStateOf(container.usage.totalWords())
+    var usageWords by mutableLongStateOf(container.usage.totalWords())
         private set
     var syncEnabled by mutableStateOf(container.preferences.syncEnabled)
         private set
@@ -76,6 +82,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var chatBusy by mutableStateOf(false)
         private set
     var chatError by mutableStateOf<String?>(null)
+        private set
+    var retranscribingId by mutableStateOf<String?>(null)
         private set
 
     init {
@@ -110,6 +118,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val deviceName: String get() = container.identity.deviceName
     val deviceId: String get() = container.identity.deviceId
+    val pairedDesktop get() = container.credentials.currentPairing()
 
     fun completeOnboarding() {
         container.preferences.onboardingComplete = true
@@ -193,18 +202,82 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteHistoryEntry(id: String) {
-        container.history.delete(id)
+        container.history.delete(id, keepAudio = true)
         history = container.history.all()
     }
 
+    fun discardHistoryAudio(path: String?) {
+        container.history.discardAudio(path)
+    }
+
     fun restoreHistoryEntry(entry: TranscriptEntry) {
-        container.history.add(entry)
+        val audio = TranscriptAudio.resolve(
+            entry.audioPath,
+            File(getApplication<Application>().filesDir, "transcript-audio"),
+        )
+        container.history.add(entry.copy(audioPath = audio?.absolutePath))
         history = container.history.all()
     }
 
     fun clearHistory() {
         container.history.clear()
         history = container.history.all()
+    }
+
+    fun retranscribe(entry: TranscriptEntry, onResult: (String) -> Unit) {
+        if (retranscribingId != null) {
+            onResult("Another transcript is still being transcribed.")
+            return
+        }
+        val audio = TranscriptAudio.resolve(
+            entry.audioPath,
+            File(getApplication<Application>().filesDir, "transcript-audio"),
+        )
+        if (audio == null) {
+            onResult("The audio for this transcript is no longer available.")
+            return
+        }
+        val preferences = container.preferences.dictation()
+        val apiKey = container.credentials.providerApiKey(preferences.providerId).orEmpty()
+        val provider = ProviderCatalog.transcriptionFor(preferences.providerId)
+        val processor = ProviderCatalog.postProcessorFor(preferences.providerId)
+        retranscribingId = entry.id
+        viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    Retranscription.run(
+                        audioFile = audio,
+                        preferences = preferences,
+                        apiKey = apiKey,
+                        dictionaryPrompt = container.dictionary.promptTerms(),
+                        provider = provider,
+                        processor = processor,
+                        applyReplacements = container.replacements::apply,
+                    )
+                }
+                when (outcome) {
+                    is RetranscriptionOutcome.Success -> {
+                        val updated = container.history.updateText(entry.id, outcome.text)
+                        history = container.history.all()
+                        onResult(
+                            if (updated == null) {
+                                "This transcript was deleted."
+                            } else {
+                                listOfNotNull("Transcript updated.", outcome.notice)
+                                    .joinToString(" ")
+                            },
+                        )
+                    }
+                    is RetranscriptionOutcome.Failure -> onResult(outcome.message)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                onResult(error.message ?: "Could not transcribe this recording.")
+            } finally {
+                retranscribingId = null
+            }
+        }
     }
 
     fun updateSyncEnabled(enabled: Boolean) {
@@ -244,6 +317,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (pairingBusy) return
         pairingBusy = true
         pairingError = null
+        pairingFingerprint = null
         pairingSucceeded = false
         viewModelScope.launch {
             val result = container.linkManager.pair(

@@ -27,7 +27,7 @@ Verified by fetching `mobile/android/app/src/main/AndroidManifest.xml` on 2026-1
 
 What was reused: the general shape of a microphone foreground service and the permission set.
 
-What was rejected: the IME as the primary interaction, cleartext traffic, and a Flutter runtime. mausVoice sets `usesCleartextTraffic="false"`, does not declare an IME service, and uses a native accessibility overlay.
+What was rejected: the IME as the primary interaction, cleartext traffic to any network host, and a Flutter runtime. mausVoice sets `usesCleartextTraffic="false"`, permits cleartext only to loopback for an on-device provider, does not declare an IME service, and uses a native accessibility overlay.
 
 ## Mornye Link reference
 

@@ -75,7 +75,11 @@ class ChatStore(
 
     @Synchronized
     fun upsertFromSync(message: ChatMessage) {
-        persist((all().filterNot { it.id == message.id } + message).takeLast(MAX_MESSAGES))
+        persist(
+            (all().filterNot { it.id == message.id } + message)
+                .sortedBy { it.createdAtEpochMs }
+                .takeLast(MAX_MESSAGES),
+        )
     }
 
     @Synchronized

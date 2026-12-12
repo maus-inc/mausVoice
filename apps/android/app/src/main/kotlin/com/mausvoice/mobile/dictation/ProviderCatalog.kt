@@ -1,5 +1,6 @@
 package com.mausvoice.mobile.dictation
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 enum class ProviderKind {
@@ -9,6 +10,8 @@ enum class ProviderKind {
     ASSEMBLY_AI,
     ELEVEN_LABS,
     GEMINI,
+    AZURE_OPENAI,
+    GLADIA,
 }
 
 data class ProviderSpec(
@@ -19,6 +22,7 @@ data class ProviderSpec(
     val chatModel: String,
     val kind: ProviderKind,
     val supportsRewrite: Boolean,
+    val supportsStreaming: Boolean = false,
 )
 
 /**
@@ -27,6 +31,23 @@ data class ProviderSpec(
  * is not listed as a dictation provider.
  */
 object ProviderCatalog {
+    private val loopbackHosts = setOf("127.0.0.1", "localhost")
+
+    fun baseUrlError(raw: String): String? {
+        val url = raw.trim().toHttpUrlOrNull()
+            ?: return "Enter a provider URL that starts with http:// or https://."
+        if (url.scheme != "https" && url.host.lowercase() !in loopbackHosts) {
+            return "Use HTTPS. Only 127.0.0.1 and localhost may use HTTP."
+        }
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) {
+            return "Remove the username or password from the provider URL."
+        }
+        if (url.query != null || url.fragment != null) {
+            return "Remove the query or fragment from the provider URL."
+        }
+        return null
+    }
+
     val specs = listOf(
         ProviderSpec(
             id = "openai",
@@ -54,6 +75,25 @@ object ProviderCatalog {
             chatModel = "",
             kind = ProviderKind.AZURE_SPEECH,
             supportsRewrite = false,
+        ),
+        ProviderSpec(
+            id = "azure-openai",
+            label = "Azure OpenAI",
+            baseUrl = "https://your-resource.openai.azure.com",
+            transcriptionModel = "whisper",
+            chatModel = "gpt-4o-mini",
+            kind = ProviderKind.AZURE_OPENAI,
+            supportsRewrite = true,
+        ),
+        ProviderSpec(
+            id = "gladia",
+            label = "Gladia",
+            baseUrl = "https://api.gladia.io",
+            transcriptionModel = "solaria-1",
+            chatModel = "",
+            kind = ProviderKind.GLADIA,
+            supportsRewrite = false,
+            supportsStreaming = true,
         ),
         ProviderSpec(
             id = "deepgram",
@@ -121,15 +161,24 @@ object ProviderCatalog {
             ProviderKind.ASSEMBLY_AI -> AssemblyAiProvider(client)
             ProviderKind.ELEVEN_LABS -> ElevenLabsProvider(client)
             ProviderKind.GEMINI -> GeminiProvider(client)
+            ProviderKind.AZURE_OPENAI -> AzureOpenAiProvider(client)
+            ProviderKind.GLADIA -> GladiaProvider(client)
             null -> null
         }
 
     fun chatFor(
         id: String,
         client: OkHttpClient = OpenAiCompatibleProvider.defaultClient(),
-    ): OpenAiCompatibleProvider? = when (specFor(id)?.kind) {
+    ): ChatCompletionProvider? = when (specFor(id)?.kind) {
         ProviderKind.OPENAI_COMPATIBLE -> OpenAiCompatibleProvider(client)
+        ProviderKind.AZURE_OPENAI -> AzureOpenAiProvider(client)
         else -> null
+    }
+
+    fun streamingFor(id: String): StreamingTranscriptionProvider? {
+        val spec = specFor(id) ?: return null
+        if (!spec.supportsStreaming) return null
+        return transcriptionFor(id) as? StreamingTranscriptionProvider
     }
 
     fun postProcessorFor(
@@ -137,6 +186,7 @@ object ProviderCatalog {
         client: OkHttpClient = OpenAiCompatibleProvider.defaultClient(),
     ): PostProcessor? = when (specFor(id)?.kind) {
         ProviderKind.OPENAI_COMPATIBLE -> OpenAiCompatibleProvider(client)
+        ProviderKind.AZURE_OPENAI -> AzureOpenAiProvider(client)
         else -> null
     }
 }

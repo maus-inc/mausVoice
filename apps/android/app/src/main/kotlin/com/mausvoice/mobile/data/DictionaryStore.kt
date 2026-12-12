@@ -38,6 +38,15 @@ class DictionaryStore(
         }.getOrDefault(emptyList())
     }
 
+    fun promptTerms(limit: Int = 50): String =
+        all()
+            .flatMap { entry -> listOf(entry.term, entry.replacement) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(limit)
+            .joinToString(", ")
+
     @Synchronized
     fun add(term: String, replacement: String): DictionaryEntry? {
         val cleanTerm = term.trim()
@@ -72,6 +81,7 @@ class DictionaryStore(
     fun clear() {
         all().forEach { syncEngine?.deleteLocal(SyncGroupId.DICTIONARY, it.id) }
         prefs.edit().remove(KEY_ENTRIES).apply()
+        _entries.value = emptyList()
     }
 
     @Synchronized

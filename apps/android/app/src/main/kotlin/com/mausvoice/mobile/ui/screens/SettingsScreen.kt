@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Style
@@ -59,49 +60,8 @@ fun SettingsScreen(
 
     MvScreen(
         title = "Settings",
-        eyebrow = "System",
         subtitle = "Dictation, desktop and privacy",
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Profile")
-            MvGroup {
-                Column(
-                    modifier = Modifier.padding(MvSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                ) {
-                    MvTextField(
-                        value = profileName,
-                        onValueChange = {
-                            profileName = it
-                            profileSaved = false
-                        },
-                        label = "Name",
-                        placeholder = "How the desktop greets you",
-                    )
-                    MvTextField(
-                        value = profileBio,
-                        onValueChange = {
-                            profileBio = it
-                            profileSaved = false
-                        },
-                        label = "Bio",
-                        placeholder = "Short context for rewrites and chat",
-                        singleLine = false,
-                        minLines = 3,
-                    )
-                    MvTextButton(
-                        text = if (profileSaved) "Saved" else "Save profile",
-                        onClick = {
-                            viewModel.saveProfile(
-                                viewModel.profile.copy(name = profileName.trim(), bio = profileBio.trim()),
-                            )
-                            profileSaved = true
-                        },
-                    )
-                }
-            }
-        }
-
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             MvSectionLabel("Dictation")
             MvGroup {
@@ -110,7 +70,9 @@ fun SettingsScreen(
                     subtitle = if (dictation.providerId.isBlank()) {
                         "Choose a provider"
                     } else {
-                        "${providerLabel(dictation.providerId)} · ${dictation.transcriptionModel}"
+                        listOf(providerLabel(dictation.providerId), dictation.transcriptionModel)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
                     },
                     icon = Icons.Outlined.Mic,
                     onClick = { onNavigate("provider") },
@@ -144,7 +106,7 @@ fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Floating control")
+            MvSectionLabel("Appearance")
             MvGroup {
                 MvToggleRow(
                     title = "Show the floating control",
@@ -234,6 +196,16 @@ fun SettingsScreen(
                 )
                 MvDivider()
                 MvToggleRow(
+                    title = "Keep audio for re-transcription",
+                    subtitle = "Stores each WAV on this phone. Audio never syncs.",
+                    checked = dictation.keepAudio,
+                    onCheckedChange = {
+                        viewModel.saveDictation(dictation.copy(keepAudio = it))
+                    },
+                    icon = Icons.Outlined.Refresh,
+                )
+                MvDivider()
+                MvToggleRow(
                     title = "Review before insert",
                     subtitle = "Show the transcript first and insert when you confirm",
                     checked = dictation.reviewBeforeInsert,
@@ -254,7 +226,47 @@ fun SettingsScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("App")
+            MvSectionLabel("Account")
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    MvTextField(
+                        value = profileName,
+                        onValueChange = {
+                            profileName = it
+                            profileSaved = false
+                        },
+                        label = "Name",
+                        placeholder = "How the desktop greets you",
+                    )
+                    MvTextField(
+                        value = profileBio,
+                        onValueChange = {
+                            profileBio = it
+                            profileSaved = false
+                        },
+                        label = "Bio",
+                        placeholder = "Short context for rewrites and chat",
+                        singleLine = false,
+                        minLines = 3,
+                    )
+                    MvTextButton(
+                        text = if (profileSaved) "Saved" else "Save profile",
+                        onClick = {
+                            viewModel.saveProfile(
+                                viewModel.profile.copy(name = profileName.trim(), bio = profileBio.trim()),
+                            )
+                            profileSaved = true
+                        },
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+            MvSectionLabel("System")
             MvGroup {
                 MvSettingsRow(
                     title = "Permissions",
@@ -269,11 +281,17 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Storage,
                     onClick = { onNavigate("diagnostics") },
                 )
+                MvDivider()
+                MvSettingsRow(
+                    title = "Version",
+                    subtitle = "mausVoice ${BuildConfig.VERSION_NAME}",
+                    icon = Icons.Outlined.Settings,
+                )
             }
         }
 
         Text(
-            text = "mausVoice ${BuildConfig.VERSION_NAME} · Your keyboard stays yours.",
+            text = "Your keyboard stays yours.",
             style = MaterialTheme.typography.labelSmall,
             color = colors.textDisabled,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,

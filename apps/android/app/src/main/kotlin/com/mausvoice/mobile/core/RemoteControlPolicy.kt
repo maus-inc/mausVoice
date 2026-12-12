@@ -19,7 +19,8 @@ object RemoteControlPolicy {
         is TextDeliver -> consent.allowTextDelivery
         is SettingsGet, is SettingsUpdate -> consent.allowSettings
         is SyncPull, is SyncPush, is SyncPage, is SyncAck -> syncEnabled
-        is DeviceRevoke, is SessionBye, is LinkError, is TextAck -> true
+        is DictationStateMessage, is SettingsValue -> true
+        is DeviceRevoke, is SessionBye, is LinkError, is TextAck, is SessionHeartbeat -> true
         else -> false
     }
 }

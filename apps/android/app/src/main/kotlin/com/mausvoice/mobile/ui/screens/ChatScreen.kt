@@ -8,14 +8,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,7 +57,6 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScaffold(
         title = "Chat",
-        eyebrow = "Companion",
         subtitle = "Replies use your provider and model",
         onBack = onBack,
         actions = {
@@ -68,7 +65,7 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             }
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (messages.isEmpty() && !viewModel.chatBusy) {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -154,7 +151,7 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Send,
                         contentDescription = "Send message",
-                        tint = if (input.isNotBlank()) colors.textPrimary else colors.textDisabled,
+                        tint = if (input.isNotBlank() && !viewModel.chatBusy) colors.textPrimary else colors.textDisabled,
                     )
                 }
             }
@@ -172,7 +169,7 @@ private fun ChatBubble(message: ChatMessage) {
     ) {
         Surface(
             color = if (isUser) colors.level2 else colors.level1,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, colors.hairline),
             modifier = Modifier.widthIn(max = 320.dp),
         ) {

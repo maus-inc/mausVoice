@@ -1,5 +1,6 @@
 package com.mausvoice.mobile.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -73,6 +74,12 @@ val DarkMvColors = MvColors(
 )
 
 val LocalMvColors = staticCompositionLocalOf { LightMvColors }
+
+object MvMotion {
+    const val instant = 100
+    const val fast = 150
+    val easeOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+}
 
 object MvSpacing {
     val xs = 4.dp
@@ -194,8 +201,8 @@ private val MvShapes = Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
     small = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
     medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
 )
 
 @Composable

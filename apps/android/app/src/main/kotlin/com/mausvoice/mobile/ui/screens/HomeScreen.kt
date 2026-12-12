@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,19 +28,19 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,24 +51,22 @@ import com.mausvoice.mobile.core.DictationState
 import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.dictation.DictationBus
 import com.mausvoice.mobile.dictation.DictationSnapshot
-import com.mausvoice.mobile.link.LinkConnection
 import com.mausvoice.mobile.service.DictationService
-import com.mausvoice.mobile.ui.components.MvBrandLockup
-import com.mausvoice.mobile.ui.components.MvCard
-import com.mausvoice.mobile.ui.components.MvEyebrow
+import com.mausvoice.mobile.ui.components.MvDivider
+import com.mausvoice.mobile.ui.components.MvEmptyState
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
+import com.mausvoice.mobile.ui.components.MvMetric
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
-import com.mausvoice.mobile.ui.components.MvRecordButton
 import com.mausvoice.mobile.ui.components.MvSectionHeader
-import com.mausvoice.mobile.ui.components.MvStat
-import com.mausvoice.mobile.ui.components.MvStatusPill
 import com.mausvoice.mobile.ui.components.MvTextButton
+import com.mausvoice.mobile.ui.components.MvTransportButton
 import com.mausvoice.mobile.ui.components.MvWaveform
 import com.mausvoice.mobile.ui.components.rememberResumeTick
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -81,7 +78,6 @@ fun HomeScreen(
     onStartDictation: () -> Unit,
     onStopDictation: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenLink: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
 ) {
@@ -91,11 +87,11 @@ fun HomeScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val snapshot by viewModel.dictation.collectAsStateWithLifecycle()
-    val link by viewModel.linkStatus.collectAsStateWithLifecycle()
     val recording = snapshot.state is DictationState.Recording
     val busy = snapshot.state is DictationState.Transcribing ||
         snapshot.state is DictationState.PostProcessing ||
         snapshot.state is DictationState.Inserting
+    val elapsed = rememberElapsedSeconds(recording)
 
     val resumeTick = rememberResumeTick()
     val microphoneGranted = remember(resumeTick) {
@@ -103,17 +99,16 @@ fun HomeScreen(
             PackageManager.PERMISSION_GRANTED
     }
     val accessibilityGranted = remember(resumeTick) { viewModel.accessibilityEnabled() }
-    val providerReady = viewModel.apiKey(viewModel.dictationPrefs.providerId).isNotBlank()
+    val providerReady = viewModel.apiKey(viewModel.dictationPrefs.providerId).isNotBlank() ||
+        viewModel.dictationPrefs.providerId == "speaches"
     val readyCount = listOf(microphoneGranted, accessibilityGranted, providerReady).count { it }
-    val connection = link.connection
-    val linkLabel = when (connection) {
-        is LinkConnection.Connected -> "Linked"
-        is LinkConnection.Connecting -> "Linking"
-        is LinkConnection.Failed -> "Offline"
-        is LinkConnection.Disconnected -> "Not linked"
-    }
-    val connected = connection is LinkConnection.Connected
     val recent = viewModel.history.take(2)
+    val firstName = viewModel.profile.name.trim().split(" ").firstOrNull().orEmpty()
+    val welcome = if (firstName.isBlank() || firstName.equals("you", ignoreCase = true)) {
+        "Welcome back"
+    } else {
+        "Welcome back, $firstName"
+    }
 
     Scaffold(
         containerColor = colors.level0,
@@ -126,160 +121,101 @@ fun HomeScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MvSpacing.gutter)
-                .padding(top = MvSpacing.xs, bottom = MvSpacing.xxl),
+                .padding(top = MvSpacing.lg, bottom = MvSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(MvSpacing.lg),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MvBrandLockup(markSize = 28.dp)
-                MvStatusPill(
-                    text = linkLabel,
-                    active = connected,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .semantics { contentDescription = "Desktop link, $linkLabel" }
-                        .clickable(role = Role.Button, onClick = onOpenLink),
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                MvEyebrow("Voice")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = statusTitle(snapshot.state),
+                    text = welcome,
                     style = MaterialTheme.typography.displayMedium,
                     color = colors.textPrimary,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = statusBody(snapshot.state),
+                    text = "Dictate into any field. The transcript lands where you were typing.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(0.92f),
                 )
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = colors.level1,
-                shape = MaterialTheme.shapes.large,
-                border = androidx.compose.foundation.BorderStroke(1.dp, colors.hairline),
-            ) {
-                Row(
-                    modifier = Modifier.padding(MvSpacing.lg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MvSpacing.lg),
-                ) {
-                    MvRecordButton(
-                        recording = recording,
-                        busy = busy,
-                        onClick = {
-                            if (recording) onStopDictation() else onStartDictation()
-                        },
-                    )
+            TransportSurface(
+                state = snapshot.state,
+                recording = recording,
+                busy = busy,
+                elapsedSeconds = elapsed,
+                onToggle = {
+                    if (recording) onStopDictation() else onStartDictation()
+                },
+            )
+
+            snapshot.interimText?.takeIf { it.isNotBlank() && recording }?.let { interim ->
+                MvGroup {
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(MvSpacing.lg),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = when {
-                                recording -> "Listening now"
-                                busy -> "Working"
-                                else -> "Start a take"
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            text = when {
-                                recording -> "Tap stop when you are finished."
-                                busy -> "The transcript is on its way to the field."
-                                else -> "Up to ten minutes. Nothing runs until you tap."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Live transcript",
+                            style = MaterialTheme.typography.labelSmall,
                             color = colors.textSecondary,
                         )
-                        MvWaveform(
-                            active = recording,
-                            modifier = Modifier.height(34.dp),
-                            bars = 24,
+                        Text(
+                            text = interim,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textPrimary,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
 
-            if (snapshot.errorMessage != null) {
-                MvInlineNote(snapshot.errorMessage ?: "")
-            } else if (snapshot.notice != null) {
-                MvInlineNote(snapshot.notice ?: "")
+            val notice = snapshot.errorMessage ?: snapshot.notice
+            if (notice != null) {
+                MvInlineNote(notice)
             }
 
             if (snapshot.awaitingReview && snapshot.finalText != null) {
-                val pending = snapshot.finalText ?: ""
-                MvCard {
-                    Text(
-                        text = "Review before insert",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(MvSpacing.sm))
-                    Text(
-                        text = pending,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(MvSpacing.md))
-                    MvPrimaryButton(
-                        text = "Insert into the field",
-                        onClick = {
-                            val delivered = DictationBus.deliverTranscript?.invoke(pending) == true
-                            if (!delivered) {
-                                clipboard.setText(AnnotatedString(pending))
-                            }
-                            DictationService.clearReviewNotification(context)
-                            DictationBus.publish(
-                                snapshot.copy(
-                                    awaitingReview = false,
-                                    notice = if (delivered) {
-                                        "Inserted into the focused field."
-                                    } else {
-                                        "Copied to the clipboard. Paste it where you need it."
-                                    },
-                                ),
-                            )
-                        },
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        MvTextButton(
-                            text = "Copy",
-                            onClick = {
-                                clipboard.setText(AnnotatedString(pending))
-                                DictationService.clearReviewNotification(context)
-                                DictationBus.publish(
-                                    snapshot.copy(
-                                        awaitingReview = false,
-                                        notice = "Copied to the clipboard.",
-                                    ),
-                                )
-                            },
+                ReviewCard(
+                    pending = snapshot.finalText.orEmpty(),
+                    onInsert = {
+                        val pending = snapshot.finalText.orEmpty()
+                        val delivered = DictationBus.deliverTranscript?.invoke(pending) == true
+                        if (!delivered) {
+                            clipboard.setText(AnnotatedString(pending))
+                        }
+                        DictationService.clearReviewNotification(context)
+                        DictationBus.publish(
+                            snapshot.copy(
+                                awaitingReview = false,
+                                notice = if (delivered) {
+                                    "Inserted into the focused field."
+                                } else {
+                                    "Copied to the clipboard. Paste it where you need it."
+                                },
+                            ),
                         )
-                        MvTextButton(
-                            text = "Discard",
-                            onClick = {
-                                DictationService.clearReviewNotification(context)
-                                DictationBus.publish(DictationSnapshot())
-                            },
+                    },
+                    onCopy = {
+                        val pending = snapshot.finalText.orEmpty()
+                        clipboard.setText(AnnotatedString(pending))
+                        DictationService.clearReviewNotification(context)
+                        DictationBus.publish(
+                            snapshot.copy(
+                                awaitingReview = false,
+                                notice = "Copied to the clipboard.",
+                            ),
                         )
-                    }
-                }
+                    },
+                    onDiscard = {
+                        DictationService.clearReviewNotification(context)
+                        DictationBus.publish(DictationSnapshot())
+                    },
+                )
             }
+
+            StatsRow(entries = viewModel.history)
 
             if (readyCount < 3) {
                 SetupCard(
@@ -292,86 +228,31 @@ fun HomeScreen(
                 )
             }
 
-            StatsStrip(entries = viewModel.history)
-
-            Column(
-                modifier = Modifier.padding(top = MvSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
                 MvSectionHeader(
-                    title = "Recent",
+                    title = "Recent transcriptions",
                     actionLabel = if (viewModel.history.isEmpty()) null else "View all",
                     onAction = onOpenHistory,
                 )
                 if (recent.isEmpty()) {
-                    MvCard {
-                        Text(
-                            text = "No takes yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Your first transcript lands here. Incognito takes stay out of history.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
+                    MvGroup {
+                        MvEmptyState(
+                            title = "No takes yet",
+                            body = "Your first transcript lands here. Incognito takes stay out of history.",
                         )
                     }
                 } else {
                     MvGroup {
                         recent.forEachIndexed { index, entry ->
-                            if (index > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = MvSpacing.lg)
-                                        .height(1.dp)
-                                        .background(colors.hairline),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.Button, onClick = onOpenHistory)
-                                    .padding(start = MvSpacing.lg, end = MvSpacing.xs, top = 14.dp, bottom = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = entry.text,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = colors.textPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${relativeDay(entry.createdAtEpochMs)} · ${wordCount(entry.text)} words",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(MaterialTheme.shapes.small)
-                                        .clickable(role = Role.Button) {
-                                            clipboard.setText(AnnotatedString(entry.text))
-                                            scope.launch { snackbar.showSnackbar("Copied transcript") }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ContentCopy,
-                                        contentDescription = "Copy transcript",
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
+                            if (index > 0) MvDivider()
+                            RecentRow(
+                                entry = entry,
+                                onClick = onOpenHistory,
+                                onCopy = {
+                                    clipboard.setText(AnnotatedString(entry.text))
+                                    scope.launch { snackbar.showSnackbar("Copied transcript") }
+                                },
+                            )
                         }
                     }
                 }
@@ -381,8 +262,113 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StatsStrip(entries: List<TranscriptEntry>) {
+private fun TransportSurface(
+    state: DictationState,
+    recording: Boolean,
+    busy: Boolean,
+    elapsedSeconds: Int,
+    onToggle: () -> Unit,
+) {
     val colors = mvColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.level1,
+        shape = MaterialTheme.shapes.extraLarge,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.hairline),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.lg),
+        ) {
+            MvTransportButton(
+                recording = recording,
+                busy = busy,
+                onClick = onToggle,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = statusTitle(state),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (recording) {
+                        Text(
+                            text = formatElapsed(elapsedSeconds),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                Text(
+                    text = statusBody(state),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MvWaveform(
+                    active = recording,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .padding(top = 4.dp),
+                    bars = 56,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewCard(
+    pending: String,
+    onInsert: () -> Unit,
+    onCopy: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val colors = mvColors()
+    MvGroup {
+        Column(
+            modifier = Modifier.padding(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+        ) {
+            Text(
+                text = "Review before insert",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = pending,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.textPrimary,
+            )
+            MvPrimaryButton(text = "Insert into the field", onClick = onInsert)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MvTextButton(text = "Copy", onClick = onCopy)
+                MvTextButton(text = "Discard", onClick = onDiscard)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsRow(entries: List<TranscriptEntry>) {
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
     val todayCount = entries.count {
@@ -390,33 +376,14 @@ private fun StatsStrip(entries: List<TranscriptEntry>) {
     }
     val words = entries.sumOf { wordCount(it.text) }
     val streak = dayStreak(entries, today, zone)
-    Surface(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        color = colors.level1,
-        shape = MaterialTheme.shapes.medium,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.hairline),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MvStat(value = todayCount.toString(), label = "Today", modifier = Modifier.weight(1f))
-            StatDivider()
-            MvStat(value = formatCount(words), label = "Words", modifier = Modifier.weight(1f))
-            StatDivider()
-            MvStat(value = streak.toString(), label = "Day streak", modifier = Modifier.weight(1f))
-        }
+        MvMetric(value = todayCount.toString(), label = "Takes today", modifier = Modifier.weight(1f))
+        MvMetric(value = formatCount(words), label = "Words", modifier = Modifier.weight(1f))
+        MvMetric(value = streak.toString(), label = "Day streak", modifier = Modifier.weight(1f))
     }
-}
-
-@Composable
-private fun StatDivider() {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = MvSpacing.xs)
-            .size(width = 1.dp, height = 30.dp)
-            .background(mvColors().hairline),
-    )
 }
 
 @Composable
@@ -429,48 +396,50 @@ private fun SetupCard(
     onOpenSettings: () -> Unit,
 ) {
     val colors = mvColors()
-    MvCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    MvGroup {
+        Column(
+            modifier = Modifier.padding(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
         ) {
-            Text(
-                text = "Finish setup",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = "$readyCount of 3",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-            )
-        }
-        Spacer(modifier = Modifier.height(MvSpacing.sm))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(3) { index ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(if (index < readyCount) colors.textPrimary else colors.level3),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Finish setup",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "$readyCount of 3",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
                 )
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) { index ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(if (index < readyCount) colors.textPrimary else colors.level3),
+                    )
+                }
+            }
+            SetupLine("Microphone", microphoneGranted)
+            SetupLine("Floating control", accessibilityGranted)
+            SetupLine("Provider key", providerReady)
+            MvTextButton(
+                text = if (!microphoneGranted || !accessibilityGranted) {
+                    "Open permissions"
+                } else {
+                    "Add a provider key"
+                },
+                onClick = if (!microphoneGranted || !accessibilityGranted) onFinish else onOpenSettings,
+            )
         }
-        Spacer(modifier = Modifier.height(MvSpacing.md))
-        SetupLine("Microphone", microphoneGranted)
-        SetupLine("Floating control", accessibilityGranted)
-        SetupLine("Provider key", providerReady)
-        Spacer(modifier = Modifier.height(MvSpacing.xs))
-        MvTextButton(
-            text = if (!microphoneGranted || !accessibilityGranted) {
-                "Open permissions"
-            } else {
-                "Add a provider key"
-            },
-            onClick = if (!microphoneGranted || !accessibilityGranted) onFinish else onOpenSettings,
-        )
     }
 }
 
@@ -478,9 +447,7 @@ private fun SetupCard(
 private fun SetupLine(label: String, ready: Boolean) {
     val colors = mvColors()
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -508,6 +475,74 @@ private fun SetupLine(label: String, ready: Boolean) {
     }
 }
 
+@Composable
+private fun RecentRow(
+    entry: TranscriptEntry,
+    onClick: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val colors = mvColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = MvSpacing.lg, end = MvSpacing.xs, top = 14.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = entry.text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${relativeDay(entry.createdAtEpochMs)} · ${wordCount(entry.text)} words",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(role = Role.Button, onClick = onCopy),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = "Copy transcript",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberElapsedSeconds(recording: Boolean): Int {
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(recording) {
+        if (!recording) {
+            seconds = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(1000)
+            seconds += 1
+        }
+    }
+    return seconds
+}
+
+private fun formatElapsed(seconds: Int): String =
+    "%02d:%02d".format(seconds / 60, seconds % 60)
+
 private fun statusTitle(state: DictationState): String = when (state) {
     is DictationState.Idle -> "Ready when you are"
     is DictationState.Recording -> "Listening"
@@ -520,8 +555,8 @@ private fun statusTitle(state: DictationState): String = when (state) {
 }
 
 private fun statusBody(state: DictationState): String = when (state) {
-    is DictationState.Idle -> "Speak naturally. mausVoice writes it where you were typing."
-    is DictationState.Recording -> "Speak naturally. Tap when you are finished."
+    is DictationState.Idle -> "Speak naturally. Tap the control to start."
+    is DictationState.Recording -> "Tap the control when you are finished."
     is DictationState.Transcribing -> "Sending the take to your configured provider."
     is DictationState.PostProcessing -> "Rewriting the transcript with your style prompt."
     is DictationState.Inserting -> "Placing the text in the field you were editing."
@@ -551,11 +586,12 @@ private fun dayStreak(
     today: LocalDate,
     zone: ZoneId,
 ): Int {
+    if (entries.isEmpty()) return 0
     val days = entries.map {
         Instant.ofEpochMilli(it.createdAtEpochMs).atZone(zone).toLocalDate()
     }.toSet()
-    if (days.isEmpty()) return 0
-    var cursor = if (today in days) today else today.minusDays(1)
+    var cursor = today
+    if (today !in days) cursor = today.minusDays(1)
     var streak = 0
     while (cursor in days) {
         streak += 1

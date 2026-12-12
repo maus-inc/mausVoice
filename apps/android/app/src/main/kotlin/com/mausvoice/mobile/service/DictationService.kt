@@ -29,14 +29,18 @@ import com.mausvoice.mobile.core.DictationEvent
 import com.mausvoice.mobile.core.DictationState
 import com.mausvoice.mobile.core.DictationStateMachine
 import com.mausvoice.mobile.core.LinkErrorCode
-import com.mausvoice.mobile.core.SpokenCommands
 import com.mausvoice.mobile.dictation.DictationBus
 import com.mausvoice.mobile.dictation.DictationSnapshot
 import com.mausvoice.mobile.dictation.ProviderCatalog
+import com.mausvoice.mobile.dictation.StreamingSessionResult
+import com.mausvoice.mobile.dictation.StreamingTranscriptionSession
 import com.mausvoice.mobile.dictation.TranscriptionRequest
 import com.mausvoice.mobile.dictation.TranscriptionResult
+import com.mausvoice.mobile.dictation.TranscriptAudio
+import com.mausvoice.mobile.dictation.TranscriptPipeline
 import com.mausvoice.mobile.dictation.WavRecorder
 import com.mausvoice.mobile.ui.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +56,15 @@ class DictationService : Service() {
     private var recorder: WavRecorder? = null
     private var audioFile: File? = null
     private var maxDurationJob: Job? = null
+    private var streamingJob: Job? = null
+    private val pendingAudio = ArrayDeque<ByteArray>()
+    private var pendingBytes = 0
+
+    @Volatile
+    private var streamingRequested = false
+
+    @Volatile
+    private var streamingSession: StreamingTranscriptionSession? = null
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
     private var focusRequest: AudioFocusRequest? = null
     private var noisyRegistered = false
@@ -103,7 +116,9 @@ class DictationService : Service() {
         }
         val file = File(cacheDir, "dictation-${System.currentTimeMillis()}.wav")
         audioFile = file
-        val capture = WavRecorder(file)
+        streamingRequested = ProviderCatalog.specFor(container().preferences.dictation().providerId)
+            ?.supportsStreaming == true
+        val capture = WavRecorder(file) { chunk -> onPcmChunk(chunk) }
         recorder = capture
         if (!capture.start()) {
             fail("The microphone could not start. Close other recording apps and try again.", LinkErrorCode.INTERNAL)
@@ -117,6 +132,9 @@ class DictationService : Service() {
         registerNoisyReceiver()
         machine.on(DictationEvent.Start)
         DictationBus.publish(DictationSnapshot(state = machine.state))
+        if (streamingRequested) {
+            streamingJob = scope.launch { startStreaming() }
+        }
         maxDurationJob = scope.launch {
             delay(WavRecorder.MAX_DURATION_MS)
             stopAndTranscribe()
@@ -142,19 +160,130 @@ class DictationService : Service() {
                 machine.on(DictationEvent.StopRequested)
                 DictationBus.publish(DictationSnapshot(state = machine.state))
                 updateNotification()
-                scope.launch { transcribe(result.file) }
+                val session = synchronized(pendingAudio) {
+                    streamingSession.also { streamingSession = null }
+                }
+                if (session == null) {
+                    streamingJob?.cancel()
+                    streamingJob = null
+                }
+                scope.launch {
+                    if (session != null) {
+                        finishStreaming(session, result.file)
+                    } else {
+                        transcribe(result.file)
+                    }
+                }
             }
         }
     }
 
-    private suspend fun transcribe(file: File) {
+    private fun onPcmChunk(chunk: ByteArray) {
+        synchronized(pendingAudio) {
+            val session = streamingSession
+            if (session != null) {
+                runCatching { session.sendAudio(chunk) }
+                return
+            }
+            if (!streamingRequested) return
+            while (pendingAudio.isNotEmpty() && pendingBytes + chunk.size > MAX_PENDING_BYTES) {
+                pendingBytes -= pendingAudio.removeFirst().size
+            }
+            if (pendingBytes + chunk.size <= MAX_PENDING_BYTES) {
+                pendingAudio.addLast(chunk)
+                pendingBytes += chunk.size
+            }
+        }
+    }
+
+    private suspend fun startStreaming() {
+        val prefs = container().preferences.dictation()
+        val apiKey = container().credentials.providerApiKey(prefs.providerId).orEmpty()
+        val provider = ProviderCatalog.streamingFor(prefs.providerId)
+        if (provider == null) {
+            streamingRequested = false
+            return
+        }
+        val result = provider.start(
+            request = TranscriptionRequest(
+                audioFile = File(cacheDir, "streaming-placeholder.wav"),
+                model = prefs.transcriptionModel,
+                language = prefs.language,
+                prompt = container().dictionary.promptTerms(),
+            ),
+            baseUrl = prefs.baseUrl,
+            apiKey = apiKey,
+            onPartial = { partial ->
+                val current = DictationBus.state.value
+                if (current.state is DictationState.Recording) {
+                    DictationBus.publish(current.copy(interimText = partial))
+                }
+            },
+        )
+        when (result) {
+            is StreamingSessionResult.Ready -> {
+                synchronized(pendingAudio) {
+                    if (machine.state !is DictationState.Recording) {
+                        result.session.cancel()
+                        return
+                    }
+                    streamingSession = result.session
+                    pendingAudio.forEach(result.session::sendAudio)
+                    pendingAudio.clear()
+                    pendingBytes = 0
+                }
+            }
+            is StreamingSessionResult.Failure -> {
+                streamingRequested = false
+                synchronized(pendingAudio) {
+                    pendingAudio.clear()
+                    pendingBytes = 0
+                }
+                if (machine.state is DictationState.Recording) {
+                    val current = DictationBus.state.value
+                    DictationBus.publish(
+                        current.copy(
+                            notice = "Live transcription is unavailable. This take will be transcribed when you stop.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun finishStreaming(session: StreamingTranscriptionSession, file: File) {
+        val prefs = container().preferences.dictation()
+        val apiKey = container().credentials.providerApiKey(prefs.providerId).orEmpty()
+        val result = try {
+            session.finish()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            TranscriptionResult.Failure(
+                code = "streaming_failed",
+                message = error.message ?: "Live transcription failed.",
+                retryable = true,
+            )
+        }
+        when (result) {
+            is TranscriptionResult.Success -> completeTranscript(result.text, null, file, prefs, apiKey)
+            is TranscriptionResult.Failure -> {
+                transcribe(
+                    file,
+                    fallbackNotice = "Live transcription failed. Used batch transcription.",
+                )
+            }
+        }
+    }
+
+    private suspend fun transcribe(file: File, fallbackNotice: String? = null) {
         val prefs = container().preferences.dictation()
         val apiKey = container().credentials.providerApiKey(prefs.providerId).orEmpty()
         val request = TranscriptionRequest(
             audioFile = file,
             model = prefs.transcriptionModel,
             language = prefs.language,
-            prompt = dictionaryPrompt(),
+            prompt = container().dictionary.promptTerms(),
         )
         val adapter = ProviderCatalog.transcriptionFor(prefs.providerId)
         if (adapter == null) {
@@ -166,28 +295,32 @@ class DictationService : Service() {
             fail(transcription.message, mapCode(transcription.code))
             return
         }
-        var text = (transcription as TranscriptionResult.Success).text
-        var notice: String? = null
-        if (prefs.postProcessingEnabled && prefs.stylePrompt.isNotBlank()) {
-            val processor = ProviderCatalog.postProcessorFor(prefs.providerId)
-            if (processor == null) {
-                notice = "Style rewrite is not available for this provider. Inserted the raw transcript."
-            } else {
-                val processed = processor.process(
-                    transcript = text,
-                    stylePrompt = prefs.stylePrompt,
-                    model = prefs.postProcessingModel,
-                    baseUrl = prefs.baseUrl,
-                    apiKey = apiKey,
-                )
-                when (processed) {
-                    is TranscriptionResult.Success -> text = processed.text
-                    is TranscriptionResult.Failure -> notice = "Style pass failed. Inserted the raw transcript."
-                }
-            }
-        }
-        text = SpokenCommands.apply(text)
-        text = container().replacements.apply(text)
+        completeTranscript(
+            text = (transcription as TranscriptionResult.Success).text,
+            initialNotice = fallbackNotice,
+            file = file,
+            prefs = prefs,
+            apiKey = apiKey,
+        )
+    }
+
+    private suspend fun completeTranscript(
+        text: String,
+        initialNotice: String?,
+        file: File,
+        prefs: com.mausvoice.mobile.data.DictationPreferences,
+        apiKey: String,
+    ) {
+        val processed = TranscriptPipeline.process(
+            transcript = text,
+            preferences = prefs,
+            apiKey = apiKey,
+            processor = ProviderCatalog.postProcessorFor(prefs.providerId),
+            initialNotice = initialNotice,
+            applyReplacements = container().replacements::apply,
+        )
+        var text = processed.text
+        var notice = processed.notice
         if (text.isBlank()) {
             fail("The provider returned an empty transcript.", LinkErrorCode.INTERNAL)
             return
@@ -200,14 +333,17 @@ class DictationService : Service() {
                 notice = notice,
             ),
         )
-        container().history.add(
-            container().history.newEntry(
-                text = text,
-                providerId = prefs.providerId,
-                model = prefs.transcriptionModel,
-                incognito = prefs.incognito,
-            ),
+        val entry = container().history.newEntry(
+            text = text,
+            providerId = prefs.providerId,
+            model = prefs.transcriptionModel,
+            incognito = prefs.incognito,
         )
+        val retained = if (prefs.keepAudio && !prefs.incognito) retainAudio(file, entry.id) else null
+        if (prefs.keepAudio && !prefs.incognito && retained == null) {
+            notice = listOfNotNull(notice, "The transcript was saved but the audio could not be kept.").joinToString(" ")
+        }
+        container().history.add(entry.copy(audioPath = retained?.absolutePath))
         if (prefs.reviewBeforeInsert) {
             machine.on(DictationEvent.Inserted)
             DictationBus.publish(
@@ -238,15 +374,8 @@ class DictationService : Service() {
         finish(file)
     }
 
-    private fun dictionaryPrompt(): String {
-        val terms = container().dictionary.all()
-            .flatMap { entry -> listOf(entry.term, entry.replacement) }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .take(50)
-        return terms.joinToString(", ")
-    }
+    private fun retainAudio(source: File, entryId: String): File? =
+        TranscriptAudio.retain(source, File(filesDir, "transcript-audio"), entryId)
 
     private fun cancel() {
         if (machine.state is DictationState.Idle) {
@@ -255,6 +384,15 @@ class DictationService : Service() {
         }
         maxDurationJob?.cancel()
         maxDurationJob = null
+        streamingRequested = false
+        streamingJob?.cancel()
+        streamingJob = null
+        streamingSession?.cancel()
+        streamingSession = null
+        synchronized(pendingAudio) {
+            pendingAudio.clear()
+            pendingBytes = 0
+        }
         recorder?.stop()
         recorder = null
         abandonAudioFocus()
@@ -270,6 +408,15 @@ class DictationService : Service() {
         maxDurationJob = null
         recorder?.release()
         recorder = null
+        streamingRequested = false
+        streamingJob?.cancel()
+        streamingJob = null
+        streamingSession?.cancel()
+        streamingSession = null
+        synchronized(pendingAudio) {
+            pendingAudio.clear()
+            pendingBytes = 0
+        }
         abandonAudioFocus()
         machine.on(DictationEvent.Failed(code, message))
         DictationBus.publish(
@@ -286,6 +433,12 @@ class DictationService : Service() {
     private fun finish(file: File) {
         runCatching { file.delete() }
         audioFile = null
+        streamingRequested = false
+        streamingSession = null
+        synchronized(pendingAudio) {
+            pendingAudio.clear()
+            pendingBytes = 0
+        }
         abandonAudioFocus()
         stopForegroundNow()
     }
@@ -300,7 +453,7 @@ class DictationService : Service() {
             this,
             NOTIFICATION_ID,
             buildNotification(),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
                 0
@@ -433,6 +586,9 @@ class DictationService : Service() {
 
     override fun onDestroy() {
         maxDurationJob?.cancel()
+        streamingJob?.cancel()
+        streamingSession?.cancel()
+        streamingSession = null
         abandonAudioFocus()
         recorder?.release()
         recorder = null
@@ -448,6 +604,7 @@ class DictationService : Service() {
         private const val REVIEW_CHANNEL_ID = "mausvoice_transcript_review"
         private const val NOTIFICATION_ID = 41
         private const val REVIEW_NOTIFICATION_ID = 43
+        private const val MAX_PENDING_BYTES = 10 * 1024 * 1024
 
         fun start(context: Context) = send(context, ACTION_START)
         fun stop(context: Context) = send(context, ACTION_STOP)

@@ -47,6 +47,15 @@ interface TranscriptionProvider {
     ): TranscriptionResult
 }
 
+interface ChatCompletionProvider {
+    suspend fun chat(
+        turns: List<ChatTurn>,
+        model: String,
+        baseUrl: String,
+        apiKey: String,
+    ): TranscriptionResult
+}
+
 interface PostProcessor {
     suspend fun process(
         transcript: String,
@@ -59,7 +68,7 @@ interface PostProcessor {
 
 class OpenAiCompatibleProvider(
     private val client: OkHttpClient = defaultClient(),
-) : TranscriptionProvider, PostProcessor {
+) : TranscriptionProvider, PostProcessor, ChatCompletionProvider {
     private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun transcribe(
@@ -67,7 +76,8 @@ class OpenAiCompatibleProvider(
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext missingCredential()
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext missingCredential()
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("model", request.model)
@@ -84,7 +94,7 @@ class OpenAiCompatibleProvider(
             .build()
         val httpRequest = Request.Builder()
             .url(providerEndpoint(baseUrl, "audio/transcriptions") ?: return@withContext invalidBaseUrl())
-            .header("Authorization", "Bearer $apiKey")
+            .header("Authorization", "Bearer $key")
             .post(body)
             .build()
         runCatching {
@@ -110,7 +120,8 @@ class OpenAiCompatibleProvider(
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext missingCredential()
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext missingCredential()
         val payload = JsonObject(
             mapOf(
                 "model" to str(model),
@@ -136,7 +147,7 @@ class OpenAiCompatibleProvider(
         )
         val httpRequest = Request.Builder()
             .url(providerEndpoint(baseUrl, "chat/completions") ?: return@withContext invalidBaseUrl())
-            .header("Authorization", "Bearer $apiKey")
+            .header("Authorization", "Bearer $key")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
         runCatching {
@@ -156,13 +167,14 @@ class OpenAiCompatibleProvider(
         }.getOrElse { error -> networkFailure(error) }
     }
 
-    suspend fun chat(
+    override suspend fun chat(
         turns: List<ChatTurn>,
         model: String,
         baseUrl: String,
         apiKey: String,
     ): TranscriptionResult = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext missingCredential()
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext missingCredential()
         val payload = JsonObject(
             mapOf(
                 "model" to str(model),
@@ -180,7 +192,7 @@ class OpenAiCompatibleProvider(
         )
         val httpRequest = Request.Builder()
             .url(providerEndpoint(baseUrl, "chat/completions") ?: return@withContext invalidBaseUrl())
-            .header("Authorization", "Bearer $apiKey")
+            .header("Authorization", "Bearer $key")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
         runCatching {
@@ -202,6 +214,8 @@ class OpenAiCompatibleProvider(
 
     companion object {
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)

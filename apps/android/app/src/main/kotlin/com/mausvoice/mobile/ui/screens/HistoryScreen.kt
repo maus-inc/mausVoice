@@ -1,5 +1,6 @@
 package com.mausvoice.mobile.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,16 +39,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mausvoice.mobile.data.TranscriptEntry
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvEmptyState
-import com.mausvoice.mobile.ui.components.MvFilterPill
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScaffold
 import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSegmentedControl
+import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvTextField
 import com.mausvoice.mobile.ui.providerLabel
 import com.mausvoice.mobile.ui.theme.MvSpacing
@@ -59,7 +67,10 @@ private val dateFormatter = DateTimeFormatter.ofPattern("MMM d")
 private val filters = listOf("All", "Today", "This week")
 
 @Composable
-fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
+fun HistoryScreen(
+    viewModel: AppViewModel,
+    onOpenVoice: () -> Unit,
+) {
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -82,9 +93,7 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
 
     MvScaffold(
         title = "History",
-        eyebrow = "Library",
         subtitle = "${allEntries.size} transcripts · ${formatCount(totalWords)} words",
-        onBack = onBack,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -93,8 +102,7 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                 onValueChange = { query = it },
                 label = "Search transcripts",
                 placeholder = "Search the words you said",
-                modifier = Modifier.padding(start = MvSpacing.lg, end = MvSpacing.lg, top = MvSpacing.xs),
-                containerColor = mvColors().level0,
+                modifier = Modifier.padding(horizontal = MvSpacing.gutter),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Outlined.Search,
@@ -104,54 +112,53 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                     )
                 },
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = MvSpacing.lg)
-                    .padding(top = MvSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-            ) {
-                filters.forEachIndexed { index, label ->
-                    MvFilterPill(
-                        text = label,
-                        selected = filter == index,
-                        onClick = { filter = index },
-                    )
-                }
-            }
+            MvSegmentedControl(
+                options = filters,
+                selectedIndex = filter,
+                onSelect = { filter = it },
+                modifier = Modifier.padding(horizontal = MvSpacing.gutter, vertical = MvSpacing.md),
+            )
             if (filtered.isEmpty()) {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    MvEmptyState(
-                        title = if (query.isBlank() && filter == 0) {
-                            "No transcripts yet"
-                        } else {
-                            "No matches"
-                        },
-                        body = if (query.isBlank() && filter == 0) {
-                            "Dictate once and the transcript appears here. Incognito takes are never stored."
-                        } else {
-                            "Try another filter or word, or clear the search."
-                        },
-                        icon = Icons.Outlined.History,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                    ) {
+                        MvEmptyState(
+                            title = if (query.isBlank() && filter == 0) {
+                                "No transcripts yet"
+                            } else {
+                                "No matches"
+                            },
+                            body = if (query.isBlank() && filter == 0) {
+                                "Dictate once and the transcript appears here. Incognito takes are never stored."
+                            } else {
+                                "Try another filter or word, or clear the search."
+                            },
+                            icon = Icons.Outlined.History,
+                        )
+                        if (query.isBlank() && filter == 0) {
+                            MvTextButton(text = "Start a take", onClick = onOpenVoice)
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(
-                        start = MvSpacing.lg,
-                        end = MvSpacing.lg,
-                        top = MvSpacing.md,
+                        start = MvSpacing.gutter,
+                        end = MvSpacing.gutter,
+                        top = MvSpacing.xs,
                         bottom = 40.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
                 ) {
                     grouped.forEach { (label, dayEntries) ->
                         item(key = "header-$label") {
-                            MvSectionLabel(label, modifier = Modifier.padding(top = MvSpacing.md), uppercase = false)
+                            MvSectionLabel(label, modifier = Modifier.padding(top = MvSpacing.md))
                         }
                         item(key = "group-$label") {
                             MvGroup {
@@ -163,6 +170,12 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                                             clipboard.setText(AnnotatedString(entry.text))
                                             scope.launch { snackbar.showSnackbar("Copied transcript") }
                                         },
+                                        onRetranscribe = {
+                                            viewModel.retranscribe(entry) { message ->
+                                                scope.launch { snackbar.showSnackbar(message) }
+                                            }
+                                        },
+                                        retranscribing = viewModel.retranscribingId == entry.id,
                                         onDelete = {
                                             viewModel.deleteHistoryEntry(entry.id)
                                             scope.launch {
@@ -174,6 +187,8 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
                                                 )
                                                 if (result == SnackbarResult.ActionPerformed) {
                                                     viewModel.restoreHistoryEntry(entry)
+                                                } else {
+                                                    viewModel.discardHistoryAudio(entry.audioPath)
                                                 }
                                             }
                                         },
@@ -192,19 +207,22 @@ fun HistoryScreen(viewModel: AppViewModel, onBack: (() -> Unit)? = null) {
 private fun HistoryRow(
     entry: TranscriptEntry,
     onCopy: () -> Unit,
+    onRetranscribe: () -> Unit,
+    retranscribing: Boolean,
     onDelete: () -> Unit,
 ) {
     val colors = mvColors()
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = MvSpacing.lg, end = MvSpacing.xs, top = 14.dp, bottom = 14.dp),
+            .padding(start = MvSpacing.lg, end = MvSpacing.xs, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(
                 text = entry.text,
@@ -221,19 +239,62 @@ private fun HistoryRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Row {
-            IconButton(onClick = onCopy) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentCopy,
-                    contentDescription = "Copy transcript",
-                    tint = colors.textSecondary,
+        Box {
+            if (retranscribing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(48.dp).padding(13.dp),
+                    color = colors.textSecondary,
+                    strokeWidth = 2.dp,
                 )
+            } else {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Transcript actions",
+                        tint = colors.textSecondary,
+                    )
+                }
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = "Delete transcript",
-                    tint = colors.textSecondary,
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                containerColor = colors.level1,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Copy") },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onCopy()
+                    },
+                )
+                if (entry.audioPath != null) {
+                    DropdownMenuItem(
+                        text = { Text("Transcribe again") },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onRetranscribe()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Delete", color = colors.destructive) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = null,
+                            tint = colors.destructive,
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    },
                 )
             }
         }

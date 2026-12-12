@@ -33,6 +33,7 @@ data class DictationPreferences(
     val spokenCommandsEnabled: Boolean = true,
     val autoLearnDictionaryEnabled: Boolean = true,
     val autoLearnFromEditsEnabled: Boolean = false,
+    val keepAudio: Boolean = false,
 )
 
 class AppPreferences(context: Context) {
@@ -86,6 +87,7 @@ class AppPreferences(context: Context) {
         spokenCommandsEnabled = prefs.getBoolean(KEY_SPOKEN_COMMANDS, true),
         autoLearnDictionaryEnabled = prefs.getBoolean(KEY_AUTO_LEARN, true),
         autoLearnFromEditsEnabled = prefs.getBoolean(KEY_AUTO_LEARN_EDITS, false),
+        keepAudio = prefs.getBoolean(KEY_KEEP_AUDIO, false),
     )
 
     fun updateDictation(update: DictationPreferences) {
@@ -102,6 +104,7 @@ class AppPreferences(context: Context) {
             putBoolean(KEY_SPOKEN_COMMANDS, update.spokenCommandsEnabled)
             putBoolean(KEY_AUTO_LEARN, update.autoLearnDictionaryEnabled)
             putBoolean(KEY_AUTO_LEARN_EDITS, update.autoLearnFromEditsEnabled)
+            putBoolean(KEY_KEEP_AUDIO, update.keepAudio)
         }
         recordPreferences()
     }
@@ -112,9 +115,11 @@ class AppPreferences(context: Context) {
             putBoolean(KEY_INCOGNITO, update.incognito)
             putBoolean(KEY_REVIEW_BEFORE_INSERT, update.reviewBeforeInsert)
             putString(KEY_STYLE_PROMPT, update.stylePrompt)
+            putBoolean(KEY_POST_PROCESSING, update.postProcessingEnabled)
             putBoolean(KEY_SPOKEN_COMMANDS, update.spokenCommandsEnabled)
             putBoolean(KEY_AUTO_LEARN, update.autoLearnDictionaryEnabled)
             putBoolean(KEY_AUTO_LEARN_EDITS, update.autoLearnFromEditsEnabled)
+            putBoolean(KEY_KEEP_AUDIO, update.keepAudio)
         }
     }
 
@@ -208,6 +213,7 @@ class AppPreferences(context: Context) {
         const val KEY_SPOKEN_COMMANDS = "spoken_commands_enabled"
         const val KEY_AUTO_LEARN = "auto_learn_dictionary_enabled"
         const val KEY_AUTO_LEARN_EDITS = "auto_learn_from_edits_enabled"
+        const val KEY_KEEP_AUDIO = "keep_audio"
         const val KEY_AGENT_MODE = "agent_mode"
         const val KEY_AGENT_MAX_ITERATIONS = "agent_max_iterations"
         const val KEY_AGENT_TIMEOUT = "agent_permission_timeout_ms"

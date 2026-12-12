@@ -7,13 +7,15 @@ import com.mausvoice.mobile.link.LinkManager
 import com.mausvoice.mobile.sync.SyncEngine
 import com.mausvoice.mobile.sync.SyncProjector
 
-class AppContainer(context: Context) {
+class AppContainer(
+    context: Context,
+    secretStore: SecretStore = AndroidSecretStore(context),
+) {
     private val appContext = context.applicationContext
 
     val identity = DeviceIdentity(appContext)
     val preferences = AppPreferences(appContext)
-    val secrets = AndroidSecretStore(appContext)
-    val credentials = CredentialStore(secrets)
+    val credentials = CredentialStore(secretStore)
     val syncStore = LocalSyncStore(appContext)
     val offlineQueue = OfflineChangeQueue(store = SharedPreferencesOfflineQueueStore(appContext))
     val syncEngine = SyncEngine(syncStore, offlineQueue, identity.deviceId)

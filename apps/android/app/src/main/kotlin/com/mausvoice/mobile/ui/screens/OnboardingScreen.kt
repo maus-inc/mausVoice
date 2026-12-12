@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +63,6 @@ import androidx.core.content.ContextCompat
 import com.mausvoice.mobile.ui.components.MvAccessibilityDisclosureDialog
 import com.mausvoice.mobile.ui.components.MvBrandLockup
 import com.mausvoice.mobile.ui.components.MvBrandMark
-import com.mausvoice.mobile.ui.components.MvEyebrow
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvTextButton
@@ -92,132 +93,139 @@ fun OnboardingScreen(
         ActivityResultContracts.RequestPermission(),
     ) { permissionTick += 1 }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.level0)
-            .safeDrawingPadding()
-            .padding(horizontal = MvSpacing.xl, vertical = MvSpacing.xl),
+            .background(colors.level0),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MvBrandLockup(markSize = 28.dp)
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StepProgress(step = step)
-                Text(
-                    text = "${step + 1} of 3",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = MvSpacing.xl),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            item {
-                Crossfade(
-                    targetState = step,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "onboarding-step",
-                ) { current ->
-                    Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.lg)) {
-                    MvEyebrow(eyebrowFor(current))
-                    Text(
-                        text = titleFor(current),
-                        style = MaterialTheme.typography.displayMedium,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = bodyFor(current),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textSecondary,
-                    )
-                    when (current) {
-                        0 -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                            KeyboardDiagram()
-                            MvGroup {
-                                OnboardingFact(
-                                    icon = Icons.Outlined.Keyboard,
-                                    title = "Works with your keyboard",
-                                    body = "Gboard, Samsung Keyboard, SwiftKey and others.",
-                                )
-                                OnboardingFact(
-                                    icon = Icons.Outlined.Lock,
-                                    title = "Nothing runs in the background",
-                                    body = "A take starts only when you tap, and incognito stays out of history.",
-                                )
-                            }
-                        }
-                        1 -> PermissionsPanel(
-                            microphoneGranted = microphoneGranted,
-                            accessibilityGranted = accessibilityGranted,
-                            onRequestMicrophone = {
-                                microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onOpenAccessibility = { showAccessibilityDisclosure = true },
-                        )
-                        else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                            DesktopDiagram()
-                            MvGroup {
-                                OnboardingFact(
-                                    icon = Icons.Outlined.Mic,
-                                    title = "Dictate from either device",
-                                    body = "The desktop can ask this phone to listen, and this phone can start desktop dictation.",
-                                )
-                                OnboardingFact(
-                                    icon = Icons.Outlined.History,
-                                    title = "One shared history",
-                                    body = "Transcripts, dictionary and styles stay together on both devices.",
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
         Column(
-            modifier = Modifier.padding(top = MvSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .safeDrawingPadding()
+                .padding(horizontal = MvSpacing.xl, vertical = MvSpacing.xl),
         ) {
-            MvPrimaryButton(
-                text = if (step == 2) "Start using mausVoice" else "Continue",
-                onClick = {
-                    if (step == 2) {
-                        viewModel.completeOnboarding()
-                        onFinished()
-                    } else {
-                        step += 1
-                    }
-                },
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (step > 0) {
-                    MvTextButton(text = "Back", onClick = { step -= 1 })
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
+                MvBrandLockup(markSize = 28.dp)
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StepProgress(step = step)
+                    Text(
+                        text = "${step + 1} of 3",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
                 }
-                if (step < 2) {
-                    MvTextButton(
-                        text = "Set up later",
-                        onClick = {
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(top = MvSpacing.xl),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                item {
+                    Crossfade(
+                        targetState = step,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "onboarding-step",
+                    ) { current ->
+                        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.lg)) {
+                            Text(
+                                text = titleFor(current),
+                                style = MaterialTheme.typography.displayMedium,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = bodyFor(current),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textSecondary,
+                            )
+                            when (current) {
+                                0 -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                                    KeyboardDiagram()
+                                    MvGroup {
+                                        OnboardingFact(
+                                            icon = Icons.Outlined.Keyboard,
+                                            title = "Works with your keyboard",
+                                            body = "Gboard, Samsung Keyboard, SwiftKey and others.",
+                                        )
+                                        OnboardingFact(
+                                            icon = Icons.Outlined.Lock,
+                                            title = "No hidden microphone",
+                                            body = "A take starts only when you tap. Incognito stays out of history and sync.",
+                                        )
+                                    }
+                                }
+                                1 -> PermissionsPanel(
+                                    microphoneGranted = microphoneGranted,
+                                    accessibilityGranted = accessibilityGranted,
+                                    onRequestMicrophone = {
+                                        microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    onOpenAccessibility = { showAccessibilityDisclosure = true },
+                                )
+                                else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                                    DesktopDiagram()
+                                    MvGroup {
+                                        OnboardingFact(
+                                            icon = Icons.Outlined.Mic,
+                                            title = "Dictate from either device",
+                                            body = "The desktop can ask this phone to listen, and this phone can start desktop dictation.",
+                                        )
+                                        OnboardingFact(
+                                            icon = Icons.Outlined.History,
+                                            title = "One shared history",
+                                            body = "Transcripts, dictionary and styles stay together on both devices.",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+
+            Column(
+                modifier = Modifier.padding(top = MvSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+            ) {
+                MvPrimaryButton(
+                    text = if (step == 2) "Start using mausVoice" else "Continue",
+                    onClick = {
+                        if (step == 2) {
                             viewModel.completeOnboarding()
                             onFinished()
-                        },
-                    )
+                        } else {
+                            step += 1
+                        }
+                    },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (step > 0) {
+                        MvTextButton(text = "Back", onClick = { step -= 1 })
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+                    if (step < 2) {
+                        MvTextButton(
+                            text = "Set up later",
+                            onClick = {
+                                viewModel.completeOnboarding()
+                                onFinished()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -274,7 +282,7 @@ private fun KeyboardDiagram() {
                 Surface(
                     modifier = Modifier.weight(1f).height(44.dp),
                     color = colors.level2,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -514,12 +522,6 @@ private fun PermissionLine(
             )
         }
     }
-}
-
-private fun eyebrowFor(step: Int): String = when (step) {
-    0 -> "Welcome"
-    1 -> "Permissions"
-    else -> "Desktop"
 }
 
 private fun titleFor(step: Int): String = when (step) {

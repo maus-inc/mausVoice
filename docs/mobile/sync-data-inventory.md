@@ -24,17 +24,17 @@ Every synced record uses the shared `SyncRecord` contract in `packages/mobile-li
 
 | Group | Desktop entity and source | Direction | Policy | Android store | Status |
 |---|---|---|---|---|---|
-| `profile` | `user_profiles` (`001_user_profiles.sql`, `089_user_profile_timestamps.sql`) | both | LWW | `AppPreferences` | DEFERRED. No desktop projection or phone capture. |
-| `preferences` | `user_preferences` (`015_user_preferences.sql` and later columns) | both | LWW | `AppPreferences` | DEFERRED. Settings sync through `settings.get` and `settings.update` only, not record sync. |
-| `providers` | `api_keys` non-secret columns (`009`, `026`, `034`, `035`, `036`) | both | LWW | `AppPreferences` | DEFERRED. Secrets stay local. |
-| `styles` | `tones` (`018`, `022`, `049`, `050`) | both | LWW | `AppPreferences.stylePrompt` | DEFERRED. Only one selected prompt is stored on the phone. |
+| `profile` | `user_profiles` (`001_user_profiles.sql`, `089_user_profile_timestamps.sql`) | both | LWW | `ProfileStore` | IMPLEMENTED. Phone capture, desktop projection, and omitted fields keep the desktop value. |
+| `preferences` | `user_preferences` (`015_user_preferences.sql` and later columns) | both | LWW | `AppPreferences` | IMPLEMENTED. Portable preferences are captured and projected. Provider keys and remote-control consent stay local. |
+| `providers` | `api_keys` non-secret columns (`009`, `026`, `034`, `035`, `036`) | desktop to Android | LWW | `ProviderProfileStore` | IMPLEMENTED, read-only on the phone. Provider records carry no secret. |
+| `styles` | `tones` (`018`, `022`, `049`, `050`) | both | LWW | `StyleStore` | IMPLEMENTED. Full tone records, selection and prompt are captured and projected. |
 | `dictionary` | `terms` (`003_terms.sql`, `012_terms_is_replacement.sql`) | both | LWW | `DictionaryStore` | IMPLEMENTED. Durable queue, projection into `terms`, desktop capture and backfill. |
 | `replacements` | `terms.is_replacement` rows | both | LWW | `ReplacementStore` | IMPLEMENTED. Same path as dictionary. |
-| `history` | `transcriptions` (`002`, `047`, `057`, `062`) | both | append-only | `HistoryStore` | DEFERRED. The phone does not queue or project history records. |
-| `chat` | `conversations`, `chat_messages` (`063`) | both | append-only | `ChatStore` | PARTIAL. The phone queues, projects and explicitly opts in. The desktop stores the records in `link_sync_records` but does not yet project them into `conversations` or `chat_messages`. |
-| `usage` | `daily_word_activity`, `daily_word_activity_events`, `user_word_stats` (`014`, `091`) | both | append-only | none | DEFERRED. Nothing is derived or synced. |
-| `targets` | `app_targets` (`019`, `020`, `023`, `032`, `068`) | desktop to Android | LWW | none | NOT IMPLEMENTED. No portable target mapping. |
-| `agent` | agent preferences inside `user_preferences` (`037`, `053`) | both | LWW | `AppPreferences` | DEFERRED. No agent control or record capture. |
+| `history` | `transcriptions` (`002`, `047`, `057`, `062`) | both | append-only | `HistoryStore` | IMPLEMENTED. Phone capture and desktop projection, with local audio paths kept off the wire. |
+| `chat` | `conversations`, `chat_messages` (`063`) | both | append-only | `ChatStore` | IMPLEMENTED. Phone capture is opt-in. The desktop projects records into its chat tables. |
+| `usage` | `daily_word_activity`, `daily_word_activity_events`, `user_word_stats` (`014`, `091`) | both | append-only | `UsageStore` | IMPLEMENTED. Word counts derive from history and sync by stable event id. |
+| `targets` | `app_targets` (`019`, `020`, `023`, `032`, `068`) | desktop to Android | LWW | `TargetStore` | IMPLEMENTED, read-only on the phone. Android package ids do not map to desktop app targets. |
+| `agent` | agent preferences inside `user_preferences` (`037`, `053`) | desktop to Android | LWW | `AppPreferences` | IMPLEMENTED, read-only on the phone. Tool execution and approval stay desktop-only. |
 
 ## Local-only domains
 
@@ -42,7 +42,7 @@ These are deliberately excluded from every sync payload.
 
 | Domain | Source | Reason |
 |---|---|---|
-| Raw audio | `transcriptions.audio_path`, `008`, `090` | Large, device-specific and privacy-sensitive. Android deletes the WAV after transcription. |
+| Raw audio | `transcriptions.audio_path`, `008`, `090` | Large, device-specific and privacy-sensitive. Android deletes the cache WAV after transcription. When the user enables retention, one app-private copy stays on the phone and its path never enters a sync record. |
 | API keys and credentials | `api_keys.encrypted_key`, `009` | Secrets. Android stores them in `EncryptedSharedPreferences` and never queues them. |
 | Paired-device credentials and TLS keys | `paired_remote_devices` (`058`, `059`) | Local trust material. The v2 design issues a new credential per device. |
 | Hotkeys | `hotkeys` (`004`) | Desktop-only input surface. |
@@ -78,10 +78,10 @@ Implemented and unit tested:
 
 - `SyncMerge`, `SyncEngine`, `OfflineChangeQueue`, `SyncStore`.
 - The queue persists to `SharedPreferences` and reloads after a restart.
-- Local dictionary and replacement edits allocate a distinct origin sequence and queue.
+- Phone capture for profile, preferences, styles, dictionary, replacements, history, chat and usage. Each edit allocates a distinct origin sequence and queues.
 - Incoming records are validated against their enclosing group, merged and acknowledged. A disabled group is dropped before persistence and its cursor does not advance. The acknowledgement carries the rejected record ids, and the phone keeps those records queued.
-- Incoming dictionary, replacement and chat records project into the phone stores and update the UI flows.
-- The Link client sends `SyncPush` and applies `SyncPull` for the enabled dictionary, replacement and chat groups. Chat is opt-in and off by default.
+- Incoming records for all eleven groups project into the phone stores. Providers, targets and agent settings are read-only.
+- The Link client sends `SyncPush` and applies `SyncPull` for the enabled groups. Chat capture is opt-in and off by default.
 - The sync cursor is keyed by paired desktop device ID and group.
 - A local edit triggers a sync when the session is already connected.
 
@@ -90,12 +90,11 @@ Implemented on the desktop host:
 - `link_sync_records` storage with per-group merge, tombstones, revision cursors and pagination.
 - Inbound record validation for schema version, identity and payload size.
 - `SyncPush` and `SyncPull` handlers behind the `sync` capability.
-- Projecting `dictionary` and `replacements` records into the desktop `terms` table.
-- Capturing desktop term create, update and delete into `link_sync_records`, with a backfill of existing terms when the host starts.
+- Projection for all eleven groups, including `terms` for dictionary and replacements and the chat tables for chat.
+- Capture triggers for the portable desktop tables, plus dictionary and replacement create, update and delete with a backfill when the host starts.
 
-Not implemented in this branch:
+Not verified in this branch:
 
-- Projecting profile, preferences, providers, styles, history, chat, usage, targets or agent groups into desktop application tables. Chat records reach `link_sync_records` only.
-- Capturing desktop edits for those groups.
-- End-to-end pagination and acknowledgement against a real desktop.
-- Derived usage counts and chat conversation reconciliation.
+- End-to-end pagination and acknowledgement against a real desktop on one LAN.
+- A physical-device sync run across an app restart, a reconnect and a revoked device.
+- Agent tool execution and arbitrary desktop app control, which stay desktop-only.

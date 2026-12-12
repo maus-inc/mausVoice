@@ -15,7 +15,10 @@ import java.nio.ByteOrder
  * releases the recorder, and the capture thread is joined so a cancelled take
  * cannot leave the microphone open.
  */
-class WavRecorder(private val outputFile: File) {
+class WavRecorder(
+    private val outputFile: File,
+    private val onPcmChunk: ((ByteArray) -> Unit)? = null,
+) {
     private var recorder: AudioRecord? = null
     private var thread: Thread? = null
 
@@ -74,6 +77,7 @@ class WavRecorder(private val outputFile: File) {
                 val read = audioRecord.read(buffer, 0, buffer.size)
                 if (read > 0) {
                     pcm.write(buffer, 0, read)
+                    onPcmChunk?.invoke(buffer.copyOf(read))
                 } else if (read < 0) {
                     failure = "The microphone stopped unexpectedly."
                     break

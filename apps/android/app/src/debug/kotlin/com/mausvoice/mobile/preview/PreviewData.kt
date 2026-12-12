@@ -81,7 +81,7 @@ object PreviewData {
             container.chat.add("user", "Summarise the release notes in two lines.")
             container.chat.add(
                 "assistant",
-                "The Android companion pairs over the local network, keeps your existing keyboard, and syncs dictionary and replacement records.",
+                "The Android companion pairs over the local network, keeps your existing keyboard, and syncs history, styles and dictionary records.",
             )
             container.chat.add("user", "What happens when the desktop is offline?")
             container.chat.add(
