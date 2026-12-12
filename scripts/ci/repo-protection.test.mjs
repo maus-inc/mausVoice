@@ -59,4 +59,21 @@ describe("repository protection rulesets", () => {
     );
     assert.equal(update.parameters.update_allows_fetch_and_merge, false);
   });
+
+  it("restricts release tag creation to the release identity", () => {
+    const ruleset = read("tag-creation");
+    assert.equal(ruleset.enforcement, "active");
+    assert.deepEqual(ruleset.conditions.ref_name.include, [
+      "refs/tags/v*",
+      "refs/tags/mausVoice-v*",
+      "refs/tags/desktop-v*",
+    ]);
+    assert.deepEqual(
+      ruleset.rules.map((rule) => rule.type),
+      ["creation"],
+    );
+    assert.deepEqual(ruleset.bypass_actors, [
+      { actor_id: 151057755, actor_type: "User", bypass_mode: "always" },
+    ]);
+  });
 });

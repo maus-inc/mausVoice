@@ -130,11 +130,11 @@ are unchanged, and never holds the private key.
 - **No `cargo audit` job yet.** Dependency review covers the dependency graph
   GitHub indexes, which does not include every Rust advisory. A scheduled
   `cargo audit` job is the next step.
-- **Branch and tag protection is applied, but tag creation is still open.**
-  Ruleset `29369366` protects both branches and `29369367` protects release tags
-  against updates and deletion. Tag creation is not restricted to the release
-  identity because `RELEASE_TOKEN` may be a PAT; restricting it needs that
-  identity fixed and added as a bypass actor.
+- **Branch and tag protection is applied, and tag creation is restricted.**
+  Ruleset `29369366` protects both branches, `29369367` protects release tags
+  against updates and deletion with no bypass, and `29372551` restricts tag
+  creation to the release identity (`@Owie6789`, user id `151057755`). The
+  creation bypass is separate so the protection ruleset keeps no bypass.
 - **The sign job trusts the pinned Tauri CLI package.** It checks out no source
   and compiles nothing, but `npx @tauri-apps/cli@2.10.1` executes the signing
   tool in the same job as the key. A compromised CLI package could read the key;

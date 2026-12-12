@@ -5,7 +5,7 @@ set -euo pipefail
 repo="${1:-maus-inc/mausVoice}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 
-for name in branch-protection tag-protection; do
+for name in branch-protection tag-protection tag-creation; do
   file="$root/scripts/ci/rulesets/$name.json"
   ruleset_name="$(jq -r '.name' "$file")"
   id="$(gh api "repos/$repo/rulesets" \

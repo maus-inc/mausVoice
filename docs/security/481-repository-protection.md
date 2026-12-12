@@ -38,11 +38,20 @@ Enforcement: active. Bypass actors: none.
 
 Rules: deletion blocked; update blocked, so even a fast-forward move to a descendant commit is rejected.
 
-Tag creation is not restricted to the release identity. The release workflow
-may use `RELEASE_TOKEN` or `GITHUB_TOKEN`; pinning creation to one identity
-requires that identity to be fixed and added as a bypass actor. Until then an
-administrator can create a tag, but cannot move or delete a protected one
-without changing the ruleset.
+## Tag creation ruleset
+
+Name: `Restrict release tag creation` (id `29372551`)
+
+Targets: the same `refs/tags/v*`, `refs/tags/mausVoice-v*`,
+`refs/tags/desktop-v*` patterns.
+
+Enforcement: active. Rule: creation blocked.
+
+The only bypass actor is the release identity, `@Owie6789` (user id
+`151057755`), with `bypass_mode: always`. The bypass lives in a separate
+ruleset because a ruleset bypass applies to every rule in that ruleset. The
+`Protect release tags` ruleset keeps update and deletion blocked with no
+bypass, so even the release identity cannot move or delete a protected tag.
 
 ## Apply or verify
 
@@ -55,6 +64,7 @@ gh api repos/maus-inc/mausVoice/rulesets \
   --jq '.[] | "\(.id) \(.name) \(.target) \(.enforcement)"'
 gh api repos/maus-inc/mausVoice/rulesets/29369366 --jq '.rules'
 gh api repos/maus-inc/mausVoice/rulesets/29369367 --jq '.rules'
+gh api repos/maus-inc/mausVoice/rulesets/29372551 --jq '.rules, .bypass_actors'
 ```
 
 ## Why this is the control
