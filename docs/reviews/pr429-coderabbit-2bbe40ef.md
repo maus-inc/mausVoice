@@ -178,3 +178,24 @@ also verified. Using this newer base's tightened Gitleaks policy and baseline, t
 full branch-history scan at `4d289756` still returned 111 findings; it did not clear
 the credential-owner or other private-adjudication follow-ups above. These are local
 checks, not final-head CI or a completed review of the current push.
+
+For the credential owner investigating the OAuth assignments privately, the
+seven locations (commit, repository path, line) are:
+
+- `22681e14ef95`: `apps/desktop/.env.enterprise:16`,
+  `apps/desktop/.env.enterprise-dev:17`, `apps/desktop/.env.prod:17`.
+- `efa7d72cd296`: `apps/desktop/.env.dev:17`,
+  `apps/desktop/.env.enterprise:17`, `apps/desktop/.env.enterprise-dev:17`,
+  `apps/desktop/.env.prod:17`.
+
+Inspect the historical objects only in an appropriately private environment;
+never paste their contents into the PR, logs, or issue. These locators are not a
+validity check and do not adjudicate the other findings. The current-base scan at
+`8d23f04a` still returned 111 findings, including five public client IDs in the
+outgoing range; neither scan passed.
+
+After the presented-frame changes, the full workspace test at `3154a656` passed:
+5 tasks, including 5,660 desktop tests with 54 skipped. A subsequent run at
+`8d23f04a` reused all five Turbo results. CI scripts passed 946 tests at that head;
+the new path-filter test rejected removing the second test argument's PR trigger.
+The current tests do not replace native-platform or final remote CI verification.
