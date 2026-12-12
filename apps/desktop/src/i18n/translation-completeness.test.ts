@@ -260,6 +260,17 @@ describe("i18n catalogs", () => {
   );
 
   it.each(manifest.supportedLocales)(
+    "translates the pairing failure guidance in %s",
+    (locale) => {
+      const locales = loadLocales();
+      const key = "could_not_pair_check_the_invite_and_receiver_then_try_again";
+      expect(locales[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy();
+      if (locale !== "en")
+        expect(locales[locale][key]).not.toBe(locales.en[key]);
+    },
+  );
+
+  it.each(manifest.supportedLocales)(
     "provides distinct password visibility labels in %s",
     (locale) => {
       const locales = loadLocales();

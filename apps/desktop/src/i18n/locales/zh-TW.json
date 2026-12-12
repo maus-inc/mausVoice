@@ -247,6 +247,7 @@
   "could_not_open_the_microphone_in_advance_dictation_still_wor": "無法預先開啟麥克風。聽寫仍可使用，但第一次按下會較慢。",
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "無法開啟 Paste 審閱，未插入任何內容。請重新執行 Paste 再試一次。",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "無法開啟審閱視窗。你的轉錄文本已儲存到歷史記錄。",
+  "could_not_pair_check_the_invite_and_receiver_then_try_again": "無法配對。請檢查邀請與接收裝置，然後再試一次。",
   "could_not_reach_the_release_history": "無法存取版本記錄。",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "無法還原接收器或其儲存的連接埠。請檢查設定後重試。",
   "could_not_resume_dictation": "無法繼續口述",

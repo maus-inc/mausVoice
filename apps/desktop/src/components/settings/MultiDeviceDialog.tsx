@@ -19,7 +19,13 @@ import type {
   RemoteDeviceRole,
   RemoteReceiverStatus,
 } from "@maus-inc/types";
-import { ChangeEvent, useEffect, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { sendRemoteTestOutput } from "../../actions/remote-output.actions";
@@ -51,6 +57,7 @@ import { logOnRejection } from "../../utils/promise.utils";
 import { isLocalDataClearRequested } from "../../utils/local-data-write-gate";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { SettingSection } from "../common/SettingSection";
+import { revealFeedback } from "./reveal-feedback";
 
 const ReceiverStatusDetails = ({
   receiverStatus,
@@ -392,6 +399,7 @@ const ImportInviteDialog = ({
   open,
   inviteCodeDraft,
   pairingBusy,
+  pairingError,
   onChangeInviteCode,
   onImport,
   onClose,
@@ -399,11 +407,17 @@ const ImportInviteDialog = ({
   open: boolean;
   inviteCodeDraft: string;
   pairingBusy: boolean;
+  pairingError: boolean;
   onChangeInviteCode: (value: string) => void;
   onImport: () => void;
   onClose: () => void;
 }) => {
   const intl = useIntl();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (pairingError) revealFeedback(contentRef.current, feedbackRef.current);
+  }, [pairingError]);
   return (
     <Dialog
       open={open}
@@ -415,7 +429,7 @@ const ImportInviteDialog = ({
       <DialogTitle>
         <FormattedMessage defaultMessage="Import pairing invite" />
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent ref={contentRef} dividers>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Typography
             variant="body2"
@@ -435,6 +449,11 @@ const ImportInviteDialog = ({
             fullWidth
             disabled={pairingBusy}
           />
+          {pairingError && (
+            <Alert ref={feedbackRef} severity="error">
+              <FormattedMessage defaultMessage="Could not pair. Check the invite and receiver, then try again." />
+            </Alert>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -1028,6 +1047,7 @@ type ImportInviteState = {
   importDialogOpen: boolean;
   inviteCodeDraft: string;
   pairingBusy: boolean;
+  pairingError: boolean;
   setImportDialogOpen: (open: boolean) => void;
   setInviteCodeDraft: (value: string) => void;
   handleImportInvite: () => Promise<void>;
@@ -1038,6 +1058,7 @@ const useImportInviteState = (): ImportInviteState => {
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [inviteCodeDraft, setInviteCodeDraft] = useState("");
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState(false);
   const pairingBusyRef = useRef(false);
 
   const handleImportInvite = async () => {
@@ -1047,13 +1068,14 @@ const useImportInviteState = (): ImportInviteState => {
 
     pairingBusyRef.current = true;
     setPairingBusy(true);
+    setPairingError(false);
     try {
       const device = await pairWithRemoteInvite(inviteCodeDraft);
       showSnackbar(`Paired with ${device.name}.`, { mode: "success" });
       setImportDialogOpen(false);
       setInviteCodeDraft("");
-    } catch (error) {
-      showErrorSnackbar(error);
+    } catch {
+      setPairingError(true);
     } finally {
       pairingBusyRef.current = false;
       setPairingBusy(false);
@@ -1064,6 +1086,7 @@ const useImportInviteState = (): ImportInviteState => {
     if (!pairingBusyRef.current) {
       setImportDialogOpen(false);
       setInviteCodeDraft("");
+      setPairingError(false);
     }
   };
 
@@ -1071,8 +1094,12 @@ const useImportInviteState = (): ImportInviteState => {
     importDialogOpen,
     inviteCodeDraft,
     pairingBusy,
+    pairingError,
     setImportDialogOpen,
-    setInviteCodeDraft,
+    setInviteCodeDraft: (value) => {
+      setPairingError(false);
+      setInviteCodeDraft(value);
+    },
     handleImportInvite,
     closeImportDialog,
   };
@@ -1482,6 +1509,7 @@ export const MultiDeviceDialog = () => {
         open={invite.importDialogOpen}
         inviteCodeDraft={invite.inviteCodeDraft}
         pairingBusy={invite.pairingBusy}
+        pairingError={invite.pairingError}
         onChangeInviteCode={invite.setInviteCodeDraft}
         onImport={() => void invite.handleImportInvite()}
         onClose={invite.closeImportDialog}

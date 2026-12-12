@@ -1479,3 +1479,24 @@ the original plain message, while the availability override remained. The dark
 short-window after image was inspected. No live ElevenLabs key, billable
 operation, persistent setting write, native window or screen reader was used;
 the [keyboard recording](../assets/437-keyterms-consent/keyterms-keyboard.gif) uses the same availability fixture. Its sampled frames and scrolled still were inspected; motion and click-position checks passed, but caption OCR failed at this short viewport, so it is not a fully validated capture.
+
+## Import pairing failure in a short window
+
+A Chromium preview with an invalid, synthetic invite exposed an error toast over
+both actions of the nested Import pairing invite dialog. At 360 × 380 in verified
+light and dark schemes, the toast intercepted the center of Pair. At 800 × 600
+it did not. The error now appears as a translated alert inside the dialog; it
+is deliberately generic so an underlying error cannot disclose the invite or
+other connection details. Editing the invite clears the alert, and a failed
+attempt leaves the draft and focus in place for retry. The content scrolls to
+show the alert when focus remains on the action.
+
+The [before and after screenshots](../assets/437-invite-error/) cover both
+schemes and sizes. The short dark before and after were visually inspected; the
+Pair center was hit-testable after the change in all four cases. A deferred
+component test covers duplicate activation, retained draft and focus, error,
+editing, and successful retry; the new alert assertion failed against the old
+implementation. These checks use an invalid preview invite and mock the retry;
+they do not establish real pairing, native persistence or screen-reader output.
+No recording was captured for this change. Other global notifications can still
+overlap dialogs.

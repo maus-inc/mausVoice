@@ -326,6 +326,15 @@ it("guards invite pairing against duplicate submission and permits retry", async
     expect(input.value).toBe("fixture-invite");
     expect(input.disabled).toBe(false);
     expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not pair. Check the invite and receiver, then try again.",
+    );
+    expect(dialog.textContent).not.toContain("pairing failed");
+    act(() => {
+      setter.call(input, "corrected-fixture-invite");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
     pairing.mockResolvedValueOnce({
       id: "device-1",
       name: "Receiver",

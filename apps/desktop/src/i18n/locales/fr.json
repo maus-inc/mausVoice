@@ -247,6 +247,7 @@
   "could_not_open_the_microphone_in_advance_dictation_still_wor": "Impossible d'ouvrir le microphone à l'avance. La dictée fonctionne toujours, mais le premier appui sera plus lent.",
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Impossible d’ouvrir la révision de Paste. Rien n’a été inséré. Relancez Paste pour réessayer.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "Impossible d'ouvrir la fenêtre de révision. Votre transcription a été enregistrée dans l'historique.",
+  "could_not_pair_check_the_invite_and_receiver_then_try_again": "Impossible de jumeler les appareils. Vérifiez l’invitation et le récepteur, puis réessayez.",
   "could_not_reach_the_release_history": "Impossible d’accéder à l’historique des versions.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "Impossible de restaurer le récepteur ou son port enregistré. Vérifiez ses paramètres et réessayez.",
   "could_not_resume_dictation": "Impossible de reprendre la dictée",

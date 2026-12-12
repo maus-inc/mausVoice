@@ -247,6 +247,7 @@
   "could_not_open_the_microphone_in_advance_dictation_still_wor": "Das Mikrofon konnte nicht vorab geöffnet werden. Diktieren funktioniert weiterhin, aber der erste Tastendruck ist langsamer.",
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Die Paste-Prüfung konnte nicht geöffnet werden. Es wurde nichts eingefügt. Führe Paste erneut aus, um es noch einmal zu versuchen.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "Das Überprüfungsfenster konnte nicht geöffnet werden. Dein Transkript wurde im Verlauf gespeichert.",
+  "could_not_pair_check_the_invite_and_receiver_then_try_again": "Koppeln fehlgeschlagen. Prüfe die Einladung und den Empfänger und versuche es erneut.",
   "could_not_reach_the_release_history": "Der Veröffentlichungsverlauf konnte nicht erreicht werden.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "Der Empfänger oder sein gespeicherter Port konnte nicht wiederhergestellt werden. Überprüfe die Einstellungen und versuche es erneut.",
   "could_not_resume_dictation": "Diktat konnte nicht fortgesetzt werden",
