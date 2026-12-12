@@ -18,6 +18,7 @@ The two schemes have their own temperature rather than being inversions of each 
 - **Never pure `#000` / `#fff`** for surfaces or text. Light tints from the warm ink `ink(α)` = `rgba(26,23,18,α)`; dark tints from `highlight(α)` / `onDark(α)`. The one sanctioned `#FFFFFF` is the inverted CTA fill in dark (`chalkSolid`).
 - **Borders over shadows.** Cards/surfaces separated by 1px translucent hairlines. Use `hairline.light(α)` / `hairline.dark(α)` from `styles/shadows.ts` (0.04-0.08). Elevation shadows (`premiumSurface`) only on layered/floating surfaces (cards, hover), not every face.
 - `premiumSurface` = `insetRim` (2px inner top highlight, emboss) + multi‑stop soft drop shadow; distinct rest/hover/active/selected. This is the "machined keycap" treatment (Raycast class). `insetRim` is exported separately so a surface that has to read as a different _plane_ can borrow the rim without also borrowing the lift. Settings groups use the resting surface in each scheme, with their hairlines and destructive tint intact. Individual rows keep their existing interaction states rather than lifting the whole group.
+- A settings group takes that resting surface on a page. Inside a floating surface it does not. A dialog already carries `premiumSurface.hover`, its hairline and the scrim, so a group in it draws the dialog's own paper face, the same hairline and no rim or cast (`settingsCardFlatSx`). The nested lift put two light sources in one picture, which is what made the local style panel read as keycaps resting on a keycap.
 - Backdrop-filtered chrome uses `surfaceAlpha(tier, α)` so the translucent face can never drift from its opaque tier.
 
 ## Color (restrained, one accent)
@@ -267,7 +268,11 @@ choice below names what it rules out.
   row props so the two sizes are read together.
 - The glyph sits in a lane with a `minWidth` of the glyph size
   (`leadingGlyphSx`), so every glyph row measures 22px and the titles share one
-  edge. The floor is deliberately not a fixed `width`: a fixed lane centres the
+  edge.
+  A row whose label carries a description aligns its glyph to the title's line
+  rather than to the middle of the label. Centred through a title and its
+  description the mark sits between the two and names neither; the lane keeps
+  to the first line, and a single-line row keeps the slot centred. The floor is deliberately not a fixed `width`: a fixed lane centres the
   one mark that is wider than it — the identity avatar — through both of its
   neighbours, which left the 48px picture reaching 13px into the 16px gutter,
   3px of air against its own title and 3px from the card edge. Measured on the

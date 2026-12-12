@@ -24,6 +24,9 @@ export const installFakeTauri = (invoke: FakeInvoke): void => {
   internals.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener: () => {},
   };
+  // `hasNativeWindow` reads this, because the seam makes the runtime look
+  // native while there is no window to measure or drag.
+  internals.__FAKE_TAURI_HOST__ = true;
   internals.__TAURI_INTERNALS__ = {
     // The harnesses only ever render the main window, and the local-data write
     // gate refuses writes from any other label.

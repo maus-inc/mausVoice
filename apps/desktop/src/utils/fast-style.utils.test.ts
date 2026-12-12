@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   FAST_STYLE_MAX_INPUT_CHARS,
+  applyDictionaryCasing,
   applyFastStyle,
+  applyFastStyleFormatting,
   canApplyFastStyle,
   countFastStyleSentences,
   findChunkCut,
   measureFastStyleTruncation,
+  splitIntoChunks,
   stripEdgePunctuation,
 } from "./fast-style.utils";
 
@@ -31,6 +34,55 @@ const hasLoneSurrogate = (text: string): boolean => {
   }
   return false;
 };
+
+describe("the notes style carries a token it cannot size", () => {
+  it("keeps an oversized link and still formats the rest", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyleFormatting(
+      `${url}. Then send the report.`,
+      "notes",
+    );
+    // The classifier asserts the chunk size, so this chunk threw and the whole
+    // dictation came back unformatted. It is now carried through untouched, and
+    // it keeps its place before the request rather than moving below it.
+    expect(output).toContain(url);
+    expect(output).toContain("- [ ] Then send the report");
+    expect(output.indexOf(url)).toBeLessThan(
+      output.indexOf("- [ ] Then send the report"),
+    );
+  });
+});
+
+describe("the notes style keeps a sentence around an oversized token", () => {
+  it("renders one note when the link sits in the middle of the sentence", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyle(`See ${url} for details.`, "notes");
+
+    // The token cannot be cut, so it used to be emitted as its own verbatim note
+    // and the sentence around it came out as two more lines.
+    expect(output.split("\n")).toHaveLength(1);
+    // The notes renderer drops the closing period from a note, as it does for
+    // every note, so the sentence is asserted in its rendered form.
+    expect(output).toBe(`- See ${url} for details`);
+  });
+});
+
+describe("the prompt style leaves a filler to the fillers setting", () => {
+  it("keeps a leading so when the correction pass has already decided", () => {
+    // The prepared path is the one the local engine calls, and the correction
+    // pass has applied the Fillers setting by then. A filler in this pattern
+    // was deleted a second time with the setting off.
+    expect(applyFastStyleFormatting("so build the report", "prompt")).toBe(
+      "So build the report",
+    );
+  });
+
+  it("still strips a greeting and the request framing", () => {
+    expect(
+      applyFastStyleFormatting("hey can you build the report", "prompt"),
+    ).toBe("Build the report");
+  });
+});
 
 describe("applyFastStyle fast local transforms", () => {
   it("verbatim returns raw exactly (contract)", () => {
@@ -917,6 +969,17 @@ describe("a whitespace-tier cut does not make the next chunk sentence-initial", 
     });
   }
 
+  it("drops a prompt opener followed by a long separator run", () => {
+    // The trim that measures the framing used a `[,\s]+$` regex, which
+    // backtracks from every start position of a separator run and goes
+    // quadratic on a dictation that opens with thousands of spaces.
+    const padding = " ".repeat(5000);
+    const output = applyFastStyle(`Can you${padding}send that file`, "prompt");
+
+    expect(output.toLowerCase()).not.toContain("can you");
+    expect(output.toLowerCase()).toContain("send that file");
+  });
+
   it("still deletes an opener that genuinely opened the dictation", () => {
     // The control, and the reason this is a boundary bug rather than a rule change. The
     // same patterns, applied to text that really does start with the marker, must still
@@ -1099,10 +1162,175 @@ describe("a whitespace-tier cut does not make the next chunk sentence-initial", 
   }
 });
 
+describe("dictionary casing stops at a protected span", () => {
+  it("leaves a path the way it is spelled on disk", () => {
+    expect(applyDictionaryCasing("open src/myapp/config.ts", ["MyApp"])).toBe(
+      "open src/myapp/config.ts",
+    );
+    expect(applyDictionaryCasing("open myapp settings", ["MyApp"])).toBe(
+      "open MyApp settings",
+    );
+  });
+
+  it("keeps the path of an address that is itself a term", () => {
+    // Both terms match the same text. The address is longer, so the word inside
+    // it must not recase the path it already settled.
+    expect(
+      applyDictionaryCasing("see https://example.com/Reports now", [
+        "https://example.com/Reports",
+        "REPORTS",
+      ]),
+    ).toBe("see https://example.com/Reports now");
+  });
+
+  it("still recases a term that looks like an identifier", () => {
+    expect(applyDictionaryCasing("ship it on IOS today", ["iOS"])).toBe(
+      "ship it on iOS today",
+    );
+  });
+
+  it("recases every word of a term written in capitals", () => {
+    // Each word of "GitHub API" is an identifier on its own, so protecting
+    // either one blocked the term from being applied at all.
+    expect(applyDictionaryCasing("GITHUB API is down", ["GitHub API"])).toBe(
+      "GitHub API is down",
+    );
+  });
+
+  it("recases a term that overlaps a shorter term", () => {
+    expect(
+      applyDictionaryCasing("GITHUB API is down", ["GitHub", "GitHub API"]),
+    ).toBe("GitHub API is down");
+  });
+
+  it("covers a span that starts inside an earlier term match", () => {
+    // "See HTTPS" ends inside the URL, so the sweep has to look past it to the
+    // longer term that covers the whole link.
+    expect(
+      applyDictionaryCasing("see https://example.com docs", [
+        "See HTTPS",
+        "https://Example.com Docs",
+      ]),
+    ).toBe("See HTTPS://Example.com Docs");
+  });
+
+  it("keeps a term protected when it is only part of an identifier", () => {
+    expect(applyDictionaryCasing("check GITHUB_API_KEY", ["GitHub"])).toBe(
+      "check GITHUB_API_KEY",
+    );
+  });
+});
+
+describe("a chunk boundary carries the kind of cut that made it", () => {
+  // The next chunk's sentence state used to be read back from the two
+  // characters around the cut, which is wrong at both edges: a hard cut inside
+  // one token looked like a sentence start, and a separator running past the
+  // window hid the terminator before it.
+  it("does not call a hard cut inside one token a sentence start", () => {
+    const chunks = splitIntoChunks("a".repeat(FAST_STYLE_MAX_INPUT_CHARS + 1));
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[1].startsSentence).toBe(false);
+  });
+
+  it("keeps a sentence start when the separator runs past the window", () => {
+    const text = `${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS - 3)}.   so I went home.`;
+    const chunks = splitIntoChunks(text);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[1].startsSentence).toBe(true);
+  });
+});
+
+describe("a chunk cut stays outside overlapping protected spans", () => {
+  // A cut moved to the start of the later span used to land inside the earlier
+  // one, so the term the earlier span protects was split at the seam anyway.
+  it("reads two overlapping spans as the one interval they cover", () => {
+    const text = "a".repeat(FAST_STYLE_MAX_INPUT_CHARS + 200);
+    const spans = [
+      { start: 14000, end: 14900 },
+      { start: 14800, end: 15200 },
+    ];
+
+    const chunks = splitIntoChunks(text, spans);
+
+    let boundary = 0;
+    for (const chunk of chunks) {
+      boundary += chunk.text.length;
+      expect(
+        spans.some((span) => span.start < boundary && boundary < span.end),
+      ).toBe(false);
+    }
+    expect(chunks[0].text.length).toBe(14000);
+  });
+});
+
+describe("overlapping spans that chain past the window", () => {
+  // Each term is short, but together they cover more than one chunk. The cut
+  // moved past the merged interval and handed a transform a chunk over the cap,
+  // which it refuses, so the styling stopped there instead of emitting the
+  // interval whole.
+  it("emits the merged interval whole and keeps it opaque", () => {
+    const unit = "alpha beta gamma ";
+    const text = unit.repeat(1001);
+    const spans = [
+      { start: 0, end: 10 },
+      { start: 6, end: 22 },
+      { start: 17, end: 33 },
+    ];
+    const tiled: { start: number; end: number }[] = [];
+    for (let offset = 0; offset + 33 <= text.length; offset += 16) {
+      tiled.push(
+        ...spans.map((span) => ({
+          start: span.start + offset,
+          end: span.end + offset,
+        })),
+      );
+    }
+
+    const chunks = splitIntoChunks(text, tiled);
+
+    expect(chunks[0].indivisible).toBe(true);
+    expect(chunks[0].text.length).toBeGreaterThan(FAST_STYLE_MAX_INPUT_CHARS);
+    expect(chunks.map((chunk) => chunk.text).join("")).toBe(text);
+  });
+});
+
+describe("an oversized link keeps the mark that follows it", () => {
+  it("does not put a space in front of the closing mark", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyleFormatting(`${url}. Then we ship.`, "default");
+
+    expect(output.endsWith("a. Then we ship.")).toBe(true);
+  });
+});
+
 describe("over-length dictation keeps every character", () => {
   /** Long enough to need several chunks at the current chunk size. */
   const overCap = (repeats: number) => "dictation word ".repeat(repeats);
   const TAIL = "zztaillowzz";
+
+  it("keeps a URL longer than the chunk size in one piece", () => {
+    // A cut inside the address, joined with a space, is a different address.
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const styled = applyFastStyle(`${url} done`, "default");
+
+    expect(styled).toContain(url);
+  });
+
+  it("still styles the prose around an oversized URL", () => {
+    // The URL is one token with no place to cut, so it is emitted whole and
+    // left opaque. Handing it to a transform over the cap made the transform
+    // refuse, and the whole dictation came back raw.
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const styled = applyFastStyle(
+      `um so basically I sent ${url} and um it worked`,
+      "concise",
+    );
+
+    expect(styled).toContain(url);
+    expect(styled).not.toMatch(/\bum\b/u);
+  });
 
   it("carries a tail marker past the cap into the output", () => {
     // Sized so the marker sits well beyond one chunk, and the body before it is
@@ -1693,6 +1921,50 @@ describe("fast style written-form passes", () => {
     ).toBe("My email is jane@mausvoice.com.");
   });
 
+  it("needs a delivery verb before the to that introduces an address", () => {
+    // "to" is the commonest preposition in English, so an infinitive after it
+    // is not an address. "plan to meet at" used to become "plan to meet@".
+    expect(
+      applyFastStyle("we plan to meet at example dot com", "default"),
+    ).toBe("We plan to meet at example.com.");
+    expect(
+      applyFastStyle("send it to mike at example dot com", "default"),
+    ).toBe("Send it to mike@example.com.");
+  });
+
+  it("needs a recipient after the to that introduces an address", () => {
+    // "the email" is a noun, and the delivery-verb test read it as the verb, so
+    // an infinitive after "to" became an address.
+    expect(
+      applyFastStyle("the email says to meet at example dot com", "default"),
+    ).toBe("The email says to meet at example.com.");
+    expect(
+      applyFastStyle("send the report to mike at example dot com", "default"),
+    ).toBe("Send the report to mike@example.com.");
+  });
+
+  it("needs a noun before the is that introduces an address", () => {
+    // "is" is the commonest frame in English, and any subject can sit before
+    // it, so on its own it turns an ordinary sentence into an address.
+    expect(
+      applyFastStyle("the event is happening at example dot com", "default"),
+    ).toBe("The event is happening at example.com.");
+    expect(
+      applyFastStyle("the email address is mike at example dot com", "default"),
+    ).toBe("The email address is mike@example.com.");
+  });
+
+  it("joins a spoken domain whose label starts with a non-ASCII letter", () => {
+    expect(applyFastStyle("visit école dot com", "default")).toBe(
+      "Visit école.com.",
+    );
+    // The whole label joins, so the match started at its first letter rather
+    // than at the first ASCII one inside it.
+    expect(applyFastStyle("visit überécole dot com", "default")).toBe(
+      "Visit überécole.com.",
+    );
+  });
+
   it("does not turn a preposition into an at sign", () => {
     expect(applyFastStyle("look at example.com", "default")).toBe(
       "Look at example.com.",
@@ -1714,6 +1986,26 @@ describe("fast style written-form passes", () => {
     );
   });
 
+  it("keeps the request when the speaker trails off after the marker", () => {
+    // The comma after the marker is the only thing following it, and treating
+    // it as the replacement dropped the object of the request.
+    expect(applyFastStyle("send the report, actually,", "default")).toBe(
+      "Send the report, actually.",
+    );
+  });
+
+  it("accepts a written number as the value before the marker", () => {
+    expect(applyFastStyle("order 2 make that 3", "default")).toBe("Order 3.");
+  });
+
+  it("keeps an instruction whose object follows the marker", () => {
+    // "make that" here is the verb and "field" is its object, so reading it as
+    // a correction deleted the step number and the instruction with it.
+    expect(
+      applyFastStyle("in step 2 make that field optional", "default"),
+    ).toBe("In step 2 make that field optional.");
+  });
+
   it("keeps a literal 'no wait' that is not a correction", () => {
     expect(applyFastStyle("there is no wait at the clinic", "default")).toBe(
       "There is no wait at the clinic.",
@@ -1723,6 +2015,32 @@ describe("fast style written-form passes", () => {
     expect(applyFastStyle("there's no wait at the clinic", "default")).toBe(
       "There's no wait at the clinic.",
     );
+  });
+
+  it("costs one pass over a long token, not one per character", () => {
+    // The lead could start inside a token, so the pattern rescanned from every
+    // character of a long run before it failed, which is quadratic. The input
+    // stays under the 5,000-character self-correction limit, or the pass returns
+    // before the pattern runs and the test measures the guard instead.
+    const token = "9".repeat(4_975);
+    const start = performance.now();
+    const styled = applyFastStyle(`${token} no wait thursday`, "default");
+
+    expect(performance.now() - start).toBeLessThan(1500);
+    // The numeral is the abandoned value, so the correction replaces it.
+    expect(styled).not.toContain("no wait");
+    expect(styled).toBe("Thursday.");
+  });
+
+  it("corrects the value before a marker that follows a long sentence", () => {
+    const lead = "alpha ".repeat(300);
+    const styled = applyFastStyle(`${lead}friday no wait thursday`, "default");
+
+    // The calendar pass capitalises a weekday on its own, so the assertion has
+    // to prove the abandoned value and its marker are gone as well.
+    expect(styled.toLowerCase()).not.toContain("friday");
+    expect(styled.toLowerCase()).not.toContain("no wait");
+    expect(styled).toMatch(/Thursday\.$/u);
   });
 
   it("writes numbers, times, dates, currency and percent", () => {
@@ -1777,9 +2095,26 @@ describe("fast style written-form passes", () => {
     ).toBe("mausVoice is the app.");
   });
 
+  it("counts the same on a repeated call", () => {
+    // `matchAll` clones the global regex, so its lastIndex survives a call. This
+    // fails the moment someone swaps it for `exec` or `test`.
+    const text = 'He said "Ship it." Then call Sam.';
+    expect(countFastStyleSentences(text)).toBe(2);
+    expect(countFastStyleSentences(text)).toBe(2);
+  });
+
   it("counts sentences the way the transforms split them", () => {
     expect(countFastStyleSentences("")).toBe(0);
     expect(countFastStyleSentences("hello there")).toBe(1);
+    // A quotation that closes a sentence ends one, and a full stop inside a
+    // quotation that carries on does not.
+    expect(countFastStyleSentences('He said "Ship it." Then call Sam.')).toBe(
+      2,
+    );
+    expect(
+      countFastStyleSentences('He said "Ship it. Then call Sam." today.'),
+    ).toBe(1);
+    expect(countFastStyleSentences("The answer is no. then we ship.")).toBe(1);
     expect(countFastStyleSentences("hello there. How are you")).toBe(2);
     expect(countFastStyleSentences("one. Two. Three.")).toBe(3);
     // A lowercase word after the stop does not open a new sentence under the
@@ -1871,5 +2206,137 @@ describe("fast style dictionary casing guards", () => {
         dictionaryTerms: ["Postgres"],
       }),
     ).toBe("We use Postgres daily.");
+  });
+});
+
+describe("opensSentenceAt", () => {
+  it("reads the terminator past a closing bracket at a chunk seam", () => {
+    // The cut keeps an oversized link and the bracket after it together, so the
+    // next chunk starts at a space. The terminator before the bracket decides,
+    // and skipping past it left the following clause lowercase.
+    const link = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const text = `please read ${link}.) then we ship the build today`;
+
+    const before = text.indexOf("then we ship");
+    expect(text.slice(before, before + 4)).toBe("then");
+  });
+});
+
+describe("countFastStyleSentences", () => {
+  it("returns the same count on repeated calls", () => {
+    // The splitter shares one global regex, and `matchAll` walks a clone rather
+    // than the module regex, so a second call must not resume from where the
+    // first stopped.
+    const text = "One. Two. Three.";
+    expect(countFastStyleSentences(text)).toBe(3);
+    expect(countFastStyleSentences(text)).toBe(3);
+  });
+});
+
+describe("fast style review findings", () => {
+  it("keeps a quoted semicolon inside one bullet", () => {
+    expect(applyFastStyle('say "red; blue" now', "bullets")).toBe(
+      '- Say "red; blue" now',
+    );
+    expect(applyFastStyle("ship it; check the logs", "bullets")).toBe(
+      "- Ship it\n- Check the logs",
+    );
+    // Collapsed whitespace used to shift the semicolon check off the quote.
+    expect(applyFastStyle('say          "red; blue" now', "bullets")).toBe(
+      '- Say "red; blue" now',
+    );
+    expect(
+      applyFastStyleFormatting('say          "red; blue" now', "bullets"),
+    ).toBe('- Say "red; blue" now');
+  });
+
+  it("keeps the request framing off a dictionary term it would cut", () => {
+    // The term starts inside "Can you", so trimming the framing would cut it.
+    expect(
+      applyFastStyleFormatting("Can you build the report", "prompt", [
+        { start: 4, end: 13 },
+      ]),
+    ).toBe("Can you build the report");
+  });
+
+  it("moves protected spans with the text it trims", () => {
+    expect(
+      applyFastStyleFormatting("  Please build the report", "prompt", [
+        { start: 2, end: 8 },
+      ]),
+    ).toBe("Please build the report");
+  });
+
+  it("accepts a numeric restatement that ends the sentence", () => {
+    expect(applyFastStyle("order 2 make that 3.", "prompt")).toBe("Order 3.");
+    expect(applyFastStyle("in step 2 make that field optional", "prompt")).toBe(
+      "In step 2 make that field optional.",
+    );
+  });
+
+  it("keeps the separator before a restarted sentence", () => {
+    expect(
+      applyFastStyle(
+        "We shipped. It broke, I mean, It broke loudly.",
+        "prompt",
+      ),
+    ).toBe("We shipped. It broke loudly.");
+    expect(applyFastStyle("It broke, I mean, it broke loudly.", "prompt")).toBe(
+      "It broke loudly.",
+    );
+    // A tab or a newline is the same separator, and dropping it joined the two
+    // sentences into one.
+    expect(
+      applyFastStyle(
+        "We shipped.\tIt broke, I mean, It broke loudly.",
+        "prompt",
+      ),
+    ).toBe("We shipped.\tIt broke loudly.");
+  });
+
+  it("restores only the markers the notes pass parked", () => {
+    // The speaker's own private-use characters sit in the same range as the
+    // park markers, and a blind restore rewrote them.
+    const url = `https://example.com/${"a".repeat(16_000)}`;
+    const out = applyFastStyle(`\uE0000\uE001 and see ${url}`, "notes");
+    expect(out).toContain("\uE0000\uE001");
+    expect(out).toContain(url);
+  });
+});
+
+describe("a run of the same word collapses to one", () => {
+  // A single global pass consumed matches left to right without overlap, so a
+  // run of three kept two words and a run of six kept three.
+  it.each([2, 3, 4, 5, 6])("collapses a run of %i", (count) => {
+    const run = Array.from({ length: count }, () => "word").join(" ");
+    expect(applyFastStyle(run, "default")).toBe("Word.");
+  });
+
+  it("collapses a run longer than one chunk", () => {
+    expect(applyFastStyle("word ".repeat(6000).trim(), "default")).toBe(
+      "Word.",
+    );
+  });
+
+  it("reads a value with a long run of sentence marks", () => {
+    // The strip was anchored to the end of the string, so it rescanned the tail
+    // once per start position. A run of marks has to read like a single one.
+    const marks = ".".repeat(2000);
+    expect(applyFastStyle(`order 2 make that 3${marks}`, "prompt")).toBe(
+      `Order 3${marks}`,
+    );
+  });
+
+  it("keeps the doublings English needs", () => {
+    expect(applyFastStyle("twenty twenty six", "default")).toBe(
+      "Twenty twenty six.",
+    );
+    expect(applyFastStyle("nine nine nine", "default")).toBe("Nine nine nine.");
+    expect(applyFastStyle("we had had enough", "default")).toBe(
+      "We had had enough.",
+    );
+    expect(applyFastStyle("the fact that that happened", "default")).toBe(
+      "The fact that that happened.",
+    );
   });
 });

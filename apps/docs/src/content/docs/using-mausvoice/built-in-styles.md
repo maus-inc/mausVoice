@@ -1,6 +1,6 @@
 ---
 title: "Built-in styles"
-description: "Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, and Notes. What each does and when to use it."
+description: "Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes, and the five local styles. What each does and when to use it."
 sidebar:
   order: 8
 ---
@@ -19,6 +19,18 @@ mausVoice ships these built-in writing styles. Select one in the style picker be
 - **Concise** removes unnecessary words while preserving all important meaning.
 - **Notes** organizes dictated content into compact notes, decisions, and next steps.
 
+## Local styles
+
+These five styles are styled by the on-device engine. They run on your computer at any dictation length, in Local mode and in API mode alike, and they never make a provider request.
+
+- **Local standard** cleans up speech, spelling, grammar and punctuation, then formats the result as prose.
+- **Local cleanup** fixes speech, spelling and grammar without changing your wording.
+- **Local casual** cleans up a message and keeps it casual and short.
+- **Local professional** cleans up the dictation in a professional register, expanding contractions.
+- **Local custom** runs the cleanup, register and format options you choose in **Settings → AI and processing → AI post processing → Local**.
+
+Each of these styles has its own options in the Local panel, and the panel's live preview shows what the selected style does to a sentence before you dictate with it. A local style is a promise about where the text goes, so selecting one sends no text to a post-processing provider even while API mode is selected. Transcription is a separate setting, and choosing a local style does not change where audio is transcribed. A prompt-only custom style is the one thing Local mode cannot run, because it needs a provider.
+
 ## Deprecated styles
 
 Older installations may still show a deprecated built-in such as Light, Casual, Business, Punny, or Disabled when it remains referenced by user or app preferences. Deprecated styles stay visible only while something references them. New choices should use the current set or a custom style.
@@ -29,7 +41,7 @@ Verbatim and globally turning **AI post processing** Off both avoid the generati
 
 ## Local styling for short dictations
 
-Polished, Chat, Concise, Formal, and Prompt have deterministic local transforms. When post-processing is on and an English dictation is at most two sentences, about thirty words, and under two hundred characters, those transforms style it directly instead of calling the provider, so the result is instant and the post-processing step runs on the computer. The transform handles filler, false starts, repetitions, self-corrections, spoken symbols and domains, spoken dates, times, numbers, currency and percentages, and capitalizes day and month names. Longer dictations, and dictations in another language or in Auto-detect, still use the provider, which is where grammar rewriting and restructuring happen. Turn this off under **Settings → AI and processing → Fast styling for short dictations**.
+Polished, Chat, Concise, Formal, and Prompt have deterministic local transforms. When post-processing is on and an English dictation is at most two sentences, about thirty words, and under two hundred characters, those transforms style it directly instead of calling the provider, so the result is instant and the post-processing step runs on the computer. The transform handles filler, false starts, repetitions, self-corrections, spoken symbols and domains, spoken dates, times, numbers, currency and percentages, and capitalizes day and month names. Longer dictations, and dictations in another language or in Auto-detect, still use the provider for these five styles, which is where grammar rewriting and restructuring happen. A local style is different: it always runs on the device, at any length, even while API mode is selected. Turn this off under **Settings → AI and processing → Fast styling for short dictations**.
 
 ## Output accuracy
 

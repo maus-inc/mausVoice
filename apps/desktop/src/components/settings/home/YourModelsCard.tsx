@@ -1,4 +1,4 @@
-import type { ApiKeyProvider } from "@maus-inc/types";
+import type { ApiKeyProvider, PostProcessingMode } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import type { LucideIcon } from "lucide-react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
@@ -80,6 +80,7 @@ type SummaryCopy = {
   needsAttention: string;
   reenterKey: string;
   off: string;
+  localEngine: string;
 };
 
 const locationWord = (
@@ -209,6 +210,21 @@ const optionalCapabilitySummaryOf = (
     : apiSummaryOf(key, "post-processing", dispatches, copy);
 
 /**
+ * Post processing has three modes where the other capabilities have two, and
+ * the on-device engine is not a provider: it runs here, with no key and no
+ * network, so it must not read "Not configured".
+ */
+const postProcessingSummaryOf = (
+  mode: PostProcessingMode,
+  key: SettingsApiKey | null,
+  dispatches: boolean,
+  copy: SummaryCopy,
+): ModelSummary =>
+  mode === "local"
+    ? { model: copy.localEngine, location: copy.onThisComputer, tone: "active" }
+    : optionalCapabilitySummaryOf(mode === "none", key, dispatches, copy);
+
+/**
  * Leading mark helper audited by `settings-row-icon-coverage.test.ts`.
  *
  * Always renders the stock job glyph (`AudioLines`, `WandSparkles`,
@@ -303,6 +319,7 @@ export const YourModelsCard = ({
     needsAttention: intl.formatMessage({ defaultMessage: "Needs attention" }),
     reenterKey: intl.formatMessage({ defaultMessage: "Re-enter key" }),
     off: intl.formatMessage({ defaultMessage: "Off" }),
+    localEngine: intl.formatMessage({ defaultMessage: "Local engine" }),
   };
 
   const transcriptionSummary =
@@ -325,8 +342,8 @@ export const YourModelsCard = ({
           copy,
         );
 
-  const postProcessingSummary = optionalCapabilitySummaryOf(
-    postProcessingMode === "none",
+  const postProcessingSummary = postProcessingSummaryOf(
+    postProcessingMode,
     postProcessingKey,
     postProcessingDispatches,
     copy,

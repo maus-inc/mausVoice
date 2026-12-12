@@ -304,7 +304,7 @@ export default function AiModelsSettingsPage() {
               <FormattedMessage defaultMessage="Fast styling for short dictations" />
             }
             description={
-              <FormattedMessage defaultMessage="Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations always use the provider." />
+              <FormattedMessage defaultMessage="Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. In API mode, longer dictations use the provider. A local style always runs on this device." />
             }
             icon={<Zap {...settingGlyphProps} />}
             checked={fastStyleShortDictationsEnabled}

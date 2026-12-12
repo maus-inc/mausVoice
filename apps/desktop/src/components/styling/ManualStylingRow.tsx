@@ -32,6 +32,7 @@ import {
 import {
   getActiveManualToneIds,
   getManuallySelectedToneId,
+  isToneReadOnly,
 } from "../../utils/tone.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ListTile } from "../common/ListTile";
@@ -317,8 +318,7 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
   }, [id]);
 
   const isGlobal = tone?.isGlobal === true;
-  const isSystem = tone?.isSystem === true;
-  const canEdit = !isGlobal && !isSystem;
+  const canEdit = tone ? !isToneReadOnly(tone) : false;
   const canDeselect = activeToneCount > 1;
   const ctxMenu = useContextMenu();
   const {

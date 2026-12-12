@@ -4,7 +4,22 @@ import {
   type UserPreferences,
 } from "@maus-inc/types";
 import type { AppState } from "../state/app.state";
-import { produceAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
+import type {
+  LocalStyleProfileOverrides,
+  LocalStyleProfilesConfig,
+} from "../utils/local-style/local-style.types";
+import {
+  applyLocalProfileTones,
+  isToneRemovalProved,
+  markLocalProfileDeletionsPending,
+  settleLocalProfileDeletions,
+} from "../utils/local-style/local-profile-tones.utils";
+import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import {
+  normalizeLocalStyleProfilesConfig,
+  parseLocalStyleProfilesConfig,
+} from "../utils/local-style/profiles.utils";
 import {
   type PostProcessingMode,
   type TranscriptionMode,
@@ -14,6 +29,7 @@ import {
   normalizeLocalWhisperModel,
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
+import { clearDeletedToneAssignments } from "./app-target.actions";
 import { updateUserPreferences } from "./user-actions-core";
 
 /**
@@ -98,6 +114,182 @@ export const setPreferredPostProcessingMode = (
       preferences.postProcessingMode = mode;
     },
   );
+
+/** A whole config, or a function that receives the config the store holds now. */
+export type LocalStyleProfilesUpdate =
+  | LocalStyleProfilesConfig
+  | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig);
+
+/** The tone ids that pointed at a custom profile this edit no longer holds. */
+const removedLocalToneIds = (
+  previous: LocalStyleProfilesConfig,
+  next: LocalStyleProfilesConfig,
+): Set<string> =>
+  new Set(
+    previous.custom
+      .filter(
+        (profile) =>
+          !next.custom.some((candidate) => candidate.id === profile.id),
+      )
+      .map((profile) => localProfileToneId(profile.id)),
+  );
+
+/**
+ * Clear a stored tone id that selected a profile this edit removed. The holder
+ * may carry either field; the helper touches only the ids it is given.
+ */
+const clearRemovedToneIds = (
+  holder: {
+    activeToneId?: string | null;
+    selectedToneId?: string | null;
+  },
+  removed: ReadonlySet<string>,
+): void => {
+  if (holder.activeToneId && removed.has(holder.activeToneId)) {
+    holder.activeToneId = null;
+  }
+  if (holder.selectedToneId && removed.has(holder.selectedToneId)) {
+    holder.selectedToneId = null;
+  }
+};
+
+/**
+ * Persist the whole local profile config and resynthesize the tones the style
+ * picker reads. A local profile has no prompt, so it is never sent to a
+ * provider; it only exists in this preference.
+ */
+export const setLocalStyleProfiles = (
+  update: LocalStyleProfilesUpdate,
+): Promise<void> => {
+  const applyUpdate = (current: LocalStyleProfilesConfig) =>
+    normalizeLocalStyleProfilesConfig(
+      typeof update === "function" ? update(current) : update,
+    );
+
+  // The settings slice moves now, so the controls answer the click, and the
+  // tone ids this edit removed are read from what the person was looking at.
+  const previous = getAppState().settings.localStyleProfiles;
+  const next = applyUpdate(previous);
+  const removed = removedLocalToneIds(previous, next);
+  // A cloud tone can hold a profile's id, and the sweep leaves that tone in
+  // place, so only an id whose tone was ours, or absent already, is gone.
+  const gone = new Set(
+    [...removed].filter((id) => isToneRemovalProved(getAppState(), id)),
+  );
+  produceAppState((draft) => {
+    markLocalProfileDeletionsPending(draft, gone);
+    draft.settings.localStyleProfiles = next;
+    // The app assignment is cleared once the removal is stored, by the queued
+    // clear below. Clearing it here let an unrelated app-target write copy the
+    // empty value into the row before the save landed, and a failed save left
+    // the app on the fallback style while the profile still existed.
+    applyLocalProfileTones(draft, { clearAssignments: false });
+    // The persisted default style stays until the removal is stored, because a
+    // save queued behind this one reads the store and would copy a null into
+    // its payload. A failed delete then restored the profile with the default
+    // already cleared. The tone is gone from the registry, so the picker
+    // already shows no selection.
+    clearRemovedToneIds(draft.tones, gone);
+  });
+
+  // The ids this write may still clear, resolved inside the queue. A tone read
+  // that lands between this edit and the write can register a user-defined
+  // style under one of these ids, and that style is not ours to clear: the
+  // synthesizer leaves it in place, so the saved selection still names a style
+  // that exists.
+  const goneAtWrite = new Set<string>();
+  const writeRemovals = new Set<string>();
+
+  // The value that gets saved is resolved again inside the queue, against the
+  // config the save before it stored: a save that finishes while a second edit
+  // waits must not leave the second edit out of the config the third extends.
+  return updateUserPreferences((preferences) => {
+    // The ids this write removes are read from the config it replaces, not from
+    // the optimistic store. Two overlapping deletes can leave the store without
+    // a profile the stored row still holds, and the second save would then
+    // neither clear the saved default nor ask for the app-target cleanup.
+    const stored = parseLocalStyleProfilesConfig(
+      preferences.localStyleProfiles,
+    );
+    const next = applyUpdate(stored);
+    preferences.localStyleProfiles = JSON.stringify(next);
+    goneAtWrite.clear();
+    // The stored config catches a profile an earlier, failed delete already
+    // dropped from the store; the optimistic set catches one the store knew
+    // about before this payload did. Either way the ownership test decides.
+    writeRemovals.clear();
+    for (const id of removedLocalToneIds(stored, next)) writeRemovals.add(id);
+    for (const id of new Set([...writeRemovals, ...gone])) {
+      if (
+        isToneRemovalProved(getAppState(), id, {
+          absenceProved: writeRemovals.has(id),
+        })
+      ) {
+        goneAtWrite.add(id);
+      }
+    }
+    clearRemovedToneIds(preferences, goneAtWrite);
+  })
+    .then(async () => {
+      if (goneAtWrite.size === 0) return;
+      // The helper shows its own error, and this line records which styles are
+      // still assigned so a report can name them. The profile is already gone, so
+      // the person cannot retry the same deletion; choosing a style on that
+      // target again is the recovery.
+      // The ownership test runs again inside the queue, because a tone read can
+      // register a user-defined style under one of these ids after the recheck
+      // above and before the clear executes.
+      const cleared = await clearDeletedToneAssignments(goneAtWrite, (toneId) =>
+        isToneRemovalProved(getAppState(), toneId, {
+          absenceProved: writeRemovals.has(toneId),
+        }),
+      );
+      if (!cleared) {
+        console.error(
+          `Deleted local styles still assigned to an app target: ${[...goneAtWrite].join(", ")}`,
+        );
+      }
+    })
+    .finally(() => {
+      // The deletion is stored, or the save failed and the profile is back. From
+      // here a sweep may clear the assignment again, which is what the committed
+      // removal means.
+      produceAppState((draft) => {
+        settleLocalProfileDeletions(draft, gone);
+      });
+    });
+};
+
+/**
+ * A whole overrides record for one tone, or a function that receives the record
+ * the store holds now.
+ */
+export type LocalStyleProfileOverridesUpdate =
+  | LocalStyleProfileOverrides
+  | ((current: LocalStyleProfileOverrides) => LocalStyleProfileOverrides);
+
+export const setLocalStyleProfileOverrides = (
+  toneId: string,
+  update: LocalStyleProfileOverridesUpdate,
+): Promise<void> =>
+  setLocalStyleProfiles((current) => {
+    const overrides =
+      typeof update === "function"
+        ? update(current.builtIn[toneId] ?? {})
+        : update;
+    // An empty record means the tone is back to its built-in defaults, so the
+    // key goes rather than storing an empty override.
+    if (Object.keys(overrides).length === 0) {
+      const builtIn = Object.fromEntries(
+        Object.entries(current.builtIn).filter(([key]) => key !== toneId),
+      );
+      return { ...current, builtIn };
+    }
+    return {
+      ...current,
+      builtIn: { ...current.builtIn, [toneId]: overrides },
+    };
+  });
 
 export const setPreferredPostProcessingApiKeyId = (
   id: Nullable<string>,

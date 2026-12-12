@@ -18,6 +18,7 @@ import {
 } from "@desktop/components/settings/SettingRow";
 import { settingGlyphProps } from "@desktop/components/settings/setting-row-chassis";
 import { AiProviderRow } from "@desktop/components/settings/AiProviderRow";
+import { LocalStyleProfilesSettings } from "@desktop/components/settings/LocalStyleProfilesSettings";
 import type { AiProviderSummary } from "@desktop/utils/ai-provider-summary.utils";
 import { DemoSection, Matrix, State } from "../components/demo-ui";
 
@@ -216,6 +217,38 @@ export const AI_POST_PROCESSING_STATES: {
     summary: { kind: "loading" },
   },
 ];
+
+/**
+ * The local style panel as it sits under Local post-processing.
+ *
+ * Two widths on purpose: the panel is a container query, so the wide state
+ * shows the pinned preview column and the narrow state shows the stack that
+ * leads with the preview.
+ */
+export const LocalStyleDemo = () => (
+  <DemoSection
+    title="LocalStyleProfilesSettings"
+    hint="The on-device style editor. Above 820px of its own width the live preview pins to the right; below it the preview leads the stack, so a reader meets the result before the controls. The wide state is wider than this column, so it scrolls sideways to reach the pinned layout."
+  >
+    <Matrix>
+      <State
+        label="wide · live preview pinned at the right (scrolls sideways)"
+        wide
+      >
+        <Box sx={{ width: "100%", overflowX: "auto" }}>
+          <Box sx={{ width: 900 }}>
+            <LocalStyleProfilesSettings />
+          </Box>
+        </Box>
+      </State>
+      <State label="narrow · stacked, preview first" wide>
+        <Box sx={{ width: 520, maxWidth: "100%" }}>
+          <LocalStyleProfilesSettings />
+        </Box>
+      </State>
+    </Matrix>
+  </DemoSection>
+);
 
 /**
  * The settings row, in the shapes a page actually mixes.

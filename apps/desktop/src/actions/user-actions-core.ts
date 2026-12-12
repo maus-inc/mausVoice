@@ -184,6 +184,7 @@ export const createDefaultPreferences = (): UserPreferences => ({
   pillLoadingIndicator: "verbatim",
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: "{}",
   reviewBeforeInsert: null,
   agentEnabledTools: null,
   agentMaxIterations: 20,
@@ -287,7 +288,12 @@ const persistUserPreferences = async (
       lease,
     );
     produceAppState((draft) => {
-      setUserPreferences(draft, saved);
+      // The response echoes the payload this session built, so it cannot
+      // discover a style removed elsewhere. An assignment is only cleared by
+      // the reload paths and by the delete action's committed write, because a
+      // save that started before a profile edit would otherwise clear the
+      // assignment the edit still owns.
+      setUserPreferences(draft, saved, { clearStaleAssignments: false });
     }, lease);
     getLogger().verbose("User preferences saved successfully");
   } catch (error) {

@@ -5,6 +5,7 @@ import {
   isLogBreakingControl,
   isLogBreakingControlCode,
   stripTrailingCharacters,
+  dictionaryTermPattern,
 } from "./string";
 
 describe("countWords", () => {
@@ -94,5 +95,31 @@ describe("stripTrailingCharacters", () => {
     expect(stripTrailingCharacters("a".repeat(50_000), ".").length).toBe(
       50_000,
     );
+  });
+});
+
+describe("dictionaryTermPattern", () => {
+  const offsets = (text: string, term: string): number[] =>
+    [...text.matchAll(dictionaryTermPattern(term))].map(
+      (match) => match.index ?? -1,
+    );
+
+  it("matches a term only where a word starts and ends", () => {
+    expect(offsets("the Acme Club met acme club", "Acme Club")).toEqual([
+      4, 18,
+    ]);
+    expect(offsets("SuperAcme Club", "Acme Club")).toEqual([]);
+    expect(offsets("Acme Clubhouse", "Acme Club")).toEqual([]);
+  });
+
+  it("matches a term whose lower case is longer than the term", () => {
+    expect(offsets("visit İstanbul Centre today", "İstanbul Centre")).toEqual([
+      6,
+    ]);
+  });
+
+  it("treats a pattern character in the term as a literal", () => {
+    expect(offsets("the a+b tool", "a+b")).toEqual([4]);
+    expect(offsets("the aab tool", "a+b")).toEqual([]);
   });
 });

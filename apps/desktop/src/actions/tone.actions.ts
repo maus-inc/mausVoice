@@ -4,6 +4,10 @@ import { getToneRepo } from "../repos";
 import { ToneEditorMode } from "../state/tone-editor.state";
 import { getAppState, produceAppState } from "../store";
 import { registerTones } from "../utils/app.utils";
+import {
+  applyLocalProfileTones,
+  sweepDanglingLocalAssignments,
+} from "../utils/local-style/local-profile-tones.utils";
 import { getLogger } from "../utils/log.utils";
 import {
   toWritingStyleTransition,
@@ -22,6 +26,7 @@ import {
   isLocalDataClearRequested,
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
+import { clearDeletedToneAssignments } from "./app-target.actions";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import { showToast } from "./toast.actions";
 import { activateAndSelectTone, setSelectedToneId } from "./user.actions";
@@ -44,7 +49,8 @@ export const loadTones = async (): Promise<void> => {
   }
 
   try {
-    const tones = await getToneRepo().listTones();
+    const { tones, userTonesComplete } =
+      await getToneRepo().listTonesWithStatus();
     if (!isClearStillSame()) {
       return;
     }
@@ -52,6 +58,19 @@ export const loadTones = async (): Promise<void> => {
     produceAppState((draft) => {
       registerTones(draft, tones);
       draft.tones.status = "success";
+      // A failed user-defined read still returns the built-in styles so the
+      // picker works, and a style missing from that fallback was not proved
+      // gone. The sweep reads this before it clears anything.
+      draft.tones.userTonesComplete = userTonesComplete;
+      // The read carries cloud tones only, so the local profiles the loaded
+      // preferences hold are synthesized here again. Without a preference
+      // payload the profile list is unknown, and a missing local tone is not
+      // evidence that the style is gone. The preferences reload runs the same
+      // sweep, and whichever of the two finishes last clears it.
+      if (draft.userPrefs) {
+        applyLocalProfileTones(draft, { clearAssignments: false });
+        sweepDanglingLocalAssignments(draft);
+      }
     });
   } catch (error) {
     if (isClearStillSame() && getAppState().tones.status !== "success") {
@@ -69,6 +88,11 @@ export const upsertTone = async (
 ): Promise<Tone> =>
   withLocalDataWrite(async (lease) => {
     try {
+      if (tone.localProfileId) {
+        throw new Error(
+          "Local profile styles are edited in the local profiles panel.",
+        );
+      }
       const saved = await getToneRepo().upsertTone(tone, lease);
 
       produceAppState((draft) => {
@@ -111,6 +135,12 @@ export const deleteTone = async (id: string): Promise<void> =>
         }
       }, lease);
 
+      // The assignment cleanup belongs to the delete itself, so a failed
+      // default-style save cannot leave an app pointing at a deleted style.
+      const assignmentsCleared = await clearDeletedToneAssignments(
+        new Set([id]),
+      );
+
       try {
         await updateUserPreferences(
           (preferences) => {
@@ -135,7 +165,14 @@ export const deleteTone = async (id: string): Promise<void> =>
         return;
       }
 
-      showSnackbar("Tone deleted successfully", { mode: "success" });
+      if (assignmentsCleared) {
+        showSnackbar(
+          getIntl().formatMessage({
+            defaultMessage: "Tone deleted successfully",
+          }),
+          { mode: "success" },
+        );
+      }
     } catch (error) {
       console.error("Failed to delete tone", error);
       showErrorSnackbar(
@@ -175,18 +212,6 @@ export const setActiveTone = async (toneId: string | null): Promise<void> =>
       throw error;
     }
   });
-
-export const getActiveTone = (): Tone | null => {
-  const state = getAppState();
-  const prefs = state.userPrefs;
-  const activeToneId = prefs?.activeToneId;
-
-  if (!activeToneId) {
-    return null;
-  }
-
-  return state.toneById[activeToneId] ?? null;
-};
 
 export const openToneEditorDialog = (options: {
   mode: ToneEditorMode;

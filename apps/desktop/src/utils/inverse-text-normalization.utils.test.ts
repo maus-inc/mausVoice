@@ -2,9 +2,72 @@ import { describe, expect, it } from "vitest";
 import {
   isSpokenNumberWord,
   normalizeSpokenForms,
+  spokenNumberRuns,
 } from "./inverse-text-normalization.utils";
 
 describe("normalizeSpokenForms", () => {
+  it("keeps an infinitive after to out of an address", () => {
+    // The recipient of "send" is the team, and "to work at example.com" is a
+    // plan. Joining it would invent an address nobody dictated.
+    expect(
+      normalizeSpokenForms("Send the team to work at example dot com"),
+    ).toBe("Send the team to work at example.com");
+    expect(normalizeSpokenForms("send it to mike at example dot com")).toBe(
+      "send it to mike@example.com",
+    );
+  });
+
+  it("reads the determiner through the modifiers of its noun phrase", () => {
+    // The recipient is "mike", and the object "send" delivers is "the final
+    // report". Reading only the word before the noun would see "final" and
+    // leave the address as prose.
+    expect(
+      normalizeSpokenForms("send the final report to mike at example dot com"),
+    ).toBe("send the final report to mike@example.com");
+    expect(
+      normalizeSpokenForms(
+        "email the signed contract to dana at example dot com",
+      ),
+    ).toBe("email the signed contract to dana@example.com");
+    expect(
+      normalizeSpokenForms("send the report to mike at example dot com"),
+    ).toBe("send the report to mike@example.com");
+  });
+
+  it("joins a host that carries a combining mark", () => {
+    // \p{L} does not match a combining accent, so the host has to allow \p{M}
+    // or the address keeps its spaces.
+    expect(normalizeSpokenForms("Visit cafe\u0301 dot com")).toBe(
+      "Visit cafe\u0301.com",
+    );
+  });
+
+  it("keeps a hyphenated host whole and stays linear on a long one", () => {
+    // A hyphen was outside the left boundary, so every label of a hyphen run
+    // opened a start whose host scanned to the end of the text before its
+    // " dot " failed, which is quadratic.
+    expect(normalizeSpokenForms("go to co-op dot com")).toBe("go to co-op.com");
+
+    const run = "a-".repeat(5000);
+    const start = performance.now();
+    const joined = normalizeSpokenForms(`go to ${run} dot com`);
+    const elapsed = performance.now() - start;
+
+    expect(joined).toBe(`go to ${run}.com`);
+    expect(elapsed).toBeLessThan(1500);
+  });
+
+  it("prefers the email when its own labels read as a host", () => {
+    // "a.b" on its own is a host, so the email range has to win at the same
+    // start or the domain is read as prose and its numbers are rewritten.
+    expect(normalizeSpokenForms("send it to a.b at c dot com")).toBe(
+      "send it to a.b@c.com",
+    );
+    expect(normalizeSpokenForms("go to co-op dot com and 2 more")).toBe(
+      "go to co-op.com and 2 more",
+    );
+  });
+
   it("leaves text with no spoken forms untouched", () => {
     const samples = [
       "",
@@ -257,5 +320,45 @@ describe("normalizeSpokenForms", () => {
     expect(
       normalizeSpokenForms("we have twenty five units in the warehouse"),
     ).toBe("we have 25 units in the warehouse");
+  });
+});
+
+describe("spokenNumberRuns", () => {
+  it("keeps a comma-separated quantity in one run", () => {
+    // The cardinal reader strips the comma and writes 120, so a cut between
+    // "hundred," and "twenty" would leave 100 in one chunk and 20 in the next.
+    const text = "one hundred, twenty items";
+    expect(spokenNumberRuns(text)).toEqual([{ start: 0, end: 19 }]);
+  });
+
+  it("ends the run at a sentence boundary", () => {
+    const text = "twenty. Twenty five";
+    expect(spokenNumberRuns(text)).toEqual([
+      { start: 0, end: 6 },
+      { start: 8, end: 19 },
+    ]);
+  });
+
+  it("does not join a plain number pair with no scale word", () => {
+    // The parser reads "and" as a join only after a scale word, so "twenty and
+    // three" is never one number and a cut between them corrupts nothing.
+    expect(spokenNumberRuns("twenty and three")).toEqual([
+      { start: 0, end: 6 },
+      { start: 11, end: 16 },
+    ]);
+  });
+});
+
+describe("spoken address review findings", () => {
+  it("leaves a joined host alone", () => {
+    // "oneam" reads as "one am" to the time rules, which rewrote the host the
+    // address pass had just built.
+    expect(normalizeSpokenForms("Visit oneam dot com")).toBe("Visit oneam.com");
+    expect(normalizeSpokenForms("Call at one am")).toBe("Call at 1 AM");
+    // The address pass accepts a combining mark in the label, so the pass that
+    // protects the joined host has to accept the same alphabet.
+    expect(normalizeSpokenForms("Visit oneam\u0301 dot com")).toBe(
+      "Visit oneam\u0301.com",
+    );
   });
 });

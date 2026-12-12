@@ -1,8 +1,8 @@
 import { getRec } from "@maus-inc/utilities";
-import { getIntl, matchSupportedLocale } from "../i18n";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/config";
+import { getIntl } from "../i18n";
+import { type Locale } from "../i18n/config";
 
-export const LANGUAGE_DISPLAY_NAMES: Record<Locale, string> = {
+const LANGUAGE_DISPLAY_NAMES: Record<Locale, string> = {
   en: "English",
   es: "Español",
   fr: "Français",
@@ -252,22 +252,39 @@ export const ORDERED_DICTATION_LANGUAGES: DictationLanguageCode[] = [
   "yue",
 ];
 
-export const coerceToDictationLanguage = (
+/**
+ * `DICTATION_LANGUAGES` is a plain object, so `catalog[input]` finds anything on
+ * `Object.prototype` as readily as a language: `toString` and `constructor` are
+ * truthy there, and a Select given one renders blank just as it would for an
+ * unknown locale. The own-property check is what makes the answer a language.
+ */
+const asLanguageCode = (candidate: string): DictationLanguageCode | null =>
+  Object.hasOwn(DICTATION_LANGUAGES, candidate)
+    ? (candidate as DictationLanguageCode)
+    : null;
+
+/**
+ * The supported language a name narrows to, or null when it names none. The OS
+ * reports keyboard layouts in its own shape, so a caller reading one needs an
+ * answer rather than an exception.
+ */
+export const toDictationLanguage = (
   language: string,
-): DictationLanguageCode => {
+): DictationLanguageCode | null => {
   if (language === AUTO_LANGUAGE) {
     return AUTO_LANGUAGE;
   }
 
-  if (DICTATION_LANGUAGES[language as DictationLanguageCode]) {
-    return language as DictationLanguageCode;
-  }
+  const exact = asLanguageCode(language);
+  if (exact) return exact;
+  return asLanguageCode(language.split("-")[0] ?? "");
+};
 
-  const baseLanguage = language.split("-")[0];
-  if (DICTATION_LANGUAGES[baseLanguage as DictationLanguageCode]) {
-    return baseLanguage as DictationLanguageCode;
-  }
-
+export const coerceToDictationLanguage = (
+  language: string,
+): DictationLanguageCode => {
+  const code = toDictationLanguage(language);
+  if (code) return code;
   throw new Error(`Unsupported dictation language: ${language}`);
 };
 
@@ -299,17 +316,6 @@ export const concreteLanguageOrUndefined = (
  * to a supported language falls back to auto-detect, which the user can see and
  * change.
  */
-/**
- * `DICTATION_LANGUAGES` is a plain object, so `catalog[input]` finds anything on
- * `Object.prototype` as readily as a language: `toString` and `constructor` are
- * truthy there, and a Select given one renders blank just as it would for an
- * unknown locale. The own-property check is what makes the answer a language.
- */
-const asLanguageCode = (candidate: string): DictationLanguageCode | null =>
-  Object.hasOwn(DICTATION_LANGUAGES, candidate)
-    ? (candidate as DictationLanguageCode)
-    : null;
-
 export const toSelectableDictationLanguage = (
   language: string,
 ): DictationLanguageCode => {
@@ -398,10 +404,6 @@ export const getDisplayNameForLanguage = (code: string): string => {
     LANGUAGE_DISPLAY_NAMES[code as Locale] ??
     code
   );
-};
-
-export const resolveLocaleValue = (value?: string | null): Locale => {
-  return matchSupportedLocale(value) ?? DEFAULT_LOCALE;
 };
 
 export const mapDictationLanguageToWhisperLanguage = (

@@ -6,6 +6,7 @@ import { AppTargetUpsertParams } from "../repos/app-target.repo";
 import { getAppState, produceAppState } from "../store";
 import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
+import { sweepDanglingLocalAssignments } from "../utils/local-style/local-profile-tones.utils";
 import { normalizeAppTargetId } from "../utils/apptarget.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
@@ -24,7 +25,7 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import { showErrorSnackbar } from "./app.actions";
-import { setSelectedToneId } from "./user.actions";
+import { setSelectedToneId } from "./user-style.actions";
 
 // Reads and whole-row mutations share a queue so a late refresh cannot restore
 // a snapshot taken before a save. This is scoped to this renderer only.
@@ -54,6 +55,9 @@ export const loadAppTargets = (): Promise<void> => {
             delete draft.appTargetById[id];
         }
         draft.tones.appTargetsStatus = "success";
+        // The tone read can finish before this one, and its sweep saw no
+        // targets, so a target naming a deleted profile is cleared here.
+        sweepDanglingLocalAssignments(draft);
       });
       targetsNeedingReconciliation.clear();
     } catch (error) {
@@ -136,6 +140,18 @@ type AppTargetWriteOptions = {
    * of the recording that started after it.
    */
   isCancelled?: () => boolean;
+  /**
+   * Skip the write when the row no longer matches what the caller acted on.
+   *
+   * A guard that says no is a kept promise: the row it would have written is
+   * already the one the caller wanted gone.
+   */
+  guard?: (existing: AppTarget) => boolean;
+  /**
+   * A dependency the write needs at the time it runs. A dependency that is gone
+   * is a failed save, not a guard that skips the row.
+   */
+  canWrite?: () => boolean;
 };
 
 /**
@@ -187,14 +203,11 @@ const toUpsertRow = (
  * against the store, refuse an unregistered app, skip a value the row already
  * holds, otherwise persist the row with the change applied.
  */
-const writeAppTargetRow = async (
+const appTargetRowForWrite = (
   id: string,
-  changes: AppTargetChanges,
-  { skipWhenUnchanged, isCancelled }: AppTargetWriteOptions,
-  lease: LocalDataWriteLease,
-): Promise<boolean> => {
-  await reconcileAppTarget(id, lease);
-  if (isCancelled?.()) return false;
+  { isCancelled, canWrite }: AppTargetWriteOptions,
+): AppTarget | null => {
+  if (isCancelled?.()) return null;
   const existing = getRec(getAppState().appTargetById, id);
   if (!existing) {
     showErrorSnackbar(
@@ -202,8 +215,22 @@ const writeAppTargetRow = async (
         defaultMessage: "This app is not registered.",
       }),
     );
-    return false;
+    return null;
   }
+  return canWrite && !canWrite() ? null : existing;
+};
+
+const writeAppTargetRow = async (
+  id: string,
+  changes: AppTargetChanges,
+  options: AppTargetWriteOptions,
+  lease: LocalDataWriteLease,
+): Promise<boolean> => {
+  const { skipWhenUnchanged, guard } = options;
+  await reconcileAppTarget(id, lease);
+  const existing = appTargetRowForWrite(id, options);
+  if (!existing) return false;
+  if (guard && !guard(existing)) return true;
   if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
     return false;
   }
@@ -238,14 +265,73 @@ const showAppTargetSaveError = () => {
   );
 };
 
+/**
+ * Whether a style a write names still exists in this session.
+ *
+ * A style deleted while a write waited would otherwise be written back, and the
+ * app would style with a style that no longer exists. The check runs inside the
+ * queued task, because that is where the row is written.
+ */
+const toneStillExists = (toneId: string | null): boolean =>
+  toneId == null || getRec(getAppState().toneById, toneId) != null;
+
 export const setAppTargetTone = async (
   id: string,
   toneId: string | null,
 ): Promise<boolean> => {
   try {
-    return await updateAppTarget(id, { toneId });
+    return await updateAppTarget(
+      id,
+      { toneId },
+      { canWrite: () => toneStillExists(toneId) },
+    );
   } catch (error) {
     console.error("Failed to update app target tone", error);
+    showAppTargetSaveError();
+    return false;
+  }
+};
+
+/**
+ * Clears assignments that point at styles that no longer exist. A stale
+ * assignment resolves to nothing, so automatic styling would hand back the raw
+ * transcript for that app instead of the style the person meant to keep.
+ */
+export const clearDeletedToneAssignments = async (
+  toneIds: ReadonlySet<string>,
+  isStillGone: (toneId: string) => boolean = () => true,
+): Promise<boolean> => {
+  if (toneIds.size === 0) return true;
+  try {
+    // The scan and the clears run as one queued operation against the stored
+    // rows. A snapshot taken before the queue would miss a style assigned by a
+    // write that was still waiting, and a list that never loaded would hide an
+    // assignment that is in the database all the same.
+    return await enqueueAppTargetWrite(async (lease) => {
+      const targets = await getAppTargetRepo().listAppTargets();
+      const stale = targets.filter(
+        (target) =>
+          target.toneId != null &&
+          toneIds.has(target.toneId) &&
+          isStillGone(target.toneId),
+      );
+      let cleared = true;
+      for (const target of stale) {
+        try {
+          // Every clear shares one lease, so they stay sequential.
+          await persistAppTarget(toUpsertRow(target, { toneId: null }), lease); // NOSONAR(S9382): one lease, sequential
+        } catch (error) {
+          // One failed write must not stop the others, and the caller must not
+          // hear success while a target still points at the style that is gone.
+          console.error("Failed to clear a deleted app target style", error);
+          showAppTargetSaveError();
+          cleared = false;
+        }
+      }
+      return cleared;
+    });
+  } catch (error) {
+    console.error("Failed to clear deleted app target styles", error);
     showAppTargetSaveError();
     return false;
   }
@@ -262,10 +348,16 @@ const setAppTargetToneIfChanged = async (
   isCancelled?: () => boolean,
 ): Promise<boolean> => {
   try {
+    // Same guard as the direct write: the caller can hold an id it captured
+    // before a delete, and the delete's clear can run before this write does.
     return await updateAppTarget(
       id,
       { toneId },
-      { skipWhenUnchanged: "toneId", isCancelled },
+      {
+        skipWhenUnchanged: "toneId",
+        isCancelled,
+        canWrite: () => toneStillExists(toneId),
+      },
     );
   } catch (error) {
     console.error("Failed to update app target tone", error);
@@ -351,17 +443,22 @@ const persistRegisteredAppTarget = async (
       const latest = getRec(getAppState().appTargetById, appTargetId);
       const defaultPasteKeybind =
         getMyUserPreferences(getAppState())?.pasteKeybind ?? null;
+      const inherited = latest ?? {
+        toneId: null,
+        iconPath: null,
+        pasteKeybind: defaultPasteKeybind,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
       await persistAppTarget(
         {
           id: appTargetId,
           name: appName,
-          toneId: latest?.toneId ?? null,
-          iconPath: iconPath ?? latest?.iconPath ?? null,
-          pasteKeybind: latest
-            ? (latest.pasteKeybind ?? null)
-            : defaultPasteKeybind,
-          insertionMethod: latest?.insertionMethod ?? null,
-          typingSpeedMs: latest?.typingSpeedMs ?? null,
+          toneId: inherited.toneId,
+          iconPath: iconPath ?? inherited.iconPath,
+          pasteKeybind: inherited.pasteKeybind,
+          insertionMethod: inherited.insertionMethod,
+          typingSpeedMs: inherited.typingSpeedMs,
         },
         writeLease,
       );

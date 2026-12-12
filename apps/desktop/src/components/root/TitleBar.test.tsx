@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { platformState, windowMocks, focusHandlers, showError } = vi.hoisted(
   () => ({
     showError: vi.fn(),
-    platformState: { value: "windows", native: true },
+    platformState: { value: "windows", native: true, window: true },
     windowMocks: {
       // Each of these stands in for a `@tauri-apps/api/window` method, which
       // returns a Promise that `TitleBar` consumes with `.then()`/`.catch()`.
@@ -70,6 +70,7 @@ vi.mock("../../utils/platform.utils", () => ({
 
 vi.mock("../../utils/env.utils", () => ({
   isTauriRuntime: () => platformState.native,
+  hasNativeWindow: () => platformState.native && platformState.window,
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -97,6 +98,7 @@ import {
   isCompactWidth,
   isWordmarkHidden,
   MIN_TARGET_SIZE,
+  TITLE_BAR_HEIGHT,
   TRAFFIC_DOT_SIZE,
   TRAFFIC_HIT_SIZE,
   wordmarkHideThreshold,
@@ -127,6 +129,7 @@ beforeEach(() => {
   });
   platformState.value = "windows";
   platformState.native = true;
+  platformState.window = true;
   setMatchMedia(false);
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -763,6 +766,26 @@ it("keeps the wordmark and roomy controls at 800px window width", async () => {
   );
   expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
+});
+
+it("measures its own container when the host has no native window", async () => {
+  // The preview installs the invoke seam over a fake internals object, so the
+  // runtime looks native while there is no window to measure or subscribe to.
+  // The bar then reads its own container, which is what makes a narrow demo go
+  // compact instead of staying roomy forever.
+  platformState.window = false;
+  const width = compactChromeThreshold("windows") - 1;
+  const original = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = () =>
+    ({ width, height: TITLE_BAR_HEIGHT }) as DOMRect;
+  try {
+    await renderBar();
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(
+      COMPACT_CAPTION_BUTTON_SIZE,
+    );
+  } finally {
+    Element.prototype.getBoundingClientRect = original;
+  }
 });
 
 it("does not clip the theme toggle's focus ring on the left cluster", async () => {

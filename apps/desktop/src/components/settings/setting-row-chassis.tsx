@@ -63,9 +63,23 @@ export const rowSx: SystemStyleObject<Theme> = {
   textDecoration: "none",
 };
 
+/** Which of the two card surfaces a group draws. */
+export type SettingsCardSurface = "raised" | "flat";
+
+const settingsCardOutlineSx: SystemStyleObject<Theme> = {
+  border: `${settingsCardBorderWidth}px solid`,
+  borderColor: "divider",
+  borderRadius: 1,
+  overflow: "hidden",
+  "& > * + *": {
+    borderTop: `${settingsCardBorderWidth}px solid`,
+    borderColor: "divider",
+  },
+};
+
 /**
- * The card a group of settings sits in, and the card a search result panel
- * draws.
+ * The card a group of settings sits in on a page, and the card a search result
+ * panel draws.
  *
  * One declaration for both: a search result is a settings row under a heading,
  * and it used to be drawn by hand with a radius from the large-dialog step,
@@ -73,17 +87,27 @@ export const rowSx: SystemStyleObject<Theme> = {
  * it. Sharing the card is what keeps the two from drifting apart again.
  */
 export const settingsCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
-  border: `${settingsCardBorderWidth}px solid`,
-  borderColor: "divider",
-  borderRadius: 1,
+  ...settingsCardOutlineSx,
   bgcolor: "level1",
   boxShadow: premiumSurface.light.rest,
   ...theme.applyStyles("dark", { boxShadow: premiumSurface.dark.rest }),
-  overflow: "hidden",
-  "& > * + *": {
-    borderTop: `${settingsCardBorderWidth}px solid`,
-    borderColor: "divider",
-  },
+});
+
+/**
+ * The same card inside a floating surface, where it is an outline rather than
+ * a plate.
+ *
+ * A dialog already carries the elevation: `premiumSurface.hover`, its hairline
+ * and the scrim behind it. A group that repeats the inset rim and the cast in
+ * that picture stacks a second light source inside the first, which is what
+ * makes a settings page dropped into a modal read as raised cards on a raised
+ * card. So the face stays the dialog's own paper, the hairline carries the
+ * edge, and the group is read as one region of the dialog rather than as an
+ * object resting on it.
+ */
+export const settingsCardFlatSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  ...settingsCardOutlineSx,
+  bgcolor: theme.vars?.palette?.background?.paper ?? "background.paper",
 });
 
 export const interactiveSx: SystemStyleObject<Theme> = {
@@ -390,6 +414,10 @@ export const SettingRowText = ({
           // explanation wraps at a readable line instead of running the width
           // of a wide card.
           maxWidth: "72ch",
+          // A description can carry a name the user typed, and one unbroken
+          // token has no space to wrap at, so it paints over the control beside
+          // the row instead of moving to a second line.
+          overflowWrap: "break-word",
         }}
       >
         {description}

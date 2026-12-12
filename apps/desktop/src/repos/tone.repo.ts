@@ -60,27 +60,34 @@ export abstract class BaseToneRepo extends BaseRepo {
     lease?: LocalDataWriteLease,
   ): Promise<void>;
 
-  async listTones(): Promise<Tone[]> {
+  /**
+   * Every style, plus whether the user-defined read actually succeeded.
+   *
+   * A failed read falls back to the built-in styles so the picker still works,
+   * but the result is then incomplete: a style missing from it was not proved
+   * gone, and callers that clear assignments on a missing style need to know.
+   */
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
+  async listTonesWithStatus(): Promise<{
+    tones: Tone[];
+    userTonesComplete: boolean;
+  }> {
     // The remote tone-overrides fetch (a mausVoice Cloud feature) was removed
     // in 0.1.6: built-in and user-defined styles are used as-is.
-    const userTones = await this.listTonesInternal().catch((error) => {
+    try {
+      const userTones = await this.listTonesInternal();
+      return { tones: mergeSystemTones(userTones), userTonesComplete: true };
+    } catch (error) {
       getLogger().warning(
         `Failed to load user-defined styles, falling back to built-in styles: ${error}`,
       );
-      return [];
-    });
-
-    return mergeSystemTones(userTones);
-  }
-
-  async getTone(id: string): Promise<Tone | null> {
-    const systemTone = getSystemToneById(id);
-    if (systemTone) {
-      return systemTone;
+      return { tones: mergeSystemTones([]), userTonesComplete: false };
     }
-    return this.getToneInternal(id);
   }
 
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async upsertTone(tone: Tone, lease?: LocalDataWriteLease): Promise<Tone> {
     if (tone.isSystem) {
       throw new Error("System tones cannot be modified.");
@@ -88,6 +95,8 @@ export abstract class BaseToneRepo extends BaseRepo {
     return this.upsertToneInternal(tone, lease);
   }
 
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async deleteTone(id: string, lease?: LocalDataWriteLease): Promise<void> {
     if (getSystemToneById(id)) {
       throw new Error("System tones cannot be deleted.");

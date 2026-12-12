@@ -305,7 +305,11 @@ const describeUnstyledRun = (
     unusableResponseType: getUnusableResponseType(reason),
     canRecoverFromHistory,
   });
-  return { message: feedback?.message ?? "", reason, feedback };
+  // A run with no exceptional outcome has no feedback copy, and its last warning
+  // is the localized sentence explaining why nothing was styled. That sentence is
+  // the accurate thing to show, and an empty message would fall back to the
+  // generic failure toast.
+  return { message: feedback?.message ?? reason, reason, feedback };
 };
 
 const getFeedbackSnackbarAction = (
@@ -335,10 +339,19 @@ const getFeedbackSnackbarAction = (
  * path records one, because only it had a request that never came back. The
  * same split is what the dictation strategy uses, where a degraded run is still
  * delivered and pasted.
+ *
+ * `postProcessUnsupportedLocal` means nothing styled the run and the row holds
+ * raw ASR: Local mode was asked for and refused (the style needs a provider, the
+ * language is not English, the engine threw, the transform emptied the text, or
+ * the custom profile was deleted), no provider was configured, or the named
+ * style no longer exists. No failure sentinel accompanies any of those, so the
+ * text stored is raw ASR all the same. Without the flag a retranscription read
+ * the row as finished and replaced text the person already had polished.
  */
-const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
+export const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
   orFalse(metadata.postProcessFailed) ||
   orFalse(metadata.postProcessEditFailed) ||
+  orFalse(metadata.postProcessUnsupportedLocal) ||
   (orFalse(metadata.postProcessFallback) && !metadata.postProcessError);
 
 /** This run's value when it recorded one, otherwise the value the row holds. */
@@ -453,19 +466,52 @@ const postProcessOutcomeFields = (
       };
 
 /**
- * The text a retranscribed row should hold. Nothing styled came back, so the
- * text this row already holds stays the best answer; falling back to the new
- * raw ASR covers a row that was never styled in the first place.
+ * Whether the row's text is no longer the run's own output. A manual correction
+ * rewrites `transcript` and leaves `sanitizedTranscript` at what the run wrote,
+ * so the two differ exactly when the person has edited the text since. A styled
+ * run leaves them different on purpose, which is why this only decides the
+ * question for a row that holds unstyled text.
  */
-const resolveRetranscribedText = (
+const rowHoldsEditedText = (transcription: Transcription): boolean => {
+  const sanitized = transcription.sanitizedTranscript;
+  return (
+    sanitized !== null &&
+    sanitized !== undefined &&
+    sanitized !== transcription.transcript
+  );
+};
+
+/**
+ * Whether the text this row holds was never styled, so there is nothing to
+ * preserve. A run that styled nothing records mode `none`, and every failure
+ * path sets one of the flags `isUnstyledPostProcess` reads. A run that did
+ * style the text records the mode it ran under and none of those flags. A raw
+ * row whose text the person has since corrected is not raw any more: that text
+ * is theirs, so an unstyled retry keeps it.
+ */
+const rowHoldsUnstyledText = (transcription: Transcription): boolean =>
+  !rowHoldsEditedText(transcription) &&
+  (transcription.postProcessMode === "none" ||
+    isUnstyledPostProcess(transcription));
+
+/**
+ * The text a retranscribed row should hold. Nothing styled came back, so text
+ * the person already had polished stays the best answer; a row that holds raw
+ * ASR has nothing worth keeping, so the new read replaces it. Keeping the old
+ * text there discarded a successful correction, for example when the old take
+ * was in the wrong language and only the styling was unavailable this time.
+ */
+export const resolveRetranscribedText = (
   transcription: Transcription,
   finalTranscript: string,
   unstyled: boolean,
 ): string =>
-  // An unusable reply keeps meaningful existing text; a row whose previous
+  // An unusable reply keeps meaningful styled text; a row whose previous
   // transcript is empty or whitespace-only has none, so it takes the new raw
   // ASR instead of preserving blanks.
-  unstyled && transcription.transcript.trim().length > 0
+  unstyled &&
+  transcription.transcript.trim().length > 0 &&
+  !rowHoldsUnstyledText(transcription)
     ? transcription.transcript
     : finalTranscript;
 

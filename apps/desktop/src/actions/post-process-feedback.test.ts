@@ -22,6 +22,58 @@ describe("getPostProcessFeedbackToastAction", () => {
 });
 
 describe("getPostProcessFeedback", () => {
+  it("explains an unstyled local run so a silent raw transcript cannot happen", () => {
+    // Persistence off means no History row carries the warning, so the live
+    // path has to say why nothing was styled.
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessMode: "none",
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "language",
+        },
+        "dictation",
+      ),
+    ).toEqual({
+      kind: "unsupported-local",
+      severity: "info",
+      message:
+        "Local styling supports English only, so this dictation was left unchanged.",
+      action: "fix",
+    });
+  });
+
+  it("reports the unsupported run, not a fallback, when the provider also failed", () => {
+    // An API failure on a non-English dictation delivers raw text and keeps the
+    // error for the report. Reading the error first claimed the local style had
+    // been applied instead, which never ran.
+    const feedback = getPostProcessFeedback(
+      {
+        postProcessMode: "none",
+        postProcessError: "llm-failed",
+        postProcessUnsupportedLocal: true,
+        postProcessUnsupportedLocalReason: "language",
+      },
+      "dictation",
+    );
+
+    expect(feedback?.kind).toBe("unsupported-local");
+  });
+
+  it("names the reason an unsupported local run reported", () => {
+    const messages = (["style", "profile", "error", "empty"] as const).map(
+      (reason) =>
+        getPostProcessFeedback(
+          {
+            postProcessUnsupportedLocal: true,
+            postProcessUnsupportedLocalReason: reason,
+          },
+          "dictation",
+        )?.message,
+    );
+    expect(new Set(messages).size).toBe(4);
+  });
+
   it("explains the provider cause when local styling succeeds and offers Fix", () => {
     expect(
       getPostProcessFeedback(
@@ -289,4 +341,52 @@ describe("getFastStyleTruncationMessage", () => {
       ).toBeNull();
     },
   );
+});
+
+describe("unsupported local feedback review findings", () => {
+  it("names a style the registry could not load", () => {
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "unavailable",
+        },
+        "dictation",
+      )?.message,
+    ).toBe(
+      "This style could not be loaded, so the transcript was left unchanged.",
+    );
+  });
+
+  it("says an unsaved import left no copy", () => {
+    // The store rejected the import, so no History row and no session row hold
+    // the text. "Left unchanged" alone would imply it is still reachable.
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "profile",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: false },
+      )?.message,
+    ).toBe(
+      "This style is no longer available, so the transcript was left unchanged. The transcript could not be saved in History.",
+    );
+  });
+
+  it("keeps the short sentence when the import has a session row", () => {
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "profile",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: true },
+      )?.message,
+    ).toBe(
+      "This style is no longer available, so the transcript was left unchanged.",
+    );
+  });
 });

@@ -20,7 +20,7 @@ import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { useAppStore } from "../../store";
 import { toneNeedsLlm } from "../../utils/post-processing.utils";
-import { getSortedToneIds } from "../../utils/tone.utils";
+import { getSortedToneIds, isToneReadOnly } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
 
 const ADD_TONE_MENU_VALUE = "__add_tone_option__";
@@ -80,7 +80,7 @@ const ToneOptionLabel = ({
           <Public fontSize="small" sx={{ color: "text.secondary" }} />
         </Tooltip>
       ) : (
-        !tone.isSystem && (
+        !isToneReadOnly(tone) && (
           <IconButton
             size="small"
             aria-label={intl.formatMessage(

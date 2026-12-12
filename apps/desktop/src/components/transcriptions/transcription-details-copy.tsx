@@ -186,6 +186,9 @@ export const formatPostProcessModeLabel = (mode?: string | null): ReactNode => {
   if (mode === "api") {
     return <FormattedMessage defaultMessage="API" />;
   }
+  if (mode === "local") {
+    return <FormattedMessage defaultMessage="Local" />;
+  }
   if (mode === "fast") {
     return <FormattedMessage defaultMessage="Fast (local)" />;
   }

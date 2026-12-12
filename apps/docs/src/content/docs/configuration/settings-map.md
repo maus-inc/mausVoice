@@ -44,8 +44,9 @@ The overview brings frequently used shortcuts and the currently selected models 
 
 - **Deepgram API key** and **Groq API key** are quick credential forms for fast streaming transcription and generative post-processing respectively. Each row leads with that provider's own brand mark.
 - **AI transcription** chooses Local or API processing, the local model and device, or a task-compatible provider record. Gladia records expose `solaria-1` and support live plus batch and import transcription.
-- **AI post processing** chooses API or Off and a generative provider record. While it is off, the section says the built-in styles still run on this computer and that custom styles need a provider.
-- **Fast styling for short dictations** appears only while AI post processing is on. It decides whether a short dictation skips the provider call. With post-processing off there is no provider call to skip, so the switch is hidden.
+- **AI post processing** chooses API, Local, or Off and, for API, a generative provider record. Local runs the on-device writing engine for every supported dictation length and never calls a provider. While it is off, the section says the built-in styles still run on this computer and that custom styles need a provider.
+- **Local style profiles** appear while Local is selected. Each built-in writing style can be tuned, Verbatim stays unchanged, and you can create named local profiles that join the style picker.
+- **Fast styling for short dictations** appears only while API is selected. It decides whether a short dictation skips the provider call. In Local mode the provider is not called at all, and with post-processing off there is no provider call to skip, so the switch is hidden.
 - **Assistant mode** is the command and chat workflow, with a separate provider, shortcut, feature switch, and optional power mode.
 - **Styling mode** selects **Based on app** or **Manual**.
 - **Automatic style loading** loads the style assigned to the app that was focused when dictation began, in Manual styling mode.

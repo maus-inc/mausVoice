@@ -1739,6 +1739,35 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(spanish.sanitizedTranscript).toContain("new line");
   });
 
+  it("hands post processing the language the take recorded", async () => {
+    // The English-only local gate and the language-specific rules read the
+    // language they are given. A take that finishes after the preference moved
+    // must still be gated and styled as the language it was transcribed in.
+    seedState();
+    setTargetState("editable");
+    const { postProcessTranscript } =
+      await import("../actions/transcribe.actions");
+    vi.mocked(postProcessTranscript).mockResolvedValueOnce({
+      transcript: "hola mundo",
+      metadata: {},
+      warnings: [],
+    });
+    produceAppState((draft) => {
+      draft.dictationLanguageOverride = "en-US";
+    });
+
+    await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "hola mundo",
+        languageCode: "es",
+      }),
+    );
+
+    expect(postProcessTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ dictationLanguage: "es" }),
+    );
+  });
+
   it("pastes immediately when no earlier utterance is still delivering", async () => {
     // The barrier is not a scheduling delay: a strategy without a predecessor
     // keeps the behaviour it had before the split.
