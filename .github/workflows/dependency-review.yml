@@ -1,0 +1,38 @@
+name: Dependency Review
+
+on:
+  pull_request:
+permissions: {}
+
+# trigger-manual: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Review dependency changes
+    runs-on: ubuntu-latest
+    # Read-only: the action reads the dependency graph diff for the pull request
+    # and fails the check on a vulnerable addition. It does not need to write to
+    # the pull request, and a pull_request run must not hold a write scope.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          # Fail on a newly introduced high or critical advisory. The job reads
+          # the repository's dependency graph, which must be enabled in settings;
+          # the audit notes record that prerequisite.
+          fail-on-severity: high
+          # A pull request from a fork has no write token, so the action cannot
+          # post a summary comment there. Keep the same behaviour everywhere so
+          # the check does not change shape by source.
+          comment-summary-in-pr: never
