@@ -1113,8 +1113,11 @@ const isNumberValue = (text: string): boolean =>
  * A value with the sentence mark a speaker ended on. "order 2 make that 3."
  * restates the quantity; the stop belongs to the sentence, not to the number.
  */
-const withoutTerminalSentenceMark = (text: string): string =>
-  text.replace(/[.!?]+$/u, "");
+const withoutTerminalSentenceMark = (text: string): string => {
+  let end = text.length;
+  while (end > 0 && ".!?".includes(text[end - 1])) end -= 1;
+  return text.slice(0, end);
+};
 
 /**
  * Whether a spoken self-correction should drop the word in front of its marker.

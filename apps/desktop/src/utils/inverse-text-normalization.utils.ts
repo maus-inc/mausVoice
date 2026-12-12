@@ -1371,8 +1371,33 @@ const applyCardinalRules = (text: string): string => {
  * for the same reason `SPOKEN_DOMAIN_RE` uses them: `\b` is ASCII-only and
  * would start the match inside an accented label.
  */
-const JOINED_ADDRESS_RE =
-  /(?<![\p{L}\p{N}\p{M}._%+-])[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])|(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
+const EMAIL_RE =
+  /(?<![\p{L}\p{N}\p{M}._%+-])[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
+const HOST_RE =
+  /(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
+
+/**
+ * Every address as a range, left to right. An email and its own domain both
+ * match, so the longest range at a given start wins and a range that starts
+ * inside the accepted one is dropped.
+ */
+const addressRanges = (text: string): { start: number; end: number }[] => {
+  const candidates = [EMAIL_RE, HOST_RE].flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match) => {
+      const start = match.index ?? 0;
+      return { start, end: start + match[0].length };
+    }),
+  );
+  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const range of candidates) {
+    if (range.start < cursor) continue;
+    kept.push(range);
+    cursor = range.end;
+  }
+  return kept;
+};
 
 /**
  * Applies `rewrite` to the prose only. A host or an email is not a number, a
@@ -1385,10 +1410,10 @@ const rewriteOutsideAddresses = (
 ): string => {
   let out = "";
   let cursor = 0;
-  for (const match of text.matchAll(JOINED_ADDRESS_RE)) {
-    const start = match.index ?? 0;
-    out += rewrite(text.slice(cursor, start)) + match[0];
-    cursor = start + match[0].length;
+  for (const range of addressRanges(text)) {
+    out += rewrite(text.slice(cursor, range.start));
+    out += text.slice(range.start, range.end);
+    cursor = range.end;
   }
   return out + rewrite(text.slice(cursor));
 };

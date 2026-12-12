@@ -2318,6 +2318,15 @@ describe("a run of the same word collapses to one", () => {
     );
   });
 
+  it("reads a value with a long run of sentence marks", () => {
+    // The strip was anchored to the end of the string, so it rescanned the tail
+    // once per start position. A run of marks has to read like a single one.
+    const marks = ".".repeat(2000);
+    expect(applyFastStyle(`order 2 make that 3${marks}`, "prompt")).toBe(
+      `Order 3${marks}`,
+    );
+  });
+
   it("keeps the doublings English needs", () => {
     expect(applyFastStyle("twenty twenty six", "default")).toBe(
       "Twenty twenty six.",

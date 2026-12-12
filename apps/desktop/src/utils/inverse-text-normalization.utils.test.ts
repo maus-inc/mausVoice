@@ -57,6 +57,17 @@ describe("normalizeSpokenForms", () => {
     expect(elapsed).toBeLessThan(1500);
   });
 
+  it("prefers the email when its own labels read as a host", () => {
+    // "a.b" on its own is a host, so the email range has to win at the same
+    // start or the domain is read as prose and its numbers are rewritten.
+    expect(normalizeSpokenForms("send it to a.b at c dot com")).toBe(
+      "send it to a.b@c.com",
+    );
+    expect(normalizeSpokenForms("go to co-op dot com and 2 more")).toBe(
+      "go to co-op.com and 2 more",
+    );
+  });
+
   it("leaves text with no spoken forms untouched", () => {
     const samples = [
       "",
