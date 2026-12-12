@@ -44,16 +44,25 @@ const IntroPage = () => {
           width: 80,
           height: 80,
           borderRadius: "50%",
+          // The halo is built from the accent's own channel token rather than
+          // `color-mix()`: WebKitGTK drops a `color-mix()` colour inside
+          // `box-shadow`, which left this badge without its glow on Linux. The
+          // literal white is gone too; `--app-palette-onChrome` is the text
+          // colour the accent already pairs with.
           background:
-            "linear-gradient(135deg, color-mix(in srgb, var(--app-palette-chrome) 80%, #FFFFFF) 0%, var(--app-palette-chrome) 100%)",
+            "linear-gradient(135deg, var(--app-palette-chrome) 0%, var(--app-palette-chromeHover) 100%)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          boxShadow:
-            "0 8px 32px color-mix(in srgb, var(--app-palette-chrome) 40%, transparent)",
+          boxShadow: "0 8px 32px rgba(var(--app-palette-chromeRgb), 0.4)",
         }}
       >
-        <AutoAwesome sx={{ fontSize: 40, color: "white" }} />
+        <AutoAwesome
+          sx={(theme) => ({
+            fontSize: 40,
+            color: theme.vars?.palette.onChrome ?? theme.palette.onChrome,
+          })}
+        />
       </Box>
       <Stack
         spacing={1}

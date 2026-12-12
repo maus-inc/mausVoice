@@ -170,6 +170,20 @@ export const switchTrack = {
 } as const;
 
 /**
+ * The slider thumb's contact shadow.
+ *
+ * A single ring and a short drop, lighter than `switchThumb` because the thumb
+ * sits on a flat rail rather than inside a well. Light tints with warm ink and
+ * dark with neutral, matching every other shadow here; a raw `rgba(0,0,0,…)`
+ * literal previously did neither, so the thumb carried a cool grey edge on cream
+ * paper.
+ */
+export const sliderThumb = {
+  light: `0 1px 3px ${ink(0.25)}`,
+  dark: `0 1px 3px ${darkInk(0.45)}`,
+} as const;
+
+/**
  * 1px translucent hairline used instead of a shadow to separate faces
  * (DESIGN.md: "borders over shadows"). `strength` picks how present it is.
  */

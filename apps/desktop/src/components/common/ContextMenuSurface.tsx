@@ -11,6 +11,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hairline, premiumSurface } from "../../styles/shadows";
 import {
+  CHROME_MENU_FOCUS_RING,
+  CHROME_MENU_RADIUS,
+  CHROME_MENU_Z_INDEX,
+} from "./chromeMenu";
+import {
   ITEM_HEIGHT,
   MENU_MAX_HEIGHT,
   MENU_MIN_WIDTH,
@@ -113,6 +118,41 @@ const resolveMenuKeyNavigation = (
   }
 };
 
+/**
+ * The context menu's paper.
+ *
+ * The corner comes from `CHROME_MENU_RADIUS`, the same rung the other menus use,
+ * so the paper agrees with the rows inside it. A bare number here is read as a
+ * multiple of the shape token, which is how `borderRadius: 1.5` produced a 21px
+ * paper around 14px rows.
+ */
+export const buildContextMenuPaperSx = (): SxProps<Theme> => (theme) => ({
+  position: "fixed",
+  zIndex: CHROME_MENU_Z_INDEX,
+  minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
+  maxWidth: "calc(100vw - 24px)",
+  maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
+  overflowY: "auto",
+  py: 0.5,
+  borderRadius: CHROME_MENU_RADIUS,
+  boxShadow: premiumSurface.light.hover,
+  border: hairline.light(),
+  backgroundColor: "background.paper",
+  outline: "none",
+  '&[data-keyboard-navigation="true"] [role="menuitem"]:hover:not(.Mui-selected)':
+    {
+      backgroundColor: "transparent",
+    },
+  "&:focus-visible": {
+    outline: `${CHROME_MENU_FOCUS_RING} solid`,
+    outlineColor: "primary.main",
+  },
+  ...theme.applyStyles("dark", {
+    boxShadow: premiumSurface.dark.hover,
+    border: hairline.dark(),
+  }),
+});
+
 export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
@@ -188,35 +228,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
         activeIndex >= 0 ? `context-menu-item-${activeIndex}` : undefined
       }
       onKeyDown={handleKeyDown}
-      sx={[
-        (theme) => ({
-          position: "fixed",
-          zIndex: 1400,
-          minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
-          maxWidth: "calc(100vw - 24px)",
-          maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
-          overflowY: "auto",
-          py: 0.5,
-          borderRadius: 1.5,
-          boxShadow: premiumSurface.light.hover,
-          border: hairline.light(),
-          backgroundColor: "background.paper",
-          outline: "none",
-          '&[data-keyboard-navigation="true"] [role="menuitem"]:hover:not(.Mui-selected)':
-            {
-              backgroundColor: "transparent",
-            },
-          "&:focus-visible": {
-            outline: "2px solid",
-            outlineColor: "primary.main",
-          },
-          ...theme.applyStyles("dark", {
-            boxShadow: premiumSurface.dark.hover,
-            border: hairline.dark(),
-          }),
-        }),
-        ...(Array.isArray(sx) ? sx : [sx]),
-      ]}
+      sx={[buildContextMenuPaperSx(), ...(Array.isArray(sx) ? sx : [sx])]}
     >
       {items.map((item, index) => {
         if (item.kind === "divider") {
@@ -271,6 +283,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
             }}
             sx={{
               px: 2,
+              borderRadius: CHROME_MENU_RADIUS,
               minHeight: ITEM_HEIGHT,
               color: item.danger ? "error.main" : "text.primary",
               "&.Mui-disabled": {

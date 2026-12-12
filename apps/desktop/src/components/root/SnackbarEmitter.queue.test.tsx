@@ -3,7 +3,7 @@ import { ThemeProvider } from "@mui/material";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { showSnackbar } from "../../actions/app.actions";
 import { getAppState, produceAppState, setAppState } from "../../store";
 import { INITIAL_APP_STATE } from "../../state/app.state";
@@ -79,7 +79,14 @@ it("keeps the counter order when three are raised together", async () => {
     });
     // Sonner stacks newest first, so the order is the reverse of the queue --
     // which is how the reader sees it, and what makes "three" the top toast.
-    expect(toasts()).toEqual(["three", "two", "one"]);
+    //
+    // Awaited rather than read synchronously: sonner renders through its own
+    // scheduler, and under a full-suite run the three toasts are occasionally
+    // still arriving at the moment the synchronous read happens, which made
+    // this the one flake in the desktop project. The assertion is the same.
+    await vi.waitFor(() => {
+      expect(toasts()).toEqual(["three", "two", "one"]);
+    });
   } finally {
     act(() => root.unmount());
     container.remove();
