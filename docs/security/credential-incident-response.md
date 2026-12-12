@@ -44,9 +44,9 @@ not only the one you found in the log:
 
 After rotating, search the repository and its history for the old value
 directly, for example `git grep <value> $(git rev-list --all)`. A clean secret
-scan is supplementary, not proof: the scan covers the changed range, the
-working-tree check fails only on updater-key findings, and `reports/` is
-directory-exempt. A green scan can therefore coexist with an old value outside
+scan is supplementary, not proof: the scan covers pull requests and pushes to
+`main`, not every branch push; the working-tree check fails only on updater-key
+findings; and `reports/` is root-anchored directory-exempt. A green scan can therefore coexist with an old value outside
 the range or in an exempt directory.
 
 ## 3. Remove the exposure

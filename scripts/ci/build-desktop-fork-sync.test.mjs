@@ -37,13 +37,13 @@ const jobsOf = (workflow) => {
   return workflow.slice(index);
 };
 
-const eventsOf = (workflow) => {
+const onBlockOf = (workflow) => {
   const on = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(workflow);
   assert.ok(on, "workflow has no on: block");
-  return on[1]
-    .split("\n")
-    .filter((line) => /^ {2}\S/.test(line))
-    .map((line) => line.trim().replace(/:$/, ""));
+  // Compare the whole block, not just the event names: a changed `branches`,
+  // `types`, or `paths` filter is a different trigger even when the event name
+  // is unchanged.
+  return on[1];
 };
 
 const pathLinesOf = (workflow) =>
@@ -71,11 +71,16 @@ for (const { label, main, fork } of COPIES) {
       );
     });
 
-    it("declares no trigger the workflow it stands in for does not", () => {
+    it("declares the same triggers and filters as the workflow it stands in for", () => {
       // A fallback once carried a pull_request trigger while its job held
       // `actions: write`, so branch code could reach a write-scoped token. A
-      // trigger is only ever removed here, never added.
-      assert.deepEqual(eventsOf(read(fork)), eventsOf(read(main)));
+      // trigger is only ever removed here, never added. Compare the whole `on:`
+      // block so a changed branch, type, or path filter fails too.
+      assert.equal(
+        onBlockOf(read(fork)),
+        onBlockOf(read(main)),
+        `${fork} triggers differently from ${main}. Copy the on: block across.`,
+      );
     });
 
     it("triggers on the same paths as the workflow it stands in for", () => {
