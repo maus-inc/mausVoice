@@ -37,6 +37,25 @@ describe("release signing isolation", () => {
     assert.match(sign, /mausvoice-signatures/);
   });
 
+  it("signs only the bundles the manifest builder consumes", () => {
+    const sign = job("sign");
+    for (const name of [
+      "*.app.tar.gz",
+      "*.dmg",
+      "*.msi.zip",
+      "*.nsis.zip",
+      "*.AppImage.tar.gz",
+    ]) {
+      assert.ok(sign.includes(`-name '${name}'`), `sign job must sign ${name}`);
+    }
+    for (const name of ["*.exe", "*.msi", "*.AppImage"]) {
+      assert.ok(
+        !sign.includes(`-name '${name}'`),
+        `sign job must not sign ${name}: it gives the same architecture two signed candidates`,
+      );
+    }
+  });
+
   it("publishes only after verifying the artifacts are unchanged", () => {
     const publish = job("publish");
     assert.match(publish, /needs: \[validate, build, sign\]/);

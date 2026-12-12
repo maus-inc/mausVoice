@@ -674,9 +674,13 @@ jobs:
           set -euo pipefail
           # The signer is a pinned CLI, not the application or its dependency
           # tree. This job checks out no source and compiles nothing.
+          # Sign only the artifacts the manifest builder consumes: the updater
+          # bundles and the manual DMG. Signing the bare .exe, .msi or
+          # .AppImage alongside its updater archive would give one architecture
+          # two signed candidates, and the manifest builder refuses to choose.
           find unsigned -type f \( \
-            -name '*.app.tar.gz' -o -name '*.dmg' -o -name '*.msi' -o -name '*.msi.zip' \
-            -o -name '*.exe' -o -name '*.nsis.zip' -o -name '*.AppImage' -o -name '*.AppImage.tar.gz' \
+            -name '*.app.tar.gz' -o -name '*.dmg' -o -name '*.msi.zip' \
+            -o -name '*.nsis.zip' -o -name '*.AppImage.tar.gz' \
           \) -print0 | while IFS= read -r -d '' file; do
             echo "Signing $file"
             npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" signer sign \
