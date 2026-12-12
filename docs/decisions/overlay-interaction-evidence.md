@@ -870,12 +870,25 @@ used by the earlier tests or the provenance of the manifest itself. Native Tauri
 end-to-end verification remains outstanding; neither the browser preview nor the
 earlier socket-level tests substitute for a native restart and rollback check.
 
-A later source review also found an unresolved receiver fault path: if the
-accept loop returns an error, it logs and exits, dropping the listener, but does
-not mark the receiver status disabled. A subsequent start can therefore report
-the stale enabled status instead of binding a new listener. This path has not
-been fault-injected or fixed; it must be addressed before the receiver lifecycle
-work is considered complete.
+A later source review found that an accept error exited the listener task while
+leaving its native status enabled, so a subsequent start could return that stale
+status. The listener lease now clears only its own active generation on any
+exit, signals its connections, releases the socket, then notifies restart
+waiters. A delayed exit from an older generation cannot stop a replacement.
+
+An isolated Cargo harness compiled the actual state and listener-lease source
+files with the vendored dependencies. Tests failed before this change and passed
+afterward for unexpected lease exit and task cancellation; removing the generation
+guard made the replacement-generation test fail. They also checked shutdown
+signalling and socket rebind. A supplemental offline build of the desktop library
+and its tests passed Cargo check and Clippy; 20 receiver-filtered tests passed in
+the desktop test binary. These used the host-unverified native toolchain and a
+Tauri configuration override removing missing sidecar bundle entries; the normal
+check stopped at those missing sidecars. This exercises lease destruction, not an
+injected `TcpListener::accept` error or the complete Tauri start command. The renderer
+refreshes receiver status in the Multi-device dialog, but live notification of an
+unexpected listener exit outside that dialog has not been verified. The host
+vendor integrity and native end-to-end limitations above still apply.
 
 ## Add term draft protection
 

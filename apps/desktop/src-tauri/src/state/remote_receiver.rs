@@ -147,13 +147,15 @@ impl RemoteReceiverState {
 
     pub fn stop(&self) {
         let mut inner = self.inner.lock().unwrap();
-        inner.generation = inner.generation.wrapping_add(1);
-        if let Some(shutdown) = inner.shutdown.take() {
-            let _ = shutdown.send(true);
+        stop_inner(&mut inner);
+    }
+
+    // A late exit from an older accept task must never stop its replacement.
+    pub(crate) fn stop_if_generation(&self, generation: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.status.enabled && inner.generation == generation {
+            stop_inner(&mut inner);
         }
-        inner.status.enabled = false;
-        inner.status.listen_address = None;
-        inner.status.port = None;
     }
 
     pub fn rotate_pairing_code_for_generation(&self, generation: u64) -> bool {
@@ -198,6 +200,16 @@ impl RemoteReceiverState {
         inner.status.last_delivery_at = Some(chrono::Utc::now().to_rfc3339());
         true
     }
+}
+
+fn stop_inner(inner: &mut RemoteReceiverStateInner) {
+    inner.generation = inner.generation.wrapping_add(1);
+    if let Some(shutdown) = inner.shutdown.take() {
+        let _ = shutdown.send(true);
+    }
+    inner.status.enabled = false;
+    inner.status.listen_address = None;
+    inner.status.port = None;
 }
 
 /// Copy the event identity and target details shared by delivered and failed

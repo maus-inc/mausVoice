@@ -9,6 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 
 use super::remote_channel::{ReceiverMessage, SenderMessage};
+use super::remote_receiver_listener::ListenerLease;
 use crate::state::{RemoteReceiverEventDetails, RemoteReceiverState, RemoteReceiverStatus};
 
 pub const EVT_REMOTE_FINAL_TEXT_RECEIVED: &str = "remote_final_text_received";
@@ -27,30 +28,6 @@ pub struct RemoteFinalTextReceivedPayload {
 }
 
 const RENDERER_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
-
-// Notify waiters only after the listening socket has actually been dropped,
-// including when the accept task is cancelled or unwinds.
-struct ListenerLease {
-    listener: Option<TcpListener>,
-    closed: watch::Sender<bool>,
-}
-
-impl ListenerLease {
-    async fn accept(&self) -> std::io::Result<(TcpStream, std::net::SocketAddr)> {
-        self.listener
-            .as_ref()
-            .expect("listener is present until lease drop")
-            .accept()
-            .await
-    }
-}
-
-impl Drop for ListenerLease {
-    fn drop(&mut self) {
-        drop(self.listener.take());
-        let _ = self.closed.send(true);
-    }
-}
 
 struct RendererReceipt<'a>(&'a AppHandle, EventId);
 
@@ -84,10 +61,6 @@ pub async fn start(
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let (closed_tx, closed_rx) = watch::channel(false);
-    let listener = ListenerLease {
-        listener: Some(listener),
-        closed: closed_tx,
-    };
     {
         let _write_guard =
             crate::db::local_data_write_gate::lock_local_data_write(Some(write_generation))
@@ -104,6 +77,14 @@ pub async fn start(
         }
     }
 
+    // A successful state.start advances this snapshot exactly once. Use that
+    // identity rather than reading the state after a concurrent stop.
+    let listener = ListenerLease::new(
+        listener,
+        closed_tx,
+        state.clone(),
+        receiver_generation.wrapping_add(1),
+    );
     let state_for_task = state.clone();
     async_runtime::spawn(async move {
         loop {
@@ -1063,10 +1044,12 @@ mod tests {
         let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
         let old_port = listener.local_addr().unwrap().port();
         let (closed, closed_rx) = watch::channel(false);
-        let lease = ListenerLease {
-            listener: Some(listener),
+        let lease = ListenerLease::new(
+            listener,
             closed,
-        };
+            state.clone(),
+            state.generation().wrapping_add(1),
+        );
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         assert!(state.start(
             "127.0.0.1".to_string(),
@@ -1109,10 +1092,12 @@ mod tests {
         let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (closed, mut closed_rx) = watch::channel(false);
-        let lease = ListenerLease {
-            listener: Some(listener),
+        let lease = ListenerLease::new(
+            listener,
             closed,
-        };
+            crate::state::RemoteReceiverState::new(),
+            0,
+        );
         let task = tokio::spawn(async move {
             let _lease = lease;
             std::future::pending::<()>().await;
