@@ -1734,7 +1734,7 @@ describe("release workflow shell contracts", () => {
     const steps = extractSteps(scan);
     const names = steps.map((step) => step.name);
     const stripAt = names.findIndex((name) =>
-      /Strip an untrusted baseline/.test(name),
+      /Strip the head-supplied baseline/.test(name),
     );
     assert.notStrictEqual(
       stripAt,
@@ -1851,27 +1851,20 @@ describe("release workflow shell contracts", () => {
       /rm -f scan-target\/\.gitleaksignore/,
       "the strip step has to remove the file, not merely warn about it",
     );
-    // The comparison itself, not just the env plumbing. Asserting that HEAD_REPO
-    // is passed in is satisfied by a step that receives it and never reads it,
-    // and stripping unconditionally would silently drop this repo's own
-    // baseline -- the fork PRs are the ones that need it gone.
-    assert.match(
+    // No head is trusted with a baseline. A same-repository branch is still a
+    // diff that can add a credential and the fingerprint that hides it in one
+    // change, so the old same-repo early exit was the hole, not a convenience.
+    assert.doesNotMatch(
       strip.run.join("\n"),
-      /if \[ "\$HEAD_REPO" = "\$BASE_REPO" \]; then[\s\S]*?exit 0/,
-      "the strip step must skip same-repo branches before removing the baseline",
+      /HEAD_REPO" = "\$BASE_REPO|exit 0/,
+      "the strip step must not skip a same-repo branch before removing the baseline",
     );
-    // Fork-only, because the legitimate and hostile cases are the same
-    // mechanism: this repo's own baseline holds a fingerprint for a test
-    // fixture, and base carries no baseline at all.
-    assert.match(
+    // Every event, not just pull_request: a push carries the same auto-loaded
+    // baseline, and the scans read the trusted one from `github.event.before`.
+    assert.doesNotMatch(
       scan,
-      /github\.event\.pull_request\.head\.repo\.full_name/,
-      "the strip step must distinguish a fork head from a same-repo branch",
-    );
-    assert.match(
-      scan,
-      /if:\s*github\.event_name == 'pull_request'\s*\n\s*env:\s*\n\s*HEAD_REPO:/,
-      "the strip step must be gated on pull_request and compare HEAD_REPO",
+      /- name: Strip the head-supplied baseline from the scanned checkout\n\s+if:/,
+      "the strip step must run for every event, not only pull_request",
     );
   });
 
@@ -2210,11 +2203,10 @@ describe("release workflow shell contracts", () => {
     ["1.2.3+build-foo", "false", "latest.json"],
     ["1.2.3-rc.1", "true", "latest-beta.json"],
   ]) {
-    for (const missingKey of [
-      null,
-      "UPDATER_PRIVATE_KEY",
-      "UPDATER_PUBLIC_KEY",
-    ]) {
+    // Publication needs only the public key: it verifies the manifest the
+    // build signed. The private key is deliberately absent from this job, so
+    // the only key whose absence must fail closed here is the public one.
+    for (const missingKey of [null, "UPDATER_PUBLIC_KEY"]) {
       it(`${version} uses the shared fail-closed gate (${missingKey ?? "signed"})`, () => {
         const directory = mkdtempSync(resolve(tmpdir(), "release-gate-"));
         const output = resolve(directory, "output");
@@ -2228,7 +2220,6 @@ describe("release workflow shell contracts", () => {
             ...process.env,
             RELEASE_VERSION: version,
             RELEASE_PRERELEASE: prerelease,
-            UPDATER_PRIVATE_KEY: "placeholder-not-a-key",
             UPDATER_PUBLIC_KEY: "placeholder-not-a-key",
             GITHUB_OUTPUT: output,
           };

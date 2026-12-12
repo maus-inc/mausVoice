@@ -1,6 +1,27 @@
 name: Lint Desktop
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "scripts/ci/run-with-diagnostics.sh"
+      - "apps/desktop/**"
+      - "apps/preview/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".nvmrc"
+      - "rust-toolchain.toml"
+      - "patches/**"
+      - "scripts/generate-app-icons.mjs"
+      - "scripts/ci/fallow.test.mjs"
+      - ".fallowrc.json"
+      - ".github/workflows/lint-desktop.yml"
+  # No branches filter: this repo stacks PRs onto feature branches, so a
+  # main-targeted filter would skip exactly the changes that need checking.
+  pull_request:
     paths:
       - "scripts/ci/run-with-diagnostics.sh"
       - "apps/desktop/**"
@@ -21,12 +42,11 @@ permissions: {}
 
 # trigger-manual: false
 
-# These workflows run on branch pushes only, not PR events.
-# An earlier version of this comment was shared verbatim with `test-docs` and said
-# "or manual requests". That was true of `test-docs` alone and false here, so it
-# told these readers they could trigger a run they could not. If manual triggering
-# is wanted it needs adding to the `on:` block, which is a maintainer's decision
-# and not a comment's.
+# This workflow runs on pull requests and on pushes to `main`. The push trigger is
+# scoped to `main` so an internal branch push and its pull request do not run the
+# same jobs twice: the two events land in different concurrency groups, so neither
+# cancels the other. A push to any other branch therefore gets its verification from
+# the pull request, not from a branch push.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,6 +77,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 50
+          persist-credentials: false
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
       - name: Setup Node

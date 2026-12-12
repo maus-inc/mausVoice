@@ -22,6 +22,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          # This job runs `pnpm install` and a repository script against the
+          # pull request head. A persisted token would be readable by both.
+          persist-credentials: false
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
       - name: Setup Node
