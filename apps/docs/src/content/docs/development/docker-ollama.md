@@ -16,6 +16,14 @@ The `config/` directory at the repository root contains Docker Compose files for
 
 ## Start the services
 
+The Caddy gateway authenticates with a key read from
+`MAUSVOICE_LOCAL_GATEWAY_KEY`. Compose refuses to start the gateway without it,
+so set a value first. It is a local development credential, not a shared one:
+
+```bash
+export MAUSVOICE_LOCAL_GATEWAY_KEY="$(openssl rand -hex 16)"
+```
+
 Run from the repository root with an explicit compose file:
 
 ```bash
@@ -51,7 +59,7 @@ Browse all available models at [ollama.com/library](https://ollama.com/library).
 In mausVoice settings, add an Ollama API key with:
 
 - **URL:** `http://localhost:11430` (with auth) or `http://localhost:11431` (no auth)
-- **API Key:** `test-api-key-12345` (only needed for port 11430)
+- **API Key:** the value you set in `MAUSVOICE_LOCAL_GATEWAY_KEY` (only needed for port 11430)
 - **Model:** select from the dropdown after the service is running
 
 ## Verify the setup
@@ -60,8 +68,9 @@ In mausVoice settings, add an Ollama API key with:
 # Direct access (no auth)
 curl http://localhost:11431/api/tags
 
-# Through Caddy (requires auth)
-curl -H "Authorization: Bearer test-api-key-12345" http://localhost:11430/api/tags
+# Through Caddy (requires auth). The gateway reads MAUSVOICE_LOCAL_GATEWAY_KEY
+# from the compose environment, so export the same value here.
+curl -H "Authorization: Bearer $MAUSVOICE_LOCAL_GATEWAY_KEY" http://localhost:11430/api/tags
 ```
 
 ## Manage models

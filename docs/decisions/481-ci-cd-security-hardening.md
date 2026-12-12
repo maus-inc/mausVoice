@@ -1,0 +1,108 @@
+# CI/CD security hardening for #481
+
+Date: 2026-12-12
+Issue: #481
+
+This records what the CI/CD audit found, what changed, and what is still open.
+It is written to be read before the next workflow change, not as a changelog.
+
+## Threat model
+
+The audit worked from five threats. Each row names the control that answers it
+and where that control lives.
+
+| Threat | Control |
+| --- | --- |
+| Untrusted branch or PR code reaches a secret | No pull request job holds a secret. The one provider-backed integration job runs only on `refs/heads/main` inside the protected `integration` environment, and a fork guard remains as defence in depth. |
+| Untrusted code reaches a write token | Pull request jobs hold `contents: read` only. A repository-wide test fails if a `pull_request` workflow grants any write scope, references `secrets.`, or leaves a checkout token in `.git/config`. |
+| A dependency or action is compromised | Every action is pinned to a commit SHA with a matching version comment, including the `personal-fork-ci/` fallbacks. The pin guard reads both directories. The secret scanner's own version and archive checksum are pinned and independently guarded. |
+| A release is tampered with after the build | The release tag must already point at the dispatch commit or not exist; the publish action names that commit in `target_commitish`; the tap token is separate from the release token; the publish job rebuilds nothing and only moves artifacts it verified. |
+| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. Every remaining allowlist entry is an exact file or a shape. The workflow proves detection in both trees on every run. |
+
+## What changed
+
+### Secret isolation
+
+`.github/workflows/test-desktop-integration.yml` used to run on every push with
+`GROQ_API_KEY` in the job environment. Any branch push could read it. It now has
+two jobs: a secret-free job for every push and pull request, and a
+provider-backed job gated on `refs/heads/main` inside the `integration`
+environment. The second job repeats its setup rather than consuming the first
+job's workspace, because a privileged job must never execute build output an
+untrusted ref could have written.
+
+### Pull request coverage
+
+`build-desktop`, `lint-desktop`, `test-desktop-unit`, and `test-docs` now run on
+`pull_request`. Their `push` trigger is scoped to `main` so a branch push and its
+pull request do not run the same jobs twice in different concurrency groups.
+`test-docs` still deploys only on a push to `main`.
+
+### Least privilege
+
+`actions: write` is gone from `build-desktop` and `test-docs`; neither job reads
+its own artifacts through the API. Every checkout that runs dependency installs
+or repository code sets `persist-credentials: false`, so a later lifecycle
+script cannot read the token from `.git/config`.
+
+### Supply chain
+
+The `personal-fork-ci/` fallback workflows were unpinned and under-permissioned.
+They are now generated from the live workflows and compared byte for byte by
+`scripts/ci/build-desktop-fork-sync.test.mjs`. The pin guard scans both
+directories. `actions/dependency-review-action` is added as a pull-request check.
+
+### Secret scanning
+
+`gitleaks.toml` exempted `.github/workflows/` and `docs/` wholesale. Those are
+the two places a CI credential is most likely to be pasted, so the scan was
+blind at the boundary it exists to watch. The exemptions are removed, the
+remaining path entries are exact files, and two `generic-api-key` false
+positives are matched by text rather than by path. Gitleaks is pinned to 8.30.1
+with a pinned archive checksum and an independent version guard. A workflow step
+writes the updater-key fixture into a workflow file and a docs file and requires
+both to be detected.
+
+### Release integrity
+
+The publish job refuses a tag that already points at another commit, names the
+dispatch commit in `target_commitish`, and uses a dedicated
+`HOMEBREW_TAP_TOKEN` for the tap instead of the release token.
+
+## Operator actions required
+
+1. Add the `integration` environment in repository settings with required
+   reviewers, and store `GROQ_API_KEY` as an environment secret, not a
+   repository secret.
+2. Create a `HOMEBREW_TAP_TOKEN` secret with write access to
+   `maus-inc/homebrew-mausvoice` and nothing else. Scope `RELEASE_TOKEN` to this
+   repository. The cask job now fails closed if `HOMEBREW_TAP_TOKEN` is absent.
+3. Enable the dependency graph in repository settings. The dependency review
+   job reads it; without it the check fails rather than skipping.
+4. Enable branch protection requiring the `Build Desktop`, `Lint Desktop`,
+   `Test Desktop Unit`, `Test Desktop Integration`, `Test Docs`,
+   `Secret Scan`, `Fallow`, and `Dependency Review` checks, and require review
+   from the code owner for `.github/workflows/`.
+
+## Residual risks and follow-ups
+
+- **No SBOM or artifact attestation yet.** The release publishes checksums and
+  a signed updater manifest, but it does not attach a CycloneDX SBOM or a
+  GitHub build-provenance attestation. Adding either needs a new pinned action
+  and a decision about which job may hold `id-token: write`. Left out rather
+  than shipped half-verified.
+- **No `cargo audit` job yet.** Dependency review covers the dependency graph
+  GitHub indexes, which does not include every Rust advisory. A scheduled
+  `cargo audit` job is the next step.
+- **The `.gitleaksignore` baseline is still honoured for same-repository pull
+  requests.** The diff shows any added fingerprint, and the file is code-owned,
+  but a reviewer must actually read it. The stricter rule — never honour a
+  pull request's baseline — is a follow-up because it changes the contract tests
+  that pin the current behaviour.
+- **Third-party actions are pinned, not audited.** A SHA pin stops a moved tag;
+  it does not prove the pinned code is safe. `RELEASE_TOKEN`,
+  `HOMEBREW_TAP_TOKEN`, and `UPDATER_*` are the credentials worth rotating if an
+  upstream action is ever compromised.
+- **Self-hosted or larger runners are not configured.** The workflows assume
+  GitHub-hosted runners. A compromised runner is outside what a workflow file
+  can defend against.
