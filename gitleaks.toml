@@ -41,30 +41,19 @@
 # its policy from the BASE checkout precisely so a pull request cannot weaken its own
 # secret scan, so a fix that only exists on the branch under review can never take
 # effect.
+#
+# Path scope. The allowlist used to exempt two whole trees, `.github/workflows/` and
+# `docs/`. Those are exactly where a CI credential or a signing key is most likely to
+# be pasted, so exempting them made the scanner blind at the boundary it exists to
+# watch. Both entries are gone. Every remaining entry is either an exact file or a
+# shape that cannot hide a real credential, and the regression tests in
+# `scripts/ci/gitleaks-policy.test.mjs` fail if either broad entry returns.
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Public/non-secret values"
 paths = [
-  # Firebase client config (public by design, protected by security rules)
-  '''apps/desktop/\.env\.(dev|emulators|prod)''',
-  '''apps/desktop/src/main\.tsx''',
-
-  # Test files with mock/dummy API keys
-  '''apps/desktop/test/.*\.test\.ts''',
-  '''enterprise/gateway/test/.*\.test\.ts''',
-
-  # Docker compose config values (local dev, not real secrets)
-  '''config/docker-compose\.yml''',
-  '''enterprise/docker-compose\.yml''',
-
-  # GitHub Actions workflow (references ${{ secrets.* }}, not actual values)
-  '''\.github/workflows/.*\.yml''',
-
-  # Documentation examples
-  '''docs/.*\.md''',
-
   # Review artifacts that quote PR comment text verbatim. Everything under reports/
   # is generated from GitHub comment bodies, so a credential-shaped string appears
   # there whenever someone pasted one into a thread -- which is exactly how a rotated
@@ -72,23 +61,24 @@ paths = [
   # property that matters is that the content is quoted rather than authored.
   '''reports/''',
 
-  # Redaction test fixtures. These files construct credential-shaped strings on
+  # Redaction test fixtures. These two files construct credential-shaped strings on
   # purpose -- that is what the tests assert against -- and the values are assembled
   # at runtime from fragments so a reader cannot lift one out of the repo and use it.
   #   packages/utilities/src/error.test.ts            "api\nkey: abc123def456"
   #   packages/voice-ai/src/provider-error.utils.test.ts  {"api_key":"gsk_abc123XYZ"}
-  # The second of those is already covered by a fingerprint in .gitleaksignore; a
-  # path entry is used instead because that file is a commit-scoped baseline and
-  # these lines move whenever the tests are edited, so a fingerprint there rots.
-  '''packages/utilities/src/.*\.test\.ts''',
-  '''packages/voice-ai/src/.*\.test\.ts''',
+  # The second of those is also covered by a fingerprint in .gitleaksignore; a path
+  # entry is used as well because that file is a commit-scoped baseline and these
+  # lines move whenever the tests are edited, so a fingerprint there rots. Named as
+  # exact files rather than the old `.*\.test\.ts` glob, which exempted every test
+  # file in those packages.
+  '''packages/utilities/src/error\.test\.ts''',
+  '''packages/voice-ai/src/provider-error\.utils\.test\.ts''',
 
   # Narrow exemptions so scanning the whole repo does not self-detect the detector
   # that names it. NOT a broad workflow exemption, and not a secret-shaped value being
-  # hidden: the minisign preamble is a fixed public string, so what these three files
-  # would otherwise be reporting is the detector's own definition.
+  # hidden: the minisign preamble is a fixed public string, so what these files would
+  # otherwise report is the detector's own definition.
   #
-  # Four files carry it, and each is here for a different reason:
   #   gitleaks.toml                          the rule's own regex
   #   scripts/ci/check-gitleaks-config.mjs   PREAMBLE, the constant the guard asserts on
   #   scripts/ci/check-gitleaks-config.test.mjs
@@ -97,17 +87,11 @@ paths = [
   #   scripts/ci/test-secret-history-scan.mjs
   #                                         fixtures that must look like a real key
   #
-  # The guard's TEST file is the one that is easy to forget: it was written after the
-  # first three entries existed, and without it the history scan reports the very rule
-  # this policy adds. Measured with gitleaks 8.18.0 over this branch's range with this
-  # policy: 1 finding, `tauri-minisign-updater-private-key` in that file, exit 1.
-  #
   # The exemption is scoped to the exact paths, not to the string, so a real key
   # committed anywhere else is still reported.
   '''gitleaks\.toml''',
   '''scripts/ci/check-gitleaks-config\.mjs''',
   '''scripts/ci/check-gitleaks-config\.test\.mjs''',
-  # Test fixture deliberately embeds a hardcoded minisign updater key
   '''(^|/)scripts/ci/test-secret-history-scan\.mjs''',
 ]
 regexes = [
@@ -116,6 +100,22 @@ regexes = [
   # apps; what protects the data is Security Rules, not the key's secrecy. Matched by
   # shape so this does not depend on which file one happens to appear in.
   '''Iv1\.[A-Za-z0-9_-]{10,}''',
+]
+
+# Two `generic-api-key` false positives on ordinary prose and code. Both are matched
+# against the WHOLE match rather than the extracted secret, because the extracted
+# secret in each is an ordinary word or a model name, not a credential. Scoped to the
+# exact text, so a real credential that happens to sit near either phrase is still
+# reported.
+[[allowlists]]
+description = "gitleaks generic-api-key false positives on prose and code"
+regexTarget = "match"
+regexes = [
+  # .agents/skills/fallow-review/SKILL.md: "public-API contracts, coupling/boundary"
+  '''public-API contracts, coupling/boundary''',
+  # apps/desktop/test/integration/transcription.test.ts: a model name passed to a
+  # constructor parameter called apiKey.
+  '''apiKey, "whisper-large-v3-turbo"''',
 ]
 
 
