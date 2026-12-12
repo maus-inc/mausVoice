@@ -404,17 +404,32 @@ export const endVoiceTake = (
   controllerRef: { current: VoiceActivationController | null },
   voiceRefs: VoiceTakeRefs,
 ): void => {
-  cueRef.current = payload.cue === "stop" ? "stop" : null;
   // Only a recognized stop command marks the take so finalization trims the
   // stop phrase. A safety halt that stops the take because the worker is
   // retiring leaves the phrase as spoken words, but it must not clear a mark an
   // accepted stop already set for this take, or the phrase would be inserted.
   if (payload.accepted === true) voiceRefs.stopCommand.current = true;
   // A halt from a worker that no longer owns a take must not cut a manual
-  // recording. The ref is set by every take start, so it names the take that is
-  // active now, and a manual take sets it false.
+  // recording, and must not leave a stop cue for it to consume. The ref is set
+  // by every take start, so it names the take that is active now, and a manual
+  // take sets it false.
   if (!voiceRefs.takeActivated.current) return;
+  cueRef.current = payload.cue === "stop" ? "stop" : null;
   if (controllerRef.current?.isActive) controllerRef.current?.toggle();
+};
+
+/**
+ * Hands over the voice ownership of the take that is ending and clears it.
+ *
+ * The flag answers "is a voice take running now", so it has to fall when the
+ * take stops. Left set, a halt from a retiring worker that lands while the next
+ * manual take is still opening would pass the ownership check in
+ * `endVoiceTake` and cut a recording the user started by hand.
+ */
+export const claimVoiceTakeForStop = (ref: { current: boolean }): boolean => {
+  const activated = ref.current;
+  ref.current = false;
+  return activated;
 };
 
 const handleVoiceActivationEvent = (
@@ -3307,8 +3322,9 @@ export const DictationSideEffects = () => {
       // confirmation reach this take and only this take.
       const utterance = utteranceRef.current;
       // Capture the voice-take metadata at stop entry, before any await lets the
-      // next take overwrite the shared refs.
-      const voiceActivated = takeVoiceActivatedRef.current;
+      // next take overwrite the shared refs. The ownership flag falls with the
+      // capture so a halt that lands after this take cannot cut the next one.
+      const voiceActivated = claimVoiceTakeForStop(takeVoiceActivatedRef);
       const activationPhrases = takeActivationPhrasesRef.current;
       const stopCommandAccepted = voiceStopCommandRef.current;
       const nativeTrimmedWake = takeNativeTrimmedWakeRef.current;

@@ -45,6 +45,7 @@ vi.mock("../../utils/log.utils", () => ({
 }));
 
 import {
+  claimVoiceTakeForStop,
   createPhaseBookkeeper,
   endVoiceTake,
   orderExternalPhaseWrite,
@@ -1637,5 +1638,27 @@ describe("endVoiceTake", () => {
     const { cue, refs } = setup();
     endVoiceTake(stop(false), cue, noController, refs);
     expect(refs.stopCommand.current).toBe(false);
+  });
+
+  it("leaves a manual take and its cue alone when a halt arrives", () => {
+    const { cue, refs } = setup();
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).not.toHaveBeenCalled();
+    expect(cue.current).toBeNull();
+  });
+
+  it("drops the voice ownership when the take stops", () => {
+    const ref = { current: true };
+    expect(claimVoiceTakeForStop(ref)).toBe(true);
+    expect(ref.current).toBe(false);
+    // A second stop for the same take finds nothing to cut.
+    expect(claimVoiceTakeForStop(ref)).toBe(false);
   });
 });

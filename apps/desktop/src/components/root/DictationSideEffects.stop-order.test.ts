@@ -209,6 +209,16 @@ describe("idle phase publication", () => {
   });
 });
 
+describe("voice take ownership", () => {
+  it("drops the ownership flag when the take stops", () => {
+    const body = beginDictationTakeBody();
+    expect(body).toContain("claimVoiceTakeForStop(takeVoiceActivatedRef)");
+    // Reading the flag without clearing it leaves a halt from a retiring worker
+    // able to cut the next manual take.
+    expect(body).not.toContain("takeVoiceActivatedRef.current");
+  });
+});
+
 describe("stop path pill ordering", () => {
   it("labels 'Finalizing audio' before the stop hands the take off", () => {
     const body = stopRecordingBody();
