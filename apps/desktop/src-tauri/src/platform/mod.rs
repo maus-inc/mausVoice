@@ -398,6 +398,26 @@ pub trait WarmCapture: Send + Sync {
     }
 }
 
+/// What the capture layer knows about the stream the activation tap is on.
+///
+/// A voice worker that stops receiving blocks has to decide whether the
+/// microphone died or the device simply went quiet. The host reports a fatal
+/// stream error through cpal's error callback, and a dropped stream removes the
+/// object, so those two cases are distinguishable from an open stream that has
+/// no audio to deliver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureHealth {
+    /// The stream object is open and the host has not reported a fault.
+    Live,
+    /// The host reported an error that ended the stream.
+    Faulted(String),
+    /// No stream is open, so nothing can deliver audio.
+    Absent,
+    /// The capture layer could not answer in time, so nothing proves it is
+    /// delivering.
+    Unknown,
+}
+
 pub trait Recorder: Send + Sync {
     fn start(
         &self,
@@ -463,6 +483,15 @@ pub trait Recorder: Send + Sync {
     /// new sink opened at. Changing generation alone therefore does not
     /// invalidate a pending cold seed.
     fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _generation: u64, _samples: Vec<f32>) {
+    }
+    /// What the capture layer knows about the stream the activation tap is on.
+    ///
+    /// The voice worker asks this before it treats a quiet stream as a dead
+    /// one. Implementations that cannot answer return `Unknown`, which the
+    /// worker treats as a stop, so a silent implementation never hides a
+    /// microphone that went away.
+    fn capture_health(&self) -> CaptureHealth {
+        CaptureHealth::Unknown
     }
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}

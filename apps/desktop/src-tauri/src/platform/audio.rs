@@ -680,6 +680,24 @@ mod cpal_impl {
             self.state.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
+        /// What a quiet stream means to the voice worker.
+        ///
+        /// A fault ends the stream, so it is reported as a stop. A pause is a
+        /// deliberate silence from a recording that is still open, and an open
+        /// stream with no fault is an idle device. Neither is a dead
+        /// microphone, so neither may be reported as one.
+        fn capture_health(&self) -> crate::platform::CaptureHealth {
+            if let Ok(fault) = self.faulted.lock() {
+                if let Some(token) = *fault {
+                    return crate::platform::CaptureHealth::Faulted(token.to_owned());
+                }
+            }
+            if self.stopped.load(Ordering::Acquire) {
+                return crate::platform::CaptureHealth::Absent;
+            }
+            crate::platform::CaptureHealth::Live
+        }
+
         fn set_audio_tap(&self, tap: Option<crate::platform::AudioTap>) {
             if let Ok(mut guard) = self.tap.lock() {
                 *guard = tap;
@@ -1233,6 +1251,12 @@ mod cpal_impl {
     const LATE_FAULT_WAIT: Duration = Duration::from_millis(50);
 
     /// How often the bounded wait re-reads the token.
+    /// How long the voice worker waits for the capture layer to answer a health
+    /// query on its quiet path. The manager thread answers in microseconds when it
+    /// is healthy, and a manager that cannot answer this quickly is not delivering
+    /// audio either.
+    const CAPTURE_HEALTH_TIMEOUT: Duration = Duration::from_millis(50);
+
     const LATE_FAULT_POLL: Duration = Duration::from_millis(5);
 
     /// Reads the token again for up to [`LATE_FAULT_WAIT`], if the recording
@@ -2091,6 +2115,24 @@ mod cpal_impl {
         /// Whether a held stream could actually serve a press.
         ///
         /// Stronger than `has_warm_stream`, which only says an object exists.
+        /// The health of the stream the tap is attached to.
+        ///
+        /// A recording's sink wins over the warm one because that is the stream
+        /// the tap delivers from while a take is recording.
+        fn current_capture_health(&self) -> crate::platform::CaptureHealth {
+            if let Ok(inner) = self.inner.lock() {
+                if let Some(sink) = inner.as_ref().and_then(|recording| recording.sink.as_ref()) {
+                    return sink.capture_health();
+                }
+            }
+            if let Ok(warm) = self.warm.lock() {
+                if let Some(warm) = warm.as_ref() {
+                    return warm.sink.capture_health();
+                }
+            }
+            crate::platform::CaptureHealth::Absent
+        }
+
         pub fn warm_is_usable(&self) -> bool {
             self.warm
                 .lock()
@@ -4030,6 +4072,19 @@ mod cpal_impl {
     }
 
     impl Recorder for RecordingManager {
+        fn capture_health(&self) -> crate::platform::CaptureHealth {
+            // The voice worker asks this on its quiet path, so it must not wait
+            // on a manager thread that may itself be wedged. A manager that
+            // cannot answer in time is reported as unknown, which the worker
+            // treats as a stop.
+            self.worker
+                .call_timeout(
+                    LocalRecordingManager::current_capture_health,
+                    CAPTURE_HEALTH_TIMEOUT,
+                )
+                .unwrap_or(crate::platform::CaptureHealth::Unknown)
+        }
+
         fn start(
             &self,
             level_callback: Option<LevelCallback>,
@@ -5437,6 +5492,50 @@ mod cpal_impl {
             // And it is on the log line, which is where it is actually read.
             let line = trace.summary().log_line("audio-startup");
             assert!(line.contains("first_pcm_wait_us="), "{line}");
+        }
+
+        #[test]
+        fn a_sink_reports_live_until_it_faults_or_stops() {
+            use crate::platform::CaptureHealth;
+
+            let sink = StreamSink::new(SinkMode::Discard);
+            assert_eq!(sink.capture_health(), CaptureHealth::Live);
+
+            // A pause is a deliberate silence on a stream that is still open,
+            // so the voice worker must not read it as a dead microphone.
+            sink.paused.store(true, Ordering::Release);
+            assert_eq!(sink.capture_health(), CaptureHealth::Live);
+            sink.paused.store(false, Ordering::Release);
+
+            // A transient host error is one the backend recovers from, so the
+            // stream stays live and a busy device is not reported as dead.
+            let transient = StreamSink::new(SinkMode::Discard);
+            transient.record_fault("spuriously returned from alsa::poll()");
+            assert_eq!(transient.capture_health(), CaptureHealth::Live);
+
+            // A fatal host error ends the stream, and the sink's own token is
+            // what the worker reports instead of a guess.
+            let faulted = StreamSink::new(SinkMode::Discard);
+            faulted.record_fault("The requested device is no longer available");
+            assert_eq!(
+                faulted.capture_health(),
+                CaptureHealth::Faulted("fatal".to_owned())
+            );
+
+            // A stopped sink delivers nothing by design, so it is absent rather
+            // than live.
+            let stopped = StreamSink::new(SinkMode::Discard);
+            stopped.stop_recording(None);
+            assert_eq!(stopped.capture_health(), CaptureHealth::Absent);
+        }
+
+        #[test]
+        fn a_manager_with_no_stream_reports_absent() {
+            let manager = LocalRecordingManager::new();
+            assert_eq!(
+                manager.current_capture_health(),
+                crate::platform::CaptureHealth::Absent
+            );
         }
 
         #[test]

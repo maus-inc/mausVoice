@@ -73,11 +73,31 @@ fn should_recover(
         && reason == Some(UnavailableReason::Worker)
 }
 
-/// Whether a worker that can still hear has gone quiet for long enough that its
-/// stream stopped delivering. Unavailable already reports the fault, and a
-/// disabled worker is not listening, so both are excluded.
-fn capture_went_quiet(state: VaState, quiet_for: Duration) -> bool {
+/// What a quiet capture stream means once it has been quiet long enough to
+/// look at. The capture layer decides the rest: an open stream with no fault is
+/// an idle device, and only a stream that faulted or went away is a stop.
+#[derive(Debug, PartialEq, Eq)]
+enum QuietCapture {
+    /// Quiet, but the stream is open: an idle or suspended device.
+    Idle,
+    /// Quiet and the stream is gone, faulted, or could not be checked.
+    Stopped,
+}
+
+/// Whether a quiet stream is worth asking the capture layer about. Unavailable
+/// already reports the fault, and a disabled worker is not listening, so both
+/// are excluded.
+fn quiet_candidate(state: VaState, quiet_for: Duration) -> bool {
     !matches!(state, VaState::Disabled | VaState::Unavailable) && quiet_for >= CAPTURE_QUIET_LIMIT
+}
+
+fn classify_quiet(health: &crate::platform::CaptureHealth) -> QuietCapture {
+    match health {
+        crate::platform::CaptureHealth::Live => QuietCapture::Idle,
+        crate::platform::CaptureHealth::Faulted(_)
+        | crate::platform::CaptureHealth::Absent
+        | crate::platform::CaptureHealth::Unknown => QuietCapture::Stopped,
+    }
 }
 
 /// Whether a capture block belongs to a manual recording rather than voice
@@ -848,6 +868,7 @@ fn run(
     worker.publish(VaEvent::Ready);
 
     let mut last_block = Instant::now();
+    let mut idle_reported = false;
     while !worker.stop.load(Ordering::SeqCst) {
         if worker.decline.swap(false, Ordering::SeqCst) {
             worker.decline_wake();
@@ -855,15 +876,32 @@ fn run(
         let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok((samples, offset, rate, generation, recording)) => {
                 last_block = Instant::now();
+                idle_reported = false;
                 worker.ingest(&samples, offset, rate, generation, recording)
             }
             Err(RecvTimeoutError::Timeout) => {
-                if capture_went_quiet(worker.machine.state(), last_block.elapsed()) {
-                    log::warn!(
-                        "voice activation received no audio for {:?}; reporting the microphone as unavailable",
-                        last_block.elapsed()
-                    );
-                    worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
+                if quiet_candidate(worker.machine.state(), last_block.elapsed()) {
+                    match classify_quiet(&worker.recorder.capture_health()) {
+                        // An open stream with no fault is an idle device, not a
+                        // dead microphone. Stay armed so the next block is
+                        // recognised, and say so once per quiet window.
+                        QuietCapture::Idle => {
+                            if !idle_reported {
+                                idle_reported = true;
+                                log::info!(
+                                    "voice activation received no audio for {:?}; the capture stream is open, so it is idle rather than stopped",
+                                    last_block.elapsed()
+                                );
+                            }
+                        }
+                        QuietCapture::Stopped => {
+                            log::warn!(
+                                "voice activation received no audio for {:?}; the capture stream is gone or faulted, reporting the microphone as unavailable",
+                                last_block.elapsed()
+                            );
+                            worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
+                        }
+                    }
                 }
                 !worker.pending.is_empty()
             }
@@ -1466,10 +1504,11 @@ fn publish<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_stop_boundary, capture_is_excluded, capture_went_quiet, guard_window_is_silent,
-        map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, should_recover,
-        CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, Sensitivity, UnavailableReason,
-        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
+        accepted_stop_boundary, capture_is_excluded, classify_quiet, guard_window_is_silent,
+        map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
+        should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture,
+        Sensitivity, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
+        VoiceActivationSegment, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -1696,27 +1735,57 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_stream_reports_the_microphone_only_while_it_can_hear() {
-        // A silent room still delivers blocks, so only a gap this long means the
-        // stream stopped. Reporting it is what stops the worker claiming Armed.
-        assert!(capture_went_quiet(VaState::Armed, Duration::from_secs(5)));
-        assert!(capture_went_quiet(
-            VaState::Dictating,
-            Duration::from_secs(5)
-        ));
-        assert!(!capture_went_quiet(
+    fn a_quiet_stream_is_idle_while_it_is_open_and_stopped_when_it_is_gone() {
+        // A silent room still delivers blocks, so only a gap this long is worth
+        // asking the capture layer about.
+        assert!(quiet_candidate(VaState::Armed, Duration::from_secs(5)));
+        assert!(quiet_candidate(VaState::Dictating, Duration::from_secs(5)));
+        assert!(!quiet_candidate(
             VaState::Armed,
             Duration::from_millis(4_999)
         ));
         // Already reported, or not listening at all: nothing to add.
-        assert!(!capture_went_quiet(
+        assert!(!quiet_candidate(
             VaState::Unavailable,
             Duration::from_secs(60)
         ));
-        assert!(!capture_went_quiet(
-            VaState::Disabled,
-            Duration::from_secs(60)
-        ));
+        assert!(!quiet_candidate(VaState::Disabled, Duration::from_secs(60)));
+
+        // An open stream with no fault is an idle device. Reporting it as a
+        // dead microphone is what made a suspended laptop look like a broken
+        // one, so the worker stays armed and the next block is recognised.
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Live),
+            QuietCapture::Idle
+        );
+        // A stream that faulted or went away is a stop, and so is one the
+        // capture layer cannot vouch for.
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Faulted(
+                "device invalidated".to_owned()
+            )),
+            QuietCapture::Stopped
+        );
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Absent),
+            QuietCapture::Stopped
+        );
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Unknown),
+            QuietCapture::Stopped
+        );
+    }
+
+    #[test]
+    fn a_stream_that_resumes_after_the_quiet_window_resets_recognition() {
+        // The worker never left Armed while the stream was open, so the resumed
+        // block goes straight to ingest. The gap is longer than the silence cap,
+        // so the recognizer starts a new stream instead of matching speech
+        // across the quiet window.
+        assert_eq!(plan_gap(16_000 * 30, 16_000), GapPlan::Reset);
+        // A short pause is still padded, so the reset is the long-gap path and
+        // not every gap.
+        assert_eq!(plan_gap(16_000, 16_000), GapPlan::Silence(16_000));
     }
 
     #[test]
