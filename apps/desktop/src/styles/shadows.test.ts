@@ -33,12 +33,12 @@ import {
 
 // ---- Pinned tuning values (edit these tables when tuning, not the tests) ----
 
-/** A14's light-mode emboss and the dark reference emboss; active = [press, rim]. */
+/** Emboss by scheme; active = [press, rim]. */
 const embossAlphas = {
   light: {
-    rest: [0.42, 0.14],
-    hover: [0.58, 0.2],
-    active: [0.07, 0.18],
+    rest: [0.28, 0.08],
+    hover: [0.4, 0.12],
+    active: [0.06, 0.18],
     selected: [0.18, 0.06],
   },
   dark: {
@@ -52,10 +52,10 @@ const embossAlphas = {
 /** Drop alphas per state; light mirrors dark's stop geometry (A16). */
 const dropAlphas = {
   light: {
-    rest: [0.1, 0.12, 0.1],
-    hover: [0.12, 0.16, 0.13],
-    active: [0.1],
-    selected: [0.2, 0.26],
+    rest: [0.06, 0.06, 0.035],
+    hover: [0.08, 0.09, 0.06],
+    active: [0.06],
+    selected: [0.12, 0.14],
   },
   dark: {
     rest: [0.35, 0.35, 0.28],
@@ -132,10 +132,10 @@ describe("premiumSurface: one language, two modes", () => {
   });
 
   it.each(states)(
-    "%s casts warm ink in light and neutral black in dark",
+    "%s casts neutral ink in light and neutral black in dark",
     (state) => {
       for (const drop of drops(premiumSurface.light[state])) {
-        expect(rgb(drop)).toBe("26, 23, 18");
+        expect(rgb(drop)).toBe("28, 29, 32");
       }
       for (const drop of drops(premiumSurface.dark[state])) {
         expect(rgb(drop)).toBe("0, 0, 0");
@@ -150,7 +150,7 @@ describe("premiumSurface: one language, two modes", () => {
         expect(rgb(ls[state === "active" ? 1 : 0])).toBe("255, 255, 255");
       }
     }
-    expect(rgb(insets(premiumSurface.light.active)[0])).toBe("26, 23, 18");
+    expect(rgb(insets(premiumSurface.light.active)[0])).toBe("28, 29, 32");
     expect(rgb(insets(premiumSurface.dark.active)[0])).toBe("0, 0, 0");
   });
 
@@ -232,7 +232,7 @@ describe("raisedEdge", () => {
   });
 
   it("keeps the same stop count in both modes and casts the scheme ink", () => {
-    const ink = { light: "26, 23, 18", dark: "0, 0, 0" };
+    const ink = { light: "28, 29, 32", dark: "0, 0, 0" };
 
     for (const mode of modes) {
       const layers = parseShadowLayers(raisedEdge[mode]);
@@ -267,7 +267,7 @@ describe("accentSurface", () => {
       expect(alphas(layers)).toEqual(accentAlphas[mode]);
       expect(layers.map((layer) => layer.inset)).toEqual([true, true, false]);
       expect(rgb(layers[2])).toBe(
-        mode === "light" ? "107, 103, 96" : "196, 192, 184",
+        mode === "light" ? "68, 72, 80" : "196, 192, 184",
       );
     },
   );

@@ -34,16 +34,16 @@ compatible — have no verifiable published mark and render nothing.
 Colour marks clear the 3:1 floor for a non-text graphic on the surface they are
 drawn on, measured by `ProviderLogo.test.tsx`:
 
-| Mark       | Fill      | Cream `#FDFBF8` | Onyx `#161617`                  |
+| Mark       | Fill      | White `#FFFFFF` | Onyx `#161617`                  |
 | ---------- | --------- | --------------- | ------------------------------- |
-| Azure      | `#0089D6` | 3.66            | 4.78                            |
-| Cerebras   | `#f15a29` | 3.26            | 5.37                            |
-| Claude     | `#d97757` | 3.02            | 5.79                            |
-| DeepSeek   | `#4d6bfe` | 4.19            | 4.18                            |
-| Gemini     | `#3186FF` | 3.40            | 5.15                            |
-| Groq       | `#F55036` | 3.34            | 5.24                            |
-| OpenRouter | `#7624f4` | 6.11            | 2.87 → onyx uses the mono mark  |
-| Gladia     | `#141A2A` | 16.79           | 1.04 → onyx uses the white mark |
+| Azure      | `#0089D6` | 3.78            | 4.78                            |
+| Cerebras   | `#f15a29` | 3.37            | 5.37                            |
+| Claude     | `#d97757` | 3.12            | 5.79                            |
+| DeepSeek   | `#4d6bfe` | 4.33            | 4.18                            |
+| Gemini     | `#3186FF` | 3.51            | 5.15                            |
+| Groq       | `#F55036` | 3.45            | 5.24                            |
+| OpenRouter | `#7624f4` | 6.31            | 2.87 → onyx uses the mono mark  |
+| Gladia     | `#141A2A` | 17.34           | 1.04 → onyx uses the white mark |
 
 ## Sizes
 

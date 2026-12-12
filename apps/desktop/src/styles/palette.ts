@@ -1,20 +1,11 @@
 /**
- * Raw colour tokens for the surface ladder.
- *
- * Two deliberately different neutrals so each scheme has a temperature of its
- * own instead of one being an inversion of the other:
- *
- * - **light** is a warm cream-paper ladder,
- * - **dark** is a neutral onyx ladder with the blue cast removed.
- *
- * Neither end touches pure `#000` / `#fff` (DESIGN.md), and elevation is read
- * from luminance, not shadow. Everything tinted — hairlines, shadows, the
- * contained CTA, selection fills — is derived from `ink()` / `highlight()`
- * here rather than re-typed as a literal at the call site.
+ * Surface and ink tokens for the light silver-white and dark onyx schemes.
+ * Hairlines, shadows and selection fills derive from the scheme ink rather
+ * than repeating colours at call sites.
  */
 
-/** Warm near-black the light scheme is tinted from. */
-const LIGHT_INK = "26, 23, 18";
+/** Neutral near-black used for light-scheme text, borders and shadows. */
+const LIGHT_INK = "28, 29, 32";
 /** Neutral black the dark scheme casts its shadows with. */
 const DARK_INK = "0, 0, 0";
 /** Soft off-white used for dark-scheme text and inner highlights. */
@@ -23,13 +14,13 @@ const LIGHT_TEXT = "242, 241, 238";
 export const surfaces = {
   light: {
     /** App canvas. */
-    level0: "#F5F2ED",
-    /** Surface: cards, dialogs, title bar. Brightest tier, still off-white. */
-    level1: "#FDFBF8",
+    level0: "#F3F4F6",
+    /** Surface: cards, dialogs, title bar. Brightest tier. */
+    level1: "#FFFFFF",
     /** Raised: inputs, hovered rows, segmented tracks. */
-    level2: "#ECE8E1",
+    level2: "#E9EBEE",
     /** Elevated: pressed states, dividers-as-fills. */
-    level3: "#E0DBD2",
+    level3: "#DADDE1",
   },
   dark: {
     level0: "#0C0C0D",
@@ -81,10 +72,16 @@ export const onDark = (alpha: number) => `rgba(${LIGHT_TEXT}, ${alpha})`;
  * its hover and active steps, kept as solids so they can sit on any tier.
  */
 export const inkSolid = {
-  base: "#1A1712",
-  raised: "#282420",
-  pressed: "#100E0B",
+  base: "#1C1D20",
+  raised: "#2A2C30",
+  pressed: "#111214",
 } as const;
+
+/** Solid light-scheme secondary colour for MUI controls. */
+export const lightSecondary = "#484A4F";
+
+/** The checked switch thumb keeps its existing dark-scheme colour. */
+export const darkSwitchThumbInk = "#1A1712";
 
 /** Solid off-white counterparts for the dark scheme's inverted CTA. */
 export const chalkSolid = {
@@ -97,7 +94,7 @@ export const chalkSolid = {
 export const text = {
   light: {
     primary: inkSolid.base,
-    secondary: ink(0.62),
+    secondary: ink(0.66),
     disabled: ink(0.36),
   },
   dark: {
@@ -113,7 +110,7 @@ export const text = {
  * Switches use ink/chalk (grey-black), not this metal.
  */
 export const accent = {
-  light: { rgb: "107, 103, 96", main: "#6B6760" },
+  light: { rgb: "68, 72, 80", main: "#444850" },
   dark: { rgb: "196, 192, 184", main: "#C4C0B8" },
 } as const;
 
