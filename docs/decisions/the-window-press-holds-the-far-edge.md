@@ -64,13 +64,15 @@ the overlay transform or scale the body twice.
 What it still applies is a transform, and this paragraph used to say it applied only the
 **monitor seam**. That was wrong at this head, and wrong in the direction that gets code
 deleted: `outline_follows_body` maps the laid-out rectangle onto `frame.body` on *both*
-axes, and `frame.body` is the deformed one, so the attached outline is also translated and
-scaled onto the window dent.
+axes, and `frame.body` is the deformed rectangle, so the attached outline is also translated
+and scaled with the box. This affine map does not reproduce the sampled silhouette's
+dent or lean; the ring and flash can still diverge from the painted contour.
 
 The two transforms answer different questions and both are needed. The seam push, applied
 about the laid-out centre, is what lets a pill straddling two displays carry its outline
-across the seam. The body mapping is what keeps the outline's centre and scale on the
-contour that was actually painted, rather than on the rectangle the layout asked for.
+across the seam. The body mapping keeps the outline's centre and scale on the body
+rectangle rather than the rectangle the layout asked for; it does not guarantee a
+constant gap to the non-affine contour.
 Because `outline_follows_body` returns exactly `(1, 1, laid centre)` when the body equals
 the layout, an undeformed pill takes the early return and the closure runs untransformed --
 which is the sentence that used to be the whole story, and is now only the common case.
