@@ -173,7 +173,105 @@ impl Contour {
         if outset <= 0.0 || !outset.is_finite() {
             return self.clone();
         }
-        self.offset_inward(-outset)
+        let mut outer = self.offset_inward(-outset);
+        let (x, y, width, height) = self.bounds_rect();
+        let centre = (x + width / 2.0, y + height / 2.0);
+        if !outer.is_single_star_winding(centre) {
+            outer.remove_outset_loops();
+        }
+        outer
+    }
+
+    /// A path whose centre rays wind once in the same direction cannot cross
+    /// itself. Most frames satisfy this linear-time fast path; only a concave
+    /// offset that reverses a ray needs the bounded intersection search below.
+    fn is_single_star_winding(&self, centre: (f64, f64)) -> bool {
+        let points = self.points();
+        if points.len() < 3 || !centre.0.is_finite() || !centre.1.is_finite() {
+            return false;
+        }
+        let mut crossings = 0;
+        for index in 0..points.len() {
+            let a = (points[index].0 - centre.0, points[index].1 - centre.1);
+            let b = (
+                points[(index + 1) % points.len()].0 - centre.0,
+                points[(index + 1) % points.len()].1 - centre.1,
+            );
+            if !a.0.is_finite() || !a.1.is_finite() || (a.0 == 0.0 && a.1 == 0.0) {
+                return false;
+            }
+            let cross = a.0 * b.1 - a.1 * b.0;
+            if cross < 0.0 || (cross == 0.0 && a.0 * b.0 + a.1 * b.1 < 0.0) {
+                return false;
+            }
+            if a.1 <= 0.0 && b.1 > 0.0 && cross > 0.0 {
+                crossings += 1;
+            }
+        }
+        crossings == 1
+    }
+
+    /// Cut loops formed when an outward normal offset crosses itself at a
+    /// concave dent. Keep the fixed sample indices by collapsing the enclosed
+    /// shorter run to the intersection, retaining the original sample indices
+    /// used by the ring's progress origin. The search and repair count are
+    /// bounded by the fixed contour size. This is a sampled approximation, not
+    /// an exact Minkowski offset.
+    fn remove_outset_loops(&mut self) {
+        let count = self.points().len();
+        if count < 4 {
+            return;
+        }
+        for _ in 0..count {
+            let mut crossing = None;
+            'search: for i in 0..count {
+                let (a, b) = (self.points[i], self.points[(i + 1) % count]);
+                for j in i + 2..count {
+                    if i == 0 && j == count - 1 {
+                        continue;
+                    }
+                    let (c, d) = (self.points[j], self.points[(j + 1) % count]);
+                    if a.0.max(b.0) < c.0.min(d.0)
+                        || c.0.max(d.0) < a.0.min(b.0)
+                        || a.1.max(b.1) < c.1.min(d.1)
+                        || c.1.max(d.1) < a.1.min(b.1)
+                    {
+                        continue;
+                    }
+                    let (rx, ry) = (b.0 - a.0, b.1 - a.1);
+                    let (sx, sy) = (d.0 - c.0, d.1 - c.1);
+                    let determinant = rx * sy - ry * sx;
+                    if determinant.abs() <= 1e-12 {
+                        continue;
+                    }
+                    let (qx, qy) = (c.0 - a.0, c.1 - a.1);
+                    let t = (qx * sy - qy * sx) / determinant;
+                    let u = (qx * ry - qy * rx) / determinant;
+                    if t > 1e-10 && t < 1.0 - 1e-10 && u > 1e-10 && u < 1.0 - 1e-10 {
+                        crossing = Some((i, j, (a.0 + t * rx, a.1 + t * ry)));
+                        break 'search;
+                    }
+                }
+            }
+            let Some((i, j, point)) = crossing else {
+                return;
+            };
+            let distance = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+            let forward = (i + 1..j).fold(
+                distance(point, self.points[i + 1]) + distance(self.points[j], point),
+                |sum, index| sum + distance(self.points[index], self.points[index + 1]),
+            );
+            let total = (0..count).fold(0.0, |sum, index| {
+                sum + distance(self.points[index], self.points[(index + 1) % count])
+            });
+            let backward = (total - forward).max(0.0);
+            if forward <= backward {
+                self.points[i + 1..=j].fill(point);
+            } else {
+                self.points[..=i].fill(point);
+                self.points[j + 1..count].fill(point);
+            }
+        }
     }
 
     /// Write a closed clockwise outward-offset path, starting at a centre-ray
@@ -1038,6 +1136,112 @@ mod tests {
         path.push((0.0, 0.0));
         invalid.write_outset_path(2.0, 0.0, &mut path);
         assert!(path.is_empty());
+    }
+
+    #[test]
+    fn outset_does_not_loop_on_a_pressed_collapsed_pill() {
+        fn cross(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+            (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+        }
+        for (w, h, radius) in [(48.0, 6.0, 3.0), (120.0, 32.0, 16.0), (240.0, 64.0, 16.0)] {
+            for side in [-1, 1] {
+                for lean in [-1.0, 0.0, 1.0] {
+                    let body = contour(
+                        ContourShape {
+                            depth_x: 1.0,
+                            toward_x: side,
+                            lean_x: lean,
+                            ..ContourShape::REST
+                        },
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        radius,
+                    );
+                    for outset in [2.0, 3.5, 12.0, 15.5] {
+                        let border = body.outset(outset);
+                        let (l, t, r, b) = body.bounds();
+                        let (ol, ot, or, ob) = border.bounds();
+                        assert!(ol <= l && ot <= t && or >= r && ob >= b,
+                            "{w}x{h} side {side} lean {lean} outset {outset}: offset lost body bounds: {l},{t},{r},{b} vs {ol},{ot},{or},{ob}");
+                        assert!(body.points().iter().all(|&(x, y)| border.contains(x, y)),
+                            "{w}x{h} side {side} lean {lean} outset {outset}: offset lost a body vertex");
+                        let points = border.points();
+                        for i in 0..points.len() {
+                            for j in i + 1..points.len() {
+                                if j == i + 1 || (i == 0 && j == points.len() - 1) {
+                                    continue;
+                                }
+                                let (a, b, c, d) = (
+                                    points[i],
+                                    points[(i + 1) % points.len()],
+                                    points[j],
+                                    points[(j + 1) % points.len()],
+                                );
+                                assert!(!(cross(a, b, c) * cross(a, b, d) < -1e-12 && cross(c, d, a) * cross(c, d, b) < -1e-12), "{w}x{h} side {side} lean {lean} outset {outset}: segments {i} and {j} cross");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn outsets_contain_seeded_pills_with_two_axis_pressure_and_lean() {
+        // Deterministic coverage of intermediate dimensions and simultaneous
+        // directions, not only the fully pressed extremes above.
+        fn next(seed: &mut u64) -> f64 {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (*seed >> 11) as f64 / ((1_u64 << 53) as f64)
+        }
+        let mut seed = 429;
+        for _ in 0..512 {
+            let expansion = next(&mut seed);
+            let scale = 1.0 + 0.18 * next(&mut seed);
+            let width = (48.0 + 72.0 * expansion) * scale;
+            let height = (6.0 + 26.0 * expansion) * scale;
+            let outset = 0.1 + 16.0 * next(&mut seed);
+            let shape = ContourShape {
+                depth_x: next(&mut seed),
+                depth_y: next(&mut seed),
+                toward_x: if next(&mut seed) < 0.5 { -1 } else { 1 },
+                toward_y: if next(&mut seed) < 0.5 { -1 } else { 1 },
+                lean_x: 2.0 * next(&mut seed) - 1.0,
+                lean_y: 2.0 * next(&mut seed) - 1.0,
+            };
+            let body = contour(shape, 0.0, 0.0, width, height, height / 2.0);
+            let border = body.outset(outset);
+            assert!(
+                body.points().iter().all(|&(x, y)| border.contains(x, y)),
+                "outset {outset} lost a body vertex for {width}x{height} {shape:?}"
+            );
+            let points = border.points();
+            for i in 0..points.len() {
+                for j in i + 1..points.len() {
+                    if j == i + 1 || (i == 0 && j == points.len() - 1) {
+                        continue;
+                    }
+                    let (a, b, c, d) = (
+                        points[i],
+                        points[(i + 1) % points.len()],
+                        points[j],
+                        points[(j + 1) % points.len()],
+                    );
+                    let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+                        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+                    };
+                    assert!(
+                        !(cross(a, b, c) * cross(a, b, d) < -1e-12
+                            && cross(c, d, a) * cross(c, d, b) < -1e-12),
+                        "outset {outset} crosses for {width}x{height} {shape:?} at {i},{j}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

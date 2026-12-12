@@ -4090,10 +4090,13 @@ mod painted_deformation_tests {
     fn blue_flash_follows_painted_press_and_lean_contours() {
         with_gtk(|| {
             use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
-            for case in 0..5 {
+            for case in 0..6 {
                 let state = recording_state();
+                if case == 5 {
+                    state.expand_t.set(0.0);
+                }
                 let contact = match case {
-                    0 => WindowContact {
+                    0 | 5 => WindowContact {
                         depth_x: 1.0,
                         depth_y: 0.0,
                         toward_x: PRESS_RIGHT,
@@ -4239,8 +4242,16 @@ mod painted_deformation_tests {
                     }
                 }
             }
-            for (ticks, seam) in [(8, false), (24, false), (8, true)] {
+            for (ticks, seam, collapsed) in [
+                (8, false, false),
+                (24, false, false),
+                (8, true, false),
+                (8, false, true),
+            ] {
                 let state = recording_state();
+                if collapsed {
+                    state.expand_t.set(0.0);
+                }
                 if seam {
                     engage_test_seam(&state);
                 }
