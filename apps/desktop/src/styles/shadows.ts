@@ -15,7 +15,8 @@ export const insetRim = {
 
 /**
  * Restrained layered elevation. The light scheme uses neutral ink and a
- * lighter drop than the dark scheme. Both retain the same state geometry.
+ * lighter drop than the dark scheme. The state layers share a structure,
+ * with a slightly softer dark press inset.
  */
 export const premiumSurface = {
   light: {

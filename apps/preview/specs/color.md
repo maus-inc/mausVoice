@@ -27,7 +27,7 @@ The 4-tier surface ladder and silver/ink accent. Light uses silver-white surface
 
 ## Motion
 
-Explicit user choices crossfade through the scoped theme transition. Startup and system changes snap; reduced motion disables the transition.
+Pointer-initiated choices crossfade through the scoped theme transition. Keyboard choices, startup and system changes snap; reduced motion disables the transition.
 
 ## States
 
