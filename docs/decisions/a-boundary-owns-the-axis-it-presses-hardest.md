@@ -77,7 +77,7 @@ was on one platform and not the others.
 
 **Which half of a contact is on the poll clock is the same on all three, and it is
 deliberate.** The *window* half is gated everywhere: GTK queries the X server for the
-window under its probe, Windows walks the root window's children, and macOS calls
+window under its probe, Windows enumerates top-level windows, and macOS calls
 `CGWindowListCopyWindowInfo`, so all three pay a round trip and all three hold their
 window measurement for up to one interval. The window half is therefore up to one
 interval late on every platform, which is why it is the half that answers "did the pill
