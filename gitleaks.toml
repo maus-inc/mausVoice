@@ -54,15 +54,24 @@ useDefault = true
 [[allowlists]]
 description = "Public/non-secret values"
 paths = [
-  # The PR #208 review artifacts quote comment text verbatim. These are the only
-  # files that need the exemption, and they exist only in history, so the
-  # exemption is narrowed to that directory rather than all of reports/.
-  # They are generated from GitHub comment bodies, so a credential-shaped string appears
-  # there whenever someone pasted one into a thread -- which is exactly how a rotated
-  # token keeps showing up in scans of history. Scoped to the directory, because the
-  # property that matters is that the content is quoted rather than authored.
-  # Anchored to the repository root so a nested or suffixed `reports/` is not exempt.
-  '''^reports/pr208/''',
+  # The 13 PR #208 review artifacts quote comment text verbatim. They exist
+  # only in history, so each file is named exactly: a new file under
+  # reports/pr208/ is not exempt, and neither is a credential added to any
+  # other reports/ path. The content is quoted rather than authored, which is
+  # why the historical strings are exempt at all.
+  '''^reports/pr208/all-thread-comments-and-reviews\.md$''',
+  '''^reports/pr208/all-thread-comments\.json$''',
+  '''^reports/pr208/final-review\.md$''',
+  '''^reports/pr208/inline-feedback-dispositions\.json$''',
+  '''^reports/pr208/latest-comments\.json$''',
+  '''^reports/pr208/latest-issue-comments\.json$''',
+  '''^reports/pr208/latest-pull-comments\.json$''',
+  '''^reports/pr208/latest-reviews\.json$''',
+  '''^reports/pr208/maintainer-feedback-dispositions\.json$''',
+  '''^reports/pr208/mediation-roadmap\.md$''',
+  '''^reports/pr208/nitpicks-dispositions\.json$''',
+  '''^reports/pr208/pr208-all-comments\.json$''',
+  '''^reports/pr208/unique-comments\.json$''',
 
   # Redaction test fixtures. These two files construct credential-shaped strings on
   # purpose -- that is what the tests assert against -- and the values are assembled

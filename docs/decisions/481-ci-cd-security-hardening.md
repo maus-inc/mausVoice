@@ -20,7 +20,7 @@ and where that control lives.
 | Untrusted code reaches a write token | Pull request jobs hold `contents: read` only. A repository-wide test fails if a `pull_request` workflow grants any write scope, references `secrets.`, or leaves a checkout token in `.git/config`. |
 | A dependency or action is compromised | Every action is pinned to a commit SHA with a matching version comment, including the `personal-fork-ci/` fallbacks. The pin guard reads both directories. The secret scanner's own version and archive checksum are pinned and independently guarded. |
 | A release is tampered with after the build | The release tag must already point at the dispatch commit or not exist; the publish action names that commit in `target_commitish`; the tap token is separate from the release token; the publish job rebuilds nothing and only moves artifacts it verified. |
-| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. The remaining entries are exact files, shapes, and one root-anchored directory (`reports/pr208/`, the historical review artifacts that quote comment text). The workflow proves detection in both trees on every run. |
+| Secrets leak into logs or history | The scanner no longer exempts `.github/workflows/` or `docs/`. The remaining entries are exact files, shapes, and the 13 exact historical `reports/pr208/` artifact files that quote comment text. The workflow proves detection in both trees on every run. |
 
 ## Decision
 
@@ -60,7 +60,7 @@ directories. `actions/dependency-review-action` is added as a pull-request check
 `gitleaks.toml` exempted `.github/workflows/` and `docs/` wholesale. Those are
 the two places a CI credential is most likely to be pasted, so the scan was
 blind at the boundary it exists to watch. The exemptions are removed, the
-remaining path entries are exact files plus one root-anchored directory (`reports/pr208/`), and two `generic-api-key` false
+remaining path entries are exact files plus the 13 exact historical `reports/pr208/` artifact files, and two `generic-api-key` false
 positives are matched by text rather than by path. Gitleaks is pinned to 8.30.1
 with a pinned archive checksum and an independent version guard. A workflow step
 writes the updater-key fixture into a workflow file and a docs file and requires
