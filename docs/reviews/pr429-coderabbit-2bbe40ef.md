@@ -73,7 +73,7 @@ synthetic numbering. The separate overflow assessments remain incomplete.
 | Do not count a failed cursor read as pointer travel | Fixed locally in source: `tick_long_press` defers both movement and hold arming when `GetCursorPos` fails instead of treating the default point as travel. Source contracts and Windows MSVC cross-target Clippy pass; native failure injection is unverified. |
 | Throttle display enumeration while the pill is parked | **Needs measurement and design:** Windows refreshes topology in the parked contact path to avoid stale seam masks, so caching must retain notification invalidation and a fallback. No native idle-cost measurement was made. |
 | Share the minimum span calculation for the two edge maps | Addressed locally: both held and resting maps use `edge_band_fits`, without changing the minimum-span rule. Shared tests pass (711 unit and four allocation tests). |
-| Use one pass over the capped stack | **Open maintainability improvement:** GTK's two X11 loops use the same query and budget guard, with `take`/`skip` over the same top-first iterator. The split is not a batching boundary; preserve the budget stop if simplified. |
+| Use one pass over the capped stack | Fixed locally: GTK now uses a single top-first capped walk, retaining the first-cover and denied-budget stops. Native window-manager traversal and X-server error injection remain unverified. |
 | The manifest test does not bind captions to recorded states | Addressed locally in part: the manifest test checks the exact caption/index pairs and `record_the_lean` asserts contact at selected indices. It does not independently assert every caption's full semantic claim (including lean growth/decay); that verification gap remains. |
 
 ## Additional overflow assessment

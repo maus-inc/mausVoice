@@ -169,16 +169,6 @@ const INPUT_ONLY: c_int = 2;
 /// the pill round.
 const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
 
-/// How many of the frontmost windows the first pass looks at.
-///
-/// The query runs on the GTK main loop up to ten times a second, and each candidate
-/// it does not reject on shape alone costs a round trip. The window the pill is
-/// meeting is the frontmost one under it, which sits in the last few entries of the
-/// stacking order, so a short pass answers the common frame and the full walk is
-/// reserved for the case where the frontmost windows are all rejected -- the pill
-/// over a window that is itself covered.
-const NEAR_WINDOW_CANDIDATES: usize = 8;
-
 /// The child indices the walk visits, frontmost first.
 ///
 /// `XQueryTree` reports root children in bottom-to-top stacking order, so the
@@ -561,15 +551,9 @@ pub(crate) fn application_window_at(
         // more than `MAX` root children, searched a band the frontmost window is
         // never in.
         //
-        // The walk is split in two because it runs on the GTK main loop up to ten
-        // times a second while the pointer moves, and every candidate that is not
-        // rejected on the cheap geometry costs a round trip for its attributes, a
-        // translate, and a property read. The near pass answers almost every frame:
-        // the window the pill meets is on top, and it is one of the last few entries
-        // of the stacking order. Only when it finds nothing is the rest of the stack
-        // walked -- the pill over a covered window, where the thing it is actually
-        // meeting is further down.
-        for index in top_level_indices(count).take(NEAR_WINDOW_CANDIDATES) {
+        // Stop at the first matching cover or exhausted client-resolution budget.
+        // The same capped, top-first iterator covers both nearby and deeper windows.
+        for index in top_level_indices(count) {
             let frame = *children.add(index as usize);
             if let Some(cover) = search.cover_at(frame) {
                 found = Some(cover);
@@ -577,18 +561,6 @@ pub(crate) fn application_window_at(
             }
             if search.budget.denied() {
                 break;
-            }
-        }
-        if found.is_none() && !search.budget.denied() {
-            for index in top_level_indices(count).skip(NEAR_WINDOW_CANDIDATES) {
-                let frame = *children.add(index as usize);
-                if let Some(cover) = search.cover_at(frame) {
-                    found = Some(cover);
-                    break;
-                }
-                if search.budget.denied() {
-                    break;
-                }
             }
         }
         XFree(children as *mut c_void);
@@ -3022,10 +2994,10 @@ mod client_identity_tests {
             compact_poll
                 .matches("ifsearch.budget.denied(){break;}")
                 .count(),
-            2,
-            "both candidate passes must stop after an inconclusive search"
+            1,
+            "the candidate walk must stop after an inconclusive search"
         );
-        assert!(poll.contains("if found.is_none() && !search.budget.denied()"));
+        assert!(poll.contains("for index in top_level_indices(count)"));
         let marker = source
             .split("unsafe fn has_wm_state(")
             .nth(1)
@@ -3540,7 +3512,7 @@ mod xlib_layout_tests {
 
 #[cfg(test)]
 mod top_level_indices_tests {
-    use super::{top_level_indices, MAX_TOP_LEVEL_WINDOWS, NEAR_WINDOW_CANDIDATES};
+    use super::{top_level_indices, MAX_TOP_LEVEL_WINDOWS};
 
     /// The cap must drop the *bottom* of the stack, not the top. Written as an
     /// explicit expectation because the wrong order still yields the right count,
@@ -3562,21 +3534,5 @@ mod top_level_indices_tests {
     fn a_small_desktop_is_walked_whole_and_front_to_back() {
         assert_eq!(top_level_indices(3).collect::<Vec<_>>(), vec![2, 1, 0]);
         assert_eq!(top_level_indices(0).count(), 0);
-    }
-
-    /// The walk is split into a short first pass and a second pass over the rest.
-    /// Together they have to visit every index exactly once, in the same order the
-    /// single pass did -- a `take`/`skip` pair that overlapped would query a candidate
-    /// twice, and one that left a gap would stop seeing a window that is really there.
-    #[test]
-    fn the_two_passes_visit_every_index_once_in_order() {
-        for count in [0, 1, 3, 8, 9, 40, 64, 200] {
-            let single: Vec<_> = top_level_indices(count).collect();
-            let mut split: Vec<_> = top_level_indices(count)
-                .take(NEAR_WINDOW_CANDIDATES)
-                .collect();
-            split.extend(top_level_indices(count).skip(NEAR_WINDOW_CANDIDATES));
-            assert_eq!(split, single, "count {count}");
-        }
     }
 }
