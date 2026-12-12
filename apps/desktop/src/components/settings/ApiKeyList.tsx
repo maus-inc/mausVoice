@@ -860,22 +860,45 @@ const ApiKeyCardAction = ({
   color?: "error";
   icon: React.ReactNode;
   isEdit?: boolean;
-}) => (
-  <Tooltip title={title}>
-    <span>
-      <IconButton
-        size="small"
-        data-api-key-edit={isEdit || undefined}
-        aria-label={title}
-        color={color}
-        onClick={onClick}
-        disabled={disabled}
-      >
-        {icon}
-      </IconButton>
-    </span>
-  </Tooltip>
-);
+}) => {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip
+      title={title}
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          document.activeElement === buttonRef.current
+        )
+          return;
+        setOpen(false);
+      }}
+    >
+      <span>
+        <IconButton
+          ref={buttonRef}
+          size="small"
+          data-api-key-edit={isEdit || undefined}
+          aria-label={title}
+          color={color}
+          onClick={onClick}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && open) {
+              event.stopPropagation();
+              setOpen(false);
+            }
+          }}
+          disabled={disabled}
+        >
+          {icon}
+        </IconButton>
+      </span>
+    </Tooltip>
+  );
+};
 
 const ApiKeyCardAttentionBadge = ({
   needsAttention,
@@ -915,6 +938,12 @@ const ApiKeyCardAttentionAlert = ({
       py: 0.5,
       boxShadow: "none",
       alignItems: "center",
+      flexWrap: "wrap",
+      "& .MuiAlert-message": {
+        flex: "1 1 120px",
+        minWidth: 0,
+        overflowWrap: "anywhere",
+      },
       "& .MuiAlert-action": {
         pt: 0,
         alignItems: "center",
@@ -998,6 +1027,7 @@ const ApiKeyCard = ({
         sx={{
           alignItems: "flex-start",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           gap: 1,
           width: "100%",
         }}
@@ -1030,7 +1060,7 @@ const ApiKeyCard = ({
             // element looks like the meta region it replaces.
             appearance: "none",
             display: "block",
-            flex: 1,
+            flex: "1 1 180px",
             minWidth: 0,
             m: -1,
             p: 1,
@@ -1067,6 +1097,7 @@ const ApiKeyCard = ({
               direction="row"
               sx={{
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: 0.75,
                 minWidth: 0,
               }}
@@ -1598,7 +1629,7 @@ export const ApiKeyList = ({
             display: "grid",
             gridTemplateColumns: compactCards
               ? "repeat(auto-fit, minmax(min(100%, 340px), 1fr))"
-              : "1fr",
+              : "minmax(0, 1fr)",
             alignItems: "start",
             gap: 1.5,
             width: "100%",

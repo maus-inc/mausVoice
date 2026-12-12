@@ -176,6 +176,7 @@ describe("ApiKeyList", () => {
     act(() => root.unmount());
     useAppStore.setState(INITIAL_APP_STATE, true);
     container.remove();
+    vi.useRealTimers();
   });
 
   const renderList = async (
@@ -199,6 +200,83 @@ describe("ApiKeyList", () => {
     });
     await flush();
   };
+
+  it.each(["Edit key", "Delete key"])(
+    "keeps the %s tooltip visible when the pointer leaves its focused button",
+    async (label) => {
+      seedApiKeys([groqKey]);
+      await renderList();
+      const button = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
+      )!;
+      const wrapper = button.parentElement!;
+      vi.useFakeTimers();
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        button.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      const tooltip = [...document.querySelectorAll('[role="tooltip"]')].find(
+        (node) => node.textContent === label,
+      );
+      expect(tooltip).toBeDefined();
+      act(() => {
+        wrapper.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        wrapper.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(
+        (tooltip?.firstElementChild as HTMLElement | undefined)?.style.opacity,
+      ).toBe("1");
+      const parentKeydown = vi.fn();
+      document.addEventListener("keydown", parentKeydown);
+      act(() =>
+        button.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        ),
+      );
+      expect(parentKeydown).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(button);
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      expect(
+        (tooltip?.firstElementChild as HTMLElement | undefined)?.style.opacity,
+      ).toBe("0");
+      document.removeEventListener("keydown", parentKeydown);
+      act(() => button.blur());
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      act(() =>
+        wrapper.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      const hoveredTooltip = [
+        ...document.querySelectorAll('[role="tooltip"]'),
+      ].find((node) => node.textContent === label);
+      expect(
+        (hoveredTooltip?.firstElementChild as HTMLElement | undefined)?.style
+          .opacity,
+      ).toBe("1");
+      act(() =>
+        wrapper.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      expect(
+        (hoveredTooltip?.firstElementChild as HTMLElement | undefined)?.style
+          .opacity,
+      ).toBe("0");
+    },
+  );
 
   it("creates a transcription key and its model in one write", async () => {
     seedApiKeys([groqKey]);
@@ -805,6 +883,8 @@ describe("ApiKeyList", () => {
     expect(grid).toBeDefined();
     expect(getComputedStyle(grid!).display).toBe("grid");
     expect(getComputedStyle(grid!).gridTemplateColumns).toContain("auto-fit");
+    expect(getComputedStyle(region).flexBasis).toBe("180px");
+    expect(getComputedStyle(region.parentElement!).flexWrap).toBe("wrap");
     const name = [...region.querySelectorAll<HTMLElement>("p")].find(
       (element) => element.textContent === longName,
     );
@@ -812,6 +892,26 @@ describe("ApiKeyList", () => {
     expect(getComputedStyle(name!).overflowWrap).toBe("anywhere");
     expect(getComputedStyle(name!).minWidth).toBe("0px");
     expect(testButton().closest("[aria-pressed]")).toBeNull();
+  });
+
+  it("allows the single-column grid and attention message to shrink and wrap", async () => {
+    seedApiKeys([
+      {
+        ...groqKey,
+        keyFull: null,
+        credentialStatus: "needs_reentry",
+        credentialIssue: "legacy_encryption",
+      },
+    ]);
+    await renderList("transcription", "key-groq");
+    const region = metaButton("Groq key");
+    const card = region.closest(".MuiPaper-root")!;
+    const grid = card.parentElement!;
+    expect(getComputedStyle(grid).gridTemplateColumns).toBe("minmax(0, 1fr)");
+    const alert = card.querySelector('[role="alert"]')!;
+    const message = alert.querySelector(".MuiAlert-message")!;
+    expect(getComputedStyle(alert).flexWrap).toBe("wrap");
+    expect(getComputedStyle(message).flexBasis).toBe("120px");
   });
 
   it("exposes selection state on the selection region via aria-pressed", async () => {

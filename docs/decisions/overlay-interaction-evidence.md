@@ -1709,3 +1709,23 @@ caption OCR checks. Its sampled frames, caption strip and state stills were
 inspected; a different row's tooltip appears briefly as the pointer crosses it.
 Other summary rows share this component but were not individually rechecked for
 mixed input. Native Tauri and screen-reader announcements remain untested.
+
+## API key card focus help and narrow layout
+
+In the Chromium desktop preview, both Edit key and Delete key lost their tooltip
+when the pointer left a still-focused button. The focused tooltip now stays open;
+Escape closes it without dismissing the surrounding dialog, and pointer-only
+hover still closes on departure. Component tests failed before each fix and
+pass afterward. Eight before/after cases cover both buttons, verified light and
+dark themes, and 360 × 380 and 800 × 600; see [images](../assets/437-key-tooltip-focus/).
+
+Those images exposed a separate narrow-card failure: the card exceeded its
+scrolling content, the name collapsed to roughly 10 px, and the repair alert's
+message became a column of characters. The single-column grid can now shrink,
+and the card header and repair alert wrap. Four preview cases checked card and
+content bounds, name and alert message widths, and hit targets for Edit, Delete
+and Re-enter key. At 360 × 380 the content width changed from 336 px of scroll
+width in a 294 px viewport to 294 px; the name grew from about 10 px to 157 px.
+[Before and after images](../assets/437-key-narrow/) show these cases. The
+preview uses seeded credential state, not a real key or native persistence. GIF
+capture, native Tauri and screen-reader verification are still outstanding.
