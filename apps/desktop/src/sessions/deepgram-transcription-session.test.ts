@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sockets = vi.hoisted(() => [] as MockSocket[]);
+const logger = vi.hoisted(() => ({
+  error: vi.fn(),
+  verbose: vi.fn(),
+  warning: vi.fn(),
+}));
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
@@ -45,11 +50,7 @@ vi.mock("../utils/deepgram.utils", () => ({
   buildDeepgramWebSocketUrl: () => "wss://deepgram.example.test",
 }));
 vi.mock("../utils/log.utils", () => ({
-  getLogger: () => ({
-    error: vi.fn(),
-    verbose: vi.fn(),
-    warning: vi.fn(),
-  }),
+  getLogger: () => logger,
   redactQueryParamValues: (value: string) => value,
 }));
 vi.mock("../utils/prompt.utils", () => ({
@@ -175,6 +176,25 @@ describe("Deepgram rejection after startup has settled", () => {
       data: JSON.stringify({ type: "Error", message }),
     } as MessageEvent);
   };
+
+  it("does not log raw provider transcript events", async () => {
+    logger.verbose.mockClear();
+    const { session, socket } = await startLiveSession();
+    const transcript = "private transcript phrase";
+
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: true,
+        channel: { alternatives: [{ transcript }] },
+      }),
+    } as MessageEvent);
+
+    const logged = JSON.stringify(logger.verbose.mock.calls);
+    expect(logged).not.toContain(transcript);
+    expect(logged).toContain("Final transcript received, length:");
+    session.cleanup();
+  });
 
   it("surfaces the rejection as a failed finalization instead of a warning-free empty result", async () => {
     const { session, socket } = await startLiveSession();

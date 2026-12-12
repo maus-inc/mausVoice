@@ -155,7 +155,7 @@ export const startAssemblyAIStreaming = async (
       const error = new Error(
         describeProviderError(data, "AssemblyAI rejected the session"),
       );
-      getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
+      getLogger().error(`[${LOGGER_PREFIX}] Error event received`, data.type);
       if (!settler.settled) {
         settler.rejectStartup(error);
         return;

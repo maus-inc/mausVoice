@@ -462,7 +462,10 @@ const startElevenLabsStreaming = async (
     };
 
     const handleProviderError = (data: ElevenLabsMessage) => {
-      getLogger().error("[ElevenLabs WebSocket] Error from server:", data);
+      getLogger().error(
+        "[ElevenLabs WebSocket] Provider error event received",
+        getMessageType(data),
+      );
       const error = new Error(
         describeProviderError(data, "ElevenLabs rejected the session"),
       );
@@ -492,10 +495,10 @@ const startElevenLabsStreaming = async (
 
     const handleMessageData = (data: ElevenLabsMessage) => {
       const messageType = getMessageType(data);
+      // Transcript events carry dictated text; keep logs to event names only.
       getLogger().verbose(
         "[ElevenLabs WebSocket] Received message:",
         messageType,
-        data,
       );
 
       switch (messageType) {
@@ -506,7 +509,7 @@ const startElevenLabsStreaming = async (
           transcriptState.setPartial(data.text || "");
           return;
         case "session_started":
-          getLogger().verbose("[ElevenLabs WebSocket] Session started:", data);
+          getLogger().verbose("[ElevenLabs WebSocket] Session started");
           flushPendingSamples(false);
           settler.resolveStartup();
           return;

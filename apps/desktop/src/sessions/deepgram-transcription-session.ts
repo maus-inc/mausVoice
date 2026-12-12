@@ -179,7 +179,7 @@ const startDeepgramStreaming = async (
       message?: unknown;
       error?: unknown;
     }): void => {
-      getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
+      getLogger().error(`[${LOGGER_PREFIX}] Error event received`, "Error");
       if (!settler.settled) {
         settler.rejectStartup(
           new Error("Deepgram rejected the streaming session"),
@@ -206,15 +206,13 @@ const startDeepgramStreaming = async (
           message?: unknown;
           error?: unknown;
         };
-        getLogger().verbose(
-          `[${LOGGER_PREFIX}] Received message:`,
-          data.type,
-          data,
-        );
+        // Provider Results contain dictated text. Log the event type only; the
+        // shared log redactor does not treat transcript fields as secrets.
+        getLogger().verbose(`[${LOGGER_PREFIX}] Received message:`, data.type);
         if (data.type === "Results") {
           handleResultsMessage(data);
         } else if (data.type === "Metadata") {
-          getLogger().verbose(`[${LOGGER_PREFIX}] Metadata received:`, data);
+          getLogger().verbose(`[${LOGGER_PREFIX}] Metadata received`);
           if (isFinalized) bookkeeper.complete("confirmed");
         } else if (data.type === "Error" || data.error) {
           handleServerError(data);
