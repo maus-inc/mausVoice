@@ -339,7 +339,7 @@ it("guards invite pairing against duplicate submission and permits retry", async
     expect(input.disabled).toBe(false);
     expect(button.getAttribute("aria-disabled")).toBeNull();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
-      "Could not pair. Check the invite and receiver, then try again.",
+      "Pairing did not finish. Check trusted devices, the invite and receiver before retrying.",
     );
     expect(dialog.textContent).not.toContain("pairing failed");
     expect(getAppState().snackbarCounter).toBe(notificationsBeforeFailure);

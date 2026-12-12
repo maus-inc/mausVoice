@@ -1526,3 +1526,23 @@ OCR and click-position validation; its sampled frames and final still were
 inspected. These fixtures do not prove native persistence, recovery from a
 partially completed rename, actual device communication, or screen-reader output.
 Other global notifications can still overlap dialogs.
+
+### Pairing may finish only partly
+
+The invite failure message initially said that pairing failed and suggested a
+retry. Tracing the real action showed a narrower truth: the native pairing
+command can return a device, the renderer can register it, and the subsequent
+preferred-target write can still reject. The message now says pairing did not
+finish and asks the user to check trusted devices before retrying. A component
+assertion failed against the previous copy. An action-level test uses the real
+write lease and store with a mocked native result and failed preference write;
+it observes the registered receiver despite rejection. It does not prove the
+native database or either machine's actual state.
+
+The updated [screenshots and preview recording](../assets/437-invite-error/)
+show the revised guidance after an invalid synthetic invite, not that partial
+native outcome. Chromium verified the selected scheme and Pair hit target in
+both themes at 360 × 380 and 800 × 600; the short dark and wider light images
+were visually inspected. The refreshed recording passed capture validation and
+its sampled frames, subtitle strip and error still were inspected. No actual
+receiver or durable pairing was used.

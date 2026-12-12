@@ -496,7 +496,7 @@ const ImportInviteDialog = ({
           />
           {pairingError && (
             <Alert ref={feedbackRef} severity="error">
-              <FormattedMessage defaultMessage="Could not pair. Check the invite and receiver, then try again." />
+              <FormattedMessage defaultMessage="Pairing did not finish. Check trusted devices, the invite and receiver before retrying." />
             </Alert>
           )}
         </Stack>

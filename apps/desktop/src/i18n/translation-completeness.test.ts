@@ -264,7 +264,7 @@ describe("i18n catalogs", () => {
     (locale) => {
       const locales = loadLocales();
       for (const key of [
-        "could_not_pair_check_the_invite_and_receiver_then_try_again",
+        "pairing_did_not_finish_check_trusted_devices_the_invite_and",
         "could_not_finish_saving_check_your_trusted_devices_before_tr",
       ]) {
         expect(locales[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy();
