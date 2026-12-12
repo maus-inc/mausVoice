@@ -126,6 +126,47 @@ describe("theme mode configuration", () => {
     expect(values.has(THEME_MODE_STORAGE_KEY)).toBe(false);
   });
 
+  it.each([
+    ["invalid", "dark", "dark"],
+    ["invalid", "invalid", "system"],
+    ["light", "dark", "light"],
+  ])(
+    "keeps bootstrap and MUI aligned for current %s and legacy %s",
+    (current, legacy, expected) => {
+      const values = new Map([
+        [THEME_MODE_STORAGE_KEY, current],
+        ["mode", legacy],
+      ]);
+      const storageWindow = {
+        localStorage: { getItem: (key: string) => values.get(key) ?? null },
+      } as unknown as Window;
+      const manager = guardedThemeStorageManager({
+        key: THEME_MODE_STORAGE_KEY,
+        storageWindow,
+      });
+      const hydrated = manager.get("system");
+      const { appliedScheme } = runBootstrap({
+        storedMode: current,
+        fallbackMode: legacy,
+        systemDark: false,
+      });
+      expect(hydrated).toBe(expected);
+      expect(appliedScheme).toBe(expected === "system" ? "light" : expected);
+      expect(values.get(THEME_MODE_STORAGE_KEY)).toBe(current);
+    },
+  );
+
+  it("preserves non-mode MUI storage values", () => {
+    const storageWindow = {
+      localStorage: { getItem: () => "custom-scheme" },
+    } as unknown as Window;
+    const manager = guardedThemeStorageManager({
+      key: "mui-color-scheme",
+      storageWindow,
+    });
+    expect(manager.get("default")).toBe("custom-scheme");
+  });
+
   it("keeps the current MUI mode when both storage keys exist", () => {
     const { appliedScheme, storage } = runBootstrap({
       storedMode: "dark",

@@ -13,9 +13,11 @@ import {
   accent,
   chalkSolid,
   darkInk,
+  darkSwitchThumbInk,
   highlight,
   ink,
   inkSolid,
+  lightSecondary,
   onDark,
   surfaces,
   text,
@@ -117,11 +119,12 @@ export const guardedThemeStorageManager: StorageManager = ({
       if (!storage) return defaultValue;
       try {
         const value = storage.getItem(key);
-        if (value != null) return value;
-        if (key === THEME_MODE_STORAGE_KEY) {
-          return storage.getItem(legacyModeStorageKey) ?? defaultValue;
-        }
-        return defaultValue;
+        if (key !== THEME_MODE_STORAGE_KEY) return value ?? defaultValue;
+        const isMode = (mode: string | null): boolean =>
+          mode === "light" || mode === "dark" || mode === "system";
+        if (isMode(value)) return value;
+        const legacy = storage.getItem(legacyModeStorageKey);
+        return isMode(legacy) ? legacy : defaultValue;
       } catch {
         return defaultValue;
       }
@@ -178,7 +181,7 @@ export const theme = createTheme({
     light: {
       palette: {
         primary: { main: inkSolid.base },
-        secondary: { main: "#4A443C" },
+        secondary: { main: lightSecondary },
         text: text.light,
         divider: ink(0.08),
 
@@ -583,7 +586,7 @@ export const theme = createTheme({
           },
           ...theme.applyStyles("dark", {
             "&.Mui-checked:not(.Mui-disabled)": {
-              color: inkSolid.base,
+              color: darkSwitchThumbInk,
               "& + .MuiSwitch-track": {
                 backgroundColor: chalkSolid.base,
                 opacity: 1,
