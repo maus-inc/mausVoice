@@ -1928,13 +1928,17 @@ describe("PR28 fork-workflow secret isolation", () => {
       source.integrationWorkflow,
       "GROQ_API_KEY",
     );
+    // The secret-free job runs on every event, including a fork pull request,
+    // so it has no job-level guard. The credentialed job is the only one with
+    // an `if:`, and it must keep the main-branch gate in addition to the fork
+    // guard checked above.
+    const secretFreeJob = source.integrationWorkflow.split(
+      "integration-tests-credentialed:",
+    )[0];
+    assert.doesNotMatch(secretFreeJob, /^\s{4}if:/m);
     assert.match(
       source.integrationWorkflow,
-      // The condition is the contract, not the YAML scalar style. A block scalar
-      // and a single-line `if:` express the same guard, and the fixtures above
-      // already accept both. `${{ }}` is GitHub's own expression delimiter and
-      // does not change the condition, so it is accepted too.
-      /if:\s*(?:\|\s*)?(?:\$\{\{\s*)?github\.event_name == 'push' \|\|\s*\(github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)\s*(?:\}\})?/,
+      /github\.ref == 'refs\/heads\/main'/,
     );
   });
 });
