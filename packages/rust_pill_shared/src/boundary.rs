@@ -105,25 +105,24 @@ pub(crate) fn free_axis(depth: f64) -> f64 {
     }
 }
 
-/// Which end of an axis anchors the body, given how hard that axis is pressed.
+/// Position a squeezed axis without abruptly moving an existing cross-axis bulge.
 ///
-/// A contact reports its side from the moment it is detected, but the shape only
-/// starts to give way at [`approach_at_touch`]. Between the two an axis is *named*
-/// and not *pressed*: it contributes no squeeze, so on that axis the body is only
-/// growing -- the bulge the other axis pushes into the free room -- and centring that
-/// growth is the only answer that does not move a body nothing is pressing. Anchoring
-/// it on the named side moved one end by half the bulge for a press that had not
-/// happened yet.
-///
-/// Read from the *press* rather than the scale so the answer joins the geometry it
-/// describes: `engaged_depths` already zeroes both depths for a reduced-motion frame,
-/// and this returns the unnamed answer there for the same reason.
-fn anchor_toward(toward: i8, press: f64) -> i8 {
-    if press > 0.0 {
-        toward
-    } else {
-        0
-    }
+/// The squeeze is anchored at the far edge even for a small press. The bulge is
+/// centred while this axis is free, then its anchor transitions with engagement.
+/// Treating the whole rectangle as anchored as soon as `press > 0` jumps the
+/// existing bulge by half its size. Derive the effective squeeze from the clamped
+/// body extent so the far edge remains anchored even for sub-pixel layouts.
+fn body_axis_origin(
+    origin: f64,
+    extent: f64,
+    body: f64,
+    bulge: f64,
+    press: f64,
+    toward: i8,
+) -> f64 {
+    let squeeze = extent + bulge - body;
+    let centre = origin + (extent - body) / 2.0;
+    centre + f64::from(toward.signum()) * (bulge * press - squeeze) / 2.0
 }
 
 /// How often a renderer re-reads the application window.
@@ -2587,10 +2586,11 @@ impl PillTransform {
     /// The pill's body rectangle for this frame, in the layout's coordinates.
     ///
     /// Every renderer draws the body from this, so the shape decision is made once
-    /// rather than three times. The axis that met an edge compresses, anchored on the
-    /// far edge so only the side that met the window moves -- anchoring at the centre
-    /// moved both ends and cancelled the asymmetry, which measured as identical frames
-    /// for a left press and a right press. The perpendicular axis grows, because
+    /// rather than three times. The squeeze on an axis that met an edge is anchored
+    /// on the far edge, so left and right presses remain asymmetric. A bulge already
+    /// present from the other axis transitions smoothly from centred to that anchor;
+    /// its remaining growth can extend past the laid-out far edge during the handover.
+    /// The perpendicular axis grows, because
     /// material pushed out of the dent has to go somewhere. At rest the laid-out rect
     /// comes back unchanged, which is what keeps an idle pill pixel-exact.
     pub fn body_rect(&self, rx: f64, ry: f64, pill_w: f64, pill_h: f64) -> (f64, f64, f64, f64) {
@@ -2643,29 +2643,10 @@ impl PillTransform {
         // floor can never exceed it, so the panic arm is unreachable.
         let bw = (w * (1.0 - squeeze_x + bulge_x)).clamp(1.0, (w * 1.25).max(1.0));
         let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, (h * 1.25).max(1.0));
-        // A named side keeps the far end where the layout put it; an unnamed axis
-        // grows about the centre, which is symmetric by nature.
-        //
-        // The name only governs an axis that is actually being *squeezed*. A contact
-        // names a side as soon as it is detected -- well below the touch line -- so a
-        // shallow approach on one axis names it while contributing no press
-        // engagement at all. That axis then has no squeeze of its own (`squeeze_*` is
-        // zero) and is only the axis the *other* one bulges into, and anchoring that
-        // bulge on a side moved the body by half of it without anything pressing that
-        // way. Measured: a full horizontal press gives a 32 px pill a centred 2.24 px
-        // vertical bulge, and adding a 0.04 top contact -- an approach, `press_y` is
-        // still 0 -- moved the body's top edge 1.12 px upward. The side is a fact
-        // about the press, so it is read from the press.
-        let x = match anchor_toward(self.toward_x, dx) {
-            t if t > 0 => rx,
-            t if t < 0 => rx + (w - bw),
-            _ => rx - (bw - w) / 2.0,
-        };
-        let y = match anchor_toward(self.toward_y, dy) {
-            t if t > 0 => ry,
-            t if t < 0 => ry + (h - bh),
-            _ => ry - (bh - h) / 2.0,
-        };
+        // The squeeze holds its far edge; a perpendicular bulge starts centred
+        // and transitions towards that anchor as this axis itself engages.
+        let x = body_axis_origin(rx, w, bw, w * bulge_x, dx, self.toward_x);
+        let y = body_axis_origin(ry, h, bh, h * bulge_y, dy, self.toward_y);
         // The monitor seam is centred on the pill by its nature, so it is applied
         // last, about the centre of the laid-out rect. Composing both geometries
         // here rather than nesting transforms in each renderer is what lets the body
@@ -5019,6 +5000,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn second_axis_position_joins_continuously_from_both_directions() {
+        let touch = approach_at_touch();
+        let next = touch + (1.0 - touch) * 0.000_001;
+        for side in [PRESS_LEFT, PRESS_RIGHT] {
+            let body = |depth_x| {
+                pill_transform(
+                    (1.0, 1.0),
+                    WindowContact {
+                        depth_x,
+                        depth_y: 1.0,
+                        toward_x: side,
+                        toward_y: PRESS_BOTTOM,
+                    }
+                    .influence(),
+                )
+                .body_rect(40.0, 5.0, 120.0, 32.0)
+            };
+            let before = body(touch);
+            let after = body(next);
+            assert!(
+                (after.0 - before.0).abs() < 0.001,
+                "x side {side}: {before:?} -> {after:?}"
+            );
+            assert!((after.0 + after.2 - before.0 - before.2).abs() < 0.001);
+        }
+        for side in [PRESS_TOP, PRESS_BOTTOM] {
+            let body = |depth_y| {
+                pill_transform(
+                    (1.0, 1.0),
+                    WindowContact {
+                        depth_x: 1.0,
+                        depth_y,
+                        toward_x: PRESS_RIGHT,
+                        toward_y: side,
+                    }
+                    .influence(),
+                )
+                .body_rect(40.0, 5.0, 120.0, 32.0)
+            };
+            let before = body(touch);
+            let after = body(next);
+            assert!(
+                (after.1 - before.1).abs() < 0.001,
+                "y side {side}: {before:?} -> {after:?}"
+            );
+            assert!((after.1 + after.3 - before.1 - before.3).abs() < 0.001);
+        }
+    }
+
     /// A side that only carries a cue must not anchor the bulge the other axis grows.
     ///
     /// A contact names its side as soon as it is detected, but `press_engagement` holds
@@ -5089,9 +5120,11 @@ mod tests {
             h > 32.0,
             "the vertical axis still bulges into the free horizontal room"
         );
-        assert_eq!(
-            y, 5.0,
-            "a pressed top side still keeps the far edge where the layout put it"
+        let bulge = 32.0 * WINDOW_STRETCH * pressing.press_x * free_axis(pressing.press_y);
+        let expected_y = 5.0 - bulge * (1.0 - pressing.press_y) / 2.0;
+        assert!(
+            (y - expected_y).abs() < 1e-9,
+            "the squeezed edge stays anchored while the remaining bulge transitions"
         );
     }
 
