@@ -673,14 +673,49 @@ impl DragController {
                 // `rest_point` again rather than adding `correction` back by hand: a
                 // capped glide can cross into a different edge's transition, and the
                 // map is the answer, not the delta it happened to apply this time.
-                let raw_target = (self.settle_x + glide.0, self.settle_y + glide.1);
-                let mapped = rest_point(
-                    raw_target.0,
-                    raw_target.1,
-                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
-                    frame.edge_work,
-                );
-                let clamped = frame.bounds.clamp_point(mapped.0, mapped.1);
+                let map_target = |fraction: f64| {
+                    let raw = (
+                        self.settle_x + glide.0 * fraction,
+                        self.settle_y + glide.1 * fraction,
+                    );
+                    let mapped = rest_point(
+                        raw.0,
+                        raw.1,
+                        (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+                        frame.edge_work,
+                    );
+                    (raw, frame.bounds.clamp_point(mapped.0, mapped.1))
+                };
+                let (mut raw_target, mut clamped) = map_target(1.0);
+                if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y) > SETTLE_MAX_GLIDE {
+                    // Mapping a shortened glide can introduce a *new* edge
+                    // correction. Search for a raw point whose mapped destination
+                    // is within the cap, rather than scaling the mandatory resting
+                    // gap. Keep only tested feasible candidates: no monotonicity of
+                    // the combined distance is needed to preserve the cap.
+                    let (mut low, mut high) = (0.0, 1.0);
+                    (raw_target, clamped) = map_target(low);
+                    if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y)
+                        <= SETTLE_MAX_GLIDE
+                    {
+                        for _ in 0..48 {
+                            let middle = (low + high) / 2.0;
+                            let candidate = map_target(middle);
+                            if (candidate.1 .0 - self.settle_x)
+                                .hypot(candidate.1 .1 - self.settle_y)
+                                <= SETTLE_MAX_GLIDE
+                            {
+                                low = middle;
+                                (raw_target, clamped) = candidate;
+                            } else {
+                                high = middle;
+                            }
+                        }
+                    }
+                    // When even the zero-glide correction exceeds the cap, a
+                    // changed work area makes both constraints impossible; keep
+                    // the hard clamp and resting gap instead of parking outside it.
+                }
                 self.settle_target = Some(clamped);
                 self.settle_raw_target = Some(raw_target);
                 self.settle_geometry = Some(geometry);
@@ -1338,6 +1373,107 @@ mod tests {
                         }
                     }
                     assert!(finished, "edge settle timed out at {hz}Hz");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn late_pointer_sample_cannot_push_final_settle_target_past_the_cap() {
+        let mut drag = DragController::new();
+        drag.begin_drag_without_origin(0.0, 0.0, 0.0);
+        let release_x = 11.065_912_562_760_492;
+        let raw_glide_x = 12.000_1 - release_x;
+        let velocity_x =
+            2000.0 * raw_glide_x / (160.0_f64.powi(2) - raw_glide_x * raw_glide_x).sqrt();
+        drag.push_sample(release_x - velocity_x * 0.1, 300.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.09);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 1000.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1000.0, 1000.0));
+        let displayed = drag.advance(&frame);
+        // Motion arrived after the last held frame and before release.
+        drag.push_sample(release_x, 500.0, 0.1);
+        drag.end_drag(0.1);
+        frame.held = false;
+        frame.now = 0.11;
+        drag.advance(&frame);
+        let target = drag.settle_target.expect("fling must still settle");
+        let travelled = (target.0 - displayed.x).hypot(target.1 - displayed.y);
+        assert!(
+            travelled <= 160.0 + 1e-9,
+            "final target travelled {travelled}"
+        );
+        assert!(target.0 >= crate::edge::EDGE_REST_GAP);
+    }
+
+    #[test]
+    fn a_new_work_area_keeps_the_hard_constraint_when_the_cap_is_impossible() {
+        let mut drag = DragController::new();
+        drag.begin_drag_without_origin(0.0, 0.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 1000.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1000.0, 1000.0));
+        drag.advance(&frame);
+        drag.end_drag(0.0);
+        frame.bounds.min_x = 300.0;
+        frame.held = false;
+        frame.now = FRAME_DT;
+        drag.advance(&frame);
+        let target = drag
+            .settle_target
+            .expect("changed geometry must select a target");
+        assert_eq!(target.0, 300.0 + crate::edge::EDGE_REST_GAP);
+    }
+
+    #[test]
+    fn tangential_fling_targets_stay_within_the_release_cap_at_each_edge() {
+        let bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 1000.0,
+        };
+        for edge in 0..4 {
+            for distance in [0.0, 2.0, 6.0, 10.0, 11.9] {
+                for sideways in [-200.0, -20.0, 0.0, 20.0, 200.0] {
+                    for direction in [-1.0, 1.0] {
+                        let transform = |normal: f64, tangent: f64| match edge {
+                            0 => (normal, tangent),
+                            1 => (1000.0 - normal, tangent),
+                            2 => (tangent, normal),
+                            _ => (tangent, 1000.0 - normal),
+                        };
+                        let mut drag = DragController::new();
+                        drag.begin_drag_without_origin(0.0, 0.0, 0.0);
+                        let previous =
+                            transform(distance - sideways * 0.01, 500.0 - direction * 40.0);
+                        let release = transform(distance, 500.0);
+                        let mut frame = held_frame(previous.0, previous.1, 0.0);
+                        frame.bounds = bounds;
+                        frame.edge_work = Some(EdgeWork::all(1000.0, 1000.0));
+                        drag.advance(&frame);
+                        frame.pointer_x = release.0;
+                        frame.pointer_y = release.1;
+                        frame.now = 0.01;
+                        let shown = drag.advance(&frame);
+                        drag.end_drag(frame.now);
+                        frame.held = false;
+                        frame.now += FRAME_DT;
+                        drag.advance(&frame);
+                        let target = drag.settle_target.expect("fast fling must still settle");
+                        let travelled = (target.0 - shown.x).hypot(target.1 - shown.y);
+                        assert!(travelled <= 160.0 + 1e-8, "edge {edge}, distance {distance}, sideways {sideways}, direction {direction}: {travelled}");
+                    }
                 }
             }
         }

@@ -162,6 +162,25 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
 }
 
 #[test]
+fn capped_late_sample_settle_allocates_nothing() {
+    let mut drag = DragController::new();
+    let release_x = 11.065_912_562_760_492;
+    let raw_glide_x = 12.000_1 - release_x;
+    let velocity_x = 2000.0 * raw_glide_x / (160.0_f64.powi(2) - raw_glide_x * raw_glide_x).sqrt();
+    drag.begin_drag_without_origin(0.0, 0.0, 0.0);
+    drag.push_sample(release_x - velocity_x * 0.1, 300.0, 0.0);
+    drag.advance(&frame(0.0, 500.0, 0.09, true));
+    drag.push_sample(release_x, 500.0, 0.1);
+    drag.end_drag(0.1);
+    let mut phase = DragPhase::Idle;
+    let allocations = allocations_during(|| {
+        phase = drag.advance(&frame(release_x, 500.0, 0.11, false)).phase;
+    });
+    assert_eq!(phase, DragPhase::Settling);
+    assert_eq!(allocations, 0, "capped settle target allocated");
+}
+
+#[test]
 fn an_edge_band_regrab_advances_without_allocating() {
     let mut drag = DragController::new();
     drag.begin_drag(0.0, 0.0, 8.0, 500.0, 0.0);
