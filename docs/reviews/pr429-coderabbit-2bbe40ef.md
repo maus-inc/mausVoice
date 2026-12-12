@@ -168,3 +168,13 @@ if applicable, revoke or rotate them through the provider. Historical removal or
 is not evidence of revocation. The outgoing-only scan under the updated base policy
 also reports the five public GitHub App client IDs above; the trusted history gate
 therefore remains red. Other historical findings remain to be individually assessed.
+
+The base subsequently advanced to `a531e99e8a24aa6ce9e1098811d5747ebe127017`;
+merge `03105385` incorporates it. Its stronger path-filter guard exposed missing
+pull-request trigger entries for the review, recording and macOS contract suites;
+`4d289756` restores the matching entries. CI-script tests passed 945/945 and both
+workflow trigger lists were independently compared for parity. The 54 locked skills
+also verified. Using this newer base's tightened Gitleaks policy and baseline, the
+full branch-history scan at `4d289756` still returned 111 findings; it did not clear
+the credential-owner or other private-adjudication follow-ups above. These are local
+checks, not final-head CI or a completed review of the current push.
