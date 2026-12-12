@@ -2,6 +2,8 @@ name: Test Docs
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "apps/docs/**"
       - "index.html"
@@ -33,18 +35,44 @@ on:
       - ".github/workflows/release.yml"
       - "pnpm-lock.yaml"
       - ".github/workflows/test-docs.yml"
+  # No branches filter: this repo stacks PRs onto feature branches, so a
+  # main-targeted filter would skip exactly the changes that need checking.
+  pull_request:
+    paths:
+      - "apps/docs/**"
+      - "index.html"
+      - "marketing/**"
+      - "docs/assets/**"
+      - "sitemap.xml"
+      - "robots.txt"
+      - "llms.txt"
+      - "setup-toolchain.sh"
+      - "scripts/ci/pr28-contracts.test.mjs"
+      - "scripts/ci/pr37-contracts.test.mjs"
+      - "scripts/ci/release-shell-contracts.test.mjs"
+      - "scripts/ci/generate-release-body.mjs"
+      - "scripts/ci/build-updater-manifest.mjs"
+      - "scripts/ci/path-walk.mjs"
+      - "scripts/ci/path-walk.test.mjs"
+      - "scripts/ci/updater-manifest.test.mjs"
+      - "scripts/ci/build-changelog.mjs"
+      - "scripts/ci/build-changelog.test.mjs"
+      - "packages/**"
+      - "apps/desktop/**"
+      - ".github/workflows/test-desktop-integration.yml"
+      - ".github/workflows/release.yml"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/test-docs.yml"
   workflow_dispatch:
 
 permissions: {}
 
 # trigger-manual: true
 
-# This workflow runs on branch pushes and on manual requests, not PR events.
-# An earlier version of this comment was shared verbatim with four workflows whose
-# `on:` blocks declare no `workflow_dispatch`, so it told their readers they could
-# trigger a run by hand -- which they could not. Corrected here and there separately
-# because the two facts are genuinely different: one shared sentence could not be
-# right for both, and making it right for one made it wrong for the other.
+# This workflow runs on pull requests, on pushes to `main`, and on manual requests.
+# The push trigger is scoped to `main` so an internal branch push and its pull request
+# do not run the same jobs twice. The Pages deployment below still requires a push to
+# `main`, so a pull request can build the docs but can never publish them.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -56,10 +84,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
       - name: Setup Node
@@ -142,7 +171,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write
       pages: write
       id-token: write
     environment:
