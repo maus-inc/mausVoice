@@ -5,10 +5,12 @@ import type { DailyWordActivity } from "../types/home.types";
 import { dateFromLocalDateKey, toLocalDateKey } from "../utils/date.utils";
 import { toLocalUser } from "../repos/user.repo";
 import { toLocalTranscription } from "../repos/transcription.repo";
+import { BACKUP_PROGRESS_EVENT } from "../repos/backup.repo";
 import { toLocalPreferences } from "../repos/preferences.repo";
 import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { PreviewOperationError } from "./PreviewOperationError";
+import { emit } from "./tauri/event";
 import {
   EMPTY_PREVIEW_DATA,
   createPreviewScenario,
@@ -505,11 +507,59 @@ const NULL_GUARDED_API_KEY_FIELDS = [
   "includeV1Path",
 ] as const;
 
+const PREVIEW_BACKUP_ARCHIVE_PATH =
+  "/Users/preview/Documents/mausVoice-backup.mvbackup";
+const PREVIEW_BACKUP_PHRASE = "preview archive phrase";
+const PREVIEW_BACKUP_COUNTS = {
+  transcriptions: 128,
+  recordings: 126,
+  missingRecordings: 2,
+  dictionaryTerms: 34,
+  tones: 6,
+  apiKeys: 3,
+  conversations: 12,
+  chatMessages: 48,
+  pairedDevices: 1,
+  appTargets: 5,
+  hotkeys: 8,
+  dailyActivityDays: 21,
+};
+const PREVIEW_BACKUP_INCLUDED = {
+  database: true,
+  frontend: true,
+  recordings: true,
+  assets: true,
+  models: true,
+  credentials: true,
+};
+const PREVIEW_BACKUP_CREATE_STAGES = [
+  ["preparing", 0, 320],
+  ["database", 12, 320],
+  ["recordings", 38, 320],
+  ["assets", 58, 320],
+  ["models", 74, 320],
+  ["credentials", 86, 320],
+  ["encrypting", 94, 320],
+  ["verifying", 100, 320],
+] as const;
+const PREVIEW_BACKUP_INSPECT_STAGES = [
+  ["decrypting", 40, 250],
+  ["decrypting", 100, 350],
+  ["validating", 100, 250],
+] as const;
+const PREVIEW_BACKUP_RESTORE_STAGES = [
+  ["restoring", 0, 700],
+  ["restoring", 35, 700],
+  ["restoring", 70, 700],
+  ["restoring", 100, 700],
+] as const;
+
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
     createPreviewScenario("populated").data,
   );
   private scenario: PreviewScenarioId = "populated";
+  private backupCancelled = false;
 
   reset(scenario: PreviewScenarioId): void {
     const snapshot = createPreviewScenario(scenario);
@@ -758,6 +808,8 @@ class PreviewRuntime {
         return this.listDailyActivity(args);
       case "voquill":
         return this.dispatchVoquillMigration(command);
+      case "backup":
+        return this.dispatchBackup(command, args);
       case "clear":
       case "complete":
         // The desktop command wipes the SQLite database and the managed audio
@@ -1531,6 +1583,136 @@ class PreviewRuntime {
       default:
         return this.invokeSystem(command);
     }
+  }
+
+  /**
+   * Capture-only backup backend. The real archive, encryption and restore work
+   * live in Rust; this answers the same command shapes so the dialogs can be
+   * recorded against the real components in the browser preview.
+   */
+  private async dispatchBackup(
+    command: string,
+    args: WireRecord,
+  ): Promise<unknown> {
+    switch (command) {
+      case "backup_pick_destination":
+        return PREVIEW_BACKUP_ARCHIVE_PATH;
+      case "backup_pick_archive":
+        return "/Users/preview/Downloads/mausVoice-backup.mvbackup";
+      case "backup_create":
+        return this.createPreviewBackup(args);
+      case "backup_inspect":
+        return this.inspectPreviewBackup(args);
+      case "backup_restore":
+        return this.restorePreviewBackup();
+      case "backup_mark_restore_applied":
+      case "backup_complete_restore":
+      case "backup_abort_restore":
+        return null;
+      case "backup_recover_restore":
+        return "none";
+      case "backup_cancel":
+        this.backupCancelled = true;
+        return true;
+      default:
+        throw new PreviewOperationError(command);
+    }
+  }
+
+  private async runPreviewBackupStages(
+    command: string,
+    stages: readonly (readonly [string, number, number])[],
+    cancelMessage: string,
+  ): Promise<void> {
+    const runStage = async (index: number): Promise<void> => {
+      const stage = stages[index];
+      if (!stage) return;
+      const [name, processedBytes, delayMs] = stage;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (this.backupCancelled) {
+        throw new Error(cancelMessage);
+      }
+      await emit(BACKUP_PROGRESS_EVENT, {
+        operation: command,
+        stage: name,
+        processedBytes,
+        totalBytes: 100,
+      });
+      await runStage(index + 1);
+    };
+    await runStage(0);
+  }
+
+  private async createPreviewBackup(args: WireRecord): Promise<unknown> {
+    this.backupCancelled = false;
+    const request = asRecord(args.request ?? {});
+    const includeModels = request.includeModels !== false;
+    await this.runPreviewBackupStages(
+      "backup_create",
+      includeModels
+        ? PREVIEW_BACKUP_CREATE_STAGES
+        : PREVIEW_BACKUP_CREATE_STAGES.filter(([stage]) => stage !== "models"),
+      "The backup was cancelled.",
+    );
+    return {
+      path:
+        typeof request.destination === "string"
+          ? request.destination
+          : PREVIEW_BACKUP_ARCHIVE_PATH,
+      sizeBytes: 1_284_112_384,
+      counts: PREVIEW_BACKUP_COUNTS,
+      included: { ...PREVIEW_BACKUP_INCLUDED, models: includeModels },
+      warnings: ["2 recordings could not be found and were skipped."],
+    };
+  }
+
+  private async inspectPreviewBackup(args: WireRecord): Promise<unknown> {
+    this.backupCancelled = false;
+    await this.runPreviewBackupStages(
+      "backup_inspect",
+      PREVIEW_BACKUP_INSPECT_STAGES,
+      "The operation was cancelled.",
+    );
+    if (args.password !== PREVIEW_BACKUP_PHRASE) {
+      throw new Error("The password is incorrect.");
+    }
+    return {
+      formatVersion: 1,
+      appVersion: "0.1.6",
+      sourcePlatform: "macos",
+      createdAt: "2026-12-07T05:00:00.000Z",
+      included: PREVIEW_BACKUP_INCLUDED,
+      counts: PREVIEW_BACKUP_COUNTS,
+      databaseSchemaVersion: 12,
+      databaseSchemaSupported: true,
+      archiveSizeBytes: 1_284_112_384,
+      archiveModifiedMs: 1_765_083_600_000,
+      archiveSha256: "a".repeat(64),
+      compatibilityWarnings: [
+        "This backup was created by mausVoice 0.1.5. It will be upgraded when restored.",
+      ],
+      credentialIssues: [
+        "OpenAI API key could not be decrypted and will need to be entered again.",
+      ],
+    };
+  }
+
+  private async restorePreviewBackup(): Promise<unknown> {
+    this.backupCancelled = false;
+    await this.runPreviewBackupStages(
+      "backup_restore",
+      PREVIEW_BACKUP_RESTORE_STAGES,
+      "The operation was cancelled.",
+    );
+    return {
+      counts: PREVIEW_BACKUP_COUNTS,
+      credentialsRestored: 2,
+      credentialIssues: ["OpenAI API key could not be decrypted."],
+      orphanRecordings: 0,
+      frontendIncluded: false,
+      frontendState: null,
+      applicationStorage: null,
+    };
   }
 
   private invokeSystem(command: string): unknown {

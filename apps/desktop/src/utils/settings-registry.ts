@@ -122,6 +122,7 @@ export const SETTING_GROUPS: SettingGroupMeta[] = [
   { key: "what_leaves_your_device", page: "privacy-data" },
   { key: "history_and_storage", page: "privacy-data" },
   { key: "dictionary_learning", page: "privacy-data" },
+  { key: "backup_and_restore", page: "privacy-data" },
   { key: "devices", page: "privacy-data" },
 
   { key: "startup", page: "system" },
@@ -345,6 +346,23 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "import",
       "legacy",
       "re-enter api keys",
+    ],
+  }),
+  ...settingsForGroup("privacy-data", "backup_and_restore", {
+    create_a_backup: [
+      "backup",
+      "export",
+      "portable",
+      "encrypted",
+      "migrate",
+      "move computer",
+    ],
+    restore_from_a_backup: [
+      "restore",
+      "import",
+      "recover",
+      "migrate",
+      "move computer",
     ],
   }),
   ...settingsForGroup("privacy-data", "dictionary_learning", {

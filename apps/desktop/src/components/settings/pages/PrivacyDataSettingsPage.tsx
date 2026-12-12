@@ -4,6 +4,8 @@ import {
   ChartColumn,
   CloudUpload,
   EyeOff,
+  HardDriveDownload,
+  HardDriveUpload,
   PenLine,
   Tags,
   MonitorSmartphone,
@@ -32,7 +34,12 @@ import { VoquillMigrationSettingsSection } from "../VoquillMigrationSettingsSect
 import { useSettingsAvailability } from "../settings-availability";
 import { settingGlyphProps } from "../setting-row-chassis";
 
-const openDialog = (key: "multiDeviceDialogOpen") => {
+const openDialog = (
+  key:
+    | "multiDeviceDialogOpen"
+    | "createBackupDialogOpen"
+    | "restoreBackupDialogOpen",
+) => {
   produceAppState((draft) => {
     draft.settings[key] = true;
   });
@@ -205,6 +212,29 @@ export default function PrivacyDataSettingsPage() {
             )}
           />
         )}
+      </SettingGroup>
+
+      <SettingGroup
+        title={<FormattedMessage defaultMessage="Backup and restore" />}
+      >
+        <SettingRow
+          settingKey="create_a_backup"
+          title={<FormattedMessage defaultMessage="Create a backup" />}
+          description={
+            <FormattedMessage defaultMessage="Save your history, recordings, preferences, dictionary, writing styles and stored API keys as one encrypted file." />
+          }
+          icon={<HardDriveUpload {...settingGlyphProps} />}
+          onClick={() => openDialog("createBackupDialogOpen")}
+        />
+        <SettingRow
+          settingKey="restore_from_a_backup"
+          title={<FormattedMessage defaultMessage="Restore from a backup" />}
+          description={
+            <FormattedMessage defaultMessage="Replace this computer's profile with one from an encrypted backup file." />
+          }
+          icon={<HardDriveDownload {...settingGlyphProps} />}
+          onClick={() => openDialog("restoreBackupDialogOpen")}
+        />
       </SettingGroup>
 
       <SettingGroup title={<FormattedMessage defaultMessage="Devices" />}>

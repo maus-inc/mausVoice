@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import {
   beginLocalDataClear,
+  beginLocalDataRestore,
   beginLocalDataWrite,
   getLocalDataClearGeneration,
   hasPendingLocalDataClear,
@@ -323,6 +324,19 @@ describe("local data write gate", () => {
     );
   });
 
+  it("allows a restore from the preview window without enabling a clear", async () => {
+    vi.stubEnv("MODE", "preview");
+    getCurrentWindowMock.mockReturnValue({ label: "preview" });
+
+    const release = await beginLocalDataRestore();
+    expect(isLocalDataClearRequested()).toBe(true);
+    release();
+    expect(isLocalDataClearRequested()).toBe(false);
+    await expect(beginLocalDataClear()).rejects.toThrow(
+      "Only the main window can clear local data.",
+    );
+  });
+
   it("allows local-data writes and clears only from the main window", async () => {
     getCurrentWindowMock.mockReturnValue({ label: "composer" });
 
@@ -332,6 +346,50 @@ describe("local data write gate", () => {
     );
     await expect(beginLocalDataClear()).rejects.toThrow(
       "Only the main window can clear local data.",
+    );
+  });
+
+  it("closes writes for a restore without leaving a durable clear latch", async () => {
+    const release = await beginLocalDataRestore();
+    expect(isLocalDataClearRequested()).toBe(true);
+    expect(storageEntries.has(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY)).toBe(
+      false,
+    );
+    release();
+    expect(isLocalDataClearRequested()).toBe(false);
+  });
+
+  it("rejects a restore started outside the main window", async () => {
+    getCurrentWindowMock.mockReturnValue({ label: "composer" });
+
+    await expect(beginLocalDataRestore()).rejects.toThrow(
+      "Only the main window can restore local data.",
+    );
+    expect(storageEntries.has(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY)).toBe(
+      false,
+    );
+  });
+
+  it("rejects a restore while a clear is still pending", async () => {
+    storageEntries.set(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+
+    await expect(beginLocalDataRestore()).rejects.toThrow(
+      "Finish the pending local-data clear before restoring a backup.",
+    );
+  });
+
+  it("rejects a restore when the clear marker cannot be read", async () => {
+    const storage = createStorage();
+    vi.stubGlobal("window", {
+      localStorage: {
+        ...storage,
+        getItem: () => {
+          throw new Error("storage denied");
+        },
+      },
+    });
+    await expect(beginLocalDataRestore()).rejects.toThrow(
+      "Unable to confirm that no local-data clear is pending",
     );
   });
 

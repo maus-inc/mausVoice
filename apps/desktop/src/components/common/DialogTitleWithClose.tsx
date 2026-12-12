@@ -7,6 +7,7 @@ import { useIntl } from "react-intl";
 type DialogTitleWithCloseProps = {
   onClose: () => void;
   children: ReactNode;
+  closeDisabled?: boolean;
   /**
    * ID for the title element, to be handed to the enclosing `Dialog`'s
    * `aria-labelledby`.
@@ -25,6 +26,7 @@ export const DialogTitleWithClose = ({
   onClose,
   children,
   titleId,
+  closeDisabled,
 }: DialogTitleWithCloseProps) => {
   const intl = useIntl();
   const generatedId = useId();
@@ -49,6 +51,7 @@ export const DialogTitleWithClose = ({
       <IconButton
         onClick={onClose}
         size="small"
+        disabled={closeDisabled}
         sx={{ ml: "auto" }}
         aria-label={intl.formatMessage({ defaultMessage: "Close" })}
       >

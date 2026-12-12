@@ -179,6 +179,13 @@ pub fn provider_allows_empty_key(provider: &str) -> bool {
     matches!(provider, "ollama" | "speaches" | "openai-compatible")
 }
 
+fn provider_reads_base_url(provider: &str) -> bool {
+    matches!(
+        provider,
+        "ollama" | "speaches" | "openai-compatible" | "azure"
+    )
+}
+
 fn is_valid_http_endpoint(raw: Option<&str>) -> bool {
     let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
         return false;
@@ -202,6 +209,17 @@ pub fn inspect_api_key_credential(
     base_url: Option<&str>,
     azure_region: Option<&str>,
 ) -> CredentialInspection {
+    let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
+    if provider_reads_base_url(provider)
+        && trimmed_base_url.is_some()
+        && !is_valid_http_endpoint(trimmed_base_url)
+    {
+        return CredentialInspection {
+            key_full: None,
+            status: ApiKeyCredentialStatus::InvalidFormat,
+            issue: Some(ApiKeyCredentialIssue::MissingEndpoint),
+        };
+    }
     if salt_b64.trim().is_empty() && ciphertext_b64.trim().is_empty() {
         return if provider_allows_empty_key(provider) {
             validate_provider_structure(provider, String::new(), base_url, azure_region)
@@ -252,6 +270,26 @@ pub fn inspect_api_key_credential(
     }
 
     validate_provider_structure(provider, plaintext, base_url, azure_region)
+}
+
+/// Returns whether the provider metadata in a restored credential is usable.
+/// The secret is validated separately, so an archive cannot smuggle an endpoint
+/// past the same rules the settings form applies.
+pub fn credential_metadata_is_valid(
+    provider: &str,
+    base_url: Option<&str>,
+    azure_region: Option<&str>,
+) -> bool {
+    let trimmed_base_url = base_url.map(str::trim).filter(|url| !url.is_empty());
+    if provider_reads_base_url(provider)
+        && trimmed_base_url.is_some()
+        && !is_valid_http_endpoint(trimmed_base_url)
+    {
+        return false;
+    }
+    validate_provider_structure(provider, String::new(), base_url, azure_region)
+        .issue
+        .is_none()
 }
 
 fn validate_provider_structure(
@@ -366,6 +404,79 @@ mod tests {
         let revealed =
             reveal_api_key(&protected.salt_b64, &protected.ciphertext_b64).expect("reveal");
         assert_eq!(revealed, "gsk_super_secret_value");
+    }
+
+    #[test]
+    fn accepts_a_valid_compatible_endpoint() {
+        assert!(credential_metadata_is_valid(
+            "openai-compatible",
+            Some("https://api.example.com/v1"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn checks_a_restored_endpoint_only_for_providers_that_read_it() {
+        assert!(!credential_metadata_is_valid(
+            "openai-compatible",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+        assert!(credential_metadata_is_valid(
+            "openai",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+        assert!(credential_metadata_is_valid(
+            "groq",
+            Some("file:///etc/passwd"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn ignores_base_url_for_providers_that_do_not_read_it() {
+        let key = protect_api_key("gsk_valid_key");
+        let inspection = inspect_api_key_credential(
+            "groq",
+            &key.salt_b64,
+            &key.ciphertext_b64,
+            Some("file:///etc/passwd"),
+            None,
+        );
+
+        assert_eq!(inspection.status, ApiKeyCredentialStatus::Usable);
+        assert_eq!(inspection.key_full.as_deref(), Some("gsk_valid_key"));
+    }
+
+    #[test]
+    fn rejects_an_invalid_base_url_for_providers_that_read_it() {
+        let empty = protect_api_key("");
+        for provider in ["ollama", "speaches"] {
+            let inspection = inspect_api_key_credential(
+                provider,
+                &empty.salt_b64,
+                &empty.ciphertext_b64,
+                Some("file:///etc/passwd"),
+                None,
+            );
+            assert_eq!(
+                inspection.status,
+                ApiKeyCredentialStatus::InvalidFormat,
+                "{provider}"
+            );
+            assert_eq!(
+                inspection.issue,
+                Some(ApiKeyCredentialIssue::MissingEndpoint),
+                "{provider}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_azure_without_a_region_or_endpoint() {
+        assert!(!credential_metadata_is_valid("azure", None, None));
+        assert!(credential_metadata_is_valid("azure", None, Some("eastus")));
     }
 
     #[test]

@@ -76,6 +76,8 @@ Everywhere a provider is named (the provider menu on a key form, the key cards, 
 - **Preserve audio on failure** keeps the recording when transcription fails.
 - **Auto-learn dictionary** adds words from History corrections to your glossary automatically.
 - **Learn from corrections** watches the target app after a dictation lands and offers a correction you can accept or ignore.
+- **Create a backup** saves the profile as one password-encrypted `.mvbackup` file. The dialog reports the saved path, size, item counts, and any keys that could not be carried over. See [back up and restore](./backup-and-restore/).
+- **Restore from a backup** inspects an archive before replacing the current profile, then asks you to type `restore`. Read the [backup guide](./backup-and-restore/) before using it.
 - **Multi-device** opens the receiver, pairing, and routing controls. Microphone audio is never routed to the receiver.
 
 ## System

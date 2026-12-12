@@ -117,10 +117,14 @@ pub fn migrate_legacy_models(app: &tauri::AppHandle) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn models_dir_path(app: &tauri::AppHandle) -> io::Result<PathBuf> {
+    Ok(resolved_app_data_dir(app)?.join(MODELS_DIR_NAME))
+}
+
 pub fn models_dir(app: &tauri::AppHandle) -> io::Result<PathBuf> {
-    let app_data_dir = resolved_app_data_dir(app)?;
-    let path = app_data_dir.join(MODELS_DIR_NAME);
+    let path = models_dir_path(app)?;
     fs::create_dir_all(&path)?;
+    let app_data_dir = resolved_app_data_dir(app)?;
     migrate_model_files(&app_data_dir.join(LEGACY_MODELS_DIR_NAME), &path)?;
     Ok(path)
 }

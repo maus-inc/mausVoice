@@ -1,0 +1,1516 @@
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Manager};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::{
+    emit_progress, io_context, operation_id, BackupCountsView, BackupError, BackupManifest,
+    BackupOperationState, BackupPreview, BackupRestoreResult, BackupResult, PortableCredentials,
+    StagingDir, CREDENTIALS_ENTRY, DATABASE_ENTRY, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
+    MAX_ARCHIVE_BYTES, MAX_FRONTEND_BYTES, RECORDINGS_PREFIX,
+};
+use crate::db::local_data_write_gate;
+use crate::db::open::open_app_database_readonly_verified;
+use crate::state::OptionKeyDatabase;
+use crate::system::audio_store;
+use crate::system::crypto::{protect_api_key, provider_allows_empty_key};
+use crate::system::paths;
+use crate::system::storage_repo::StorageRepo;
+
+pub async fn inspect_backup(
+    app: &AppHandle,
+    state: &'static BackupOperationState,
+    archive: &str,
+    password: &str,
+) -> BackupResult<BackupPreview> {
+    let _guard = state.begin("inspect")?;
+    if password.is_empty() {
+        return Err(BackupError::InvalidInput(
+            "Enter the password for this backup.".to_string(),
+        ));
+    }
+    super::validate_password(password)?;
+    let operation = operation_id(state);
+    let metadata = tokio::fs::metadata(archive)
+        .await
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
+    let staging = StagingDir::create(app, "backup-inspect")?;
+    let (_zip_path, manifest, archive_sha256) =
+        decrypt_archive(app, &staging, archive, password, state, &operation)?;
+    preview_from_manifest(&manifest, &metadata, archive_sha256)
+}
+
+fn preview_from_manifest(
+    manifest: &BackupManifest,
+    metadata: &std::fs::Metadata,
+    archive_sha256: String,
+) -> BackupResult<BackupPreview> {
+    let mut warnings = Vec::new();
+    let has_entry = |path: &str| manifest.entries.iter().any(|entry| entry.path == path);
+    if !manifest.included.database || !has_entry(DATABASE_ENTRY) {
+        warnings
+            .push("This backup does not contain a database and cannot be restored.".to_string());
+    }
+    if manifest.included.credentials && !has_entry(CREDENTIALS_ENTRY) {
+        warnings.push("This backup says it contains stored keys, but none were found.".to_string());
+    }
+    if manifest.included.frontend
+        && !has_entry(FRONTEND_STATE_ENTRY)
+        && !has_entry(FRONTEND_STORAGE_ENTRY)
+    {
+        warnings.push("This backup says it contains settings, but none were found.".to_string());
+    }
+    match manifest.missing_recordings.len() {
+        0 => {}
+        1 => warnings.push("1 recording was missing when this backup was created.".to_string()),
+        missing => warnings.push(format!(
+            "{missing} recordings were missing when this backup was created."
+        )),
+    }
+    if manifest.database.integrity != "ok" {
+        warnings.push(
+            "The database in this backup did not report a clean integrity check.".to_string(),
+        );
+    }
+    let latest_schema = crate::db::migrations()
+        .into_iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(0);
+    if manifest.database.schema_version > latest_schema {
+        warnings.push(
+            "This backup was created by a newer version of mausVoice. Update the app before restoring it."
+                .to_string(),
+        );
+    }
+    let issues: Vec<String> = manifest
+        .credential_issues
+        .iter()
+        .map(|issue| format!("{} ({}): {}", issue.name, issue.provider, issue.reason))
+        .collect();
+    Ok(BackupPreview {
+        format_version: manifest.format_version,
+        app_version: manifest.app_version.clone(),
+        source_platform: manifest.source_platform.clone(),
+        created_at: manifest.created_at.clone(),
+        included: super::BackupIncludedView {
+            database: manifest.included.database,
+            frontend: manifest.included.frontend,
+            recordings: manifest.included.recordings,
+            assets: manifest.included.assets,
+            models: manifest.included.models,
+            credentials: manifest.included.credentials,
+        },
+        counts: BackupCountsView::from(&manifest.counts),
+        database_schema_version: manifest.database.schema_version,
+        database_schema_supported: manifest.database.schema_version <= latest_schema,
+        archive_size_bytes: metadata.len(),
+        archive_modified_ms: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0),
+        archive_sha256,
+        compatibility_warnings: warnings,
+        credential_issues: issues,
+    })
+}
+
+fn decrypt_archive(
+    app: &AppHandle,
+    staging: &StagingDir,
+    archive: &str,
+    password: &str,
+    state: &'static BackupOperationState,
+    operation: &str,
+) -> BackupResult<(PathBuf, BackupManifest, String)> {
+    let archive_path = PathBuf::from(archive);
+    let metadata = std::fs::metadata(&archive_path)
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
+    if !metadata.is_file() {
+        return Err(BackupError::InvalidInput(
+            "The selected backup is not a file.".to_string(),
+        ));
+    }
+    if metadata.len() > MAX_ARCHIVE_BYTES {
+        return Err(BackupError::Unsupported(
+            "The selected backup is larger than this version of mausVoice supports.".to_string(),
+        ));
+    }
+    emit_progress(app, operation, "decrypting", 0, metadata.len());
+    let zip_path = staging.path().join("payload.zip");
+    let cancelled = || state.check_cancelled().is_err();
+    let mut report = |processed: u64, _total: u64| {
+        emit_progress(app, operation, "decrypting", processed, metadata.len())
+    };
+    let archive_sha256 = super::archive::decrypt_file(
+        &archive_path,
+        &zip_path,
+        password,
+        metadata.len(),
+        &cancelled,
+        &mut report,
+    )?;
+
+    emit_progress(app, operation, "validating", 0, metadata.len());
+    let manifest = super::archive::read_manifest(&zip_path)?;
+    Ok((zip_path, manifest, archive_sha256))
+}
+
+fn decrypt_and_extract(
+    app: &AppHandle,
+    staging: &StagingDir,
+    archive: &str,
+    password: &str,
+    expected_sha256: Option<&str>,
+    state: &'static BackupOperationState,
+    operation: &str,
+) -> BackupResult<(
+    BackupManifest,
+    PortableCredentials,
+    Option<String>,
+    Option<String>,
+)> {
+    let (zip_path, manifest, archive_sha256) =
+        decrypt_archive(app, staging, archive, password, state, operation)?;
+    if let Some(expected) = expected_sha256 {
+        if !archive_sha256.eq_ignore_ascii_case(expected) {
+            let _ = std::fs::remove_file(&zip_path);
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
+    }
+    if !manifest.included.database {
+        return Err(BackupError::Unsupported(
+            "This backup does not contain a database.".to_string(),
+        ));
+    }
+    let metadata = std::fs::metadata(Path::new(archive))
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
+    let payload = staging.path().join("payload");
+    std::fs::create_dir_all(&payload)
+        .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
+    let cancelled = || state.check_cancelled().is_err();
+    let mut report = |processed: u64, _total: u64| {
+        emit_progress(app, operation, "validating", processed, metadata.len())
+    };
+    super::archive::extract_verified(&zip_path, &payload, &manifest, &cancelled, &mut report)?;
+    let _ = std::fs::remove_file(&zip_path);
+
+    let credentials = if manifest.included.credentials {
+        let raw =
+            super::archive::read_staged_text(&payload, CREDENTIALS_ENTRY, MAX_FRONTEND_BYTES)?
+                .ok_or_else(|| {
+                    BackupError::Unsupported(
+                        "This backup says it contains credentials, but none were found."
+                            .to_string(),
+                    )
+                })?;
+        let parsed = serde_json::from_str::<PortableCredentials>(&raw).map_err(|_| {
+            BackupError::Unsupported(
+                "The portable credentials in this backup are not valid.".to_string(),
+            )
+        })?;
+        if parsed.version != 1 {
+            return Err(BackupError::Unsupported(
+                "This backup uses a credential format this version of mausVoice does not support."
+                    .to_string(),
+            ));
+        }
+        parsed
+    } else {
+        PortableCredentials {
+            version: 1,
+            credentials: Vec::new(),
+            unrecoverable: Vec::new(),
+        }
+    };
+    let (frontend_state, application_storage) = if manifest.included.frontend {
+        (
+            read_frontend_payload(&payload, FRONTEND_STATE_ENTRY)?,
+            read_frontend_payload(&payload, FRONTEND_STORAGE_ENTRY)?,
+        )
+    } else {
+        (None, None)
+    };
+    if manifest.included.frontend && frontend_state.is_none() && application_storage.is_none() {
+        return Err(BackupError::Unsupported(
+            "This backup says it contains settings, but none were found.".to_string(),
+        ));
+    }
+    validate_recording_manifest(&manifest)?;
+    Ok((manifest, credentials, frontend_state, application_storage))
+}
+
+fn validate_recording_manifest(manifest: &BackupManifest) -> BackupResult<()> {
+    let entries: HashSet<&str> = manifest
+        .entries
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    let mut names: HashSet<&str> = HashSet::new();
+    let mut ids: HashSet<&str> = HashSet::new();
+    for recording in &manifest.recordings {
+        let Some(name) = recording
+            .entry
+            .strip_prefix(RECORDINGS_PREFIX)
+            .filter(|name| super::is_safe_component(name))
+        else {
+            return Err(BackupError::Unsupported(
+                "The archive contains a recording with an invalid file name.".to_string(),
+            ));
+        };
+        if !entries.contains(recording.entry.as_str()) {
+            return Err(BackupError::Unsupported(
+                "The archive lists a recording that it does not contain.".to_string(),
+            ));
+        }
+        if !names.insert(name) {
+            return Err(BackupError::Unsupported(
+                "The archive lists the same recording file twice.".to_string(),
+            ));
+        }
+        if let Some(id) = &recording.transcription_id {
+            if name != audio_store::audio_file_name_for(id) {
+                return Err(BackupError::Unsupported(
+                    "A recording in this backup does not match its transcription.".to_string(),
+                ));
+            }
+            if !ids.insert(id.as_str()) {
+                return Err(BackupError::Unsupported(
+                    "The archive lists the same recording twice.".to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn restore_backup(
+    app: AppHandle,
+    database: OptionKeyDatabase,
+    state: &'static BackupOperationState,
+    archive: String,
+    password: String,
+    expected_archive_size: Option<u64>,
+    expected_archive_modified_ms: Option<u64>,
+    expected_archive_sha256: Option<String>,
+) -> BackupResult<BackupRestoreResult> {
+    let _guard = state.begin("restore")?;
+    if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
+        let metadata = tokio::fs::metadata(&archive)
+            .await
+            .map_err(|error| io_context("Could not open the selected backup", error))?;
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let modified_mismatch = match (expected_archive_modified_ms, modified_ms) {
+            (Some(expected), actual) if expected != 0 && actual != 0 => expected != actual,
+            _ => false,
+        };
+        if expected_archive_size.is_some_and(|size| size != metadata.len()) || modified_mismatch {
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
+    }
+    if password.is_empty() {
+        return Err(BackupError::InvalidInput(
+            "Enter the password for this backup.".to_string(),
+        ));
+    }
+    super::validate_password(&password)?;
+    if crate::system::local_data_clear_marker::is_pending(&app)
+        .map_err(|error| io_context("Could not inspect the pending local-data clear", error))?
+    {
+        return Err(BackupError::Busy(
+            "Finish the pending local-data clear before restoring a backup.".to_string(),
+        ));
+    }
+    if has_pending_restore(&app)? {
+        return Err(BackupError::Busy(
+            "A restored profile is still waiting to finish. Restart mausVoice before restoring again."
+                .to_string(),
+        ));
+    }
+    let operation = operation_id(state);
+    let staging = StagingDir::create(&app, "backup-restore")?;
+    let (manifest, credentials, frontend_state, application_storage) = decrypt_and_extract(
+        &app,
+        &staging,
+        &archive,
+        &password,
+        expected_archive_sha256.as_deref(),
+        state,
+        &operation,
+    )?;
+    let payload = staging.path().join("payload");
+    let staged_db = payload.join(DATABASE_ENTRY);
+
+    emit_progress(&app, &operation, "validating", 0, 0);
+    let verification_pool = open_app_database_readonly_verified(&staged_db)
+        .await
+        .map_err(|error| {
+            BackupError::Unsupported(format!(
+                "The database in this backup cannot be restored by this version of mausVoice: {}",
+                error.message()
+            ))
+        })?;
+    verification_pool.close().await;
+    state.check_cancelled()?;
+
+    let gate = local_data_write_gate::begin_local_data_restore()
+        .await
+        .map_err(|error| BackupError::Busy(error.to_string()))?;
+
+    if let Err(error) = state.check_cancelled() {
+        gate.finish();
+        return Err(error);
+    }
+    let recovery_dir = match recovery_directory(&app) {
+        Ok(path) => path,
+        Err(error) => {
+            gate.finish();
+            return Err(error);
+        }
+    };
+    close_transient_windows(&app);
+    let outcome = perform_restore(
+        app.clone(),
+        database.clone(),
+        payload,
+        manifest,
+        credentials,
+        frontend_state,
+        application_storage,
+        recovery_dir.clone(),
+        state,
+        operation.clone(),
+    )
+    .await;
+
+    // A cancel can land after the last check inside perform_restore. Recheck
+    // it, then close the cancellation window before the profile is handed to
+    // the frontend so an accepted cancel cannot race the commit.
+    let outcome = match outcome {
+        Ok(result) => match state.check_cancelled().and_then(|_| state.begin_commit()) {
+            Ok(()) => Ok(result),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+
+    match outcome {
+        Ok(result) => {
+            gate.hold_for_frontend();
+            Ok(result)
+        }
+        Err(error) => {
+            // No marker means the restore stopped before it wrote the recovery
+            // marker, which it does only after a complete snapshot and before
+            // any live file changes. A partial snapshot is not a rollback
+            // source, so clean it up and leave the live profile untouched.
+            let marker_present = match load_restore_marker(&app) {
+                Ok(marker) => marker.is_some(),
+                Err(_) => true,
+            };
+            if !marker_present {
+                gate.finish();
+                let _ = tokio::fs::remove_dir_all(&recovery_dir).await;
+                return Err(error);
+            }
+            if !recovery_dir.join("profile.sqlite").is_file() {
+                // Keep writes blocked and leave completion pending: a marker
+                // with no recovery snapshot means the live profile may be
+                // partly replaced, and only a later recovery can reopen it.
+                gate.hold_for_frontend();
+                return Err(BackupError::Io(format!(
+                    "{error} Automatic rollback also failed because the recovery snapshot is missing. Restart mausVoice to run recovery."
+                )));
+            }
+            let rolled_back =
+                rollback_restore(app.clone(), database.clone(), recovery_dir.clone()).await;
+            if rolled_back {
+                gate.finish();
+                Err(BackupError::Io(format!(
+                    "{error} Your previous profile was restored."
+                )))
+            } else {
+                gate.hold_for_frontend();
+                Err(BackupError::Io(format!(
+                    "{error} Automatic rollback also failed. A recovery copy of the previous profile is in {}.",
+                    recovery_dir.display()
+                )))
+            }
+        }
+    }
+}
+
+/// Undo a native restore that the frontend could not finish. The recovery
+/// snapshot is put back before writes reopen, so the previous profile is
+/// consistent with the browser state the frontend kept.
+pub async fn abort_restore(app: &AppHandle, database: &OptionKeyDatabase) -> BackupResult<()> {
+    let Some(marker) = load_restore_marker(app)? else {
+        if crate::db::local_data_write_gate::is_local_data_restore_pending() {
+            return Err(BackupError::Io(
+                "The restored profile is waiting to be completed, but its recovery marker is missing. Restart mausVoice.".to_string(),
+            ));
+        }
+        return Ok(());
+    };
+    if marker.phase != RESTORE_PHASE_PREPARED {
+        return Err(BackupError::Unsupported(
+            "The restore already reached its commit point.".to_string(),
+        ));
+    }
+    let recovery = recovery_dir_from_marker(app, &marker)?;
+    if !rollback_restore(app.clone(), database.clone(), recovery.clone()).await {
+        return Err(BackupError::Io(format!(
+            "The previous profile could not be restored automatically. A recovery copy is in {}.",
+            recovery.display()
+        )));
+    }
+    local_data_write_gate::complete_local_data_restore()
+        .await
+        .map_err(|error| BackupError::Busy(error.to_string()))
+}
+
+/// Finish a restore whose frontend disappeared before it could commit. A
+/// prepared marker rolls the native profile back. An applied marker keeps the
+/// new profile and reopens writes. A reloaded WebView uses this instead of
+/// waiting for a full app restart.
+pub async fn recover_pending_restore(
+    app: &AppHandle,
+    database: &OptionKeyDatabase,
+    state: &'static BackupOperationState,
+) -> BackupResult<String> {
+    let _guard = state.begin("recover")?;
+    let Some(marker) = load_restore_marker(app)? else {
+        if crate::db::local_data_write_gate::is_local_data_restore_pending() {
+            return Err(BackupError::Io(
+                "The restored profile is waiting to be completed, but its recovery marker is missing. Restart mausVoice.".to_string(),
+            ));
+        }
+        return Ok("none".to_string());
+    };
+    match marker.phase.as_str() {
+        RESTORE_PHASE_APPLIED => {
+            complete_restore(app).await?;
+            Ok("completed".to_string())
+        }
+        RESTORE_PHASE_PREPARED => {
+            abort_restore(app, database).await?;
+            Ok("rolled-back".to_string())
+        }
+        _ => Err(BackupError::Unsupported(
+            "The restore marker has an unknown phase.".to_string(),
+        )),
+    }
+}
+
+/// Record that the browser state is in place. A crash after this point keeps
+/// the restored profile on the next start instead of rolling it back.
+pub fn mark_restore_applied(app: &AppHandle) -> BackupResult<()> {
+    let marker = load_restore_marker(app)?.ok_or_else(|| {
+        BackupError::Io("No restored profile is waiting to be completed.".to_string())
+    })?;
+    if marker.phase == RESTORE_PHASE_APPLIED {
+        return Ok(());
+    }
+    if marker.phase != RESTORE_PHASE_PREPARED {
+        return Err(BackupError::Unsupported(
+            "The restore marker has an unknown phase.".to_string(),
+        ));
+    }
+    let recovery = recovery_dir_from_marker(app, &marker)?;
+    write_restore_marker(app, &recovery, RESTORE_PHASE_APPLIED)
+}
+
+pub async fn complete_restore(app: &AppHandle) -> BackupResult<()> {
+    let marker = load_restore_marker(app)?.ok_or_else(|| {
+        BackupError::Io("No restored profile is waiting to be completed.".to_string())
+    })?;
+    let recovery = recovery_dir_from_marker(app, &marker)?;
+    if marker.phase == RESTORE_PHASE_PREPARED {
+        write_restore_marker(app, &recovery, RESTORE_PHASE_APPLIED)?;
+    } else if marker.phase != RESTORE_PHASE_APPLIED {
+        return Err(BackupError::Unsupported(
+            "The restore marker has an unknown phase.".to_string(),
+        ));
+    }
+    if crate::db::local_data_write_gate::is_local_data_restore_pending() {
+        local_data_write_gate::complete_local_data_restore()
+            .await
+            .map_err(|error| BackupError::Busy(error.to_string()))?;
+    }
+    let _ = tokio::fs::remove_dir_all(&recovery).await;
+    remove_restore_marker(app)?;
+    Ok(())
+}
+
+fn close_transient_windows(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(crate::state::FLOATING_WINDOW_LABEL_PREFIX) {
+            let _ = window.close();
+        }
+    }
+}
+
+const RESTORE_MARKER_FILE: &str = "backup-restore-marker.json";
+const RESTORE_PHASE_PREPARED: &str = "prepared";
+const RESTORE_PHASE_APPLIED: &str = "applied";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RestoreMarker {
+    recovery_dir: String,
+    phase: String,
+}
+
+fn restore_marker_path(app: &AppHandle) -> BackupResult<PathBuf> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    Ok(app_data.join(RESTORE_MARKER_FILE))
+}
+
+fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> BackupResult<()> {
+    let path = restore_marker_path(app)?;
+    let temp = path.with_extension("json.tmp");
+    let payload = serde_json::to_vec(&RestoreMarker {
+        recovery_dir: recovery_dir.to_string_lossy().to_string(),
+        phase: phase.to_string(),
+    })
+    .map_err(|error| BackupError::Io(format!("Could not serialize the restore marker: {error}")))?;
+    {
+        let mut file = File::create(&temp)
+            .map_err(|error| io_context("Could not write the restore marker", error))?;
+        file.write_all(&payload)
+            .map_err(|error| io_context("Could not write the restore marker", error))?;
+        file.sync_all()
+            .map_err(|error| io_context("Could not flush the restore marker", error))?;
+    }
+    super::replace_file(&temp, &path, "Could not replace the restore marker")?;
+    super::sync_parent_dir(&path)
+}
+
+fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
+    let path = restore_marker_path(app)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_context("Could not clear the restore marker", error)),
+    }
+}
+
+/// Finish an interrupted profile replacement before the database is opened.
+/// A `prepared` marker means the native restore did not reach its commit point,
+/// so the recovery snapshot is put back. An `applied` marker means the new
+/// profile is complete, so only the recovery copy is removed.
+fn load_restore_marker(app: &AppHandle) -> BackupResult<Option<RestoreMarker>> {
+    let marker_path = restore_marker_path(app)?;
+    let raw = match std::fs::read_to_string(&marker_path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_context("Could not read the restore marker", error)),
+    };
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|_| BackupError::Io("The restore marker is not valid.".to_string()))
+}
+
+pub(crate) fn has_pending_restore(app: &AppHandle) -> BackupResult<bool> {
+    Ok(load_restore_marker(app)?.is_some())
+}
+
+fn recovery_dir_from_marker(app: &AppHandle, marker: &RestoreMarker) -> BackupResult<PathBuf> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    let recovery = PathBuf::from(&marker.recovery_dir);
+    let valid_name = recovery
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|name| name.starts_with("backup-recovery-"));
+    if recovery.parent() != Some(app_data.as_path()) || !valid_name {
+        return Err(BackupError::Unsupported(
+            "The restore marker points outside the recovery folder.".to_string(),
+        ));
+    }
+    Ok(recovery)
+}
+
+pub fn recover_interrupted_restore(app: &AppHandle) -> BackupResult<()> {
+    let Some(marker) = load_restore_marker(app)? else {
+        if let Ok(app_data) = app.path().app_data_dir() {
+            cleanup_stale_recovery_dirs(&app_data);
+        }
+        return Ok(());
+    };
+    let recovery = recovery_dir_from_marker(app, &marker)?;
+
+    if marker.phase == RESTORE_PHASE_APPLIED {
+        let _ = std::fs::remove_dir_all(&recovery);
+        let _ = remove_restore_marker(app);
+        if let Ok(app_data) = app.path().app_data_dir() {
+            cleanup_stale_recovery_dirs(&app_data);
+        }
+        return Ok(());
+    }
+    if marker.phase != RESTORE_PHASE_PREPARED {
+        return Err(BackupError::Unsupported(
+            "The restore marker has an unknown phase.".to_string(),
+        ));
+    }
+
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    let db_path = paths::database_path(app)
+        .map_err(|error| io_context("Could not resolve the database path", error))?;
+    verify_recovery_snapshot(&recovery.join("profile.sqlite"))?;
+    recover_prepared_restore(&app_data, &db_path, &recovery)?;
+    remove_restore_marker(app)?;
+    let _ = std::fs::remove_dir_all(&recovery);
+    cleanup_stale_recovery_dirs(&app_data);
+    Ok(())
+}
+
+/// Without a marker no restore is pending, so any recovery folder is left over
+/// from a completed restore whose cleanup was interrupted. It holds plaintext
+/// personal data, so it must not linger.
+fn cleanup_stale_recovery_dirs(app_data: &Path) {
+    let Ok(entries) = std::fs::read_dir(app_data) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with("backup-recovery-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Prove the rollback source opens before startup replaces the live database
+/// with it. A corrupt snapshot must fail the launch instead of destroying a
+/// profile that might still be readable.
+fn verify_recovery_snapshot(path: &Path) -> BackupResult<()> {
+    let result = tauri::async_runtime::block_on(async {
+        let pool = open_app_database_readonly_verified(path)
+            .await
+            .map_err(|error| error.message().to_string())?;
+        pool.close().await;
+        Ok::<(), String>(())
+    });
+    result.map_err(|message| {
+        BackupError::Io(format!("The recovery snapshot cannot be used: {message}"))
+    })
+}
+
+fn recover_prepared_restore(app_data: &Path, db_path: &Path, recovery: &Path) -> BackupResult<()> {
+    let snapshot = recovery.join("profile.sqlite");
+    if !snapshot.is_file() {
+        return Err(BackupError::Io(
+            "An interrupted restore has no recovery snapshot.".to_string(),
+        ));
+    }
+    remove_database_files(db_path)?;
+    std::fs::copy(&snapshot, db_path)
+        .map_err(|error| io_context("Could not put back the previous database", error))?;
+    for name in ["transcription-audio", "storage", "transcription-models"] {
+        let absent_marker = recovery.join(format!(".absent-{name}"));
+        if !rollback_dir(&recovery.join(name), &app_data.join(name), &absent_marker) {
+            return Err(BackupError::Io(format!(
+                "Could not put back the previous {name} folder."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn recovery_directory(app: &AppHandle) -> BackupResult<PathBuf> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let path = app_data.join(format!("backup-recovery-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&path)
+        .map_err(|error| io_context("Could not create a recovery snapshot folder", error))?;
+    super::restrict_to_owner(&path)?;
+    Ok(path)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn perform_restore(
+    app: AppHandle,
+    database: OptionKeyDatabase,
+    payload: PathBuf,
+    manifest: BackupManifest,
+    credentials: PortableCredentials,
+    frontend_state: Option<String>,
+    application_storage: Option<String>,
+    recovery_dir: PathBuf,
+    state: &'static BackupOperationState,
+    operation: String,
+) -> BackupResult<BackupRestoreResult> {
+    state.check_cancelled()?;
+    let db_path = paths::database_path(&app)
+        .map_err(|error| io_context("Could not resolve the database path", error))?;
+    let old_pool = database.pool();
+    snapshot_current_database(old_pool.clone(), recovery_dir.join("profile.sqlite")).await?;
+    write_restore_marker(&app, &recovery_dir, RESTORE_PHASE_PREPARED)?;
+    old_pool.close().await;
+
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| io_context("Could not resolve the app data directory", error))?;
+    if manifest.included.recordings {
+        move_if_exists(
+            &app_data.join("transcription-audio"),
+            &recovery_dir.join("transcription-audio"),
+            &recovery_dir.join(".absent-transcription-audio"),
+        )?;
+    }
+    if manifest.included.assets {
+        move_if_exists(
+            &app_data.join("storage"),
+            &recovery_dir.join("storage"),
+            &recovery_dir.join(".absent-storage"),
+        )?;
+    }
+    if manifest.included.models {
+        move_if_exists(
+            &app_data.join("transcription-models"),
+            &recovery_dir.join("transcription-models"),
+            &recovery_dir.join(".absent-transcription-models"),
+        )?;
+    }
+
+    remove_database_files(&db_path)?;
+    let staged_db = payload.join(DATABASE_ENTRY);
+    tokio::fs::copy(&staged_db, &db_path)
+        .await
+        .map_err(|error| io_context("Could not install the restored database", error))?;
+    let new_pool = crate::db::open::open_app_database_strict(&db_path)
+        .await
+        .map_err(|error| {
+            BackupError::Io(format!(
+                "Could not open the restored database: {}",
+                error.message()
+            ))
+        })?;
+    database.replace_pool(new_pool.clone());
+
+    emit_progress(&app, &operation, "restoring", 0, 0);
+    let orphan_recordings = if manifest.included.recordings {
+        restore_recordings(
+            app.clone(),
+            new_pool.clone(),
+            payload.clone(),
+            &manifest,
+            state,
+        )
+        .await?
+    } else {
+        0
+    };
+    restore_assets(&app, &payload, &manifest, state)?;
+    if manifest.included.models {
+        restore_models(&app, &payload, &manifest, state).await?;
+    }
+    let (credentials_restored, credential_restore_issues) =
+        restore_credentials(new_pool.clone(), &credentials, state).await?;
+    state.check_cancelled()?;
+
+    let mut issues: Vec<String> = credentials
+        .unrecoverable
+        .iter()
+        .map(|issue| format!("{} ({}): {}", issue.name, issue.provider, issue.reason))
+        .collect();
+    for message in credential_restore_issues {
+        if !issues.contains(&message) {
+            issues.push(message);
+        }
+    }
+    for issue in &manifest.credential_issues {
+        let message = format!("{} ({}): {}", issue.name, issue.provider, issue.reason);
+        if !issues.contains(&message) {
+            issues.push(message);
+        }
+    }
+
+    Ok(BackupRestoreResult {
+        counts: BackupCountsView::from(&manifest.counts),
+        credentials_restored,
+        credential_issues: issues,
+        orphan_recordings,
+        frontend_included: manifest.included.frontend,
+        frontend_state,
+        application_storage,
+    })
+}
+
+async fn snapshot_current_database(pool: SqlitePool, destination: PathBuf) -> BackupResult<()>
+where
+    for<'e> &'e SqlitePool: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let result = sqlx::query("VACUUM INTO ?1")
+        .bind(destination.to_string_lossy().to_string())
+        .execute(&pool)
+        .await;
+    if let Err(error) = result {
+        // VACUUM INTO can leave a partial file behind. It is not a rollback
+        // source, so remove it rather than letting a later error path pick it.
+        let _ = tokio::fs::remove_file(&destination).await;
+        return Err(BackupError::Io(format!(
+            "Could not snapshot the current profile before restoring: {error}"
+        )));
+    }
+    let snapshot = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&destination)
+        .await
+        .map_err(|error| io_context("Could not flush the recovery snapshot", error))?;
+    snapshot
+        .sync_all()
+        .await
+        .map_err(|error| io_context("Could not flush the recovery snapshot", error))?;
+    Ok(())
+}
+
+fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> BackupResult<()> {
+    match std::fs::symlink_metadata(source) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(absent_marker);
+            std::fs::rename(source, destination).map_err(|error| {
+                io_context(
+                    "Could not move the current profile aside for a recovery snapshot",
+                    error,
+                )
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::write(absent_marker, b"1").map_err(|error| {
+                io_context(
+                    "Could not record that a profile folder did not exist",
+                    error,
+                )
+            })
+        }
+        Err(error) => Err(io_context("Could not inspect the current profile", error)),
+    }
+}
+
+fn remove_database_files(path: &Path) -> BackupResult<()> {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(suffix);
+        let target = PathBuf::from(os);
+        match std::fs::remove_file(&target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(io_context("Could not replace the current database", error));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn restore_recordings(
+    app: AppHandle,
+    pool: SqlitePool,
+    payload: PathBuf,
+    manifest: &BackupManifest,
+    state: &'static BackupOperationState,
+) -> BackupResult<i64>
+where
+    for<'e> &'e SqlitePool: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let audio_dir = audio_store::open_managed_audio_dir(&app)
+        .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
+    let destination_root = audio_store::audio_dir(&app)
+        .map_err(|error| io_context("Could not resolve the recordings folder", error))?;
+    sqlx::query("UPDATE transcriptions SET audio_path = NULL")
+        .execute(&pool)
+        .await
+        .map_err(|error| {
+            BackupError::Io(format!(
+                "Could not clear the previous recording paths: {error}"
+            ))
+        })?;
+    let mut orphaned = 0i64;
+    let mut seen_ids: HashSet<&str> = HashSet::new();
+    let mut seen_files: HashSet<&str> = HashSet::new();
+    for recording in &manifest.recordings {
+        if state.check_cancelled().is_err() {
+            return Err(BackupError::Cancelled);
+        }
+        let Some(name) = recording
+            .entry
+            .strip_prefix(RECORDINGS_PREFIX)
+            .filter(|name| super::is_safe_component(name))
+        else {
+            return Err(BackupError::Unsupported(
+                "The archive contains a recording with an invalid file name.".to_string(),
+            ));
+        };
+        if !seen_files.insert(name) {
+            return Err(BackupError::Unsupported(
+                "The archive lists the same recording file twice.".to_string(),
+            ));
+        }
+        if let Some(id) = &recording.transcription_id {
+            if name != audio_store::audio_file_name_for(id) {
+                return Err(BackupError::Unsupported(
+                    "A recording in this backup does not match its transcription.".to_string(),
+                ));
+            }
+        }
+        let staged = payload.join(&recording.entry);
+        let source = tokio::fs::File::open(&staged)
+            .await
+            .map_err(|error| io_context("Could not read a staged recording", error))?
+            .into_std()
+            .await;
+        audio_store::write_managed_file(&audio_dir, std::ffi::OsStr::new(name), source)
+            .map_err(|error| io_context("Could not restore a recording", error))?;
+        match &recording.transcription_id {
+            Some(id) => {
+                if !seen_ids.insert(id.as_str()) {
+                    return Err(BackupError::Unsupported(
+                        "The archive lists the same recording twice.".to_string(),
+                    ));
+                }
+                let id = id.clone();
+                let destination = destination_root.join(name).to_string_lossy().to_string();
+                let updated =
+                    sqlx::query("UPDATE transcriptions SET audio_path = ?1 WHERE id = ?2")
+                        .bind(destination)
+                        .bind(&id)
+                        .execute(&pool)
+                        .await
+                        .map_err(|error| {
+                            BackupError::Io(format!(
+                                "Could not relink a restored recording: {error}"
+                            ))
+                        })?;
+                if updated.rows_affected() == 0 {
+                    orphaned += 1;
+                }
+            }
+            None => orphaned += 1,
+        }
+    }
+    Ok(orphaned)
+}
+
+fn restore_assets(
+    app: &AppHandle,
+    payload: &Path,
+    manifest: &BackupManifest,
+    state: &'static BackupOperationState,
+) -> BackupResult<()> {
+    if !manifest.included.assets {
+        return Ok(());
+    }
+    let repo = StorageRepo::new(app)
+        .map_err(|error| io_context("Could not open the managed assets folder", error))?;
+    let staged_root = payload.join("assets/storage");
+    let files = collect_staged_files(&staged_root)?;
+    for relative in files {
+        state.check_cancelled()?;
+        let relative_str = relative
+            .to_str()
+            .ok_or_else(|| {
+                BackupError::Unsupported(
+                    "The archive contains an asset path that cannot be represented.".to_string(),
+                )
+            })?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let mut source = std::fs::File::open(staged_root.join(&relative))
+            .map_err(|error| io_context("Could not read a staged asset", error))?;
+        repo.copy_file_in(&relative_str, &mut source)
+            .map_err(|error| io_context("Could not restore a managed asset", error))?;
+    }
+    Ok(())
+}
+
+async fn restore_models(
+    app: &AppHandle,
+    payload: &Path,
+    manifest: &BackupManifest,
+    state: &'static BackupOperationState,
+) -> BackupResult<()> {
+    if !manifest.included.models {
+        return Ok(());
+    }
+    let destination = paths::models_dir(app)
+        .map_err(|error| io_context("Could not resolve the models folder", error))?;
+    let staged_root = payload.join("models");
+    let files = collect_staged_files(&staged_root)?;
+    for relative in files {
+        state.check_cancelled()?;
+        let name = relative.file_name().ok_or_else(|| {
+            BackupError::Unsupported("The archive contains an invalid model path.".to_string())
+        })?;
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        if lower.ends_with(".download") || lower.ends_with(".part") || lower.ends_with(".tmp") {
+            continue;
+        }
+        let target = destination.join(name);
+        match tokio::fs::remove_file(&target).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(io_context("Could not replace a model file", error));
+            }
+        }
+        copy_model_with_cancel(&staged_root.join(&relative), &target, state).await?;
+    }
+    Ok(())
+}
+
+async fn copy_model_with_cancel(
+    source: &Path,
+    target: &Path,
+    state: &'static BackupOperationState,
+) -> BackupResult<()> {
+    let mut source = tokio::fs::File::open(source)
+        .await
+        .map_err(|error| io_context("Could not read a staged model file", error))?;
+    let mut target = tokio::fs::File::create(target)
+        .await
+        .map_err(|error| io_context("Could not create a model file", error))?;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        state.check_cancelled()?;
+        let read = source
+            .read(&mut buffer)
+            .await
+            .map_err(|error| io_context("Could not read a staged model file", error))?;
+        if read == 0 {
+            break;
+        }
+        target
+            .write_all(&buffer[..read])
+            .await
+            .map_err(|error| io_context("Could not restore a model file", error))?;
+    }
+    target
+        .flush()
+        .await
+        .map_err(|error| io_context("Could not flush a restored model file", error))?;
+    target
+        .sync_all()
+        .await
+        .map_err(|error| io_context("Could not flush a restored model file", error))?;
+    Ok(())
+}
+
+fn collect_staged_files(root: &Path) -> BackupResult<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    if !root.is_dir() {
+        return Ok(files);
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)
+            .map_err(|error| io_context("Could not list the restore staging area", error))?
+        {
+            let entry = entry.map_err(|error| io_context("Could not list a staged file", error))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|error| io_context("Could not inspect a staged file", error))?;
+            if file_type.is_symlink() {
+                return Err(BackupError::Unsupported(
+                    "The archive contains a symbolic link.".to_string(),
+                ));
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                let relative = entry
+                    .path()
+                    .strip_prefix(root)
+                    .map_err(|_| {
+                        BackupError::Unsupported(
+                            "The archive contains a path outside the staging area.".to_string(),
+                        )
+                    })?
+                    .to_path_buf();
+                files.push(relative);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn safe_credential_name(name: &str) -> String {
+    name.chars()
+        .filter(|value| !value.is_control())
+        .take(120)
+        .collect()
+}
+
+async fn restore_credentials(
+    pool: SqlitePool,
+    credentials: &PortableCredentials,
+    state: &'static BackupOperationState,
+) -> BackupResult<(i64, Vec<String>)>
+where
+    for<'e> &'e SqlitePool: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let mut restored = 0i64;
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    for credential in &credentials.credentials {
+        state.check_cancelled()?;
+        if !seen.insert(credential.id.as_str()) {
+            return Err(BackupError::Unsupported(
+                "The archive lists the same stored key twice.".to_string(),
+            ));
+        }
+        let provider = credential.provider.trim();
+        if credential.id.is_empty()
+            || credential.id.len() > 255
+            || credential.id.chars().any(char::is_control)
+            || provider.is_empty()
+            || provider.len() > 128
+            || provider.chars().any(char::is_control)
+        {
+            return Err(BackupError::Unsupported(
+                "A stored key in this backup has invalid metadata.".to_string(),
+            ));
+        }
+        let name = safe_credential_name(&credential.name);
+        let base_url = credential
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        let azure_region = credential
+            .azure_region
+            .as_deref()
+            .map(str::trim)
+            .filter(|region| !region.is_empty());
+        let empty_key_allowed = credential.secret.is_empty() && provider_allows_empty_key(provider);
+        if let Some(reason) =
+            super::portable_credential_problem(provider, base_url, azure_region, &credential.secret)
+        {
+            issues.push(format!(
+                "{name} ({provider}): {reason} Re-enter this key after restoring."
+            ));
+            continue;
+        }
+        let updated = if empty_key_allowed {
+            sqlx::query(
+                "UPDATE api_keys
+                 SET salt = '', key_hash = '', key_ciphertext = '', key_suffix = NULL,
+                     base_url = ?1, azure_region = ?2, provider = ?3
+                 WHERE id = ?4",
+            )
+            .bind(base_url)
+            .bind(azure_region)
+            .bind(provider)
+            .bind(&credential.id)
+            .execute(&pool)
+            .await
+        } else {
+            let protected = protect_api_key(&credential.secret);
+            sqlx::query(
+                "UPDATE api_keys
+                 SET salt = ?1, key_hash = ?2, key_ciphertext = ?3, key_suffix = ?4,
+                     base_url = ?6, azure_region = ?7, provider = ?8
+                 WHERE id = ?5",
+            )
+            .bind(&protected.salt_b64)
+            .bind(&protected.hash_b64)
+            .bind(&protected.ciphertext_b64)
+            .bind(&protected.key_suffix)
+            .bind(&credential.id)
+            .bind(base_url)
+            .bind(azure_region)
+            .bind(provider)
+            .execute(&pool)
+            .await
+        }
+        .map_err(|error| {
+            BackupError::Io(format!(
+                "Could not re-encrypt a restored credential: {error}"
+            ))
+        })?;
+        if updated.rows_affected() != 1 {
+            return Err(BackupError::Unsupported(
+                "A stored key in this backup does not match the restored database.".to_string(),
+            ));
+        }
+        restored += 1;
+    }
+    Ok((restored, issues))
+}
+
+fn read_frontend_payload(payload: &Path, entry: &str) -> BackupResult<Option<String>> {
+    let Some(raw) = super::archive::read_staged_text(payload, entry, MAX_FRONTEND_BYTES)? else {
+        return Ok(None);
+    };
+    if raw.len() as u64 > MAX_FRONTEND_BYTES {
+        return Err(BackupError::Unsupported(
+            "The restored settings are larger than this version supports.".to_string(),
+        ));
+    }
+    if let Some(problem) = super::frontend_payload_problem(entry, &raw) {
+        return Err(BackupError::Unsupported(problem));
+    }
+    Ok(Some(raw))
+}
+
+async fn rollback_restore(
+    app: AppHandle,
+    database: OptionKeyDatabase,
+    recovery_dir: PathBuf,
+) -> bool {
+    let db_path = match paths::database_path(&app) {
+        Ok(path) => path,
+        Err(_) => return false,
+    };
+    let app_data = match app.path().app_data_dir() {
+        Ok(path) => path,
+        Err(_) => return false,
+    };
+    let snapshot = recovery_dir.join("profile.sqlite");
+    // Prove the rollback source opens before replacing the live database with
+    // it. A corrupt snapshot must leave the current profile in place.
+    match open_app_database_readonly_verified(&snapshot).await {
+        Ok(pool) => pool.close().await,
+        Err(_) => return false,
+    }
+    database.pool().close().await;
+    if remove_database_files(&db_path).is_err() {
+        return false;
+    }
+    if tokio::fs::copy(&snapshot, &db_path).await.is_err() {
+        return false;
+    }
+    for name in ["transcription-audio", "storage", "transcription-models"] {
+        let absent_marker = recovery_dir.join(format!(".absent-{name}"));
+        if !rollback_dir(
+            &recovery_dir.join(name),
+            &app_data.join(name),
+            &absent_marker,
+        ) {
+            return false;
+        }
+    }
+    match crate::db::open::open_app_database_strict(&db_path).await {
+        Ok(pool) => {
+            let _ = database.replace_pool(pool);
+            if remove_restore_marker(&app).is_err() {
+                return false;
+            }
+            let _ = tokio::fs::remove_dir_all(&recovery_dir).await;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Put a profile folder back only when the recovery copy exists. A failed
+/// restore may stop before it moves a folder aside, and deleting the live
+/// folder in that case would destroy data the rollback was meant to protect.
+/// A folder that did not exist before the restore is removed instead, because
+/// everything in it came from the archive.
+fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
+    let recovery_present = match std::fs::symlink_metadata(recovery) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return false,
+    };
+    if !recovery_present {
+        if !absent_marker.exists() {
+            return true;
+        }
+        if current.exists() && std::fs::remove_dir_all(current).is_err() {
+            return false;
+        }
+        return std::fs::remove_file(absent_marker).is_ok();
+    }
+    let _ = std::fs::remove_dir_all(current);
+    if restore_dir(recovery, current).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(absent_marker);
+    true
+}
+
+fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
+    match std::fs::symlink_metadata(source) {
+        Ok(_) => std::fs::rename(source, destination)
+            .map_err(|error| io_context("Could not restore a previous profile folder", error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_context("Could not inspect the recovery snapshot", error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{recover_prepared_restore, rollback_dir, verify_recovery_snapshot};
+
+    #[test]
+    fn recovery_snapshot_must_be_a_readable_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("profile.sqlite");
+        std::fs::write(&snapshot, b"not a database").unwrap();
+
+        assert!(verify_recovery_snapshot(&snapshot).is_err());
+    }
+
+    #[test]
+    fn rollback_restores_a_folder_that_was_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        std::fs::create_dir_all(&recovery).unwrap();
+        std::fs::write(recovery.join("old.txt"), b"old").unwrap();
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("new.txt"), b"new").unwrap();
+
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
+        assert_eq!(std::fs::read(current.join("old.txt")).unwrap(), b"old");
+        assert!(!current.join("new.txt").exists());
+        assert!(!recovery.exists());
+    }
+
+    #[test]
+    fn interrupted_restore_puts_back_the_previous_database_and_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path().join("app-data");
+        let recovery = app_data.join("backup-recovery-1-1");
+        let db = app_data.join("mausvoice.db");
+        std::fs::create_dir_all(app_data.join("transcription-audio")).unwrap();
+        std::fs::write(app_data.join("transcription-audio/new.wav"), b"new").unwrap();
+        std::fs::write(&db, b"new-db").unwrap();
+        std::fs::create_dir_all(recovery.join("transcription-audio")).unwrap();
+        std::fs::write(recovery.join("profile.sqlite"), b"old-db").unwrap();
+        std::fs::write(recovery.join("transcription-audio/old.wav"), b"old").unwrap();
+
+        recover_prepared_restore(&app_data, &db, &recovery).unwrap();
+
+        assert_eq!(std::fs::read(&db).unwrap(), b"old-db");
+        assert_eq!(
+            std::fs::read(app_data.join("transcription-audio/old.wav")).unwrap(),
+            b"old"
+        );
+        assert!(!app_data.join("transcription-audio/new.wav").exists());
+    }
+
+    #[test]
+    fn interrupted_restore_without_a_snapshot_leaves_the_live_profile_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path().join("app-data");
+        let recovery = app_data.join("backup-recovery-1-1");
+        let db = app_data.join("mausvoice.db");
+        std::fs::create_dir_all(&recovery).unwrap();
+        std::fs::write(&db, b"live-db").unwrap();
+
+        assert!(recover_prepared_restore(&app_data, &db, &recovery).is_err());
+        assert_eq!(std::fs::read(&db).unwrap(), b"live-db");
+    }
+
+    #[test]
+    fn rollback_leaves_a_live_folder_when_no_recovery_copy_was_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("live.txt"), b"live").unwrap();
+
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
+        assert_eq!(std::fs::read(current.join("live.txt")).unwrap(), b"live");
+    }
+
+    #[test]
+    fn rollback_removes_a_folder_that_did_not_exist_before_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        let marker = dir.path().join(".absent-current");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("imported.txt"), b"imported").unwrap();
+        std::fs::write(&marker, b"1").unwrap();
+
+        assert!(rollback_dir(&recovery, &current, &marker));
+        assert!(!current.exists());
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn rollback_keeps_the_absent_marker_when_the_folder_cannot_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        let marker = dir.path().join(".absent-current");
+        std::fs::write(&current, b"not a directory").unwrap();
+        std::fs::write(&marker, b"1").unwrap();
+
+        assert!(!rollback_dir(&recovery, &current, &marker));
+        assert!(marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_restores_a_recovery_entry_that_is_a_broken_symlink() {
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join("recovery");
+        let current = dir.path().join("current");
+        symlink("../missing-profile", &recovery).unwrap();
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("new.txt"), b"new").unwrap();
+
+        assert!(rollback_dir(
+            &recovery,
+            &current,
+            &dir.path().join(".absent")
+        ));
+        assert_eq!(
+            std::fs::read_link(&current).unwrap(),
+            Path::new("../missing-profile")
+        );
+        assert!(!current.join("new.txt").exists());
+        assert!(std::fs::symlink_metadata(&recovery).is_err());
+    }
+}

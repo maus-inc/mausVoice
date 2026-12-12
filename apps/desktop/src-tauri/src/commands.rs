@@ -3820,6 +3820,226 @@ pub async fn complete_local_data_clear(app: AppHandle) -> Result<(), String> {
     .map_err(|err| err.to_string())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_pick_destination() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .set_file_name("mausvoice-backup.mvbackup")
+        .add_filter("mausVoice backup", &["mvbackup"])
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_string_lossy().to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_pick_archive() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("mausVoice backup", &["mvbackup"])
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_string_lossy().to_string())
+}
+
+/// Run a backup task on a blocking thread. Archive work is synchronous and can
+/// take minutes, so it must not occupy a Tauri runtime worker.
+async fn run_backup_task<T, F, Fut>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(task()))
+        .await
+        .map_err(|error| format!("The backup worker stopped: {error}"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_create(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
+    request: crate::system::backup::create::CreateBackupRequest,
+) -> Result<crate::system::backup::BackupCreateResult, String> {
+    if recorder.is_recording() {
+        return Err("Stop the current recording before creating a backup.".to_string());
+    }
+    let create_app = app.clone();
+    let create_database = database.inner().clone();
+    run_backup_task(move || async move {
+        crate::system::backup::create::create_backup(
+            &create_app,
+            &create_database,
+            &crate::system::backup::BACKUP_OPERATION,
+            request,
+        )
+        .await
+        .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_inspect(
+    app: AppHandle,
+    archive: String,
+    password: String,
+) -> Result<crate::system::backup::BackupPreview, String> {
+    run_backup_task(move || async move {
+        crate::system::backup::restore::inspect_backup(
+            &app,
+            &crate::system::backup::BACKUP_OPERATION,
+            &archive,
+            &password,
+        )
+        .await
+        .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn backup_restore(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
+    archive: String,
+    password: String,
+    expected_archive_size: Option<u64>,
+    expected_archive_modified_ms: Option<u64>,
+    expected_archive_sha256: Option<String>,
+) -> Result<crate::system::backup::BackupRestoreResult, String> {
+    if recorder.is_recording() {
+        return Err("Stop the current recording before restoring a backup.".to_string());
+    }
+    let restore_app = app.clone();
+    let restore_database = database.inner().clone();
+    let result = run_backup_task(move || async move {
+        crate::system::backup::restore::restore_backup(
+            restore_app,
+            restore_database,
+            &crate::system::backup::BACKUP_OPERATION,
+            archive,
+            password,
+            expected_archive_size,
+            expected_archive_modified_ms,
+            expected_archive_sha256,
+        )
+        .await
+        .map_err(|error| error.to_string())
+    })
+    .await?;
+    Ok(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_abort_restore(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<(), String> {
+    let _guard = crate::system::backup::BACKUP_OPERATION
+        .begin("abort")
+        .map_err(|error| error.to_string())?;
+    let abort_app = app.clone();
+    let abort_database = database.inner().clone();
+    run_backup_task(move || async move {
+        crate::system::backup::restore::abort_restore(&abort_app, &abort_database)
+            .await
+            .map_err(|error| error.to_string())
+    })
+    .await?;
+    for (label, _) in app.webview_windows() {
+        if label != "main" {
+            let _ = app.emit_to(
+                label.as_str(),
+                crate::system::backup::EVT_BACKUP_RESTORED,
+                (),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_recover_restore(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<String, String> {
+    let recover_app = app.clone();
+    let recover_database = database.inner().clone();
+    let outcome = run_backup_task(move || async move {
+        crate::system::backup::restore::recover_pending_restore(
+            &recover_app,
+            &recover_database,
+            &crate::system::backup::BACKUP_OPERATION,
+        )
+        .await
+        .map_err(|error| error.to_string())
+    })
+    .await?;
+    if outcome != "none" {
+        for (label, _) in app.webview_windows() {
+            if label != "main" {
+                let _ = app.emit_to(
+                    label.as_str(),
+                    crate::system::backup::EVT_BACKUP_RESTORED,
+                    (),
+                );
+            }
+        }
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn backup_mark_restore_applied(app: AppHandle) -> Result<(), String> {
+    let _guard = crate::system::backup::BACKUP_OPERATION
+        .begin("mark-applied")
+        .map_err(|error| error.to_string())?;
+    crate::system::backup::restore::mark_restore_applied(&app).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_complete_restore(app: AppHandle) -> Result<(), String> {
+    let _guard = crate::system::backup::BACKUP_OPERATION
+        .begin("complete")
+        .map_err(|error| error.to_string())?;
+    crate::system::backup::BACKUP_OPERATION
+        .begin_commit()
+        .map_err(|error| error.to_string())?;
+    let complete_app = app.clone();
+    run_backup_task(move || async move {
+        crate::system::backup::restore::complete_restore(&complete_app)
+            .await
+            .map_err(|error| error.to_string())
+    })
+    .await?;
+    for (label, _) in app.webview_windows() {
+        if label != "main" {
+            let _ = app.emit_to(
+                label.as_str(),
+                crate::system::backup::EVT_BACKUP_RESTORED,
+                (),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn backup_cancel() -> bool {
+    crate::system::backup::BACKUP_OPERATION.cancel()
+}
+
 /// A23: Mirror the TS playInteractionChime preference into Rust so the
 /// native thock path (pill overlays call audio_feedback::play_thock directly,
 /// bypassing the TS gate in tryPlayAudioChime) honors the user's choice.

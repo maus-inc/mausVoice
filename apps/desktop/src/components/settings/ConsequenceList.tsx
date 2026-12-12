@@ -16,32 +16,43 @@ import type { ReactNode } from "react";
 export const ConsequenceList = ({
   label,
   items,
+  plain = false,
 }: {
   /** Short heading: names what the action removes. */
   label: ReactNode;
   items: ReactNode[];
+  /**
+   * Drops the inner card. Use it inside a dialog that already holds other
+   * fields: a second surface there competes with the paper instead of
+   * separating anything.
+   */
+  plain?: boolean;
 }) => (
   <Box
-    sx={{
-      border: 1,
-      borderColor: "divider",
-      // The dialog's inner card, matching the app's card radius. Anything
-      // rounder than the dialog holding it reads as a mistake.
-      borderRadius: 1,
-      bgcolor: "level2",
-      px: 2,
-      py: 1.5,
-    }}
+    sx={
+      plain
+        ? undefined
+        : {
+            border: 1,
+            borderColor: "divider",
+            // The dialog's inner card, matching the app's card radius. Anything
+            // rounder than the dialog holding it reads as a mistake.
+            borderRadius: 1,
+            bgcolor: "level2",
+            px: 2,
+            py: 1.5,
+          }
+    }
   >
     <Typography
-      variant="caption"
+      variant={plain ? "subtitle2" : "caption"}
       component="h3"
       sx={{
         display: "block",
-        fontWeight: 700,
-        letterSpacing: "0.06em",
-        textTransform: "uppercase",
-        color: "text.secondary",
+        fontWeight: plain ? 600 : 700,
+        letterSpacing: plain ? undefined : "0.06em",
+        textTransform: plain ? undefined : "uppercase",
+        color: plain ? "text.primary" : "text.secondary",
       }}
     >
       {label}
