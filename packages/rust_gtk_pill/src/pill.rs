@@ -4449,6 +4449,19 @@ mod painted_deformation_tests {
     }
 
     #[test]
+    fn registered_embedded_font_resolves_in_pango() {
+        with_gtk(|| {
+            let widget = gtk::Label::new(None);
+            let context = widget.pango_context();
+            let description = pango::FontDescription::from_string("Satoshi Medium 12");
+            let font = context
+                .load_font(&description)
+                .expect("Pango must load a font");
+            assert_eq!(font.describe().family().as_deref(), Some("Satoshi"));
+        });
+    }
+
+    #[test]
     fn fixture_owner_is_enforced_and_a_panic_does_not_kill_the_worker() {
         assert!(std::panic::catch_unwind(assert_gtk_owner).is_err());
         assert!(std::panic::catch_unwind(|| with_gtk(|| panic!("fixture panic"))).is_err());

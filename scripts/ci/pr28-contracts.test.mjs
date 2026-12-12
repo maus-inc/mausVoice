@@ -4387,6 +4387,19 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("registers the GTK font without mutating the process environment", () => {
+    const font = rustCode(readRaw("packages/rust_gtk_pill/src/font.rs"));
+    assert.match(
+      font,
+      /FcConfigAppFontAddFile\(std::ptr::null_mut\(\), c_path\.as_ptr\(\)\)/,
+    );
+    assert.doesNotMatch(font, /(?:std::env::)?(?:set_var|remove_var)\s*\(/);
+    assert.match(
+      source.gtkPill,
+      /fn registered_embedded_font_resolves_in_pango/,
+    );
+  });
+
   it("publishes GTK hit targets and routing geometry only after a successful draw", () => {
     for (const name of ["is_on_pill_at", "handle_click"]) {
       const body = codeOf("gtkInput", `fn ${name}(`);
