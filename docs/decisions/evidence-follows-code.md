@@ -19,4 +19,4 @@ The artifact follows the code. When a change invalidates a capture, screenshot, 
 
 - The caption and its nine translations stay.
 - The settings section is re-captured in both themes at the new head and the new frames are pinned in the pull request description.
-- `AGENTS.md` carries the rule so the pattern is refused before it starts.
+- The rule was added to `AGENTS.md` and withdrawn on 2026-11-29, because this file's own convention is to ask the human before a rule enters `AGENTS.md`. The decision stands as a working practice; whether it becomes a standing rule is the human's call.
