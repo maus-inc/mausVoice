@@ -36,7 +36,7 @@ Targets: `refs/tags/v*`, `refs/tags/mausVoice-v*`, `refs/tags/desktop-v*`
 
 Enforcement: active. Bypass actors: none.
 
-Rules: deletion blocked; non-fast-forward blocked.
+Rules: deletion blocked; update blocked, so even a fast-forward move to a descendant commit is rejected.
 
 Tag creation is not restricted to the release identity. The release workflow
 may use `RELEASE_TOKEN` or `GITHUB_TOKEN`; pinning creation to one identity
