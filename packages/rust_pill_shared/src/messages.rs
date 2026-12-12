@@ -449,12 +449,14 @@ mod position_wire_tests {
         assert!(value.get("display").is_none());
     }
 
-    /// `PositionReport::new` stamps no clear, and an unstamped report must not
-    /// put an `ack` on the wire, because the desktop reads a missing token as
-    /// "retire nothing".
+    /// An unstamped report must not put an `ack` on the wire, because the
+    /// desktop reads a missing token as "retire nothing".
     #[test]
     fn an_unstamped_report_omits_the_ack() {
-        let report = PositionReport::new(false, None, None, None);
+        // `new` stamps the process-wide applied clear, and the stamping test
+        // records one, so this case clears the stamp it does not read.
+        let mut report = PositionReport::new(false, None, None, None);
+        report.ack = None;
         let value = serde_json::to_value(OutMessage::PositionChanged { report }).unwrap();
         assert!(value.get("ack").is_none());
         assert!(value.get("display_id").is_none());
