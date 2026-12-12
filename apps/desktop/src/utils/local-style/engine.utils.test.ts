@@ -1516,3 +1516,30 @@ describe("a profile that turns stutters off", () => {
     );
   });
 });
+
+describe("the repeat repair on the engine's output", () => {
+  // The engine is the only layer that collapses a repeat: it owns
+  // profile.cleanup.stutters, and the join between chunks is where a run that
+  // each chunk collapsed on its own becomes whole again.
+  it("closes a run cut across a chunk seam", () => {
+    expect(run(`${"alpha ".repeat(3000)}omega`)).toBe("Alpha omega.");
+  });
+
+  it("leaves a repeat inside a quote or a code span alone", () => {
+    expect(run('he said "very very good" twice')).toBe(
+      'He said "very very good" twice.',
+    );
+    expect(run("the code is `x x` here")).toBe("The code is `x x` here.");
+  });
+
+  it("keeps a stuttered quote intact end to end", () => {
+    // The action calls this entry, and the profile collapses stutters. A
+    // quoted repeat is the speaker's exact text, so both words stay.
+    const result = applyLocalStyleToTone(
+      'keep "very very" as the label',
+      POLISHED_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toBe('Keep "very very" as the label.');
+  });
+});

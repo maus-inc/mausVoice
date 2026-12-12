@@ -2304,23 +2304,15 @@ describe("fast style review findings", () => {
   });
 });
 
-describe("a run of the same word collapses to one", () => {
-  // A single global pass consumed matches left to right without overlap, so a
-  // run of three kept two words and a run of six kept three.
-  it.each([2, 3, 4, 5, 6])("collapses a run of %i", (count) => {
-    const run = Array.from({ length: count }, () => "word").join(" ");
-    expect(applyFastStyle(run, "default")).toBe("Word.");
-  });
-
-  it("collapses a run longer than one chunk", () => {
-    expect(applyFastStyle("word ".repeat(6000).trim(), "default")).toBe(
-      "Word.",
-    );
+describe("the fast path leaves a repeat to the engine", () => {
+  // The engine owns profile.cleanup.stutters and collapses a repeat on its own
+  // output. The fast path carries no profile, so it leaves the speaker's
+  // repeats alone rather than guessing a setting.
+  it("leaves a run of the same word alone", () => {
+    expect(applyFastStyle("word word word", "default")).toBe("Word word word.");
   });
 
   it("leaves a repeat inside a quote or a code span alone", () => {
-    // A quote and a code span are the speaker's exact text, so the repair reads
-    // around them.
     expect(applyFastStyle('he said "very very good" twice', "default")).toBe(
       'He said "very very good" twice.',
     );
@@ -2329,17 +2321,9 @@ describe("a run of the same word collapses to one", () => {
     );
   });
 
-  it("closes a run cut across a chunk seam", () => {
-    // The run is longer than a chunk, so each half collapsed on its own and the
-    // join held two words.
-    expect(applyFastStyle(`${"alpha ".repeat(3000)}omega`, "default")).toBe(
-      "Alpha omega.",
-    );
-  });
-
-  it("leaves the repeat to a caller that already decided", () => {
-    // The local engine collapses repeats only when the profile enables
-    // stutters, so the formatting-only path must not do it a second time.
+  it("leaves the formatting pass to the engine that already decided", () => {
+    // The formatting-only path runs on text the engine cleaned, so a second
+    // collapse here would restore a category the profile turned off.
     expect(applyFastStyleFormatting("word word.", "default")).toBe(
       "word word.",
     );

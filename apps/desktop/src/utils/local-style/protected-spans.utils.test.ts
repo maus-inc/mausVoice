@@ -436,4 +436,17 @@ describe("findProtectedSpans", () => {
       ),
     ).toBe(true);
   });
+
+  it("returns disjoint spans so a caller's own merge is a no-op", () => {
+    // `mapOutsideProtected` hands this list straight to `mapOutsideRanges`,
+    // which merges overlapping spans before rewriting. Its two callers only see
+    // the same output while this list is already disjoint, and a dictionary
+    // term inside a quote is the case that would overlap.
+    const text = 'keep "the Two PM note" and the Two PM entry';
+    const spans = findProtectedSpans(text, ["Two PM"]);
+
+    for (let index = 1; index < spans.length; index += 1) {
+      expect(spans[index].start).toBeGreaterThan(spans[index - 1].end);
+    }
+  });
 });
