@@ -236,3 +236,13 @@ passed 1,017 with 55 ignored, desktop Clippy passed, preference hook tests passe
 contract, not a native runtime test or a macOS desktop-target build in this
 sandbox. Neither successful channel delivery nor logging a failure establishes
 that a preference was painted or automatically retried.
+
+A follow-up check of the side-crossover/frame gate found no failure in the
+sampled reachable trajectories. A shared behavioral regression now exercises
+both axes and directions, four frame intervals, and reversals at different
+points in the spring's trajectory, advancing only while the rig requests a
+frame. It verifies both arrival on the requested side and that repainting stops.
+Setting the crossover release threshold to zero caused the test to fail before
+the target was reached. Shared tests passed 722 plus five allocation tests and
+shared all-target Clippy passed. This is a model-level check, not a native
+compositor-presentation test or proof for every possible trajectory.

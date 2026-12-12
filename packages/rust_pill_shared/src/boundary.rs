@@ -5733,6 +5733,74 @@ mod tests {
     }
 
     #[test]
+    fn a_side_crossover_finishes_when_only_requested_frames_are_painted() {
+        fn contact(horizontal: bool, side: i8) -> WindowContact {
+            if horizontal {
+                WindowContact {
+                    depth_x: 1.0,
+                    depth_y: 0.0,
+                    toward_x: side,
+                    toward_y: 0,
+                }
+            } else {
+                WindowContact {
+                    depth_x: 0.0,
+                    depth_y: 1.0,
+                    toward_x: 0,
+                    toward_y: side,
+                }
+            }
+        }
+        // Vary both the sampling interval and the interruption of the old
+        // trajectory. Reversals can start while the old dent is still growing
+        // or while it is falling toward the opposite edge.
+        for horizontal in [true, false] {
+            for wanted in [-1, 1] {
+                for dt in [0.001, 1.0 / 120.0, 1.0 / 60.0, 0.05] {
+                    for rise in [1, 3, 10, 30, 120] {
+                        for reverse in [0, 1, 3, 10, 30] {
+                            let mut rig = BoundaryRig::new();
+                            rig.set_target(contact(horizontal, wanted));
+                            for _ in 0..rise {
+                                rig.advance(RENDERER_STIFFNESS, dt, false);
+                                rig.mark_painted();
+                            }
+                            rig.set_target(contact(horizontal, -wanted));
+                            for _ in 0..reverse {
+                                rig.advance(RENDERER_STIFFNESS, dt, false);
+                                rig.mark_painted();
+                            }
+                            rig.set_target(contact(horizontal, wanted));
+                            for _ in 0..3000 {
+                                if !rig.needs_frame() {
+                                    break;
+                                }
+                                rig.advance(RENDERER_STIFFNESS, dt, false);
+                                rig.mark_painted();
+                            }
+                            let pose = rig.influence();
+                            let (depth, side) = if horizontal {
+                                (pose.depth_x, pose.toward_x)
+                            } else {
+                                (pose.depth_y, pose.toward_y)
+                            };
+                            assert_eq!(
+                                side, wanted,
+                                "wrong side: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
+                            );
+                            assert_eq!(
+                                depth, 1.0,
+                                "unfinished depth: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
+                            );
+                            assert!(!rig.needs_frame(), "landed shape keeps repainting");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_stalled_native_frame_cannot_invent_a_lean() {
         let mut rig = BoundaryRig::default();
         rig.note_travel(0.0, 0.0, 1.0 / 60.0);
