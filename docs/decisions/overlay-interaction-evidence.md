@@ -1478,4 +1478,4 @@ for the before images the fixture replaced the new focusable explanation with
 the original plain message, while the availability override remained. The dark
 short-window after image was inspected. No live ElevenLabs key, billable
 operation, persistent setting write, native window or screen reader was used;
-no GIF has yet been validated for this change.
+the [keyboard recording](../assets/437-keyterms-consent/keyterms-keyboard.gif) uses the same availability fixture. Its sampled frames and scrolled still were inspected; motion and click-position checks passed, but caption OCR failed at this short viewport, so it is not a fully validated capture.
