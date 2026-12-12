@@ -740,7 +740,11 @@ class PreviewRuntime {
    * rejection rather than a synchronous throw.
    */
   invoke(command: string, args: WireRecord = {}): Promise<unknown> {
-    return Promise.resolve().then(() => this.dispatch(command, args));
+    return Promise.resolve().then(() =>
+      command.startsWith("backup_")
+        ? this.dispatchBackup(command, args)
+        : this.dispatch(command, args),
+    );
   }
 
   private upsertUser(user: WireRecord): WireRecord {
@@ -808,8 +812,6 @@ class PreviewRuntime {
         return this.listDailyActivity(args);
       case "voquill":
         return this.dispatchVoquillMigration(command);
-      case "backup":
-        return this.dispatchBackup(command, args);
       case "clear":
       case "complete":
         // The desktop command wipes the SQLite database and the managed audio
