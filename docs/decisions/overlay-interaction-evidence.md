@@ -1546,3 +1546,18 @@ both themes at 360 × 380 and 800 × 600; the short dark and wider light images
 were visually inspected. The refreshed recording passed capture validation and
 its sampled frames, subtitle strip and error still were inspected. No actual
 receiver or durable pairing was used.
+
+### German guidance at very short heights
+
+A separate Chromium preview used the actual German locale and an invalid
+synthetic invite at 360 × 380 and 360 × 300, in light and dark. At 380px the
+longer message nearly fills the content region. At 300px the alert is taller
+than the 62px content viewport; the initial view shows its beginning rather
+than the whole message. With focus still on Pair, Shift+Tab twice reached the
+textarea. Repeated PageDown scrolled the content from 113px to its 338px end,
+where the bottom of the alert was within the content viewport. The
+[initial and end screenshots](../assets/437-invite-long/) show these states;
+the short dark and end dark images were inspected. This is a narrow keyboard
+check, not a screen-reader or native-window test. The extra scrolling required in
+a 300px-high window is a limitation, not evidence that the entire message is
+visible at once.
