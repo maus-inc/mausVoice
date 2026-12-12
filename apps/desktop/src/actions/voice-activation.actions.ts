@@ -265,7 +265,7 @@ export const setVoiceActivationEnabled = async (
     // rather than reported as a failed save.
     await stopVoiceActivation().catch((error: unknown) => {
       getLogger().warning(
-        `Voice activation could not confirm the disable: ${String(error)}`,
+        `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
       );
     });
     return true;
