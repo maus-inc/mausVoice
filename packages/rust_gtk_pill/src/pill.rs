@@ -4314,13 +4314,22 @@ mod painted_deformation_tests {
         // The origin the drag has reached. A held drag tracks the pointer 1:1, so the
         // origin IS the travel the lean is measured from.
         let mut origin_x = 40.0_f64;
-        // Capture the requested contact as well as the painted lean; the timeline
-        // assertions then inspect what was actually fed to the rig for each frame.
-        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+        // Keep the model and raster observations alongside each frame. The selected
+        // captions claim motion, contact and shape, not just their indices.
+        struct LeanFrame {
+            origin: f64,
+            shear: f64,
+            width: f64,
+            target: f64,
+            depth: f64,
+            leading_gap: f64,
+        }
+        let mut rows: Vec<LeanFrame> = Vec::new();
         let mut hold = |state: &Rc<PillState>, frames: usize, dx: f64| {
             for _ in 0..frames {
                 origin_x += dx;
                 let contact;
+                let leading_gap;
                 {
                     let mut rig = state.boundary.borrow_mut();
                     // A held drag reports the pill's own origin every frame, which is
@@ -4334,6 +4343,7 @@ mod painted_deformation_tests {
                         rust_pill_shared::edge::MonitorRect::without_id(EDGE_X, 0.0, 400.0, 400.0);
                     let monitor =
                         rust_pill_shared::edge::MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+                    leading_gap = EDGE_X - (origin_x + local.0 + local.2);
                     contact = lean_recording_contact(origin_x, local, window, monitor);
                     rig.set_target(contact);
                     rig.advance(200.0, FRAME_SECONDS, false);
@@ -4343,7 +4353,14 @@ mod painted_deformation_tests {
                 // sheet whose frames also slide sideways makes the shape the hard thing
                 // to compare, and the shape is the evidence. Only the silhouette moves
                 // here.
-                rows.push((origin_x, painted_lean(state), contact.depth_x));
+                rows.push(LeanFrame {
+                    origin: origin_x,
+                    shear: painted_lean(state),
+                    width: painted_silhouette(state).2,
+                    target: contact.depth_x,
+                    depth: state.boundary.borrow().influence().depth_x,
+                    leading_gap,
+                });
                 dump(state, &format!("lean{frame:03}"));
                 frame += 1;
             }
@@ -4359,18 +4376,56 @@ mod painted_deformation_tests {
         hold(&state, 12, 0.0);
 
         assert_eq!(rows.len(), 60);
-        assert_eq!(
-            rows[0].2, 0.0,
-            "the recording must open away from the window"
+        let shear = |index: usize| rows[index].shear.abs();
+        // These indices are exactly the plates in lean.json. Geometry proves the
+        // touch line independently from the approach cue fed to the rig; raster
+        // measurements prove that the pictured silhouette actually leans and dents.
+        assert_eq!(rows[0].target, 0.0, "rest has no contact");
+        assert!(shear(0) < 0.1, "rest has no visible lean");
+        assert!(rows[8].leading_gap > 0.0);
+        assert!(
+            rows[9].leading_gap.abs() < 1e-9,
+            "frame 9 touches the window"
         );
-        assert!(rows[9].2 > 0.0 && rows[9].2 < 0.1, "first touch is a cue");
-        assert!(rows[14].2 > 0.9, "the leading edge must cross into a press");
-        assert!(rows[23].2 > 0.9, "the held frame must still press the edge");
-        assert_eq!(rows[46].2, 0.0, "a pill fully inside has left the edge");
-        assert_eq!(rows[58].2, 0.0, "the final resting frame must remain clear");
+        assert!(shear(9) > shear(8) + 0.05, "lean grows at first touch");
+        assert!(rows[14].target > 0.9, "frame 14 has a full press target");
+        assert!(
+            rows[14].depth > rows[13].depth && rows[14].depth < 0.8,
+            "the press spring must still be rising"
+        );
+        assert!(
+            rows[14].width < rows[0].width,
+            "the rising press must be painted"
+        );
+        assert!(
+            rows[19].origin > rows[18].origin && rows[19].target > 0.9,
+            "frame 19 is pressed while travelling"
+        );
+        assert!(shear(19) > 0.5, "the travelling frame visibly leans");
+        assert_eq!(rows[23].origin, rows[21].origin, "frame 23 is held still");
+        assert!(shear(23) + 0.1 < shear(21), "the held lean is decaying");
+        assert!(
+            rows[23].target > 0.9 && rows[23].depth >= rows[19].depth,
+            "the dent holds while the hand is still"
+        );
+        assert!(
+            rows[23].width <= rows[19].width && rows[23].width < rows[0].width,
+            "the held dent must remain visible in the raster"
+        );
+        assert_eq!(rows[46].target, 0.0, "frame 46 is past the edge");
+        assert!(
+            rows[46].origin > rows[45].origin && shear(46) > 0.5,
+            "frame 46 is moving and visibly leaning again"
+        );
+        assert_eq!(rows[58].target, 0.0, "frame 58 stays inside");
+        assert_eq!(rows[58].origin, rows[49].origin, "frame 58 is stopped");
+        assert!(
+            shear(58) > 0.1 && shear(58) + 0.4 < shear(49),
+            "the stopped lean must still be easing out"
+        );
 
         // What the recording has to show: the shape tilts, which a squeeze cannot do.
-        let skews: Vec<f64> = rows.iter().map(|(_, corners, _)| *corners).collect();
+        let skews: Vec<f64> = rows.iter().map(|row| row.shear).collect();
         let widest = skews.iter().cloned().fold(f64::MIN, f64::max);
         let narrowest = skews.iter().cloned().fold(f64::MAX, f64::min);
         assert!(
@@ -4384,7 +4439,8 @@ mod painted_deformation_tests {
         // it is also the only thing the lean is measured from. Asserted on the origin
         // the drag reached rather than on the painted rows: a row can move for its own
         // reasons, and the claim here is that the timeline has motion in it.
-        let span = rows.last().expect("a last frame").0 - rows.first().expect("a first").0;
+        let span =
+            rows.last().expect("a last frame").origin - rows.first().expect("a first").origin;
         assert!(
             span.abs() > 100.0,
             "the recording must travel, the origin moved {span}px"
