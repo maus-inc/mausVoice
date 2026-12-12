@@ -1687,14 +1687,15 @@ impl BoundaryRig {
     ///   holds. It is false while the shape is stationary, which is the case a
     ///   velocity test misses when reduced motion snaps a depth straight to its
     ///   target.
-    /// - [`Self::animating`] says the shape is still moving. It is false once the
-    ///   shape lands, which is what stops a gate from asking for frames forever.
+    /// - [`Self::animating`] says the depth is still moving. It requests frames
+    ///   only while enabled: the hidden springs still advance, but cannot change
+    ///   the painted pose. Once the shape lands it stops asking for frames.
     ///
     /// Asking for a frame because the shape is wrong, and stopping when it is both
     /// right and still, is the whole of "no unnecessary redraw after deformation
     /// finishes" from issue #428, and it is the same predicate on every platform.
     pub fn needs_frame(&self) -> bool {
-        self.needs_paint() || self.animating() || self.leaning()
+        self.needs_paint() || (self.enabled.get() && self.animating()) || self.leaning()
     }
 
     /// Whether the silhouette is still tilting. Kept apart from [`Self::animating`],
@@ -6491,6 +6492,67 @@ mod feature_toggle_tests {
         rig.advance(200.0, 1.0 / 60.0, false);
         rig.set_enabled(false);
         assert!(!rig.leaning());
+    }
+
+    #[test]
+    fn hidden_depth_motion_does_not_request_frames_but_still_advances() {
+        let mut rig = BoundaryRig::new();
+        rig.set_target(pressed());
+        rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(rig.animating(), "fixture needs a moving depth spring");
+        rig.mark_painted();
+
+        rig.set_enabled(false);
+        assert!(
+            rig.needs_frame(),
+            "disabling must erase the painted deformation"
+        );
+        rig.mark_painted();
+        assert!(!rig.needs_paint());
+        assert!(rig.animating(), "the hidden spring is still moving");
+        assert!(!rig.needs_frame(), "hidden motion must not request redraws");
+
+        let depth_before = rig.depth_x.get();
+        for _ in 0..10 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+            assert!(
+                !rig.needs_frame(),
+                "hidden ticks cannot open the redraw gate"
+            );
+        }
+        assert_ne!(
+            rig.depth_x.get(),
+            depth_before,
+            "hidden spring must still advance"
+        );
+        rig.set_target(WindowContact::NONE);
+        assert!(rig.animating(), "a changed target is also pending motion");
+        assert!(!rig.needs_frame(), "a hidden pending target is not visible");
+
+        rig.set_enabled(true);
+        assert!(
+            rig.needs_frame(),
+            "re-enabling must expose the current pose or pending target"
+        );
+        assert!(
+            rig.needs_paint(),
+            "the hidden spring progressed before re-enabling"
+        );
+        rig.mark_painted();
+        assert!(
+            rig.needs_frame(),
+            "the visible pending target still needs animation"
+        );
+        settled(&mut rig);
+        assert!(
+            rig.needs_frame(),
+            "the final settled pose still needs a paint"
+        );
+        rig.mark_painted();
+        assert!(
+            !rig.needs_frame(),
+            "a painted settled rig stops requesting frames"
+        );
     }
 
     #[test]
