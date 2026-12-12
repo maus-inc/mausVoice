@@ -304,6 +304,13 @@ type VoiceActivationController = Pick<
   "isActive" | "isStopping" | "toggle"
 >;
 
+type VoiceTake = {
+  activated: boolean;
+  /** Capture-rate index where the kept audio begins, absent for a manual take. */
+  keepFromSample: number | undefined;
+  cue: ActivationCue | null;
+};
+
 type VoiceTakeRefs = {
   origin: { current: boolean };
   /** True while the take that is recording now was started by a wake phrase. */
@@ -324,6 +331,21 @@ type VoiceActivationPayload = {
 
 const declineWake = (): void =>
   logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+
+const voiceTakePhrases = (
+  voiceActivated: boolean,
+  preferences: ReturnType<typeof getMyUserPreferences>,
+): VoiceActivationPhrases | null =>
+  voiceActivated
+    ? {
+        startPhrase: effectiveVoiceActivationStartPhrase(
+          preferences?.voiceActivationStartPhrase,
+        ),
+        stopPhrase: effectiveVoiceActivationStopPhrase(
+          preferences?.voiceActivationStopPhrase,
+        ),
+      }
+    : null;
 
 // A refused voice start must decline the wake, or the worker stalls in
 // WakeDetected and later wakes are blocked. Kept out of `startRecording` so the
@@ -3622,6 +3644,17 @@ export const DictationSideEffects = () => {
   );
 
   /**
+   * A voice take that failed before capture began must release the wake, or the
+   * worker waits out its start timeout, reports unavailable, and blocks every
+   * later hands-free start.
+   */
+  const releaseVoiceTake = useCallback((activated: boolean): void => {
+    if (!activated) return;
+    takeVoiceActivatedRef.current = false;
+    declineWake();
+  }, []);
+
+  /**
    * Unwinds a start that threw.
    *
    * Extracted from `startRecording` because this block is almost entirely
@@ -3643,13 +3676,7 @@ export const DictationSideEffects = () => {
       }
       getLogger().error(`Failed to start recording: ${error}`);
 
-      // A voice take that failed before capture began must release the wake.
-      // Otherwise the worker waits out its start timeout, reports unavailable,
-      // and blocks every later hands-free start.
-      if (takeVoiceActivatedRef.current) {
-        takeVoiceActivatedRef.current = false;
-        declineWake();
-      }
+      releaseVoiceTake(takeVoiceActivatedRef.current);
 
       activeSession?.cleanup();
       if (sessionRef.current === activeSession) {
@@ -3692,6 +3719,7 @@ export const DictationSideEffects = () => {
       clearRecordingState,
       clearRecordingTimers,
       hardResetHotkeyState,
+      releaseVoiceTake,
     ],
   );
 
@@ -3722,13 +3750,9 @@ export const DictationSideEffects = () => {
     }
   };
 
-  const NO_VOICE_TAKE: {
-    activated: boolean;
-    keepFromSample: number | null;
-    cue: ActivationCue | null;
-  } = {
+  const NO_VOICE_TAKE: VoiceTake = {
     activated: false,
-    keepFromSample: null,
+    keepFromSample: undefined,
     cue: null,
   };
 
@@ -3739,11 +3763,7 @@ export const DictationSideEffects = () => {
         language: requestedLanguage,
       }: { mode: RecordingMode; language?: string | null },
       claim: (operation: number) => void,
-      voiceTake: {
-        activated: boolean;
-        keepFromSample: number | null;
-        cue: ActivationCue | null;
-      } = NO_VOICE_TAKE,
+      voiceTake: VoiceTake = NO_VOICE_TAKE,
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;
@@ -3752,17 +3772,10 @@ export const DictationSideEffects = () => {
         voiceTake.cue,
       );
       const state = getAppState();
-      const activationPreferences = getMyUserPreferences(state);
-      const activationPhrases = voiceActivated
-        ? {
-            startPhrase: effectiveVoiceActivationStartPhrase(
-              activationPreferences?.voiceActivationStartPhrase,
-            ),
-            stopPhrase: effectiveVoiceActivationStopPhrase(
-              activationPreferences?.voiceActivationStopPhrase,
-            ),
-          }
-        : null;
+      const activationPhrases = voiceTakePhrases(
+        voiceActivated,
+        getMyUserPreferences(state),
+      );
       // The guard runs before the attempt opens: a start it refuses admitted
       // nothing, and opening an attempt first took the live recording's trace
       // away from the stop that recording is about to run.
@@ -3858,10 +3871,7 @@ export const DictationSideEffects = () => {
           );
           // A refused voice start never began capture, so the wake must be
           // released or the worker sits in `WakeDetected` until it times out.
-          if (voiceActivated) {
-            takeVoiceActivatedRef.current = false;
-            declineWake();
-          }
+          releaseVoiceTake(voiceActivated);
           return;
         }
 
@@ -4009,7 +4019,7 @@ export const DictationSideEffects = () => {
               onAdmission: (handle) => {
                 chunkAdmission = handle;
               },
-              ...(keepFromSample != null ? { keepFromSample } : {}),
+              keepFromSample,
             }).then((result) => {
               // Track the admission before anything can abort this start, so a
               // stop that lands now addresses the stream this start opened.
@@ -4137,6 +4147,7 @@ export const DictationSideEffects = () => {
       prepareAutoStyle,
       hardResetHotkeyState,
       intl,
+      releaseVoiceTake,
       stopRecording,
       startProviderRecordingTimers,
       startUserRecordingTimers,
@@ -4148,9 +4159,9 @@ export const DictationSideEffects = () => {
     async (claim: (operation: number) => void) => {
       // Consume the wake boundary and origin once at entry, so a rejected start
       // cannot leave them for a later manual start to inherit.
-      const voiceTake = {
+      const voiceTake: VoiceTake = {
         activated: voiceOriginRef.current,
-        keepFromSample: voiceKeepFromSampleRef.current,
+        keepFromSample: voiceKeepFromSampleRef.current ?? undefined,
         cue: voiceActivationCueRef.current,
       };
       voiceOriginRef.current = false;
