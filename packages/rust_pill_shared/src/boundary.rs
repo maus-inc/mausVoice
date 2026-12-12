@@ -2228,21 +2228,23 @@ pub fn body_frame(
     body_plan_for(transform, laid_out, expand_t, inflate, typing).map(|plan| (transform, plan))
 }
 
-/// The transform that carries an outline painted on the laid-out rectangle onto the
-/// body this frame actually drew.
+/// Map the laid-out rectangle to the body rectangle for attached overlays.
+///
+/// This affine map follows the body *box*, not its non-affine dent or lean.
+/// A rounded ring or flash can therefore diverge from the sampled contour.
 ///
 /// Attached outlines -- the long-press ring, the flash -- are drawn outside the body,
 /// and both deformation sources move the body, so an outline left on the laid-out
 /// rectangle detaches from it. Folding both sources into one affine map about the
-/// body's own centre is exact for each of them and needs no per-source case:
+/// body's own centre maps their rectangles without a per-source case:
 ///
 /// - A monitor seam is a scale about the pill's centre, and this is that same scale
 ///   about that same centre while the body is still the laid-out rectangle.
 /// - Window contact is deliberately *not* a scale about the centre -- it holds the far
 ///   edge where the layout put it and moves only the pressed one, which is why the body
 ///   rect carries it. Mapping the laid-out rectangle onto the body rect is exactly that
-///   per-side movement, and it is the only way an outline keeps its gap to the pressed
-///   edge: at a full press the near edge travels [`WINDOW_SQUEEZE`] of the pill's width,
+///   per-side movement of the box. At a full press the near edge travels
+///   [`WINDOW_SQUEEZE`] of the pill's width,
 ///   which is several times the ring's own 2px inset.
 ///
 /// The body itself must never be drawn through this: it already carries both sources
@@ -5129,13 +5131,10 @@ mod tests {
         );
     }
 
-    /// An attached outline must land exactly where the body it hangs off has gone.
+    /// The attached-outline affine map must reproduce the body rectangle.
     ///
-    /// The ring and the flash are drawn outside the body, from the laid-out rectangle.
-    /// `outline_follows_body` is the map from one to the other, and the property that
-    /// makes it right is not "the scale matches" but the composition: applying it to
-    /// the laid-out rectangle has to give back the body rectangle exactly. Anything
-    /// less leaves the outline detached by the difference.
+    /// This tests only the box mapping. It does not prove that a rounded ring or
+    /// flash follows the body's non-affine dent and lean contour.
     #[test]
     fn an_attached_outline_lands_exactly_on_the_body_it_follows() {
         fn mapped(

@@ -189,7 +189,8 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Share the exact paint-only transform between the body and attached outlines.
+/// Map attached outlines to the body box without changing interaction geometry.
+/// The affine map does not follow the body's non-affine dent and lean contour.
 /// Register click regions in unscaled coordinates and preserve overlay order.
 fn paint_pill_attached(
     gfx: &mut Gfx,
@@ -202,13 +203,13 @@ fn paint_pill_attached(
     // wherever the body goes rather than stay on the laid-out rectangle.
     //
     // Both deformation sources go through one map about the drawn body's own centre,
-    // which is exact for each and needs no per-source case. A seam is a scale about
+    // which maps each body rectangle without a per-source case. A seam is a scale about
     // the pill's centre, and this is that same scale about that same centre while the
     // body is still the laid-out rectangle. Window contact is deliberately *not* a
     // scale about the centre -- it holds the far edge where the layout put it and moves
     // only the pressed one, which is why the body rect carries it -- so mapping the
-    // laid-out rectangle onto the body rect is the only way an outline keeps its gap to
-    // the pressed edge. At a full press that edge travels `WINDOW_SQUEEZE` of the
+    // laid-out rectangle onto the body rect follows the box, not the sampled dent.
+    // At a full press that edge travels `WINDOW_SQUEEZE` of the
     // pill's width, several times the ring's own 2px inset.
     //
     // The body is painted from `body_rect`, so it must never be drawn through this:

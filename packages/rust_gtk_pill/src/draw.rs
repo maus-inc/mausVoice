@@ -218,9 +218,10 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// argument that a centred transform cannot move one edge without the other. That
 /// argument was right about the transform and wrong about the conclusion: a dent is
 /// not a scale, so it needs a different transform rather than no transform, and the
-/// shared [`outline_follows_body`] is that transform. Leaving it out left the ring
-/// painted on the laid-out rectangle while the body moved inward on the pressed
-/// side, so at a full press the ring's near edge sat ~7px outside the body it is
+/// shared [`outline_follows_body`] maps the rectangles, but not the sampled dent or
+/// lean. Leaving it out left the ring painted on the laid-out rectangle while the body
+/// moved inward on the pressed side, so at a full press the ring's near edge sat ~7px
+/// outside the body it is
 /// supposed to follow. macOS and Windows already mapped to the painted body; this is
 /// the same rule, not a second one.
 ///

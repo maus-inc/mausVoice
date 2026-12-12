@@ -331,3 +331,29 @@ arm64 all-target Clippy passed. This does not establish delivery on an inactive
 non-activating panel or demonstrate behavior on AppKit, which still needs a native
 run. Other new comments require individual assessment; this feedback reviews the
 remote head, not these local changes.
+
+## Open CodeAnt geometry findings
+
+CodeAnt's earlier nitpick digest `7308444504` deserves a correction to the prior
+review assessment. These findings are **not resolved** by mapping an overlay to
+the body's rectangle or by resolving a window-manager client:
+
+- GTK, macOS and Windows map rounded long-press and flash outlines to the body
+  box, while the painted body also has a non-affine dent and lean. Mapping the
+  box cannot make the outline track that silhouette. A temporary shared-geometry
+  probe on a 120×32 box with full horizontal pressure and half lean measured a
+  maximum 4.580 px difference between the rest and deformed contours; it is not
+  a screenshot or a measurement of a rendered ring. A proper fix must preserve
+  the ring's progress, halos and spacing while following the same contour on all
+  three renderers, and verify real painted output. The existing affine test
+  checks the rectangle only.
+- X11 first uses the root child's frame bounds as a broad rejection, but after
+  resolving its client, `CandidateQuery::cover_at` selects and returns the
+  **client** rectangle. A reparenting manager's title bar or decoration can
+  therefore be omitted. Frame geometry must be associated with the validated
+  client without making invisible shadow margins or untrusted/unresolved frames
+  act as boundaries. A real reparenting-WM test remains necessary.
+
+Neither observation has a fix or native verification yet. The prior disposition
+of the body-box mapping and the frame-to-client identity search should not be read
+as resolving these distinct visual and decoration-boundary problems.
