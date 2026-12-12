@@ -418,7 +418,7 @@ mod review_localization_tests {
 #[cfg(test)]
 mod position_wire_tests {
     use super::{OutMessage, Rect};
-    use crate::restore::{DisplayRef, PositionReport};
+    use crate::restore::PositionReport;
 
     /// The desktop parses `position_changed` as one flat object in
     /// `pill_process.rs`, reading `has_saved_position`, `rect`, `monitor`,
@@ -450,17 +450,15 @@ mod position_wire_tests {
     }
 
     /// An unstamped report must not put an `ack` on the wire, because the
-    /// desktop reads a missing token as "retire nothing".
+    /// desktop reads a missing token as "retire nothing". The guard keeps the
+    /// stamping case from leaving its recorded clear behind for this one.
     #[test]
     fn an_unstamped_report_omits_the_ack() {
-        // `new` stamps the process-wide applied clear, and the stamping test
-        // records one, so this case clears the stamp it does not read.
-        let mut report = PositionReport::new(false, None, None, None);
-        report.ack = None;
+        let _clear = crate::ipc::clear_applied_clear_for_test();
+        let report = PositionReport::new(false, None, None, None);
         let value = serde_json::to_value(OutMessage::PositionChanged { report }).unwrap();
         assert!(value.get("ack").is_none());
         assert!(value.get("display_id").is_none());
         assert_eq!(value["has_saved_position"], false);
-        let _ = DisplayRef::new(None);
     }
 }

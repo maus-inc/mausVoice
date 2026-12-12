@@ -31,6 +31,19 @@ pub fn applied_clear() -> Option<u64> {
     (applied != 0).then_some(applied)
 }
 
+/// Takes the applied-clear lock and clears the stamp for the caller.
+///
+/// `APPLIED_CLEAR` is process-wide, and the cases that read it and write it
+/// disagree about the stamp by design, so they take turns here instead of racing
+/// on a value neither of them owns alone.
+#[cfg(test)]
+pub(crate) fn clear_applied_clear_for_test() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    APPLIED_CLEAR.store(0, Ordering::Release);
+    guard
+}
+
 /// Read a newline-terminated IPC record. EOF after a partial record is not a
 /// complete message, even when the bytes happen to be valid JSON.
 pub fn read_complete_line(reader: &mut impl BufRead, line: &mut String) -> io::Result<bool> {

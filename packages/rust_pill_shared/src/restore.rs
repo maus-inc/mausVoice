@@ -1627,6 +1627,7 @@ mod tests {
     /// stamp here: three platform send functions used to carry their own copy.
     #[test]
     fn a_report_is_stamped_with_the_newest_applied_clear() {
+        let _clear = crate::ipc::clear_applied_clear_for_test();
         crate::ipc::record_applied_clear(Some(7));
         let report = PositionReport::<()>::new(false, None, None, None);
         assert_eq!(report.ack, Some(7));
