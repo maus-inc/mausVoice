@@ -69,7 +69,7 @@ That leaves three kinds of mark, and one rule each:
    the 3:1 contrast floor for a non-text graphic on both app surfaces.
 2. **Ink marks** (`assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`,
    `xai`) are published as a single colour with no brand chrome. They are drawn
-   in `currentColor` and inherit the surrounding text ink — near-black on white,
+   in `currentColor` and inherit the surrounding text ink, near-black on white,
    off-white on onyx — which is exactly the "positive / reversed" pair each of
    these brands publishes. AssemblyAI is here because its mark is published in
    black or white only: the indigo two-tone rendering that circulates is not the

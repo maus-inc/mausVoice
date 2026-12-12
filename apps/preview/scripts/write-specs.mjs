@@ -41,8 +41,8 @@ The 4-tier surface ladder and silver/ink accent. Light uses silver-white surface
 | chrome accent | \`#444850\` | \`#C4C0B8\` |
 | text primary/secondary/disabled | \`#1C1D20\` / ink(.66) / ink(.36) | \`rgb(242,241,238)\` / onDark(.64) / onDark(.38) |
 | divider | ink(.08) | highlight(.08) |
-| inkSolid raised/pressed | \`#2A2C30\` / \`#111214\` | — |
-| chalkSolid raised/pressed | — | \`#F2F0EC\` / \`#FFFFFF\` |
+| inkSolid raised/pressed | \`#2A2C30\` / \`#111214\` | Not applicable |
+| chalkSolid raised/pressed | Not applicable | \`#F2F0EC\` / \`#FFFFFF\` |
 
 \`surfaceAlpha(hex, α)\` builds translucent chrome from the same hex so faces never drift. \`gold\` is reward-only (inactive); \`red\` destructive-only.
 
@@ -56,7 +56,7 @@ Light / dark / system (via \`useColorScheme\`, storage key \`mui-mode\`).
 Status vocabulary must be semantic, never color-only (DESIGN.md). Text ramps keep contrast without pure black/white extremes.
 
 ## Live-spec mapping
-Each ladder/accent field targets the MUI CSS variable (\`--app-palette-*\`) scheme-scoped — edits recolor every themed instance site-wide. To persist: edit \`styles/palette.ts\` (ladder/ink/accent) or \`theme.ts\` (chromeHover/chromeActive), affecting every file in the app.
+Each ladder/accent field targets the MUI CSS variable (\`--app-palette-*\`) for its scheme. Edits recolor every themed instance site-wide. To persist: edit \`styles/palette.ts\` (ladder/ink/accent) or \`theme.ts\` (chromeHover/chromeActive), affecting every file in the app.
 `,
   ],
   [
@@ -107,7 +107,7 @@ Shape radius field is live (derived theme). Family/scale edits are patch-only: e
 Machined-keycap treatment: 2px inner top emboss + multi-stop soft drop. Borders (1px translucent hairlines) separate faces; shadows only on layered/floating surfaces.
 
 ## Visual tokens
-- \`premiumSurface.{light,dark}.{rest,hover,active,selected}\` — matching stop structure with mode-tuned geometry and alphas (light neutral ink, dark black). Light rest: inset white .28/.08 + drops ink .06/.06/.035; hover .4/.12 + .08/.09/.06; active inner ink .06 + white .18 + contact; selected .18/.06 + .12/.14. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
+- \`premiumSurface.{light,dark}.{rest,hover,active,selected}\` has matching stop structure with mode-tuned geometry and alphas (light neutral ink, dark black). Light rest: inset white .28/.08 + drops ink .06/.06/.035; hover .4/.12 + .08/.09/.06; active inner ink .06 + white .18 + contact; selected .18/.06 + .12/.14. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
 - \`accentSurface\`: same emboss, accent-tinted drop \`rgba(accent, .35)\` 0 6px 16px.
 - \`titleBarShadow\`: one inset bottom rim, with no drop (light \`white .5\`; dark \`white .07\`).
 - \`hairline\`: \`1px solid ink(α)\` / \`highlight(α)\`, default α .06 (call sites vary by surface and state).
@@ -181,7 +181,7 @@ Patch-only (choreography lives in the component). Persist: edit \`AnimateIn.tsx\
   ],
   [
     "button",
-    `# Button — contained · text · flat · chrome (\`button\`)
+    `# Button variants
 
 - Status: **reused** — real MUI Button + real theme overrides.
 - Source of truth: \`${D}/theme.ts\` (MuiButton).

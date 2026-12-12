@@ -1,4 +1,4 @@
-# Button — contained · text · flat · chrome (`button`)
+# Button variants
 
 - Status: **reused** — real MUI Button + real theme overrides.
 - Source of truth: `apps/desktop/src/theme.ts` (MuiButton).

@@ -20,8 +20,8 @@ The 4-tier surface ladder and silver/ink accent. Light uses silver-white surface
 | chrome accent                   | `#444850`                       | `#C4C0B8`                                      |
 | text primary/secondary/disabled | `#1C1D20` / ink(.66) / ink(.36) | `rgb(242,241,238)` / onDark(.64) / onDark(.38) |
 | divider                         | ink(.08)                        | highlight(.08)                                 |
-| inkSolid raised/pressed         | `#2A2C30` / `#111214`           | —                                              |
-| chalkSolid raised/pressed       | —                               | `#F2F0EC` / `#FFFFFF`                          |
+| inkSolid raised/pressed         | `#2A2C30` / `#111214`           | Not applicable                                 |
+| chalkSolid raised/pressed       | Not applicable                  | `#F2F0EC` / `#FFFFFF`                          |
 
 `surfaceAlpha(hex, α)` builds translucent chrome from the same hex so faces never drift. `gold` is reward-only (inactive); `red` destructive-only.
 
@@ -39,4 +39,4 @@ Status vocabulary must be semantic, never color-only (DESIGN.md). Text ramps kee
 
 ## Live-spec mapping
 
-Each ladder/accent field targets the MUI CSS variable (`--app-palette-*`) scheme-scoped — edits recolor every themed instance site-wide. To persist: edit `styles/palette.ts` (ladder/ink/accent) or `theme.ts` (chromeHover/chromeActive), affecting every file in the app.
+Each ladder/accent field targets the MUI CSS variable (`--app-palette-*`) for its scheme. Edits recolor every themed instance site-wide. To persist: edit `styles/palette.ts` (ladder/ink/accent) or `theme.ts` (chromeHover/chromeActive), affecting every file in the app.
