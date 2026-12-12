@@ -31,9 +31,22 @@ fi
 
 sha="${ref% *}"
 type="${ref#* }"
-if [ "$type" = "tag" ]; then
-  # An annotated tag points at a tag object; the commit is one hop further.
-  sha="$(gh api "repos/$repo/git/tags/$sha" --jq '.object.sha')"
+# A tag can point at another tag object, so dereference until the object is a
+# commit. Git allows arbitrary depth; release validation does not bound it.
+while [ "$type" = "tag" ]; do
+  if ! target="$(gh api "repos/$repo/git/tags/$sha" --jq '.object.sha + " " + .object.type' 2>"$err")"; then
+    echo "::error::Cannot dereference tag object $sha: $(cat "$err")" >&2
+    exit 1
+  fi
+  sha="${target% *}"
+  type="${target#* }"
+done
+
+# A tag chain that ends in a tree or blob is not a commit, and comparing its
+# object id to the dispatch commit would be meaningless. Fail closed instead.
+if [ "$type" != "commit" ]; then
+  echo "::error::Tag $tag resolves to a $type object, not a commit." >&2
+  exit 1
 fi
 
 if [ "$sha" != "$expected" ]; then
