@@ -246,3 +246,30 @@ Setting the crossover release threshold to zero caused the test to fail before
 the target was reached. Shared tests passed 722 plus five allocation tests and
 shared all-target Clippy passed. This is a model-level check, not a native
 compositor-presentation test or proof for every possible trajectory.
+
+### Additional private updater-key follow-up
+
+At `9951283a`, the trusted `066e41ab` history scan still returned 111 findings
+(54 generic API key, 46 updater-key rule, 11 Stripe rule). Private structural
+inspection of the 46 updater-rule matches found that 14 contain the same decoded,
+two-line private-key-shaped block. The enclosing historical workflow material
+uses the updater signing-key environment variable. This does **not** establish
+that the material is genuine, usable, or still trusted, and the other findings
+remain unadjudicated. The credential owner should inspect it privately and, if it
+is or was a real signing key, treat it as exposed, assess affected releases and
+updater trust, and plan the appropriate signing-key rotation and incident response.
+Changing an environment secret alone does not establish that already-installed
+clients trust a replacement key.
+
+Representative locations (commit, repository path, line), without the value:
+
+- `e1c1df8ccae1`: `.github/workflows/build-desktop.yml:151` and
+  `.github/workflows/release.yml:263`.
+- `686373cf4144`: `.github/workflows/_release-desktop-impl.yml:313`.
+- `efa7d72cd296`: `.github/workflows/release-unsigned.yml:124`.
+- `36ee87c4096b`: `logs/prs/pr59.diff:49`, `:190`, and `:3151`.
+
+Historical fork-workflow and patch copies also matched. These locators are for
+private investigation, not proof of a live credential or an authorization to
+publish its contents. Neither this classification nor deleting current files
+makes the trusted history scan clean.
