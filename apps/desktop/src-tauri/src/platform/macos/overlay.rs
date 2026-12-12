@@ -165,10 +165,14 @@ pub fn notify_pill_placement(_app: &tauri::AppHandle, placement: &str) {
 }
 
 /// Sends the window-boundary preference to the in-process macOS pill.
-pub fn notify_pill_boundary_deformation(app: &tauri::AppHandle, enabled: bool) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<MacosPill>>() {
-        pill.send_or_log(InMessage::BoundaryDeformation { enabled });
-    }
+pub fn notify_pill_boundary_deformation(
+    app: &tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<MacosPill>>()
+        .ok_or_else(|| "native pill is unavailable".to_string())?;
+    pill.send(InMessage::BoundaryDeformation { enabled })
 }
 
 /// Sends the loading indicator choice to the in-process macOS pill. The pill

@@ -4549,6 +4549,28 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("propagates boundary preference delivery failures to the caller", () => {
+    const command = codeOf("commands", "pub fn set_pill_boundary_deformation(");
+    assert.match(command, /-> Result<\(\), String>/);
+    assert.match(
+      command,
+      /notify_pill_boundary_deformation\(&app, enabled\)\s*\}/,
+    );
+    for (const [name, message] of [
+      ["pillProcess", /pill\.send\(&msg\)\s*\}$/],
+      [
+        "macOverlay",
+        /pill\.send\(InMessage::BoundaryDeformation \{ enabled \}\)\s*\}$/,
+      ],
+    ]) {
+      const notifier = codeOf(name, "pub fn notify_pill_boundary_deformation(");
+      assert.match(notifier, /-> Result<\(\), String>/);
+      assert.match(notifier, /\.try_state::[\s\S]*?\.ok_or_else\([\s\S]*?\)\?/);
+      assert.match(notifier, message);
+      assert.doesNotMatch(notifier, /send_or_log|if let Err/);
+    }
+  });
+
   it("keeps macOS parked pressure off shared seams in top-down space", () => {
     const placement = codeOf("macApp", "fn reposition_window(");
     assert.match(

@@ -342,14 +342,15 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
 
 /// Forwards the window-boundary deformation preference to the native pill.
 /// The pill applies the change without restarting or changing transcription.
-pub fn notify_pill_boundary_deformation(app: &tauri::AppHandle, enabled: bool) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg =
-            serde_json::json!({ "type": "boundary_deformation", "enabled": enabled }).to_string();
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of boundary deformation: {err}");
-        }
-    }
+pub fn notify_pill_boundary_deformation(
+    app: &tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<PillProcess>>()
+        .ok_or_else(|| "native pill is unavailable".to_string())?;
+    let msg = serde_json::json!({ "type": "boundary_deformation", "enabled": enabled }).to_string();
+    pill.send(&msg)
 }
 
 /// Forwards the user's loading-indicator choice to the native pill without a restart.

@@ -5699,8 +5699,8 @@ pub fn set_pill_loading_indicator(app: AppHandle, style: String) -> Result<(), S
 /// indicator there is no accept-list to validate.
 #[tauri::command]
 #[specta::specta]
-pub fn set_pill_boundary_deformation(app: AppHandle, enabled: bool) {
-    crate::platform::overlay::notify_pill_boundary_deformation(&app, enabled);
+pub fn set_pill_boundary_deformation(app: AppHandle, enabled: bool) -> Result<(), String> {
+    crate::platform::overlay::notify_pill_boundary_deformation(&app, enabled)
 }
 
 /// Accept-list for [`set_pill_loading_indicator`]. Kept separate so the policy is

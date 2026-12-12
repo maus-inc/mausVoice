@@ -84,6 +84,68 @@ describe("pushing the boundary deformation preference to the pill", () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it("sends the latest choice after an earlier push finishes", async () => {
+    const resolvers: Array<() => void> = [];
+    mocks.push.mockImplementation(
+      () => new Promise<void>((resolve) => resolvers.push(resolve)),
+    );
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    mocks.prefs = { pillBoundaryDeformation: false };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([true]);
+    resolvers[0]();
+    await flush();
+    expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([
+      true,
+      false,
+    ]);
+    resolvers[1]();
+    await flush();
+    mocks.push.mockImplementation(() => Promise.resolve());
+  });
+
+  it("repairs a stale push that lands after its timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let finish: () => void = () => {};
+      mocks.push.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      mocks.prefs = { pillBoundaryDeformation: false };
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([
+        true,
+        false,
+      ]);
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports a failed push instead of rejecting into the effect", async () => {
     mocks.push.mockRejectedValueOnce(new Error("ipc down"));
     await act(async () => {
