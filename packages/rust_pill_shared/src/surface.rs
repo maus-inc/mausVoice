@@ -80,6 +80,40 @@ impl PresentedHitMapping {
     }
 }
 
+/// Tracks which semantic owner produced the last accepted frame.
+///
+/// A reused review/session identifier can leave and later return, so comparing
+/// identifiers alone is insufficient. Increment on each owner transition, stage
+/// with a draw and publish only when that draw reaches the surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PresentedOwner {
+    current: u64,
+    staged: Option<u64>,
+    presented: Option<u64>,
+}
+
+impl PresentedOwner {
+    pub fn changed(&mut self) {
+        self.current = self.current.wrapping_add(1);
+    }
+
+    pub fn stage(&mut self) {
+        self.staged = Some(self.current);
+    }
+
+    pub fn publish(&mut self) {
+        self.presented = self.staged;
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.presented == Some(self.current)
+    }
+
+    pub fn presented(&self) -> Option<u64> {
+        self.presented
+    }
+}
+
 /// What the frame loop does next, given where the surface stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryStep {
@@ -242,6 +276,28 @@ impl SurfaceRecovery {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn presented_owner_refuses_stale_and_reused_sessions() {
+        let mut owner = super::PresentedOwner::default();
+        assert!(!owner.is_current(), "nothing was presented at startup");
+        owner.stage();
+        owner.publish();
+        assert!(owner.is_current());
+        let first = owner.presented().unwrap();
+        owner.changed(); // review A is replaced by B
+        owner.stage(); // B's frame is rejected
+        assert!(!owner.is_current());
+        assert_eq!(owner.presented(), Some(first));
+        owner.changed(); // A returns; it is still a new owner generation
+        assert!(!owner.is_current());
+        owner.publish(); // even a delayed publication of B remains stale
+        assert!(!owner.is_current());
+        owner.stage();
+        owner.publish();
+        assert!(owner.is_current());
+        assert_ne!(owner.presented(), Some(first));
+    }
+
     #[test]
     fn rejected_frame_keeps_presented_hit_coordinates() {
         use super::{HitMapping, PresentedHitMapping};

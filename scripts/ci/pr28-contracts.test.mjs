@@ -4460,6 +4460,61 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("binds Windows panel input and the native editor to the accepted owner and frame", () => {
+    const change = codeOf("windowsPill", "fn on_assistant_state(");
+    assert.match(change, /let previous_owner = state\.panel_identity\(\)/);
+    assert.match(
+      change,
+      /state\.panel_identity\(\) != previous_owner[\s\S]*?presented_owner\.borrow_mut\(\)\.changed\(\)/,
+    );
+    const draw = codeOf("windowsDraw", "fn draw_all(");
+    assert.match(draw, /presented_owner\.borrow_mut\(\)\.stage\(\)/);
+    assert.match(
+      draw,
+      /click_regions_staging[\s\S]*?ClickAction::InputField[\s\S]*?staged_edit_layout/,
+    );
+    const publish = codeOf("windowsDraw", "fn publish_staged_regions(");
+    assert.match(publish, /presented_owner\.borrow_mut\(\)\.publish\(\)/);
+    assert.match(
+      publish,
+      /presented_edit_layout\.set\(state\.staged_edit_layout\.get\(\)\)/,
+    );
+    assert.match(
+      codeOf("windowsInput", "fn handle_click("),
+      /!state\.presented_owner\.borrow\(\)\.is_current\(\)/,
+    );
+    assert.match(
+      codeOf("windowsInput", "fn submit_presented_entry_with("),
+      /!state\.presented_entry_is_current\(\)/,
+    );
+    assert.doesNotMatch(
+      codeOf("windowsPill", "fn reload_entry_for_review("),
+      /set_edit_text/,
+    );
+    const overlay = codeOf("windowsPill", "fn update_edit_overlay(");
+    assert.match(overlay, /presented_edit_layout\.get\(\)/);
+    assert.match(
+      overlay,
+      /!state\.presented_entry_is_current\(\)[\s\S]*?SW_HIDE/,
+    );
+    assert.doesNotMatch(
+      overlay,
+      /state\.content_offset\(\)|state\.draw_width\.get\(\)|state\.panel_open_t\.get\(\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn draw_if_needed("),
+      /update_edit_overlay\(hwnd, state\)/,
+    );
+    assert.match(
+      codeOf("windowsPill", "fn handle_edit_message("),
+      /presented_entry_is_current/,
+    );
+    assert.match(
+      source.windowsInput,
+      /fn submitted_text_must_belong_to_the_presented_entry/,
+    );
+  });
+
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
     assert.match(body, /let changed = advance_selector_placement/);

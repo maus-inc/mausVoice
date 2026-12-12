@@ -1,7 +1,7 @@
 use crate::constants::*;
 use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
-use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
+use crate::state::{ClickAction, ClickRegion, PillState, PresentedEditLayout, RocketPhase};
 use rust_pill_shared::flash_banner::{flash_row_widths, BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
@@ -15,6 +15,8 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     gfx.clear();
 
     state.click_regions_staging.borrow_mut().clear();
+    state.staged_edit_layout.set(None);
+    state.presented_owner.borrow_mut().stage();
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
@@ -84,6 +86,23 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     }
 
     gfx.restore();
+    // The native editor uses the exact input rectangle staged by this frame,
+    // converted with the same scale and offset as the accepted bitmap.
+    if let Some(region) = state
+        .click_regions_staging
+        .borrow()
+        .iter()
+        .find(|region| matches!(region.action, ClickAction::InputField))
+    {
+        let scale = gfx.content_scale();
+        state.staged_edit_layout.set(Some(PresentedEditLayout {
+            x: (ox + region.x) * scale,
+            y: (oy + region.y) * scale,
+            width: region.w * scale,
+            height: region.h * scale,
+            alpha: (state.panel_open_t.get() * PANEL_BG_ALPHA * 255.0) as u8,
+        }));
+    }
     // The staged regions are not published here. `Presented` only says `EndDraw`
     // succeeded; the bitmap still has to be uploaded, and `UpdateLayeredWindow` can
     // refuse it -- in which case the previous picture is still on screen and clicks on
@@ -103,6 +122,10 @@ pub(crate) fn publish_staged_regions(state: &PillState) {
     live.clear();
     live.extend(staged.iter().cloned());
     state.hit_mapping.borrow_mut().publish();
+    state.presented_owner.borrow_mut().publish();
+    state
+        .presented_edit_layout
+        .set(state.staged_edit_layout.get());
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {

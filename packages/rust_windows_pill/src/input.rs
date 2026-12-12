@@ -41,10 +41,19 @@ pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<S
 /// in the entry: the pipe it would be re-sent on is the one that just failed,
 /// so the entry is the only remaining copy.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
+    submit_presented_entry_with(state, ipc::send)
+}
+
+fn submit_presented_entry_with(state: &PillState, send: impl FnOnce(&OutMessage) -> bool) -> bool {
+    // A rejected replacement frame leaves the previous button on screen.
+    // Never submit the new owner's text from that old button or editor.
+    if !state.presented_entry_is_current() {
+        return false;
+    }
     submit_entry_inner(
         &state.entry_text,
         state.pending_review_id().as_deref(),
-        ipc::send,
+        send,
     )
 }
 
@@ -84,6 +93,10 @@ fn submit_entry_inner(
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+    // An old frame's buttons cannot act on a replacement panel or review.
+    if !state.presented_owner.borrow().is_current() {
+        return;
+    }
     // No refresh here. The live regions are written by `publish_staged_regions`, and only
     // for a frame that reached the screen, so they already describe what the user can see.
     // Rebuilding them from the *current* layout before dispatch undid that: a frame that
@@ -341,6 +354,74 @@ mod tests {
     }
 
     use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn submitted_text_must_belong_to_the_presented_entry() {
+        use crate::state::PresentedEditLayout;
+        let state = PillState::default();
+        let review = |id: &str| crate::ipc::PillReview {
+            id: id.to_string(),
+            text: String::new(),
+            edit_label: None,
+            insert_label: None,
+            copy_label: None,
+            cancel_label: None,
+            hint: None,
+        };
+        *state.assistant_review.borrow_mut() = Some(review("a"));
+        *state.entry_text.borrow_mut() = "first".into();
+        state.presented_edit_layout.set(Some(PresentedEditLayout {
+            x: 0.0,
+            y: 0.0,
+            width: 80.0,
+            height: 20.0,
+            alpha: 255,
+        }));
+        state.presented_owner.borrow_mut().stage();
+        state.presented_owner.borrow_mut().publish();
+
+        *state.assistant_review.borrow_mut() = Some(review("b"));
+        *state.entry_text.borrow_mut() = "replacement".into();
+        state.presented_owner.borrow_mut().changed();
+        state.presented_owner.borrow_mut().stage(); // rejected upload
+        assert!(!submit_presented_entry_with(&state, |_| panic!(
+            "stale button sent"
+        )));
+        assert_eq!(state.entry_text.borrow().as_str(), "replacement");
+        state.presented_owner.borrow_mut().publish();
+        let sent = RefCell::new(None);
+        assert!(submit_presented_entry_with(&state, |msg| {
+            *sent.borrow_mut() = Some(serde_json::to_string(msg).unwrap());
+            true
+        }));
+        assert_eq!(
+            sent.borrow().as_deref(),
+            Some(
+                r#"{"type":"review_decision","review_id":"b","action":"insert","text":"replacement"}"#
+            )
+        );
+
+        // A plain assistant message still submits when its own frame is accepted.
+        *state.assistant_review.borrow_mut() = None;
+        state.assistant_active.set(true);
+        *state.assistant_input_mode.borrow_mut() = "type".into();
+        *state.entry_text.borrow_mut() = "hello".into();
+        state.presented_owner.borrow_mut().changed();
+        assert!(!submit_presented_entry_with(&state, |_| panic!(
+            "old review sent a message"
+        )));
+        state.presented_owner.borrow_mut().stage();
+        state.presented_owner.borrow_mut().publish();
+        assert!(submit_presented_entry_with(&state, |msg| {
+            *sent.borrow_mut() = Some(serde_json::to_string(msg).unwrap());
+            true
+        }));
+        assert_eq!(
+            sent.borrow().as_deref(),
+            Some(r#"{"type":"typed_message","text":"hello"}"#)
+        );
+    }
 
     /// The entry is the user's only copy of what they typed. Clearing it after
     /// a write that never reached the desktop destroys text that cannot be

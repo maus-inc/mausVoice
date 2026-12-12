@@ -41,7 +41,7 @@ thread_local! {
     static QUIT: Cell<bool> = const { Cell::new(false) };
     static LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
     static HWND_CELL: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-    static TYPING_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static TYPING_ACTIVE: Cell<Option<u64>> = const { Cell::new(None) };
     static EDIT_CONTAINER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static EDIT_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static EDIT_BG_BRUSH: Cell<HBRUSH> = const { Cell::new(HBRUSH(std::ptr::null_mut())) };
@@ -882,6 +882,9 @@ unsafe fn on_wm_char(wparam: WPARAM) -> LRESULT {
     if let Some(ch) = ch {
         STATE.with(|s| {
             if let Some(ref state) = *s.borrow() {
+                if !state.presented_entry_is_current() {
+                    return;
+                }
                 if ch == '\r' || ch == '\n' {
                     // Enter submits: an insert decision while a
                     // transcript is under review, a message to the
@@ -907,6 +910,9 @@ unsafe fn on_wm_keydown(wparam: WPARAM) -> LRESULT {
     if wparam.0 == VK_ESCAPE.0 as usize {
         STATE.with(|s| {
             if let Some(ref state) = *s.borrow() {
+                if !state.presented_owner.borrow().is_current() {
+                    return;
+                }
                 // Escape while a transcript is under review is a
                 // cancel decision: the desktop is waiting for an answer.
                 match state.pending_review_id() {
@@ -1039,7 +1045,6 @@ fn advance_frame(hwnd: HWND, dt: f64) {
             tick_selector_placement(hwnd, state, dt);
             tick_crossing(hwnd, state, dt);
             update_visibility(hwnd, state);
-            update_typing_focus(hwnd, state);
         }
     });
 }
@@ -1105,9 +1110,15 @@ fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
                         lost_surface = Some(size);
                     }
                 }
-                update_edit_overlay(hwnd, state);
             }
         });
+    });
+    // The native Edit is a separate window and must be hidden on an owner
+    // change even when no graphics target exists to enter the draw block.
+    STATE.with(|s| {
+        if let Some(ref state) = *s.borrow() {
+            update_edit_overlay(hwnd, state);
+        }
     });
     lost_surface
 }
@@ -1365,9 +1376,7 @@ fn reload_entry_for_review(
     if review_id == previous_review_id {
         return;
     }
-    let text = review_text.unwrap_or_default();
-    *state.entry_text.borrow_mut() = text.clone();
-    set_edit_text(&text);
+    *state.entry_text.borrow_mut() = review_text.unwrap_or_default();
 }
 
 fn stick_on_new_assistant_content(
@@ -1527,6 +1536,7 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
     else {
         return;
     };
+    let previous_owner = state.panel_identity();
     let was_active = state.assistant_active.get();
     let previous_review_id = state
         .assistant_review
@@ -1554,6 +1564,9 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
     *state.assistant_messages.borrow_mut() = messages;
     *state.assistant_streaming.borrow_mut() = streaming;
     *state.assistant_permissions.borrow_mut() = permissions;
+    if state.panel_identity() != previous_owner {
+        state.presented_owner.borrow_mut().changed();
+    }
     stick_on_new_assistant_content(
         state,
         active,
@@ -1991,22 +2004,6 @@ fn update_visibility(hwnd: HWND, state: &PillState) {
         } else if IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
-    }
-}
-
-fn update_typing_focus(_hwnd: HWND, state: &PillState) {
-    let is_typing = state.is_typing();
-    let was_typing = TYPING_ACTIVE.with(Cell::get);
-
-    if is_typing && !was_typing {
-        TYPING_ACTIVE.with(|t| t.set(true));
-        // Sync any existing text to the Edit control and focus it
-        let text = state.entry_text.borrow().clone();
-        set_edit_text(&text);
-        focus_edit_control();
-    } else if !is_typing && was_typing {
-        TYPING_ACTIVE.with(|t| t.set(false));
-        clear_edit_control();
     }
 }
 
@@ -2929,6 +2926,9 @@ fn initial_state(
         click_regions: RefCell::new(Vec::new()),
         click_regions_staging: RefCell::new(Vec::new()),
         hit_mapping: RefCell::new(Default::default()),
+        presented_owner: RefCell::new(Default::default()),
+        staged_edit_layout: Cell::new(None),
+        presented_edit_layout: Cell::new(None),
         mouse_x: Cell::new(-1000.0),
         mouse_y: Cell::new(-1000.0),
         entry_text: RefCell::new(String::new()),
@@ -4942,7 +4942,12 @@ unsafe extern "system" fn edit_container_proc(
                 let text = get_edit_text();
                 STATE.with(|s| {
                     if let Some(ref state) = *s.borrow() {
-                        *state.entry_text.borrow_mut() = text;
+                        if state.presented_entry_is_current()
+                            && TYPING_ACTIVE.with(Cell::get)
+                                == state.presented_owner.borrow().presented()
+                        {
+                            *state.entry_text.borrow_mut() = text;
+                        }
                     }
                 });
             }
@@ -4958,6 +4963,16 @@ fn handle_edit_message(msg: &MSG) -> bool {
     let edit = EDIT_HWND.with(Cell::get);
     if msg.hwnd != edit {
         return false;
+    }
+    if matches!(
+        msg.message,
+        WM_KEYDOWN | WM_CHAR | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO
+    ) && !STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(PillState::presented_entry_is_current)
+    }) {
+        return true;
     }
 
     match msg.message {
@@ -5058,11 +5073,15 @@ fn ctrl_backspace(edit: HWND) {
 }
 
 fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
-    let is_typing = state.is_typing();
     let container = EDIT_CONTAINER.with(Cell::get);
     let edit = EDIT_HWND.with(Cell::get);
 
-    if !is_typing {
+    // The native editor is a separate window. A new review may have arrived
+    // while the bitmap upload failed; exposing that review's text over the old
+    // bitmap would let the user edit or submit an owner they have not seen.
+    let layout = state.presented_edit_layout.get();
+    if !state.presented_entry_is_current() || layout.is_none() {
+        TYPING_ACTIVE.with(|active| active.set(None));
         unsafe {
             if IsWindowVisible(container).as_bool() {
                 let _ = ShowWindow(container, SW_HIDE);
@@ -5070,68 +5089,74 @@ fn update_edit_overlay(main_hwnd: HWND, state: &PillState) {
         }
         return;
     }
-
-    // Calculate input field position in screen coordinates
-    let (ox, oy) = state.content_offset();
-    let ww = state.draw_width.get();
-    let wh = state.draw_height.get();
-
-    let panel_w = PANEL_EXPANDED_WIDTH;
-    let panel_x = (ww - panel_w) / 2.0;
-    let panel_h = wh - PANEL_TOP_MARGIN - PANEL_BOTTOM_MARGIN;
-    let y_shift = (1.0 - state.panel_open_t.get()) * 12.0;
-    let py = PANEL_TOP_MARGIN + y_shift;
-    let input_y = py + panel_h - PANEL_INPUT_HEIGHT;
-    let input_x = panel_x + PANEL_CONTENT_SIDE_INSET;
-    let send_btn_size = 28.0_f64;
-    let input_w = panel_w - PANEL_CONTENT_SIDE_INSET * 2.0 - send_btn_size - 8.0;
-
+    let layout = layout.expect("checked above");
     let mut win_rect = RECT::default();
-    unsafe {
-        let _ = GetWindowRect(main_hwnd, &mut win_rect);
+    if unsafe { GetWindowRect(main_hwnd, &mut win_rect) }.is_err() {
+        TYPING_ACTIVE.with(|active| active.set(None));
+        unsafe {
+            let _ = ShowWindow(container, SW_HIDE);
+        }
+        return;
+    }
+    let generation = state
+        .presented_owner
+        .borrow()
+        .presented()
+        .expect("current owner");
+    let activate = TYPING_ACTIVE.with(|active| {
+        let changed = active.get() != Some(generation);
+        active.set(Some(generation));
+        changed
+    });
+    if activate {
+        // Do not replace the Edit contents until its owner is actually presented.
+        let text = state.entry_text.borrow().clone();
+        set_edit_text(&text);
     }
 
-    let (dx, dy) = state.canvas_to_window(ox + input_x, oy + input_y + 1.0);
-    let (dw, dh) = state.canvas_to_window(input_w, PANEL_INPUT_HEIGHT - 1.0);
-    let screen_x = win_rect.left as f64 + dx;
-    let screen_y = win_rect.top as f64 + dy;
-    let h = dh;
-    let input_w = dw;
-
-    unsafe {
-        // Color key makes the background transparent; alpha matches text to panel opacity
-        let alpha = (state.panel_open_t.get() * PANEL_BG_ALPHA * 255.0) as u8;
-        let _ = SetLayeredWindowAttributes(
+    let positioned = unsafe {
+        SetLayeredWindowAttributes(
             container,
             COLORREF(EDIT_COLOR_KEY),
-            alpha,
+            layout.alpha,
             LWA_COLORKEY | LWA_ALPHA,
-        );
-
-        let _ = SetWindowPos(
-            container,
-            None,
-            screen_x as i32,
-            screen_y as i32,
-            input_w as i32,
-            h as i32,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-        let _ = SetWindowPos(
-            edit,
-            None,
-            0,
-            0,
-            input_w as i32,
-            h as i32,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE,
-        );
+        )
+        .is_ok()
+            && SetWindowPos(
+                container,
+                None,
+                (win_rect.left as f64 + layout.x) as i32,
+                (win_rect.top as f64 + layout.y) as i32,
+                layout.width as i32,
+                layout.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+            .is_ok()
+            && SetWindowPos(
+                edit,
+                None,
+                0,
+                0,
+                layout.width as i32,
+                layout.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE,
+            )
+            .is_ok()
+    };
+    if !positioned {
+        TYPING_ACTIVE.with(|active| active.set(None));
+        unsafe {
+            let _ = ShowWindow(container, SW_HIDE);
+        }
+        return;
+    }
+    if activate {
+        focus_edit_control();
     }
 
-    // If state.entry_text was cleared externally (e.g. send button), sync to Edit
+    // If an accepted send cleared the model, clear its native editor too.
     let state_text = state.entry_text.borrow().clone();
-    let edit_text = get_edit_text();
-    if state_text.is_empty() && !edit_text.is_empty() {
+    if state_text.is_empty() && !get_edit_text().is_empty() {
         set_edit_text("");
     }
 }
@@ -5173,6 +5198,71 @@ pub(crate) fn focus_edit_control() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_review_waits_for_the_frame_and_editor_that_own_it() {
+        use crate::state::PresentedEditLayout;
+        let snapshot = |id: &str, text: &str| InMessage::AssistantState {
+            active: false,
+            input_mode: "voice".into(),
+            compact: false,
+            conversation_id: None,
+            user_prompt: None,
+            messages: Vec::new(),
+            streaming: None,
+            permissions: Vec::new(),
+            review: Some(Box::new(crate::ipc::PillReview {
+                id: id.into(),
+                text: text.into(),
+                edit_label: None,
+                insert_label: None,
+                copy_label: None,
+                cancel_label: None,
+                hint: None,
+            })),
+        };
+        let state = initial_state(None, None, None, None);
+        let first = PresentedEditLayout {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 30.0,
+            alpha: 100,
+        };
+        let second = PresentedEditLayout {
+            x: 40.0,
+            y: 50.0,
+            width: 120.0,
+            height: 25.0,
+            alpha: 200,
+        };
+        on_assistant_state(&state, snapshot("a", "original"));
+        state.presented_owner.borrow_mut().stage();
+        state.staged_edit_layout.set(Some(first));
+        draw::publish_staged_regions(&state);
+        assert!(state.presented_entry_is_current());
+        *state.entry_text.borrow_mut() = "edited".into();
+        on_assistant_state(&state, snapshot("a", "original"));
+        assert!(
+            state.presented_entry_is_current(),
+            "same owner keeps the accepted frame"
+        );
+        assert_eq!(state.entry_text.borrow().as_str(), "edited");
+
+        on_assistant_state(&state, snapshot("b", "replacement"));
+        state.presented_owner.borrow_mut().stage();
+        state.staged_edit_layout.set(Some(second)); // rejected upload
+        assert!(!state.presented_entry_is_current());
+        assert_eq!(state.presented_edit_layout.get(), Some(first));
+        assert_eq!(state.entry_text.borrow().as_str(), "replacement");
+        draw::publish_staged_regions(&state);
+        assert!(state.presented_entry_is_current());
+        assert_eq!(state.presented_edit_layout.get(), Some(second));
+
+        // An identifier returning before it is painted is a new generation.
+        on_assistant_state(&state, snapshot("a", "again"));
+        assert!(!state.presented_entry_is_current());
+    }
 
     /// A surface that never followed a scale change keeps the mapping at 1.0, so
     /// the pointer, the footprint and the renderer stay exactly as they were.

@@ -88,6 +88,16 @@ impl ClickRegion {
     }
 }
 
+/// Native editor bounds, in the accepted bitmap's window-pixel coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PresentedEditLayout {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) alpha: u8,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum WindowMode {
     #[default]
@@ -164,6 +174,10 @@ pub(crate) struct PillState {
     pub(crate) click_regions_staging: RefCell<Vec<ClickRegion>>,
     /// The coordinate map is staged and presented with the corresponding regions.
     pub(crate) hit_mapping: RefCell<rust_pill_shared::surface::PresentedHitMapping>,
+    /// Identity and editor geometry travel with the accepted bitmap, not live IPC.
+    pub(crate) presented_owner: RefCell<rust_pill_shared::surface::PresentedOwner>,
+    pub(crate) staged_edit_layout: Cell<Option<PresentedEditLayout>>,
+    pub(crate) presented_edit_layout: Cell<Option<PresentedEditLayout>>,
     pub(crate) mouse_x: Cell<f64>,
     pub(crate) mouse_y: Cell<f64>,
 
@@ -494,6 +508,22 @@ impl PillState {
     pub(crate) fn is_typing(&self) -> bool {
         (self.assistant_active.get() && *self.assistant_input_mode.borrow() == "type")
             || self.assistant_review.borrow().is_some()
+    }
+
+    /// The semantic panel owner and mode for invalidating old visible controls.
+    pub(crate) fn panel_identity(&self) -> (bool, String, Option<String>, Option<String>) {
+        (
+            self.assistant_active.get(),
+            self.assistant_input_mode.borrow().clone(),
+            self.assistant_conversation_id.borrow().clone(),
+            self.pending_review_id(),
+        )
+    }
+
+    pub(crate) fn presented_entry_is_current(&self) -> bool {
+        self.is_typing()
+            && self.presented_edit_layout.get().is_some()
+            && self.presented_owner.borrow().is_current()
     }
 
     /// Pointer mapping belonging to the last presented hit regions.
