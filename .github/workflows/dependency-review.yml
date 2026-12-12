@@ -21,10 +21,19 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Checkout source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
+      # The action reads the API, not the checkout, so there is no checkout here.
+      # A repository with the dependency graph disabled cannot answer the query
+      # the action makes; without this probe the check fails with an opaque
+      # "Forbidden" that looks like a code problem. Fail closed with the setting
+      # named instead.
+      - name: Require the dependency graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" >/dev/null 2>&1; then
+            echo "::error::The dependency graph is not enabled for $GITHUB_REPOSITORY, so this pull request cannot be compared. Enable Settings -> Security -> Dependency graph and re-run. This is a repository setting, not a code change; the check fails closed rather than reporting a pass it did not earn."
+            exit 1
+          fi
       - name: Dependency review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
