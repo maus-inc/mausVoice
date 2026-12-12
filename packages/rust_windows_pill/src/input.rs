@@ -1,5 +1,5 @@
 use crate::ipc::{self, OutMessage};
-use crate::state::{ClickAction, PillState};
+use crate::state::{ClickAction, ClickRegion, PillState};
 
 /// A23: Dispatch haptic/audio feedback to the desktop process.
 pub(crate) fn send_haptic(kind: &str) {
@@ -288,23 +288,17 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     // Press eligibility and click dispatch both use the published layout
     // region; boundary deformation does not change interaction geometry.
     let regions = state.click_regions.borrow();
-    let on_body = regions
+    topmost_hit_is_body(&regions, x, y)
+}
+
+/// Match click dispatch's paint order: a control underneath the body does not
+/// obscure it, while a control painted above it takes the press.
+fn topmost_hit_is_body(regions: &[ClickRegion], x: f64, y: f64) -> bool {
+    regions
         .iter()
-        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
-    if !on_body {
-        return false;
-    }
-    // A control or banner painted on top of the body is not the body, even when the
-    // region it sits in also matched.
-    for region in regions.iter().rev() {
-        if matches!(region.action, ClickAction::Pill) {
-            continue;
-        }
-        if region.contains(x, y) {
-            return false;
-        }
-    }
-    true
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
 pub(crate) fn handle_scroll(state: &PillState, delta: f64) {
@@ -327,6 +321,25 @@ pub(crate) fn handle_scroll(state: &PillState, delta: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn body_hit_follows_painted_order() {
+        use super::{topmost_hit_is_body, ClickAction, ClickRegion};
+        let body = ClickRegion::rect(0.0, 0.0, 20.0, 20.0, ClickAction::Pill);
+        let control = ClickRegion::rect(0.0, 0.0, 10.0, 10.0, ClickAction::InputField);
+        assert!(topmost_hit_is_body(
+            &[control.clone(), body.clone()],
+            5.0,
+            5.0
+        ));
+        assert!(!topmost_hit_is_body(
+            &[body.clone(), control.clone()],
+            5.0,
+            5.0
+        ));
+        assert!(topmost_hit_is_body(&[body, control], 15.0, 15.0));
+        assert!(!topmost_hit_is_body(&[], 5.0, 5.0));
+    }
+
     use super::*;
 
     /// The entry is the user's only copy of what they typed. Clearing it after

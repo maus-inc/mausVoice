@@ -2250,6 +2250,14 @@ describe("PR28 ring-alpha render-loop policy", () => {
     }
   });
 
+  it("uses the topmost Windows region for body press eligibility", () => {
+    const body = codeOf("windowsInput", "fn is_on_pill_at(");
+    assert.match(body, /topmost_hit_is_body\(&regions, x, y\)/);
+    const hit = codeOf("windowsInput", "fn topmost_hit_is_body(");
+    assert.match(hit, /\.iter\(\)\.rev\(\)\.find\(/);
+    assert.match(hit, /ClickAction::Pill/);
+  });
+
   it("passes non-client Windows cursor messages to default processing", () => {
     const handler = codeOf("windowsPill", "unsafe fn on_wm_setcursor(");
     assert.match(
@@ -5593,9 +5601,9 @@ describe("native gesture adapter contracts", () => {
 
   it("uses the registered body region for press eligibility on every backend", () => {
     // Press eligibility and click dispatch must consult the same registered region.
+    // Windows uses the topmost-hit helper, checked separately below.
     for (const [name, file] of [
       ["gtkPill's input", source.gtkInput],
-      ["windows input", source.windowsInput],
       ["macOS input", source.macInput],
     ]) {
       assert.match(
