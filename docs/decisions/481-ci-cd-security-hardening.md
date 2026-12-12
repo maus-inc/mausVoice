@@ -5,6 +5,8 @@ Issue: #481
 
 This records what the CI/CD audit found, what changed, and what is still open.
 It is written to be read before the next workflow change, not as a changelog.
+The full findings table, workflow inventory, permission matrix, and the
+`main`-branch findings are in `docs/security/481-ci-cd-audit-report.md`.
 
 ## Threat model
 
@@ -63,11 +65,22 @@ with a pinned archive checksum and an independent version guard. A workflow step
 writes the updater-key fixture into a workflow file and a docs file and requires
 both to be detected.
 
+The baseline is the base commit's `.gitleaksignore`, read through `git
+cat-file`. A baseline supplied by the head is ignored on every event, including
+a same-repository pull request, because one diff can add a credential and the
+fingerprint that hides it. A new suppression lands on the base branch first, in
+its own reviewed change.
+
 ### Release integrity
 
 The publish job refuses a tag that already points at another commit, names the
 dispatch commit in `target_commitish`, and uses a dedicated
-`HOMEBREW_TAP_TOKEN` for the tap instead of the release token.
+`HOMEBREW_TAP_TOKEN` for the tap instead of the release token. The tag check is
+`scripts/ci/verify-release-tag.sh`, tested against a stubbed `gh` for a missing
+tag, a lightweight tag, an annotated tag, a tag left on the previous commit, and
+an auth failure that must fail closed. The publish job no longer receives
+`UPDATER_PRIVATE_KEY`; it only needs the public key to verify the manifest the
+build signed.
 
 ## Operator actions required
 
@@ -94,11 +107,12 @@ dispatch commit in `target_commitish`, and uses a dedicated
 - **No `cargo audit` job yet.** Dependency review covers the dependency graph
   GitHub indexes, which does not include every Rust advisory. A scheduled
   `cargo audit` job is the next step.
-- **The `.gitleaksignore` baseline is still honoured for same-repository pull
-  requests.** The diff shows any added fingerprint, and the file is code-owned,
-  but a reviewer must actually read it. The stricter rule — never honour a
-  pull request's baseline — is a follow-up because it changes the contract tests
-  that pin the current behaviour.
+- **Branch protection is unset on both branches.** `GET /branches/{branch}/protection`
+  returns 404 and `GET /rulesets` returns an empty list, so none of these checks
+  is required to merge yet. The exact settings to apply are in the audit report.
+- **`main` still carries the legacy updater key and release dispatch.** The
+  consolidation branch does not. Fixing `main` needs a separate security PR and
+  a key rotation; it cannot be done from a branch based on consolidation.
 - **Third-party actions are pinned, not audited.** A SHA pin stops a moved tag;
   it does not prove the pinned code is safe. `RELEASE_TOKEN`,
   `HOMEBREW_TAP_TOKEN`, and `UPDATER_*` are the credentials worth rotating if an
