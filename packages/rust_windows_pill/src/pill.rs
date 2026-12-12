@@ -240,7 +240,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TIMER => on_wm_timer(hwnd, wparam),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => on_wm_displaychange(hwnd),
         WM_DPICHANGED => on_wm_dpichanged(hwnd, lparam),
-        WM_MOUSEMOVE => on_wm_mousemove(lparam),
+        WM_MOUSEMOVE => on_wm_mousemove(hwnd, lparam),
         WM_SETCURSOR => on_wm_setcursor(hwnd, lparam),
         WM_LBUTTONDOWN => on_wm_lbuttondown(hwnd, lparam),
         WM_LBUTTONUP => on_wm_lbuttonup(hwnd, lparam),
@@ -570,11 +570,26 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
 }
 
 /// Handles `WM_MOUSEMOVE`.
-unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
+unsafe fn on_wm_mousemove(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     let client_x = (lparam.0 & 0xFFFF) as i16 as f64;
     let client_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
+            let screen = screen_point(hwnd, client_x, client_y);
+            if state.pointer_down.get()
+                && state.press_began_on_body.get()
+                && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
+            {
+                let start = (state.press_screen_x.get(), state.press_screen_y.get());
+                // Unknown coordinates cannot authorize a click after a motion event.
+                if !start.0.is_finite()
+                    || !start.1.is_finite()
+                    || screen
+                        .is_none_or(|point| rust_pill_shared::moved_past_drag_slop(start, point))
+                {
+                    state.drag_cancelled.set(true);
+                }
+            }
             let (raw_x, raw_y) = state.hit_pointer_to_canvas(client_x, client_y);
             let (ox, oy) = state.hit_content_offset();
             state.mouse_x.set(raw_x - ox);
@@ -582,6 +597,11 @@ unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
             let cursor_id = cursor_at(state, client_x, client_y);
             SetCursor(LoadCursorW(None, cursor_id).ok());
             arm_drag_if_moved(state);
+            if state.dragging.get() {
+                if let Some((x, y)) = screen {
+                    state.drag_motion.borrow_mut().push_sample(x, y, drag_now());
+                }
+            }
         }
     });
     LRESULT(0)
@@ -626,6 +646,12 @@ unsafe fn arm_drag_if_moved(state: &PillState) {
         ),
     );
     if !moved {
+        return;
+    }
+    if !drag_available(state) {
+        state.long_press_active.set(false);
+        state.long_press_elapsed.set(0.0);
+        state.drag_cancelled.set(true);
         return;
     }
     let hwnd = HWND_CELL.with(Cell::get);
@@ -4226,7 +4252,11 @@ fn tick_long_press(state: &PillState, dt: f64) {
     // meant a press-and-drag never dragged at all, it only reset the hold.
     let moved = unsafe {
         let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
+        if GetCursorPos(&mut cursor).is_err() {
+            // No observation is not a pointer at (0, 0). Defer arming until a
+            // later tick can measure it, including the hold-to-arm path.
+            return;
+        }
         // Converted with the origin recorded at press time, not one read here. A
         // window that moved under a still pointer would otherwise change only the
         // right-hand side of this comparison and register as travel.
@@ -4490,6 +4520,16 @@ fn cancel_drag_gesture(hwnd: HWND, state: &PillState) {
 /// Every drag must end through this function so the capture is always
 /// released — a leaked capture would swallow mouse input system-wide.
 fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
+    // A pending eligible press can lose its drag offer between the last tick
+    // and the button-up or capture backstop. An originally click-only press
+    // remains valid, including the click that stops a take.
+    if state.pointer_down.get()
+        && !state.dragging.get()
+        && rust_pill_shared::refuses_the_click(state.press_arm.get())
+        && !drag_available(state)
+    {
+        state.drag_cancelled.set(true);
+    }
     let was_dragging = state.dragging.get();
     // Recorded before anything clears it. The frame tick's release backstop can reach
     // here before the queued `WM_LBUTTONUP` is dispatched, and that message would then

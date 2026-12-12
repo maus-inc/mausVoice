@@ -17,9 +17,9 @@ were edited to append an addressed marker. The older complete-body snapshot is i
 `pr429-raw/`. This is a timestamped snapshot, not a live coverage guarantee.
 
 This is an **incomplete triage**, not a clean-review claim. The nine new inline
-findings are assessed below; the review-body and overflow findings still require
-individual assessment. Source inspection and cross-compilation are not native
-failure-injection or event-loop verification.
+and all review-body findings are assessed below; most overflow findings still
+require individual assessment. Source inspection and cross-compilation are not
+native failure-injection or event-loop verification.
 
 | Inline finding | Current-tree assessment |
 |---|---|
@@ -38,12 +38,12 @@ match answers by their finding title, like issue-digest entries. Its regression
 failed with all three entries open before the change and passes with only the two
 unanswered entries open. Overflow finding `7636421181-4` is already addressed
 locally by `formatFinding`, which has both labels, `where` and synthetic IDs.
-The remaining review-body and overflow findings still require assessment.
+The remaining overflow findings still require assessment.
 
-## Review-body assessments completed so far
+## Review-body assessments
 
-The names below identify the actual findings, independently of any scanner's
-synthetic numbering. These assessments do not cover the whole review body.
+The names below identify the review-body findings, independently of any scanner's
+synthetic numbering. The separate overflow assessments remain incomplete.
 
 | Finding | Assessment |
 |---|---|
@@ -70,7 +70,7 @@ synthetic numbering. These assessments do not cover the whole review body.
 | Use membership for the client ID lookup | **Open cleanup:** `client_rank` exposes an index but production callers need membership; its ordering description is not reliable for EWMH stacking order. No selection error from the unused rank is established. |
 | Make the assertion check the production type-read guard | **Open test gap:** the source test uses `source.contains("if !types_read {")` over the file containing that same assertion. Removing the production guard can leave its own literal as a match. |
 | Body hit tests use a different offset from the painted contour | **Open:** macOS body detection subtracts live `content_offset`, while regions are recorded at draw time. A layout change between paints can shift the hit relative to the published image. This concerns the layout rectangle, not a request to deform hit bounds. |
-| Do not count a failed cursor read as pointer travel | **Open:** Windows `tick_long_press` ignores `GetCursorPos` failure and compares the default point with the press. A failed sample needs to be distinct from real travel; native failure injection is unverified. |
+| Do not count a failed cursor read as pointer travel | Fixed locally in source: `tick_long_press` defers both movement and hold arming when `GetCursorPos` fails instead of treating the default point as travel. Source contracts and Windows MSVC cross-target Clippy pass; native failure injection is unverified. |
 | Throttle display enumeration while the pill is parked | **Needs measurement and design:** Windows refreshes topology in the parked contact path to avoid stale seam masks, so caching must retain notification invalidation and a fallback. No native idle-cost measurement was made. |
 | Share the minimum span calculation for the two edge maps | **Open maintainability improvement:** `rest_axis_between_edges` repeats the `edge_band_fits` per-edge gap calculation used by the held map. Current values agree; no runtime divergence has been shown. |
 | Use one pass over the capped stack | **Open maintainability improvement:** GTK's two X11 loops use the same query and budget guard, with `take`/`skip` over the same top-first iterator. The split is not a batching boundary; preserve the budget stop if simplified. |

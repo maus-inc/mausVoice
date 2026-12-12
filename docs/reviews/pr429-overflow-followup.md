@@ -202,12 +202,13 @@ also failed when excursion tracking was restricted to an active long press. The
 fixture calls the production movement handler; it does not prove event delivery by
 an X11 window manager or Wayland compositor.
 
-Windows has the same source-level gap: `WM_MOUSEMOVE` calls `arm_drag_if_moved`,
-but that helper returns for click-only presses or inactive long-press tracking
-without recording the excursion, and release checks only the endpoints. A
-click-only out-and-back can therefore still click; a fix must use event-time
-coordinates in a stable space and preserve ordinary clicks. Win32 delivery and
-capture have not been tested natively.
+Windows now latches an observed click-only body excursion from the `WM_MOUSEMOVE`
+client point converted to screen space, including after the hold tick stops.
+An unknown conversion fails closed, while an ordinary stationary click is left
+alone. The movement and release paths also refuse a formerly eligible press
+whose offer was withdrawn, and held samples reach a release before the next tick.
+Source contracts and MSVC cross-target Clippy pass; Win32 event delivery, capture
+and conversion failure have not been tested natively.
 
 On macOS the view now registers `mouseDragged:` as well as `mouseMoved:` and
 latches observed click-only body excursions before the long-press gate. It uses the

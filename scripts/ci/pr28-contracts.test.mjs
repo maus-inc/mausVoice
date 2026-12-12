@@ -6139,10 +6139,7 @@ describe("native gesture adapter contracts", () => {
     // moved 10 px and let go in that window neither moved the pill nor was read as a
     // drag, so the gesture did nothing. GTK has armed from its move handler since its
     // drag existed; Windows armed only from the tick.
-    const move = codeOf(
-      "windowsPill",
-      "unsafe fn on_wm_mousemove(lparam: LPARAM)",
-    );
+    const move = codeOf("windowsPill", "unsafe fn on_wm_mousemove(");
     assert.ok(
       move.length > 0,
       "windowsPill: the move handler must still exist",
@@ -6151,6 +6148,32 @@ describe("native gesture adapter contracts", () => {
       move,
       /arm_drag_if_moved\(state\)/,
       "windowsPill: the move handler records the pointer but never arms the drag, so a fast press-and-release never drags",
+    );
+    assert.match(
+      move,
+      /if state\.pointer_down\.get\(\) && state\.press_began_on_body\.get\(\) && state\.press_arm\.get\(\) == rust_pill_shared::PressArm::ClickOnly \{ [\s\S]*?moved_past_drag_slop\(start, point\)[\s\S]*?state\.drag_cancelled\.set\(true\);/,
+      "windowsPill: a held click-only body excursion must cancel its release",
+    );
+    assert.match(
+      move,
+      /screen_point\(hwnd, client_x, client_y\)/,
+      "windowsPill: compare the event in screen space",
+    );
+    assert.match(
+      move,
+      /drag_cancelled\.set\(true\)/,
+      "windowsPill: an observed excursion must suppress a click",
+    );
+    assert.match(
+      move,
+      /drag_motion\.borrow_mut\(\)\.push_sample\(/,
+      "windowsPill: retain held movement before a fast release",
+    );
+    const windowsTick = codeOf("windowsPill", "fn tick_long_press(");
+    assert.match(
+      windowsTick,
+      /if GetCursorPos\(&mut cursor\)\.is_err\(\) \{ return; \}/,
+      "windowsPill: a failed pointer query must not count as travel",
     );
     const arm = codeOf("windowsPill", "unsafe fn arm_drag_if_moved(");
     assert.ok(arm.length > 0, "windowsPill: arm_drag_if_moved must exist");
@@ -6164,6 +6187,17 @@ describe("native gesture adapter contracts", () => {
       arm,
       /moved_past_drag_slop/,
       "windowsPill: arming on any move would drag from the first pixel",
+    );
+    assert.match(
+      arm,
+      /if !drag_available\(state\) \{ [\s\S]*?state\.drag_cancelled\.set\(true\); return; \}/,
+      "windowsPill: refuse an offer withdrawn before the movement arm",
+    );
+    const windowsEnd = codeOf("windowsPill", "fn end_drag(");
+    assert.match(
+      windowsEnd,
+      /if state\.pointer_down\.get\(\) && !state\.dragging\.get\(\) && rust_pill_shared::refuses_the_click\(state\.press_arm\.get\(\)\) && !drag_available\(state\) \{ state\.drag_cancelled\.set\(true\); \}/,
+      "windowsPill: release must notice a lost offer without cancelling click-only presses",
     );
 
     // macOS has the same tick/release split, and its move handler only set the
