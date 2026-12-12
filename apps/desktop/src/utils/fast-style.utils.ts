@@ -2475,7 +2475,11 @@ export const applyFastStyle = (
 export const applyFastStyleFormatting = (
   raw: string,
   toneId: string | null,
-  protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
+  protectedSpans: ReadonlyArray<{
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }> = [],
 ): string => {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;

@@ -1521,8 +1521,7 @@ describe("a spoken amount at a chunk seam", () => {
   it("writes the symbol the short form writes", () => {
     // The seam fell between "twenty" and "dollars", so the number was written
     // and the unit stayed a word, which no later pass rejoins.
-    const text = `${"x".repeat(14_992)} twenty dollars`;
-    const out = applyLocalStyle(text, resolveLocalStyleProfile("default")).text;
+    const out = runTone(`${"x".repeat(14_992)} twenty dollars`, "default");
     expect(out.endsWith(" $20.")).toBe(true);
   });
 });
