@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -75,10 +76,11 @@ import com.mausvoice.mobile.ui.viewmodel.AppViewModel
 fun OnboardingScreen(
     viewModel: AppViewModel,
     onFinished: () -> Unit,
+    initialStep: Int = 0,
 ) {
     val colors = mvColors()
     val context = LocalContext.current
-    var step by remember { mutableIntStateOf(0) }
+    var step by remember { mutableIntStateOf(initialStep) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     val resumeTick = rememberResumeTick()
     var permissionTick by remember { mutableIntStateOf(0) }
@@ -93,15 +95,16 @@ fun OnboardingScreen(
         ActivityResultContracts.RequestPermission(),
     ) { permissionTick += 1 }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.level0),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val wide = maxWidth >= 600.dp
         Column(
             modifier = Modifier
-                .widthIn(max = 680.dp)
+                .widthIn(max = if (wide) 960.dp else 680.dp)
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .safeDrawingPadding()
@@ -136,64 +139,26 @@ fun OnboardingScreen(
                         animationSpec = tween(durationMillis = 180),
                         label = "onboarding-step",
                     ) { current ->
-                        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.lg)) {
-                            Text(
-                                text = titleFor(current),
-                                style = MaterialTheme.typography.displayMedium,
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                text = bodyFor(current),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textSecondary,
-                            )
-                            when (current) {
-                                0 -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                                    KeyboardDiagram()
-                                    MvGroup {
-                                        OnboardingFact(
-                                            icon = Icons.Outlined.Keyboard,
-                                            title = "Works with your keyboard",
-                                            body = "Gboard, Samsung Keyboard, SwiftKey and others.",
-                                        )
-                                        OnboardingFact(
-                                            icon = Icons.Outlined.Lock,
-                                            title = "No hidden microphone",
-                                            body = "A take starts only when you tap. Incognito stays out of history and sync.",
-                                        )
-                                    }
-                                }
-                                1 -> PermissionsPanel(
-                                    microphoneGranted = microphoneGranted,
-                                    accessibilityGranted = accessibilityGranted,
-                                    onRequestMicrophone = {
-                                        microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
-                                    },
-                                    onOpenAccessibility = { showAccessibilityDisclosure = true },
-                                )
-                                else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                                    DesktopDiagram()
-                                    MvGroup {
-                                        OnboardingFact(
-                                            icon = Icons.Outlined.Mic,
-                                            title = "Dictate from either device",
-                                            body = "The desktop can ask this phone to listen, and this phone can start desktop dictation.",
-                                        )
-                                        OnboardingFact(
-                                            icon = Icons.Outlined.History,
-                                            title = "One shared history",
-                                            body = "Transcripts, dictionary and styles stay together on both devices.",
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        OnboardingStepContent(
+                            step = current,
+                            wide = wide,
+                            microphoneGranted = microphoneGranted,
+                            accessibilityGranted = accessibilityGranted,
+                            onRequestMicrophone = {
+                                microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onOpenAccessibility = { showAccessibilityDisclosure = true },
+                        )
+                    }
                 }
             }
-        }
 
             Column(
-                modifier = Modifier.padding(top = MvSpacing.lg),
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = MvSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
             ) {
                 MvPrimaryButton(
@@ -242,6 +207,121 @@ fun OnboardingScreen(
                 )
             },
         )
+    }
+}
+
+@Composable
+private fun OnboardingStepContent(
+    step: Int,
+    wide: Boolean,
+    microphoneGranted: Boolean,
+    accessibilityGranted: Boolean,
+    onRequestMicrophone: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+) {
+    val colors = mvColors()
+    if (wide) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.xxl),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(0.9f),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.lg),
+            ) {
+                Text(
+                    text = titleFor(step),
+                    style = MaterialTheme.typography.displayMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = bodyFor(step),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textSecondary,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1.1f),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+            ) {
+                OnboardingVisual(
+                    step = step,
+                    microphoneGranted = microphoneGranted,
+                    accessibilityGranted = accessibilityGranted,
+                    onRequestMicrophone = onRequestMicrophone,
+                    onOpenAccessibility = onOpenAccessibility,
+                )
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.lg)) {
+            Text(
+                text = titleFor(step),
+                style = MaterialTheme.typography.displayMedium,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = bodyFor(step),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.textSecondary,
+            )
+            OnboardingVisual(
+                step = step,
+                microphoneGranted = microphoneGranted,
+                accessibilityGranted = accessibilityGranted,
+                onRequestMicrophone = onRequestMicrophone,
+                onOpenAccessibility = onOpenAccessibility,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnboardingVisual(
+    step: Int,
+    microphoneGranted: Boolean,
+    accessibilityGranted: Boolean,
+    onRequestMicrophone: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+) {
+    when (step) {
+        0 -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+            KeyboardDiagram()
+            MvGroup {
+                OnboardingFact(
+                    icon = Icons.Outlined.Keyboard,
+                    title = "Works with your keyboard",
+                    body = "Gboard, Samsung Keyboard, SwiftKey and others.",
+                )
+                OnboardingFact(
+                    icon = Icons.Outlined.Lock,
+                    title = "No hidden microphone",
+                    body = "A take starts only when you tap. Incognito stays out of history and sync.",
+                )
+            }
+        }
+        1 -> PermissionsPanel(
+            microphoneGranted = microphoneGranted,
+            accessibilityGranted = accessibilityGranted,
+            onRequestMicrophone = onRequestMicrophone,
+            onOpenAccessibility = onOpenAccessibility,
+        )
+        else -> Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+            DesktopDiagram()
+            MvGroup {
+                OnboardingFact(
+                    icon = Icons.Outlined.Mic,
+                    title = "Dictate from either device",
+                    body = "The desktop can ask this phone to listen, and this phone can start desktop dictation.",
+                )
+                OnboardingFact(
+                    icon = Icons.Outlined.History,
+                    title = "One shared history",
+                    body = "Transcripts, dictionary and styles stay together on both devices.",
+                )
+            }
+        }
     }
 }
 

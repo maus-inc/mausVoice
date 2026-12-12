@@ -81,3 +81,11 @@ Each entry records a decision, the evidence, the alternatives, the impact and ho
 - Alternatives: keep dictionary and replacement sync only, or defer streaming and Azure OpenAI to a later release. The first leaves the issue's full-sync requirement unmet. The second leaves two provider rows permanently deferred without a technical blocker.
 - Impact: the earlier entry that said the other groups remain record storage only is superseded. Agent tool execution and arbitrary desktop app control still stay desktop-only. Local on-device transcription and model downloads remain deferred because the Android build has no NDK or engine.
 - Reversal: remove the projection call sites and the phone capture calls, and restore the two provider rows to DEFERRED. The protocol and database tables can stay in place.
+
+## 2026-12-12: One section rhythm across every Android screen
+
+- Decision: `MvSection` is the only section wrapper. It renders a 17 sp title, an optional action or trailing slot, and its content with 8 dp between the title and the card. Screen roots keep 28 dp between sections through `MvScreen`, Home uses the same 28 dp token, and the old `MvSectionHeader` and `MvSectionLabel` wrappers are removed. Selection controls keep a 48 dp touch target.
+- Evidence: Settings mixed bare section labels with 16 dp and 32 dp gaps, so the title-to-card distance changed on every screen. The 33 preview screenshot tests render every screen in light and dark at 360 dp and the wide variants at 800 dp. The final Settings, Home, History, Link, Dictionary, Provider, Styles, Permissions, Sync and Diagnostics captures show one title style and one gap.
+- Alternatives: keep the two label wrappers and document which screen uses which, or add a theme-level section token while leaving ad hoc wrappers in place. Both keep the hierarchy inconsistent because the wrapper, not the theme, owns the title size and gap.
+- Impact: every current screen uses the shared wrapper, and a new screen gets the same hierarchy by using it. Home and the scrolling screens share the 28 dp rhythm. The change is layout only, with no persisted state or navigation change.
+- Reversal: restore `MvSectionHeader` and `MvSectionLabel`, move their call sites back, and return `MvSection` callers to bare labels and `MvGroup` blocks.

@@ -30,6 +30,10 @@ The JVM tests cover the protocol codec, canonical JSON, HMAC pairing proofs, syn
 
 Instrumentation and real-device tests are not run in this environment. They remain a named release limitation.
 
+## Layout and hierarchy
+
+Screens use `MvScreen` for the page frame, with 28 dp between top-level sections. A section is `MvSection`: a 17 sp title and its card, separated by 8 dp. Use it instead of a bare label so every screen keeps the same rhythm. Interactive controls keep a 48 dp touch target. The preview screenshot tests render every screen in light and dark at 360 dp, plus wide layouts at 800 dp, so layout regressions show up as image changes.
+
 ## Visual verification
 
 `scripts/android/visual-harness.mjs` boots the emulator, installs the debug APK and captures the Compose preview screens in both themes. The preview activity is debug-only and renders the real screens with seeded data.

@@ -49,9 +49,10 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, viewModel.chatBusy) {
+        val target = if (viewModel.chatBusy) messages.size else messages.lastIndex
+        if (target >= 0) {
+            listState.scrollToItem(target, scrollOffset = Int.MAX_VALUE)
         }
     }
 
@@ -81,13 +82,15 @@ fun ChatScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
                     contentPadding = PaddingValues(MvSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                    verticalArrangement = Arrangement.Bottom,
                 ) {
                     items(messages, key = { it.id }) { message ->
-                        ChatBubble(message)
+                        Box(modifier = Modifier.padding(bottom = MvSpacing.sm)) {
+                            ChatBubble(message)
+                        }
                     }
                     if (viewModel.chatBusy) {
-                        item {
+                        item(key = "thinking") {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically,

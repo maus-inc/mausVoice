@@ -21,7 +21,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
@@ -57,94 +57,97 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         subtitle = "Offline first for the groups below",
         onBack = onBack,
     ) {
-        MvGroup {
-            MvToggleRow(
-                title = "Sync with the desktop",
-                subtitle = if (viewModel.syncEnabled) {
-                    "Changes queue locally and flush when the link is live."
-                } else {
-                    "Data sync is off. The desktop link stays connected for remote control."
-                },
-                checked = viewModel.syncEnabled,
-                onCheckedChange = { viewModel.updateSyncEnabled(it) },
-            )
-        }
-
-        MvCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        "Connection",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    Text(
-                        text = when (val connection = status.connection) {
-                            is LinkConnection.Connected -> "Live"
-                            is LinkConnection.Connecting -> "Connecting"
-                            is LinkConnection.Failed -> "Offline"
-                            is LinkConnection.Disconnected -> "Not connected"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "Pending",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    Text(
-                        "${status.pendingChanges}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                    )
-                }
-            }
-            val lastSyncAt = status.lastSyncAt
-            if (lastSyncAt != null) {
-                Text(
-                    text = "Last sync ${syncTime(lastSyncAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(top = MvSpacing.sm),
-                )
-            }
-            if (status.lastRejected > 0) {
-                Text(
-                    text = "${status.lastRejected} records were rejected. They stay queued on this phone.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.destructive,
-                    modifier = Modifier.padding(top = MvSpacing.sm),
-                )
-            }
-            status.lastError?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.destructive,
-                    modifier = Modifier.padding(top = MvSpacing.sm),
-                )
-            }
-        }
-
-        MvSectionLabel("Groups")
-        MvGroup {
-            syncGroups.forEachIndexed { index, group ->
-                if (index > 0) MvDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+            MvGroup {
                 MvToggleRow(
-                    title = group.label,
-                    subtitle = group.detail,
-                    checked = group.id in viewModel.syncGroups,
-                    enabled = viewModel.syncEnabled,
-                    onCheckedChange = { viewModel.setSyncGroup(group.id, it) },
+                    title = "Sync with the desktop",
+                    subtitle = if (viewModel.syncEnabled) {
+                        "Changes queue locally and flush when the link is live."
+                    } else {
+                        "Data sync is off. The desktop link stays connected for remote control."
+                    },
+                    checked = viewModel.syncEnabled,
+                    onCheckedChange = { viewModel.updateSyncEnabled(it) },
                 )
+            }
+
+            MvCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            "Connection",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            text = when (val connection = status.connection) {
+                                is LinkConnection.Connected -> "Live"
+                                is LinkConnection.Connecting -> "Connecting"
+                                is LinkConnection.Failed -> "Offline"
+                                is LinkConnection.Disconnected -> "Not connected"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            "Pending",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            "${status.pendingChanges}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+                val lastSyncAt = status.lastSyncAt
+                if (lastSyncAt != null) {
+                    Text(
+                        text = "Last sync ${syncTime(lastSyncAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(top = MvSpacing.sm),
+                    )
+                }
+                if (status.lastRejected > 0) {
+                    Text(
+                        text = "${status.lastRejected} records were rejected. They stay queued on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.destructive,
+                        modifier = Modifier.padding(top = MvSpacing.sm),
+                    )
+                }
+                status.lastError?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.destructive,
+                        modifier = Modifier.padding(top = MvSpacing.sm),
+                    )
+                }
+            }
+        }
+
+        MvSection("Groups") {
+            MvGroup {
+                syncGroups.forEachIndexed { index, group ->
+                    if (index > 0) MvDivider()
+                    MvToggleRow(
+                        title = group.label,
+                        subtitle = group.detail,
+                        checked = group.id in viewModel.syncGroups,
+                        enabled = viewModel.syncEnabled,
+                        onCheckedChange = { viewModel.setSyncGroup(group.id, it) },
+                    )
+                }
             }
         }
 

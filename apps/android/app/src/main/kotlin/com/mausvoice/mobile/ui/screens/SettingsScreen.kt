@@ -34,7 +34,7 @@ import com.mausvoice.mobile.BuildConfig
 import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvSettingsRow
 import com.mausvoice.mobile.ui.components.MvSliderRow
 import com.mausvoice.mobile.ui.components.MvTextField
@@ -62,8 +62,7 @@ fun SettingsScreen(
         title = "Settings",
         subtitle = "Dictation, desktop and privacy",
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Dictation")
+        MvSection("Dictation") {
             MvGroup {
                 MvSettingsRow(
                     title = "Provider and model",
@@ -105,8 +104,7 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Appearance")
+        MvSection("Appearance") {
             MvGroup {
                 MvToggleRow(
                     title = "Show the floating control",
@@ -163,8 +161,7 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Desktop")
+        MvSection("Desktop") {
             MvGroup {
                 MvSettingsRow(
                     title = "Desktop link",
@@ -182,8 +179,7 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Privacy and data")
+        MvSection("Privacy and data") {
             MvGroup {
                 MvToggleRow(
                     title = "Incognito",
@@ -225,8 +221,7 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("Account")
+        MvSection("Account") {
             MvGroup {
                 Column(
                     modifier = Modifier.padding(MvSpacing.lg),
@@ -265,8 +260,7 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel("System")
+        MvSection("System") {
             MvGroup {
                 MvSettingsRow(
                     title = "Permissions",

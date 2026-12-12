@@ -48,7 +48,7 @@ import com.mausvoice.mobile.ui.components.MvDivider
 import com.mausvoice.mobile.ui.components.MvEmptyState
 import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScaffold
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvSegmentedControl
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvTextField
@@ -157,42 +157,41 @@ fun HistoryScreen(
                     verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
                 ) {
                     grouped.forEach { (label, dayEntries) ->
-                        item(key = "header-$label") {
-                            MvSectionLabel(label, modifier = Modifier.padding(top = MvSpacing.md))
-                        }
                         item(key = "group-$label") {
-                            MvGroup {
-                                dayEntries.forEachIndexed { index, entry ->
-                                    if (index > 0) MvDivider()
-                                    HistoryRow(
-                                        entry = entry,
-                                        onCopy = {
-                                            clipboard.setText(AnnotatedString(entry.text))
-                                            scope.launch { snackbar.showSnackbar("Copied transcript") }
-                                        },
-                                        onRetranscribe = {
-                                            viewModel.retranscribe(entry) { message ->
-                                                scope.launch { snackbar.showSnackbar(message) }
-                                            }
-                                        },
-                                        retranscribing = viewModel.retranscribingId == entry.id,
-                                        onDelete = {
-                                            viewModel.deleteHistoryEntry(entry.id)
-                                            scope.launch {
-                                                val result = snackbar.showSnackbar(
-                                                    message = "Transcript deleted",
-                                                    actionLabel = "Undo",
-                                                    withDismissAction = true,
-                                                    duration = SnackbarDuration.Long,
-                                                )
-                                                if (result == SnackbarResult.ActionPerformed) {
-                                                    viewModel.restoreHistoryEntry(entry)
-                                                } else {
-                                                    viewModel.discardHistoryAudio(entry.audioPath)
+                            MvSection(label, modifier = Modifier.padding(top = MvSpacing.md)) {
+                                MvGroup {
+                                    dayEntries.forEachIndexed { index, entry ->
+                                        if (index > 0) MvDivider()
+                                        HistoryRow(
+                                            entry = entry,
+                                            onCopy = {
+                                                clipboard.setText(AnnotatedString(entry.text))
+                                                scope.launch { snackbar.showSnackbar("Copied transcript") }
+                                            },
+                                            onRetranscribe = {
+                                                viewModel.retranscribe(entry) { message ->
+                                                    scope.launch { snackbar.showSnackbar(message) }
                                                 }
-                                            }
-                                        },
-                                    )
+                                            },
+                                            retranscribing = viewModel.retranscribingId == entry.id,
+                                            onDelete = {
+                                                viewModel.deleteHistoryEntry(entry.id)
+                                                scope.launch {
+                                                    val result = snackbar.showSnackbar(
+                                                        message = "Transcript deleted",
+                                                        actionLabel = "Undo",
+                                                        withDismissAction = true,
+                                                        duration = SnackbarDuration.Long,
+                                                    )
+                                                    if (result == SnackbarResult.ActionPerformed) {
+                                                        viewModel.restoreHistoryEntry(entry)
+                                                    } else {
+                                                        viewModel.discardHistoryAudio(entry.audioPath)
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

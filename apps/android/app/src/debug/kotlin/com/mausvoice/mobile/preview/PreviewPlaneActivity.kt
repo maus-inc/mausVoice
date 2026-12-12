@@ -42,6 +42,8 @@ private data class PreviewScreen(val id: String, val label: String, val group: S
 private val previewScreens = listOf(
     PreviewScreen("gallery", "Gallery", "Preview"),
     PreviewScreen("onboarding", "Onboarding", "Preview"),
+    PreviewScreen("onboarding-permissions", "Onboarding permissions", "Preview"),
+    PreviewScreen("onboarding-desktop", "Onboarding desktop", "Preview"),
     PreviewScreen("home", "Dictate", "Main"),
     PreviewScreen("history", "History", "Main"),
     PreviewScreen("settings", "Settings", "Main"),
@@ -118,6 +120,16 @@ private fun PreviewPlane(
     when (screen) {
         "gallery" -> PreviewGallery(onOpen)
         "onboarding" -> OnboardingScreen(viewModel = viewModel, onFinished = {})
+        "onboarding-permissions" -> OnboardingScreen(
+            viewModel = viewModel,
+            onFinished = {},
+            initialStep = 1,
+        )
+        "onboarding-desktop" -> OnboardingScreen(
+            viewModel = viewModel,
+            onFinished = {},
+            initialStep = 2,
+        )
         else -> MausVoiceApp(
             onStartDictation = {},
             onStopDictation = {},

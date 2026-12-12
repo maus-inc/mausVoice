@@ -58,7 +58,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvMetric
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
-import com.mausvoice.mobile.ui.components.MvSectionHeader
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.components.MvTransportButton
 import com.mausvoice.mobile.ui.components.MvWaveform
@@ -122,7 +122,7 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MvSpacing.gutter)
                 .padding(top = MvSpacing.lg, bottom = MvSpacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.section),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -228,12 +228,11 @@ fun HomeScreen(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                MvSectionHeader(
-                    title = "Recent transcriptions",
-                    actionLabel = if (viewModel.history.isEmpty()) null else "View all",
-                    onAction = onOpenHistory,
-                )
+            MvSection(
+                title = "Recent transcriptions",
+                actionLabel = if (viewModel.history.isEmpty()) null else "View all",
+                onAction = onOpenHistory,
+            ) {
                 if (recent.isEmpty()) {
                     MvGroup {
                         MvEmptyState(

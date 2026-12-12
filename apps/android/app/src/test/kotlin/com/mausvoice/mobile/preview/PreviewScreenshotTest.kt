@@ -53,7 +53,13 @@ class PreviewScreenshotTest {
     fun dictionaryDark() = capture("dictionary", "dark")
 
     @Test
+    fun dictionaryLight() = capture("dictionary", "light")
+
+    @Test
     fun permissionsDark() = capture("permissions", "dark")
+
+    @Test
+    fun permissionsLight() = capture("permissions", "light")
 
     @Test
     fun linkDark() = capture("link", "dark")
@@ -65,7 +71,13 @@ class PreviewScreenshotTest {
     fun syncDark() = capture("sync", "dark")
 
     @Test
+    fun syncLight() = capture("sync", "light")
+
+    @Test
     fun chatDark() = capture("chat", "dark")
+
+    @Test
+    fun chatLight() = capture("chat", "light")
 
     @Test
     fun historyDark() = capture("history", "dark")
@@ -77,7 +89,19 @@ class PreviewScreenshotTest {
     fun onboardingDark() = capture("onboarding", "dark")
 
     @Test
+    fun onboardingLight() = capture("onboarding", "light")
+
+    @Test
+    fun onboardingPermissionsDark() = capture("onboarding-permissions", "dark")
+
+    @Test
+    fun onboardingDesktopDark() = capture("onboarding-desktop", "dark")
+
+    @Test
     fun diagnosticsDark() = capture("diagnostics", "dark")
+
+    @Test
+    fun diagnosticsLight() = capture("diagnostics", "light")
 
     @Test
     fun galleryDark() = capture("gallery", "dark")
@@ -97,6 +121,15 @@ class PreviewScreenshotTest {
     @Test
     @Config(qualifiers = "w800dp-h1280dp-xhdpi")
     fun onboardingWideDark() = capture("onboarding", "dark", suffix = "wide")
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun onboardingPermissionsWideDark() =
+        capture("onboarding-permissions", "dark", suffix = "wide")
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun onboardingDesktopWideDark() = capture("onboarding-desktop", "dark", suffix = "wide")
 
     private fun capture(screen: String, theme: String, suffix: String? = null) {
         val context = ApplicationProvider.getApplicationContext<Context>()

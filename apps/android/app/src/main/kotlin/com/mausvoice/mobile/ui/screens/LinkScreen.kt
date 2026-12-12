@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +51,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvSettingsRow
 import com.mausvoice.mobile.ui.components.MvStatusPill
 import com.mausvoice.mobile.ui.components.MvTextButton
@@ -129,33 +130,35 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
                 onSync = { viewModel.syncNow() },
             )
 
-            MvSectionLabel("This desktop can")
-            MvGroup {
-                MvToggleRow(
-                    title = "Send text to this phone",
-                    subtitle = "The desktop can insert a transcript into the field you are editing.",
-                    checked = viewModel.remoteControlPrefs.allowTextDelivery,
-                    onCheckedChange = {
-                        viewModel.saveRemoteControl(
-                            viewModel.remoteControlPrefs.copy(allowTextDelivery = it),
-                        )
-                    },
-                )
-                MvDivider()
-                MvToggleRow(
-                    title = "Change phone settings",
-                    subtitle = "Language, style and overlay preferences.",
-                    checked = viewModel.remoteControlPrefs.allowSettings,
-                    onCheckedChange = {
-                        viewModel.saveRemoteControl(
-                            viewModel.remoteControlPrefs.copy(allowSettings = it),
-                        )
-                    },
-                )
+            MvSection("This desktop can") {
+                MvGroup {
+                    MvToggleRow(
+                        title = "Send text to this phone",
+                        subtitle = "The desktop can insert a transcript into the field you are editing.",
+                        checked = viewModel.remoteControlPrefs.allowTextDelivery,
+                        onCheckedChange = {
+                            viewModel.saveRemoteControl(
+                                viewModel.remoteControlPrefs.copy(allowTextDelivery = it),
+                            )
+                        },
+                    )
+                    MvDivider()
+                    MvToggleRow(
+                        title = "Change phone settings",
+                        subtitle = "Language, style and overlay preferences.",
+                        checked = viewModel.remoteControlPrefs.allowSettings,
+                        onCheckedChange = {
+                            viewModel.saveRemoteControl(
+                                viewModel.remoteControlPrefs.copy(allowSettings = it),
+                            )
+                        },
+                    )
+                }
             }
 
-            MvSectionLabel("Control the desktop")
-            RemoteControlPanel(viewModel = viewModel, status = status, connected = connected)
+            MvSection("Control the desktop") {
+                RemoteControlPanel(viewModel = viewModel, status = status, connected = connected)
+            }
         } else {
             PairingIntro()
             PairingCodePanel(
@@ -178,105 +181,109 @@ fun LinkScreen(viewModel: AppViewModel, onBack: (() -> Unit)?) {
             )
 
             if (hosts.isNotEmpty()) {
-                MvSectionLabel("Found on this network")
-                MvGroup {
-                    hosts.forEachIndexed { index, discovered ->
-                        if (index > 0) MvDivider()
-                        MvSettingsRow(
-                            title = discovered.serviceName,
-                            subtitle = "${discovered.host}:${discovered.port}",
-                            icon = Icons.Outlined.Refresh,
-                            onClick = {
-                                host = discovered.host
-                                port = discovered.port.toString()
-                            },
-                        )
+                MvSection("Found on this network") {
+                    MvGroup {
+                        hosts.forEachIndexed { index, discovered ->
+                            if (index > 0) MvDivider()
+                            MvSettingsRow(
+                                title = discovered.serviceName,
+                                subtitle = "${discovered.host}:${discovered.port}",
+                                icon = Icons.Outlined.Refresh,
+                                onClick = {
+                                    host = discovered.host
+                                    port = discovered.port.toString()
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            MvSectionLabel("Enter a PIN instead")
-            MvGroup {
-                Column(
-                    modifier = Modifier.padding(MvSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
-                ) {
-                    MvTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        label = "Desktop address",
-                        placeholder = "192.168.1.20",
-                        keyboardType = KeyboardType.Uri,
-                    )
-                    MvTextField(
-                        value = port,
-                        onValueChange = { port = it.filter(Char::isDigit) },
-                        label = "Port",
-                        placeholder = "8765",
-                        keyboardType = KeyboardType.Number,
-                    )
-                    MvTextField(
-                        value = pin,
-                        onValueChange = { pin = it.filter(Char::isDigit).take(6) },
-                        label = "Six-digit PIN",
-                        placeholder = "Shown on the desktop",
-                        keyboardType = KeyboardType.NumberPassword,
-                    )
-                    if (viewModel.pairingFingerprint != null) {
-                        MvInlineNote(
-                            "Certificate ${viewModel.pairingFingerprint}. Compare it with the desktop's Link screen. If they differ, do not pair.",
+            MvSection("Enter a PIN instead") {
+                MvGroup {
+                    Column(
+                        modifier = Modifier.padding(MvSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+                    ) {
+                        MvTextField(
+                            value = host,
+                            onValueChange = { host = it },
+                            label = "Desktop address",
+                            placeholder = "192.168.1.20",
+                            keyboardType = KeyboardType.Uri,
+                        )
+                        MvTextField(
+                            value = port,
+                            onValueChange = { port = it.filter(Char::isDigit) },
+                            label = "Port",
+                            placeholder = "8765",
+                            keyboardType = KeyboardType.Number,
+                        )
+                        MvTextField(
+                            value = pin,
+                            onValueChange = { pin = it.filter(Char::isDigit).take(6) },
+                            label = "Six-digit PIN",
+                            placeholder = "Shown on the desktop",
+                            keyboardType = KeyboardType.NumberPassword,
+                        )
+                        if (viewModel.pairingFingerprint != null) {
+                            MvInlineNote(
+                                "Certificate ${viewModel.pairingFingerprint}. Compare it with the desktop's Link screen. If they differ, do not pair.",
+                            )
+                        }
+                        if (viewModel.pairingError != null) {
+                            MvInlineNote(viewModel.pairingError ?: "")
+                        }
+                        MvPrimaryButton(
+                            text = if (viewModel.pairingBusy) "Pairing" else "Pair with PIN",
+                            enabled = !viewModel.pairingBusy &&
+                                host.isNotBlank() &&
+                                pin.length == 6 &&
+                                port.toIntOrNull()?.let { it in 1..65535 } == true,
+                            onClick = { viewModel.pair(host.trim(), port.toIntOrNull() ?: 0, pin) },
                         )
                     }
-                    if (viewModel.pairingError != null) {
-                        MvInlineNote(viewModel.pairingError ?: "")
-                    }
-                    MvPrimaryButton(
-                        text = if (viewModel.pairingBusy) "Pairing" else "Pair with PIN",
-                        enabled = !viewModel.pairingBusy &&
-                            host.isNotBlank() &&
-                            pin.length == 6 &&
-                            port.toIntOrNull()?.let { it in 1..65535 } == true,
-                        onClick = { viewModel.pair(host.trim(), port.toIntOrNull() ?: 0, pin) },
-                    )
                 }
-            }
+        }
         }
 
         if (Build.VERSION.SDK_INT >= API_LOCAL_NETWORK) {
             MvInlineNote("Android 17 asks for local network access only on this screen, for discovery and pairing.")
         }
 
-        MvSectionLabel("Security")
-        MvGroup {
-            Column(
-                modifier = Modifier.padding(MvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                MvInlineNote("The PIN never crosses the network. The desktop certificate is pinned, and every later session must present the same fingerprint.")
-                MvInlineNote("The desktop can ask this phone to start dictating. Android requires a visible microphone session, so mausVoice posts a notification and starts only when you tap it.")
-                if (pairing != null) {
-                    MvInlineNote("Forgetting this pairing deletes the credential here. Revoke the phone on the desktop as well.")
-                }
-            }
-        }
-
-        if (pairing != null) {
-            MvSectionLabel("This pairing")
+        MvSection("Security") {
             MvGroup {
                 Column(
                     modifier = Modifier.padding(MvSpacing.lg),
                     verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
                 ) {
-                    Text(
-                        text = "Forget this pairing deletes the credential from this phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    MvTextButton(
-                        text = "Forget this pairing",
-                        color = colors.destructive,
-                        onClick = { showRevoke = true },
-                    )
+                    MvInlineNote("The PIN never crosses the network. The desktop certificate is pinned, and every later session must present the same fingerprint.")
+                    MvInlineNote("The desktop can ask this phone to start dictating. Android requires a visible microphone session, so mausVoice posts a notification and starts only when you tap it.")
+                    if (pairing != null) {
+                        MvInlineNote("Forgetting this pairing deletes the credential here. Revoke the phone on the desktop as well.")
+                    }
+                }
+            }
+        }
+
+        if (pairing != null) {
+            MvSection("This pairing") {
+                MvGroup {
+                    Column(
+                        modifier = Modifier.padding(MvSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                    ) {
+                        Text(
+                            text = "Forget this pairing deletes the credential from this phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        MvTextButton(
+                            text = "Forget this pairing",
+                            color = colors.destructive,
+                            onClick = { showRevoke = true },
+                        )
+                    }
                 }
             }
         }
@@ -366,6 +373,7 @@ private fun PairedDesktopPanel(
         MvTextButton(
             text = "Copy certificate",
             onClick = onCopyFingerprint,
+            contentPadding = PaddingValues(0.dp),
         )
         Text(
             text = "Certificate ${fingerprint.take(24)}...",
@@ -447,48 +455,49 @@ private fun PairingCodePanel(
     onPairCode: () -> Unit,
 ) {
     val colors = mvColors()
-    MvSectionLabel("Scan the code")
-    MvGroup {
-        Column(
-            modifier = Modifier.padding(MvSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
+    MvSection("Scan the code") {
+        MvGroup {
+            Column(
+                modifier = Modifier.padding(MvSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.QrCodeScanner,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(26.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QrCodeScanner,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Text(
+                        text = "Point the camera at the pairing code on your desktop.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                MvPrimaryButton(text = "Scan QR code", enabled = !busy, onClick = onScan)
+                MvTextField(
+                    value = code,
+                    onValueChange = onCodeChange,
+                    label = "Or paste the code",
+                    placeholder = "mausvoice://pair?host=...",
+                    singleLine = false,
+                    minLines = 2,
                 )
-                Text(
-                    text = "Point the camera at the pairing code on your desktop.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    modifier = Modifier.weight(1f),
+                MvTextButton(
+                    text = "Pair with pasted code",
+                    enabled = code.startsWith("mausvoice://pair") && !busy,
+                    onClick = onPairCode,
                 )
-            }
-            MvPrimaryButton(text = "Scan QR code", enabled = !busy, onClick = onScan)
-            MvTextField(
-                value = code,
-                onValueChange = onCodeChange,
-                label = "Or paste the code",
-                placeholder = "mausvoice://pair?host=...",
-                singleLine = false,
-                minLines = 2,
-            )
-            MvTextButton(
-                text = "Pair with pasted code",
-                enabled = code.startsWith("mausvoice://pair") && !busy,
-                onClick = onPairCode,
-            )
-            if (fingerprint != null) {
-                MvInlineNote("Desktop certificate $fingerprint. Compare it before you approve.")
-            }
-            if (error != null) {
-                MvInlineNote(error)
+                if (fingerprint != null) {
+                    MvInlineNote("Desktop certificate $fingerprint. Compare it before you approve.")
+                }
+                if (error != null) {
+                    MvInlineNote(error)
+                }
             }
         }
     }

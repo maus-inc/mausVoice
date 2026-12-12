@@ -19,7 +19,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
@@ -36,65 +36,68 @@ fun DiagnosticsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         subtitle = "What this phone stores and how it is connected",
         onBack = onBack,
     ) {
-        MvSectionLabel("Device")
-        MvGroup {
-            Column(
-                modifier = Modifier.padding(MvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                MvDetailRow("Name", viewModel.deviceName)
-                MvDetailRow("Device id", viewModel.deviceId)
-                MvDetailRow("Platform", "android")
-                MvDetailRow("App version", "0.1.0")
+        MvSection("Device") {
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    MvDetailRow("Name", viewModel.deviceName)
+                    MvDetailRow("Device id", viewModel.deviceId)
+                    MvDetailRow("Platform", "android")
+                    MvDetailRow("App version", "0.1.0")
+                }
             }
         }
 
-        MvSectionLabel("Desktop link")
-        MvGroup {
-            Column(
-                modifier = Modifier.padding(MvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                MvDetailRow(
-                    "Connection",
-                    when (val connection = status.connection) {
-                        is LinkConnection.Connected -> "Connected"
-                        is LinkConnection.Connecting -> "Connecting"
-                        is LinkConnection.Failed -> connection.message
-                        is LinkConnection.Disconnected -> "Not connected"
-                    },
-                )
-                MvDetailRow("Desktop", status.pairing?.deviceName ?: "None")
-                MvDetailRow(
-                    "Host",
-                    status.pairing?.let { "${it.host}:${it.port}" } ?: "None",
-                )
-                MvDetailRow(
-                    "Certificate pin",
-                    status.pairing?.tlsFingerprintSha256
-                        ?.chunked(4)?.take(4)?.joinToString(" ")
-                        ?: "None",
-                )
-                MvDetailRow("Pending changes", status.pendingChanges.toString())
-                MvDetailRow("Last sync", status.lastSyncAt ?: "Never")
+        MvSection("Desktop link") {
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    MvDetailRow(
+                        "Connection",
+                        when (val connection = status.connection) {
+                            is LinkConnection.Connected -> "Connected"
+                            is LinkConnection.Connecting -> "Connecting"
+                            is LinkConnection.Failed -> connection.message
+                            is LinkConnection.Disconnected -> "Not connected"
+                        },
+                    )
+                    MvDetailRow("Desktop", status.pairing?.deviceName ?: "None")
+                    MvDetailRow(
+                        "Host",
+                        status.pairing?.let { "${it.host}:${it.port}" } ?: "None",
+                    )
+                    MvDetailRow(
+                        "Certificate pin",
+                        status.pairing?.tlsFingerprintSha256
+                            ?.chunked(4)?.take(4)?.joinToString(" ")
+                            ?: "None",
+                    )
+                    MvDetailRow("Pending changes", status.pendingChanges.toString())
+                    MvDetailRow("Last sync", status.lastSyncAt ?: "Never")
+                }
             }
         }
 
-        MvSectionLabel("Local data")
-        MvGroup {
-            Column(
-                modifier = Modifier.padding(MvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-            ) {
-                MvDetailRow("Transcripts", viewModel.historyCount().toString())
-                MvDetailRow("Dictionary entries", viewModel.dictionaryCount().toString())
-                MvDetailRow("Replacement rules", viewModel.replacementCount().toString())
-                MvDetailRow("Chat messages", viewModel.chatCount().toString())
-                MvDetailRow("Styles", viewModel.styleCount().toString())
-                MvDetailRow("Provider records", viewModel.providerProfileCount().toString())
-                MvDetailRow("Desktop app names", viewModel.targetCount().toString())
-                MvDetailRow("Words recorded", viewModel.usageWordCount().toString())
-                MvDetailRow("Sync records", viewModel.syncRecordCount().toString())
+        MvSection("Local data") {
+            MvGroup {
+                Column(
+                    modifier = Modifier.padding(MvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                ) {
+                    MvDetailRow("Transcripts", viewModel.historyCount().toString())
+                    MvDetailRow("Dictionary entries", viewModel.dictionaryCount().toString())
+                    MvDetailRow("Replacement rules", viewModel.replacementCount().toString())
+                    MvDetailRow("Chat messages", viewModel.chatCount().toString())
+                    MvDetailRow("Styles", viewModel.styleCount().toString())
+                    MvDetailRow("Provider records", viewModel.providerProfileCount().toString())
+                    MvDetailRow("Desktop app names", viewModel.targetCount().toString())
+                    MvDetailRow("Words recorded", viewModel.usageWordCount().toString())
+                    MvDetailRow("Sync records", viewModel.syncRecordCount().toString())
+                }
             }
         }
 

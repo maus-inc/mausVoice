@@ -262,37 +262,59 @@ fun MvBrandLockup(modifier: Modifier = Modifier, markSize: androidx.compose.ui.u
 }
 
 @Composable
-fun MvSectionHeader(
+fun MvSection(
     title: String,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = mvColors()
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = MvSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MvSpacing.sm),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.textPrimary,
-        )
-        if (actionLabel != null && onAction != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MvSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        ) {
             Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.textSecondary,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(role = Role.Button, onClick = onAction)
-                    .padding(horizontal = MvSpacing.xs, vertical = 4.dp),
+                text = title,
+                style = sectionTitleStyle(),
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
             )
+            if (trailing != null) {
+                trailing()
+            } else if (actionLabel != null && onAction != null) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textSecondary,
+                    modifier = Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClick = onAction)
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = MvSpacing.xs, vertical = 4.dp),
+                )
+            }
         }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+            content = content,
+        )
     }
 }
+
+@Composable
+private fun sectionTitleStyle(): TextStyle =
+    MaterialTheme.typography.titleLarge.copy(
+        fontSize = 17.sp,
+        lineHeight = 23.sp,
+        letterSpacing = (-0.1).sp,
+    )
 
 @Composable
 fun MvCard(
@@ -330,19 +352,6 @@ fun MvGroup(
 @Composable
 fun MvDivider() {
     HorizontalDivider(color = mvColors().hairline, thickness = 1.dp)
-}
-
-@Composable
-fun MvSectionLabel(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = mvColors().textPrimary,
-        modifier = modifier.padding(horizontal = MvSpacing.xs),
-    )
 }
 
 @Composable
@@ -500,32 +509,34 @@ fun MvSaveFooter(
 ) {
     val colors = mvColors()
     Surface(color = colors.level0) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MvSpacing.gutter, vertical = MvSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             MvDivider()
-            if (saved) {
-                Text(
-                    text = "Saved.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MvSpacing.gutter, vertical = MvSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+            ) {
+                if (saved) {
+                    Text(
+                        text = "Saved.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.destructive,
+                    )
+                }
+                MvPrimaryButton(
+                    text = label,
+                    onClick = onSave,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            error?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.destructive,
-                )
-            }
-            MvPrimaryButton(
-                text = label,
-                onClick = onSave,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
@@ -586,8 +597,14 @@ fun MvTextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     color: Color? = null,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
 ) {
-    TextButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+    TextButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        contentPadding = contentPadding,
+    ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
@@ -1100,7 +1117,7 @@ fun MvSegmentedControl(
                     .clip(MaterialTheme.shapes.extraSmall)
                     .background(if (selected) colors.raised else Color.Transparent)
                     .clickable(role = Role.Tab, onClick = { onSelect(index) })
-                    .defaultMinSize(minHeight = 40.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .padding(horizontal = MvSpacing.sm, vertical = MvSpacing.sm),
                 contentAlignment = Alignment.Center,
             ) {

@@ -29,7 +29,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvSegmentedControl
 import com.mausvoice.mobile.ui.components.MvTextField
 import com.mausvoice.mobile.ui.theme.MvSpacing
@@ -75,8 +75,7 @@ fun DictionaryScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             onSelect = { mode = it },
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-            MvSectionLabel(if (mode == 0) "Add a word" else "Add a replacement")
+        MvSection(if (mode == 0) "Add a word" else "Add a replacement") {
             MvGroup {
                 Column(
                     modifier = Modifier.padding(MvSpacing.lg),
@@ -109,81 +108,78 @@ fun DictionaryScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-        }
-
-        MvInlineNote(
-            if (mode == 0) {
-                "Words are sent to the provider as a transcription prompt and sync to the desktop as metadata."
-            } else {
-                "Rules run in insertion order and are case-sensitive. They apply after transcription and before insertion."
-            },
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MvSectionLabel(if (mode == 0) "Words" else "Rules")
-            Text(
-                text = "${rows.size}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-            )
-        }
-
-        if (rows.isEmpty()) {
-            MvEmptyState(
-                title = if (mode == 0) "No words yet" else "No replacements yet",
-                body = if (mode == 0) {
-                    "Add the names, products and acronyms you say often."
+            MvInlineNote(
+                if (mode == 0) {
+                    "Words are sent to the provider as a transcription prompt and sync to the desktop as metadata."
                 } else {
-                    "Add a phrase you say often and the text that should replace it."
+                    "Rules run in insertion order and are case-sensitive. They apply after transcription and before insertion."
                 },
-                icon = Icons.Outlined.Book,
             )
-        } else {
-            MvGroup {
-                rows.forEachIndexed { index, row ->
-                    if (index > 0) MvDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = MvSpacing.lg, end = MvSpacing.sm, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = row.primary,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                text = row.secondary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (mode == 0) {
-                                    viewModel.removeDictionaryEntry(row.id)
-                                } else {
-                                    viewModel.removeReplacement(row.id)
-                                }
-                            },
+        }
+
+        MvSection(
+            title = if (mode == 0) "Words" else "Rules",
+            trailing = {
+                Text(
+                    text = "${rows.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            },
+        ) {
+            if (rows.isEmpty()) {
+                MvEmptyState(
+                    title = if (mode == 0) "No words yet" else "No replacements yet",
+                    body = if (mode == 0) {
+                        "Add the names, products and acronyms you say often."
+                    } else {
+                        "Add a phrase you say often and the text that should replace it."
+                    },
+                    icon = Icons.Outlined.Book,
+                )
+            } else {
+                MvGroup {
+                    rows.forEachIndexed { index, row ->
+                        if (index > 0) MvDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = MvSpacing.lg, end = MvSpacing.sm, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = if (mode == 0) {
-                                    "Delete ${row.primary}"
-                                } else {
-                                    "Delete replacement ${row.primary}"
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = row.primary,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary,
+                                )
+                                Text(
+                                    text = row.secondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (mode == 0) {
+                                        viewModel.removeDictionaryEntry(row.id)
+                                    } else {
+                                        viewModel.removeReplacement(row.id)
+                                    }
                                 },
-                                tint = colors.textSecondary,
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = if (mode == 0) {
+                                        "Delete ${row.primary}"
+                                    } else {
+                                        "Delete replacement ${row.primary}"
+                                    },
+                                    tint = colors.textSecondary,
+                                )
+                            }
                         }
                     }
                 }

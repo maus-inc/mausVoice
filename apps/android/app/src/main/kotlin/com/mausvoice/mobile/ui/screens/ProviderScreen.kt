@@ -25,7 +25,7 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvInlineNote
 import com.mausvoice.mobile.ui.components.MvSaveFooter
 import com.mausvoice.mobile.ui.components.MvScreen
-import com.mausvoice.mobile.ui.components.MvSectionLabel
+import com.mausvoice.mobile.ui.components.MvSection
 import com.mausvoice.mobile.ui.components.MvSelectField
 import com.mausvoice.mobile.ui.components.MvSelectOption
 import com.mausvoice.mobile.ui.components.MvTextButton
@@ -115,159 +115,163 @@ fun ProviderScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         subtitle = "Bring your own transcription and rewrite provider",
         onBack = onBack,
     ) {
-        MvSectionLabel("Service")
-        MvGroup {
-            Column(modifier = Modifier.padding(MvSpacing.lg), verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                MvSelectField(
-                    label = "Provider",
-                    selectedId = providerId,
-                    options = providerPresets.map { preset ->
-                        MvSelectOption(
-                            id = preset.id,
-                            label = preset.label,
-                            detail = preset.baseUrl.ifBlank { null },
-                        )
-                    },
-                    onSelect = { id ->
-                        val preset = providerPresets.first { it.id == id }
-                        providerId = preset.id
-                        baseUrl = preset.baseUrl
-                        model = preset.transcriptionModel
-                        postModel = preset.chatModel
-                        if (!preset.supportsRewrite) postProcessing = false
-                    },
-                )
-                MvTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = "Base URL",
-                    placeholder = "https://api.example.com/v1",
-                    keyboardType = KeyboardType.Uri,
-                )
-                MvTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = "API key",
-                    placeholder = "Stored in Android Keystore",
-                    visualTransformation = if (showKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                )
-                if (apiKey.isNotBlank()) {
-                    MvTextButton(
-                        text = if (showKey) "Hide key" else "Show key",
-                        onClick = { showKey = !showKey },
-                        modifier = Modifier.align(Alignment.End),
-                    )
-                }
-                MvInlineNote("Keys stay in Android Keystore on this phone and are never synced to the desktop.")
-                MvInlineNote("Provider URLs use HTTPS. Loopback servers on 127.0.0.1 or localhost may use HTTP.")
-                MvInlineNote(
-                    "Style rewrite: $rewriteProviders. Transcription only: $plainProviders.",
-                )
-            }
-        }
-
-        MvSectionLabel("Models")
-        MvGroup {
-            Column(modifier = Modifier.padding(MvSpacing.lg), verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
-                MvTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = when (providerId) {
-                        "azure" -> "Recognition language"
-                        "azure-openai" -> "Transcription deployment"
-                        else -> "Transcription model"
-                    },
-                    placeholder = when (providerId) {
-                        "azure" -> "en-US"
-                        "azure-openai" -> "whisper"
-                        else -> "whisper-1"
-                    },
-                )
-                MvTextField(
-                    value = language,
-                    onValueChange = { language = it },
-                    label = "Language (optional)",
-                    placeholder = "en, de, fr",
-                )
-            }
-            MvDivider()
-            MvToggleRow(
-                title = "Rewrite with a style",
-                subtitle = if (rewriteAvailable) {
-                    "Send the transcript through the chat model with your style prompt"
-                } else {
-                    "Not available for this provider. The raw transcript is inserted."
-                },
-                checked = postProcessing && rewriteAvailable,
-                onCheckedChange = { postProcessing = it },
-                enabled = rewriteAvailable,
-            )
-            if (postProcessing && rewriteAvailable) {
-                Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
-                    MvTextField(
-                        value = postModel,
-                        onValueChange = { postModel = it },
-                        label = if (providerId == "azure-openai") "Rewrite deployment" else "Rewrite model",
-                        placeholder = "gpt-4o-mini",
-                    )
-                }
-                Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
-                    MvTextField(
-                        value = stylePrompt,
-                        onValueChange = { stylePrompt = it },
-                        label = "Style prompt",
-                        placeholder = "Keep the speaker's words. Remove filler. Use short sentences.",
-                        singleLine = false,
-                        minLines = 4,
-                    )
-                }
-            }
-        }
-
-        MvSectionLabel("Privacy")
-        MvGroup {
-            MvToggleRow(
-                title = "Incognito",
-                subtitle = "New transcripts are not stored or synced",
-                checked = incognito,
-                onCheckedChange = { incognito = it },
-            )
-            MvDivider()
-            MvToggleRow(
-                title = "Review before insert",
-                subtitle = "Show the transcript and insert only when you confirm",
-                checked = review,
-                onCheckedChange = { review = it },
-            )
-        }
-
-        if (viewModel.providerProfiles.isNotEmpty()) {
-            MvSectionLabel("From desktop")
+        MvSection("Service") {
             MvGroup {
-                viewModel.providerProfiles.forEachIndexed { index, profile ->
-                    if (index > 0) MvDivider()
-                    Column(
-                        modifier = Modifier.padding(MvSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
-                    ) {
-                        Text(
-                            text = profile.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textPrimary,
+                Column(modifier = Modifier.padding(MvSpacing.lg), verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                    MvSelectField(
+                        label = "Provider",
+                        selectedId = providerId,
+                        options = providerPresets.map { preset ->
+                            MvSelectOption(
+                                id = preset.id,
+                                label = preset.label,
+                                detail = preset.baseUrl.ifBlank { null },
+                            )
+                        },
+                        onSelect = { id ->
+                            val preset = providerPresets.first { it.id == id }
+                            providerId = preset.id
+                            baseUrl = preset.baseUrl
+                            model = preset.transcriptionModel
+                            postModel = preset.chatModel
+                            if (!preset.supportsRewrite) postProcessing = false
+                        },
+                    )
+                    MvTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = "Base URL",
+                        placeholder = "https://api.example.com/v1",
+                        keyboardType = KeyboardType.Uri,
+                    )
+                    MvTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = "API key",
+                        placeholder = "Stored in Android Keystore",
+                        visualTransformation = if (showKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                    )
+                    if (apiKey.isNotBlank()) {
+                        MvTextButton(
+                            text = if (showKey) "Hide key" else "Show key",
+                            onClick = { showKey = !showKey },
+                            modifier = Modifier.align(Alignment.End),
                         )
-                        Text(
-                            text = "${profile.provider} · ${profile.transcriptionModel.ifBlank { "default model" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
+                    }
+                    MvInlineNote("Keys stay in Android Keystore on this phone and are never synced to the desktop.")
+                    MvInlineNote("Provider URLs use HTTPS. Loopback servers on 127.0.0.1 or localhost may use HTTP.")
+                    MvInlineNote(
+                        "Style rewrite: $rewriteProviders. Transcription only: $plainProviders.",
+                    )
+                }
+            }
+        }
+
+        MvSection("Models") {
+            MvGroup {
+                Column(modifier = Modifier.padding(MvSpacing.lg), verticalArrangement = Arrangement.spacedBy(MvSpacing.md)) {
+                    MvTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        label = when (providerId) {
+                            "azure" -> "Recognition language"
+                            "azure-openai" -> "Transcription deployment"
+                            else -> "Transcription model"
+                        },
+                        placeholder = when (providerId) {
+                            "azure" -> "en-US"
+                            "azure-openai" -> "whisper"
+                            else -> "whisper-1"
+                        },
+                    )
+                    MvTextField(
+                        value = language,
+                        onValueChange = { language = it },
+                        label = "Language (optional)",
+                        placeholder = "en, de, fr",
+                    )
+                }
+                MvDivider()
+                MvToggleRow(
+                    title = "Rewrite with a style",
+                    subtitle = if (rewriteAvailable) {
+                        "Send the transcript through the chat model with your style prompt"
+                    } else {
+                        "Not available for this provider. The raw transcript is inserted."
+                    },
+                    checked = postProcessing && rewriteAvailable,
+                    onCheckedChange = { postProcessing = it },
+                    enabled = rewriteAvailable,
+                )
+                if (postProcessing && rewriteAvailable) {
+                    Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
+                        MvTextField(
+                            value = postModel,
+                            onValueChange = { postModel = it },
+                            label = if (providerId == "azure-openai") "Rewrite deployment" else "Rewrite model",
+                            placeholder = "gpt-4o-mini",
+                        )
+                    }
+                    Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
+                        MvTextField(
+                            value = stylePrompt,
+                            onValueChange = { stylePrompt = it },
+                            label = "Style prompt",
+                            placeholder = "Keep the speaker's words. Remove filler. Use short sentences.",
+                            singleLine = false,
+                            minLines = 4,
                         )
                     }
                 }
             }
-            MvInlineNote("These provider records came from the desktop. Their API keys stay on the desktop and are never sent to this phone.")
+        }
+
+        MvSection("Privacy") {
+            MvGroup {
+                MvToggleRow(
+                    title = "Incognito",
+                    subtitle = "New transcripts are not stored or synced",
+                    checked = incognito,
+                    onCheckedChange = { incognito = it },
+                )
+                MvDivider()
+                MvToggleRow(
+                    title = "Review before insert",
+                    subtitle = "Show the transcript and insert only when you confirm",
+                    checked = review,
+                    onCheckedChange = { review = it },
+                )
+            }
+        }
+
+        if (viewModel.providerProfiles.isNotEmpty()) {
+            MvSection("From desktop") {
+                MvGroup {
+                    viewModel.providerProfiles.forEachIndexed { index, profile ->
+                        if (index > 0) MvDivider()
+                        Column(
+                            modifier = Modifier.padding(MvSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+                        ) {
+                            Text(
+                                text = profile.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "${profile.provider} · ${profile.transcriptionModel.ifBlank { "default model" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+                MvInlineNote("These provider records came from the desktop. Their API keys stay on the desktop and are never sent to this phone.")
+            }
         }
     }
 }
