@@ -1255,8 +1255,9 @@ describe("release workflow shell contracts", () => {
     );
     assert.match(
       trustedCheckout.inputs.join("\n"),
-      /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}/,
-      "the trusted policy checkout must be pinned to the base sha, or the previous commit on push",
+      /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/,
+      "the trusted policy checkout must use the resolved policy ref, so a stacked PR " +
+        "reads a protected branch instead of its feature base",
     );
 
     // An all-zero `before` is a branch with no previous commit and therefore no
@@ -1573,9 +1574,11 @@ describe("release workflow shell contracts", () => {
       // weakened policy with its own rules.
       assert.match(
         run,
-        /POLICY_REF="\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}"/,
-        `${step.name} must name the trusted policy's ref, which is the base sha on a ` +
-          `pull request and the previous commit on a push`,
+        /POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/,
+        `${step.name} must name the trusted policy's ref, which the Resolve the ` +
+          `trusted policy ref step sets from the base sha on a protected-base pull ` +
+          `request, the consolidation branch on a stacked pull request, or the ` +
+          `previous commit on a push`,
       );
 
       // Case 3: never the scanned checkout. An enforcement step may not so much as
@@ -2290,6 +2293,34 @@ describe("release workflow shell contracts", () => {
     assert.ok(
       paths.includes('"personal-fork-ci/**"'),
       "test-desktop-unit.yml must run when the fork template changes",
+    );
+  });
+});
+
+describe("trusted policy ref", () => {
+  const scan = read(".github/workflows/secret-scan.yml");
+
+  it("resolves a protected policy ref for stacked pull requests", () => {
+    const step =
+      /- name: Resolve the trusted policy ref[\s\S]*?- name: Checkout trusted scanner policy/.exec(
+        scan,
+      )?.[0];
+    assert.ok(
+      step,
+      "secret-scan.yml needs a Resolve the trusted policy ref step before the trusted checkout",
+    );
+    assert.match(step, /main\|arena\/0\.1\.6-consolidation/);
+    assert.match(
+      step,
+      /ref=arena\/0\.1\.6-consolidation/,
+      "a stacked PR base is a feature branch; its policy must come from the protected consolidation branch",
+    );
+    assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
+    assert.equal(
+      (scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) || [])
+        .length,
+      4,
+      "the checkout and all four policy readers must share one resolved ref",
     );
   });
 });
