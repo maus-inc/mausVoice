@@ -736,6 +736,52 @@ describe("setVoiceActivationEnabled turning off", () => {
     expect(prefs.voiceActivationEnabled).toBe(false);
   });
 
+  it("reports a second stop that did not confirm and keeps the switch off", async () => {
+    // The preference is durable by the time the second stop runs, so the switch
+    // reads off. A stop that does not confirm means the microphone may still be
+    // listening, and the caller has to say so instead of the failure dying in a
+    // log line.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    let stops = 0;
+    mocks.invoke.mockImplementation((command: unknown) => {
+      if (command !== "voice_activation_stop") return Promise.resolve();
+      stops += 1;
+      return stops === 1
+        ? Promise.resolve()
+        : Promise.reject(new Error("the worker did not confirm the stop"));
+    });
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(false);
+    expect(stops).toBe(2);
+    expect(prefs.voiceActivationEnabled).toBe(false);
+    expect(mocks.warning).toHaveBeenCalledWith(
+      expect.stringContaining("the second stop did not confirm"),
+    );
+  });
+
+  it("treats a repeated stop as a no-op", async () => {
+    // The worker is taken out of its slot by the first stop, so the second one
+    // finds nothing to stop. Both confirm, and the disable reports success.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
+    expect(
+      mocks.invoke.mock.calls.filter(
+        ([command]) => command === "voice_activation_stop",
+      ),
+    ).toHaveLength(2);
+    expect(prefs.voiceActivationEnabled).toBe(false);
+  });
+
   it("leaves the preference on when the stop fails", async () => {
     // A failed stop must not leave the saved state off over a worker that is
     // still listening.

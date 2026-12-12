@@ -259,15 +259,20 @@ export const setVoiceActivationEnabled = async (
       preferences.voiceActivationEnabled = false;
     }, saveError());
     // A restart queued before the write can arm a worker between the stop above
-    // and this commit. Stop again now that the preference is durable, so the
-    // command never returns with a live microphone behind a switch that reads
-    // off. The preference is saved either way, so a failed stop is logged
-    // rather than reported as a failed save.
-    await stopVoiceActivation().catch((error: unknown) => {
+    // and this commit, and a start that re-reads the preference can do so
+    // before the write lands. Stop again now that the preference is durable.
+    // Stopping twice is a no-op (the worker is taken out of the slot, so the
+    // second stop finds nothing), and a second stop that does not confirm is
+    // reported to the caller instead of logged: the switch reads off, so the
+    // person has to be told the microphone may still be listening.
+    try {
+      await stopVoiceActivation();
+    } catch (error) {
       getLogger().warning(
         `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
       );
-    });
+      return false;
+    }
     return true;
   }
   await updateUserPreferences((preferences) => {
