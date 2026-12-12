@@ -118,11 +118,12 @@ export const guardedThemeStorageManager: StorageManager = ({
       if (!storage) return defaultValue;
       try {
         const value = storage.getItem(key);
-        if (value != null) return value;
-        if (key === THEME_MODE_STORAGE_KEY) {
-          return storage.getItem(legacyModeStorageKey) ?? defaultValue;
-        }
-        return defaultValue;
+        if (key !== THEME_MODE_STORAGE_KEY) return value ?? defaultValue;
+        const isMode = (mode: string | null): boolean =>
+          mode === "light" || mode === "dark" || mode === "system";
+        if (isMode(value)) return value;
+        const legacy = storage.getItem(legacyModeStorageKey);
+        return isMode(legacy) ? legacy : defaultValue;
       } catch {
         return defaultValue;
       }

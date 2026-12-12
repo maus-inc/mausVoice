@@ -110,7 +110,7 @@ Machined-keycap treatment: 2px inner top emboss + multi-stop soft drop. Borders 
 - \`premiumSurface.{light,dark}.{rest,hover,active,selected}\` — matching stop structure with mode-tuned geometry and alphas (light neutral ink, dark black). Light rest: inset white .28/.08 + drops ink .06/.06/.035; hover .4/.12 + .08/.09/.06; active inner ink .06 + white .18 + contact; selected .18/.06 + .12/.14. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
 - \`accentSurface\`: same emboss, accent-tinted drop \`rgba(accent, .35)\` 0 6px 16px.
 - \`titleBarShadow\`: one inset bottom rim, with no drop (light \`white .5\`; dark \`white .07\`).
-- \`hairline\`: \`1px solid ink(α)\` / \`highlight(α)\`, default α .06 (call sites use .04–.08).
+- \`hairline\`: \`1px solid ink(α)\` / \`highlight(α)\`, default α .06 (call sites vary by surface and state).
 
 ## Motion
 State ramps: hover > rest, active collapses to contact-only, selected heaviest. Shadow transitions 200ms easeOut where themed (buttons/cards/paper/fab).
@@ -194,7 +194,7 @@ Primary actions. contained = main CTA (ink/white); text = quiet; flat = machined
 Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · elevation off. contained: ink base/\`#FFFFFF\` text (light), white/\`#0C0C0D\` (dark); flat: level1→2→3; chrome: chrome/chromeHover/chromeActive + onChrome text + accentSurface. Hover: contained/flat lift −1px + hover shadow; text hovers level2, actives level3.
 
 ## Motion
-Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat/chrome press scale(0.98) + active shadow. No input blocking; hover responds on pointerenter.
+Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat press scale(0.98) + active shadow; chrome presses at scale(0.98) with its accent shadow. No input blocking; hover responds on pointerenter.
 
 ## States
 default / hover / focus-visible (global 2px brand ring, offset 2) / active / disabled (MUI) / loading (app pattern: disabled + spinner + label swap).

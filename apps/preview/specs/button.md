@@ -14,7 +14,7 @@ Root: radius 12 · 600 · 15px · padding 8/16 · icons 22px · ripple off · el
 
 ## Motion
 
-Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat/chrome press scale(0.98) + active shadow. No input blocking; hover responds on pointerenter.
+Root transition: transform 120ms + bg/color 180ms + shadow 200ms, all easeOut. Press: scale(0.97) root; contained/flat press scale(0.98) + active shadow; chrome presses at scale(0.98) with its accent shadow. No input blocking; hover responds on pointerenter.
 
 ## States
 

@@ -16,7 +16,7 @@ Light uses a neutral **silver-white** ladder. Dark retains its neutral **onyx** 
 | level3 elevated   | `#DADDE1`            | `#2A2A2C`   |
 
 - Light level1 is crisp white against the neutral canvas. Keep the remaining light tiers distinct and avoid pure black text. Light hairlines and shadows use neutral `ink(α)` = `rgba(28,29,32,α)`; dark tints use `highlight(α)` / `onDark(α)`.
-- **Borders over shadows.** Cards/surfaces separated by 1px translucent hairlines. Use `hairline.light(α)` / `hairline.dark(α)` from `styles/shadows.ts` (0.04-0.08). Elevation shadows (`premiumSurface`) only on layered/floating surfaces (cards, hover), not every face.
+- **Borders over shadows.** Cards/surfaces separated by 1px translucent hairlines. Use `hairline.light(α)` / `hairline.dark(α)` from `styles/shadows.ts` (typically 0.04-0.08; stronger on active controls). Elevation shadows (`premiumSurface`) only on layered/floating surfaces (cards, hover), not every face.
 - `premiumSurface` = `insetRim` (2px inner top highlight, emboss) + multi‑stop soft drop shadow; distinct rest/hover/active/selected. This is the "machined keycap" treatment (Raycast class). `insetRim` is exported separately so a surface that has to read as a different _plane_ can borrow the rim without also borrowing the lift. Settings groups use the resting surface in each scheme, with their hairlines and destructive tint intact. Individual rows keep their existing interaction states rather than lifting the whole group.
 - Backdrop-filtered chrome uses `surfaceAlpha(tier, α)` so the translucent face can never drift from its opaque tier.
 
