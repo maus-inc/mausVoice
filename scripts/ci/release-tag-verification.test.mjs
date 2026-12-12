@@ -38,7 +38,16 @@ case "$path" in
     printf '%s %s\\n' "$REF_SHA" "$REF_TYPE"
     ;;
   */git/tags/*)
-    printf '%s\\n' "$TAG_TARGET"
+    if [ -n "\${TAG_SEQ_DIR:-}" ]; then
+      count_file="$TAG_SEQ_DIR/count"
+      n=0
+      [ -f "$count_file" ] && n=$(cat "$count_file")
+      n=$((n + 1))
+      printf '%s' "$n" > "$count_file"
+      cat "$TAG_SEQ_DIR/$n"
+    else
+      printf '%s %s\\n' "$TAG_TARGET" "\${TAG_TYPE:-commit}"
+    fi
     ;;
   *)
     echo "unexpected path: $path" >&2
@@ -55,6 +64,14 @@ const run = (env) =>
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ...env },
   });
 
+const seq = (pairs) => {
+  const sequence = mkdtempSync(join(dir, "seq-"));
+  pairs.forEach((pair, index) =>
+    writeFileSync(join(sequence, String(index + 1)), `${pair}\n`),
+  );
+  return sequence;
+};
+
 describe("release tag verification", () => {
   it("allows a tag that does not exist yet, because the release action creates it", () => {
     const result = run({ REF_MODE: "absent" });
@@ -63,13 +80,21 @@ describe("release tag verification", () => {
   });
 
   it("allows a lightweight tag on the dispatch commit", () => {
-    const result = run({ REF_MODE: "ok", REF_SHA: DISPATCH, REF_TYPE: "commit" });
+    const result = run({
+      REF_MODE: "ok",
+      REF_SHA: DISPATCH,
+      REF_TYPE: "commit",
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /points at/);
   });
 
   it("rejects a tag left on the commit before the branch advanced", () => {
-    const result = run({ REF_MODE: "ok", REF_SHA: EARLIER, REF_TYPE: "commit" });
+    const result = run({
+      REF_MODE: "ok",
+      REF_SHA: EARLIER,
+      REF_TYPE: "commit",
+    });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /already points at/);
     assert.match(result.stderr, /Refusing to publish/);
@@ -80,10 +105,36 @@ describe("release tag verification", () => {
       REF_MODE: "ok",
       REF_SHA: "c".repeat(40),
       REF_TYPE: "tag",
-      TAG_TARGET: DISPATCH,
+      TAG_SEQ_DIR: seq([`${"c".repeat(40)} tag`, `${DISPATCH} commit`]),
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /points at/);
+  });
+
+  it("dereferences a two-level annotated tag chain", () => {
+    const result = run({
+      REF_MODE: "ok",
+      REF_SHA: "c".repeat(40),
+      REF_TYPE: "tag",
+      TAG_SEQ_DIR: seq([
+        `${"c".repeat(40)} tag`,
+        `${"d".repeat(40)} tag`,
+        `${DISPATCH} commit`,
+      ]),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /points at/);
+  });
+
+  it("rejects an annotated tag chain that ends in a tree", () => {
+    const result = run({
+      REF_MODE: "ok",
+      REF_SHA: "c".repeat(40),
+      REF_TYPE: "tag",
+      TAG_SEQ_DIR: seq([`${"c".repeat(40)} tag`, `${"d".repeat(40)} tree`]),
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not a commit/);
   });
 
   it("rejects an annotated tag whose target commit differs", () => {
@@ -91,7 +142,7 @@ describe("release tag verification", () => {
       REF_MODE: "ok",
       REF_SHA: "c".repeat(40),
       REF_TYPE: "tag",
-      TAG_TARGET: EARLIER,
+      TAG_SEQ_DIR: seq([`${"c".repeat(40)} tag`, `${EARLIER} commit`]),
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /already points at/);

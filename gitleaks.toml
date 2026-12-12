@@ -59,7 +59,8 @@ paths = [
   # there whenever someone pasted one into a thread -- which is exactly how a rotated
   # token keeps showing up in scans of history. Scoped to the directory, because the
   # property that matters is that the content is quoted rather than authored.
-  '''reports/''',
+  # Anchored to the repository root so a nested or suffixed `reports/` is not exempt.
+  '''^reports/''',
 
   # Redaction test fixtures. These two files construct credential-shaped strings on
   # purpose -- that is what the tests assert against -- and the values are assembled
@@ -71,8 +72,8 @@ paths = [
   # lines move whenever the tests are edited, so a fingerprint there rots. Named as
   # exact files rather than the old `.*\.test\.ts` glob, which exempted every test
   # file in those packages.
-  '''packages/utilities/src/error\.test\.ts''',
-  '''packages/voice-ai/src/provider-error\.utils\.test\.ts''',
+  '''^packages/utilities/src/error\.test\.ts$''',
+  '''^packages/voice-ai/src/provider-error\.utils\.test\.ts$''',
 
   # Narrow exemptions so scanning the whole repo does not self-detect the detector
   # that names it. NOT a broad workflow exemption, and not a secret-shaped value being
@@ -89,10 +90,10 @@ paths = [
   #
   # The exemption is scoped to the exact paths, not to the string, so a real key
   # committed anywhere else is still reported.
-  '''gitleaks\.toml''',
-  '''scripts/ci/check-gitleaks-config\.mjs''',
-  '''scripts/ci/check-gitleaks-config\.test\.mjs''',
-  '''(^|/)scripts/ci/test-secret-history-scan\.mjs''',
+  '''^gitleaks\.toml$''',
+  '''^scripts/ci/check-gitleaks-config\.mjs$''',
+  '''^scripts/ci/check-gitleaks-config\.test\.mjs$''',
+  '''^scripts/ci/test-secret-history-scan\.mjs$''',
 ]
 regexes = [
   '''pk_live_.*''',

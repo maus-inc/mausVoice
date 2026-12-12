@@ -23,11 +23,12 @@ const policy = read("gitleaks.toml");
 // regular expressions. Only the ones inside the first `paths = [` array are
 // path matchers; the rest belong to `regexes` and are shape matchers.
 const pathPatterns = () => {
-  const start = policy.indexOf("paths = [");
-  assert.notEqual(start, -1, "gitleaks.toml has no paths allowlist");
-  const end = policy.indexOf("]", start);
-  const block = policy.slice(start, end);
-  return [...block.matchAll(/'''([^']+)'''/g)].map((m) => m[1]);
+  // The closing bracket is on its own line. Searching for the first `]` would
+  // stop inside a regex character class such as `[a-z]` and silently drop every
+  // entry after it, so later exemptions would go untested.
+  const match = /^paths = \[\n([\s\S]*?)^\]/m.exec(policy);
+  assert.ok(match, "gitleaks.toml has no paths allowlist");
+  return [...match[1].matchAll(/'''([^']+)'''/g)].map((m) => m[1]);
 };
 
 describe("gitleaks policy", () => {
@@ -56,6 +57,26 @@ describe("gitleaks policy", () => {
           regex.test(probe),
           false,
           `gitleaks.toml path allowlist ${pattern} exempts ${probe}. A workflow or docs tree must stay scannable.`,
+        );
+      }
+    }
+  });
+
+  it("anchors every path allowlist to the repository root", () => {
+    // An unanchored entry matches a nested or suffixed path: `gitleaks\.toml`
+    // also matches `vendor/gitleaks.toml`, and `reports/` also matches
+    // `src/reports/`. A real key in either place would be silently exempt.
+    for (const pattern of pathPatterns()) {
+      assert.match(
+        pattern,
+        /^\^/,
+        `gitleaks.toml path allowlist ${pattern} must start with ^`,
+      );
+      if (!pattern.endsWith("/")) {
+        assert.match(
+          pattern,
+          /\$$/,
+          `gitleaks.toml path allowlist ${pattern} must end with $`,
         );
       }
     }
@@ -125,7 +146,10 @@ describe("secret-scan workflow pins the scanner", () => {
     // The live proof that the broad exemptions are gone. The structural test
     // above reads the policy; this one reads the step that exercises it against
     // a fixture written into both trees.
-    assert.match(workflow, /name: Prove a credential in a workflow or docs file is detected/);
+    assert.match(
+      workflow,
+      /name: Prove a credential in a workflow or docs file is detected/,
+    );
     assert.match(workflow, /\.github\/workflows\/probe\.yml/);
     assert.match(workflow, /docs\/probe\.md/);
   });
@@ -143,7 +167,11 @@ describe("gitleaks baseline", () => {
         /^[0-9a-f]{40}:/,
         `baseline entry ${line} is not a commit-scoped fingerprint. A glob here suppresses findings by path, which is what the policy allowlist is for.`,
       );
-      assert.doesNotMatch(line, /[*?]/, `baseline entry ${line} contains a glob`);
+      assert.doesNotMatch(
+        line,
+        /[*?]/,
+        `baseline entry ${line} contains a glob`,
+      );
     }
   });
 });
