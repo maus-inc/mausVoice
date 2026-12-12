@@ -188,10 +188,20 @@ describe("native pill review surface", () => {
     const pill = readRepoSource("packages/rust_windows_pill/src/pill.rs");
     const handler = extractRustBlock(pill, "fn handle_edit_message(msg: &MSG)");
 
-    // Clearing the control has to follow a decision actually leaving the pill,
-    // otherwise a blank-looking entry erases the transcript for nothing.
+    // Only the submit result may clear the editor: an empty or failed send must
+    // leave the user's text intact. The helper also invalidates the native editor
+    // when clearing it fails, so it cannot remain visible with stale contents.
     expect(handler).toMatch(
-      /if sent \{\s*unsafe \{\s*let _ = SetWindowTextW\(edit, w!\(""\)\);/,
+      /let sent = STATE\.with\([\s\S]*?Some\(ref state\) => input::submit_entry\(state\),[\s\S]*?None => false,[\s\S]*?\);\s*if sent \{\s*clear_edit_control\(\);\s*\}/,
+    );
+    expect(handler.match(/clear_edit_control\(\)/g)).toHaveLength(1);
+    const clear = extractRustBlock(pill, "pub(crate) fn clear_edit_control()");
+    expect(clear).toMatch(
+      /if !set_edit_text\(""\) \{\s*invalidate_edit_control\(\);\s*\}/,
+    );
+    const setter = extractRustBlock(pill, "fn set_edit_text(text: &str)");
+    expect(setter).toMatch(
+      /SetWindowTextW\(edit, PCWSTR\(wide\.as_ptr\(\)\)\)\.is_ok\(\)/,
     );
   });
 });
