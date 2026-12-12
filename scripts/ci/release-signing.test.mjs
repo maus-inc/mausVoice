@@ -24,6 +24,11 @@ describe("release signing isolation", () => {
       /TAURI_SIGNING_PRIVATE_KEY: \$\{\{ steps\.ephemeral\.outputs\.key \}\}/,
     );
     assert.match(build, /Generate an ephemeral signing key for the build/);
+    assert.match(
+      build,
+      /printf '\\nEPHEMERAL_KEY\\n'/,
+      "the key file has no trailing newline, so the output delimiter needs one",
+    );
   });
 
   it("signs in a separate job that checks out no source", () => {

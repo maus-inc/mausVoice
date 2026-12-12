@@ -545,7 +545,9 @@ jobs:
           {
             echo "key<<EPHEMERAL_KEY"
             cat "$key_path"
-            echo "EPHEMERAL_KEY"
+            # The key file has no trailing newline, so the delimiter needs one
+            # of its own or the runner never sees a separate closing line.
+            printf '\nEPHEMERAL_KEY\n'
           } >> "$GITHUB_OUTPUT"
 
       - name: Build Tauri app
