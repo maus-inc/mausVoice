@@ -8,11 +8,11 @@ use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 /// Paints the whole pill window: begins the Direct2D frame, clears, then
 /// draws the pill, panel, transcript, and overlays in z-order.
-pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) {
+pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameResult {
     gfx.begin_frame();
     gfx.clear();
 
-    state.click_regions.borrow_mut().clear();
+    state.click_regions_staging.borrow_mut().clear();
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
@@ -30,9 +30,11 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) {
         draw_flame(gfx, state, ww, wh);
     }
 
-    paint_pill_attached(gfx, state, ww, wh, |gfx| {
-        draw_pill(gfx, state, ww, wh);
-    });
+    // No transform around the body: it is the one surface that already carries the
+    // crossing scale, because `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well scaled a seam twice.
+    draw_pill(gfx, state, ww, wh);
 
     if state.flash_blue_active.get() {
         paint_pill_attached(gfx, state, ww, wh, |gfx| {
@@ -73,7 +75,24 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) {
     }
 
     gfx.restore();
-    gfx.end_frame();
+    // The staged regions are not published here. `Presented` only says `EndDraw`
+    // succeeded; the bitmap still has to be uploaded, and `UpdateLayeredWindow` can
+    // refuse it -- in which case the previous picture is still on screen and clicks on
+    // buttons that were never drawn would dispatch. `draw_and_present` publishes on the
+    // upload's own success arm, which is the first moment the frame is really visible.
+    gfx.end_frame()
+}
+
+/// Replace the live hit regions with the ones the finished frame staged.
+///
+/// Only for a frame that reached the screen: hit regions describe what the user can
+/// see and click, not what the renderer intended. The staged list is what the painters
+/// fill; the live one is written here and nowhere else.
+pub(crate) fn publish_staged_regions(state: &PillState) {
+    let staged = state.click_regions_staging.borrow();
+    let mut live = state.click_regions.borrow_mut();
+    live.clear();
+    live.extend(staged.iter().cloned());
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
@@ -146,76 +165,159 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&mut Gfx),
 ) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        gfx.save();
-        gfx.scale_around(dcx, dcy, dsx, dsy);
+    // An attached outline is drawn *outside* the body, so it has to follow the body
+    // wherever the body goes rather than stay on the laid-out rectangle.
+    //
+    // Both deformation sources go through one map about the drawn body's own centre,
+    // which is exact for each and needs no per-source case. A seam is a scale about
+    // the pill's centre, and this is that same scale about that same centre while the
+    // body is still the laid-out rectangle. Window contact is deliberately *not* a
+    // scale about the centre -- it holds the far edge where the layout put it and moves
+    // only the pressed one, which is why the body rect carries it -- so mapping the
+    // laid-out rectangle onto the body rect is the only way an outline keeps its gap to
+    // the pressed edge. At a full press that edge travels `WINDOW_SQUEEZE` of the
+    // pill's width, several times the ring's own 2px inset.
+    //
+    // The body is painted from `body_rect`, so it must never be drawn through this:
+    // applying both sources again would deform it twice.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        (rx, ry, pill_w, pill_h),
+        state.expand_t.get(),
+    ) else {
+        paint(gfx);
+        return;
+    };
+    let (sx, sy, centre_x, centre_y) =
+        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
+    let (laid_cx, laid_cy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
+    let moved = (centre_x - laid_cx).abs() > f64::EPSILON
+        || (centre_y - laid_cy).abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    if !moved {
+        paint(gfx);
+        return;
     }
-
+    gfx.save();
+    gfx.translate(centre_x - laid_cx, centre_y - laid_cy);
+    gfx.scale_around(laid_cx, laid_cy, sx, sy);
     paint(gfx);
-    if deformed {
-        gfx.restore();
-    }
+    gfx.restore();
 }
+
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
-    }
+    };
+    let (bx, by, bw, bh, fill) = paint.cols();
 
-    gfx.fill_rounded_rect(rx, ry, pill_w, pill_h, radius, [0.0, 0.0, 0.0, bg_alpha]);
-    gfx.stroke_rounded_rect(
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
-        [1.0, 1.0, 1.0, BORDER_ALPHA],
-        1.0,
-    );
-
+    gfx.fill_contour(&plan.outline, fill);
+    // Everything inside the pill follows the dented body, not the laid-out rect.
+    // Painting the content into `rx..rx+pill_w` while the body has moved spills it
+    // outside its own outline -- a sliver of waveform hanging past the pressed edge
+    // with bare wallpaper behind it. GTK has always used the body here; the two
+    // platforms disagreeing about which rectangle the content lives in is the whole
+    // defect.
+    // ...and clipped to the contour, not only laid out inside the body rect. The
+    // rectangle and the silhouette agree at rest and diverge on a lean, where the
+    // sheared outline bows away from the box and leaves a sliver of interior ink
+    // outside the body. GTK clips to `plan.outline` for exactly this reason, and the
+    // save/restore pair stays balanced because the clip skips rather than fails.
+    gfx.save();
+    gfx.clip_contour(&plan.outline);
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
             if pause_t < 0.999 {
-                draw_waveform(gfx, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(gfx, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused(gfx, rx, ry, pill_w, pill_h, expand_t, pause_t, state);
+                draw_paused(gfx, bx, by, bw, bh, expand_t, pause_t, state);
             }
-            draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_edge_gradient(gfx, bx, by, bw, bh, expand_t, state);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_loading(gfx, bx, by, bw, bh, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(gfx, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
+    gfx.restore();
 
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
-        action: ClickAction::Pill,
-    });
+    // The outline and the contact ring are painted *after* the interior, which is what
+    // macOS has always done. Before it, the 0.9-alpha edge gradient the recording, pause
+    // and loading paths lay over the outer 18% dimmed the very cue those paths are
+    // supposed to show -- including under reduced motion, where the contact ring is the
+    // only feedback the press gets. The body fill stays before the content, because the
+    // content is painted into it.
+    //
+    // The border follows the silhouette inset by half a pixel, so a dented pill gets
+    // an even outline rather than a rounded rectangle drawn over a shape that gave way.
+    gfx.stroke_contour(
+        &plan.outline.inset(0.5),
+        [
+            1.0,
+            1.0,
+            1.0,
+            (BORDER_ALPHA * transform.border_lift()).min(1.0),
+        ],
+        1.0,
+    );
+
+    // The ring's stroke width is constant and its alpha carries the depth: a width
+    // that grew with the contact read as a second border appearing, and 1.5px is
+    // half again as heavy as the 1px outline it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        gfx.stroke_contour(
+            &plan.outline.inset(ring / 2.0 + 1.0),
+            [1.0, 1.0, 1.0, ring_alpha.min(1.0)],
+            ring,
+        );
+    }
+
+    // The click region is the body: what was painted, and nothing else. The
+    // laid-out rect kept a strip that is no longer drawn looking clickable while
+    // the pressed side could fall outside it. `paint.body()` rather than the `bx..bh`
+    // the interior is laid out against: those are the content rect, which a press
+    // shrinks, so using them made a press narrow the clickable pill on the side the
+    // pointer is on.
+    // ...and the rectangle is not the whole answer. It is the bounding box of the
+    // *deformed* silhouette: a full press moves it to `(44.49, 38.4, 115.51, 35.2)` from
+    // `(40, 40, 120, 32)`, turning the rounded, transparent corners of a capsule into
+    // clickable ones and withdrawing them again as the depth eases. A click there
+    // dispatched a pill action on pixels nothing painted. The outline is what was drawn,
+    // so it is what answers; the rect above stays as the cheap reject in front of it --
+    // a box around a shape contains the shape, so it never refuses a real click.
+    let (body_x, body_y, body_w, body_h) = paint.body();
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::body(
+            body_x,
+            body_y,
+            body_w,
+            body_h,
+            ClickAction::Pill,
+            plan.outline.clone(),
+        ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -577,8 +679,22 @@ fn tooltip_rendered_origin(pill: (f64, f64, f64, f64), blend: f64, tooltip_t: f6
 
 /// Refresh selectors before input dispatch as well as paint. The surface can
 /// still contain the previous frame's regions while placement is advancing.
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
+///
+/// This is the dispatch-side entry: it edits the regions for the frame that is
+/// actually on the screen, so a click answering before the next paint still lands on
+/// the selector the user can see.
+/// The same refresh against the list being built for the frame in progress.
+fn stage_selector_click_regions(state: &PillState) {
+    let mut regions = state.click_regions_staging.borrow_mut();
+    refresh_selector_regions(state, &mut regions);
+}
+
+/// The refresh itself, over whichever list the caller is maintaining.
+///
+/// Two lists because they answer two different questions: the frame being drawn wants
+/// the selector it just staged, and the frame on screen wants the selector the user can
+/// currently click. Both are spliced the same way, so the rule is written once.
+fn refresh_selector_regions(state: &PillState, regions: &mut Vec<ClickRegion>) {
     regions.retain(|r| {
         !matches!(
             r.action,
@@ -604,20 +720,20 @@ pub(crate) fn refresh_selector_click_regions(state: &PillState) {
     regions.splice(
         0..0,
         [
-            ClickRegion {
+            ClickRegion::rect(
                 x,
                 y,
-                w: width / 2.0,
-                h: TOOLTIP_HEIGHT,
-                action: ClickAction::StyleBackward,
-            },
-            ClickRegion {
-                x: x + width / 2.0,
+                width / 2.0,
+                TOOLTIP_HEIGHT,
+                ClickAction::StyleBackward,
+            ),
+            ClickRegion::rect(
+                x + width / 2.0,
                 y,
-                w: width / 2.0,
-                h: TOOLTIP_HEIGHT,
-                action: ClickAction::StyleForward,
-            },
+                width / 2.0,
+                TOOLTIP_HEIGHT,
+                ClickAction::StyleForward,
+            ),
         ],
     );
 }
@@ -708,7 +824,7 @@ fn draw_tooltip(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         [1.0, 1.0, 1.0, 0.95 * alpha],
     );
 
-    refresh_selector_click_regions(state);
+    stage_selector_click_regions(state);
 }
 
 // ── Flash message ────────────────────────────────────────────────
@@ -837,20 +953,40 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         // shared crate so this cannot drift from the GTK and macOS pills on the
         // one number the painted pixels and the registered hit target have to
         // agree on.
+        // The token is stamped into the region, not read again at dispatch. A banner
+        // can be replaced between this paint and the click -- the regions survive
+        // until the next paint rebuilds them -- and then the handler would send the
+        // *new* banner's action from a click on the old banner's button, dismissing
+        // a banner the user never saw.
+        let token = if matches!(button, BannerButton::Action) {
+            state.flash_action.borrow().clone()
+        } else {
+            state.flash_reject_action.borrow().clone()
+        };
+        // No token, no action to send: a region with an empty token would only clear
+        // a banner nobody answered.
+        let Some(token) = token else { continue };
+        // The generation is stamped alongside the token, because the token alone does
+        // not identify the toast: the desktop can present two toasts carrying the same
+        // action (a `surface_window` failure with no correlation ID is the concrete
+        // case), and then a click on the region left by the first passes the token
+        // comparison and dismisses the second before it is seen. The generation is
+        // bumped whenever a toast is presented, so the stale region never matches.
+        let generation = state.flash_generation.get();
         let action = match button {
-            BannerButton::Action => ClickAction::FlashAction,
-            BannerButton::Reject => ClickAction::FlashReject,
+            BannerButton::Action => ClickAction::FlashAction {
+                token: token.clone(),
+                generation,
+            },
+            BannerButton::Reject => ClickAction::FlashReject { token, generation },
         };
         let (sx, sy, sw, sh) = rust_pill_shared::scaled_click_rect(
             rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: sx,
-            y: sy,
-            w: sw,
-            h: sh,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(sx, sy, sw, sh, action));
     }
 
     gfx.restore();
@@ -1253,13 +1389,16 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             ButtonIcon::OpenInNew,
             open_hovered,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: open_x,
-            y: open_y,
-            w: HEADER_BUTTON_SIZE,
-            h: HEADER_BUTTON_SIZE,
-            action: ClickAction::OpenInNew,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                open_x,
+                open_y,
+                HEADER_BUTTON_SIZE,
+                HEADER_BUTTON_SIZE,
+                ClickAction::OpenInNew,
+            ));
 
         // Review buttons sit between the text and the input bar, outside the
         // scroll area so they cannot be scrolled out of reach.
@@ -1317,22 +1456,28 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             let input_w = panel_w - PANEL_CONTENT_SIDE_INSET * 2.0 - send_btn_size - 8.0;
 
             // Click region for cursor (IDC_IBEAM) and focus
-            state.click_regions.borrow_mut().push(ClickRegion {
-                x: input_x,
-                y: input_y + 1.0,
-                w: input_w,
-                h: PANEL_INPUT_HEIGHT - 1.0,
-                action: ClickAction::InputField,
-            });
+            state
+                .click_regions_staging
+                .borrow_mut()
+                .push(ClickRegion::rect(
+                    input_x,
+                    input_y + 1.0,
+                    input_w,
+                    PANEL_INPUT_HEIGHT - 1.0,
+                    ClickAction::InputField,
+                ));
 
             if has_text {
-                state.click_regions.borrow_mut().push(ClickRegion {
-                    x: send_x,
-                    y: send_y,
-                    w: send_btn_size,
-                    h: send_btn_size,
-                    action: ClickAction::SendButton,
-                });
+                state
+                    .click_regions_staging
+                    .borrow_mut()
+                    .push(ClickRegion::rect(
+                        send_x,
+                        send_y,
+                        send_btn_size,
+                        send_btn_size,
+                        ClickAction::SendButton,
+                    ));
             }
         }
     }
@@ -1356,13 +1501,16 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         ButtonIcon::Close,
         close_hovered,
     );
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: close_x,
-        y: close_y,
-        w: HEADER_BUTTON_SIZE,
-        h: HEADER_BUTTON_SIZE,
-        action: ClickAction::AssistantClose,
-    });
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            close_x,
+            close_y,
+            HEADER_BUTTON_SIZE,
+            HEADER_BUTTON_SIZE,
+            ClickAction::AssistantClose,
+        ));
 }
 
 fn draw_compact_content(
@@ -1524,7 +1672,7 @@ fn draw_transcript(
     // Everything drawn from here on scrolls, so its click regions have to be
     // checked against the visible band before they are handed to the input
     // layer. See the filter at the end of this function.
-    let region_start = state.click_regions.borrow().len();
+    let region_start = state.click_regions_staging.borrow().len();
 
     let scroll = state.scroll_offset.get();
     let mut y = area_y + top_pad - scroll;
@@ -1566,7 +1714,7 @@ fn draw_transcript(
     // button the user cannot see must not take their click, and a button that
     // is half out must only answer on the half that shows.
     {
-        let mut regions = state.click_regions.borrow_mut();
+        let mut regions = state.click_regions_staging.borrow_mut();
         let scrolled = regions.split_off(region_start);
         regions.extend(scrolled.into_iter().filter_map(|mut region| {
             let (y, h) = rust_pill_shared::clip_span_to_band(region.y, region.h, area_y, area_h)?;
@@ -1740,13 +1888,16 @@ fn draw_permission_card(
             1 => ClickAction::PermissionAllow(perm.id.clone()),
             _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -1932,13 +2083,16 @@ fn draw_review_actions(
             [1.0, 1.0, 1.0, text_a * alpha],
         );
 
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2092,13 +2246,16 @@ fn draw_keyboard_button(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     gfx.restore();
 
     if kb_t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: KB_BUTTON_SIZE,
-            h: KB_BUTTON_SIZE,
-            action: ClickAction::KeyboardButton,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                KB_BUTTON_SIZE,
+                KB_BUTTON_SIZE,
+                ClickAction::KeyboardButton,
+            ));
     }
 }
 
@@ -2266,20 +2423,26 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: pause_x,
-            y: pause_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: pause_action,
-        });
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: ClickAction::CancelDictation,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                pause_x,
+                pause_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                pause_action,
+            ));
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                ClickAction::CancelDictation,
+            ));
     }
 }
 

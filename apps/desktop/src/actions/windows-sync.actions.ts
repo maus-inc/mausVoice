@@ -43,6 +43,18 @@ export const pushPillLoadingIndicatorToNative = async (
 };
 
 /**
+ * Push whether the native pill should deform against the window edges it meets.
+ *
+ * On by default. Off returns the pill to its pre-feature shape without touching
+ * dragging, the monitor-edge clamp or clicking, so it is safe to toggle live.
+ */
+export const pushPillBoundaryDeformationToNative = async (
+  enabled: boolean,
+): Promise<void> => {
+  await invoke("set_pill_boundary_deformation", { enabled });
+};
+
+/**
  * Push the persisted pill anchor preference to the native pill process.
  *
  * The Windows pill starts bottom-anchored (`PILL_PLACEMENT_BOTTOM`) in its

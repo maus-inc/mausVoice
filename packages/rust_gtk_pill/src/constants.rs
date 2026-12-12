@@ -22,8 +22,6 @@ pub(crate) const EXPANDED_PILL_HEIGHT: f64 = 32.0;
 /// derived from the pill's live geometry (`draw::pill_radius`) so the corner
 /// rounding stays locked to the shortest side while the pill grows.
 pub(crate) const EXPANDED_RADIUS: f64 = 16.0;
-pub(crate) const IDLE_BG_ALPHA: f64 = 0.6;
-pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;
 pub(crate) const BORDER_ALPHA: f64 = 0.3;
 
 pub(crate) const SPRING_STIFFNESS: f64 = 200.0;
@@ -167,6 +165,4 @@ pub(crate) const TRANSCRIPT_RADIUS: f64 = 10.0;
 pub(crate) const TRANSCRIPT_FONT_SIZE: f64 = 12.0;
 pub(crate) const TRANSCRIPT_MAX_WIDTH: f64 = 440.0;
 
-pub(crate) use rust_pill_shared::{
-    DRAG_INFLATE_STIFFNESS, LONG_PRESS_DURATION, LONG_PRESS_MOVE_THRESHOLD,
-};
+pub(crate) use rust_pill_shared::{DRAG_INFLATE_STIFFNESS, LONG_PRESS_DURATION};

@@ -137,6 +137,61 @@ in place, which is how a visible subtitle once went `inert` while it was still o
 - Do not animate a property that triggers layout on every frame when a transform will
   do. `riseVariants` animates `y` and `scale`, not `top` and `height`.
 
+## Native pill drag
+
+The pill is the only surface that follows a pointer for a living, so it carries the
+clearest version of the rules above. `packages/rust_pill_shared/src/edge.rs` holds two
+maps and `drag.rs` holds one spring.
+
+`drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
+where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
+unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
+puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
+`rest_point` is where a pill belongs: at least 12px from each exposed edge, _when the axis has
+room for it_. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
+exposed edges needs at least 24px of _footprint-adjusted origin span_, and below that the
+two resting lines cannot both exist: `rest_axis_between_edges` falls back to a hard clamp
+between the edges rather than pushing the pill past the far one to honour a line that does
+not fit. (An axis that fits the gaps exactly still has room: the two lines meet in the
+middle.) Footprint-adjusted means the pill's own extent is already subtracted, so the span
+is the range the pill's _origin_ may occupy, not the work area itself -- applying the
+pill's width to the check a second time is the easy mistake here.
+
+The return is the only spring in the held path, and it runs on a displacement between
+the two maps, never on the window position. Stiffness 140, critically damped, slower
+than Material 3's slow-spatial spring on purpose. Its target is zero while the pointer
+moves; after `EDGE_DWELL` 0.16s of stillness the target becomes the distance to the
+resting line and the window eases there in 0.77s of travel. Moving again zeroes the
+target, so the displacement decays instead of snapping. A stiffer spring covers the
+same distance in fewer frames and reads as a correction rather than motion.
+
+Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
+at, not a speed: a rattling hand stays inside it and the return runs once. Movement and the dwell do different jobs, which is worth
+keeping straight. Leaving the disc _before_ `EDGE_DWELL` 0.16s expires **prevents** the
+return from starting at all: the target is still zero until the dwell is up. Leaving it
+_after_ the dwell **cancels** a return already running. Both are the same stillness test,
+and neither is a speed threshold. The window for prevention is much narrower than it
+sounds. Two frames of motion is nothing -- at 60Hz
+a pointer moving 6px/s travels 0.2px in two frames. The number that matters is when it
+crosses the radius, and it has two terms that point opposite ways: 1px at 6px/s takes
+about 0.167s, which is _just longer_ than the 0.16s dwell, so at that speed the dwell
+expires before the pointer leaves the disc -- but the return only starts if a frame
+happens to land in the narrow interval between those two instants. At a 30ms tick the
+6px/s pointer is still inside at 150ms and outside by 180ms, so whether a tick observes
+the expired dwell with the pointer still inside decides it. Say the return _can_ start
+there, rather than that it does. Below roughly 6.2px/s the pointer need never leave
+before the dwell expires at all, and a return that is running is cancelled by the
+_leaving_ whenever it comes. The disc and the dwell are the whole test; there is no
+speed threshold to reason about. A release uses the settle
+spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
+velocity, so a release mid-return continues it. Reduced motion places both maps
+directly, with no spring in the held path and no glide on release.
+
+`node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
+drives a drag with real pointer events on a headless display, which covers the
+single-display case. It cannot change the display under the pill, so the multi-monitor
+cases still need a real screen.
+
 ## Review checklist
 
 Before calling motion work done:
@@ -148,6 +203,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
+- [ ] A free drag tracks the pointer 1:1, the edge band is the only place it is meant to fall behind, and any spring runs on a displacement rather than on the window position
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion

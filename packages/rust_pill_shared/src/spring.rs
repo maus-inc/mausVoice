@@ -1,18 +1,29 @@
-//! Critically damped spring integrator shared by the three pill renderers.
+//! Spring integrator shared by the three pill renderers.
 //!
 //! Every transition on the pill (expand, tooltip, panel, buttons, flash,
-//! window size) runs through one of the two step functions here, so the same
-//! stiffness draws the same curve on every platform at every frame rate. The
-//! spring is critically damped (damping ratio 1). From rest it approaches its
-//! target without overshoot; callers supplying launch velocity must bound
-//! that trajectory separately.
+//! window size) runs through one of the step functions here, so the same
+//! stiffness draws the same curve on every platform.
+//!
+//! The continuous equation [`spring_integrate`] approximates is critically
+//! damped -- damping is `2*sqrt(stiffness)`, damping ratio 1 -- so in exact
+//! arithmetic it approaches its target from rest with no overshoot. The
+//! integrator is not exact: it is semi-implicit Euler at a fixed substep, so
+//! overshoot depends on `h*sqrt(stiffness)`, which is the factor that turns
+//! one step's acceleration into the next step's displacement. Every stiffness
+//! in use is at most 320 and the substep is at most [`SUBSTEP`]
+//! (`1/120 s`), so that factor stays under 0.15 and a transition from rest
+//! lands its first step at about 2% of the way across without crossing the
+//! target. Raise a stiffness past roughly 14 400 at that substep and the
+//! first step would arrive at the target already past it. Callers supplying
+//! launch velocity must bound that trajectory separately: the damping shapes
+//! it but does not cap it.
 //!
 //! Long frames integrate in substeps of at most [`SUBSTEP`], which keeps the
-//! curve nearly frame-rate independent: one long frame lands within a
-//! fraction of a percent of the same time split across short frames, and
-//! splits that divide the substep evenly agree bit for bit. Stall-sized
-//! steps clamp to [`MAX_DT`] first, so a sleep or display change cannot
-//! teleport a transition.
+//! curve close to frame-rate independent: one long frame lands within a
+//! fraction of a percent of the same time split into substep-sized frames.
+//! Splits that divide the substep evenly agree bit for bit. Stall-sized steps
+//! clamp to [`MAX_DT`] first, so a sleep or display change cannot teleport a
+//! transition.
 
 use std::cell::Cell;
 
@@ -42,10 +53,32 @@ fn clamp_dt(dt: f64) -> f64 {
     }
 }
 
+/// A signed spring bounded to `-1..1`, for quantities that have a direction.
+///
+/// [`spring_01`] clamps both its target and its position to `0..1`, which is right
+/// for a distance and wrong for a direction: a target of `-0.8` -- a leftward lean --
+/// becomes `0.0`, so the value settles at zero and the pill only ever leans one way.
+/// Worse, a caller comparing the settled value against the target it asked for never
+/// sees them agree, so the repaint gate stays open on a shape that is not moving.
+///
+/// Same rest detection, snapping and velocity handling as [`spring_01`], with the
+/// range widened symmetrically: there is no asymmetry between leaning left and
+/// leaning right, so the bounds are `-(1.0)` and `1.0`.
+pub fn spring_signed(
+    value: &Cell<f64>,
+    velocity: &Cell<f64>,
+    target: f64,
+    stiffness: f64,
+    dt: f64,
+) {
+    spring_bounded(value, velocity, target, stiffness, dt, -1.0, 1.0);
+}
+
 /// One spring step in pure form: `(value, velocity)` after `dt` seconds
 /// toward `target` with the given stiffness. Substepped and dt-clamped; the
 /// [`Cell`]-based step functions below wrap this with rest detection,
-/// snapping, and (for [`spring_01`]) range clamping.
+/// snapping and range clamping -- `spring_01` and `spring_signed` both run
+/// [`spring_bounded`] with their own range.
 pub fn spring_integrate(
     value: f64,
     velocity: f64,
@@ -85,11 +118,34 @@ pub fn spring_integrate(
 /// transition stops dead at the edge instead of pressing past it. A
 /// non-finite target leaves the state untouched: nothing can converge to it.
 pub fn spring_01(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness: f64, dt: f64) {
+    spring_bounded(value, velocity, target, stiffness, dt, 0.0, 1.0);
+}
+
+/// The bounded spring both of the above run.
+///
+/// `spring_01` and `spring_signed` are the same update with a different range, and
+/// stating the range is all `lo .. hi` here does. They were two copies, so the finite
+/// target guard, the already-settled short circuit, the snap thresholds and the
+/// out-of-range velocity reset each had to be changed in two places -- and the copy in
+/// `spring_signed` was added later, which is how that kind of drift starts.
+///
+/// The clamping is on the *value* and the velocity reset, never on the target: a target
+/// outside the range is clamped first, so the spring integrates toward the nearest
+/// reachable point rather than oscillating against a wall.
+fn spring_bounded(
+    value: &Cell<f64>,
+    velocity: &Cell<f64>,
+    target: f64,
+    stiffness: f64,
+    dt: f64,
+    lo: f64,
+    hi: f64,
+) {
     let step_dt = clamp_dt(dt);
     if !target.is_finite() || step_dt == 0.0 {
         return;
     }
-    let target = target.clamp(0.0, 1.0);
+    let target = target.clamp(lo, hi);
     let v = value.get();
     let vel = velocity.get();
     if v == target && vel == 0.0 {
@@ -100,8 +156,8 @@ pub fn spring_01(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness
         value.set(target);
         velocity.set(0.0);
     } else {
-        value.set(new_v.clamp(0.0, 1.0));
-        velocity.set(if !(0.0..=1.0).contains(&new_v) {
+        value.set(new_v.clamp(lo, hi));
+        velocity.set(if !(lo..=hi).contains(&new_v) {
             0.0
         } else {
             new_vel

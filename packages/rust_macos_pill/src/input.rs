@@ -286,32 +286,37 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x / s - ox;
     let y = y / s - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
-
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-    let expand_t = state.expand_t.get();
-    let pill_w = gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let hit_x = (dw - pill_w) / 2.0;
-
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
+    // The painted body is the authority, not the laid-out strip. `mouse_down` dispatches
+    // through the `ClickAction::Pill` region for exactly this reason: the layout bounds
+    // keep a strip that is no longer drawn looking live while the pressed side can fall
+    // outside them. A press on the squeezed-away strip opened a gesture on pixels nothing
+    // painted, and a press on the body's pressed side passed here and then found no
+    // region to dispatch to, so it did nothing at all.
+    //
+    // GTK and Windows were both moved onto this rule; macOS was the last one asking the
+    // layout where the pill was instead of the frame it drew.
+    let regions = state.click_regions.borrow();
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
+    if !on_body {
+        return false;
     }
-
-    false
+    // A control or banner painted on top of the body is not the body, even when the
+    // region it sits in also matched.
+    for region in regions.iter().rev() {
+        if matches!(region.action, ClickAction::Pill) {
+            continue;
+        }
+        if region.contains(x, y) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Hover hit zone padding is shared (`rust_pill_shared::hover`) so the
@@ -321,10 +326,11 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 /// both axes share the same pads. See `PILL_EXPAND_STIFFNESS` and
 /// `hover::ARM_DWELL` for companion timing.
 ///
-/// Clicks are not affected: `is_on_pill_at` checks the unpadded pill
-/// rect (and `click_regions`), so the 16/32 px pad only influences
-/// hover intent via `is_in_hover_zone`/`HoverIntent` — widening hover
-/// never swallows a click. The three platforms keep this separation
+/// Clicks are not affected: `is_on_pill_at` asks the `ClickAction::Pill`
+/// region the previous frame registered, so the 16/32 px pad only influences
+/// hover intent via `is_in_hover_zone`/`HoverIntent` — widening hover never
+/// swallows a click, and shrinking the painted body refuses one on the part
+/// that is no longer drawn. The three platforms keep this separation
 /// identically (Windows `check_hover` vs `WM_LBUTTONDOWN`, macOS
 /// `update_hover` vs `mouse_down` gated on `is_on_pill_at`, GTK
 /// `is_over_pill_area` vs `is_on_pill_at`).

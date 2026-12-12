@@ -76,7 +76,19 @@ function routesPhase(raw, owner, bannerOwner) {
   // per platform and the body is what this guard is about.
   const body = arms[1].split(/InMessage::/u)[0].replace(/,$/u, "");
   const call = `${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}))`;
-  return [call, `{${call}}`, `{${call};}`].includes(body);
+  if ([call, `{${call}}`, `{${call};}`].includes(body)) return true;
+  // The arm may also be wrapped in an `if`, because `apply_phase` answers whether
+  // the phase moved and the renderer turns that answer into its dirty bit -- a
+  // `Loading` to `Idle` swap settles every spring in place, so without that the
+  // stale frame stays on screen. The routing is unchanged; only the arm's shape is.
+  //
+  // The wrapper is accepted; the *bare dirty bit* is not. An arm that sets `stale`
+  // and never calls `apply_phase` routes nothing -- the indicator keeps the old phase
+  // and the banner keeps its flash -- and it used to be on this list, so the guard
+  // passed on the one body it exists to reject. Negative fixture below, in
+  // `rejects a phase arm that only sets the stale flag`.
+  const guarded = `if${call}{${owner}.stale.set(true);}`;
+  return body === `{${guarded}}`;
 }
 
 // Every Rust file under a directory. A guard that has to prove a shape holds on
@@ -257,6 +269,7 @@ const PATHS = [
   ["gtkInput", "packages/rust_gtk_pill/src/input.rs"],
   ["gtkX11", "packages/rust_gtk_pill/src/x11.rs"],
   ["windowsPill", "packages/rust_windows_pill/src/pill.rs"],
+  ["rustPillShared", "packages/rust_pill_shared/src/surface.rs"],
   ["macApp", "packages/rust_macos_pill/src/app.rs"],
   ["pillProcess", "apps/desktop/src-tauri/src/pill_process.rs"],
   ["pillPosition", "apps/desktop/src-tauri/src/pill_position.rs"],
@@ -277,10 +290,13 @@ const PATHS = [
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
   ["sharedDrag", "packages/rust_pill_shared/src/drag.rs"],
   ["sharedSpring", "packages/rust_pill_shared/src/spring.rs"],
+  ["sharedBoundary", "packages/rust_pill_shared/src/boundary.rs"],
+  ["sharedContour", "packages/rust_pill_shared/src/contour.rs"],
   ["macDraw", "packages/rust_macos_pill/src/draw.rs"],
   ["macInput", "packages/rust_macos_pill/src/input.rs"],
   ["gtkDraw", "packages/rust_gtk_pill/src/draw.rs"],
   ["windowsDraw", "packages/rust_windows_pill/src/draw.rs"],
+  ["windowsInput", "packages/rust_windows_pill/src/input.rs"],
   ["windowsGfx", "packages/rust_windows_pill/src/gfx.rs"],
   ["recording", "apps/desktop/src-tauri/src/domain/recording.rs"],
   ["audioChunks", "apps/desktop/src/sessions/audio-chunk-events.ts"],
@@ -300,6 +316,35 @@ const source = Object.fromEntries(
 );
 // One function's body, for the guards that read code rather than the file.
 const scope = (name, marker) => scopeOf(pathOf.get(name), marker);
+
+// The same body with its line comments removed.
+//
+// `scope` collapses the body to one line, which leaves every comment in it. A
+// guard that matches `/\barm_drag\(/` against that therefore passes when the
+// only surviving mention is prose -- and these functions are heavily commented,
+// precisely around the call the guard is supposed to prove. Reading code needs
+// code.
+const codeOf = (name, marker) => {
+  const lines = readRaw(pathOf.get(name)).split("\n");
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start === -1) return "";
+  const indent = /^ */.exec(lines[start])[0].length;
+  const closes = new RegExp(`^ {${indent}}\\}`);
+  let end = start + 1;
+  while (end < lines.length && !closes.test(lines[end])) end += 1;
+  // Strip per line, not after joining: a `//` that runs to the end of a collapsed
+  // body takes the rest of the function with it, which is why the joined-text
+  // version still left comment prose behind. A `//` inside a string literal is
+  // kept, so the stripper only fires where the first quote is not before it.
+  const stripped = lines.slice(start, end + 1).map((line) => {
+    const at = line.indexOf("//");
+    const quote = line.indexOf('"');
+    if (at === -1) return line;
+    if (quote !== -1 && quote < at) return line;
+    return line.slice(0, at);
+  });
+  return collapse(stripped.join("\n"));
+};
 
 // The `jobs:` table of a workflow as { name, body } records. A guard that has to
 // prove a secret is inside a guarded job cannot scan the file as one string:
@@ -1001,7 +1046,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     for (const marker of [
       "fn on_reset_position(",
       "fn on_forget_position(",
-      "fn tick_long_press(",
+      "fn arm_drag(",
     ]) {
       assert.match(
         scope("macApp", marker),
@@ -1071,12 +1116,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // A drop the guard refused leaves `drop_record` recorded for the frame loop's
     // retry. Left behind when a new drag starts, a destroy before this gesture
     // settles would store the place the user moved away from.
-    const arm = source.windowsPill.slice(
-      source.windowsPill.indexOf("elapsed >= LONG_PRESS_DURATION"),
-      source.windowsPill.indexOf(
-        "arm_pulse.set(rust_pill_shared::pulse_armed())",
-      ),
-    );
+    const arm = scope("windowsPill", "fn arm_drag(");
     assert.match(
       arm,
       /state\.drop_record\.set\(None\)/,
@@ -1360,6 +1400,184 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.ok(
       resolveAt > spend,
       "macOS: the cursor reset is spent after the placement it belongs to",
+    );
+  });
+
+  it("splits the macOS tracking areas so the cursor area is not always-active", () => {
+    // The panel refuses key status, so an area built from the responder or
+    // key-window bits is never active and delivers nothing at all. The motion
+    // area therefore asks for NSTrackingActiveAlways (0x80) -- and
+    // NSTrackingArea.h says of that bit: "Not supported for
+    // NSTrackingCursorUpdate." A single area asking for both gets no
+    // `cursorUpdate:` whatsoever, which is what this split exists to stop.
+    const areas = [
+      ...source.macApp.matchAll(/let (moves|cursor): usize = ([^;]+);/g),
+    ].map(([, name, expr]) => ({
+      name,
+      bits: [...expr.matchAll(/0x[0-9a-fA-F]+/g)]
+        .map((hit) => Number.parseInt(hit[0], 16))
+        .sort((a, b) => a - b),
+    }));
+    assert.deepEqual(
+      areas.map((area) => area.name),
+      ["moves", "cursor"],
+      "macOS: the tracking areas are not the two the header's rules require",
+    );
+    const [moves, cursor] = areas;
+    assert.deepEqual(
+      moves.bits,
+      [0x01, 0x02, 0x80, 0x200],
+      "macOS: the motion area lost its always-active or in-visible-rect bit, or kept a key-window one",
+    );
+    assert.deepEqual(
+      cursor.bits,
+      [0x04, 0x40, 0x200],
+      "macOS: the cursor area is not cursor-update plus active-in-active-app",
+    );
+    assert.ok(
+      !moves.bits.includes(0x04),
+      "macOS: NSTrackingCursorUpdate rides on an always-active area, which AppKit never delivers",
+    );
+  });
+
+  it("names the macOS cursor on interior motion, not only on entry", () => {
+    // `cursorUpdate:` is an entry notification and does not repeat inside an
+    // area that covers the whole partly transparent window, so a pointer that
+    // arrives in the padding and then moves onto the body would keep the arrow.
+    assert.match(
+      source.macApp,
+      /decl\.add_method\(\s*sel!\(mouseMoved:\),\s*mouse_moved as extern "C" fn/,
+      "macOS: mouseMoved: is not registered, so interior motion names nothing",
+    );
+    assert.match(
+      source.macApp,
+      /extern "C" fn mouse_moved\([^)]*\)\s*\{[\s\S]*?set_drag_cursor\(&ctx\.state/,
+      "macOS: interior motion does not go through the cursor the entry path uses",
+    );
+  });
+
+  it("names the GTK cursor from the position the backstop finds", () => {
+    // The frame-tick backstop is the one release no event knows about, and it
+    // tears the gesture down, which drops the cursor to the default. A pointer
+    // that is still over the pill sends no motion afterwards, so nothing would
+    // put the open hand back unless this path names it from the position it
+    // already queried.
+    const backstop = scope("gtkPill", "fn release_pointer_if_button_up(");
+    assert.match(backstop, /clear_pointer_pin\(state, window\)/);
+    const probe = backstop.indexOf("hover_probe_y.set");
+    const name = backstop.indexOf("refresh_drag_cursor(");
+    assert.ok(
+      probe > 0 && name > probe,
+      "GTK: the backstop leaves the hand cleared",
+    );
+  });
+
+  it("measures the macOS drag slop between two points in the same space", () => {
+    // Three spaces meet here: `locationInWindow` (window coords), `view_loc` (the
+    // flipped view, which is y-mirrored, so a press anywhere but the middle reads as
+    // travelled), and the global pointer. Passing the wrong one to either end makes
+    // every press on the body a drag without the pointer moving.
+    //
+    // The ends are now both *screen* space, so a window that moves under the press --
+    // a DPI change, a layout reflow -- is not mistaken for the hand moving. That is
+    // the distinction the slop exists to make, and it cannot be drawn when one end is
+    // relative to the window the other end is not.
+    const down = scope("macApp", 'extern "C" fn mouse_down(');
+    assert.match(down, /convertPointToScreen/);
+    assert.match(down, /long_press_start_x\.set\(screen\.x\)/);
+    assert.match(down, /long_press_start_y\.set\(screen\.y\)/);
+    assert.doesNotMatch(down, /long_press_start_[xy]\.set\(view_loc\.[xy]\)/);
+    const tick = scope("macApp", "fn tick_long_press(");
+    // The other end is the pointer as the system reports it, with no window origin
+    // subtracted: subtracting it would put this end back in window space.
+    assert.match(tick, /\(mouse\.x, mouse\.y\)/);
+    assert.doesNotMatch(tick, /mouse\.[xy] - origin\.[xy]/);
+  });
+
+  it("opens the hand when the pointer leaves an unpressed pill", () => {
+    // The motion area reports entry and interior motion and reports no exit, so
+    // nothing else puts the arrow back: the open hand would follow the pointer
+    // onto the desktop and stay there until the next target sets a cursor.
+    const exited = scope("macApp", 'extern "C" fn mouse_exited(');
+    const arrow = exited.indexOf("arrowCursor");
+    assert.ok(arrow > 0, "macOS: leaving the pill leaves the open hand behind");
+    assert.ok(
+      arrow < exited.indexOf("hover_intent"),
+      "macOS: the arrow is named after the hover state is torn down",
+    );
+  });
+
+  it("names the Windows cursor on the set-cursor cycle, not only on the move", () => {
+    // `SetCursor` only holds while the thread owns mouse input, and Microsoft's
+    // own guidance puts the reliable call in `WM_SETCURSOR` with `TRUE` returned
+    // so `DefWindowProc` does not reapply the class cursor. The class cursor is
+    // `IDC_ARROW` here, so eating the message is load-bearing rather than tidy.
+    const setCursor = scope("windowsPill", "unsafe fn on_wm_setcursor(");
+    assert.match(setCursor, /ScreenToClient\(hwnd, &mut point\)/);
+    assert.match(
+      setCursor,
+      /cursor_at\(state, point\.x as f64, point\.y as f64\)/,
+    );
+    assert.match(
+      setCursor,
+      /SetCursor\(LoadCursorW\(None, cursor_id\)\.ok\(\)\)/,
+    );
+    assert.match(setCursor, /LRESULT\(1\)/);
+    assert.match(
+      source.windowsPill,
+      /hCursor: unsafe \{ LoadCursorW\(None, IDC_ARROW\)/,
+      "Windows: the class no longer carries the arrow cursor the eaten message protects against",
+    );
+  });
+
+  it("installs the macOS tracking areas at launch instead of waiting for a layout", () => {
+    // AppKit calls `updateTrackingAreas` once the view has a window, and every
+    // macOS cursor comes from the areas it installs. Relying on that call means
+    // the cursor behaviour starts whenever the first layout pass happens to
+    // arrive, which is not a thing to leave to chance.
+    const launch = source.macApp.slice(
+      source.macApp.indexOf("window.setContentView_(view)"),
+    );
+    assert.match(
+      launch.slice(0, 600),
+      /msg_send!\[view, updateTrackingAreas\]/,
+      "macOS: the tracking areas are left for AppKit to install on its own schedule",
+    );
+  });
+
+  it("names the macOS cursor when the release event never arrives", () => {
+    // `mouseUp:` can be lost to another process or a session lock, and the tick
+    // backstop that clears `pointer_down` has no event to read a position from,
+    // so it asks the pointer. Without it the closed hand outlives the gesture
+    // until the next mouse event, and a resting pointer sends none.
+    const backstop = scope("macApp", "fn release_pointer_if_button_up(");
+    const clear = backstop.indexOf("end_drag(state, window, now)");
+    const name = backstop.indexOf("set_drag_cursor(state,");
+    assert.ok(
+      clear > 0 && name > clear,
+      "macOS: the backstop clears the press without naming the cursor",
+    );
+    assert.match(backstop, /msg_send!\[class!\(NSEvent\), mouseLocation\]/);
+  });
+
+  it("hands the Windows release point to cursor_at as client coordinates", () => {
+    // `GetCursorPos` answers in screen space, so the window origin has to come off
+    // before the hit test: a screen point tested as a client one misses the body by
+    // the window's own origin, and off the screen origin the arrow stayed up over
+    // the pill until the next move.
+    const release = scope("windowsPill", "fn end_drag(");
+    assert.match(
+      release,
+      /let _ = ScreenToClient\(hwnd, &mut point\);/,
+      "Windows: the screen point is not converted to client space",
+    );
+    // `cursor_at` undoes the content scale itself. Converting the point here as
+    // well scaled it twice -- at 0.5 the hit test read a client x of 100 as canvas
+    // x 400 -- so the region match landed on whatever control sat there.
+    assert.doesNotMatch(
+      release,
+      /pointer_to_canvas\(/,
+      "Windows: the release point is scaled before cursor_at scales it again",
     );
   });
 
@@ -1823,33 +2041,457 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // loop to retry. That retry belongs to the gesture the user already finished.
     // If it survives into the next drag it fires mid-move and stores the window
     // wherever it happens to be, which is a position nobody chose -- so each
-    // backend disarms it at the moment drag begins. The one place they can all
-    // agree on is the long-press arm, which is the only way into a drag.
+    // backend disarms it at the moment drag begins. Both ways into a drag (the
+    // hold completing and the hand moving) go through one arm function, so the
+    // disarm is written once per crate rather than once per entry point.
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
-      const pill = source[name];
-      // Anchor on the arm branch and the pulse that confirms it: both are inside
-      // `elapsed >= LONG_PRESS_DURATION`, so the slice is exactly the transition
-      // into drag. Nothing earlier in the file can satisfy the search.
-      const from = pill.indexOf("elapsed >= LONG_PRESS_DURATION");
-      // The arm confirmation moved behind `RingState::arm`, which sets the
-      // same pulse the inline call used to, so the slice ends at either.
-      const armCall = /\.ring\.arm\(\)/gu;
-      armCall.lastIndex = Math.max(0, from);
-      const armed = armCall.exec(pill);
-      const to = armed
-        ? armed.index
-        : pill.indexOf("arm_pulse.set(rust_pill_shared::pulse_armed())", from);
-      assert.ok(
-        from >= 0 && to > from,
-        `${name}: the arm branch is not recognisable`,
-      );
-      const arm = pill.slice(from, to);
+      const arm = scope(name, "fn arm_drag(");
+      assert.ok(arm.startsWith("fn arm_drag("), `${name}: no single arm`);
       assert.match(
         arm,
         /drag_save_due\.set\(None\)/,
         `${name}: an owed save from the previous drag survives into this one`,
       );
+      // Nothing may reach the drag state without passing through it, and the arm
+      // must be inside the *movement* gate, not merely somewhere in the function.
+      // Matching the collapsed body for `arm_drag(` passed on a comment: these
+      // functions describe the arm at length, so deleting the call from the
+      // `moved || elapsed` branch left the prose behind and the guard still read
+      // green. Read the code with its comments removed, and read the gate too.
+      assert.match(
+        codeOf(name, "fn tick_long_press("),
+        /\barm_drag\(/,
+        `${name}: the hold arms the drag without going through arm_drag`,
+      );
+      // GTK has no movement term here on purpose: it arms from the pointer motion
+      // event instead, which is asserted with its handler below.
+      if (name !== "gtkPill") {
+        assert.match(
+          codeOf(name, "fn tick_long_press("),
+          /if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
+          `${name}: movement past the slop no longer arms the drag (the hold alone does)`,
+        );
+      }
     }
+  });
+
+  it("starts the drag when the hand moves, not only when it waits", () => {
+    // Pressing the pill and pushing it is the everyday way to move it: the hand
+    // lands and leaves in one motion, and nobody waits out a 450ms hold before
+    // pushing. Reading that movement as a cancel meant the plain press-and-push
+    // gesture never dragged at all -- the hold was dropped, the cancel ring
+    // flashed, and the pill sat still while the pointer crossed the screen. On
+    // the pill harness the pill never left the bottom centre for the whole
+    // travel. The hold is what makes the gesture forgiving (a still hand, then
+    // a drag), not a gate in front of it, so movement past the slop arms the
+    // drag there and then, and the two triggers share one arm function.
+    //
+    // The slop is what a click's tremor stays inside; past it the press is a
+    // drag. Eight pixels is the threshold GTK itself uses to tell a click from
+    // its own drags.
+    assert.match(source.sharedPill, /pub const DRAG_SLOP: f64 = 8\.0;/);
+    assert.match(source.sharedPill, /pub fn moved_past_drag_slop\(/);
+    // A release is a click only if the press never moved, whichever tick it
+    // landed between. Every platform used to suppress the click on `dragging`
+    // alone, and arming happens in the frame tick -- so a fast flick released
+    // before that tick ran the click action at the end of a drag.
+    assert.match(source.sharedPill, /pub fn release_is_a_click\(/);
+    // The rule takes `began_on_body` as well as the two ends of the gesture.
+    // The press origin the adapters keep is only written for body presses, so a
+    // control click measured from it would be compared against an unrelated
+    // press -- or `(0, 0)` -- and a stationary Pause or selector click would be
+    // withheld. The distance test is therefore asked only of body presses.
+    assert.match(
+      source.sharedPill,
+      /pub fn release_is_a_click\(\s*armed_as_drag: bool,\s*cancelled: bool,\s*began_on_body: bool,/,
+      "release_is_a_click: the body-press flag is not part of the rule",
+    );
+    // Clippy's `nonminimal_bool` rejects the `!a && !b && !(c && d)` spelling
+    // under `-D warnings`, so the body is the disjunction it asks for. The gate
+    // is the same one either way: the slop term is only reached for a body press.
+    assert.match(
+      source.sharedPill,
+      /!\(armed_as_drag \|\| cancelled \|\| began_on_body && moved_past_drag_slop\(start, now\)\)/,
+      "release_is_a_click: the slop test is not gated on a body press",
+    );
+    for (const name of ["gtkPill", "macPill", "windowsPill"]) {
+      assert.match(
+        source[name],
+        /rust_pill_shared::release_is_a_click\(/,
+        `${name}: the release runs a click without asking whether the press moved`,
+      );
+      assert.match(
+        source[name],
+        /rust_pill_shared::release_is_a_click\(\s*was_dragging,\s*[\w.]+\.drag_cancelled\.get\(\),\s*began_on_body,/,
+        `${name}: the release does not pass the body-press flag`,
+      );
+    }
+    for (const name of ["gtkPill", "macPill", "windowsPill"]) {
+      assert.match(
+        source[name],
+        /rust_pill_shared::moved_past_drag_slop\(/,
+        `${name}: a press that moves never becomes a drag`,
+      );
+      // The arm can never be a cancellation: a cancel here is what made the
+      // gesture disappear, and the arm function is the one place that decides.
+      const arm = scope(name, "fn arm_drag(");
+      assert.match(arm, /\.ring\.arm\(\)/, `${name}: the arm is unconfirmed`);
+      assert.doesNotMatch(
+        arm,
+        /drag_cancelled\.set\(true\)/,
+        `${name}: the arm cancels the gesture it just started`,
+      );
+      assert.match(
+        arm,
+        /drag_started\(\)/,
+        `${name}: the arm does not tell the save guard a drag is in flight`,
+      );
+    }
+    // GTK reaches the arm from the motion event rather than the frame clock, so
+    // its entry point is its own; it must arm through the shared function.
+    assert.match(codeOf("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+    // Every route into the arm must ask what the press was *offered*, not merely what
+    // the pill can do now. A press that opened on a recording body is ClickOnly; if the
+    // take ends under it, `drag_available` is true again and the arm takes a press whose
+    // click stops or resumes the take. macOS asked this in its tick -- which gates both
+    // of its routes, movement and hold -- and GTK's motion route and Windows' tick did
+    // not, so a press that travelled during a take swallowed its own click.
+    //
+    // GTK needs it in the motion route as well as the tick: those are two functions, and
+    // the tick's guard cannot see a press that armed from movement before it ran.
+    for (const [name, marker] of [
+      ["gtkPill", "fn arm_drag_if_moved("],
+      ["macPill", "fn tick_long_press("],
+      ["windowsPill", "fn tick_long_press("],
+    ]) {
+      assert.match(
+        codeOf(name, marker),
+        /may_still_arm_a_drag\(/,
+        `${name}: the movement arm can take a press that was never offered a drag`,
+      );
+    }
+    // Windows gates movement and the hold in one `moved || elapsed` arm, so the guard
+    // has to sit in front of *that* expression. Anywhere else in the tick leaves the
+    // movement route armed.
+    assert.match(
+      codeOf("windowsPill", "fn tick_long_press("),
+      /may_still_arm_a_drag\(state\.press_arm\.get\(\)\) \{ return; \} if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
+      "windowsPill: the slop arm can take a press that was never offered a drag",
+    );
+    // And the motion handler has to reach it. GTK arms from the pointer motion
+    // event rather than the frame clock, so the movement route lives in another
+    // function entirely -- deleting this one call silences the movement arm on
+    // GTK while every other assertion above stays green.
+    assert.match(
+      codeOf("gtkPill", "fn on_motion(") || codeOf("gtkPill", "connect_motion"),
+      /arm_drag_if_moved\(/,
+      "gtkPill: pointer motion no longer reaches the movement arm",
+    );
+  });
+
+  it("says no with the ring when a press cannot become a drag", () => {
+    // A press that lands while the pill is typing, reviewing a transcript or
+    // talking to the assistant cannot become a drag. Movement there has to say
+    // so: the cancel ring is that answer, and the gesture must not read as a
+    // click on release. It is the only cancel left in the gesture, which is why
+    // the ring still has one.
+    const moved = scope("gtkPill", "fn arm_drag_if_moved(");
+    assert.match(moved, /drag_available\(/);
+    // Both refusal paths call one helper, so the ring and the release decision
+    // cannot be set by one and not the other.
+    assert.match(moved, /cancel_held_press\(state\)/);
+    const refusal = scope("gtkPill", "fn cancel_held_press(");
+    assert.match(refusal, /cancel_flash\.set\(/);
+    assert.match(refusal, /drag_cancelled\.set\(true\)/);
+    // The frame tick has the same refusal to make, and it used to drop the hold
+    // silently -- an unmoved release then clicked the body of a press the pill had
+    // just refused. It calls the helper rather than writing the flags again.
+    const tick = scope("gtkPill", "fn tick_long_press(");
+    assert.match(
+      tick,
+      /cancel_held_press\(state\)/,
+      "the hold tick does not refuse a press it can no longer arm",
+    );
+    assert.doesNotMatch(
+      tick,
+      /cancel_flash\.set\(/,
+      "the tick must refuse through the helper, not repeat its body",
+    );
+    // The other two backends have no ring, so the release decision is the whole of
+    // the refusal there -- it must be set, or the release reads as a click.
+    for (const [name, key] of [
+      ["windowsPill", "fn tick_long_press("],
+      ["macApp", "fn tick_long_press("],
+    ]) {
+      const other = scope(name, key);
+      assert.match(
+        other,
+        /state\.drag_cancelled\.set\(true\)/,
+        `${name}: a refused press still reads as a click on release`,
+      );
+    }
+  });
+
+  it("answers a Windows press with the same guard the other two backends use", () => {
+    // The Windows hold tick tested `assistant_active` alone, so a transcript under
+    // review -- which owns the panel with no assistant session open -- was the one
+    // surface the hand could still drag out from under the user. GTK and macOS
+    // both ask one question that covers every owner; Windows now asks the same one.
+    const gate = scope("windowsPill", "fn drag_available(");
+    assert.match(
+      gate,
+      /phase\.get\(\) == Phase::Idle/,
+      "the phase term is missing",
+    );
+    assert.match(
+      gate,
+      /!state\.owns_panel\(\)/,
+      "the ownership term is missing",
+    );
+
+    const tick = scope("windowsPill", "fn tick_long_press(");
+    assert.match(
+      tick,
+      /if !drag_available\(state\)/,
+      "the hold tick does not ask the shared question",
+    );
+    assert.doesNotMatch(
+      tick,
+      /assistant_active\.get\(\)/,
+      "the hold tick is still testing the session instead of the panel owner",
+    );
+
+    // The same question has to gate the slop branch, or a pushing hand arms the
+    // drag the hold refused. On Windows both ways in go through `arm_drag`, so the
+    // call site inside the hold tick is the whole of it -- asserted above -- and
+    // the arm itself must not be reachable past the guard.
+    assert.match(
+      tick,
+      /arm_drag\(/,
+      "the tick must be able to arm a drag at all",
+    );
+  });
+
+  it("releases the Windows device context when the DIB cannot be created", () => {
+    // Nothing owns the DC until the `Gfx` is built, so an early return from
+    // `create_dib` leaks one device context per attempt. That used to be one leak
+    // on a path that ran once; the lost-target retry now runs every tick until it
+    // succeeds, so a persistent DIB failure would leak at frame rate.
+    const ctor = scope("windowsGfx", "pub(crate) fn new(");
+    const dibAt = ctor.indexOf("create_dib(hdc, width, height)");
+    assert.ok(
+      dibAt > 0,
+      "the DIB is still created with the `?` that leaks the DC",
+    );
+    const failureArm = ctor.slice(dibAt);
+    assert.match(
+      failureArm,
+      /Err\(error\)[\s\S]*DeleteDC\(hdc\)[\s\S]*return Err\(error\)/,
+      "a failed DIB leaves the device context behind",
+    );
+  });
+
+  it("records a Windows frame as painted only when the system took it", () => {
+    // `mark_painted` closes the boundary rig's redraw gate. Recording a frame the
+    // system rejected says the deformed shape is on screen while the screen still
+    // shows the old one, and with `needs_paint` false nothing is left to ask for
+    // the retry -- a permanently stale dent. The mark is therefore inside the
+    // presented arm, and the other arm keeps the gate open.
+    const draw = scope("windowsPill", "fn draw_and_present(");
+    const markAt = draw.indexOf("mark_painted()");
+    assert.ok(markAt > 0, "a presented frame is never recorded");
+    const guard = draw.slice(0, markAt);
+    assert.match(
+      guard,
+      /if presented == Some\(true\)/,
+      "the painted mark is not gated on the presentation succeeding",
+    );
+    // And the rejected arm has to re-dirty the state, or nothing asks again.
+    const tail = draw.slice(markAt);
+    assert.match(
+      tail,
+      /else \{\s*state\.dirty\.set\(true\);/,
+      "a rejected frame is not retried",
+    );
+    // A lost target returns its size instead of presenting, so the caller can
+    // rebuild; that arm must come before any presentation is recorded.
+    const lostAt = draw.indexOf("FrameResult::Lost");
+    assert.ok(
+      lostAt > 0 && lostAt < markAt,
+      "a lost target must not be recorded as painted",
+    );
+  });
+
+  it("does not treat a GTK drag as a re-home", () => {
+    // The pointer's request is applied as the pill's new origin before this runs,
+    // so a drag's travel crosses the re-home slop every frame. Left unguarded the
+    // reset fired on every frame of a drag along an edge, along with the immediate
+    // re-query it forces -- the deformation never survived being dragged.
+    const frame = scope("gtkPill", "fn tick_crossing_frame(");
+    assert.match(frame, /!drag/, "the re-home reset does not exclude a drag");
+    // And the release settle, for the same reason. `tick_drag_frame` keeps moving the
+    // pill after `dragging` is already false, so a guard on `dragging` alone let a fling
+    // reset the boundary pose mid-ease and force a window walk to measure a place the
+    // pill was about to leave. Both exclusions are the same rule: nothing the renderer is
+    // animating is a move nobody asked for.
+    assert.match(
+      frame,
+      /!state\.drag_motion\.borrow\(\)\.is_settling\(\)/,
+      "the re-home reset does not exclude the release settle",
+    );
+    assert.match(
+      frame,
+      /stale_since_poll\(\)/,
+      "the re-home reset no longer asks whether the contact went stale",
+    );
+    // And the caller has to tell it, or the flag is always false and the guard
+    // silently does nothing.
+    assert.match(
+      scope("gtkPill", "fn frame_tick("),
+      /tick_crossing_frame\([^)]*state_tick\.dragging\.get\(\)/,
+      "the drag state is not passed to the boundary frame",
+    );
+  });
+
+  it("latches the macOS grab in the space the drag controller works in", () => {
+    // The view the press arrives in is y-down; the controller subtracts the offset
+    // from a bottom-up screen pointer and hands the answer to `set_window_origin`.
+    // Both are "window coordinates", so the mistake is invisible in the call site:
+    // a press 80 points above a 600-point window's bottom latched 520, and the
+    // first held frame asked for an origin 440 points below where the window was.
+    const flip = scope("macApp", "fn drag_grab_for(");
+    assert.match(
+      flip,
+      /window_height - view_y/,
+      "the latch is not flipped bottom-up",
+    );
+
+    const press = scope("macApp", "fn mouse_down(");
+    assert.match(
+      press,
+      /drag_grab_for\(view_loc\.y/,
+      "the press stores the view's own y, which is the wrong end of the window",
+    );
+    assert.doesNotMatch(
+      press,
+      /drag_grab\s*\.set\(\(view_loc\.x, view_loc\.y\)\)/,
+      "the press still latches the unflipped point",
+    );
+  });
+
+  it("anchors a Windows drag to the point the press grabbed", () => {
+    // The movement route arms a tick after the hand passed the slop. Measuring the
+    // grab offset at that moment bakes the travel into it, and the controller
+    // subtracts it on every held frame after -- so the pill trails the pointer by
+    // exactly the distance it took to arm. The still-hand route measures the same
+    // point twice, which is why a click-and-hold looked right and a press-and-drag
+    // did not.
+    const press = scope("windowsPill", "fn on_wm_lbuttondown(");
+    assert.match(
+      press,
+      /drag_grab\.set\(\(x, y\)\)/,
+      "the press does not latch its grab point",
+    );
+
+    const arm = scope("windowsPill", "fn arm_drag(");
+    assert.match(
+      arm,
+      /state\.drag_grab\.get\(\)/,
+      "the arm ignores the latched grab point",
+    );
+    // And it still falls back to the pointer, for a press that somehow never
+    // recorded one; without that an arm would anchor at (NAN, NAN) and the
+    // controller would ignore the whole gesture.
+    assert.match(
+      arm,
+      /grab_x\.is_finite\(\) && grab_y\.is_finite\(\)/,
+      "the fallback for a missing grab point is gone",
+    );
+    assert.match(
+      arm,
+      /begin_drag\(\s*grab_x,\s*grab_y,/,
+      "the latched grab is not what arms",
+    );
+  });
+
+  it("re-asks for a lost Direct2D target instead of forgetting it", () => {
+    // A device loss is detected inside the frame's borrow and cannot be repaired
+    // there, so the size is parked and rebuilt after it. If that rebuild fails and
+    // the slot is simply left empty, nothing ever draws again: the draw block runs
+    // only while a target exists, so there is no frame left that could retry it.
+    //
+    // The parking, the retry and the size the rebuild should take now live in
+    // `rust_pill_shared::surface::SurfaceRecovery`, where a test can run them; the
+    // Windows crate keeps only the calls, and this pins that it still makes them.
+    const retry = scope("windowsPill", "fn retry_lost_surface(");
+    assert.match(
+      retry,
+      /state\.surface\.borrow\(\)\.lost_size\(\)/,
+      "the parked size is not read",
+    );
+    assert.match(
+      retry,
+      /Err\(_\)[\s\S]*rebuild_failed\(\)/,
+      "a failed rebuild must keep the size for the next tick",
+    );
+    assert.match(
+      retry,
+      /Ok\(rebuilt\)[\s\S]*GFX/,
+      "a successful rebuild must be installed",
+    );
+    assert.match(
+      retry,
+      /rebuild_succeeded\(/,
+      "a successful rebuild must retire the size it used",
+    );
+    // The shared state is what decides the size, and the pending request wins there.
+    assert.match(
+      scope("rustPillShared", "fn rebuild_size(&self"),
+      /self\.pending\.unwrap_or\(lost\)/,
+      "the pending size must win",
+    );
+    // And the retry has to happen *before* the frame tries to draw, or it is
+    // never reached on the ticks that need it: the draw block is the thing that
+    // is skipped while the slot is empty, so a retry after it runs only on a tick
+    // that already lost a target -- and the tick after a failed rebuild is exactly
+    // the one that has nothing to draw.
+    const paint = scope("windowsPill", "fn paint_frame(");
+    const retryAt = paint.indexOf("retry_lost_surface(state)");
+    const drawAt = paint.indexOf("draw_if_needed(");
+    assert.ok(retryAt > 0, "the frame loop never retries the rebuild");
+    assert.ok(
+      retryAt < drawAt,
+      "the retry must run before the draw it is standing in for",
+    );
+    // And the tick has to reach the paint, or the retry is unreachable.
+    assert.match(
+      scope("windowsPill", "fn on_anim_tick("),
+      /paint_frame\(hwnd\)/,
+    );
+  });
+
+  it("forgets the boundary reading that belonged to the place a reset left", () => {
+    // The rig's `reset` clears its target and depths, but the frame composes
+    // those from a cached window contact refilled only by a throttled poll, plus
+    // a drag pressure sample only a drag frame writes. Left standing, the first
+    // frame after a reset deforms the pill toward a window it has just left.
+    const forget = scope("windowsPill", "fn forget_boundary(");
+    for (const [pattern, why] of [
+      [
+        /boundary_window[\s\S]*WindowContact::NONE/,
+        "the cached window reading",
+      ],
+      [/drag_edge_contact[\s\S]*EdgeContact::NONE/, "the drag pressure sample"],
+      [/\.reset\(\)/, "the rig's own reset"],
+      [/\.invalidate\(\)/, "the poll clock"],
+    ]) {
+      assert.match(forget, pattern, `${why} survives the reset`);
+    }
+    assert.match(
+      scope("windowsPill", "fn on_reset_position("),
+      /forget_boundary\(state\)/,
+      "the reset path does not use it",
+    );
   });
 
   it("confirms the arm with a pulse that survives the ring's own alpha", () => {
@@ -1875,13 +2517,321 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
-    for (const src of [
-      source.windowsState,
-      source.windowsDraw,
-      source.macDraw,
-    ]) {
-      assert.match(src, /pulse_is_running\(/);
+    // The liveness check itself now lives in one shared predicate rather than in
+    // three gates. The property the loop above was protecting is unchanged and is
+    // asserted where it now lives: the predicate reads the pulse through the named
+    // `pulse_is_running` rather than comparing the sentinel by hand.
+    assert.match(
+      source.sharedPill,
+      /\|\| pulse_is_running\(host\.arm_pulse\(\)\)/,
+    );
+    // And every backend's own gate has to reach that predicate, or the pulse is
+    // culled mid-flight on whichever one forgot. Windows is the strictest case.
+    for (const src of [source.windowsState, source.gtkState, source.macState]) {
+      assert.match(src, /visible_motion_is_running\(/);
     }
+  });
+
+  it("sees a reduced-motion selector jump that carries no velocity", () => {
+    // Under reduced motion `advance` writes the blend straight to its target and zeroes
+    // the velocity, so `blend_velocity` -- the gate's original evidence of travel -- is
+    // silent for a selector that just flipped sides. A work-area change could therefore
+    // move a visible selector and leave the pill drawing it on the old side until some
+    // unrelated event repainted. The term is a comparison against the last drawn blend,
+    // which has to exist and has to be consulted by the shared predicate.
+    const placement = read("packages/rust_pill_shared/src/placement.rs");
+    assert.match(placement, /last_blend:\s*Cell<f64>/);
+    assert.match(
+      placement,
+      /self\.blend\.get\(\)\s*!=\s*self\.last_blend\.get\(\)/,
+    );
+    assert.match(placement, /self\.last_blend\.set\(self\.blend\.get\(\)\)/);
+    assert.match(
+      source.sharedPill,
+      /host\.selector_jumped\(\)\s*\|\|/,
+      "the repaint predicate has to consult the reduced-motion jump",
+    );
+    // The jump must survive until the gate has read it. Retiring it inside `advance`,
+    // which runs before the gate, would clear the only reason to repaint.
+    const advanceBody = placement.slice(
+      placement.indexOf("pub fn advance"),
+      placement.indexOf("fn note_drawn") === -1
+        ? undefined
+        : placement.indexOf("fn note_drawn"),
+    );
+    assert.doesNotMatch(
+      advanceBody,
+      /note_drawn\(\)/,
+      "advance runs before the repaint gate, so it must not retire the jump",
+    );
+    // And each gated backend has to retire it -- but on the *surface*, not on the
+    // queue. This contract used to require `note_drawn()` inside the `needs_frame()`
+    // guard, which is what queued the draw: a draw that then failed retired the jump
+    // it never painted, and when the jump was the only reason the gate was asking the
+    // selector stayed where it was drawn while its input target had moved. GTK records
+    // it in `record_draw_outcome`'s success arm, beside `mark_painted` and `stale`,
+    // which are the two things that already had that rule; macOS calls the host's
+    // `stale.set(true)` on its clear path instead and never retires it at queue time.
+    for (const [label, src] of [
+      ["gtkPill", source.gtkPill],
+      ["macApp", source.macApp],
+    ]) {
+      const guard = /if\s+[\w.]+\s*\.\s*needs_frame\(\)\s*\{/.exec(src);
+      assert.ok(guard, `${label}: the repaint guard is not recognisable`);
+      assert.doesNotMatch(
+        src.slice(guard.index, guard.index + 600),
+        /note_drawn\(\)/,
+        `${label}: the jump must not be retired when the draw is only queued`,
+      );
+    }
+    const gtkOutcome = codeOf("gtkPill", "fn record_draw_outcome(");
+    assert.ok(gtkOutcome.length > 0, "gtkPill: record_draw_outcome must exist");
+    const okArm = gtkOutcome.slice(gtkOutcome.indexOf("Ok(()) =>"));
+    assert.match(
+      okArm,
+      /note_drawn\(\)/,
+      "gtkPill: a draw that reached the surface is the one that retires the jump",
+    );
+    assert.match(
+      gtkOutcome,
+      /Err\(error\) => Err\(error\)/,
+      "gtkPill: a failed draw must not retire the jump it never painted",
+    );
+  });
+});
+
+describe("window press tie-break", () => {
+  it("decides a positive tie before the exact-touch arms", () => {
+    // A pill 80px past both edges of a 40px window is a real press, not a touch. The arm
+    // that handles it has to come *before* the `touching` flags: a positive crossing
+    // always implies its own flag (`past_left_edge > 0.0` requires `pill.right() >
+    // window.x`, one of `touching_left`'s two clauses), so an arm placed after them can
+    // never run and the tie silently kept reporting the 0.06 touch depth.
+    const body = scope("sharedBoundary", "fn horizontal_depth(");
+    assert.ok(body.length > 0, "horizontal_depth is not recognisable");
+    const tie = body.indexOf("past_left_edge > 0.0");
+    const touchLeft = body.indexOf("} else if touching_left {");
+    assert.notEqual(tie, -1, "the positive-tie arm must still exist");
+    assert.notEqual(touchLeft, -1, "the exact-touch arm must still exist");
+    assert.ok(
+      tie < touchLeft,
+      "the positive tie must be decided before the touch flags, or it is dead code",
+    );
+
+    // The vertical mirror is written the same way and had the same dead arm.
+    const vertical = scope("sharedBoundary", "fn vertical_depth(");
+    const tieY = vertical.indexOf("past_top_edge > 0.0");
+    const touchTop = vertical.indexOf("} else if touching_top {");
+    assert.notEqual(tieY, -1, "the vertical positive-tie arm must still exist");
+    assert.notEqual(
+      touchTop,
+      -1,
+      "the vertical exact-touch arm must still exist",
+    );
+    assert.ok(
+      tieY < touchTop,
+      "the vertical tie has the same ordering requirement",
+    );
+  });
+});
+
+describe("the window-boundary feature is switchable", () => {
+  it("gates the three reads that carry the feature out of the rig", () => {
+    // Off has to mean the pill as it was before the feature, not "draw nothing".
+    // The influence feeds the body plan (and through it the hit region and the
+    // re-home), the lean feeds the silhouette, and `leaning` feeds the redraw gate --
+    // so a gate on fewer than all three leaves part of the effect running. Each is
+    // asserted with the guard adjacent, because the same function name appears in a
+    // second `impl` block on `BoundaryInfluence` that must not be gated.
+    const boundary = read("packages/rust_pill_shared/src/boundary.rs");
+    // `influence` and `lean` are defined twice: once on `BoundaryInfluence`, which is a
+    // pure description of a measurement and must NOT be gated, and once on
+    // `BoundaryRig`, which is the live one. Start the search at the rig's `impl` so a
+    // gate on the wrong one cannot satisfy this.
+    const rig = boundary.slice(boundary.indexOf("impl BoundaryRig {"));
+    assert.ok(rig.length > 0, "the rig impl is missing");
+    for (const [name, guard] of [
+      [
+        "pub fn influence(&self) -> BoundaryInfluence",
+        "return BoundaryInfluence::at_rest();",
+      ],
+      ["pub fn lean(&self) -> (f64, f64)", "return (0.0, 0.0);"],
+      ["pub fn leaning(&self) -> bool", "return false;"],
+    ]) {
+      const at = rig.indexOf(name);
+      assert.ok(at > 0, `${name} is missing from the rig`);
+      const body = rig.slice(at, at + 400);
+      assert.match(
+        body,
+        /!self\.enabled\.get\(\)/,
+        `${name} does not check the switch`,
+      );
+      assert.ok(
+        body.includes(guard),
+        `${name} does not fall back to the identity when switched off`,
+      );
+    }
+  });
+
+  it("leaves the monitor-crossing deformation out of the switch", () => {
+    // The seam squish predates this feature and comes from `CrossingDeform`, not the
+    // rig. Turning off window boundaries must not stop the pill responding to a
+    // display edge, so the gate must not reach `crossing_deform`.
+    const boundary = read("packages/rust_pill_shared/src/boundary.rs");
+    const gate = boundary.slice(
+      boundary.indexOf("fn crossing_deform(&self)"),
+      boundary.indexOf("fn crossing_deform(&self)") + 300,
+    );
+    assert.doesNotMatch(
+      gate,
+      /enabled/,
+      "the toggle reached the monitor crossing",
+    );
+  });
+
+  it("reads a missing preference as on at every layer", () => {
+    // Absence must mean on in all four places it can occur, or the feature silently
+    // disappears for a row written before the column, a payload from an older
+    // desktop, or a query that does not select it.
+    assert.match(
+      read("apps/desktop/src-tauri/src/domain/preferences.rs"),
+      /fn default_pill_boundary_deformation\(\) -> bool \{\s*true/,
+      "the serde default does not keep the feature",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/db/preferences_queries.rs"),
+      /pill_boundary_deformation:[\s\S]{0,160}?\.unwrap_or\(true\)/,
+      "a row without the column would lose the feature",
+    );
+    assert.match(
+      read("apps/desktop/src/repos/preferences.repo.ts"),
+      /pillBoundaryDeformation: orTrue\(/,
+      "the wire type would read absence as off",
+    );
+    assert.match(
+      read(
+        "apps/desktop/src-tauri/src/db/migrations/103_pill_boundary_deformation.sql",
+      ),
+      /DEFAULT TRUE/,
+      "the column would not default on",
+    );
+  });
+
+  it("pushes the preference to all three platforms", () => {
+    // The pill is a child process on Windows and Linux and in-process on macOS, so
+    // the two paths are separate modules and both have to carry the message.
+    assert.match(
+      read("apps/desktop/src-tauri/src/pill_process.rs"),
+      /"type": "boundary_deformation"/,
+      "the child-process pill is never told",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/platform/macos/overlay.rs"),
+      /InMessage::BoundaryDeformation \{ enabled \}/,
+      "the in-process macOS pill is never told",
+    );
+    for (const name of ["gtk", "macos", "windows"]) {
+      assert.match(
+        read(
+          `packages/rust_${name}_pill/src/${name === "macos" ? "app" : "pill"}.rs`,
+        ),
+        /InMessage::BoundaryDeformation \{ enabled \} =>[\s\S]{0,120}?set_enabled\(enabled\)/,
+        `${name}: the message is accepted and ignored`,
+      );
+    }
+  });
+});
+
+describe("pill body hit region", () => {
+  it("tests the painted silhouette, not the deformed bounding box", () => {
+    // `bounds_rect()` is the axis-aligned box around the *deformed* contour, so it is a
+    // superset of the silhouette: on a 120x32 pill a full press on x moves it to
+    // `(44.49, 38.4, 115.51, 35.2)` from `(40, 40, 120, 32)`, turning rounded
+    // unreachable corners into clickable ones and withdrawing them again as the depth
+    // eases. A rectangular hit region built from it dispatches clicks on pixels nothing
+    // painted, so the body region carries the outline and the rectangle is only a
+    // cheap superset reject.
+    const contour = read("packages/rust_pill_shared/src/contour.rs");
+    assert.match(
+      contour,
+      /pub fn contains\(&self, x: f64, y: f64\) -> bool/,
+      "the contour has to be able to answer for a point itself",
+    );
+    for (const [label, file] of [
+      ["gtk", "packages/rust_gtk_pill/src/state.rs"],
+      ["macos", "packages/rust_macos_pill/src/state.rs"],
+      ["windows", "packages/rust_windows_pill/src/state.rs"],
+    ]) {
+      const state = read(file);
+      assert.match(
+        state,
+        /shape: Option<rust_pill_shared::contour::Contour>/,
+        `${label}: the region has to carry the painted shape`,
+      );
+      assert.match(
+        state,
+        /Some\(shape\) => shape\.contains\(px, py\)/,
+        `${label}: a region with a shape must ask it, not just its rectangle`,
+      );
+    }
+    // And each backend registers the body with the outline it just painted.
+    for (const [label, file] of [
+      ["gtk", "packages/rust_gtk_pill/src/draw.rs"],
+      ["macos", "packages/rust_macos_pill/src/draw.rs"],
+      ["windows", "packages/rust_windows_pill/src/draw.rs"],
+    ]) {
+      const draw = read(file);
+      assert.match(
+        draw,
+        /ClickRegion::body\([\s\S]{0,200}plan\.outline\.clone\(\)/,
+        `${label}: the body region is registered without the silhouette it painted`,
+      );
+    }
+  });
+});
+
+describe("X11 pressure scale", () => {
+  it("uses the drag map's root-pixel resting gap, not a scaled one", () => {
+    // The drag map is handed physical bounds and applies EDGE_REST_GAP to them
+    // verbatim, so the line it settles on is 12 root pixels inside the edge at any
+    // scale. Pressure has to use the same line: at 2x a scaled gap put the pressure
+    // line 24 root pixels out, so the pill reported half pressure while parked exactly
+    // where the clamp left it.
+    const pill = read("packages/rust_gtk_pill/src/pill.rs");
+    assert.doesNotMatch(
+      pill,
+      /EDGE_REST_GAP\s*\*\s*scale/,
+      "the resting gap is root pixels; scaling it moves the pressure line off the drag map's",
+    );
+    assert.match(
+      pill,
+      /let gap = rust_pill_shared::edge::EDGE_REST_GAP;/,
+      "the pressure gap is the shared constant, unscaled",
+    );
+    // And the drag map really is unscaled, which is what makes the above correct.
+    const edge = read("packages/rust_pill_shared/src/edge.rs");
+    assert.match(edge, /out = out\.max\(min \+ EDGE_REST_GAP\)/);
+    assert.match(edge, /out = out\.min\(max - EDGE_REST_GAP\)/);
+  });
+});
+
+describe("contour fidelity budget", () => {
+  it("measures the documented 2x size, not only the 1x one", () => {
+    // The contour docblock gives 0.114px at 240x64 as the 2x figure, and the ceiling is
+    // 0.12px. It is the tightest case on that list, so the fixture has to include it:
+    // while it was missing, the docblock cited a number no test measured.
+    const contour = read("packages/rust_pill_shared/src/contour.rs");
+    const fixture = contour.slice(contour.indexOf("fn a_rest_silhouette"));
+    assert.match(
+      fixture,
+      /\(240\.0,\s*64\.0\)/,
+      "the 2x size has to be a fidelity fixture, or the documented figure is unmeasured",
+    );
+    assert.match(
+      fixture,
+      /worst\s*<=\s*0\.12/,
+      "the ceiling the 2x case is measured against",
+    );
   });
 });
 
@@ -3015,24 +3965,46 @@ describe("native gesture adapter contracts", () => {
       assert.ok(reset.includes(`${state}.drag_cancelled.set(true)`));
       if (platform === "gtk")
         assert.match(reset, /x11_release_persisted\.set\(true\)/);
-      assert.match(pill, /if !was_dragging && !.*drag_cancelled\.get\(\)/);
+      // The click is gated on the shared rule, which also asks whether the press
+      // moved -- `was_dragging` alone lets a fast flick click.
+      assert.match(pill, /rust_pill_shared::release_is_a_click\(/);
+      assert.doesNotMatch(
+        pill,
+        /if !was_dragging && !.*drag_cancelled\.get\(\)/,
+        `${platform}: the click is gated on dragging alone again`,
+      );
     });
   }
 
   it("holds spring state before applying zero-time snap rules", () => {
-    for (const name of ["spring_01", "spring_px"]) {
+    // `spring_01` and `spring_signed` are one update with different ranges, so the
+    // guard they share is stated once in `spring_bounded` and both delegate to it. The
+    // two callers are asserted to delegate rather than to carry a copy, because a copy
+    // is how the guard came to be missing from the second one in the first place.
+    for (const name of ["spring_01", "spring_signed"]) {
       const body = scope("sharedSpring", `pub fn ${name}(`);
-      assert.match(
-        body,
-        /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
-      );
-      assert.ok(
-        body.indexOf("step_dt == 0.0") < body.indexOf("spring_integrate("),
-      );
+      assert.match(body, /spring_bounded\(/, `${name} no longer delegates`);
     }
+    const shared = scope("sharedSpring", "fn spring_bounded(");
+    assert.match(
+      shared,
+      /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
+    );
+    assert.ok(
+      shared.indexOf("step_dt == 0.0") < shared.indexOf("spring_integrate("),
+      "the guard has to run before the step it protects",
+    );
+    // `spring_px` keeps its own body: it works in pixels and has no range to bound.
+    const px = scope("sharedSpring", "pub fn spring_px(");
+    assert.match(
+      px,
+      /if !target\.is_finite\(\) \|\| step_dt == 0\.0 \{\s*return;/,
+    );
+    assert.ok(px.indexOf("step_dt == 0.0") < px.indexOf("spring_integrate("));
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
+    // The guard lives in the pure step that every cell-based spring delegates to.
     const pure = scope("sharedSpring", "pub fn spring_integrate(");
     assert.match(
       pure,
@@ -3047,19 +4019,56 @@ describe("native gesture adapter contracts", () => {
   ]) {
     it(`keeps ${platform} pill outlines inside the same crossing paint transform`, () => {
       const draw = source[`${platform}Draw`];
+      const flat = draw.replace(/\s+/g, " ");
       const overlays =
         platform === "gtk"
-          ? ["draw_pill", "draw_flash_blue"]
-          : ["draw_pill", "draw_flash_blue", "draw_long_press_ring"];
+          ? ["draw_flash_blue"]
+          : ["draw_flash_blue", "draw_long_press_ring"];
+      // Only the overlays take the crossing transform. They are drawn around the
+      // pill's own centre, so the half of the deformation that keeps the shared
+      // seam pinned can be expressed as a transform around that centre.
       for (const overlay of overlays) {
         const expected = `paint_pill_attached(${context}, state, ww, wh, |${context}| { ${overlay}(${context}, state, ww, wh); });`;
-        assert.ok(
-          draw.replace(/\s+/g, " ").includes(expected),
-          `${platform}:${overlay}`,
-        );
+        assert.ok(flat.includes(expected), `${platform}:${overlay}`);
       }
+      // The body must NOT. `PillTransform::body_rect` already applies the crossing
+      // scale about the laid-out centre, so wrapping the body too applied it twice:
+      // the pill painted narrower than the rectangle the click region and the
+      // platform re-home read. Painting it flat keeps one source of truth for where
+      // the body is.
+      assert.ok(
+        flat.includes(`draw_pill(${context}, state, ww, wh);`),
+        `${platform}:body is not painted flat`,
+      );
+      assert.doesNotMatch(
+        flat,
+        new RegExp(
+          `paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{\\s*draw_pill\\(`,
+        ),
+        `${platform}:body is painted inside the crossing transform`,
+      );
+      // The body composes the crossing into the plan's own transform now: it hands the
+      // crossing scale to `body_frame` instead of wrapping the body in a pushed one.
+      // The guard is therefore "draw_pill pushes no transform of its own", which is the
+      // double-scaling defect it was written for, rather than "it never names the
+      // crossing" -- naming it to compose is the correct thing to do.
       const body = scope(`${platform}Draw`, "fn draw_pill(");
-      assert.doesNotMatch(body, /crossing\.borrow\(\)/);
+      assert.match(body, /boundary::body_paint_for\(/);
+      assert.doesNotMatch(
+        body,
+        /\.(?:scale|scale_around)\([^)]*crossing_[xy]/,
+        `${platform}: draw_pill pushes the crossing transform as well as composing it`,
+      );
+      // The transform, the plan and the paint are built in one place now, so "the same
+      // crossing paint transform" is no longer a property to check per backend by eye:
+      // the shared `body_paint_for` reads the crossing scales from `BodyRenderer`, and
+      // this asserts the backend actually answers that trait rather than keeping a
+      // private copy that could read a different influence. The macro is the only way a
+      // backend supplies those answers, so the guarantee holds for all three at once.
+      assert.match(
+        source[`${platform}Draw`],
+        /rust_pill_shared::impl_body_renderer!\(crate::state::PillState, pill_paint_transform\)/,
+      );
     });
   }
 
@@ -3080,7 +4089,10 @@ describe("native gesture adapter contracts", () => {
     assert.match(cancel, /end_drag\(hwnd, state, false\)/);
     assert.match(cancel, /state\.drag_motion\.borrow_mut\(\)\.reset\(\)/);
     assert.match(cancel, /state\.drag_cancelled\.set\(true\)/);
-    assert.match(
+    // Gated on the shared rule, which asks whether the press moved as well:
+    // `was_dragging` alone lets a fast flick click at the end of a drag.
+    assert.match(source.windowsPill, /rust_pill_shared::release_is_a_click\(/);
+    assert.doesNotMatch(
       source.windowsPill,
       /if !was_dragging && !state\.drag_cancelled\.get\(\)/,
     );
@@ -3230,7 +4242,13 @@ describe("native gesture adapter contracts", () => {
       source.gtkPill,
       /drag_press_offset\.set\(x11::physical_grab_offset/,
     );
-    assert.match(source.gtkPill, /win_press\.scale_factor\(\)/);
+    // The press surface is `begin_press`'s own `window`, which the press closure
+    // hands to it: the grab offset has to come off the surface that was pressed,
+    // not off the monitor the pill is being dragged to.
+    assert.match(
+      source.gtkPill,
+      /fn begin_press\([\s\S]*?window: &gtk::Window[\s\S]*?physical_grab_offset\(\(x, y\), window\.scale_factor\(\)\)/,
+    );
     assert.equal(
       (source.gtkX11.match(/state\.drag_press_offset\.get\(\)/g) ?? []).length,
       2,
@@ -3261,6 +4279,49 @@ describe("native gesture adapter contracts", () => {
       assert.notEqual(borrow, -1, `${name} must read the click regions`);
       assert.ok(refresh < borrow, `${name} must refresh before it reads`);
     }
+  });
+
+  it("hit-tests the Windows selector from the last accepted frame", () => {
+    // The live regions are written by `publish_staged_regions`, which runs only after a
+    // present the system accepted. Dispatch must not rebuild them first: a frame that
+    // moved the selector below the pill and was then rejected leaves the user looking at
+    // the selector above it, so regions rebuilt from the rejected layout miss the arrow
+    // that is on screen. GTK and macOS have no staging pass and refresh at dispatch by
+    // design -- this is Windows' contract only.
+    // `readRaw`, not `read`: the collapse step runs newlines together, and the comment
+    // strip below is line-relative -- on collapsed text it would delete the rest of the
+    // function and every assertion would pass over an empty string.
+    const windowsInput = readRaw("packages/rust_windows_pill/src/input.rs");
+    const click = windowsInput.slice(
+      windowsInput.indexOf("fn handle_click("),
+      windowsInput.indexOf(
+        "fn ",
+        windowsInput.indexOf("fn handle_click(") + 20,
+      ),
+    );
+    assert.ok(click.length > 0, "handle_click is not recognisable");
+    // Any refresh of the live list before dispatch undoes the accepted-frame guarantee,
+    // whatever it is named: the point is that dispatch reads the list, never rebuilds it.
+    // Comments are stripped first -- the rationale above says "refresh", and a guard that
+    // matched its own explanation would fail the moment the explanation was written.
+    const clickCode = click.replace(/\/\/[^\n]*/g, "");
+    assert.doesNotMatch(
+      clickCode,
+      /refresh|click_regions\.borrow_mut\(\)/,
+      "handle_click must read the published regions, not rebuild them",
+    );
+    assert.match(click, /state\.click_regions\.borrow\(\)/);
+    assert.doesNotMatch(
+      source.windowsDraw,
+      /fn refresh_selector_click_regions/,
+      "the wrapper had one caller, and that caller was the bug",
+    );
+    const presented = scope("windowsPill", "fn draw_and_present(");
+    assert.match(
+      presented,
+      /presented\s*==\s*Some\(true\)[\s\S]{0,120}publish_staged_regions/,
+      "regions are published only for an accepted frame, which is what makes dispatch safe",
+    );
   });
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
@@ -3800,8 +4861,12 @@ describe("native gesture adapter contracts", () => {
     // GTK's retry lives in the frame body, which used to be a closure inside
     // `run` and is now the free `frame_tick`; naming `fn run` would read the
     // launcher and pass on a comment rather than on the retry.
+    // Windows' retry moved with the frame body: the tick is now three calls, and
+    // the one that walks the springs is where the deadline is read. The marker
+    // follows the code rather than pinning the launcher, which is the same
+    // distinction GTK's comment above records.
     for (const [name, marker] of [
-      ["windowsPill", "fn on_anim_tick"],
+      ["windowsPill", "fn write_due_drag_position"],
       ["macApp", "fn reposition_window"],
       ["gtkPill", "fn frame_tick"],
     ]) {
@@ -3856,14 +4921,27 @@ describe("native gesture adapter contracts", () => {
     // The pill lives inside the work area. Asking for `rcMonitor` put the taskbar
     // and the dock back into the space the pill may occupy, so restore could park
     // it behind them and a saved work-area record stopped matching its display.
+    // The call gained an output buffer, because the per-frame drag path fills a
+    // reused `Vec` instead of collecting a new one every frame. The flag still
+    // decides work area versus full monitor rect, so the assertion reads the flag
+    // and stops at the argument separator.
     const marker = "fn enumerate_work_areas_with_identity";
     const fn = scope("windowsPill", marker);
     assert.match(
       fn,
-      /enumerate_displays\(true\)/,
-      "windowsPill: the work-area enumeration asks for full monitor rects",
+      /enumerate_displays\(true\s*,\s*true\s*,/,
+      "windowsPill: the work-area enumeration asks for full monitor rects and keeps the display identity restore reads",
     );
-    assert.doesNotMatch(fn, /enumerate_displays\(false\)/);
+    assert.doesNotMatch(fn, /enumerate_displays\(false\s*,/);
+    // The drag path is the other caller, and it must not pay for the identity:
+    // a device-name string per monitor on every frame of a held drag. The two
+    // flags are asserted together because the first one alone leaves the drag
+    // free to start asking for tokens again.
+    assert.match(
+      scope("windowsPill", "fn enumerate_monitor_topology"),
+      /enumerate_displays\(false\s*,\s*false\s*,/,
+      "windowsPill: the drag enumeration reads rectangles without display identities",
+    );
   });
 
   it("fails a reset whose stored record survived the clear", () => {
@@ -4298,23 +5376,92 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("reports Cairo's latched errors at the frame boundary with a rate limit", () => {
-    assert.match(source.gtkPill, /if let Err\(error\) = cr\.status\(\)/);
+    // Cairo latches failures in the context rather than returning them from each
+    // call, so every draw is followed by one status read at the frame boundary.
+    assert.match(source.gtkPill, /cr\.status\(\)/);
     assert.match(
       source.gtkPill,
       /last_draw_error\.get\(\).*Duration::from_secs\(2\)/,
     );
     assert.match(source.gtkPill, /last_draw_error\.set\(Some\(now\)\)/);
+    // And the two things a finished frame records live in one place, behind one
+    // status check: the painted mark that closes the deformation's redraw gate,
+    // and the stale flag that a paint-only change sets to ask for the frame in
+    // the first place. Recording the mark before checking would tell the gate a
+    // failed frame is on screen and suppress the redraw that repairs it; clearing
+    // the flag before checking would answer a request the frame never satisfied.
+    //
+    // Asserted through the helper both rules are written in rather than by offset
+    // into the handler: the rules had to move out of the signal closure to be
+    // reachable from a test at all, and an offset assertion cannot see which arm
+    // a statement is in -- it only fails when the text moves.
+    assert.match(source.gtkPill, /fn record_draw_outcome\(/);
+    assert.match(source.gtkPill, /fn record_draw_outcome\(\s*status: Result</);
+    const helper = source.gtkPill.slice(
+      source.gtkPill.indexOf("fn record_draw_outcome"),
+      source.gtkPill.indexOf("fn record_draw_outcome") + 600,
+    );
+    const okArm = helper.slice(helper.indexOf("Ok(())"));
+    assert.ok(okArm.includes(".mark_painted()"), "a drawn frame is recorded");
+    // The stale flag is consumed on exactly the same arm, so a failed draw keeps
+    // the request the flag is.
+    assert.ok(
+      okArm.includes("stale.set(false)"),
+      "a drawn frame answers its request",
+    );
+    assert.ok(
+      !helper.slice(helper.indexOf("Err(")).includes("mark_painted"),
+      "a failed draw must not be recorded as painted",
+    );
+    // The handler passes the status it read, so the helper's arm is the one that
+    // actually ran; calling it with anything else would be a status nobody read.
+    assert.match(source.gtkPill, /record_draw_outcome\(cr\.status\(\)/);
   });
 
-  it("aborts failed Cairo saves before applying frame or crossing transforms", () => {
+  it("aborts failed Cairo saves before applying the frame offset", () => {
     assert.match(
       source.gtkDraw,
       /if cr\.save\(\)\.is_err\(\) \{\s*return;\s*\}\s*cr\.translate\(ox, oy\)/,
     );
+    // The window deformation is not a Cairo transform any more: it is a rectangle
+    // (`PillTransform::body_rect`) so the pressed edge can be held still. The only
+    // surface transform left is the monitor seam, and it is folded into that same
+    // rectangle, so no draw path pushes a centred scale for a window contact.
+    assert.doesNotMatch(source.gtkDraw, /cr\.translate\(dcx, dcy\)/);
+    // Both halves arrive already composed: `body_plan_for` returns the plan the shape
+    // settled on, so nothing here can apply either one a second time.
+    //
+    // It used to return a six-tuple of numbers, and this assertion pinned that shape.
+    // The pill is drawn from a shared contour now -- a press dents one side and bulges
+    // the free axis, which four numbers plus a radius cannot express -- so the plan
+    // owns its silhouette and the renderer walks it instead of rebuilding a rounded
+    // rectangle. Asserting the tuple here would pin the very thing #428 replaced.
     assert.match(
       source.gtkDraw,
-      /if cr\.save\(\)\.is_err\(\) \{\s*return;\s*\}\s*cr\.translate\(dcx, dcy\)/,
+      /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
     );
+    // The interior is laid out against `plan.content`, not the body rectangle: the body
+    // is drawn from the contour, which gives way inside that rectangle, so content
+    // measured from it hangs out of the silhouette -- the same defect as a ring drawn
+    // outside a smaller shape, which this file already guards for the ring. The four
+    // numbers now arrive through `BodyPaint`, whose `paint()` reads `content` and
+    // nothing else, so the guarantee is asserted once in the shared crate and here as
+    // "the renderer takes the shared paint, not its own field reads".
+    // `paint()` is no longer called at the call site: `body_paint_for` unpacks it, so
+    // the guarantee that the renderer takes the shared paint is now this one-line
+    // destructure of it, and the renderer never re-derives the numbers from the plan's
+    // own fields.
+    assert.match(
+      source.gtkDraw,
+      /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/,
+    );
+    assert.doesNotMatch(
+      source.gtkDraw,
+      /plan\.content\.(?:x|y|width|height)/,
+      "the renderer reads the content rectangle field by field again",
+    );
+    assert.match(source.gtkDraw, /plan\.outline/);
+    assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
   });
 
   it("initializes the optional edge policy in the subframe native fixture", () => {
@@ -4326,9 +5473,610 @@ describe("native gesture adapter contracts", () => {
     assert.match(fixture, /edge_work: None/);
   });
 
-  it("uses centered Windows scaling for both crossing and flash paint", () => {
+  it("hit-tests the painted body on every backend, not the laid-out rectangle", () => {
+    // The layout keeps a strip that a pressed pill no longer draws and the pressed side
+    // can fall outside it, so a hit test built on the layout disagrees with the dispatcher
+    // in both directions: a press on pixels nothing painted opened a gesture, and a press
+    // on the body's pressed side passed the test and then found no region to dispatch to.
+    // GTK and Windows were fixed first; macOS was the last one asking the layout where the
+    // pill was instead of the frame it drew.
+    for (const [name, file] of [
+      ["gtkPill's input", source.gtkInput],
+      ["windows input", source.windowsInput],
+      ["macOS input", source.macInput],
+    ]) {
+      assert.match(
+        file,
+        /ClickAction::Pill\) && region\.contains\(x, y\)/,
+        `${name}: is_on_pill_at does not ask the Pill region the frame registered`,
+      );
+    }
+  });
+
+  it("reads a release that the frame backstop ended first as the drag it was", () => {
+    // The release backstop polls the physical button from the frame tick, so it can end
+    // the gesture after the button came up but before the queued button-up message runs.
+    // That message then reads `dragging` and finds it already false -- for a hold that
+    // armed a drag and came up without travelling -- and dispatches a body click at the
+    // end of a gesture the user made as a drag. Both backends that poll a backstop keep
+    // a latch written by `end_drag` before it clears anything.
+    assert.match(
+      source.windowsPill,
+      /state\.release_was_dragging\.set\(was_dragging\);/,
+      "windowsPill: end_drag must latch the armed state before it clears it",
+    );
+    // And the latch has to be *read before* the teardown that rewrites it. This is a
+    // second end for a gesture the backstop already finished, so `dragging` is false by
+    // then and `end_drag` would latch that false over the true the backstop wrote. The
+    // assertion is on the order, not on a spelling: the first version pinned the exact
+    // line that read it afterwards and passed while the bug was live.
+    const release = codeOf("windowsPill", "unsafe fn on_wm_lbuttonup(");
+    const latchRead = release.indexOf("release_decided.get()");
+    const teardown = release.indexOf("end_drag(hwnd, state, true)");
+    assert.ok(
+      latchRead !== -1,
+      "windowsPill: the release no longer reads the latch",
+    );
+    assert.ok(
+      teardown !== -1,
+      "windowsPill: the release no longer ends the drag",
+    );
+    assert.ok(
+      latchRead < teardown,
+      "windowsPill: the release must read the latch before end_drag rewrites it",
+    );
+    assert.match(
+      source.macApp,
+      /let was_dragging = if ctx\.state\.release_decided\.get\(\) \{/,
+      "macApp: the release must prefer the latch to a live `dragging`",
+    );
+  });
+
+  it("never uses a lost Windows target and acknowledges only a presented selector", () => {
+    const pending = codeOf("windowsPill", "fn retry_pending_surface(");
+    assert.match(
+      pending,
+      /if\s*!state\.surface\.borrow\(\)\.has_target\(\)\s*\{\s*return;/,
+      "windowsPill: do not resize a lost target on retry",
+    );
+    const dpi = codeOf("windowsPill", "unsafe fn on_wm_dpichanged(");
+    assert.match(
+      dpi,
+      /let target_ready\s*=\s*STATE\.with\([\s\S]*?surface\.borrow\(\)\.has_target\(\)[\s\S]*?let applied\s*=\s*if target_ready\s*\{[\s\S]*?gfx\.resize\(w, h\)/,
+      "windowsPill: DPI changes must defer resizing a lost target",
+    );
+    assert.match(
+      dpi,
+      /resize_refused\(\(w, h\)\)/,
+      "windowsPill: a deferred DPI size must survive for the rebuild",
+    );
+    const draw = codeOf("windowsPill", "fn draw_if_needed(");
+    assert.match(
+      draw,
+      /if state\.needs_redraw\(\) && state\.surface\.borrow\(\)\.has_target\(\)\s*\{[\s\S]*?draw_and_present\(/,
+      "windowsPill: do not draw through a target that failed to rebuild",
+    );
+    assert.doesNotMatch(
+      draw,
+      /note_drawn\(\)/,
+      "windowsPill: the redraw gate cannot acknowledge an unpresented selector",
+    );
+    const present = codeOf("windowsPill", "fn draw_and_present(");
+    assert.match(
+      present,
+      /if presented == Some\(true\)\s*\{\s*state\.selector_placement\.borrow\(\)\.note_drawn\(\)/,
+      "windowsPill: the selector jump is retired only after successful presentation",
+    );
+  });
+
+  it("declares the CoreGraphics window-number key used by the macOS window walk", () => {
+    const app = readRaw(pathOf.get("macApp"));
+    const coreGraphics = [
+      ...app.matchAll(
+        /#\[link\(name = "CoreGraphics", kind = "framework"\)\]\s*extern "C"\s*\{([^}]*)\}/g,
+      ),
+    ];
+    assert.ok(
+      coreGraphics.some((block) =>
+        /^\s*static\s+kCGWindowNumber\s*:\s*\*const\s+c_void\s*;/m.test(
+          block[1],
+        ),
+      ),
+      "macApp: the window-number key must be declared in a CoreGraphics extern block",
+    );
+    assert.match(
+      codeOf("macApp", "unsafe fn window_number("),
+      /number_at\(dict,\s*kCGWindowNumber\)/,
+    );
+  });
+
+  it("measures parked edge pressure against the arrangement that exists now", () => {
+    // The parked edge mask used to be written only by an *active-drag* placement, so the
+    // mask described the arrangement the last drag ended in and it stayed that way for
+    // the rest of the session. A pill parked inside the resting gap beside an open seam
+    // kept that seam open after the neighbour was unplugged, and `masked_edge_pressure`
+    // then forced that side's pressure to zero against a live work area that now ends
+    // there -- the wall the user is pressing into reads as a doorway. A reset could also
+    // carry the mask to another display, where the sides it names are the old one's.
+    const crossing = codeOf("windowsPill", "fn tick_crossing(");
+    assert.ok(crossing.length > 0, "windowsPill: tick_crossing must exist");
+    // The refresh has to run on the parked path, so it is guarded on *not* dragging.
+    const parkedGuard = /if\s+!\s*state\.dragging\.get\(\)[^{]*\{/.exec(
+      crossing,
+    );
+    assert.ok(
+      parkedGuard,
+      "windowsPill: the mask refresh has to be reachable with no drag running",
+    );
+    assert.match(
+      crossing.slice(parkedGuard.index, parkedGuard.index + 1400),
+      /parked_edge_mask\.set\(/,
+      "windowsPill: a parked frame must refresh the edge mask",
+    );
+    // Recomputed from the live arrangement rather than from whatever the drag left.
+    // The stateless `drag_region` is the parked form; `resolve_drag_region` advances the
+    // per-drag seam latch and must stay on the drag path alone.
+    const refreshed = crossing.slice(
+      parkedGuard.index,
+      crossing.indexOf("parked_edge_mask.set(", parkedGuard.index),
+    );
+    assert.match(
+      refreshed,
+      /edge::drag_region\(/,
+      "windowsPill: the parked mask must come from the stateless seam resolve",
+    );
+    assert.doesNotMatch(
+      refreshed,
+      /resolve_drag_region\(/,
+      "windowsPill: the parked measure must not advance a drag's seam latch",
+    );
+    // And it reads the arrangement, not a stale copy that outlived the display it
+    // described: the topology snapshot is consulted here, with the pill's own monitor.
+    assert.match(
+      refreshed,
+      /enumerate_monitor_topology\([\s\S]*refresh_monitor_topology\([\s\S]*usable_topology\(/,
+      "windowsPill: parked frames must refresh the topology before resolving seams",
+    );
+    assert.doesNotMatch(
+      parkedGuard[0],
+      /is_settling/,
+      "windowsPill: release settling must not retain a stale mask",
+    );
+    assert.match(
+      refreshed,
+      /usable_topology\(/,
+      "windowsPill: the parked mask must read the monitor arrangement",
+    );
+    assert.match(
+      refreshed,
+      /monitor_rect/,
+      "windowsPill: the arrangement is the one under the pill",
+    );
+  });
+
+  it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
+    // Travel is per-frame and the window poll is a half-second timer. A sample taken on
+    // the poll clock spans 0.5 s, which is over `TRAVEL_MAX_SAMPLE_SECONDS` (0.25), so
+    // every one is dropped as a stall and the silhouette never leans. That was macOS.
+    const macTick = source.macApp.slice(
+      source.macApp.indexOf("let travelled_from"),
+    );
+    assert.match(source.macApp, /let travelled_from = unsafe \{/);
+    // The sample is assigned *before* the gate opens, and never inside it. `read()`
+    // collapses Rust comments and whitespace, so this states the order rather than
+    // the exact spacing: the travel origin must be assigned on the way to the gate.
+    assert.match(
+      source.macApp,
+      // The window is generous on purpose. It measures *order* -- the sample is taken
+      // before the gate -- and the prose between them has grown to explain both the
+      // travel sample and the two clocks the gate composes, so a tight bound fails on a
+      // comment rather than on the ordering it is checking. It only has to be smaller
+      // than the distance to any *other* `is_due` call in this file; the next one is
+      // the layout poll, thousands of characters below.
+      // `is_due_while(now, dragging)` is the gate now: a drag polls on the animating
+      // interval, so the predicate takes the gesture as well as the clock. Accept
+      // either spelling so this keeps measuring the ordering, not the arity.
+      /let travelled_from = unsafe \{[\s\S]{0,4000}?is_due(_while)?\(now/,
+      "macOS samples travel inside the poll gate again",
+    );
+    assert.doesNotMatch(
+      macTick,
+      /is_due(_while)?\(now[^}]*travelled_from = Some/,
+      "macOS assigns the travel origin from inside the poll gate",
+    );
+    // GTK and Windows were already right; pin them so the three stay together.
+    //
+    // GTK passes a chosen pair rather than the raw `cx, cy`, because `cx` is NaN on
+    // Wayland: the compositor exposes no root position, so the sample was dropped and
+    // a Wayland drag never leaned at all while the pill visibly moved. The drag's own
+    // draw offset is the only measurement of that travel the backend has, so it stands
+    // in when the root position is not finite. What is pinned here is that the call
+    // still happens on the frame path with the frame's `dt`.
+    assert.match(source.gtkPill, /note_travel\(lean_x, lean_y, dt\)/);
+    assert.match(
+      source.gtkPill,
+      /let \(lean_x, lean_y\) = if cx\.is_finite\(\) && cy\.is_finite\(\) \{[\s\S]{0,200}?drag_draw_offset_x\.get\(\)/,
+      "gtkPill: the lean falls back to nothing on Wayland, where there is no root position",
+    );
+    // The sample is the pill's *centre*, not a corner. Expansion grows the body about
+    // the centre, so 48 px to 120 px moves the left edge 36 px with no travel at all --
+    // a corner sample read that as a 36 px drag and leaned on a window that never moved.
+    assert.match(
+      source.windowsPill,
+      /note_travel\(\s*pill_rect\.x \+ pill_rect\.width \/ 2\.0,/,
+      "windowsPill: the lean must be measured from the pill's centre, not its corner",
+    );
+    // And macOS, which sampled a corner the same way.
+    assert.match(
+      source.macApp,
+      /Some\(\(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\)\)/,
+      "macApp: the lean must be measured from the pill's centre, not its corner",
+    );
+  });
+
+  it("re-homes the cached contact on every backend, not only on the one that was fixed first", () => {
+    // A window contact is cached and refreshed on the poll clock, so a move nothing
+    // asked for -- a display change re-homing the window, an idle clamp -- leaves the
+    // cache describing the old place until the next poll, up to the parked interval.
+    // The fix is the same on all three: record the frame's origin, seed the origin the
+    // measurement belongs to, and clear the cached half when the pill has left it.
+    //
+    // This is a symmetry test, and it is here because the gap has now been found three
+    // separate times on the backend that was not being looked at: GTK had it, macOS did
+    // not; both were fixed, Windows was not. A per-backend assertion states the rule
+    // once so the fourth one cannot be missed the same way. It checks that each adapter
+    // *asks*, not what the shared predicate answers -- `stale_since_poll` and the
+    // reset's effect are covered by the shared crate's own tests.
+    const adapters = [
+      ["GTK", source.gtkPill],
+      ["macOS", source.macApp],
+      ["Windows", source.windowsPill],
+    ];
+    for (const [name, text] of adapters) {
+      assert.match(
+        text,
+        /stale_since_poll\(\)/,
+        `${name} no longer asks whether the cached contact went stale`,
+      );
+      // The stamp names an origin rather than copying the live one. It used to copy,
+      // which meant a caller that measured a rectangle from its own frame and stamped
+      // after moving the pill recorded a place the contact was never taken against --
+      // and macOS did exactly that. The argument is what makes the two moments
+      // distinguishable, so the assertion is on the call shape.
+      assert.match(
+        text,
+        /note_measured_origin\([^)]/,
+        `${name} no longer seeds the origin the contact was measured at`,
+      );
+      // And it has to record the origin that copy reads. `note_measured_origin`
+      // copies `origin` into `measured_at`; `note_travel` measures lean and leaves
+      // `origin` alone. So a backend that calls the former but never the latter copies
+      // an unset origin, `stale_since_poll` answers false forever, and the re-home is
+      // dead code that passes every assertion above. That is exactly what the first
+      // Windows fix did -- it had no `note_origin` call at all.
+      assert.match(
+        text,
+        /note_origin\(/,
+        `${name} never records the origin, so its re-home can never fire`,
+      );
+      // The drag exclusion, for the reason GTK's own comment gives: the pointer's
+      // request *is* the pill's new origin, so every drag frame crosses the re-home
+      // slop, and the reset would fire on all of them.
+      // GTK passes the answer in as a local `drag`; macOS and Windows read the state
+      // directly. GTK also excludes the release settle between the two, because its
+      // settle keeps moving the pill after `dragging` is already false -- so the
+      // assertion allows the extra term rather than pinning the exact expression, which
+      // is what made it fail for a change that strengthened the guard.
+      assert.match(
+        text,
+        /!(?:drag|state\.dragging\.get\(\))[\s\S]{0,200}?state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
+        `${name} re-homes during a drag, which would reset the contact every frame`,
+      );
+      // And the stale contact is dropped with it, or the next frame paints the old
+      // place's depth on the new one. The two backends that cache it in
+      // `boundary_window` clear it between the reset and the next poll; GTK derives
+      // the contact inside the gate and never caches it, so its reset is the whole
+      // measurement and there is nothing left to clear.
+      if (name === "GTK") {
+        assert.match(
+          text,
+          /stale_since_poll\(\)[\s\S]{0,200}?\.reset\(\)[\s\S]{0,200}?\.invalidate\(\)/,
+          `${name} re-homes without resetting and invalidating the contact`,
+        );
+      } else {
+        assert.match(
+          text,
+          /stale_since_poll\(\)[\s\S]{0,400}?boundary_window/,
+          `${name} re-homes the rig but keeps the stale cached contact`,
+        );
+      }
+    }
+  });
+
+  it("registers the click region from the body, not the tightened content rect", () => {
+    // A press pulls the content rect inward on the axis that gave way. A hit region
+    // built from it shrinks away from the edge the pointer is on: the strip between
+    // the content rect and the painted silhouette stays visible but dispatches
+    // nothing. The body rect is the footprint the user can see, so both renderers that
+    // register a body click region must read `paint.body()` and not `bx..bh`.
+    for (const platform of ["gtk", "windows"]) {
+      // `scope` rather than an offset slice: the shared `read()` collapses whitespace, so
+      // `indexOf("\n}\n")` is always -1 and the "body" was the rest of the module. A
+      // matching line in any later function would have satisfied these assertions while
+      // `draw_pill` itself built the click region from the wrong rectangle.
+      const body = scope(`${platform}Draw`, "fn draw_pill(");
+      assert.match(
+        body,
+        /let \(body_x, body_y, body_w, body_h\) = paint\.body\(\);/,
+        `${platform}: the click region does not read the body rect`,
+      );
+      assert.match(
+        body,
+        /ClickRegion::body\(\s*body_x,\s*body_y,\s*body_w,\s*body_h,/,
+        `${platform}: the click region is built from the content rect`,
+      );
+    }
+    // The shared crate is where the distinction is made, so it is asserted there too.
+    assert.match(
+      source.sharedBoundary,
+      /pub fn body\(&self\) -> \(f64, f64, f64, f64\)/,
+    );
+  });
+
+  it("reads the release latch before the teardown that rewrites it", () => {
+    // `end_drag` latches `release_was_dragging` from the live `dragging` flag on every
+    // call. The release handler calls it a second time for a gesture the frame tick's
+    // backstop already ended, so by then `dragging` is false: reading the latch after
+    // that call read a `false` the call itself had just written, discarding the `true`
+    // the backstop latched. A movement-armed drag then read as a stationary press, and
+    // with the pointer back inside the slop the release dispatched a body click.
+    const release = codeOf("windowsPill", "unsafe fn on_wm_lbuttonup(");
+    assert.ok(
+      release.length > 0,
+      "windowsPill: the release handler must still exist",
+    );
+    const read = release.indexOf("release_decided.get()");
+    const end = release.indexOf("end_drag(hwnd, state, true)");
+    assert.ok(
+      read !== -1,
+      "windowsPill: the release no longer reads the latch",
+    );
+    assert.ok(end !== -1, "windowsPill: the release no longer ends the drag");
+    assert.ok(
+      read < end,
+      "windowsPill: the release reads the latch after end_drag rewrote it, so an earlier end is lost and the drag clicks",
+    );
+
+    // macOS reads its latch before its teardown for the same reason.
+    const mac = codeOf("macPill", 'extern "C" fn mouse_up(');
+    const macRead = mac.indexOf("release_decided.get()");
+    const macEnd = mac.indexOf("end_drag(");
+    assert.ok(
+      macRead !== -1 && macEnd !== -1,
+      "macPill: the release path moved",
+    );
+    assert.ok(
+      macRead < macEnd,
+      "macPill: the release reads the latch after end_drag rewrote it",
+    );
+  });
+
+  it("walks past a candidate that is off the pill's monitor", () => {
+    // `window_contact_only` rejects a window sharing no extent with the selected
+    // monitor, so accepting one here could only answer zero -- and because the walk
+    // stops at the first window that passes, it hid the eligible window behind it.
+    // Crossing a seam is when it happens: the window over the pill starts at the seam
+    // and runs onto the next monitor.
+    const callback = codeOf(
+      "windowsPill",
+      'unsafe extern "system" fn collect_foreground_candidate(',
+    );
+    assert.ok(
+      callback.length > 0,
+      "windowsPill: the walk callback must still exist",
+    );
+    const reach = callback.indexOf("reaches_pill(probe.pill, candidate)");
+    const offMonitor = callback.indexOf("probe.monitor");
+    const stop = callback.indexOf("probe.found = Some((window, rect))");
+    assert.ok(
+      reach !== -1,
+      "windowsPill: the callback no longer applies the reach test",
+    );
+    assert.ok(
+      offMonitor !== -1,
+      "windowsPill: the callback accepts a window from another monitor's space",
+    );
+    assert.ok(
+      reach < offMonitor && offMonitor < stop,
+      "windowsPill: the monitor test must run before the walk stops",
+    );
+    // And the monitor has to travel with the probe, or the test has nothing to ask.
+    assert.match(
+      codeOf("windowsPill", "struct WindowProbe {"),
+      /monitor: rust_pill_shared::edge::MonitorRect/,
+      "windowsPill: the probe carries no monitor, so the callback cannot tell where the pill is",
+    );
+  });
+
+  it("arms a drag from the move handler, not only from the frame tick", () => {
+    // A press and release that both land inside one frame tick never reach
+    // `tick_long_press`, and the release only runs the click predicate: a hand that
+    // moved 10 px and let go in that window neither moved the pill nor was read as a
+    // drag, so the gesture did nothing. GTK has armed from its move handler since its
+    // drag existed; Windows armed only from the tick.
+    const move = codeOf(
+      "windowsPill",
+      "unsafe fn on_wm_mousemove(lparam: LPARAM)",
+    );
+    assert.ok(
+      move.length > 0,
+      "windowsPill: the move handler must still exist",
+    );
+    assert.match(
+      move,
+      /arm_drag_if_moved\(state\)/,
+      "windowsPill: the move handler records the pointer but never arms the drag, so a fast press-and-release never drags",
+    );
+    const arm = codeOf("windowsPill", "unsafe fn arm_drag_if_moved(");
+    assert.ok(arm.length > 0, "windowsPill: arm_drag_if_moved must exist");
+    // The same two questions the tick asks, in the same order.
+    assert.match(
+      arm,
+      /may_still_arm_a_drag/,
+      "windowsPill: a press that was never offered a drag must not acquire one by moving",
+    );
+    assert.match(
+      arm,
+      /moved_past_drag_slop/,
+      "windowsPill: arming on any move would drag from the first pixel",
+    );
+
+    // macOS has the same tick/release split, and its move handler only set the
+    // cursor, so a flick between two frames there neither dragged nor clicked.
+    const macMove = codeOf("macPill", 'extern "C" fn mouse_moved(');
+    assert.ok(macMove.length > 0, "macPill: the move handler must still exist");
+    assert.match(
+      macMove,
+      /arm_drag_if_moved\(/,
+      "macPill: the move handler sets the cursor but never arms the drag, so a fast flick never drags",
+    );
+    const macArm = codeOf("macPill", "fn arm_drag_if_moved(");
+    assert.ok(macArm.length > 0, "macPill: arm_drag_if_moved must exist");
+    assert.match(
+      macArm,
+      /may_still_arm_a_drag/,
+      "macPill: a press that was never offered a drag must not acquire one by moving",
+    );
+    assert.match(
+      macArm,
+      /moved_past_drag_slop/,
+      "macPill: arming on any move would drag from the first pixel",
+    );
+  });
+
+  it("keeps walking when a candidate's class cannot be read", () => {
+    // The class read is the only test in the walk that can fail on a live handle, and
+    // it used to happen *after* the callback had already stopped the walk: a window
+    // that closed in between made `window_class(..)?` answer `None` for the whole
+    // poll, so a valid application behind it was never tested. Asking it inside the
+    // callback keeps the walk alive.
+    const callback = codeOf(
+      "windowsPill",
+      'unsafe extern "system" fn collect_foreground_candidate(',
+    );
+    assert.ok(
+      callback.length > 0,
+      "windowsPill: the walk callback must still exist",
+    );
+    const classAt = callback.indexOf("window_class(window)");
+    const foundAt = callback.indexOf("probe.found = Some((window, rect))");
+    assert.ok(
+      classAt !== -1,
+      "windowsPill: the callback no longer reads the class",
+    );
+    assert.ok(
+      foundAt !== -1,
+      "windowsPill: the callback no longer records a candidate",
+    );
+    assert.ok(
+      classAt < foundAt,
+      "windowsPill: the class is read after the walk already stopped, so a closed window takes the poll with it",
+    );
+    // And the call site must still refuse an unreadable class rather than guess.
+    const site = codeOf("windowsPill", "unsafe fn foreground_window_at(");
+    assert.match(
+      site,
+      /window_class\(target\)\?/,
+      "windowsPill: an unreadable class must answer None rather than be guessed",
+    );
+  });
+
+  it("counts a skipped clip in the save scope that owns it", () => {
+    // `restore` pops exactly `clip_count` entries, so the three clip paths have to
+    // agree on that number. `skip_clip` pushed `ClipKind::Skipped` without counting
+    // it, so an inner scope that skipped an entry left it on `clip_kinds` past its
+    // own restore: the next restore popped the stale entry instead of its own clip
+    // and the outer clip was never popped. Reading is the only available check --
+    // this crate does not compile on Linux.
+    const skip = codeOf("windowsGfx", "fn skip_clip(&mut self) {");
+    assert.ok(skip.length > 0, "windowsGfx: skip_clip must still exist");
+    assert.match(
+      skip,
+      /clip_kinds\.push\(ClipKind::Skipped\)/,
+      "windowsGfx: a skipped clip no longer pushes a stack entry",
+    );
+    assert.match(
+      skip,
+      /save_stack\.last_mut\(\)[\s\S]*clip_count \+= 1/,
+      "windowsGfx: a skipped clip is not counted in the scope that owns it, so the next restore pops the wrong entry",
+    );
+    // And the applied paths must still agree with it, or the count is right in one
+    // place and wrong in the other two.
+    for (const marker of [
+      "self.clip_kinds.push(ClipKind::AxisAligned);",
+      "self.clip_kinds.push(ClipKind::Layer);",
+    ]) {
+      const at = source.windowsGfx.indexOf(marker);
+      assert.ok(at !== -1, `windowsGfx: ${marker} is gone`);
+      assert.match(
+        source.windowsGfx.slice(at, at + 260),
+        /clip_count \+= 1/,
+        `windowsGfx: ${marker} no longer counts in its save scope`,
+      );
+    }
+  });
+
+  it("records a skipped flame paint in the frame tally", () => {
+    // A frame that omits a paint is not a complete frame. `frame_outcome`'s own doc
+    // names "a contour it could not build" as the case that has to read `Failed`, or
+    // the boundary is marked painted with part of the pill missing and nothing asks
+    // for a retry. The flame's two early returns skipped the tally, so a frame whose
+    // flame geometry never got created still reported `Presented` as long as
+    // `EndDraw` succeeded. This crate does not compile on Linux, so the ordering is
+    // pinned by reading the code: every `return` that abandons the flame must record
+    // the skip first. `codeOf` strips comments per line, and the body is already
+    // collapsed to one line, so the pattern is written against that shape.
+    const flame = codeOf("windowsGfx", "pub(crate) fn fill_flame_tongue(");
+    assert.ok(flame.length > 0, "windowsGfx: the flame draw must still exist");
+    const abandoned = [
+      ...flame.matchAll(/else \{ ?([\s\S]*?) ?return; ?\}/g),
+    ].map((match) => match[1].trim());
+    assert.ok(
+      abandoned.length >= 2,
+      `windowsGfx: expected the flame's two fallible creations, found ${abandoned.length}`,
+    );
+    for (const statement of abandoned) {
+      assert.equal(
+        statement,
+        "self.frame_incomplete.skip();",
+        `windowsGfx: a flame early return abandons the paint without tallying it: ${statement}`,
+      );
+    }
+  });
+
+  it("draws the Windows body from the shared rect and the flash from a centred scale", () => {
     assert.match(source.windowsGfx, /Matrix3x2::scale_around/);
-    assert.match(source.windowsDraw, /gfx\.scale_around\(dcx, dcy, dsx, dsy\)/);
+    // The body is a contour, not a scaled surface, so the pressed edge can stay where
+    // the layout put it while the opposite side gives way (issue #428). The flash is
+    // still a centred scale because it is a separate overlay with no edge to preserve.
+    assert.match(
+      source.windowsDraw,
+      /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
+    );
+    assert.match(
+      source.windowsDraw,
+      /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/,
+    );
+    assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
+    assert.match(
+      source.windowsDraw,
+      /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/,
+    );
+    assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);
+    assert.doesNotMatch(
+      source.windowsDraw,
+      /gfx\.scale_around\(dcx, dcy, transform\.scale_x, transform\.scale_y\)/,
+    );
     assert.match(
       source.windowsDraw,
       /gfx\.scale_around\(center_x, center_y, scale, scale\)/,
@@ -4425,10 +6173,30 @@ describe("native gesture adapter contracts", () => {
     const settle = source.sharedDrag
       .split("fn track_settle(")[1]
       .split("fn estimate_velocity(")[0];
-    assert.equal(settle.match(/ease_point\(/g)?.length, 1);
+    // Mapping the target is not the same as mapping each spring output. The target
+    // is resolved once per gesture, in the arm that has no target yet; every frame
+    // after that clamps to it and never re-maps. Two `rest_point` calls are expected
+    // and both are in that one arm: the first maps the glided release point, and the
+    // second re-maps after the glide cap, because a capped glide can cross into a
+    // different edge's transition and the map -- not the delta it applied -- is the
+    // answer. Neither runs per frame.
+    // The arm that resolves the target is the one that computes `clamped`; every
+    // other exit from `track_settle` returns the stored target.
+    // The arm that resolves a target is the one that stores it; the rest of
+    // `track_settle` only reads the stored target back.
+    const armEnd = settle.indexOf("self.settle_target = Some(");
+    assert.ok(armEnd > 0, "the target arm is gone");
+    assert.match(settle.slice(0, armEnd), /rest_point\(/);
     const integration = settle.split("let (x, mut vx)")[1];
-    assert.doesNotMatch(integration, /ease_point\(/);
+    assert.doesNotMatch(integration, /rest_point\(/);
     assert.match(integration, /clamp_point\(x, y\)/);
+    // And the cap covers the glide alone. Applying it to the sum scaled the edge
+    // correction too, which left a drop resting inside the gap `rest_point` had just
+    // put it outside of -- and the settle saves whatever position it completes on.
+    assert.match(
+      settle,
+      /let correction = \(mapped\.0 - raw\.0, mapped\.1 - raw\.1\)/,
+    );
   });
 
   it("refreshes GTK hover after a missed release flushes the last drag move", () => {
@@ -4566,7 +6334,24 @@ describe("selector transition visibility", () => {
       assert.match(state, /pub\(crate\) fn tooltip_opacity\(/);
       assert.match(draw, /let alpha = state\.tooltip_opacity\(\)/);
       assert.match(draw, /state\.tooltip_opacity\(\) </);
-      assert.match(input, /refresh_selector_click_regions\(state\)/);
+      // The hit path must apply that same opacity, wherever the backend keeps it. This
+      // used to be asserted as a `refresh_selector_click_regions` call in `input.rs`,
+      // which conflated two things: Windows reads the opacity from `pill.rs`, and it no
+      // longer refreshes at dispatch at all -- `publish_staged_regions` writes the live
+      // regions from the last accepted frame, so rebuilding them there would hit-test a
+      // layout the user cannot see.
+      // macOS keeps its tick in `app.rs`; the other two have a `pill.rs`.
+      const tick = read(
+        `packages/rust_${platform}_pill/src/${platform === "macos" ? "app" : "pill"}.rs`,
+      );
+      assert.match(
+        `${input}\n${tick}`,
+        /state\.tooltip_opacity\(\)|tooltip_opacity\(\)/,
+        `${platform}: the hit path does not share the selector's opacity`,
+      );
+      if (platform !== "windows") {
+        assert.match(input, /refresh_selector_click_regions\(state\)/);
+      }
     }
     assert.match(
       source.gtkInput,
@@ -4882,6 +6667,50 @@ describe("native pill loading animation behind stage text", () => {
       `r##"example " ${wire}"##;`,
     ]) {
       assert.equal(routes(inactive), false);
+    }
+  });
+
+  it("rejects a phase arm that only sets the stale flag", () => {
+    // The guard is only worth the shape it accepts. An arm that marks the frame stale
+    // and never calls `apply_phase` routes nothing: the indicator keeps the old phase
+    // and the banner keeps its flash. This used to pass, because the accepted list
+    // carried the bare `{state.stale.set(true);}` spelling beside the guarded call.
+    const owner = "state";
+    const bannerOwner = "state";
+    const wire = (arm) =>
+      `InMessage::Phase { phase, seq } => ${arm},InMessage::Levels => {},`;
+    const guarded = `{if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner})){${owner}.stale.set(true);}}`;
+    assert.equal(
+      routesPhase(wire(guarded), owner, bannerOwner),
+      true,
+      "the guarded call is the shape GTK and macOS write",
+    );
+    // Windows writes the call unwrapped, and that is a real arm: it routes the phase
+    // and lets the next tick find the frame. Both are accepted, and neither is the
+    // defect this fixture is about.
+    assert.equal(
+      routesPhase(
+        wire(
+          `{${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}));}`,
+        ),
+        owner,
+        bannerOwner,
+      ),
+      true,
+      "the bare call is the shape Windows writes",
+    );
+    for (const rejected of [
+      // The defect: no `apply_phase` at all.
+      `{${owner}.stale.set(true);}`,
+      `${owner}.stale.set(true);`,
+      // The wrapper present but nothing asks for the redraw.
+      `{if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner})){}}`,
+    ]) {
+      assert.equal(
+        routesPhase(wire(rejected), owner, bannerOwner),
+        false,
+        `must reject: ${rejected}`,
+      );
     }
   });
 

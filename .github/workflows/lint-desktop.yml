@@ -171,7 +171,11 @@ jobs:
         run: cargo test --locked --manifest-path packages/rust_macos_pill/Cargo.toml
       - name: Test native pill (Linux)
         if: matrix.os == 'ubuntu-22.04'
-        run: cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
+        # Through the diagnostics helper like the clippy steps above, so a failing
+        # GTK test carries its own assertion text in the annotation instead of a bare
+        # "exit code 101" that names neither the test nor the value it disagreed with.
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" gtk-native-pill-tests cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
       - name: Exercise GTK review keys on a virtual X display
         if: matrix.os == 'ubuntu-22.04'
         working-directory: packages/rust_gtk_pill

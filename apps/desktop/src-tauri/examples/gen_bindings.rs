@@ -106,6 +106,7 @@ fn main() {
         set_interaction_feedback_volume,
         set_menu_icon,
         set_phase,
+        set_pill_boundary_deformation,
         set_pill_placement,
         set_pill_loading_indicator,
         set_pill_visibility,

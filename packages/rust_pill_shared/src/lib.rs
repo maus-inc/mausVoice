@@ -6,7 +6,9 @@
 //! platform traces the *same* path for the same input rectangle, so the
 //! ring lines up pixel-for-pixel across Linux, macOS and Windows.
 
+pub mod boundary;
 pub mod clock;
+pub mod contour;
 pub mod controls;
 pub mod deform;
 pub mod drag;
@@ -26,6 +28,7 @@ pub mod restore;
 pub mod review_key;
 pub mod spring;
 pub mod stage_label;
+pub mod surface;
 pub mod text_fit;
 
 use std::cell::{Cell, RefCell};
@@ -927,7 +930,7 @@ pub fn ease_out_expo(t: f64) -> f64 {
     }
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
@@ -1959,18 +1962,143 @@ pub trait RingSink {
     fn set_arm_pulse(&self, value: f64);
 }
 
-/// Total hold time before the drag gesture arms. Tuned to the 350-600ms band so
-/// the gesture feels deliberate without making the user wait.
+/// Total hold time after which a still hand arms the drag. Tuned to the
+/// 350-600ms band so the gesture feels deliberate without making the user wait.
+///
+/// It is not a gate in front of the drag: a press that moves is a drag already
+/// at [`DRAG_SLOP`], and the hold is the forgiving way in for a hand that lands
+/// and stays put before pulling.
 pub const LONG_PRESS_DURATION: f64 = 0.45;
 
 /// Grace period before any long-press affordance is drawn. A normal click is
 /// far shorter than this, so quick taps never flash the progress outline.
 pub const LONG_PRESS_HOLD_DELAY: f64 = 0.12;
 
-/// Distance the pointer may travel before the hold stops counting as a press. A
-/// normal click stays far inside this, so a small hand tremor never cancels the
-/// ring.
-pub const LONG_PRESS_MOVE_THRESHOLD: f64 = 8.0;
+/// Distance a press may travel before it is a drag rather than a click.
+///
+/// Eight pixels is the slop GTK itself uses to tell its own drags from clicks,
+/// and it is far more than a hand holding a mouse button still. Past it the
+/// gesture is a drag on every platform, armed there and then instead of waiting
+/// for [`LONG_PRESS_DURATION`]: pressing the pill and pushing it is the everyday
+/// way to move it, and a hand that is still travelling at 200ms has not made a
+/// mistake.
+pub const DRAG_SLOP: f64 = 8.0;
+
+/// Whether a press that started at `start` and is now at `now` has travelled far
+/// enough to be a drag. Both points are in the same space, which each platform
+/// picks (window coordinates), so only the distance matters here.
+pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
+    let dx = now.0 - start.0;
+    let dy = now.1 - start.1;
+    dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP
+}
+
+/// Whether a release should run the click action for the press that ended here.
+///
+/// Two separate things can withdraw a click, and they are not the same test:
+///
+/// * the gesture armed as a drag, in which case the release is the end of a drag
+///   and not a click at all; and
+/// * a press that began on the pill body travelled past [`DRAG_SLOP`] but was
+///   released before the frame tick that would have armed it. A fast flick can
+///   begin and end between two ticks, so the tick never runs and the gesture is
+///   still unarmed at release time -- but the user dragged, and firing the click
+///   would run the action at the end of a gesture they do not think of as a
+///   click.
+///
+/// Every platform had the first check and only the first, so all three could
+/// fire a click at the end of a fast drag. Testing the distance as well makes
+/// the release agree with the press that produced it, whichever tick it landed
+/// between.
+///
+/// The distance test only applies when the press began on the body, which the
+/// caller reports as `began_on_body`. The press origin the adapters keep is the
+/// body press origin: it is written in the same branch that sets `pointer_down`,
+/// and those platforms record it only for presses that started on the body. A
+/// control such as Pause or the style selector is pressed outside the body and
+/// never records one, so its origin still holds the previous body press or the
+/// `(0, 0)` initial value. Measuring a control release from that point would
+/// compare it against an unrelated press and could withdraw a click on a control
+/// that never moved. A control press cannot arm a drag at all, so it has nothing
+/// to withhold and the distance test is not asked of it.
+///
+/// `start` and `now` are the same pair [`moved_past_drag_slop`] takes, in the
+/// caller's own space.
+pub fn release_is_a_click(
+    armed_as_drag: bool,
+    cancelled: bool,
+    began_on_body: bool,
+    start: (f64, f64),
+    now: (f64, f64),
+) -> bool {
+    !(armed_as_drag || cancelled || began_on_body && moved_past_drag_slop(start, now))
+}
+
+/// What a press may do about dragging: move the pill, or only click.
+///
+/// Three states rather than a bool, because the release has to tell "this press
+/// could have been a drag and was refused" from "this press was never a drag at
+/// all". Only the first is a gesture to cancel.
+///
+/// A press that opens while the pill cannot be dragged -- the take is running, the
+/// pill is paused, a panel owns the surface -- is *click-only*. That click is how
+/// the user stops a recording or resumes a paused one, and it has to keep working:
+/// a slow press spans several frame ticks, and the tick used to read "cannot drag"
+/// as "cancel the gesture", so the same click stopped the take when it was quick and
+/// did nothing when it was slow. Nothing was refused, because nothing was offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressArm {
+    /// The press began on the body while a drag was available.
+    Eligible,
+    /// The press began on the body, but no drag was on offer then.
+    ClickOnly,
+    /// The press was not on the body, so only a control can answer it.
+    NotOnBody,
+}
+
+/// Whether a held press may still turn into a drag.
+///
+/// Answers the same way as [`refuses_the_click`] for every arm, and deliberately not
+/// merely `== Eligible` in spirit: a press that was not on the body can never become a
+/// drag either, and `NotOnBody` should answer false here for the same reason it answers
+/// false there. Spelled as its own predicate
+/// because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
+/// equivalent -- were each asking "is a drag available *now*" instead, which is a
+/// different question. A press that opened during a take is `ClickOnly`, and if the take
+/// ends under the still hand the phase is Idle by the next tick, so "available now" says
+/// yes and the hold arms a drag over a press that was always going to be a click. The
+/// click is then suppressed and the pill moves instead.
+pub fn may_still_arm_a_drag(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
+/// Whether a press that the tick can no longer drag is a gesture to cancel.
+///
+/// The tick that finds the pill undraggable used to cancel unconditionally, which
+/// suppressed a click that was never a drag -- the ordinary press that stops a take.
+/// The answer depends on what the press was offered, not on what the pill can do now.
+pub fn refuses_the_click(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
+impl Default for PressArm {
+    /// The arm that cancels nothing. A state struct that derives `Default` starts
+    /// here, and every press overwrites it before any release can read it.
+    fn default() -> Self {
+        Self::NotOnBody
+    }
+}
+
+impl PressArm {
+    /// What a press starting with this drag availability is.
+    pub fn for_press(on_body: bool, dragging_available: bool) -> Self {
+        match (on_body, dragging_available) {
+            (false, _) => Self::NotOnBody,
+            (true, true) => Self::Eligible,
+            (true, false) => Self::ClickOnly,
+        }
+    }
+}
 
 /// How far the long-press outline has filled, from 0 to 1.
 ///
@@ -2627,6 +2755,202 @@ pub fn pulse_is_running(arm_pulse: f64) -> bool {
     arm_pulse >= 0.0
 }
 
+/// The part of a repaint gate the three backends answered identically.
+///
+/// Each crate used to spell this out in its own `needs_frame`/`needs_redraw`: four
+/// separate guards for the ring, the flame, the banner and the transcript, then one
+/// array of spring velocities scanned for a non-zero. Twenty-five lines of that were
+/// byte-identical between GTK and macOS, and the Windows copy differed only in whether
+/// it listed one spring, so the rule was stated three times and could drift three ways.
+///
+/// The host methods are the terms whose *predicates* already match. Springs a crate has
+/// and another does not stay out of this trait, so a backend still lists its own in
+/// `extra_velocity`. That is an honest split: the shared predicate answers everything
+/// the three agree on, and the trait cannot name a field one backend does not have.
+pub trait VisibleMotion {
+    fn phase_busy(&self) -> bool;
+    fn assistant_busy(&self) -> bool;
+    fn gesture_busy(&self) -> bool;
+    /// `ring.alpha()`, non-zero while the press or locate outline is up.
+    fn ring_alpha(&self) -> f64;
+    /// `ring.arm_t()`, the arm-confirmation halo.
+    fn ring_arm_t(&self) -> f64;
+    fn arm_pulse(&self) -> f64;
+    fn flame_active(&self) -> bool;
+    fn fireworks_active(&self) -> bool;
+    fn flash_visible(&self) -> bool;
+    fn flash_blue_active(&self) -> bool;
+    fn transcript_opacity(&self) -> f64;
+    fn transcript_has_message(&self) -> bool;
+    /// The selector's blend, which is its own spring.
+    fn blend_velocity(&self) -> f64;
+
+    /// Whether a reduced-motion blend jump moved the selector since it was last drawn.
+    ///
+    /// Defaulted rather than required so a host that does not place a selector -- or a
+    /// test double that does not care -- compiles unchanged, and answers the safe way.
+    fn selector_jumped(&self) -> bool {
+        false
+    }
+    /// A display seam still easing, or a boundary shape that differs from the one on
+    /// screen or is still settling.
+    fn shape_moving(&self) -> bool;
+    /// Velocities of the springs this backend's tick advances and no other backend has.
+    fn extra_velocity(&self) -> f64 {
+        0.0
+    }
+
+    /// A backend's own sticky "this surface is stale" flag.
+    ///
+    /// Spring motion answers "is something moving"; it cannot answer "did something stop
+    /// moving", and the frame that clears the last of a gesture is exactly that case. The
+    /// shared ring reports the moment it stops pulsing through `ring_cleared`, and a
+    /// surface that only repaints on motion has to be marked stale by hand there or the
+    /// last painted state lingers as a ghost. Only Windows has such a flag today, so the
+    /// default is `false` rather than a field every backend must carry.
+    fn extra_motion(&self) -> bool {
+        false
+    }
+}
+
+/// Emit a backend's [`VisibleMotion`] implementation from its spring list.
+///
+/// The accessors below name fields every `PillState` has, with the same types and the
+/// same meaning; only the list of springs a tick advances differs, and that is passed in
+/// rather than written out. `$idle` is likewise supplied by the caller because `Phase`
+/// lives in each renderer's own `ipc` module -- a hard-coded path here would resolve
+/// against this crate, which is exactly what clippy's `crate_in_macro_def` catches.
+/// Hand-writing the impl instead would mean fifteen one-line bodies repeated per
+/// backend, which is the duplication this change exists to remove.
+#[macro_export]
+macro_rules! impl_visible_motion {
+    // `$subtype` is the springs only some backends advance; `$common` is the ones all
+    // three do, so they are listed once here instead of three times at the call sites.
+    ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?], [$($stale:ident),* $(,)?]) => {
+        impl $crate::VisibleMotion for $ty {
+            fn phase_busy(&self) -> bool {
+                // The phase comparison is passed in: `Phase` lives in each renderer's
+                // own `ipc` module, so a path written here would resolve against this
+                // crate instead of the caller's -- which clippy's `crate_in_macro_def`
+                // exists to catch.
+                self.phase.get() != $idle
+            }
+
+            fn assistant_busy(&self) -> bool {
+                self.assistant_active.get() || self.assistant_review.borrow().is_some()
+            }
+
+            fn gesture_busy(&self) -> bool {
+                self.dragging.get()
+                    || self.long_press_active.get()
+                    || self.ring.locate_active()
+            }
+
+            fn ring_alpha(&self) -> f64 {
+                self.ring.alpha()
+            }
+
+            fn ring_arm_t(&self) -> f64 {
+                self.ring.arm_t()
+            }
+
+            fn arm_pulse(&self) -> f64 {
+                self.ring.arm_pulse()
+            }
+
+            fn flame_active(&self) -> bool {
+                self.flame_active.get()
+            }
+
+            fn fireworks_active(&self) -> bool {
+                self.fireworks_active.get()
+            }
+
+            fn flash_visible(&self) -> bool {
+                self.flash_visible.get()
+            }
+
+            fn flash_blue_active(&self) -> bool {
+                self.flash_blue_active.get()
+            }
+
+            fn transcript_opacity(&self) -> f64 {
+                self.transcript_opacity.get()
+            }
+
+            fn transcript_has_message(&self) -> bool {
+                self.transcript_has_message.get()
+            }
+
+            fn blend_velocity(&self) -> f64 {
+                self.selector_placement.borrow().blend_velocity()
+            }
+
+            fn selector_jumped(&self) -> bool {
+                // Reduced motion writes the blend without a spring, so the velocity above
+                // is zero and this is the only evidence the selector moved.
+                self.selector_placement.borrow().jumped()
+            }
+
+            fn extra_motion(&self) -> bool {
+                // Sticky flags, not springs: a backend lists only the ones it has, and a
+                // backend with none compiles the empty disjunction down to `false`.
+                false $(|| self.$stale.get())*
+            }
+
+            fn shape_moving(&self) -> bool {
+                // The two shape sources: a display seam and a window boundary.
+                self.crossing.borrow().animating() || self.boundary.borrow().needs_frame()
+            }
+
+            fn extra_velocity(&self) -> f64 {
+                // The springs this tick advances, summed so the caller asks one
+                // question. Any one still moving is a frame; these are finite, so the
+                // sum of absolute values is zero exactly when every term is.
+                [
+                    $(self.$subtype.get(),)*
+                    self.panel_open_velocity.get(),
+                    self.kb_button_velocity.get(),
+                    self.pause_velocity.get(),
+                    self.cancel_velocity.get(),
+                    self.flash_velocity.get(),
+                    self.inflate_velocity.get(),
+                    self.draw_w_velocity.get(),
+                    self.draw_h_velocity.get(),
+                    self.drag_label_velocity.get(),
+                ]
+                .iter()
+                .fold(0.0, |sum, velocity| sum + velocity.abs())
+            }
+        }
+    };
+}
+
+/// Whether any of the shared, always-visible motion is still running.
+///
+/// Deliberately permissive: a term missed here shows a stale frame, which is worse than
+/// one wasted frame, so anything that moves the canvas belongs in the list. What it must
+/// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
+pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
+    host.extra_motion()
+        || host.selector_jumped()
+        || host.phase_busy()
+        || host.assistant_busy()
+        || host.gesture_busy()
+        || host.ring_alpha() > 0.0
+        || host.ring_arm_t() > 0.0
+        || pulse_is_running(host.arm_pulse())
+        || host.flame_active()
+        || host.fireworks_active()
+        || host.flash_visible()
+        || host.flash_blue_active()
+        || host.transcript_opacity() > 0.001
+        || host.transcript_has_message()
+        || host.blend_velocity() != 0.0
+        || host.shape_moving()
+        || host.extra_velocity() != 0.0
+}
+
 /// Time the locate outline takes to sweep the pill once. It is longer than the
 /// long-press fill because it starts without the press delay, and a deliberate
 /// double-tap is already a confirmed request.
@@ -2757,6 +3081,157 @@ pub fn advance_ring(anim: &mut RingAnim, tick: RingTick, hold_delay: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host whose every motion term is switched independently, so a gate that reads
+    /// one of them can be told apart from a gate that reads another.
+    /// Flips one term of a [`MotionHost`], so each case below is one line.
+    type MotionSetter = fn(&mut MotionHost);
+
+    #[derive(Default)]
+    struct MotionHost {
+        phase_busy: bool,
+        ring_alpha: f64,
+        transcript_opacity: f64,
+        extra_velocity: f64,
+        extra_motion: bool,
+        selector_jumped: bool,
+    }
+
+    impl VisibleMotion for MotionHost {
+        fn phase_busy(&self) -> bool {
+            self.phase_busy
+        }
+
+        fn assistant_busy(&self) -> bool {
+            false
+        }
+
+        fn gesture_busy(&self) -> bool {
+            false
+        }
+
+        fn ring_alpha(&self) -> f64 {
+            self.ring_alpha
+        }
+
+        fn ring_arm_t(&self) -> f64 {
+            0.0
+        }
+
+        fn arm_pulse(&self) -> f64 {
+            PULSE_IDLE
+        }
+
+        fn flame_active(&self) -> bool {
+            false
+        }
+
+        fn fireworks_active(&self) -> bool {
+            false
+        }
+
+        fn flash_visible(&self) -> bool {
+            false
+        }
+
+        fn flash_blue_active(&self) -> bool {
+            false
+        }
+
+        fn transcript_opacity(&self) -> f64 {
+            self.transcript_opacity
+        }
+
+        fn transcript_has_message(&self) -> bool {
+            false
+        }
+
+        fn blend_velocity(&self) -> f64 {
+            0.0
+        }
+
+        fn selector_jumped(&self) -> bool {
+            self.selector_jumped
+        }
+
+        fn shape_moving(&self) -> bool {
+            false
+        }
+
+        fn extra_velocity(&self) -> f64 {
+            self.extra_velocity
+        }
+
+        fn extra_motion(&self) -> bool {
+            self.extra_motion
+        }
+    }
+
+    #[test]
+    fn a_still_pill_with_nothing_pending_asks_for_no_frame() {
+        // The premise of the whole repaint gate (issue #428): a pill at rest must not
+        // repaint. If this ever returns true, every term below is meaningless.
+        assert!(!visible_motion_is_running(&MotionHost::default()));
+    }
+
+    #[test]
+    fn each_shared_term_on_its_own_asks_for_a_frame() {
+        let cases: [(&str, MotionSetter); 4] = [
+            ("phase", |h| h.phase_busy = true),
+            ("ring", |h| h.ring_alpha = 0.01),
+            ("transcript", |h| h.transcript_opacity = 0.5),
+            ("spring", |h| h.extra_velocity = -0.25),
+        ];
+        for (name, set) in cases {
+            let mut host = MotionHost::default();
+            set(&mut host);
+            assert!(
+                visible_motion_is_running(&host),
+                "{name} alone should have asked for a frame"
+            );
+        }
+    }
+
+    /// A selector that jumped under reduced motion is the only term asking for a frame,
+    /// and it must stop asking once that frame has been drawn.
+    ///
+    /// This is the gate side of `placement`'s jump term. The term is sticky by design --
+    /// it compares the blend with what was last drawn -- so a backend that never retires
+    /// it reports motion on every tick forever: the pill repaints at frame rate with a
+    /// settled selector and nothing moving, which issue #428 rules out by name. GTK and
+    /// macOS retire it at their gate; Windows did not.
+    #[test]
+    fn a_selector_jump_asks_for_one_frame_and_then_stops() {
+        let mut host = MotionHost {
+            selector_jumped: true,
+            ..MotionHost::default()
+        };
+        assert!(
+            visible_motion_is_running(&host),
+            "a reduced-motion jump is the only evidence the selector moved"
+        );
+        // What `note_drawn` does once the frame has been requested.
+        host.selector_jumped = false;
+        assert!(
+            !visible_motion_is_running(&host),
+            "a retired jump must let the gate close again"
+        );
+    }
+
+    #[test]
+    fn a_backend_stale_flag_asks_for_a_frame_with_every_spring_still() {
+        // Windows' `dirty` is the one term that is not motion: it is set by the frame
+        // that clears the last of a gesture, and by IPC. A gate that drops it leaves
+        // that frame unpainted, so this fails a gate that only scans velocities --
+        // which is exactly the regression the shared predicate was extracted through.
+        let mut host = MotionHost {
+            extra_motion: true,
+            ..MotionHost::default()
+        };
+        assert!(visible_motion_is_running(&host));
+        host.extra_motion = false;
+        assert!(!visible_motion_is_running(&host));
+    }
 
     #[test]
     fn default_and_new_start_the_shared_controllers_idle() {
@@ -2894,6 +3369,187 @@ mod tests {
             assert!(p >= prev - 1e-12, "regressed at t={t}: {p} < {prev}");
             prev = p;
         }
+    }
+
+    #[test]
+    fn a_still_hand_never_crosses_the_drag_slop() {
+        // A click with a tremor is still a click: every offset inside the slop
+        // has to stay on the click side, in any direction.
+        for (dx, dy) in [
+            (0.0, 0.0),
+            (DRAG_SLOP, 0.0),
+            (-DRAG_SLOP, 0.0),
+            (0.0, DRAG_SLOP),
+            (DRAG_SLOP * 0.7, DRAG_SLOP * 0.7),
+        ] {
+            assert!(
+                !moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should still be a press"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pushing_hand_crosses_the_drag_slop_in_any_direction() {
+        // The other side of the same line: the drag must not depend on which
+        // way the hand went, and the diagonal is measured as a distance rather
+        // than per axis (8px right and 8px up is 11.3px of travel).
+        for (dx, dy) in [
+            (DRAG_SLOP + 0.5, 0.0),
+            (-(DRAG_SLOP + 0.5), 0.0),
+            (0.0, -(DRAG_SLOP + 0.5)),
+            (DRAG_SLOP * 0.75, DRAG_SLOP * 0.75),
+        ] {
+            assert!(
+                moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should be a drag"
+            );
+        }
+    }
+
+    /// A fast flick that was released before the tick that would have armed it is
+    /// still a drag, so it must not run the click action.
+    ///
+    /// This was the shared defect: all three platforms suppressed the click on
+    /// `dragging` alone, and `dragging` is only set from the frame tick. A press
+    /// that crossed the slop and came up between two ticks was reported as a
+    /// click at the end of a gesture the user made as a drag. The unarmed-but-
+    /// moved case is the one this predicate exists for; the armed case is kept
+    /// beside it so a regression that dropped either check fails here.
+    #[test]
+    fn a_flick_released_before_it_armed_is_not_a_click() {
+        let start = (100.0, 100.0);
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        // The defect: unarmed, not cancelled, on the body, released past the slop.
+        assert!(
+            !release_is_a_click(false, false, true, start, gone),
+            "a release past the slop must not run the click action"
+        );
+        // Armed as a drag, even released where it started -- the tick may have
+        // armed it before any motion was reported to the release handler.
+        assert!(!release_is_a_click(true, false, true, start, start));
+        // Cancelled.
+        assert!(!release_is_a_click(false, true, true, start, start));
+        // And the case that must still click: an unarmed, uncancelled release
+        // that never moved. Without this the predicate could return false always.
+        assert!(release_is_a_click(false, false, true, start, start));
+        // A release inside the slop is a click, not a drag: the slope is symmetric
+        // and the boundary is what `moved_past_drag_slop` already defines.
+        let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
+        assert!(release_is_a_click(false, false, true, start, inside));
+    }
+
+    /// A press that opens where no drag is on offer is a click, not a refused drag.
+    ///
+    /// This is the defect the three platforms shared: the frame tick read "cannot
+    /// drag" and set the cancel flag, so a press on a recording body that outlasted
+    /// one tick was suppressed while the same click between ticks still reached the
+    /// desktop and stopped the take. The press was never a candidate for a drag --
+    /// nothing was refused, because nothing was offered -- so the tick must leave the
+    /// click alone. An *eligible* press that loses the offer is still cancelled, which
+    /// A press that was never offered a drag cannot acquire one by waiting.
+    ///
+    /// The two platform ticks asked "is a drag available *now*" when deciding whether to
+    /// arm. That is a different question from "was this press offered a drag", and the
+    /// gap between them is a take ending under a still hand: the press opened during the
+    /// take as `ClickOnly`, the phase returns to Idle, and "available now" answers yes.
+    #[test]
+    fn a_click_only_press_never_arms_a_drag() {
+        assert!(!may_still_arm_a_drag(PressArm::ClickOnly));
+        assert!(may_still_arm_a_drag(PressArm::Eligible));
+        // A press that was not on the body is not a drag candidate either, whatever the
+        // pill can do now.
+        assert!(!may_still_arm_a_drag(PressArm::NotOnBody));
+        // The two predicates have to answer the same way for every arm, because a tick
+        // and a release decide about one gesture from two sides: a press may still arm a
+        // drag exactly when ending that press is a refusal rather than a click. They are
+        // *not* complements -- both are true for `Eligible` -- and an earlier version of
+        // this test asserted they were, which failed the moment it ran. The real claim is
+        // coincidence, over the whole enum, so a new variant that breaks it fails here.
+        for arm in [PressArm::Eligible, PressArm::ClickOnly, PressArm::NotOnBody] {
+            assert_eq!(
+                may_still_arm_a_drag(arm),
+                refuses_the_click(arm),
+                "arming and click-refusal must agree for {arm:?}"
+            );
+        }
+    }
+
+    /// is the behaviour the tick gained that walk.
+    #[test]
+    fn a_press_that_could_never_drag_is_not_a_cancelled_gesture() {
+        let start = (100.0, 100.0);
+        // The press that stops a take: on the body, no drag available.
+        let arm = PressArm::for_press(true, false);
+        assert_eq!(arm, PressArm::ClickOnly);
+        // The tick refuses the hold without cancelling the click.
+        let cancelled = refuses_the_click(arm);
+        assert!(!cancelled, "a click-only press must survive the tick");
+        assert!(
+            release_is_a_click(false, cancelled, true, start, start),
+            "the stationary click has to reach the desktop"
+        );
+        // The press that has to stay suppressed: offered a drag, and the pill began
+        // typing under the still hand.
+        let arm = PressArm::for_press(true, true);
+        assert_eq!(arm, PressArm::Eligible);
+        let cancelled = refuses_the_click(arm);
+        assert!(
+            cancelled,
+            "an eligible press that lost the offer is refused"
+        );
+        assert!(
+            !release_is_a_click(false, cancelled, true, start, start),
+            "an unmoved release must not click the body that was just refused"
+        );
+        // A control press is not a body press at all.
+        assert_eq!(PressArm::for_press(false, true), PressArm::NotOnBody);
+        assert_eq!(PressArm::for_press(false, false), PressArm::NotOnBody);
+        assert!(!refuses_the_click(PressArm::NotOnBody));
+        // A flick on a click-only press is still a flick.
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        assert!(!release_is_a_click(false, false, true, start, gone));
+    }
+
+    /// A press that began on a control, not on the body, is never withheld by the
+    /// distance test.
+    ///
+    /// The adapters keep one press origin and they record it only for presses
+    /// that started on the body. A control such as Pause or the style selector is
+    /// pressed outside the body, so the field still holds the previous body
+    /// press, or `(0, 0)` before any body press has happened. Measuring the
+    /// control release from that unrelated point makes a stationary control click
+    /// look like a flick: with `(0, 0)` it is off by the whole screen distance,
+    /// and a click that never moved withdrew the click action. Every control
+    /// click on all three platforms would have been dead.
+    ///
+    /// The distance test therefore only applies to a press that began on the
+    /// body. A control press cannot arm a drag, so nothing needs withholding.
+    #[test]
+    fn a_control_click_is_not_measured_from_the_body_press() {
+        // A control press never writes the origin, so it reads as (0, 0).
+        let unset = (0.0, 0.0);
+        let pause = (412.0, 96.0);
+        // Where an earlier body press left the field: the value a control press
+        // inherits when one has happened before it.
+        let previous_body_press = (100.0, 100.0);
+        assert!(
+            release_is_a_click(false, false, false, unset, pause),
+            "a stationary control click must not be withheld for being far from (0, 0)"
+        );
+        // Even further than the slop from a *previous* body press, which is the
+        // state a body press leaves behind for the next control press.
+        assert!(release_is_a_click(
+            false,
+            false,
+            false,
+            previous_body_press,
+            pause
+        ));
+        // A control gesture is still withheld when it armed or was cancelled:
+        // `began_on_body` only gates the distance term, not the other two.
+        assert!(!release_is_a_click(true, false, false, unset, pause));
+        assert!(!release_is_a_click(false, true, false, unset, pause));
     }
 
     #[test]

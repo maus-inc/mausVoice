@@ -507,6 +507,20 @@ export const theme = createTheme({
           "& .MuiSwitch-switchBase": {
             transition: `transform 160ms ${theme.transitions.easing.easeOut}`,
           },
+          // The input is transparent, so without this a switch reached by Tab
+          // shows nothing at all. The ring goes on the track, which is the
+          // shape a person reads as the control, at the same 2px and the same
+          // chrome accent as every other focusable surface: a ring in
+          // `text.primary` was the one place the app drew a focus outline in
+          // something other than the accent, so a switch looked like a
+          // different kind of control from the row beside it.
+          "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
+            outline: `2px solid rgba(${accent.light.rgb}, 0.7)`,
+            outlineOffset: 2,
+            ...theme.applyStyles("dark", {
+              outline: `2px solid rgba(${accent.dark.rgb}, 0.75)`,
+            }),
+          },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native
           // `disabled` leaves the tab order and takes the explanation of *why*

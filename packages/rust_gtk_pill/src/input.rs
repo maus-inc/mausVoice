@@ -1,11 +1,11 @@
 use gtk::cairo;
 use gtk::gdk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::ipc::{self, OutMessage, Phase};
 
 use crate::constants::*;
-use crate::draw::{pill_position, tooltip_rendered_origin};
+use crate::draw::{pill_hit_box, pill_position, tooltip_rendered_origin};
 use crate::state::{rect_contains, rect_contains_padded, ClickAction, PillState};
 
 pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
@@ -70,28 +70,229 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let (px, py, pw, ph) = pill_position(state, dw, dh);
-    if rect_contains(x, y, px, py, pw, ph) {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
+    // The painted body is the authority, and this used to be a second opinion.
+    //
+    // `pill_hit_box` is the *undeformed* pill: it deliberately excludes the press dip,
+    // with a good reason -- a clickable area that shrinks by a pixel a side rejects a
+    // release near the edge. But `handle_click` dispatches through the `ClickAction::Pill`
+    // region, which is `paint.body()`, the *deformed* rectangle. When a recording pill
+    // dents on the right, a click inside the undeformed right edge passed this test and
+    // then found no region to dispatch to, so the click did nothing: the two halves
+    // disagreed about where the pill was.
+    //
+    // The dip is paint-only and starts under the cursor, so honouring the painted body
+    // costs nothing at the edge -- the pixels it gives up are ones the pointer is already
+    // on. One rectangle, the one that dispatches, is the honest answer for both.
+    let regions = state.click_regions.borrow();
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
+    if !on_body {
+        return false;
+    }
+    // A control or banner painted over the body is not the body.
+    for region in regions.iter().rev() {
+        if matches!(region.action, ClickAction::Pill) {
+            continue;
         }
-        return true;
+        if region.contains(x, y) {
+            return false;
+        }
+    }
+    true
+}
+
+thread_local! {
+    // The cursor the window is showing, so a burst of motion events does not
+    // re-set the same one on every frame.
+    static DRAG_CURSOR: Cell<DragCursorKind> = const { Cell::new(DragCursorKind::None) };
+}
+
+/// Which cursor the pointer position asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DragCursorKind {
+    /// No hand: the pointer is in the padded hover region but not on the body.
+    None,
+    /// The open hand: the body is a drag handle and nothing is held.
+    Grab,
+    /// The closed hand: the body is held, wherever the pointer happens to be.
+    Grabbing,
+}
+
+impl DragCursorKind {
+    /// The name GDK knows this cursor by, or `None` for the default arrow.
+    fn name(self) -> Option<&'static str> {
+        match self {
+            DragCursorKind::None => None,
+            DragCursorKind::Grab => Some("grab"),
+            DragCursorKind::Grabbing => Some("grabbing"),
+        }
+    }
+}
+
+/// The cursor a pointer position asks for.
+///
+/// `held` is the button, not the drag, and the two are different for the whole
+/// long press: the press puts the button down and the pill only arms about 0.45s
+/// later. The hand has to close on the press rather than on the arm, or a finger
+/// resting on the pill reopens it on the first pixel of movement and reads as
+/// nothing having happened.
+fn drag_cursor_for(on_body: bool, held: bool, draggable: bool) -> DragCursorKind {
+    // A held gesture shows the closed hand even once the press has been refused, and
+    // Windows names that case too: the button is still down, and a release several
+    // frames away flipping the cursor back to an arrow mid-press reads as the pill
+    // letting go. `draggable` is what decides the *open* hand, and the held arm
+    // follows it so a press that can never move anything shows no hand at all.
+    if held && (draggable || !on_body) {
+        DragCursorKind::Grabbing
+    } else if held {
+        // Held over the body while a drag is refused: recording, a transcript under
+        // review, the assistant panel. The press still sets `pointer_down`, so the
+        // held arm alone promised a move the gesture would not perform -- the same
+        // defect Windows fixed in `cursor_at`, and the one this arm exists for.
+        DragCursorKind::None
+    } else if on_body && draggable {
+        DragCursorKind::Grab
+    } else {
+        DragCursorKind::None
+    }
+}
+
+/// Forgets the cached cursor. A realized window starts with none, and so does a
+/// reparented one, so the next event has to name the cursor again.
+pub(crate) fn forget_drag_cursor() {
+    DRAG_CURSOR.with(|state| state.set(DragCursorKind::None));
+}
+
+/// Names a cursor over the pill so the body reads as something to pick up:
+/// a hand that is open at rest and closes while the pill is held.
+///
+/// The window's input shape is the hover region, which is padded past the body
+/// so a dwell can start before the edge, so the cursor cannot be set on the
+/// window once and left there: the padding would show a hand over transparent
+/// canvas. Callers pass the pointer's own position, and the window gets a hand
+/// only over the painted body, or anywhere at all while the pill is held.
+fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool, draggable: bool) {
+    let wanted = drag_cursor_for(on_body, held, draggable);
+    if DRAG_CURSOR.with(Cell::get) == wanted {
+        return;
+    }
+    let Some(name) = wanted.name() else {
+        gdk_window.set_cursor(None);
+        DRAG_CURSOR.with(|state| state.set(wanted));
+        return;
+    };
+    match gdk::Cursor::from_name(&gdk_window.display(), name) {
+        Some(cursor) => {
+            gdk_window.set_cursor(Some(&cursor));
+            // Recorded only once the window has it. A theme without the name
+            // returns no cursor, and recording it anyway would leave the
+            // previous cursor on the window while every later update returned
+            // early on the cache.
+            DRAG_CURSOR.with(|state| state.set(wanted));
+        }
+        None => {
+            // No such cursor in this theme: show the default rather than the
+            // last one, and leave the cache alone so a later theme can still
+            // supply the name rather than being skipped as already applied.
+            gdk_window.set_cursor(None);
+        }
+    }
+}
+
+/// Whether a press on the body could become a drag right now.
+///
+/// Named for what the cursor is asking -- "is a drag on offer" -- and defined once,
+/// in the module that owns the press. A second copy here would be the fourth place
+/// that answers it, and Windows already keeps this exact name for this exact reason.
+fn drag_is_available(state: &PillState) -> bool {
+    crate::pill::drag_available(state)
+}
+
+/// Names the cursor for the pointer at `(mx, my)`, reading the button from the
+/// pill's own state.
+///
+/// Every place the pointer can arrive at or move over the pill goes through
+/// here, and none of them passes the flag itself: the button and the drag are
+/// different states and the one that decides the hand is the button, so leaving
+/// that choice to each caller is how one of them ends up naming it from
+/// `dragging` and reopening the hand between the press and the arm.
+pub(crate) fn refresh_drag_cursor(gdk_window: &gdk::Window, state: &PillState, mx: f64, my: f64) {
+    // The same question the press itself asks. `is_on_pill_at` answers "is the point
+    // on the body"; it does not answer "may the body move", and during a take or a
+    // review the body is still a body and still matches. The cursor promised a drag
+    // the press delivered as a click that stops or resumes the take.
+    set_drag_cursor(
+        gdk_window,
+        is_on_pill_at(state, mx, my),
+        state.pointer_down.get(),
+        drag_is_available(state),
+    );
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_button_closes_the_hand_wherever_the_pointer_is() {
+        assert_eq!(drag_cursor_for(true, true, true), DragCursorKind::Grabbing);
+        assert_eq!(drag_cursor_for(false, true, true), DragCursorKind::Grabbing);
+        // Off the body, the hold still owns the cursor whatever a drag is worth.
+        assert_eq!(
+            drag_cursor_for(false, true, false),
+            DragCursorKind::Grabbing
+        );
     }
 
-    false
+    #[test]
+    fn an_unheld_body_offers_the_open_hand_and_the_padding_offers_none() {
+        assert_eq!(drag_cursor_for(true, false, true), DragCursorKind::Grab);
+        assert_eq!(drag_cursor_for(false, false, true), DragCursorKind::None);
+    }
+
+    /// The open hand is a promise that the body will move, and recording, a
+    /// transcript under review and the assistant panel all refuse the press: it
+    /// becomes a click that stops or resumes the take. The hand used to be named
+    /// from the body alone, so the pill offered a drag it would not perform.
+    #[test]
+    fn a_body_that_cannot_be_dragged_offers_no_hand() {
+        assert_eq!(
+            drag_cursor_for(true, false, false),
+            DragCursorKind::None,
+            "an undraggable body must not offer the open hand"
+        );
+        assert_eq!(
+            drag_cursor_for(true, true, false),
+            DragCursorKind::None,
+            "pressing an undraggable body must not close the hand on a gesture it refused"
+        );
+    }
+
+    /// The defect the press-to-arm window had: the button is down for the whole
+    /// long press while the drag is still false, so naming the hand from the drag
+    /// reopened it on the first pixel of movement after a press.
+    #[test]
+    fn the_hand_stays_closed_through_the_press_to_arm_window() {
+        let pressed_but_not_armed = drag_cursor_for(false, true, true);
+        assert_eq!(
+            pressed_but_not_armed,
+            DragCursorKind::Grabbing,
+            "a finger resting on the pill before it arms should still see a closed hand"
+        );
+    }
+
+    #[test]
+    fn every_kind_but_none_names_a_cursor_gdk_knows() {
+        assert_eq!(DragCursorKind::Grab.name(), Some("grab"));
+        assert_eq!(DragCursorKind::Grabbing.name(), Some("grabbing"));
+        assert_eq!(DragCursorKind::None.name(), None);
+    }
 }
 
 /// A23: Dispatch haptic/audio feedback to the desktop process.
@@ -495,7 +696,10 @@ pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillSt
         // region follows the pill after a Wayland/LayerShell drag. The
         // static EXPANDED_* rectangle used to leave the moved pill unable
         // to receive hover/click once dropped elsewhere.
-        let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
+        //
+        // Without the press dip: the shape the compositor routes clicks through
+        // must not shrink because the pill is anticipating one.
+        let (pill_x, pill_y, pill_w, pill_h) = pill_hit_box(state, dw, dh);
         let region = input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h);
         gdk_window.input_shape_combine_region(&region, 0, 0);
     }

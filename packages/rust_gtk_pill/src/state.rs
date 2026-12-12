@@ -41,6 +41,16 @@ pub(crate) struct ClickRegion {
     pub(crate) w: f64,
     pub(crate) h: f64,
     pub(crate) action: ClickAction,
+    /// The painted silhouette, when this region is the pill body.
+    ///
+    /// The body's rectangle is the bounding box of the *deformed* contour, so on a
+    /// pressed frame it covers transparent corners the capsule never fills. That box is
+    /// still a superset of what was painted, so the rect stays as the cheap reject --
+    /// failing it still means "not the body" -- and the outline answers the question the
+    /// rectangle cannot.
+    /// Every other region is a real rectangle the controls are drawn in, so it carries
+    /// `None` and is tested exactly as before.
+    pub(crate) shape: Option<rust_pill_shared::contour::Contour>,
 }
 
 /// Axis-aligned rect containment. Hover pads the pill rect before testing it
@@ -66,8 +76,45 @@ pub(crate) fn rect_contains_padded(
 }
 
 impl ClickRegion {
+    /// A rectangular region: every control the pill draws.
+    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: None,
+        }
+    }
+
+    /// The pill body, tested against the silhouette that was actually painted.
+    pub(crate) fn body(
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        action: ClickAction,
+        shape: rust_pill_shared::contour::Contour,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            action,
+            shape: Some(shape),
+        }
+    }
+
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        rect_contains(px, py, self.x, self.y, self.w, self.h)
+        if !rect_contains(px, py, self.x, self.y, self.w, self.h) {
+            return false;
+        }
+        match &self.shape {
+            Some(shape) => shape.contains(px, py),
+            None => true,
+        }
     }
 }
 
@@ -186,6 +233,19 @@ pub(crate) struct PillState {
     pub(crate) flash_blue_active: Cell<bool>,
     pub(crate) flash_blue_elapsed: Cell<f64>,
 
+    /// Set by a change that only alters what is painted, so the frame gate asks
+    /// for one more frame and the last painted state does not linger.
+    ///
+    /// `needs_frame()` answers "is something still moving" and cannot cover
+    /// "something stopped" or "something was replaced". Two cases fall in that
+    /// gap: the tick that ends the blue flash, after which nothing reports
+    /// motion, and a `StyleInfo` message that changes only the style name, which
+    /// leaves every spring target alone. The redraw gate here is the only thing
+    /// that repaints what `tick` advances, so both would hold the previous frame
+    /// until some unrelated animation asked for a repaint. Windows carries the
+    /// same flag; see `VisibleMotion::extra_motion`.
+    pub(crate) stale: Cell<bool>,
+
     // Broadcast transcript (live text above the pill)
     pub(crate) transcript_text: RefCell<String>,
     pub(crate) transcript_time_since_update: Cell<f64>,
@@ -213,6 +273,37 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// Whether the press that is ending began on the pill body.
+    ///
+    /// `pointer_down` cannot answer this at release time. The missed-release backstop
+    /// polls the live button mask, so it can see the button up after the X server has
+    /// processed the release but before GDK dispatches it -- and it clears
+    /// `pointer_down` on the way. The queued release then reaches `finish_release` with
+    /// the flag already false, `release_is_a_click` skips the slop test for that case,
+    /// and a body flick that travelled past the slop runs the click handler at its
+    /// endpoint.
+    ///
+    /// Latched at the press, next to the press origin the slop test already reads, so
+    /// the release decides with what the gesture had rather than with what survived.
+    pub(crate) press_began_on_body: Cell<bool>,
+    /// The release decision, snapshotted when teardown ends the gesture.
+    ///
+    /// The missed-release backstop polls the live button mask, so it can tear the
+    /// gesture down between the X server handling the release and GDK dispatching it.
+    /// The queued release then reads a latch the teardown already cleared, skips the
+    /// slop test, and runs the click at the endpoint of a body flick that travelled.
+    /// These hold the answer the release needs, and `release_decided` says whether a
+    /// teardown supplied it; only a new press clears all three.
+    pub(crate) release_began_on_body: Cell<bool>,
+    pub(crate) release_was_dragging: Cell<bool>,
+    pub(crate) release_decided: Cell<bool>,
+    /// What the press could do about dragging when it began.
+    ///
+    /// Reading eligibility when the refusal is decided cannot answer this: the take
+    /// may have started since the press, so that read says "cannot drag" for a press
+    /// that was offered a drag. Latched at the press, so the refusal paths cancel only
+    /// presses that had something to refuse -- see [`rust_pill_shared::PressArm`].
+    pub(crate) press_arm: Cell<rust_pill_shared::PressArm>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.
@@ -225,6 +316,9 @@ pub(crate) struct PillState {
     /// and the release settle spring. The frame tick advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
     pub(crate) drag_motion: RefCell<rust_pill_shared::drag::DragController>,
+    /// The displays around the pill, refilled in place each frame so a held drag
+    /// allocates nothing.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     // Newest motion-event position while dragging on Wayland (window-relative).
     // Motion events only record; the frame tick applies them through the
     // shared controller so bursts coalesce into one move per frame.
@@ -241,6 +335,34 @@ pub(crate) struct PillState {
     /// Crossing-deformation state machine: squeezes the paint briefly when
     /// the pill changes monitors. See rust_pill_shared::deform.
     pub(crate) crossing: RefCell<rust_pill_shared::deform::CrossingDeform>,
+    /// How the application window under the pill shapes it this frame. Paint
+    /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
+    /// cannot name a window or the user asked for reduced motion.
+    pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The last answer from the application-window query, cached.
+    ///
+    /// That query is an IPC round-trip and is polled; the screen edge is local
+    /// arithmetic that has to be read every frame or the deformation freezes while
+    /// the pill moves. Holding the window answer here lets the two run at their own
+    /// rates instead of tieing the cheap one to the expensive one.
+    pub(crate) boundary_window: std::cell::Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the drag resolver treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross it, so pressure must not read it as a wall. Recorded where the
+    /// clamp is built, because the edge measurement runs on later frames.
+    pub(crate) parked_edge_mask: std::cell::Cell<rust_pill_shared::edge::EdgeMask>,
+
+    /// The work area of the same monitor the parked mask was derived from.
+    ///
+    /// Kept beside the mask because the two have to describe one display. The
+    /// mask comes from the placement the clamp was built from, which follows the
+    /// pointer; reading the work area separately, from the display under the
+    /// applied pill centre, described a different display whenever the pointer
+    /// crossed a seam before the pill did. Pressure measured that way could dent
+    /// the pill against an open seam, or ignore a real wall, until the centre
+    /// caught up. `None` until a placement has been resolved.
+    pub(crate) parked_work: std::cell::Cell<Option<(f64, f64, f64, f64)>>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.
@@ -294,6 +416,14 @@ pub(crate) struct PillState {
     // Last window origin the frame tick applied during an X11 drag, so steady
     // frames skip the X round trip. Seeded out of range to force the first move.
     pub(crate) x11_drag_applied: Cell<(i32, i32)>,
+    /// Where the pointer asked the pill to be put, before the clamp and the edge
+    /// ease, in the same root-pixel space as `x11_drag_applied`.
+    ///
+    /// Edge pressure needs the *refused* travel, and the applied origin cannot
+    /// supply it: the ease has already pulled the pill onto the resting line by
+    /// the time a position is applied, so measuring there reads zero exactly when
+    /// a press is strongest. `(NaN, NaN)` when no pointer has been seen.
+    pub(crate) x11_drag_requested: Cell<(f64, f64)>,
     /// Why this pill has no stored position and where a due placement goes.
     pub(crate) anchor: Cell<rust_pill_shared::layout::Anchor>,
     // PlainWayland draws the pill on a maximized overlay window, so dragging
@@ -371,6 +501,25 @@ impl PillState {
         } else {
             0.0
         }
+    }
+
+    /// Whether this frame has anything new to show.
+    ///
+    /// The GTK frame timer used to queue a draw unconditionally, because gating on the
+    /// boundary shape alone left the audio meter, the flame, the banner spring and the
+    /// scroll offset stale: none of them reaches the canvas any other way. That made
+    /// the pill repaint at frame rate forever, including at rest, which is the cost
+    /// issue #428 rules out ("no unnecessary redraw after deformation finishes").
+    ///
+    /// This is the accurate version of that gate: every animation the tick advances,
+    /// plus the boundary shape, plus the phase-driven loops that never stop while they
+    /// run. It is deliberately permissive. A missed term costs a stale frame, which is
+    /// the bug the unconditional redraw was papering over, so anything that moves the
+    /// canvas belongs here and the tests below name what does.
+    pub(crate) fn needs_frame(&self) -> bool {
+        // The terms every backend answers the same way live in the shared predicate,
+        // so the rule is stated once. This crate supplies the springs it ticks.
+        rust_pill_shared::visible_motion_is_running(self)
     }
 
     pub(crate) fn content_offset(&self) -> (f64, f64) {
@@ -489,7 +638,56 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_body_click_asks_the_silhouette_about_the_corner_of_its_box() {
+        // The body region is registered with the rectangle `paint.body()` reports and
+        // the outline that was painted. Under a press the rectangle is the box around
+        // the *deformed* contour, and a capsule leaves its corners empty -- so a click
+        // there used to dispatch on a pixel the user can see through.
+        let (x, y, w, h) = (40.0f64, 40.0f64, 120.0f64, 32.0f64);
+        let pressed = rust_pill_shared::contour::contour(
+            rust_pill_shared::contour::ContourShape {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: -1,
+                toward_y: 0,
+                lean_x: 0.0,
+                lean_y: 0.0,
+            },
+            x,
+            y,
+            w,
+            h,
+            rust_pill_shared::pill_radius(w, h, 0.0),
+        );
+        let (bx, by, bw, bh) = pressed.bounds_rect();
+        let body = ClickRegion::body(bx, by, bw, bh, ClickAction::Pill, pressed);
+
+        // Well inside what was painted: the centre of the pill still dispatches.
+        assert!(body.contains(x + w / 2.0, y + h / 2.0));
+        // The top-left corner of the registered rectangle is inside the rectangle and
+        // outside the capsule. Nothing is painted there, so nothing may dispatch.
+        assert!(
+            rect_contains(bx + 0.5, by + 0.5, bx, by, bw, bh),
+            "the probe has to be inside the rectangle, or it tests the wrong guard"
+        );
+        assert!(
+            !body.contains(bx + 0.5, by + 0.5),
+            "a transparent corner of the body rectangle dispatched a click"
+        );
+        // A plain control region carries no shape and keeps its old answer exactly.
+        let control = ClickRegion::rect(bx, by, bw, bh, ClickAction::Pill);
+        assert!(control.contains(bx + 0.5, by + 0.5));
+    }
 }
 
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
+
+rust_pill_shared::impl_visible_motion!(
+    PillState,
+    Phase::Idle,
+    [expand_velocity, tooltip_velocity],
+    [stale]
+);

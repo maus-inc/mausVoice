@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureUiHarness } from "../../test/helpers/jsdom-ui-harness";
+
+const mocks = vi.hoisted(() => ({
+  prefs: { pillBoundaryDeformation: true } as
+    { pillBoundaryDeformation?: boolean } | undefined,
+  push: vi.fn((_enabled: boolean) => Promise.resolve()),
+  warning: vi.fn(),
+}));
+
+vi.mock("../actions/windows-sync.actions", () => ({
+  pushPillBoundaryDeformationToNative: mocks.push,
+}));
+
+vi.mock("../store", () => ({
+  useAppStore: (selector: (state: object) => unknown) => selector({}),
+}));
+
+vi.mock("../utils/user.utils", () => ({
+  getMyUserPreferences: () => mocks.prefs,
+}));
+
+vi.mock("../utils/log.utils", () => ({
+  getLogger: () => ({ warning: mocks.warning }),
+}));
+
+import { usePushPillBoundaryDeformation } from "./pill-boundary-deformation.hooks";
+
+ensureUiHarness();
+
+const Probe = ({ isMainWindow }: { isMainWindow: boolean }) => {
+  usePushPillBoundaryDeformation(isMainWindow);
+  return null;
+};
+
+const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+describe("pushing the boundary deformation preference to the pill", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    mocks.prefs = { pillBoundaryDeformation: true };
+    mocks.push.mockClear();
+    mocks.warning.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("pushes the saved value on mount so it survives a restart", async () => {
+    mocks.prefs = { pillBoundaryDeformation: false };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.push).toHaveBeenCalledWith(false);
+  });
+
+  it("treats a preference that predates the setting as on", async () => {
+    // A stored row written before the column existed, or a payload from an older
+    // desktop, must not silently hide the feature.
+    mocks.prefs = {};
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.push).toHaveBeenCalledWith(true);
+  });
+
+  it("does not push from a secondary window", async () => {
+    await act(async () => {
+      root.render(<Probe isMainWindow={false} />);
+    });
+    await flush();
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed push instead of rejecting into the effect", async () => {
+    mocks.push.mockRejectedValueOnce(new Error("ipc down"));
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.warning).toHaveBeenCalledWith(
+      expect.stringContaining("boundary deformation"),
+    );
+  });
+});

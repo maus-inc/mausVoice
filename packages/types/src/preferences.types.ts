@@ -69,6 +69,11 @@ export type UserPreferences = {
   pillLocateGestureModifier: PillLocateGestureModifier;
   /** Loading indicator style for the native pill; "verbatim" is the default. */
   pillLoadingIndicator: PillLoadingIndicator;
+  /**
+   * Whether the native pill deforms against the window edges it meets. On by
+   * default; off is the pill as it looked before the feature existed.
+   */
+  pillBoundaryDeformation: boolean;
   /** Suppress common silence hallucinations before post-processing. */
   hallucinationFilterEnabled: boolean;
   /**

@@ -182,6 +182,7 @@ export const createDefaultPreferences = (): UserPreferences => ({
   inDictationStyleSwitchingEnabled: false,
   pillLocateGestureModifier: "none",
   pillLoadingIndicator: "verbatim",
+  pillBoundaryDeformation: true,
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
   reviewBeforeInsert: null,

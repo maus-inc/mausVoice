@@ -1,4 +1,3 @@
-use crate::constants::{EXPANDED_PILL_WIDTH, MIN_PILL_WIDTH, PILL_AREA_HEIGHT};
 use crate::ipc::{self, OutMessage};
 use crate::state::{ClickAction, PillState};
 
@@ -85,7 +84,12 @@ fn submit_entry_inner(
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
+    // No refresh here. The live regions are written by `publish_staged_regions`, and only
+    // for a frame that reached the screen, so they already describe what the user can see.
+    // Rebuilding them from the *current* layout before dispatch undid that: a frame that
+    // moved the selector below the pill and was then rejected by `UpdateLayeredWindow`
+    // still left the user looking at the selector above it, and a click on the arrow they
+    // could see missed because the regions had been replaced with the rejected layout.
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;
@@ -172,7 +176,31 @@ fn submit_send_button(state: &PillState) {
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+/// Answer the banner the click was painted on.
+///
+/// `token` comes from the hit region, not from current state. A banner can be
+/// replaced between the paint that registered the region and the click that lands
+/// on it, and reading the token at dispatch time answered the *current* banner:
+/// a click on banner A's still-visible button sent banner B's action and dismissed
+/// B before the user had seen it. The token identifies the banner, so a region whose
+/// banner is no longer the one on screen does nothing at all -- clearing the current
+/// banner here would be the same mistake in the other direction.
+fn dismiss_flash(state: &PillState, token: String, generation: u64, reject: bool) {
+    // The generation has to match as well as the token. A token comparison alone cannot
+    // tell the presented toast from the one it replaced when both carry the same action,
+    // and the region from the replaced toast survives until the next paint rebuilds the
+    // regions -- so the click would dismiss the toast on screen before it was read.
+    if generation != state.flash_generation.get() {
+        return;
+    }
+    let current = if reject {
+        state.flash_reject_action.borrow().clone()
+    } else {
+        state.flash_action.borrow().clone()
+    };
+    if current.as_deref() != Some(token.as_str()) {
+        return;
+    }
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -238,8 +266,12 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
         ClickAction::InputField => crate::pill::focus_edit_control(),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+        ClickAction::FlashAction { token, generation } => {
+            dismiss_flash(state, token.clone(), *generation, false)
+        }
+        ClickAction::FlashReject { token, generation } => {
+            dismiss_flash(state, token.clone(), *generation, true)
+        }
     }
 }
 
@@ -249,32 +281,35 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     let (ox, oy) = state.content_offset();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-    let expand_t = state.expand_t.get();
-    let pill_w = crate::gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let hit_x = (dw - pill_w) / 2.0;
-
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
+    // The painted body is the authority, not the laid-out rectangle. `handle_click`
+    // dispatches through the `ClickAction::Pill` region for exactly this reason: the
+    // layout bounds keep a strip that is no longer drawn looking live while the pressed
+    // side can fall outside them. Arming a drag from the layout bounds while clicks go by
+    // the painted region meant a press on a squeezed-away strip armed a drag the user
+    // could not see, and a press on the body's pressed side did nothing at all.
+    let regions = state.click_regions.borrow();
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
+    if !on_body {
+        return false;
     }
-
-    false
+    // A control or banner painted on top of the body is not the body, even when the
+    // region it sits in also matched.
+    for region in regions.iter().rev() {
+        if matches!(region.action, ClickAction::Pill) {
+            continue;
+        }
+        if region.contains(x, y) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn handle_scroll(state: &PillState, delta: f64) {

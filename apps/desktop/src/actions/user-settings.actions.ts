@@ -347,6 +347,20 @@ export const setPillLocateGestureModifier = async (
   );
 };
 
+export const setPillBoundaryDeformation = async (
+  enabled: boolean,
+): Promise<void> => {
+  await updateUserPreferences(
+    (preferences) => {
+      preferences.pillBoundaryDeformation = enabled;
+    },
+    getIntl().formatMessage({
+      defaultMessage:
+        "Failed to save the window edge setting. Please try again.",
+    }),
+  );
+};
+
 // Saving the preference is the whole job here. The native push follows the
 // stored value in `usePushPillLoadingIndicator`, so each change is pushed once.
 export const setPillLoadingIndicator = async (

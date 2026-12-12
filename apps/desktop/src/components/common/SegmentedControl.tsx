@@ -1,6 +1,7 @@
-import { Box, Tab, Tabs } from "@mui/material";
+import { Box, Tab, Tabs, useTheme } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { SyntheticEvent, useId } from "react";
+import { accent } from "../../styles/palette";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
@@ -45,7 +46,12 @@ const activeIndicatorDarkSx = (theme: {
     boxShadow: "inset 0 1px 0 rgba(255,255,255,0.06)",
   });
 
-const tabSx = {
+const tabSx = (theme: {
+  applyStyles: (
+    scheme: "dark",
+    styles: Record<string, unknown>,
+  ) => Record<string, unknown>;
+}) => ({
   textTransform: "none",
   minHeight: "unset",
   minWidth: 0,
@@ -62,13 +68,36 @@ const tabSx = {
   "&.Mui-selected": {
     color: "text.primary",
   },
+  // MUI's own tab rule outranks the theme's single-class focus ring, so a tab
+  // reached by Tab drew nothing. The ring cannot be an outline either: the
+  // track clips its children, so an outward one survives as two crescents and
+  // an inset one hides under the selected tab's indicator. Hence a layered
+  // pseudo-element, at the specificity that wins.
+  "&:focus-visible::after": {
+    content: '""',
+    position: "absolute",
+    inset: 0,
+    borderRadius: 1.5,
+    border: "2px solid",
+    // The chrome accent, the same tint `theme.ts` gives every other focus ring.
+    // It is a literal rather than a token key because the accent is the one
+    // palette entry with an alpha and a per-scheme pair, and a token key cannot
+    // carry either. This element is also outside the theme's own focus rule, so
+    // nothing else supplies it here.
+    borderColor: `rgba(${accent.light.rgb}, 0.7)`,
+    pointerEvents: "none",
+    zIndex: 2,
+    ...theme.applyStyles("dark", {
+      borderColor: `rgba(${accent.dark.rgb}, 0.75)`,
+    }),
+  },
   "@media (hover: hover)": {
     "&:hover:not(.Mui-selected)": {
       color: "text.primary",
       bgcolor: "action.hover",
     },
   },
-};
+});
 
 export const SegmentedControl = <Value extends string>({
   value,
@@ -78,6 +107,7 @@ export const SegmentedControl = <Value extends string>({
   allowReselect = false,
   align = "start",
 }: SegmentedControlProps<Value>) => {
+  const theme = useTheme();
   const reduceMotion = useReducedMotion();
   // Scoped per control instance so multiple SegmentedControls on one page
   // don't share a layout animation.
@@ -166,7 +196,7 @@ export const SegmentedControl = <Value extends string>({
                 {activeIndicator(index === activeIndex)}
               </>
             }
-            sx={tabSx}
+            sx={tabSx(theme)}
             onClick={
               allowReselect && option.value === value && !option.disabled
                 ? () => onChange(option.value)
