@@ -14,9 +14,10 @@ import {
   replaceVoiceActivationSampleInList,
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
+  shouldPlayActivationCue,
   trimVoiceActivatedResult,
-  voiceTakeStartCue,
   trimVoiceActivationPhrases,
+  voiceTakeStartCue,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
 } from "./voice-activation.utils";
@@ -210,6 +211,15 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "这是", stopped: true });
     expect(
       trimVoiceActivationPhrases("内容开始再说", "内容 开始", "never"),
+    ).toEqual({ text: "再说", stopped: false });
+  });
+
+  it("trims a CJK phrase split by punctuation in the transcript", () => {
+    expect(
+      trimVoiceActivationPhrases("这是内容，停止", "never", "内容 停止"),
+    ).toEqual({ text: "这是", stopped: true });
+    expect(
+      trimVoiceActivationPhrases("内容，开始再说", "内容 开始", "never"),
     ).toEqual({ text: "再说", stopped: false });
   });
 
@@ -464,6 +474,22 @@ describe("trimVoiceActivatedResult", () => {
 describe("voiceTakeStartCue", () => {
   it("passes the pending cue through for a voice take", () => {
     expect(voiceTakeStartCue(true, "start")).toBe("start");
+  });
+
+  it("plays no chime for a voice start with audible feedback off", () => {
+    expect(shouldPlayActivationCue("start", "start", false)).toBe(false);
+  });
+
+  it("plays the chime for a manual start after a rejected wake", () => {
+    // The rejected wake left no cue, so the manual take is not suppressed even
+    // with audible feedback off.
+    expect(shouldPlayActivationCue("start", null, false)).toBe(true);
+    expect(shouldPlayActivationCue("start", null, true)).toBe(true);
+  });
+
+  it("plays a voice chime when audible feedback is on", () => {
+    expect(shouldPlayActivationCue("start", "start", true)).toBe(true);
+    expect(shouldPlayActivationCue("stop", "stop", undefined)).toBe(true);
   });
 
   it("drops a stale cue for a manual start so its own chime is not suppressed", () => {

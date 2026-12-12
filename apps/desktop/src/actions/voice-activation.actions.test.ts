@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const releaseLease = vi.fn();
@@ -68,8 +68,12 @@ vi.mock("../utils/user.utils", () => ({
 
 import { getAppState, setAppState } from "../store";
 import { INITIAL_VOICE_ACTIVATION_RUNTIME_STATE } from "../state/voice-activation.state";
-import { updateUserPreferences } from "./user-actions-core";
+import {
+  resetPendingVoiceSampleDeletes,
+  VOICE_SAMPLE_UNDO_MS,
+} from "../utils/pending-voice-sample-delete";
 import { runToast } from "./toast.actions";
+import { updateUserPreferences } from "./user-actions-core";
 import {
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
@@ -82,6 +86,7 @@ import {
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
   stopVoiceActivation,
+  undoVoiceActivationSampleDeletes,
 } from "./voice-activation.actions";
 
 const enabledPrefs = {
@@ -116,6 +121,12 @@ beforeEach(() => {
   mocks.warning.mockClear();
   vi.mocked(updateUserPreferences).mockReset();
   vi.mocked(runToast).mockClear();
+  resetPendingVoiceSampleDeletes();
+});
+
+afterEach(() => {
+  resetPendingVoiceSampleDeletes();
+  vi.useRealTimers();
 });
 
 describe("restoreVoiceActivation", () => {
@@ -344,7 +355,8 @@ describe("voice activation samples", () => {
     );
   });
 
-  it("removes the descriptor before deleting the file", async () => {
+  it("removes the descriptor at once and deletes the file after the undo window", async () => {
+    vi.useFakeTimers();
     const calls: string[] = [];
     setPrefs({
       voiceActivationRetainSamples: true,
@@ -362,16 +374,78 @@ describe("voice activation samples", () => {
 
     await deleteVoiceActivationSample("keep");
 
-    expect(calls).toEqual(["save", "voice_activation_delete_sample"]);
+    // The clip leaves the list before its audio goes, so Undo has something to
+    // restore and a failed save can never leave audio with no descriptor.
+    expect(calls).toEqual(["save"]);
     expect(
       (userPrefs() as { voiceActivationSamples: string })
         .voiceActivationSamples,
     ).toBe("[]");
+
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+
+    expect(calls).toEqual(["save", "voice_activation_delete_sample"]);
+  });
+
+  it("restores a removed clip while the undo window is open", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([
+        sampleRecord("first", 0),
+        sampleRecord("keep", 1),
+      ]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      update(userPrefs() as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("keep");
+    const restored = await undoVoiceActivationSampleDeletes(["keep"]);
+
+    expect(restored).toBe(true);
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved.map((entry) => entry.id)).toEqual(["first", "keep"]);
+
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      expect.anything(),
+    );
+  });
+
+  it("reports that undo failed once the window has closed", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      update(userPrefs() as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("keep");
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+
+    await expect(undoVoiceActivationSampleDeletes(["keep"])).resolves.toBe(
+      false,
+    );
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "keep" },
+    );
   });
 });
 
 describe("clearVoiceActivationSamples", () => {
-  it("deletes files before removing descriptors and keeps a clip added during the clear", async () => {
+  it("removes every descriptor in one write, keeps a clip added during the clear, and defers the files", async () => {
+    vi.useFakeTimers();
     const calls: string[] = [];
     setPrefs({
       voiceActivationRetainSamples: true,
@@ -382,15 +456,11 @@ describe("clearVoiceActivationSamples", () => {
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
-      // A clip committed while the clear runs must survive it.
+      update(userPrefs() as never);
+      // A clip committed after the clear's write must survive it.
       (
         userPrefs() as { voiceActivationSamples: string }
-      ).voiceActivationSamples = JSON.stringify([
-        sampleRecord("first", 0),
-        sampleRecord("second", 1),
-        sampleRecord("during", 2),
-      ]);
-      update(userPrefs() as never);
+      ).voiceActivationSamples = JSON.stringify([sampleRecord("during", 0)]);
       return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
@@ -398,18 +468,45 @@ describe("clearVoiceActivationSamples", () => {
       return Promise.resolve();
     });
 
-    await clearVoiceActivationSamples();
+    const removed = await clearVoiceActivationSamples();
 
-    expect(calls).toEqual([
-      "voice_activation_delete_sample",
-      "voice_activation_delete_sample",
-      "save",
-    ]);
+    expect(calls).toEqual(["save"]);
+    expect(removed).toEqual(["first", "second"]);
     const saved = JSON.parse(
       (userPrefs() as { voiceActivationSamples: string })
         .voiceActivationSamples,
     ) as Array<{ id: string }>;
     expect(saved.map((entry) => entry.id)).toEqual(["during"]);
+
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+
+    expect(
+      calls.filter((call) => call === "voice_activation_delete_sample"),
+    ).toHaveLength(2);
+  });
+
+  it("restores every cleared clip on undo", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([
+        sampleRecord("first", 0),
+        sampleRecord("second", 1),
+      ]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      update(userPrefs() as never);
+      return Promise.resolve();
+    });
+
+    const removed = await clearVoiceActivationSamples();
+    await expect(undoVoiceActivationSampleDeletes(removed)).resolves.toBe(true);
+
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved.map((entry) => entry.id)).toEqual(["first", "second"]);
   });
 });
 

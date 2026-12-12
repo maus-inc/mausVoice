@@ -111,7 +111,28 @@ pub fn warm(model: WhisperModel, model_path: &Path, language: Option<&str>) -> R
     ensure_loaded(&entry, model, model_path, language, None)
 }
 
-fn timed_tokens(result: &sherpa_onnx::OfflineRecognizerResult) -> Vec<TimedToken> {
+/// The end of one timed token. A reported duration is authoritative. Without
+/// one, the next token's start is the best estimate for a token that has a
+/// successor, and the segment end is used for the last token. Falling back to
+/// the token's own start would make the last token zero length, which places a
+/// wake boundary on the wake phrase's own audio and leaks the last wake word
+/// into the dictation.
+fn token_end(
+    start: f32,
+    duration: Option<f32>,
+    next_start: Option<f32>,
+    segment_seconds: f32,
+) -> f32 {
+    match duration {
+        Some(duration) if duration > 0.0 => start + duration,
+        _ => next_start.unwrap_or(segment_seconds.max(start)),
+    }
+}
+
+fn timed_tokens(
+    result: &sherpa_onnx::OfflineRecognizerResult,
+    segment_seconds: f32,
+) -> Vec<TimedToken> {
     let Some(starts) = result.timestamps.as_ref() else {
         return Vec::new();
     };
@@ -122,11 +143,12 @@ fn timed_tokens(result: &sherpa_onnx::OfflineRecognizerResult) -> Vec<TimedToken
         .enumerate()
         .filter_map(|(index, text)| {
             let start = *starts.get(index)?;
-            let end = durations
-                .and_then(|values| values.get(index).copied())
-                .map(|duration| start + duration)
-                .or_else(|| starts.get(index + 1).copied())
-                .unwrap_or(start);
+            let end = token_end(
+                start,
+                durations.and_then(|values| values.get(index).copied()),
+                starts.get(index + 1).copied(),
+                segment_seconds,
+            );
             Some(TimedToken {
                 text: text.clone(),
                 start,
@@ -201,7 +223,7 @@ pub fn transcribe_timed(
                 .ok_or_else(|| "SenseVoice did not return a recognition result".to_string())?;
             Ok(TimedTranscription {
                 text: result.text.trim().to_string(),
-                tokens: timed_tokens(&result),
+                tokens: timed_tokens(&result, samples_16k.len() as f32 / 16_000.0),
             })
         }
         _ => Err(format!(
@@ -553,6 +575,19 @@ fn normalize_language(language: Option<&str>) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_without_a_duration_ends_at_its_successor_or_the_segment_end() {
+        // A reported duration wins.
+        assert_eq!(token_end(1.0, Some(0.4), Some(1.9), 3.0), 1.4);
+        // No duration: the successor's start, which the silence guard absorbs.
+        assert_eq!(token_end(1.0, None, Some(1.6), 3.0), 1.6);
+        // The last token ends at the segment end, never at its own start, so a
+        // wake boundary placed here keeps the wake word out of the dictation.
+        assert_eq!(token_end(1.0, None, None, 3.0), 3.0);
+        // A zero duration is not a duration.
+        assert_eq!(token_end(1.0, Some(0.0), None, 3.0), 3.0);
+    }
 
     #[test]
     fn language_tags_are_normalized_for_canary() {

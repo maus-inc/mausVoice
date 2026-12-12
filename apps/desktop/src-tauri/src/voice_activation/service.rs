@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use crate::voice_activation::state::VaState;
+use crate::voice_activation::state::RetiredWorker;
 use crate::voice_activation::worker::WorkerHandle;
 
 /// Holds the running worker so a start replaces the previous one and a stop
@@ -48,7 +48,7 @@ impl VoiceActivationState {
     /// Stops the running worker and returns its final state, so a caller can
     /// decide whether a take still needs closing after the join. `None` means no
     /// worker was running.
-    pub fn stop(&self) -> Option<VaState> {
+    pub fn stop(&self) -> Option<RetiredWorker> {
         let worker = self.worker.lock().unwrap().take();
         worker.map(|worker| worker.stop())
     }

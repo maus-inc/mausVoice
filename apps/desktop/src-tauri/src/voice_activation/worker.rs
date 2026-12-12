@@ -17,7 +17,7 @@ use crate::voice_activation::phrase::{
 use crate::voice_activation::resample::resample_band_limited;
 use crate::voice_activation::ring::DetectionRing;
 use crate::voice_activation::state::{
-    Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
+    Effect, RetiredWorker, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
 };
 
 pub const ACTIVATION_EVENT: &str = "voice-activation://event";
@@ -139,7 +139,7 @@ pub struct WorkerHandle {
     /// The state the worker held just before `shutdown` reset it to Disabled.
     /// `stop` returns this so a disable during a take still reports the take it
     /// owned, instead of the post-reset Disabled.
-    retired: Arc<Mutex<Option<VaState>>>,
+    retired: Arc<Mutex<Option<RetiredWorker>>>,
 }
 
 impl WorkerHandle {
@@ -163,17 +163,19 @@ impl WorkerHandle {
     /// wake published during shutdown is reflected. `shutdown` captures the
     /// state it held before resetting to Disabled, so a disable during a take
     /// still reports the take it owned.
-    pub fn stop(mut self) -> VaState {
+    pub fn stop(mut self) -> RetiredWorker {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.stop_tx.send(true);
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        self.retired
-            .lock()
-            .unwrap()
-            .take()
-            .unwrap_or_else(|| *self.state.lock().unwrap())
+        self.retired.lock().unwrap().take().unwrap_or_else(|| {
+            let state = *self.state.lock().unwrap();
+            RetiredWorker {
+                state,
+                owns_take: state.owns_take(),
+            }
+        })
     }
 }
 
@@ -349,7 +351,8 @@ struct CaptureTimeline {
     guard_samples: u64,
     ring: DetectionRing,
     /// End offset (exclusive) of the last block seen, or None before the first.
-    /// A block whose offset is not this value came from a new sink.
+    /// A block that starts behind this value belongs to a reopened sink. A block
+    /// ahead of it is a forward gap left by a dropped tap block, not a new sink.
     expected_next: Option<u64>,
     /// The sink generation the current timeline was built for. A change means a
     /// rebuilt device, even when the rate and offset look continuous.
@@ -417,7 +420,7 @@ struct Worker {
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
-    retired: Arc<Mutex<Option<VaState>>>,
+    retired: Arc<Mutex<Option<RetiredWorker>>>,
     recorder: Arc<dyn crate::platform::Recorder>,
     start_phrase: String,
     stop_phrase: String,
@@ -437,6 +440,14 @@ struct Worker {
     /// "start ... stop" still stops. The generation guards a rebuilt sink and
     /// the wake boundary stops a later manual take.
     pending_stop_after_wake: Option<(u64, u64, u64)>,
+    /// The wake boundary of the take this worker started, or `None` when it owns
+    /// no take. A stop recognized from an earlier take is applied only to the
+    /// take that produced it.
+    take_origin: Option<u64>,
+    /// A successful sidecar request found the worker recoverable while a take
+    /// was still recording. Recovery waits for the release, because re-arming
+    /// then would report the detector as armed with the microphone open.
+    pending_recovery: bool,
 }
 
 impl Worker {
@@ -455,6 +466,7 @@ impl Worker {
             self.recorder.clear_wake_seed();
             self.wake_since = None;
             self.pending_stop_after_wake = None;
+            self.take_origin = None;
             self.publish(VaEvent::Decline);
         }
     }
@@ -601,8 +613,11 @@ impl Worker {
                     self.machine.state(),
                     self.machine.last_reason(),
                 ) {
-                    self.publish(VaEvent::Recover);
-                    self.publish(VaEvent::Ready);
+                    // Defer the recovery until the recorder releases. Re-arming
+                    // while a take is still recording would report the detector
+                    // as armed with the microphone open, and reconciliation only
+                    // re-emits the halt while the worker is unavailable.
+                    self.pending_recovery = true;
                 }
                 self.process_segments(&segments);
             }
@@ -615,7 +630,9 @@ impl Worker {
                 // The sidecar may have consumed the batch before the response
                 // failed, so the timeline is uncertain. Start a fresh stream and
                 // timeline rather than replay the batch or subtract its length.
-                self.session_id.clear();
+                // The abandoned session still holds that audio, so delete it
+                // best effort instead of leaving it to the idle sweeper.
+                let abandoned = std::mem::take(&mut self.session_id);
                 self.pending.clear();
                 self.maps.clear();
                 self.sidecar_samples = 0;
@@ -624,6 +641,9 @@ impl Worker {
                     self.failures.next_attempt()
                 );
                 self.record_failure();
+                if !abandoned.is_empty() {
+                    self.client.delete(&abandoned);
+                }
             }
         }
     }
@@ -633,7 +653,7 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            let pending = process_segment(
+            let effect = process_segment(
                 &self.app,
                 &self.state,
                 &mut self.machine,
@@ -647,9 +667,17 @@ impl Worker {
                 &self.stop_phrase,
                 self.timeline.guard_samples,
                 self.live_head,
+                self.take_origin,
             );
-            if let Some((stop, wake_origin)) = pending {
-                self.pending_stop_after_wake = Some((stop, self.timeline.generation, wake_origin));
+            if let Some(origin) = effect.wake_origin {
+                self.take_origin = Some(origin);
+            }
+            if let Some(stop) = effect.pending_stop {
+                // Bind the stop to the take it was detected for. A later manual
+                // take has no wake origin and must not inherit it.
+                if let Some(origin) = self.take_origin {
+                    self.pending_stop_after_wake = Some((stop, self.timeline.generation, origin));
+                }
             }
         }
     }
@@ -672,6 +700,10 @@ impl Worker {
             self.recorder.as_ref(),
             &mut self.wake_since,
         );
+        self.apply_pending_recovery();
+        if !self.machine.owns_take() {
+            self.take_origin = None;
+        }
         // A stop phrase that shared the wake's segment is applied once the take
         // is actually recording and the machine is Dictating. If the take never
         // starts, drop it so a later manual take cannot inherit the boundary.
@@ -710,6 +742,28 @@ impl Worker {
         }
     }
 
+    /// Recovers a failed worker once the recorder has released. The successful
+    /// request that cleared the failure count is remembered, because a take
+    /// still recording must keep the worker unavailable so reconciliation can
+    /// keep re-emitting the halt.
+    fn apply_pending_recovery(&mut self) {
+        if !self.pending_recovery {
+            return;
+        }
+        if self.machine.state() != VaState::Unavailable
+            || self.machine.last_reason() != Some(UnavailableReason::Worker)
+        {
+            self.pending_recovery = false;
+            return;
+        }
+        if self.recorder.is_recording() {
+            return;
+        }
+        self.pending_recovery = false;
+        self.publish(VaEvent::Recover);
+        self.publish(VaEvent::Ready);
+    }
+
     fn shutdown(&mut self) {
         // Best effort: a disable should not leave a detector and its audio
         // buffer alive in the sidecar until the idle sweeper catches it. A
@@ -722,7 +776,10 @@ impl Worker {
         // Capture the ownership before `Disable` resets the machine, so a
         // disable during a take reports the take it owned and the caller still
         // closes it.
-        *self.retired.lock().unwrap() = Some(self.machine.state());
+        *self.retired.lock().unwrap() = Some(RetiredWorker {
+            state: self.machine.state(),
+            owns_take: self.machine.owns_take(),
+        });
         self.publish(VaEvent::Disable);
     }
 }
@@ -740,7 +797,7 @@ fn run(
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
-    retired: Arc<Mutex<Option<VaState>>>,
+    retired: Arc<Mutex<Option<RetiredWorker>>>,
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
     let mut worker = Worker {
@@ -765,6 +822,8 @@ fn run(
         was_excluded: false,
         live_head: 0,
         pending_stop_after_wake: None,
+        take_origin: None,
+        pending_recovery: false,
     };
     worker.publish(VaEvent::Enable);
     worker.publish(VaEvent::Ready);
@@ -789,6 +848,15 @@ fn run(
     worker.shutdown();
 }
 
+/// What a processed segment asks the worker to do once its take is recording.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SegmentEffect {
+    /// A stop phrase to apply once the pending wake records.
+    pending_stop: Option<u64>,
+    /// The wake boundary of the take this segment started, if any.
+    wake_origin: Option<u64>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_segment<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -804,10 +872,11 @@ fn process_segment<R: tauri::Runtime>(
     stop_phrase: &str,
     guard_samples: u64,
     live_head: u64,
-) -> Option<(u64, u64)> {
+    take_origin: Option<u64>,
+) -> SegmentEffect {
     let normalized = normalize_phrase(&segment.text);
     if normalized.is_empty() {
-        return None;
+        return SegmentEffect::default();
     }
     match machine.state() {
         VaState::Armed if phrase_detected(&normalized, start_phrase) => handle_wake(
@@ -826,11 +895,28 @@ fn process_segment<R: tauri::Runtime>(
             guard_samples,
             live_head,
         ),
+        // A stop said before the recorder opened can arrive in a later segment
+        // than the wake. Retain it for the pending take instead of dropping it;
+        // it is applied only once that take is confirmed and recording.
+        VaState::WakeDetected | VaState::Starting if phrase_detected(&normalized, stop_phrase) => {
+            SegmentEffect {
+                pending_stop: stop_boundary_in_segment(
+                    segment,
+                    &normalized,
+                    stop_phrase,
+                    maps,
+                    ring,
+                    guard_samples,
+                ),
+                wake_origin: None,
+            }
+        }
         VaState::Dictating if phrase_detected(&normalized, stop_phrase) => {
             handle_stop(
                 app,
                 state,
                 machine,
+                recorder,
                 segment,
                 maps,
                 ring,
@@ -838,10 +924,11 @@ fn process_segment<R: tauri::Runtime>(
                 stop_phrase,
                 guard_samples,
                 generation,
+                take_origin,
             );
-            None
+            SegmentEffect::default()
         }
-        _ => None,
+        _ => SegmentEffect::default(),
     }
 }
 
@@ -917,17 +1004,19 @@ fn handle_wake<R: tauri::Runtime>(
     stop_phrase: &str,
     guard_samples: u64,
     live_head: u64,
-) -> Option<(u64, u64)> {
+) -> SegmentEffect {
     // A manual take that started while this request was in flight owns the
     // microphone. Acting on the stale wake would toggle the user's own take.
     if recorder.is_recording() {
-        return None;
+        return SegmentEffect::default();
     }
-    let (_, end) = phrase_span_seconds(segment, normalized, start_phrase)?;
+    let Some((_, end)) = phrase_span_seconds(segment, normalized, start_phrase) else {
+        return SegmentEffect::default();
+    };
     let phrase_end_16k = span_to_sample(segment, end);
     let Some(phrase_end_device) = map_device(phrase_end_16k, maps) else {
         log::warn!("voice activation could not map the wake boundary to the capture timeline");
-        return None;
+        return SegmentEffect::default();
     };
     let segment_end_device = map_device(segment.end_sample, maps).unwrap_or(phrase_end_device);
     // Extend the seed to the live head, not only the recognized segment, so
@@ -959,18 +1048,20 @@ fn handle_wake<R: tauri::Runtime>(
     // The machine enters Dictating only once the recorder reports a real
     // recording (see reconcile_recording), not on this emit.
     if !accepted {
-        return None;
+        return SegmentEffect::default();
     }
-    pending_stop_in_segment(
-        segment,
-        normalized,
-        stop_phrase,
-        phrase_end_device,
-        maps,
-        ring,
-        guard_samples,
-    )
-    .map(|stop| (stop, phrase_end_device))
+    SegmentEffect {
+        pending_stop: pending_stop_in_segment(
+            segment,
+            normalized,
+            stop_phrase,
+            phrase_end_device,
+            maps,
+            ring,
+            guard_samples,
+        ),
+        wake_origin: Some(phrase_end_device),
+    }
 }
 
 /// The stop boundary for a stop phrase that shares the wake's segment, or `None`
@@ -997,16 +1088,46 @@ fn pending_stop_in_segment(
     let (start, _) =
         phrase_span_seconds_after(segment, normalized, stop_phrase, min_start_seconds)?;
     let phrase_start_device = map_device(span_to_sample(segment, start), maps)?;
-    if phrase_start_device <= wake_end_device {
+    // A stop that precedes the wake is not this take's. A stop that lands on the
+    // wake boundary is kept: a synthesized token end can place it on the same
+    // sample, and the boundary then stays at the wake end rather than being
+    // dropped.
+    if phrase_start_device < wake_end_device {
         return None;
     }
-    Some(
-        if guard_window_is_silent(ring, phrase_start_device, guard_samples) {
-            keep_before(phrase_start_device, guard_samples, 0, u64::MAX)
-        } else {
-            phrase_start_device
-        },
-    )
+    Some(trimmed_stop_boundary(ring, phrase_start_device, guard_samples).max(wake_end_device))
+}
+
+/// The stop boundary for the first stop phrase in a segment, with the silence
+/// margin removed only when the window before it is silent. A dictated word can
+/// end right before a correctly timed phrase, and subtracting the margin would
+/// then cut that word, so the phrase start is the boundary in that case.
+fn stop_boundary_in_segment(
+    segment: &VoiceActivationSegment,
+    normalized: &str,
+    stop_phrase: &str,
+    maps: &[ChunkMap],
+    ring: &DetectionRing,
+    guard_samples: u64,
+) -> Option<u64> {
+    let (start, _) = phrase_span_seconds(segment, normalized, stop_phrase)?;
+    let Some(phrase_start_device) = map_device(span_to_sample(segment, start), maps) else {
+        log::warn!("voice activation could not map the stop boundary to the capture timeline");
+        return None;
+    };
+    Some(trimmed_stop_boundary(
+        ring,
+        phrase_start_device,
+        guard_samples,
+    ))
+}
+
+fn trimmed_stop_boundary(ring: &DetectionRing, phrase_start: u64, guard_samples: u64) -> u64 {
+    if guard_window_is_silent(ring, phrase_start, guard_samples) {
+        keep_before(phrase_start, guard_samples, 0, u64::MAX)
+    } else {
+        phrase_start
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1014,6 +1135,7 @@ fn handle_stop<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
+    recorder: &dyn crate::platform::Recorder,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
     ring: &DetectionRing,
@@ -1021,23 +1143,21 @@ fn handle_stop<R: tauri::Runtime>(
     stop_phrase: &str,
     guard_samples: u64,
     generation: u64,
+    take_origin: Option<u64>,
 ) {
-    let Some((start, _)) = phrase_span_seconds(segment, normalized, stop_phrase) else {
+    // A stop recognized from an earlier take must not end the take recording
+    // now. The wake boundary identifies the take the phrase belongs to, and a
+    // manual take has no wake origin at all.
+    let Some(take_origin) = take_origin else {
         return;
     };
-    let phrase_start_16k = span_to_sample(segment, start);
-    let Some(phrase_start_device) = map_device(phrase_start_16k, maps) else {
-        log::warn!("voice activation could not map the stop boundary to the capture timeline");
+    if recorder.wake_origin() != Some(take_origin) {
         return;
-    };
-    // Drop the silence margin before the phrase only when it is actually
-    // silent. A dictated word can end right before a correctly timed phrase, and
-    // subtracting the margin would then cut that word, so the phrase start is
-    // the boundary in that case.
-    let stop_boundary = if guard_window_is_silent(ring, phrase_start_device, guard_samples) {
-        keep_before(phrase_start_device, guard_samples, 0, u64::MAX)
-    } else {
-        phrase_start_device
+    }
+    let Some(stop_boundary) =
+        stop_boundary_in_segment(segment, normalized, stop_phrase, maps, ring, guard_samples)
+    else {
+        return;
     };
     let effects = reduce_event(
         state,
@@ -1180,6 +1300,17 @@ fn reconcile_recording(
             publish(app, state, machine, VaEvent::Ready);
         }
         VaState::Unavailable if recorder.is_recording() => {
+            // Only a take this activation started is halted. A manual recording
+            // that replaced it belongs to the user, and a halt event would
+            // toggle it. The recorder's wake origin is the ownership signal for
+            // the take that is active right now.
+            if recorder.wake_origin().is_none() {
+                *wake_since = None;
+                if machine.owns_take() {
+                    publish(app, state, machine, VaEvent::TakeReleased);
+                }
+                return;
+            }
             // The halt was emitted but the take is still recording, so the event
             // was lost. Re-emit it on a timer until the take releases.
             let due = wake_since.is_none_or(|since| since.elapsed() >= STOP_CONFIRM_TIMEOUT);
@@ -1192,6 +1323,13 @@ fn reconcile_recording(
                         keep_to_sample: KEEP_ALL,
                     }],
                 );
+            }
+        }
+        VaState::Unavailable => {
+            // The halted take has released, so the worker no longer owns it.
+            *wake_since = None;
+            if machine.owns_take() {
+                publish(app, state, machine, VaEvent::TakeReleased);
             }
         }
         _ => {
@@ -1640,6 +1778,7 @@ mod tests {
             "stop listening",
             0,
             16_000,
+            None,
         );
         (before, machine.state())
     }

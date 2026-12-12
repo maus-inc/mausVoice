@@ -97,6 +97,13 @@ const NON_WORD = `[^${WORD_CLASS}'-]`;
  * "foo bar" must not strip the different phrase "foo-bar" or "foo'bar".
  */
 const WORD_GAP = `[^${WORD_CLASS}'-]+`;
+/**
+ * Zero or more separators between two CJK characters or runs. Normalization
+ * turns punctuation into spaces, so a phrase written "内容 停止" must still
+ * trim a transcript that reads "内容，停止". Apostrophe and hyphen stay out for
+ * the same reason as `WORD_GAP`.
+ */
+const CJK_GAP = `[^${WORD_CLASS}'-]*`;
 /** CJK script characters, which separate words without using spaces. */
 const CJK_CLASS = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
 /**
@@ -258,10 +265,11 @@ const phrasePattern = (phrase: string): string | null => {
     return chars
       .map((character, index) => {
         if (index === 0) return escapeRegExp(character);
-        // Inside a CJK run, allow optional whitespace between characters so a
-        // spaced transcript is trimmed the same way phraseDetected accepts it.
+        // Inside a CJK run, allow separators between characters so a spaced or
+        // punctuated transcript is trimmed the same way phraseDetected accepts
+        // it.
         return isCjk(chars[index - 1]) && isCjk(character)
-          ? String.raw`\s*${escapeRegExp(character)}`
+          ? CJK_GAP + escapeRegExp(character)
           : escapeRegExp(character);
       })
       .join("");
@@ -275,7 +283,7 @@ const phrasePattern = (phrase: string): string | null => {
     const nextChars = [...words[index]];
     const gap =
       isCjk(previousChars.at(-1) ?? "") && isCjk(nextChars[0])
-        ? String.raw`\s*`
+        ? CJK_GAP
         : WORD_GAP;
     pattern += gap + encoded[index];
   }
@@ -487,3 +495,16 @@ export const voiceTakeStartCue = <T>(
   activated: boolean,
   cue: T | null,
 ): T | null => (activated ? cue : null);
+
+export type ActivationCue = "start" | "stop";
+
+/**
+ * Whether a take start or stop should play its chime. The only suppression is
+ * a voice cue with audible feedback off. A manual take carries a null cue, so a
+ * cue a rejected wake left behind cannot mute its own chime.
+ */
+export const shouldPlayActivationCue = (
+  cue: ActivationCue,
+  currentCue: ActivationCue | null,
+  audible: boolean | undefined,
+): boolean => !(currentCue === cue && audible === false);

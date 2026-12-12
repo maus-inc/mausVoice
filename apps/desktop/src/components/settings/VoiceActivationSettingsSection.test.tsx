@@ -11,6 +11,12 @@ vi.mock("react-intl", async (importOriginal) => {
   return reactIntlWithIdsModule(importOriginal);
 });
 
+vi.mock("../../actions/app.actions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../actions/app.actions")>()),
+  showErrorSnackbar: vi.fn(),
+  showSnackbar: vi.fn(),
+}));
+
 vi.mock("../../actions/voice-activation.actions", () => ({
   clearVoiceActivationSamples: vi.fn(async () => {}),
   deleteVoiceActivationSample: vi.fn(async () => {}),
@@ -33,18 +39,24 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   setVoiceActivationRetainSamples: vi.fn(async () => {}),
   setVoiceActivationSensitivity: vi.fn(async () => {}),
   setVoiceActivationVisualFeedback: vi.fn(async () => {}),
+  RESTART_FAILED_FLAG: "voiceActivationRestartFailed",
   testVoiceActivationPhrase: vi.fn(async () => ({
     detected: true,
     heard: "hey maus",
   })),
+  undoVoiceActivationSampleDeletes: vi.fn(async () => true),
 }));
 
+import { showSnackbar } from "../../actions/app.actions";
 import {
+  clearVoiceActivationSamples,
+  deleteVoiceActivationSample,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
   setVoiceActivationRetainSamples,
   setVoiceActivationVisualFeedback,
+  undoVoiceActivationSampleDeletes,
 } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
@@ -103,6 +115,7 @@ describe("VoiceActivationSettingsSection", () => {
   };
 
   beforeEach(() => {
+    vi.clearAllMocks();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -360,5 +373,106 @@ describe("VoiceActivationSettingsSection", () => {
       vi.mocked(setVoiceActivationAudibleFeedback),
       "voice_activation_audible_feedback",
     );
+  });
+
+  const openRecordingsTab = () => {
+    openDialog();
+    const tab = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ).find((node) => node.textContent === "Recordings");
+    expect(tab).not.toBeUndefined();
+    act(() => tab?.click());
+  };
+
+  const lastSnackbar = () =>
+    vi.mocked(showSnackbar).mock.calls.at(-1) as
+      [string, { action?: { label: string; onClick: () => void } }] | undefined;
+
+  it("offers undo after removing a saved recording", async () => {
+    vi.mocked(deleteVoiceActivationSample).mockResolvedValueOnce(true);
+    setPrefs({
+      voiceActivationEnabled: true,
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "clip-1",
+          kind: "start",
+          durationMs: 1200,
+          createdAt: 0,
+          detected: true,
+        },
+      ]),
+    });
+    openRecordingsTab();
+    const remove = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete start recording"]',
+    );
+    expect(remove).not.toBeNull();
+    await act(async () => {
+      remove?.click();
+    });
+    const snackbar = lastSnackbar();
+    expect(snackbar?.[0]).toBe(
+      "Recording removed. Undo available for 5 seconds.",
+    );
+    expect(snackbar?.[1].action?.label).toBe("Undo");
+    await act(async () => {
+      snackbar?.[1].action?.onClick();
+      await Promise.resolve();
+    });
+    expect(undoVoiceActivationSampleDeletes).toHaveBeenCalledWith(["clip-1"]);
+  });
+
+  it("offers one undo for a bulk removal", async () => {
+    vi.mocked(clearVoiceActivationSamples).mockResolvedValueOnce([
+      "clip-1",
+      "clip-2",
+    ]);
+    setPrefs({
+      voiceActivationEnabled: true,
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "clip-1",
+          kind: "start",
+          durationMs: 1200,
+          createdAt: 0,
+          detected: true,
+        },
+        {
+          id: "clip-2",
+          kind: "stop",
+          durationMs: 900,
+          createdAt: 0,
+          detected: true,
+        },
+      ]),
+    });
+    openRecordingsTab();
+    const deleteAll = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((node) => node.textContent?.includes("Delete all"));
+    expect(deleteAll).toBeDefined();
+    await act(async () => {
+      deleteAll?.click();
+    });
+    const confirm = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((node) => node.textContent === "Delete recordings");
+    expect(confirm).toBeDefined();
+    await act(async () => {
+      confirm?.click();
+      await Promise.resolve();
+    });
+    const snackbar = lastSnackbar();
+    expect(snackbar?.[0]).toBe(
+      "Recordings removed. Undo available for 5 seconds.",
+    );
+    await act(async () => {
+      snackbar?.[1].action?.onClick();
+      await Promise.resolve();
+    });
+    expect(undoVoiceActivationSampleDeletes).toHaveBeenCalledWith([
+      "clip-1",
+      "clip-2",
+    ]);
   });
 });

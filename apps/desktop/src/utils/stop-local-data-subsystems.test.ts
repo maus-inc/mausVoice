@@ -140,10 +140,20 @@ it("reports the voice activation error when the recording stop also fails", asyn
   const voiceFailure = new Error("voice stop failed");
   const recordingFailure = new Error("recording stop failed");
   stopVoiceActivation.mockRejectedValue(voiceFailure);
-  invoke.mockImplementation((command: string) =>
-    command === "stop_recording"
-      ? Promise.reject(recordingFailure)
-      : Promise.resolve(new ArrayBuffer(4)),
-  );
+  invoke.mockImplementation((command: string) => {
+    if (command === "stop_recording") return Promise.reject(recordingFailure);
+    // Reject the discard too. A successful discard counts as recovery, so the
+    // recording-error handler would never run and this test would pass without
+    // exercising the dual-failure path.
+    if (command === "discard_recording")
+      return Promise.reject(new Error("device held"));
+    return Promise.resolve(new ArrayBuffer(4));
+  });
   await expect(stopLocalDataSubsystems()).rejects.toBe(voiceFailure);
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "stop_recording"),
+  ).toHaveLength(1);
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "discard_recording"),
+  ).toHaveLength(1);
 });

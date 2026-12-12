@@ -28,7 +28,6 @@ import {
   isEphemeralSessionActive,
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
-import { type VoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   coerceToDictationLanguage,
   mapDictationLanguageToWhisperLanguage,
@@ -110,13 +109,6 @@ export type TranscribeAudioInput = {
   dictationLanguage?: string;
   /** Preserve the recording's filter snapshot when retrying streamed audio. */
   hallucinationFilterEnabled?: boolean;
-  /** Carried for the finalize-time phrase trim so a voice take's transcript is
-   *  trimmed once at delivery. `transcribeAudio` does not read it and never
-   *  trims phrases itself. */
-  activationOrigin?: boolean;
-  /** Phrases the voice-activated take was armed with, carried for the same
-   *  finalize-time trim. `transcribeAudio` does not read it. */
-  activationPhrases?: VoiceActivationPhrases | null;
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;

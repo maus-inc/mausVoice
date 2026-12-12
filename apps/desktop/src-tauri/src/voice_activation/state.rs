@@ -58,6 +58,18 @@ pub enum UnavailableReason {
     Shutdown,
 }
 
+/// What a stopped worker reports: the lifecycle state it held before shutdown
+/// and whether it still owned a dictation take.
+///
+/// Ownership is not a function of the state. A failure moves the worker to
+/// `Unavailable` while the recorder can still be running, and that take needs
+/// closing on disable even though no state in the lifecycle says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetiredWorker {
+    pub state: VaState,
+    pub owns_take: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VaEvent {
     Enable,
@@ -80,6 +92,10 @@ pub enum VaEvent {
     Decline,
     Failed(UnavailableReason),
     Recover,
+    /// The recorder released the take this worker started. Ownership ends
+    /// without a state change, because a failed worker can own a take while
+    /// `Unavailable`.
+    TakeReleased,
     Reset,
 }
 
@@ -119,6 +135,9 @@ pub struct VoiceActivationMachine {
     /// never reaches the recorder is re-emitted with this value, not
     /// [`KEEP_ALL`], so the audio before the phrase is kept.
     stop_boundary: Option<u64>,
+    /// True while a take this worker started may still be recording, including
+    /// through `Unavailable`. `VaState` cannot answer this on its own.
+    owns_take: bool,
 }
 
 impl VoiceActivationMachine {
@@ -130,6 +149,7 @@ impl VoiceActivationMachine {
             last_stop: None,
             last_reason: None,
             stop_boundary: None,
+            owns_take: false,
         }
     }
 
@@ -139,6 +159,12 @@ impl VoiceActivationMachine {
 
     pub fn last_reason(&self) -> Option<UnavailableReason> {
         self.last_reason
+    }
+
+    /// Whether a take this worker started may still be recording. Survives
+    /// `Unavailable`, because a halt may not have reached the recorder.
+    pub fn owns_take(&self) -> bool {
+        self.owns_take
     }
 
     pub fn set_sensitivity(&mut self, sensitivity: Sensitivity) {
@@ -174,6 +200,7 @@ impl VoiceActivationMachine {
             VaEvent::Decline => self.decline(),
             VaEvent::Failed(reason) => self.fail(reason, effects),
             VaEvent::Recover => self.recover(effects),
+            VaEvent::TakeReleased => self.owns_take = false,
         }
     }
 
@@ -183,6 +210,7 @@ impl VoiceActivationMachine {
         self.last_stop = None;
         self.last_reason = None;
         self.stop_boundary = None;
+        self.owns_take = false;
     }
 
     fn enable(&mut self) {
@@ -200,6 +228,7 @@ impl VoiceActivationMachine {
             self.last_wake = None;
             self.last_stop = None;
             self.stop_boundary = None;
+            self.owns_take = false;
         }
     }
 
@@ -209,6 +238,7 @@ impl VoiceActivationMachine {
         {
             self.last_wake = Some(now);
             self.stop_boundary = None;
+            self.owns_take = true;
             self.state = VaState::WakeDetected;
             effects.push(Effect::StartDictation {
                 keep_from_sample: phrase_end_sample,
@@ -257,6 +287,7 @@ impl VoiceActivationMachine {
         ) {
             self.state = VaState::Armed;
             self.stop_boundary = None;
+            self.owns_take = false;
         }
     }
 
@@ -269,6 +300,7 @@ impl VoiceActivationMachine {
         ) {
             self.state = VaState::Armed;
             self.stop_boundary = None;
+            self.owns_take = false;
         }
     }
 
@@ -347,9 +379,9 @@ mod tests {
         assert_eq!(machine.state(), VaState::Dictating);
         let effects = machine.reduce(VaEvent::Decline, now);
         assert_eq!(machine.state(), VaState::Armed);
-        assert!(!effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::StopDictation { .. })));
+        // Only the status change. A halt would also stop the renderer's take,
+        // which is the failure this test exists to catch.
+        assert_eq!(effects, vec![Effect::StatusChanged]);
     }
 
     #[test]
@@ -530,6 +562,66 @@ mod tests {
         // phrase. The worker must re-arm, not stick in Unavailable.
         machine.reduce(VaEvent::Finalised, now);
         assert_eq!(machine.state(), VaState::Armed);
+    }
+
+    #[test]
+    fn a_take_stays_owned_through_a_stop_timeout() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        machine.reduce(
+            VaEvent::StopDetected {
+                phrase_start_sample: 3_200,
+            },
+            now,
+        );
+        assert!(machine.owns_take());
+        machine.reduce(VaEvent::Failed(UnavailableReason::StopTimeout), now);
+        assert_eq!(machine.state(), VaState::Unavailable);
+        // The take may still be recording, so a disable must still close it.
+        assert!(machine.owns_take());
+    }
+
+    #[test]
+    fn a_released_take_ends_ownership_without_a_state_change() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
+        assert_eq!(machine.state(), VaState::Unavailable);
+        assert!(machine.owns_take());
+        let effects = machine.reduce(VaEvent::TakeReleased, now);
+        assert!(effects.is_empty(), "ownership is not a status change");
+        assert!(!machine.owns_take());
+        assert_eq!(machine.state(), VaState::Unavailable);
+    }
+
+    #[test]
+    fn arming_again_ends_ownership() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Failed(UnavailableReason::StopTimeout), now);
+        machine.reduce(VaEvent::Recover, now);
+        machine.reduce(VaEvent::Ready, now);
+        assert_eq!(machine.state(), VaState::Armed);
+        assert!(!machine.owns_take());
     }
 
     #[test]

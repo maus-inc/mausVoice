@@ -220,7 +220,9 @@ import { withTimeout } from "../../utils/timeout.utils";
 import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  shouldPlayActivationCue,
   trimVoiceActivatedResult,
+  type ActivationCue,
   type VoiceActivationPhrases,
   voiceTakeStartCue,
 } from "../../utils/voice-activation.utils";
@@ -249,18 +251,15 @@ const reportConversationOpenFailure = (error: unknown): void => {
   );
 };
 
-type ActivationCue = "start" | "stop";
-
 const playActivationCue = (
   cue: ActivationCue,
   currentCue: ActivationCue | null,
   audible: boolean | undefined,
 ): void => {
-  if (currentCue !== cue || audible !== false) {
-    tryPlayAudioChime(
-      cue === "start" ? "start_recording_clip" : "stop_recording_clip",
-    );
-  }
+  if (!shouldPlayActivationCue(cue, currentCue, audible)) return;
+  tryPlayAudioChime(
+    cue === "start" ? "start_recording_clip" : "stop_recording_clip",
+  );
 };
 
 const currentAudibleFeedback = (): boolean | undefined =>
@@ -307,6 +306,8 @@ type VoiceActivationController = Pick<
 
 type VoiceTakeRefs = {
   origin: { current: boolean };
+  /** True while the take that is recording now was started by a wake phrase. */
+  takeActivated: { current: boolean };
   keepFromSample: { current: number | null };
   /** Set when an accepted voice stop closed this take, so its phrase is trimmed. */
   stopCommand: { current: boolean };
@@ -386,6 +387,10 @@ const endVoiceTake = (
   // stop phrase. A safety halt that stops the take because the worker is
   // retiring leaves the phrase as spoken words.
   voiceRefs.stopCommand.current = payload.accepted === true;
+  // A halt from a worker that no longer owns a take must not cut a manual
+  // recording. The ref is set by every take start, so it names the take that is
+  // active now, and a manual take sets it false.
+  if (!voiceRefs.takeActivated.current) return;
   if (controllerRef.current?.isActive) controllerRef.current?.toggle();
 };
 
@@ -2004,6 +2009,7 @@ export const DictationSideEffects = () => {
   const voiceTakeRefs = useMemo(
     () => ({
       origin: voiceOriginRef,
+      takeActivated: takeVoiceActivatedRef,
       keepFromSample: voiceKeepFromSampleRef,
       stopCommand: voiceStopCommandRef,
     }),
@@ -3637,6 +3643,14 @@ export const DictationSideEffects = () => {
       }
       getLogger().error(`Failed to start recording: ${error}`);
 
+      // A voice take that failed before capture began must release the wake.
+      // Otherwise the worker waits out its start timeout, reports unavailable,
+      // and blocks every later hands-free start.
+      if (takeVoiceActivatedRef.current) {
+        takeVoiceActivatedRef.current = false;
+        declineWake();
+      }
+
       activeSession?.cleanup();
       if (sessionRef.current === activeSession) {
         sessionRef.current = null;
@@ -3842,6 +3856,12 @@ export const DictationSideEffects = () => {
             },
             true,
           );
+          // A refused voice start never began capture, so the wake must be
+          // released or the worker sits in `WakeDetected` until it times out.
+          if (voiceActivated) {
+            takeVoiceActivatedRef.current = false;
+            declineWake();
+          }
           return;
         }
 
@@ -3877,7 +3897,6 @@ export const DictationSideEffects = () => {
           transcriptPrefs,
           getChunkAdmission,
           voiceActivated,
-          activationPhrases,
         );
         activeSession = session;
         getLogger().info(

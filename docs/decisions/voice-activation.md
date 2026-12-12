@@ -157,8 +157,6 @@ The settings surface was revised because the first version felt like a prototype
 
 ## 2026-12-01: Audio boundary and disable behaviour
 
-CodeAnt found four gaps in the voice activation path. Two are fixed here.
-
 - The warm seed is trimmed before the chunk callback receives it. The
   previous code drained the seed from the recording buffer after
   `start_recording` had queued it, so a streaming consumer could receive
@@ -172,23 +170,12 @@ CodeAnt found four gaps in the voice activation path. Two are fixed here.
   detect the stop phrase. The renderer already handles the event, so no
   renderer change was needed.
 
-Still open. Audio spoken after the start phrase and before the recorder
-starts is only retained by the warm pre-roll, which defaults to 0.5s. A
-slow sidecar transcription can outlast it. The correct fix is to hand the
-worker's detected segment to the recorder as a seed. Widening the shared
-pre-roll would prepend more audio to every manual press, so it is not the
-fix. That change needs a protocol field, a recorder seed override, and a
-test that drives a same-breath phrase through the worker.
+Two limits were open at this point and are settled further down. Audio spoken
+between the start phrase and the recorder start is now seeded from the worker's
+detected segment, in the same-breath section below. Live chunks captured after
+the stop phrase stay forwarded, in the stop-phrase-in-live-chunks section below.
 
-Also still open. Live chunks captured after the stop phrase are forwarded
-to a streaming consumer before the seal applies the boundary. The final
-transcript is trimmed in TypeScript, so the text is correct, but the audio
-consumer can see the phrase. Buffering chunks until the stop boundary
-would add latency to every streaming take and needs a separate design.
-
-## 2026-12-01: same-breath handoff, cloud trimming, and the open tradeoffs
-
-The open items from the previous entry are resolved or recorded.
+## 2026-12-01: same-breath handoff and cloud trimming
 
 ### Same-breath audio (#430)
 
@@ -264,7 +251,7 @@ the app data directory and the preferences store holds only a descriptor with
 
 ## 2026-12-03: cold start seed and cancellable disable
 
-Two review warnings on #422 are fixed at the root instead of recorded as
+Two defects in the first cut are fixed at the root rather than recorded as
 trade-offs.
 
 - The cold path uses the wake seed. `adopt_warm_stream` used to take the seed
@@ -368,19 +355,9 @@ Engine choices and why:
   need an AccessKey. openWakeWord is still rejected because custom words need
   model training and the runtime is Python.
 
-Verification in this change:
-
-- `phrase_span_tokens` tests cover word tokens, subword pieces, and a phrase
-  that appears inside a longer word.
-- `DetectionRing` tests cover cross-block slices, eviction, and partial eviction
-  that must keep the absolute offset.
-- `map_device` tests cover a sample inside a chunk, the end of the last chunk,
-  multiple chunks, an empty map, and pruning.
-- The sidecar `Sensitivity` tests cover the ordering and the kebab-case wire
-  format. The `sha256_hex` test pins the digest helper.
-- `cargo check` passes for `packages/rust_transcription`.
-- Hardware validation is still pending: false accept and false reject rates,
-  latency, CPU while armed, accented English, and the Windows and macOS paths.
+Hardware validation remains outstanding. False accept and false reject rates,
+latency, CPU while armed, accented English, and the Windows and macOS paths are
+not measured yet, and no measurement substitutes for them.
 
 ## 2026-12-10: adversarial review of the wake and stop path
 

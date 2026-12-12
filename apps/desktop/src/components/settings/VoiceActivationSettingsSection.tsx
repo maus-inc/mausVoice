@@ -36,7 +36,10 @@ import type { SystemStyleObject } from "@mui/system";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
+import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
+import { VOICE_SAMPLE_UNDO_MS } from "../../utils/pending-voice-sample-delete";
 import {
+  RESTART_FAILED_FLAG,
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
   getVoiceActivationModelStatus,
@@ -53,6 +56,7 @@ import {
   setVoiceActivationSensitivity,
   setVoiceActivationVisualFeedback,
   testVoiceActivationPhrase,
+  undoVoiceActivationSampleDeletes,
 } from "../../actions/voice-activation.actions";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
@@ -962,6 +966,52 @@ const SavedRecordingRow = ({
   );
 };
 
+/**
+ * Offers Undo for a clip removal. The descriptor is already gone, so the action
+ * restores it from the descriptor the deferred delete is holding.
+ */
+const showSamplesRemovedToast = (
+  intl: IntlShape,
+  ids: readonly string[],
+): void => {
+  if (ids.length === 0) return;
+  const expiresAt = Date.now() + VOICE_SAMPLE_UNDO_MS;
+  const seconds = VOICE_SAMPLE_UNDO_MS / 1000;
+  showSnackbar(
+    ids.length === 1
+      ? intl.formatMessage(
+          {
+            defaultMessage:
+              "Recording removed. Undo available for {seconds, plural, one {# second} other {# seconds}}.",
+          },
+          { seconds },
+        )
+      : intl.formatMessage(
+          {
+            defaultMessage:
+              "Recordings removed. Undo available for {seconds, plural, one {# second} other {# seconds}}.",
+          },
+          { seconds },
+        ),
+    {
+      mode: "success",
+      duration: VOICE_SAMPLE_UNDO_MS,
+      action: {
+        label: intl.formatMessage({ defaultMessage: "Undo" }),
+        expiresAt,
+        onClick: () => {
+          void undoVoiceActivationSampleDeletes(ids).then((restored) => {
+            if (restored) return;
+            showErrorSnackbar(
+              intl.formatMessage({ defaultMessage: "Unable to undo delete." }),
+            );
+          });
+        },
+      },
+    },
+  );
+};
+
 /** Replays and deletes the clips saved by testing while retention is on. */
 const SavedRecordings = ({
   samples,
@@ -972,6 +1022,7 @@ const SavedRecordings = ({
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [replacingId, setReplacingId] = useState<string | null>(null);
+  const intl = useIntl();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
   const playTokenRef = useRef(0);
@@ -1011,7 +1062,8 @@ const SavedRecordings = ({
 
   const remove = async (id: string) => {
     try {
-      await deleteVoiceActivationSample(id);
+      const removed = await deleteVoiceActivationSample(id);
+      if (removed) showSamplesRemovedToast(intl, [id]);
     } catch (cause) {
       report(errorText(cause), true);
     }
@@ -1391,6 +1443,7 @@ const SavedRecordingsSection = ({
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState(false);
+  const intl = useIntl();
   return (
     <Box sx={dialogCardSx}>
       <SettingToggleRow
@@ -1436,7 +1489,7 @@ const SavedRecordingsSection = ({
           role="alert"
           sx={{ px: 2, pb: 1 }}
         >
-          <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
+          <FormattedMessage defaultMessage="Could not remove the recordings. Try again." />
         </Typography>
       ) : null}
       <ConfirmDialog
@@ -1454,7 +1507,9 @@ const SavedRecordingsSection = ({
           setClearError(false);
           const clearing = clearVoiceActivationSamples();
           logOnRejection(clearing, "settings: clear voice activation samples");
-          void clearing.catch(() => setClearError(true));
+          void clearing
+            .then((removed) => showSamplesRemovedToast(intl, removed))
+            .catch(() => setClearError(true));
         }}
         confirmLabel={<FormattedMessage defaultMessage="Delete recordings" />}
       />
@@ -1507,6 +1562,12 @@ const PhraseFooter = ({
 
 type VoiceActivationSensitivityValue = (typeof SENSITIVITIES)[number];
 
+/** A phrase write reports a rolled-back restart as a marked error, so the
+ *  dialog can show its message instead of a generic save failure. */
+const isRestartFailure = (cause: unknown): cause is Error =>
+  cause instanceof Error &&
+  (cause as Error & Record<string, unknown>)[RESTART_FAILED_FLAG] === true;
+
 const persistPhrase = (
   save: () => Promise<void>,
   setSaveError: (value: string | null) => void,
@@ -1517,7 +1578,9 @@ const persistPhrase = (
     getLogger().warning(
       `voice activation phrase save failed: ${errorText(cause)}`,
     );
-    setSaveError(failureMessage);
+    // A restart failure means the preference was written, so report the restart
+    // message rather than a save failure the user cannot act on.
+    setSaveError(isRestartFailure(cause) ? cause.message : failureMessage);
   });
 };
 

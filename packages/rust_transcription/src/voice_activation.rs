@@ -143,6 +143,9 @@ pub struct VoiceActivationSession {
     vad_offset: u64,
     /// Samples fed since the current segment began, used to bound its length.
     samples_since_flush: u64,
+    /// Set by DELETE. A batch queued behind the session lock then returns
+    /// without running the recogniser for a stream nobody will read.
+    cancelled: bool,
 }
 
 impl VoiceActivationSession {
@@ -179,12 +182,14 @@ impl VoiceActivationSession {
             fed_samples: 0,
             vad_offset: 0,
             samples_since_flush: 0,
+            cancelled: false,
         })
     }
 
     /// Feed 16 kHz mono samples and return every speech segment the detector
     /// closed while consuming them.
     pub fn append(&mut self, samples: &[f32]) -> Result<Vec<VoiceActivationSegment>, String> {
+        ensure_live(self.cancelled)?;
         if samples.is_empty() {
             return Ok(Vec::new());
         }
@@ -256,6 +261,7 @@ impl VoiceActivationSession {
 
     /// Flush any trailing speech and return the remaining segments.
     pub fn finalize(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
+        ensure_live(self.cancelled)?;
         self.vad.flush();
         self.last_activity = Instant::now();
         self.drain_segments()
@@ -316,9 +322,25 @@ impl VoiceActivationSession {
         }
     }
 
+    /// Marks the session deleted. A batch already queued behind the session
+    /// lock then returns without running the recogniser, so a stream the
+    /// desktop abandoned after a failed append costs nothing further.
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
     fn is_stale(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.last_activity) >= SESSION_IDLE_TTL
     }
+}
+
+const CANCELLED_SESSION: &str = "voice activation session was deleted";
+
+fn ensure_live(cancelled: bool) -> Result<(), String> {
+    if cancelled {
+        return Err(CANCELLED_SESSION.to_string());
+    }
+    Ok(())
 }
 
 fn build_detector(profile: VadProfile, vad_model: &Path) -> Result<VoiceActivityDetector, String> {
@@ -526,7 +548,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{sha256_hex, should_skip_silent_segment, Sensitivity};
+    use super::{
+        ensure_live, sha256_hex, should_skip_silent_segment, Sensitivity, CANCELLED_SESSION,
+    };
+
+    #[test]
+    fn a_cancelled_session_refuses_further_work() {
+        assert!(ensure_live(false).is_ok());
+        assert_eq!(ensure_live(true), Err(CANCELLED_SESSION.to_string()));
+    }
 
     #[test]
     fn sensitivity_defaults_to_balanced() {

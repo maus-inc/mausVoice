@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -3638,7 +3638,7 @@ pub async fn clear_local_data(
     warm.set_audio_tap(None);
     let activation_final = voice_activation.stop();
     warm.clear_wake_seed();
-    if activation_final.is_some_and(|state| state.owns_take()) {
+    if activation_final.is_some_and(|worker| worker.owns_take) {
         crate::voice_activation::worker::emit_stop(&app);
     }
     warm.warm_close();
@@ -13323,7 +13323,7 @@ pub async fn voice_activation_stop(
         // gone.
         let final_state = service.stop();
         warm.clear_wake_seed();
-        if final_state.is_some_and(|state| state.owns_take()) {
+        if final_state.is_some_and(|worker| worker.owns_take) {
             crate::voice_activation::worker::emit_stop(&app);
         }
         Ok(())
@@ -13540,6 +13540,34 @@ fn sample_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     Ok(sample_dir(app)?.join(format!("{id}.wav")))
 }
 
+/// Opens a stored sample through a held directory handle with no symlink
+/// following, so the type and size checked here describe the bytes that are
+/// read. Reading the path directly would open it a second time and could return
+/// a different or larger file.
+fn open_sample_file(app: &AppHandle, id: &str) -> Result<std::fs::File, String> {
+    if !crate::voice_activation::sample::is_safe_id(id) {
+        return Err("invalid sample id".to_owned());
+    }
+    let dir_path = sample_dir(app)?;
+    let dir = Dir::open_ambient_dir(&dir_path, cap_std::ambient_authority())
+        .map_err(|error| format!("failed to open the samples directory: {error}"))?;
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = dir
+        .open_with(format!("{id}.wav"), &options)
+        .map_err(|error| format!("failed to read the sample: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("failed to read the sample: {error}"))?;
+    if !metadata.is_file() {
+        return Err("the sample is not a regular file".to_owned());
+    }
+    if metadata.len() > MAX_VOICE_ACTIVATION_SAMPLE_BYTES {
+        return Err("the sample is too large".to_owned());
+    }
+    Ok(file.into_std())
+}
+
 fn write_sample_file(app: &AppHandle, id: &str, bytes: &[u8]) -> Result<(), String> {
     let path = sample_path(app, id)?;
     if let Some(parent) = path.parent() {
@@ -13683,19 +13711,17 @@ pub async fn voice_activation_record_sample(
 #[tauri::command]
 #[specta::specta]
 pub fn voice_activation_sample_audio(app: AppHandle, id: String) -> Result<Vec<u8>, String> {
-    let path = sample_path(&app, &id)?;
-    // Reject a symlink or non-regular entry and cap the size, so a planted link
-    // or an oversized file cannot make this command read outside the samples
-    // directory or allocate without bound.
-    let metadata = std::fs::symlink_metadata(&path)
+    let file = open_sample_file(&app, &id)?;
+    // Read through a cap of one byte past the limit, so a file that grows after
+    // the metadata check cannot make this command allocate without bound.
+    let mut bytes = Vec::new();
+    file.take(MAX_VOICE_ACTIVATION_SAMPLE_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("failed to read the sample: {error}"))?;
-    if !metadata.file_type().is_file() {
-        return Err("the sample is not a regular file".to_owned());
-    }
-    if metadata.len() > MAX_VOICE_ACTIVATION_SAMPLE_BYTES {
+    if bytes.len() as u64 > MAX_VOICE_ACTIVATION_SAMPLE_BYTES {
         return Err("the sample is too large".to_owned());
     }
-    std::fs::read(&path).map_err(|error| format!("failed to read the sample: {error}"))
+    Ok(bytes)
 }
 
 #[tauri::command]

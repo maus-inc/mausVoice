@@ -12,6 +12,11 @@ import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import {
+  cancelVoiceSampleDelete,
+  type PendingVoiceSampleDelete,
+  scheduleVoiceSampleDelete,
+} from "../utils/pending-voice-sample-delete";
+import {
   getMyUserPreferences,
   loadMyEffectiveDictationLanguage,
 } from "../utils/user.utils";
@@ -131,8 +136,8 @@ const rollbackVoiceActivation = async (): Promise<void> => {
  * Skip when the new phrases are invalid so a bad edit does not stop a working
  * worker.
  */
-const restartVoiceActivationNow = async (): Promise<void> => {
-  if (!resolveActivationConfig()) return;
+const restartVoiceActivationNow = async (): Promise<boolean> => {
+  if (!resolveActivationConfig()) return true;
   await stopVoiceActivation();
   const started = await startVoiceActivation(true);
   if (!started) {
@@ -144,6 +149,7 @@ const restartVoiceActivationNow = async (): Promise<void> => {
       "Voice activation could not restart after a settings change.",
     );
   }
+  return started;
 };
 
 /**
@@ -153,11 +159,38 @@ const restartVoiceActivationNow = async (): Promise<void> => {
  * never turned off. Each restart reads the saved phrases when it runs, so the
  * last queued restart arms the newest pair.
  */
-export const restartVoiceActivationIfEnabled = (): Promise<void> => {
+export const restartVoiceActivationIfEnabled = (): Promise<boolean> => {
   const chain = runtimeState().restartChain ?? Promise.resolve();
   const run = chain.then(restartVoiceActivationNow);
-  updateRuntimeState({ restartChain: run.catch(() => undefined) });
+  updateRuntimeState({
+    restartChain: run.then(() => undefined).catch(() => undefined),
+  });
   return run;
+};
+
+/** Marks the error a phrase write throws when the restart rolled activation
+ *  back. The preference itself was written, so a caller reports the restart
+ *  message instead of a save failure. A plain marker keeps the check working
+ *  through a mocked actions module. */
+export const RESTART_FAILED_FLAG = "voiceActivationRestartFailed";
+
+/**
+ * Applies a phrase write and reports a restart that rolled activation back, so
+ * the dialog shows a restart error instead of the disabled checklist with no
+ * explanation. The preference itself was written, so the message names the
+ * restart, not the save.
+ */
+const restartOrThrow = async (): Promise<void> => {
+  if (await restartVoiceActivationIfEnabled()) return;
+  throw Object.assign(
+    new Error(
+      getIntl().formatMessage({
+        defaultMessage:
+          "Voice activation could not restart with the new phrases. Check the microphone and try again.",
+      }),
+    ),
+    { [RESTART_FAILED_FLAG]: true },
+  );
 };
 
 /**
@@ -255,7 +288,7 @@ export const setVoiceActivationPhrases = async (
     preferences.voiceActivationStartPhrase = nextStart;
     preferences.voiceActivationStopPhrase = nextStop;
   }, saveError());
-  if (!rejected) await restartVoiceActivationIfEnabled();
+  if (!rejected) await restartOrThrow();
 };
 
 /**
@@ -269,7 +302,7 @@ export const resetVoiceActivationPhrases = async (): Promise<void> => {
     preferences.voiceActivationStopPhrase =
       DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
   }, saveError());
-  await restartVoiceActivationIfEnabled();
+  await restartOrThrow();
 };
 
 export const setVoiceActivationSensitivity = async (
@@ -669,26 +702,70 @@ export const recordVoiceActivationSample = async (
   return recorded;
 };
 
+/**
+ * Removes a clip's descriptor at once and defers its WAV deletion to the undo
+ * window. Deleting the file immediately, as this used to, left nothing to
+ * restore and the design requires destructive actions to ship Undo.
+ */
 export const deleteVoiceActivationSample = async (
   id: string,
-): Promise<void> => {
+): Promise<boolean> => {
+  const removed: PendingVoiceSampleDelete[] = [];
   // Remove the descriptor before the file, so a failed save leaves both in
   // place instead of a descriptor that points at a deleted clip.
   await updateUserPreferences((preferences) => {
     const samples = parseVoiceActivationSamples(
       preferences.voiceActivationSamples,
     );
+    const index = samples.findIndex((sample) => sample.id === id);
+    if (index < 0) return false;
+    removed.push({ sample: samples[index], index });
     preferences.voiceActivationSamples = serializeVoiceActivationSamples(
       samples.filter((sample) => sample.id !== id),
     );
   }, saveError());
-  await getVoiceActivationRepo()
-    .deleteSample(id)
-    .catch((error) => {
-      getLogger().warning(
-        `Failed to delete a voice activation sample file: ${error}`,
+  for (const entry of removed) scheduleVoiceSampleDelete(entry);
+  return removed.length > 0;
+};
+
+/**
+ * Restores the descriptors a delete or clear removed while their files are
+ * still on disk. Returns false when the window closed first, so the caller can
+ * tell the user the clip is gone.
+ */
+export const undoVoiceActivationSampleDeletes = async (
+  ids: readonly string[],
+): Promise<boolean> => {
+  const restored: PendingVoiceSampleDelete[] = [];
+  for (const id of ids) {
+    const pending = cancelVoiceSampleDelete(id);
+    if (pending) restored.push(pending);
+  }
+  if (restored.length === 0) return false;
+  try {
+    await updateUserPreferences((preferences) => {
+      const current = parseVoiceActivationSamples(
+        preferences.voiceActivationSamples,
       );
-    });
+      let next = current;
+      for (const { sample, index } of restored) {
+        if (next.some((entry) => entry.id === sample.id)) continue;
+        const at = Math.min(index, next.length);
+        next = [...next.slice(0, at), sample, ...next.slice(at)];
+      }
+      preferences.voiceActivationSamples =
+        serializeVoiceActivationSamples(next);
+    }, saveError());
+    return true;
+  } catch (error) {
+    // The descriptors are back out of the list, so the audio must not outlive
+    // them. Rescheduling keeps the file on the normal delete path.
+    for (const entry of restored) scheduleVoiceSampleDelete(entry);
+    getLogger().warning(
+      `Failed to restore a removed voice activation sample: ${error}`,
+    );
+    return false;
+  }
 };
 
 /**
@@ -755,47 +832,24 @@ export const retagVoiceActivationSamples = async (
  * write. Deleting each clip through `deleteVoiceActivationSample` in parallel
  * would race on the same list, so one write owns the clear.
  */
-export const clearVoiceActivationSamples = async (): Promise<void> => {
-  const samples = parseVoiceActivationSamples(
-    voiceActivationPreferences()?.voiceActivationSamples,
-  );
-  if (samples.length === 0) return;
-  const snapshotIds = new Set(samples.map((sample) => sample.id));
-  // Two stores hold this data, the WAV files and the descriptors in
-  // preferences, and no transaction spans them. Delete the files first so a
-  // failed preference save can never leave audio on disk with no descriptor
-  // pointing at it. A file that fails to delete keeps its descriptor, so the
-  // clip stays visible and a retry removes it. If the preference save itself
-  // fails, the descriptors remain but their files are gone; that save error is
-  // surfaced to the user and a retry drops the descriptors, which is the
-  // smaller, self-healing cost compared with leaving orphan audio behind.
-  const results = await Promise.allSettled(
-    samples.map((sample) => getVoiceActivationRepo().deleteSample(sample.id)),
-  );
-  const failedIds = new Set(
-    samples
-      .filter((_, index) => results[index].status === "rejected")
-      .map((sample) => sample.id),
-  );
+/**
+ * Clears every clip in one preference write and defers each WAV deletion to the
+ * undo window. The single write keeps a clip recorded during the clear, because
+ * that clip's own write lands after this one. Returns the removed ids so the
+ * caller can offer Undo.
+ */
+export const clearVoiceActivationSamples = async (): Promise<string[]> => {
+  const removed: PendingVoiceSampleDelete[] = [];
   await updateUserPreferences((preferences) => {
-    const current = parseVoiceActivationSamples(
+    const samples = parseVoiceActivationSamples(
       preferences.voiceActivationSamples,
     );
-    // Keep clips that failed to delete and clips recorded after the snapshot,
-    // so a clear that races a new recording does not drop its descriptor.
-    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
-      current.filter(
-        (sample) => !snapshotIds.has(sample.id) || failedIds.has(sample.id),
-      ),
-    );
+    if (samples.length === 0) return false;
+    samples.forEach((sample, index) => removed.push({ sample, index }));
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples([]);
   }, saveError());
-  if (failedIds.size > 0) {
-    throw new Error(
-      getIntl().formatMessage({
-        defaultMessage: "Could not delete every recording. Try again.",
-      }),
-    );
-  }
+  for (const entry of removed) scheduleVoiceSampleDelete(entry);
+  return removed.map((entry) => entry.sample.id);
 };
 
 export const loadVoiceActivationSampleAudio = async (
@@ -806,9 +860,12 @@ export const loadVoiceActivationSampleAudio = async (
 };
 
 export const stopVoiceActivation = async (): Promise<void> => {
-  releaseActivationLease();
-  updateRuntimeState({ sidecarUrl: null });
+  // Keep the lease until native teardown is confirmed. A rejected stop can
+  // leave the worker armed, and releasing first would let the idle sweeper
+  // dispose the sidecar it is still posting to.
   await getVoiceActivationRepo().stop();
+  updateRuntimeState({ sidecarUrl: null });
+  releaseActivationLease();
 };
 
 /**

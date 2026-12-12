@@ -1353,6 +1353,26 @@ mod cpal_impl {
         device_label: Option<String>,
     }
 
+    /// The label of the stream that produced `generation`, from the active
+    /// recording first and the warm stream second. No match means no label, and
+    /// the seed is then dropped by a cold reopen rather than carried across
+    /// devices.
+    fn seed_label_for_generation(
+        active: Option<(u64, Option<String>)>,
+        warm: Option<(u64, Option<String>)>,
+        generation: u64,
+    ) -> Option<String> {
+        if let Some((active_generation, label)) = active {
+            if active_generation == generation {
+                return label;
+            }
+        }
+        match warm {
+            Some((warm_generation, label)) if warm_generation == generation => label,
+            _ => None,
+        }
+    }
+
     pub struct LocalRecordingManager {
         inner: Mutex<Option<ActiveRecording>>,
         preferred_input_name: Arc<Mutex<Option<String>>>,
@@ -1790,7 +1810,7 @@ mod cpal_impl {
                 sample_rate,
                 generation,
                 samples,
-                self.current_capture_label(),
+                self.capture_label_for_generation(generation),
             );
         }
 
@@ -1813,22 +1833,29 @@ mod cpal_impl {
             }
         }
 
-        /// The device the current capture stream belongs to. A seed is only
-        /// meaningful on the device that produced it, so a cold reopen compares
-        /// this label before prepending the audio.
-        fn current_capture_label(&self) -> Option<String> {
+        /// The device label of the sink that produced `generation`.
+        ///
+        /// The seed must carry the label of the stream it came from. The
+        /// detection ring is rebuilt only after the worker ingests a block from
+        /// a new stream, so the label read at store time can already belong to a
+        /// different device. A generation with no live stream yields no label,
+        /// and a cold reopen then drops the seed instead of prepending another
+        /// device's audio.
+        fn capture_label_for_generation(&self, generation: u64) -> Option<String> {
             let active = self.inner.lock().ok().and_then(|guard| {
+                guard.as_ref().and_then(|recording| {
+                    recording
+                        .sink
+                        .as_ref()
+                        .map(|sink| (sink.generation(), Some(recording.device_label.clone())))
+                })
+            });
+            let warm = self.warm.lock().ok().and_then(|guard| {
                 guard
                     .as_ref()
-                    .map(|recording| recording.device_label.clone())
+                    .map(|warm| (warm.sink.generation(), Some(warm.device_label.clone())))
             });
-            if active.is_some() {
-                return active;
-            }
-            self.warm
-                .lock()
-                .ok()
-                .and_then(|guard| guard.as_ref().map(|warm| warm.device_label.clone()))
+            seed_label_for_generation(active, warm, generation)
         }
 
         fn clear_wake_seed(&self) {
@@ -5139,10 +5166,10 @@ mod cpal_impl {
             cached_device_rejection, captured_duration, device_matches_preferred,
             disambiguated_label, drain_late_fault, elapsed_gap_is_suspicious,
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
-            seal_capture_audio, seed_only_capture, try_hosts, warm_ring, ActiveRecording,
-            CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll, RecorderActivity,
-            RecordingError, SinkMode, StreamSink, STALE_WARM_SILENCE, WARM_FOREVER_MS,
-            WARM_READY_GRACE,
+            seal_capture_audio, seed_label_for_generation, seed_only_capture, try_hosts, warm_ring,
+            ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll,
+            RecorderActivity, RecordingError, SinkMode, StreamSink, STALE_WARM_SILENCE,
+            WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
         use crate::voice_activation::boundary::KEEP_ALL;
@@ -6879,6 +6906,50 @@ mod cpal_impl {
                 LocalRecordingManager::finite_linger(manager.linger_millis()),
                 Some(Duration::from_millis(5_000))
             );
+        }
+
+        #[test]
+        fn a_seed_takes_the_label_of_the_stream_that_produced_it() {
+            // The active recording is generation 8 and the seed came from the
+            // warm stream at generation 7, so the seed keeps the warm device's
+            // label instead of the new recording's.
+            assert_eq!(
+                seed_label_for_generation(
+                    Some((8, Some("Built-in Microphone".to_owned()))),
+                    Some((7, Some("USB Microphone".to_owned()))),
+                    7,
+                ),
+                Some("USB Microphone".to_owned())
+            );
+            // The active recording matches, so it wins over the warm stream.
+            assert_eq!(
+                seed_label_for_generation(
+                    Some((7, Some("USB Microphone".to_owned()))),
+                    Some((7, Some("Built-in Microphone".to_owned()))),
+                    7,
+                ),
+                Some("USB Microphone".to_owned())
+            );
+            // No live stream has the seed's generation, so there is no label and
+            // a cold reopen drops the seed instead of prepending it.
+            assert_eq!(
+                seed_label_for_generation(
+                    Some((8, Some("Built-in Microphone".to_owned()))),
+                    None,
+                    7,
+                ),
+                None
+            );
+        }
+
+        #[test]
+        fn a_cold_seed_without_a_label_is_dropped() {
+            let manager = LocalRecordingManager::default();
+            manager.store_wake_seed(1_000, 48_000, 7, vec![0.25; 4], None);
+
+            assert!(manager
+                .take_cold_wake_seed(48_000, "USB Microphone")
+                .is_none());
         }
 
         #[test]

@@ -947,11 +947,19 @@ async fn delete_voice_activation_stream(
     Path(path): Path<VoiceActivationStreamPath>,
 ) -> Result<Json<DeleteVoiceActivationStreamResponse>, ApiError> {
     let session_id = parse_session_id(&path.session_id)?;
-    let deleted = state
-        .voice_activation_sessions
-        .remove(session_id)
-        .await
-        .is_some();
+    let session = state.voice_activation_sessions.remove(session_id).await;
+    let deleted = session.is_some();
+    if let Some(session) = session {
+        // Mark the session cancelled before releasing it. An append already
+        // queued behind the session lock then returns without running the
+        // recogniser, so a stream the desktop abandoned costs nothing further.
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut guard) = session.lock() {
+                guard.cancel();
+            }
+        })
+        .await;
+    }
     Ok(Json(DeleteVoiceActivationStreamResponse { deleted }))
 }
 
