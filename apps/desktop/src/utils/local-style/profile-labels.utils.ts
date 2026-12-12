@@ -17,8 +17,10 @@ export const uniqueProfileLabels = (
   const used = new Set(reservedLabels.map(fold));
   return customNames.map((rawName) => {
     const name = rawName.trim();
+    let attempt = 0;
     let label = name;
-    for (let attempt = 1; used.has(fold(label)); attempt += 1) {
+    while (used.has(fold(label))) {
+      attempt += 1;
       label = formatSuffix(name, attempt);
     }
     used.add(fold(label));
