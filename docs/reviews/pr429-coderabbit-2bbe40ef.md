@@ -202,9 +202,9 @@ The current tests do not replace native-platform or final remote CI verification
 
 A further binding audit found that the boundary command was made fallible while
 its checked-in TypeScript wrapper still declared `Promise<void>`. The wrapper now
-matches the neighboring Specta `Result<(), String>` pattern, and a scoped contract
-rejects the old signature; the desktop-native-apis build, desktop type-check and
-946 CI-script tests passed. This correction was reconciled against the existing
-generated patterns, **not regenerated**: the full `gen:bindings` gate still needs
-to run on a host with sufficient build space before the result can be accepted as
-generator-identical.
+matches the Specta `Result<(), String>` output, and a scoped contract rejects the
+old signature. The desktop-native-apis build, desktop type-check and 946 CI-script
+tests passed. The actual `scripts/check-bindings.sh` generator completed without a
+diff at `f1859ef3` using the vendored toolchain and LLD after the standard linker
+exceeded the sandbox's memory limit. The workspace test at that head also passed
+all five tasks, with 5,660 desktop tests passed and 54 skipped.
