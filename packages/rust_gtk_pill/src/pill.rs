@@ -2181,11 +2181,8 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // ran as a click at its endpoint and started dictation. The unit test for this
     // copied the flag *before* clearing it, so it asserted an order production did
     // not have and passed with the bug in place.
-    // Everything from here to `release_drag_cursor` needs a real toplevel
-    // (`tick_drag_frame` takes a `gtk::Window`, and so does the cursor reset), which is
-    // why the *decision* half below is a function of the state alone. A test can build
-    // a `PillState`; it cannot build a window. Splitting here keeps the assertion on the
-    // half that decides, instead of on a search of this function's source text.
+    // The state-only helper tests a flush that changes the live flags; the GTK/Xvfb
+    // integration test also drives this window-owning caller and queued-release path.
     finish_pointer_gesture(state, || {
         // Flush the final held sample before clearing the gesture.
         let now = drag_clock_now();
@@ -2211,12 +2208,9 @@ fn finish_pointer_gesture(state: &PillState, flush_drag: impl FnOnce()) {
 /// Clears the gesture latches, recording the release's decision first.
 ///
 /// Split out of [`clear_pointer_pin`] so the order is a function of the state rather
-/// than of where two statements sit in a window-owning function. The GTK teardown
-/// cannot be built in a test -- `release_drag_cursor` needs a real toplevel, and a
-/// toplevel needs a display -- so while this lived inline the only assertion left was
-/// a search of the function's own source text. That test pinned the spelling and the
-/// formatting, not the behaviour: adding a `dragging` write above the snapshot would
-/// leave it passing while breaking the release.
+/// than of where two statements sit in a window-owning function. The helper is tested
+/// with a flush that clears the live flags; a GTK/Xvfb integration test also exercises
+/// the real window-owning caller, which is needed to catch writes before the helper.
 ///
 /// The decision is taken from `gesture`, which [`finish_pointer_gesture`] captures before
 /// calling this, and written to the `release_*` latches *before* the live
@@ -5144,6 +5138,130 @@ mod painted_deformation_tests {
     }
 
     #[test]
+    fn gtk_backstop_preserves_release_decision_through_the_real_window_path() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some(), "fixture must own a GDK window");
+
+            for (body, dragging, start, end, should_dispatch) in [
+                (true, true, (20.0, 20.0), (20.0, 20.0), false),
+                (true, false, (20.0, 20.0), (50.0, 20.0), false),
+                (false, false, (20.0, 20.0), (20.0, 20.0), true),
+            ] {
+                let state = initial_state(Backend::X11, None);
+                state.flash_visible.set(true);
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction,
+                    ));
+                if body {
+                    arm_body_press(&state, start.0, start.1);
+                } else {
+                    state.pointer_down.set(true);
+                    state.long_press_start_x.set(start.0);
+                    state.long_press_start_y.set(start.1);
+                }
+                state.dragging.set(dragging);
+                // The server reports button-up before GDK dispatches the release.
+                // This executes the same window-owning teardown as the real backstop.
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                assert!(state.release_decided.get());
+                assert_eq!(state.release_was_dragging.get(), dragging);
+                assert_eq!(state.release_began_on_body.get(), body);
+                assert!(!state.pointer_down.get());
+                finish_release(&state, &window, end.0, end.1);
+                assert_eq!(
+                    !state.flash_visible.get(),
+                    should_dispatch,
+                    "body={body}, dragging={dragging}, start={start:?}, end={end:?}"
+                );
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn gtk_position_clears_cancel_drag_without_restoring_a_drop() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some());
+            for reset in [true, false] {
+                let state = initial_state(Backend::X11, None);
+                arm_body_press(&state, 20.0, 20.0);
+                state.dragging.set(true);
+                state
+                    .drag_motion
+                    .borrow_mut()
+                    .begin_drag(0.0, 0.0, 50.0, 50.0, 0.0);
+                assert_eq!(
+                    state.drag_motion.borrow().phase(),
+                    rust_pill_shared::drag::DragPhase::Held
+                );
+                state.has_saved_position.set(true);
+                state.drag_save_due.set(Some(12.0));
+                *state.x11_drop_owed.borrow_mut() = Some(crate::state::OwedDrop {
+                    x: 50.0,
+                    y: 50.0,
+                    monitor: None,
+                    display_id: None,
+                });
+                state.flash_visible.set(true);
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction,
+                    ));
+                if reset {
+                    on_reset_position(ResetStrategy::Current, None, &state, &window);
+                } else {
+                    on_forget_position(None, &state, &window);
+                }
+                assert!(!state.dragging.get() && !state.pointer_down.get());
+                assert!(state.drag_cancelled.get() && state.x11_release_persisted.get());
+                assert!(!state.has_saved_position.get());
+                assert!(
+                    state.drag_save_due.get().is_none() && state.x11_drop_owed.borrow().is_none()
+                );
+                assert!(!state.drag_motion.borrow().is_settling());
+                // A queued release after a clear is not a drop or a click.
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                finish_release(&state, &window, 20.0, 20.0);
+                assert!(
+                    state.flash_visible.get(),
+                    "cancelled gesture clicked: reset={reset}"
+                );
+                assert!(!state.drag_motion.borrow().is_settling());
+                assert!(
+                    state.drag_save_due.get().is_none() && state.x11_drop_owed.borrow().is_none()
+                );
+                assert!(!state.has_saved_position.get());
+            }
+            window.close();
+        });
+    }
+
+    #[test]
     fn pointer_teardown_preserves_drag_decision_before_backend_flush() {
         with_gtk(pointer_teardown_preserves_drag_decision_before_backend_flush_on_owner);
     }
@@ -5255,9 +5373,8 @@ mod painted_deformation_tests {
         state.long_press_start_x.set(10.0);
         state.long_press_start_y.set(10.0);
 
-        // No window needed: the snapshot is pure state, which is why it was pulled
-        // out of the teardown instead of being asserted through a `gtk::Window` the
-        // test environment cannot build.
+        // This unit checks the pure state snapshot; the separate GTK/Xvfb test
+        // exercises the window-owning backstop and real release dispatch.
         let gesture = snapshot_release_gesture(&state);
         assert!(
             gesture.was_dragging,
