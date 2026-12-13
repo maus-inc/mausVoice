@@ -138,7 +138,7 @@
   "authentication_header_name": "Nombre del encabezado de autenticación",
   "authentication_method": "Método de autenticación",
   "authentication_query_parameter": "Parámetro de consulta de autenticación",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "Los tokens de autenticación no se copian en el punto de conexión, los encabezados estáticos, la carga de inicialización ni los registros de la aplicación.",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "La clave de API se guarda cifrada y luego se envía mediante el método de autenticación seleccionado. La autenticación por consulta la incluye en la URL de WebSocket; la autenticación por subprotocolo la envía en el handshake. Las credenciales no se copian en la configuración estática ni en los registros de la aplicación.",
   "authorized": "Autorizado",
   "auto": "Automático",
   "auto_learn_dictionary": "Aprender diccionario automáticamente",

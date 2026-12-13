@@ -43,7 +43,7 @@ export const testOpenAIRealtimeConnection = async (
       };
       let sessionUpdateSent = false;
       const sendSessionUpdate = () => {
-        if (sessionUpdateSent) return;
+        if (sessionUpdateSent || socket.readyState !== WebSocket.OPEN) return;
         const prompt = [
           config.prompt?.trim(),
           config.keywords?.length

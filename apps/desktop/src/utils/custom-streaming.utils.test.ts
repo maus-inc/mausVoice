@@ -231,6 +231,50 @@ describe("custom streaming configuration", () => {
     expect(JSON.stringify(tokenConfig)).not.toContain("short-lived-secret");
   });
 
+  it("times out a token response whose body read stalls after headers", async () => {
+    let cancelCalled = false;
+    const stalledBody = new ReadableStream<Uint8Array>({
+      cancel: () => {
+        cancelCalled = true;
+        return new Promise<void>(() => undefined);
+      },
+    });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(stalledBody, { status: 200 }),
+      ) as unknown as typeof fetch;
+    const tokenConfig = {
+      ...config(),
+      auth: {
+        type: "temporary-token" as const,
+        tokenUrl: "https://api.deepgram.com/session-token",
+        tokenPath: "token",
+        tokenPayload: {},
+        tokenTarget: "bearer" as const,
+        timeoutMs: 1_000,
+      },
+    };
+
+    vi.useFakeTimers();
+    try {
+      const pending = resolveCustomWebSocketConnectArgs(
+        tokenConfig,
+        "long-lived-api-key",
+        context,
+        fetcher,
+      );
+      const timeoutAssertion = expect(pending).rejects.toThrow(
+        "Short-lived token request timed out.",
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      await timeoutAssertion;
+      expect(cancelCalled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects a temporary-token issuer outside the approved HTTPS scope before making a request", async () => {
     const fetcher = vi.fn();
     const unsupportedConfig = {
@@ -246,7 +290,7 @@ describe("custom streaming configuration", () => {
     };
 
     expect(validateCustomWebSocketConfig(unsupportedConfig)).toContain(
-      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
     );
     await expect(
       resolveCustomWebSocketConnectArgs(
@@ -256,7 +300,7 @@ describe("custom streaming configuration", () => {
         fetcher as unknown as typeof fetch,
       ),
     ).rejects.toThrow(
-      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -306,7 +350,7 @@ describe("custom streaming configuration", () => {
     const issues = validateCustomWebSocketConfig(unsupported);
 
     expect(issues).toContain(
-      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
     );
     await expect(
       resolveCustomWebSocketConnectArgs(
@@ -316,7 +360,7 @@ describe("custom streaming configuration", () => {
         fetcher as unknown as typeof fetch,
       ),
     ).rejects.toThrow(
-      "Use an HTTPS token issuer on a host approved by mausVoice's network policy.",
+      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -443,6 +487,17 @@ describe("custom streaming configuration", () => {
     ).toThrow(
       "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
     );
+  });
+
+  it("rejects control characters and non-ByteString static header values", () => {
+    for (const value of ["safe\r\nX-Injected: yes", "non-ByteString-€"]) {
+      expect(
+        validateCustomWebSocketConfig({
+          ...config(),
+          headers: { "X-Custom": value },
+        }),
+      ).toContain("The X-Custom header value contains unsupported characters.");
+    }
   });
 
   it("rejects invalid static header names and credential headers", () => {

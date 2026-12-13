@@ -169,6 +169,34 @@ describe("getProviderFormConfig", () => {
     ).toBe(false);
   });
 
+  it("requires a usable temporary credential when testing Soniox keys", async () => {
+    const config = getProviderFormConfig("soniox", "transcription");
+    const args = [
+      { id: "key-1", keyFull: "secret" } as Parameters<
+        typeof config.testIntegration
+      >[0],
+      "transcription" as const,
+    ] as const;
+
+    secureFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ api_key: " temporary-key " }),
+    });
+    await expect(config.testIntegration(...args)).resolves.toBe(true);
+
+    secureFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ api_key: " " }),
+    });
+    await expect(config.testIntegration(...args)).resolves.toBe(false);
+
+    secureFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ api_key: "x".repeat(4_097) }),
+    });
+    await expect(config.testIntegration(...args)).resolves.toBe(false);
+  });
+
   it("tests Speechmatics keys by requesting a short-lived Realtime credential", async () => {
     secureFetch.mockResolvedValueOnce({ ok: true });
     const config = getProviderFormConfig("speechmatics", "transcription");

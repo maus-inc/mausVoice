@@ -111,6 +111,49 @@ describe("CustomStreamingConfigEditor", () => {
     expect(container.textContent).toContain("must be a JSON object");
   });
 
+  it("keeps the JSON error visible after its accordion section is collapsed", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const config = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+      keepalive: {
+        mode: "json" as const,
+        intervalMs: 30_000,
+        payload: { ok: true },
+      },
+    };
+    renderEditor(root, {
+      value: JSON.stringify(config),
+      onChange: vi.fn(),
+      onInvalidJsonChange: vi.fn(),
+    });
+
+    openSection(container, "5. Audio transmission");
+    const payloadLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Keepalive payload"));
+    const payload = document.getElementById(
+      payloadLabel?.htmlFor ?? "",
+    ) as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(payload, "{");
+      payload.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+    openSection(container, "5. Audio transmission");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+  });
+
   it("releases invalid drafts that are hidden when keepalive is disabled", () => {
     container = document.createElement("div");
     document.body.appendChild(container);

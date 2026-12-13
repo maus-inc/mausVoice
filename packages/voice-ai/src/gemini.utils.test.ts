@@ -581,15 +581,15 @@ describe("Gemini native transport", () => {
   // arrive alone. `usageMetadata` used to be read AFTER the `candidates` early return, so
   // exactly that frame lost its usage and the turn reported zero tokens.
   //
-  // The control is the same payload WITH `candidates`, which already reported usage -- so a
-  // test that only used the control would pass either way.
-  it("reports usage from a frame that carries no candidates", async () => {
+  // Later usage-only frames may update one counter without repeating the other;
+  // preserve the last value for omitted counters instead of erasing it.
+  it("merges partial usage updates from frames without candidates", async () => {
     const customFetch = vi
       .fn()
       .mockResolvedValue(
         sseResponse([
           'data: {"candidates":[{"content":{"parts":[{"text":"answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":22}}\r\n\r\n',
-          'data: {"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":22}}\r\n\r\n',
+          'data: {"usageMetadata":{"promptTokenCount":13}}\r\n\r\n',
         ]),
       );
 
@@ -603,13 +603,11 @@ describe("Gemini native transport", () => {
       events.push(event);
     }
 
-    // Both frames carry the same counts, so the last one to be read decides what is reported.
-    // Before the fix the second frame returned early and the usage survived only because the
-    // first frame had already set it -- which is why the control below is the real assertion.
+    // The later frame updates only prompt tokens. Completion usage must survive.
     expect(events).toContainEqual({
       type: "finish",
       finishReason: "stop",
-      usage: { promptTokens: 11, completionTokens: 22 },
+      usage: { promptTokens: 13, completionTokens: 22 },
     });
 
     // And with ONLY the usage-only frame, which is the case that used to report nothing.

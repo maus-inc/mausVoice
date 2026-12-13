@@ -283,13 +283,20 @@ describe("Deepgram stop ordering (issue #398)", () => {
   const sendResults = (
     socket: MockSocket,
     transcript: string,
-    options: { isFinal?: boolean; speechFinal?: boolean } = {},
+    options: {
+      isFinal?: boolean;
+      speechFinal?: boolean;
+      start?: number;
+      duration?: number;
+    } = {},
   ) => {
     socket.onmessage?.({
       data: JSON.stringify({
         type: "Results",
         is_final: options.isFinal ?? true,
         speech_final: options.speechFinal ?? false,
+        start: options.start,
+        duration: options.duration,
         channel: { alternatives: [{ transcript }] },
       }),
     } as MessageEvent);
@@ -340,6 +347,36 @@ describe("Deepgram stop ordering (issue #398)", () => {
       data: JSON.stringify({ type: "Metadata", duration: 3.1 }),
     } as MessageEvent);
     await pending;
+  });
+
+  it("keeps a newer partial when a delayed final for earlier audio arrives", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "first phrase", {
+      isFinal: true,
+      start: 0,
+      duration: 1,
+    });
+    sendResults(socket, "newer phrase still arriving", {
+      isFinal: false,
+      start: 2,
+    });
+    sendResults(socket, "second phrase", {
+      isFinal: true,
+      start: 1.1,
+      duration: 0.6,
+    });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+    sendMetadata(socket);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "first phrase second phrase newer phrase still arriving",
+      warnings: [],
+    });
   });
 
   it("keeps the final Results that arrive after CloseStream", async () => {

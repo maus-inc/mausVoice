@@ -89,7 +89,6 @@ fn main() {
         remote_receiver_stop,
         remote_sender_deliver_final_text,
         remote_sender_pair_with_receiver,
-        refresh_native_websocket_hosts,
         request_accessibility_permission,
         request_admin_relaunch,
         request_microphone_permission,

@@ -519,6 +519,16 @@ const validateHeader = (key: string): string | null => {
   return null;
 };
 
+const isValidHeaderValue = (value: string): boolean =>
+  [...value].every((character) => {
+    const codePoint = character.codePointAt(0)!;
+    return (
+      codePoint <= 0xff &&
+      (codePoint === 0x09 || codePoint >= 0x20) &&
+      codePoint !== 0x7f
+    );
+  });
+
 const validateAuthQueryTarget = (
   config: PartialCustomWebSocketConfig,
   issues: string[],
@@ -555,9 +565,12 @@ const validateHeaders = (
     );
     return;
   }
-  for (const key of Object.keys(config.headers)) {
-    const issue = validateHeader(key);
-    if (issue) issues.push(issue);
+  for (const [key, value] of Object.entries(config.headers)) {
+    const nameIssue = validateHeader(key);
+    if (nameIssue) issues.push(nameIssue);
+    if (!isValidHeaderValue(value)) {
+      issues.push(`The ${key} header value contains unsupported characters.`);
+    }
   }
 };
 
@@ -598,7 +611,7 @@ const validateConnectionSettings = (
     issues.push(
       config.auth?.type === "temporary-token" &&
         !validHttpsEndpoint(config.auth.tokenUrl)
-        ? "Use an HTTPS token issuer on a host approved by mausVoice's network policy."
+        ? "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy."
         : "Choose a supported authentication method and valid field name.",
     );
   }

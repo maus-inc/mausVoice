@@ -7,7 +7,6 @@ import {
   shouldSendCustomInitialization,
   validateCustomWebSocketConfig,
 } from "./custom-streaming.utils";
-import { refreshNativeWebSocketHostPolicy } from "./native-websocket-policy.utils";
 
 export const testCustomWebSocketConnection = async (
   config: CustomWebSocketTranscriptionConfig,
@@ -31,7 +30,6 @@ export const testCustomWebSocketConnection = async (
       apiKey,
       context,
     );
-    await refreshNativeWebSocketHostPolicy();
     const connection = NativeWebSocket.connect(args.url, {
       headers: args.headers,
       writeBufferSize: 0,

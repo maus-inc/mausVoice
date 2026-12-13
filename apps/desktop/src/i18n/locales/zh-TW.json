@@ -138,7 +138,7 @@
   "authentication_header_name": "身份驗證標頭名稱",
   "authentication_method": "身份驗證方式",
   "authentication_query_parameter": "身份驗證查詢參數",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "身份驗證令牌不會複製到端點、靜態標頭、初始化載荷或應用程序日誌中。",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "API 金鑰會加密儲存，然後透過所選的驗證方式傳送。查詢參數驗證會將其放入 WebSocket URL；子通訊協定驗證會在交握中傳送。憑證不會複製到靜態設定或應用程式記錄中。",
   "authorized": "已授權",
   "auto": "自動",
   "auto_learn_dictionary": "自動學習辭典",

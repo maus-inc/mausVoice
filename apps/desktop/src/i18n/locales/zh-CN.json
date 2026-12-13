@@ -138,7 +138,7 @@
   "authentication_header_name": "身份验证标头名称",
   "authentication_method": "身份验证方式",
   "authentication_query_parameter": "身份验证查询参数",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "身份验证令牌不会复制到端点、静态标头、初始化载荷或应用程序日志中。",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "API 密钥会加密存储，然后通过所选的身份验证方式发送。查询参数身份验证会将其放入 WebSocket URL；子协议身份验证会在握手中发送。凭据不会复制到静态配置或应用程序日志中。",
   "authorized": "已授权",
   "auto": "自动",
   "auto_learn_dictionary": "自动学习词典",

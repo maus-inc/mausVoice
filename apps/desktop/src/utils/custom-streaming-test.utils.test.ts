@@ -11,9 +11,6 @@ const { connect, disconnect, send, addListener } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-websocket", () => ({
   default: { connect },
 }));
-vi.mock("./native-websocket-policy.utils", () => ({
-  refreshNativeWebSocketHostPolicy: vi.fn().mockResolvedValue(undefined),
-}));
 
 import { testCustomWebSocketConnection } from "./custom-streaming-test.utils";
 

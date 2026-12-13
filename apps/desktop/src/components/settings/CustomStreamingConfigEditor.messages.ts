@@ -163,9 +163,9 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "1,000 to 60,000 ms",
   },
   tokenPrivacyNotice: {
-    id: "authentication_tokens_are_not_copied_into_the_endpoint_stati",
+    id: "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using",
     defaultMessage:
-      "Authentication tokens are not copied into the endpoint, static headers, initialization payload, or application logs.",
+      "The API key is kept in encrypted key storage, then sent using the selected authentication method. Query authentication puts it in the WebSocket URL; subprotocol authentication sends it in the handshake. Credentials are not copied into the static configuration or application logs.",
   },
   modelAudioTitle: {
     id: "3_model_and_audio",

@@ -1,30 +1,98 @@
 use super::{AllowedHosts, ConnectionConfig, Max};
 
-#[test]
-fn destination_policy_normalizes_but_does_not_expand_hostnames() {
-    let policy = AllowedHosts::default();
-    policy.replace(["Speech.Example.test.".to_string()]);
+fn origin(value: &str) -> String {
+    url::Url::parse(value)
+        .unwrap()
+        .origin()
+        .ascii_serialization()
+}
 
-    assert!(policy.permits("speech.example.test"));
-    assert!(!policy.permits("other.speech.example.test"));
-    assert!(!policy.permits("unapproved.example"));
+#[test]
+fn unconfigured_external_origins_are_denied_even_if_renderer_settings_name_them() {
+    let policy = AllowedHosts::default();
+
+    assert!(!policy.permits_origin(&origin("wss://speech.example.test")));
+}
+
+#[test]
+fn denial_does_not_grant_an_external_origin() {
+    let policy = AllowedHosts::default();
+    let destination = origin("wss://speech.example.test");
+
+    let epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    assert!(!policy.record_user_decision(&destination, false, epoch));
+    assert!(!policy.permits_origin(&destination));
+}
+
+#[test]
+fn approval_is_session_only_and_scoped_to_the_confirmed_origin() {
+    let policy = AllowedHosts::default();
+    let approved = origin("wss://speech.example.test:9443");
+
+    let epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    assert!(policy.record_user_decision(&approved, true, epoch));
+    assert!(policy.permits_origin(&approved));
+    assert!(!policy.permits_origin(&origin("wss://speech.example.test")));
+    assert!(!policy.permits_origin(&origin("ws://speech.example.test:9443")));
+}
+
+#[test]
+fn local_data_clear_removes_session_approvals() {
+    let policy = AllowedHosts::default();
+    let destination = origin("wss://speech.example.test");
+    let epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    policy.record_user_decision(&destination, true, epoch);
+    assert!(policy.permits_origin(&destination));
+
+    policy.clear_session_approvals();
+
+    assert!(!policy.permits_origin(&destination));
+    assert!(policy.permits_origin(&origin("wss://api.openai.com")));
+    assert!(policy.permits_origin(&origin("wss://api.x.ai")));
+}
+
+#[test]
+fn cleanup_invalidates_a_confirmation_that_finishes_after_local_data_clear() {
+    let policy = AllowedHosts::default();
+    let destination = origin("wss://speech.example.test");
+    let prompt_epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+
+    policy.clear_session_approvals();
+
+    assert!(!policy.record_user_decision(&destination, true, prompt_epoch));
+    assert!(!policy.permits_origin(&destination));
+}
+
+#[test]
+fn trusted_provider_origins_and_loopback_do_not_need_confirmation() {
+    let policy = AllowedHosts::default();
+
+    assert!(policy.permits_origin(&origin("wss://api.openai.com")));
+    assert!(policy.permits_origin(&origin("wss://api.x.ai")));
+    assert!(policy.permits_origin(&origin("ws://localhost:8000")));
+    assert!(policy.permits_origin(&origin("wss://127.0.0.1:8443")));
+    assert!(!policy.permits_origin(&origin("ws://speech.example.test")));
 }
 
 #[test]
 fn destination_policy_normalizes_bracketed_ipv6_loopback() {
     let policy = AllowedHosts::default();
-    policy.replace(["::1".to_string()]);
 
-    assert!(policy.permits("[::1]"));
-    assert!(policy.permits("::1"));
+    assert!(policy.permits_origin(&origin("ws://[::1]:8000")));
 }
 
 #[test]
 fn websocket_size_limits_accept_the_documented_none_string() {
-    let config: ConnectionConfig = serde_json::from_str(
-        r#"{"maxMessageSize":"none","maxFrameSize":"none"}"#,
-    )
-    .unwrap();
+    let config: ConnectionConfig =
+        serde_json::from_str(r#"{"maxMessageSize":"none","maxFrameSize":"none"}"#).unwrap();
 
     assert!(matches!(config.max_message_size, Some(Max::None)));
     assert!(matches!(config.max_frame_size, Some(Max::None)));

@@ -48,6 +48,7 @@ const startDeepgramStreaming = async (
   // empty transcript.
   let sessionError: Error | null = null;
   const transcriptState = createTranscriptAccumulator();
+  let partialStartSeconds: number | null = null;
 
   const {
     cleanup,
@@ -144,9 +145,17 @@ const startDeepgramStreaming = async (
     const handleFinalResultMessage = (
       transcriptText: string,
       speechFinal: boolean,
+      resultEndSeconds: number | null,
     ): void => {
       transcriptState.appendFinal(transcriptText);
-      transcriptState.setPartial("");
+      const hasNewerPartial =
+        partialStartSeconds !== null &&
+        resultEndSeconds !== null &&
+        partialStartSeconds > resultEndSeconds;
+      if (!hasNewerPartial) {
+        transcriptState.setPartial("");
+        partialStartSeconds = null;
+      }
       getLogger().verbose(
         `[${LOGGER_PREFIX}] Final transcript received, length:`,
         transcriptState.finalLength(),
@@ -163,15 +172,28 @@ const startDeepgramStreaming = async (
 
     const handleResultsMessage = (data: {
       channel?: { alternatives?: Array<{ transcript?: string }> };
+      duration?: number;
       is_final?: boolean;
       speech_final?: boolean;
+      start?: number;
     }): void => {
       const transcriptText = data.channel?.alternatives?.[0]?.transcript || "";
       const isFinal = data.is_final === true;
       if (isFinal && transcriptText) {
-        handleFinalResultMessage(transcriptText, data.speech_final === true);
+        const resultEndSeconds =
+          Number.isFinite(data.start) &&
+          Number.isFinite(data.duration) &&
+          data.duration! >= 0
+            ? data.start! + data.duration!
+            : null;
+        handleFinalResultMessage(
+          transcriptText,
+          data.speech_final === true,
+          resultEndSeconds,
+        );
       } else if (!isFinal && transcriptText) {
         transcriptState.setPartial(transcriptText);
+        partialStartSeconds = Number.isFinite(data.start) ? data.start! : null;
       }
     };
 
@@ -201,8 +223,10 @@ const startDeepgramStreaming = async (
         const data = JSON.parse(event.data) as {
           type?: string;
           channel?: { alternatives?: Array<{ transcript?: string }> };
+          duration?: number;
           is_final?: boolean;
           speech_final?: boolean;
+          start?: number;
           message?: unknown;
           error?: unknown;
         };

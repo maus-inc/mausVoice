@@ -1,6 +1,5 @@
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
-import { refreshNativeWebSocketHostPolicy } from "../utils/native-websocket-policy.utils";
 
 const MAX_BUFFERED_BYTES = 512 * 1_024;
 
@@ -83,7 +82,6 @@ export class NativeWebSocketAdapter {
 
   private async connectNative(): Promise<void> {
     try {
-      await refreshNativeWebSocketHostPolicy();
       const nativeSocket = await NativeWebSocket.connect(this.url, {
         headers: this.headers,
         writeBufferSize: 0,
@@ -94,7 +92,7 @@ export class NativeWebSocketAdapter {
       this.nativeSocket = nativeSocket;
       if (this.connectionTimer) clearTimeout(this.connectionTimer);
       this.connectionTimer = null;
-      this.removeListener = nativeSocket.addListener((message) => {
+      const removeListener = nativeSocket.addListener((message) => {
         // tauri-plugin-websocket serializes a failed native read as a bare
         // string, although its TypeScript declaration only lists frames.
         // Surface that transport failure as the browser-compatible error/close
@@ -119,6 +117,16 @@ export class NativeWebSocketAdapter {
           new MessageEvent("message", { data }),
         );
       });
+      // The plugin replays buffered frames inside addListener before returning
+      // its disposer. A queued Close/read error can therefore close this adapter
+      // before `removeListener` is assigned; clean up the returned disposer and
+      // do not transition the already-closed socket back to OPEN.
+      if (this.readyState === WebSocket.CLOSED) {
+        removeListener();
+        if (this.closing) void nativeSocket.disconnect().catch(() => undefined);
+        return;
+      }
+      this.removeListener = removeListener;
       if (this.closing) {
         void nativeSocket.disconnect().catch(() => undefined);
         this.finishClose(1000, "Disconnected by client");

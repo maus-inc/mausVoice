@@ -200,6 +200,36 @@ describe("Soniox transcription session", () => {
     clearInterval.mockRestore();
   });
 
+  it("stops audio and keepalives immediately after a provider error", async () => {
+    let keepalive: (() => void) | undefined;
+    const timerId = {} as ReturnType<typeof setInterval>;
+    const interval = vi
+      .spyOn(globalThis, "setInterval")
+      .mockImplementation((callback) => {
+        keepalive = callback as () => void;
+        return timerId;
+      });
+    const clearInterval = vi.spyOn(globalThis, "clearInterval");
+
+    try {
+      const { session, socket } = await startSession();
+      session.writeAudioChunk(new Float32Array(4_800));
+      const sentBeforeError = socket.sent.length;
+
+      response(socket, { error_code: 401, error_type: "invalid_token" });
+      expect(clearInterval).toHaveBeenCalledWith(timerId);
+      expect(socket.close).toHaveBeenCalledOnce();
+
+      keepalive?.();
+      session.writeAudioChunk(new Float32Array(4_800));
+      expect(socket.sent).toHaveLength(sentBeforeError);
+      session.cleanup();
+    } finally {
+      interval.mockRestore();
+      clearInterval.mockRestore();
+    }
+  });
+
   it("joins final token fragments exactly across responses and filters end markers", async () => {
     const { session, socket } = await startSession();
     const onSegment = vi.fn();

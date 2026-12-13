@@ -1514,9 +1514,10 @@ const updateGeminiUsage = (
   state: GeminiChunkState,
 ): void => {
   if (!chunk.usageMetadata) return;
-  state.promptTokens = chunk.usageMetadata.promptTokenCount ?? undefined;
+  state.promptTokens =
+    chunk.usageMetadata.promptTokenCount ?? state.promptTokens;
   state.completionTokens =
-    chunk.usageMetadata.candidatesTokenCount ?? undefined;
+    chunk.usageMetadata.candidatesTokenCount ?? state.completionTokens;
 };
 
 const processGeminiCandidate = (

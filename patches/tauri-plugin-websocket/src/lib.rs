@@ -15,9 +15,13 @@ use serde::{ser::Serializer, Deserialize, Serialize};
 use tauri::{
     ipc::Channel,
     plugin::{Builder as PluginBuilder, TauriPlugin},
-    Manager, Runtime, State, Window,
+    AppHandle, Manager, Runtime, State, Window,
 };
-use tokio::{net::TcpStream, sync::Mutex};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tokio::{
+    net::TcpStream,
+    sync::{oneshot, Mutex},
+};
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use tokio_tungstenite::connect_async_tls_with_config;
 #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
@@ -31,8 +35,8 @@ use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream,
 };
 
-use std::{collections::HashMap, sync::Arc};
 use std::str::FromStr;
+use std::{collections::HashMap, sync::Arc};
 
 type Id = u32;
 type WebSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -45,7 +49,7 @@ enum Error {
     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error("connection not found for the given id: {0}")]
     ConnectionNotFound(Id),
-    #[error("WebSocket destination is not approved by the saved provider configuration")]
+    #[error("WebSocket destination was not approved by the native session policy")]
     DestinationNotAllowed,
     #[error("WebSocket send timed out")]
     SendTimeout,
@@ -64,40 +68,169 @@ impl Serialize for Error {
     }
 }
 
-#[derive(Default)]
-struct ConnectionManager(Mutex<HashMap<Id, Arc<Mutex<WebSocketWriter>>>>);
-
-fn normalize_host(host: &str) -> String {
-    host.trim_end_matches('.')
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_ascii_lowercase()
+#[derive(Clone)]
+struct ActiveConnection {
+    origin: String,
+    writer: Arc<Mutex<WebSocketWriter>>,
 }
 
-/// Exact hostnames approved by the application from trusted provider defaults
-/// and saved API-key streaming configurations. The renderer cannot grant
-/// itself additional destinations.
 #[derive(Default)]
-pub struct AllowedHosts(std::sync::RwLock<std::collections::HashSet<String>>);
+struct ConnectionManager(Mutex<HashMap<Id, ActiveConnection>>);
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase()
+            .as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    )
+}
+
+/// Destinations shipped as part of the native provider integrations. Any
+/// other external WebSocket origin needs a fresh, OS-owned approval each app
+/// session. Saved settings never populate this policy.
+pub struct AllowedHosts {
+    trusted_origins: std::collections::HashSet<String>,
+    session_approved_origins: std::sync::RwLock<std::collections::HashSet<String>>,
+    prompt_lock: Mutex<()>,
+    authorization_lock: Mutex<()>,
+    authorization_epoch: std::sync::atomic::AtomicU64,
+}
+
+impl Default for AllowedHosts {
+    fn default() -> Self {
+        Self {
+            trusted_origins: ["wss://api.openai.com", "wss://api.x.ai"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            session_approved_origins: std::sync::RwLock::default(),
+            prompt_lock: Mutex::new(()),
+            authorization_lock: Mutex::new(()),
+            authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
 
 impl AllowedHosts {
-    pub fn replace(&self, hosts: impl IntoIterator<Item = String>) {
-        let normalized = hosts
-            .into_iter()
-            .map(|host| normalize_host(&host))
-            .collect();
-        *self
-            .0
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = normalized;
+    fn permits_origin(&self, origin: &str) -> bool {
+        if self.trusted_origins.contains(origin)
+            || self
+                .session_approved_origins
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(origin)
+        {
+            return true;
+        }
+        url::Url::parse(origin)
+            .ok()
+            .and_then(|url| url.host_str().map(is_loopback_host))
+            .unwrap_or(false)
     }
 
-    fn permits(&self, host: &str) -> bool {
-        self.0
-            .read()
+    fn record_user_decision(&self, origin: &str, approved: bool, prompt_epoch: u64) -> bool {
+        if !approved
+            || self
+                .authorization_epoch
+                .load(std::sync::atomic::Ordering::Acquire)
+                != prompt_epoch
+        {
+            return false;
+        }
+        self.session_approved_origins
+            .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&normalize_host(host))
+            .insert(origin.to_string());
+        true
     }
+
+    fn clear_session_approvals(&self) {
+        self.session_approved_origins
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.authorization_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    async fn authorize<R: Runtime>(
+        &self,
+        window: &Window<R>,
+        origin: &str,
+        host: &str,
+    ) -> Result<()> {
+        if is_loopback_host(host) || self.permits_origin(origin) {
+            return Ok(());
+        }
+
+        // Serialize first-use prompts. A concurrent connection to the same
+        // destination rechecks the in-memory decision after the first dialog.
+        let _prompt_guard = self.prompt_lock.lock().await;
+        if self.permits_origin(origin) {
+            return Ok(());
+        }
+        let prompt_epoch = self
+            .authorization_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
+
+        let (decision_tx, decision_rx) = oneshot::channel();
+        window
+            .dialog()
+            .message(format!(
+                "mausVoice is about to connect to an external WebSocket server that may receive microphone audio.\n\nDestination: {origin}\n\nAllow this destination until mausVoice closes? This approval is kept in memory and is not saved with your settings."
+            ))
+            .title("External audio destination")
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Allow for this session".to_string(),
+                "Deny".to_string(),
+            ))
+            .parent(window)
+            .show(move |approved| {
+                let _ = decision_tx.send(approved);
+            });
+
+        let approved = decision_rx.await.unwrap_or(false);
+        let _authorization_guard = self.authorization_lock.lock().await;
+        if self.record_user_decision(origin, approved, prompt_epoch) {
+            Ok(())
+        } else {
+            Err(Error::DestinationNotAllowed)
+        }
+    }
+}
+
+/// Forget approvals and close every active native WebSocket connection.
+/// The app calls this before a local-data wipe; no renderer command can grant
+/// these approvals again.
+pub async fn clear_session_authorizations<R: Runtime>(app: &AppHandle<R>) {
+    let Some(allowed_hosts) = app.try_state::<AllowedHosts>() else {
+        return;
+    };
+    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    allowed_hosts.clear_session_approvals();
+
+    let Some(manager) = app.try_state::<ConnectionManager>() else {
+        return;
+    };
+    let revoked = manager
+        .0
+        .lock()
+        .await
+        .drain()
+        .map(|(_, connection)| connection)
+        .collect::<Vec<_>>();
+
+    futures_util::future::join_all(revoked.into_iter().map(|connection| async move {
+        let mut writer = connection.writer.lock().await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            writer.send(Message::Close(None)),
+        )
+        .await;
+    }))
+    .await;
 }
 
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
@@ -213,11 +346,11 @@ async fn connect<R: Runtime>(
         return Err(Error::DestinationNotAllowed);
     }
     let host = target.host_str().ok_or(Error::DestinationNotAllowed)?;
-    let local_plaintext = target.scheme() == "ws"
-        && matches!(normalize_host(host).as_str(), "localhost" | "127.0.0.1" | "::1");
-    if (target.scheme() == "ws" && !local_plaintext) || !allowed_hosts.permits(host) {
+    let local_plaintext = target.scheme() == "ws" && is_loopback_host(host);
+    if target.scheme() == "ws" && !local_plaintext {
         return Err(Error::DestinationNotAllowed);
     }
+    let origin = target.origin().ascii_serialization();
     let id = rand::random();
     let mut request = url.into_client_request()?;
 
@@ -228,6 +361,7 @@ async fn connect<R: Runtime>(
             request.headers_mut().insert(header_name, header_value);
         }
     }
+    allowed_hosts.authorize(&window, &origin, host).await?;
 
     #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
     let tls_connector = match window.try_state::<TlsConnector>() {
@@ -242,14 +376,20 @@ async fn connect<R: Runtime>(
     #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
     let (ws_stream, _) = connect_async_with_config(request, config.map(Into::into), false).await?;
 
+    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    if !allowed_hosts.permits_origin(&origin) {
+        return Err(Error::DestinationNotAllowed);
+    }
     let (write, read) = ws_stream.split();
     {
         let manager = window.state::<ConnectionManager>();
-        manager
-            .0
-            .lock()
-            .await
-            .insert(id, Arc::new(Mutex::new(write)));
+        manager.0.lock().await.insert(
+            id,
+            ActiveConnection {
+                origin,
+                writer: Arc::new(Mutex::new(write)),
+            },
+        );
     }
 
     tauri::async_runtime::spawn(async move {
@@ -312,6 +452,7 @@ async fn connect<R: Runtime>(
 #[tauri::command]
 async fn send(
     manager: State<'_, ConnectionManager>,
+    allowed_hosts: State<'_, AllowedHosts>,
     id: Id,
     message: WebSocketMessage,
 ) -> Result<()> {
@@ -325,20 +466,21 @@ async fn send(
             reason: v.reason.into(),
         })),
     };
-    let writer = manager
+    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    let connection = manager
         .0
         .lock()
         .await
         .get(&id)
         .cloned()
         .ok_or(Error::ConnectionNotFound(id))?;
+    if !allowed_hosts.permits_origin(&connection.origin) {
+        manager.0.lock().await.remove(&id);
+        return Err(Error::DestinationNotAllowed);
+    }
     let sent = {
-        let mut writer = writer.lock().await;
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            writer.send(message),
-        )
-        .await
+        let mut writer = connection.writer.lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(10), writer.send(message)).await
     };
     match sent {
         Ok(Ok(())) => Ok(()),

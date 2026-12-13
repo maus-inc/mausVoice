@@ -138,7 +138,7 @@
   "authentication_header_name": "Nom de l’en-tête d’authentification",
   "authentication_method": "Méthode d’authentification",
   "authentication_query_parameter": "Paramètre de requête d’authentification",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "Les jetons d’authentification ne sont copiés ni dans le point de terminaison, ni dans les en-têtes statiques, ni dans la charge utile d’initialisation, ni dans les journaux de l’application.",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "La clé API est conservée sous forme chiffrée, puis envoyée selon la méthode d’authentification choisie. L’authentification par paramètre de requête l’inclut dans l’URL WebSocket ; l’authentification par sous-protocole l’envoie dans la négociation. Les identifiants ne sont pas copiés dans la configuration statique ni dans les journaux de l’application.",
   "authorized": "Autorisé",
   "auto": "Auto",
   "auto_learn_dictionary": "Apprendre le dictionnaire automatiquement",

@@ -138,7 +138,7 @@
   "authentication_header_name": "인증 헤더 이름",
   "authentication_method": "인증 방식",
   "authentication_query_parameter": "인증 쿼리 매개변수",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "인증 토큰은 엔드포인트, 정적 헤더, 초기화 페이로드 또는 애플리케이션 로그에 복사되지 않습니다.",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "API 키는 암호화되어 저장된 후 선택한 인증 방식으로 전송됩니다. 쿼리 인증은 키를 WebSocket URL에 포함하고, 서브프로토콜 인증은 핸드셰이크에서 전송합니다. 자격 증명은 정적 구성이나 애플리케이션 로그에 복사되지 않습니다.",
   "authorized": "승인됨",
   "auto": "자동",
   "auto_learn_dictionary": "사전 자동 학습",

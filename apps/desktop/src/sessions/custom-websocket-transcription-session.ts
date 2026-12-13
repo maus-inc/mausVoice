@@ -23,7 +23,6 @@ import type { StreamingTemplateContext } from "../utils/custom-streaming.utils";
 import type { FinalizationOutcome } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
-import { refreshNativeWebSocketHostPolicy } from "../utils/native-websocket-policy.utils";
 
 type NativeSocket = Awaited<ReturnType<typeof NativeWebSocket.connect>>;
 type NativeMessage = Parameters<Parameters<NativeSocket["addListener"]>[0]>[0];
@@ -395,7 +394,19 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     const handleTranscriptEvent = (event: unknown, type: string): boolean => {
       const mapping = config.transcriptMapping;
       if (type === mapping.errorEventValue) {
-        setError("Custom provider returned an error event.");
+        const rawMessage = getJsonPath(event, mapping.errorMessagePath);
+        const detail =
+          typeof rawMessage === "string"
+            ? rawMessage
+                .replace(/\p{Cc}/gu, " ")
+                .trim()
+                .slice(0, 256)
+            : "";
+        setError(
+          detail
+            ? `Custom provider error: ${detail}`
+            : "Custom provider returned an error event.",
+        );
         return false;
       }
       if (type === mapping.interimEventValue) {
@@ -622,7 +633,6 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         secureFetch,
         signal,
       );
-      await refreshNativeWebSocketHostPolicy();
       return connectWithTimeout(
         connectArgs.url,
         connectArgs.headers,

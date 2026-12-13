@@ -16,10 +16,6 @@ vi.mock("@tauri-apps/plugin-websocket", () => ({
 }));
 
 vi.mock("../utils/secure-fetch.utils", () => ({ secureFetch }));
-vi.mock("../utils/native-websocket-policy.utils", () => ({
-  refreshNativeWebSocketHostPolicy: vi.fn().mockResolvedValue(undefined),
-}));
-
 import { CustomWebSocketTranscriptionSession } from "./custom-websocket-transcription-session";
 
 const STOP_AUDIO = { samples: [] as number[], sampleRate: 16_000 };
@@ -87,6 +83,37 @@ describe("CustomWebSocketTranscriptionSession", () => {
       expect.objectContaining({ rawTranscript: "finished words" }),
       expect.objectContaining({ rawTranscript: "finished words" }),
     ]);
+  });
+
+  it("uses the configured message path for provider error events", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Mapped error"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+        transcriptMapping: {
+          ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().transcriptMapping,
+          errorEventValue: "failed",
+          errorMessagePath: "error.message",
+        },
+      },
+      "",
+    );
+    await session.onRecordingStart(16_000);
+
+    const listener = addListener.mock.calls[0]?.[0];
+    listener?.({
+      type: "Text",
+      data: JSON.stringify({
+        type: "failed",
+        error: { message: "model is unavailable" },
+      }),
+    });
+
+    const outcome = await session.finalize(STOP_AUDIO);
+    expect(outcome.warnings).toContain(
+      "Mapped error finalization failed: Custom provider error: model is unavailable",
+    );
   });
 
   it("requests a fresh temporary token after a failed startup connection", async () => {

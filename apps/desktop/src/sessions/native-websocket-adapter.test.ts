@@ -10,10 +10,6 @@ const { connect, send, disconnect, addListener } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-websocket", () => ({
   default: { connect },
 }));
-vi.mock("../utils/native-websocket-policy.utils", () => ({
-  refreshNativeWebSocketHostPolicy: vi.fn().mockResolvedValue(undefined),
-}));
-
 import { NativeWebSocketAdapter } from "./native-websocket-adapter";
 
 describe("NativeWebSocketAdapter", () => {
@@ -80,6 +76,27 @@ describe("NativeWebSocketAdapter", () => {
     resolveConnect({ addListener, send, disconnect });
     await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
     expect(removeListener).toHaveBeenCalledOnce();
+  });
+
+  it("removes the disposer when a buffered close is replayed during listener setup", async () => {
+    const removeListener = vi.fn();
+    addListener.mockImplementationOnce((callback) => {
+      callback({ type: "Close", data: { code: 1000, reason: "ended" } });
+      return removeListener;
+    });
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    const onopen = vi.fn();
+    const onclose = vi.fn();
+    socket.onopen = onopen;
+    socket.onclose = onclose;
+
+    socket.connect();
+
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    expect(removeListener).toHaveBeenCalledOnce();
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(onopen).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it("disconnects a native socket when listener setup fails after connect", async () => {

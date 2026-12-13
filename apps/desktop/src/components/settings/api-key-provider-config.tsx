@@ -167,7 +167,17 @@ const STANDARD_PROVIDERS: Record<
             }),
           },
         );
-        return response.ok;
+        if (!response.ok) return false;
+        const result: unknown = await response.json();
+        if (!result || typeof result !== "object" || Array.isArray(result)) {
+          return false;
+        }
+        const temporaryKey = (result as { api_key?: unknown }).api_key;
+        return (
+          typeof temporaryKey === "string" &&
+          temporaryKey.trim().length > 0 &&
+          temporaryKey.length <= 4_096
+        );
       } catch {
         return false;
       }

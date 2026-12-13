@@ -138,7 +138,7 @@
   "authentication_header_name": "Nome dell'header di autenticazione",
   "authentication_method": "Metodo di autenticazione",
   "authentication_query_parameter": "Parametro di query di autenticazione",
-  "authentication_tokens_are_not_copied_into_the_endpoint_stati": "I token di autenticazione non vengono copiati nell’endpoint, negli header statici, nel payload di inizializzazione o nei log dell’applicazione.",
+  "the_api_key_is_kept_in_encrypted_key_storage_then_sent_using": "La chiave API viene conservata in forma crittografata e poi inviata con il metodo di autenticazione selezionato. L’autenticazione tramite query la inserisce nell’URL WebSocket; quella tramite sottoprotocollo la invia nell’handshake. Le credenziali non vengono copiate nella configurazione statica né nei log dell’applicazione.",
   "authorized": "Autorizzato",
   "auto": "Auto",
   "auto_learn_dictionary": "Apprendimento automatico del dizionario",

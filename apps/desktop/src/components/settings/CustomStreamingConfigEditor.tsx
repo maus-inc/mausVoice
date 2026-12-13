@@ -209,6 +209,11 @@ const StructuredStreamingConfigEditor = ({
           "Configure the connection, authentication, audio, event mapping, and finalization in sections. Payload editors accept JSON data, never code.",
         )}
       </Typography>
+      {Object.values(drafts.invalid).some(Boolean) && (
+        <Alert severity="error" role="alert">
+          {format("Enter valid JSON before saving or testing this provider.")}
+        </Alert>
+      )}
       {section(
         format,
         "1. Connection",
@@ -501,13 +506,17 @@ const StructuredStreamingConfigEditor = ({
               )}
             </>
           ))}
-          {renderWhen(config.auth.type !== "none", () => (
-            <Alert severity="info">
-              {format(
-                "Authentication tokens are not copied into the endpoint, static headers, initialization payload, or application logs.",
-              )}
-            </Alert>
-          ))}
+          {renderWhen(
+            config.auth.type !== "none" &&
+              config.auth.type !== "temporary-token",
+            () => (
+              <Alert severity="info">
+                {format(
+                  "The API key is kept in encrypted key storage, then sent using the selected authentication method. Query authentication puts it in the WebSocket URL; subprotocol authentication sends it in the handshake. Credentials are not copied into the static configuration or application logs.",
+                )}
+              </Alert>
+            ),
+          )}
         </>,
       )}
       {section(

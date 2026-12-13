@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenAIRealtimeCompatibleConfig } from "@maus-inc/types";
 
 const { sockets } = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ vi.mock("../sessions/native-websocket-adapter", () => ({
     onerror: (() => void) | null = null;
     onclose: (() => void) | null = null;
     sent: string[] = [];
+    readyState = 0;
     close = vi.fn();
 
     constructor() {
@@ -19,10 +20,21 @@ vi.mock("../sessions/native-websocket-adapter", () => ({
     }
 
     connect() {
+      // Reproduce a session.created event arriving after the native connect
+      // promise resolves but before the adapter dispatches its open event.
+      this.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({ type: "session.created" }),
+        }),
+      );
+      this.readyState = 1;
       queueMicrotask(() => this.onopen?.(new Event("open")));
     }
 
     send(data: string) {
+      if (this.readyState !== 1) {
+        throw new DOMException("WebSocket is not open", "InvalidStateError");
+      }
       this.sent.push(data);
       this.onmessage?.(
         new MessageEvent("message", {
@@ -45,7 +57,11 @@ const config: OpenAIRealtimeCompatibleConfig = {
 };
 
 describe("OpenAI Realtime-compatible endpoint test", () => {
-  beforeEach(() => sockets.splice(0));
+  beforeEach(() => {
+    sockets.splice(0);
+    vi.stubGlobal("WebSocket", Object.assign(class {}, { OPEN: 1 }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it("sends a session update on open without relying on session.created", async () => {
     await expect(testOpenAIRealtimeConnection(config, "secret")).resolves.toBe(

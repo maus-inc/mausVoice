@@ -184,7 +184,7 @@ const createSonioxSession = async (args: {
     minChunkDurationMs: 20,
     maxChunkDurationMs: 100,
     maxBufferedSamples: Math.min(MAX_AUDIO_BUFFER_SAMPLES, sampleRate * 5),
-    canSend: () => socket?.readyState === WebSocket.OPEN,
+    canSend: () => !sessionError && socket?.readyState === WebSocket.OPEN,
     isFinalizing: () => finalized,
     sendChunk: (chunk) => {
       if (!chunk.length || socket?.readyState !== WebSocket.OPEN) return;
@@ -256,7 +256,12 @@ const createSonioxSession = async (args: {
         );
         audioPump?.flushPendingSamples(false);
         keepaliveTimer = setInterval(() => {
-          if (finalized || socket?.readyState !== WebSocket.OPEN) return;
+          if (
+            finalized ||
+            sessionError ||
+            socket?.readyState !== WebSocket.OPEN
+          )
+            return;
           try {
             socket.send(JSON.stringify({ type: "keepalive" }));
           } catch {
@@ -275,10 +280,13 @@ const createSonioxSession = async (args: {
         /^[a-z0-9_-]{1,80}$/i.test(response.error_type)
           ? `: ${response.error_type}`
           : "";
-      sessionError = new Error(
+      sessionError ??= new Error(
         `Soniox transcription failed (${response.error_code})${suffix}`,
       );
       if (bookkeeper.pending) bookkeeper.complete("not_open");
+      // A provider error is terminal for this stream. Detach the socket now so
+      // captured audio and keepalives stop instead of waiting for user stop.
+      cleanup();
     };
 
     const handleTokens = (tokens: unknown[]): void => {
