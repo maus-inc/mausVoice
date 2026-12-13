@@ -184,7 +184,24 @@ it("keeps the edit label visible when a pointer leaves the focused action", asyn
       );
     });
     expect(useAppStore.getState().tones.viewingToneOpen).toBe(false);
-    act(() => setAppState(state, true));
+    act(() => setAppState(structuredClone(state), true));
+    const reopenedEdit = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Edit style"]',
+    )!;
+    act(() => {
+      reopenedEdit.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(
+      document.querySelector<HTMLElement>('[role="tooltip"] > div')?.style
+        .opacity,
+    ).toBe("1");
+    const closedState = structuredClone(state);
+    closedState.tones.viewingToneOpen = false;
+    act(() => setAppState(closedState, true));
+    act(() => setAppState(structuredClone(state), true));
     await act(async () => vi.advanceTimersByTimeAsync(300));
     const reopenedTooltip = document.querySelector<HTMLElement>(
       '[role="tooltip"] > div',
