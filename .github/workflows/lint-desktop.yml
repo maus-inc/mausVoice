@@ -153,8 +153,9 @@ jobs:
         # Through the diagnostics helper like the clippy steps above, so a failing
         # GTK test carries its own assertion text in the annotation instead of a bare
         # "exit code 101" that names neither the test nor the value it disagreed with.
+        # GTK widget fixtures need a display even on a headless runner.
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" gtk-native-pill-tests cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
+          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" gtk-native-pill-tests xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
       - name: Exercise GTK review keys on a virtual X display
         if: matrix.os == 'ubuntu-22.04'
         working-directory: packages/rust_gtk_pill
