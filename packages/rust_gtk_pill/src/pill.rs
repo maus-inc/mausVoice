@@ -5089,6 +5089,71 @@ mod painted_deformation_tests {
     }
 
     #[test]
+    fn gtk_press_dip_strip_dispatches_the_body_click() {
+        const CHILD: &str = "MAUS_GTK_DIP_CLICK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            with_gtk(|| {
+                assert!(
+                    gtk::is_initialized_main_thread(),
+                    "this integration test requires a GTK display"
+                );
+                let window = gtk::Window::new(gtk::WindowType::Toplevel);
+                window.realize();
+                let entry = gtk::Entry::new();
+                let state = recording_state();
+                let _ = paint(&state);
+                let (w, h) = (state.draw_width.get(), state.draw_height.get());
+                let (x, y, width, height) = draw::pill_hit_box(&state, w, h);
+                let point = (x + width / 2.0, y + height - 0.1);
+                let (ox, oy) = state.presented_content_offset.get();
+                let pointer = (point.0 + ox, point.1 + oy);
+                assert!(crate::input::is_on_pill_at(&state, pointer.0, pointer.1));
+                begin_press(&state, &entry, &window, Backend::X11, pointer.0, pointer.1);
+                assert!(state.pointer_down.get());
+                let (_, painted, _) = rust_pill_shared::boundary::body_paint_for(
+                    state.as_ref(),
+                    draw::pill_position(&state, w, h),
+                    state.expand_t.get(),
+                )
+                .unwrap();
+                assert!(
+                    !painted.outline.contains(point.0, point.1),
+                    "release must be outside the dipped paint"
+                );
+                let _ = paint(&state);
+                finish_release(&state, &window, pointer.0, pointer.1);
+                window.close();
+            });
+            return;
+        }
+        // Isolate the real IPC stdout from other concurrently running tests.
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "pill::painted_deformation_tests::gtk_press_dip_strip_dispatches_the_body_click",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("run GTK click fixture");
+        assert!(
+            output.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).expect("UTF-8 test output");
+        let clicks = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value.get("type").and_then(serde_json::Value::as_str) == Some("click"))
+            .count();
+        assert_eq!(
+            clicks, 1,
+            "undipped strip must dispatch exactly one real body click: {stdout}"
+        );
+    }
+
+    #[test]
     fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle() {
         with_gtk(
             boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner,
