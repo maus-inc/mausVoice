@@ -1789,3 +1789,26 @@ checks; the sampled frames, caption strip and named stills were inspected. A
 Retranscribe tooltip appears momentarily as the pointer crosses its neighbor.
 This preview does not verify native copy, audio, retranscription, export or
 screen-reader announcements.
+
+## Style prompt edit help with mixed input
+
+In the Styles preview, a custom style's View full prompt dialog has an Edit style
+button. Keyboard focus showed its tooltip, but moving the pointer across and off
+the button closed the tooltip while focus remained there. The button now keeps
+its label until focus leaves or Escape dismisses it; pointer-only hover still
+closes on departure. Escape first dismisses the visible help and leaves the
+prompt dialog open; a second Escape closes the dialog. The tooltip state resets
+when the dialog closes.
+
+A regression test failed before the change and passes after it. In the Chromium
+preview, a newly created mock style reproduced the loss before the fix in light
+and dark at 360 × 380 and 800 × 600. The same four cases after the change retained
+the tooltip, kept it within the viewport, and dismissed it without moving focus.
+The dialog subsequently closed on a second Escape. Screenshots in
+`docs/assets/437-style-view-focus/` show the before and after states; the fixture
+and saving use the preview backend, not native style persistence or a screen
+reader. The [preview GIF](../assets/437-style-view-focus/style-edit-help.gif)
+shows creation of the fixture, keyboard focus, pointer departure and Escape. It
+passed capture validation with warnings: the Add Style selector matched three
+buttons (the first was used) and a 4.9-second hold allowed the saved notification
+to clear. The named stills and contact sheet were visually inspected.
