@@ -83,14 +83,19 @@ that native evidence has been obtained:
   snapshots preserve fetched bodies separately. That disclosure does not establish
   that every current review body has been triaged; the remaining bodies still need
   individual review.
-- `4846729660`: the common GTK teardown snapshots before clearing the live
-  gesture, and an owner-thread fixture and source-wiring mutation check that path.
-  Reset and forget retain separate cancellation paths. A real queued GDK release
-  and window-manager interleaving have not been exercised.
-- `4849486189`: the body registration and press hit test now share the undipped
-  layout rectangle, in accordance with issue #428. GTK's deformation fixture and
-  the scoped platform registration contracts check that distinction; a native
-  click at the disputed strip is not verified.
+- `4846729660`: `fffd803f` adds realized GTK/X11-window tests for the real
+  backstop and release handlers. A stationary armed drag and a body flick do not
+  dispatch; a control click does. Snapshot-order and live-flag mutants failed.
+  Separate tests drive reset and forget with a held drag and owed save, checking
+  cancellation and a late release; cancellation and owed-save mutants failed.
+  These directly call the handlers with a simulated button mask under Xvfb: real
+  queued GDK events, timer delivery and window-manager interleaving remain unverified.
+- `4849486189`: the body registration and press hit test share the undipped layout
+  rectangle, in accordance with issue #428. `4c84c409` paints a press dip under
+  Xvfb, invokes the real press/release handlers at a point outside the dipped paint
+  but inside the original footprint, and observes one real body-click IPC message
+  in an isolated process. Registering the painted body instead made it fail with
+  zero messages. This does not prove real GDK delivery or compositor input shaping.
 - `4889761358`: the bounded client traversal and its fixture are present. GTK
   tests and build passed under Xvfb, but an actual reparenting window manager has
   not been tested, so this does not satisfy the requested WM evidence.
