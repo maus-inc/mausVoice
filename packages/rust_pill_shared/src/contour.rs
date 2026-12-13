@@ -93,6 +93,14 @@ impl std::fmt::Debug for Contour {
 }
 
 impl Contour {
+    fn empty() -> Self {
+        Self {
+            points: [(0.0, 0.0); CONTOUR_SAMPLES],
+            len: 0,
+            valid: false,
+        }
+    }
+
     /// The points, in order. The closing edge is implicit.
     pub fn points(&self) -> &[(f64, f64)] {
         if self.valid {
@@ -438,12 +446,8 @@ struct CapsuleSample {
 /// silhouette is sampled. The contour can bulge beyond that body; interaction
 /// remains on the independent, undeformed layout rectangle.
 pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64) -> Contour {
-    if !(w.is_finite() && h.is_finite()) {
-        return Contour {
-            points: [(0.0, 0.0); CONTOUR_SAMPLES],
-            len: 0,
-            valid: false,
-        };
+    if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) {
+        return Contour::empty();
     }
     let (w, h) = (w.max(1.0), h.max(1.0));
     // `clamp` without the non-finite guard would panic on a NaN radius; the guard is
@@ -491,6 +495,11 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
             py += lean.1 * (sample.x / half.0).clamp(-1.0, 1.0);
         }
         *point = (centre.0 + px, centre.1 + py);
+        // Finite inputs can still overflow while building a sample. Do not
+        // publish a partially valid contour to a native drawing backend.
+        if !point.0.is_finite() || !point.1.is_finite() {
+            return Contour::empty();
+        }
     }
     Contour {
         points,
@@ -1276,6 +1285,23 @@ mod tests {
             assert!(contour(ContourShape::REST, 0.0, 0.0, w, h, 4.0)
                 .points()
                 .is_empty());
+        }
+        for (x, y, w, h) in [
+            (f64::NAN, 0.0, 120.0, 32.0),
+            (0.0, f64::INFINITY, 120.0, 32.0),
+            (f64::MAX, 0.0, f64::MAX, 32.0),
+        ] {
+            let malformed = contour(ContourShape::REST, x, y, w, h, 4.0);
+            assert!(
+                malformed.points().is_empty(),
+                "malformed origin or overflow: {x}, {y}, {w}, {h}"
+            );
+            let mut ring = vec![(1.0, 1.0)];
+            malformed.write_outset_path(2.0, 0.0, &mut ring);
+            assert!(
+                ring.is_empty(),
+                "malformed contour must not send coordinates to the painter"
+            );
         }
         // A zero box still yields finite points: the renderers hit this on the frame a
         // pill is first allocated, and a NaN there paints a corrupted surface.
