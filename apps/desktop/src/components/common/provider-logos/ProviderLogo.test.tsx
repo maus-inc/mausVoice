@@ -13,6 +13,7 @@ import {
   setMatchMedia,
 } from "../../../../test/helpers/jsdom-ui-harness";
 import { theme } from "../../../theme";
+import { surfaces } from "../../../styles/palette";
 import { hasProviderLogo, ProviderLogo } from "./ProviderLogo";
 import { PROVIDER_LOGOS } from "./ProviderLogos";
 
@@ -61,7 +62,7 @@ const contrast = (a: string, b: string) => {
 };
 
 /** The app's own surface ladder, from `styles/palette.ts`. */
-const CREAM = "#FDFBF8";
+const LIGHT = surfaces.light.level1;
 const ONYX = "#161617";
 
 /** WCAG 2.1 SC 1.4.11: the floor for a graphic that carries meaning. */
@@ -90,7 +91,7 @@ const PAIRED = [
   "openrouter-mono.svg",
 ];
 const surfacesOf = (file: string) =>
-  PAIRED.includes(file) ? [isOnOnyx(file) ? ONYX : CREAM] : [CREAM, ONYX];
+  PAIRED.includes(file) ? [isOnOnyx(file) ? ONYX : LIGHT] : [LIGHT, ONYX];
 
 /**
  * The generated module is committed so both bundles can import it, which means
@@ -192,7 +193,7 @@ describe("provider logo artwork", () => {
     //
     // Paired marks are NOT exempt from the other surface: the pair exists
     // precisely because the light artwork fails on onyx, so a light file must
-    // still clear the floor on cream and its dark sibling on onyx. Asserting
+    // still clear the floor on white and its dark sibling on onyx. Asserting
     // that here is what stops someone pointing `dark` at the light file.
     for (const file of colourMarkFiles) {
       const fills = [...readAsset(file).matchAll(/fill="(#[0-9a-fA-F]{6})"/g)];
@@ -224,7 +225,7 @@ describe("provider logo artwork", () => {
     // measurement rather than the exception.
     expect(colourMarkFiles).toContain("openrouter.svg");
     expect(colourMarkFiles).toContain("gladia.svg");
-    expect(surfacesOf("openrouter.svg")).toEqual([CREAM]);
+    expect(surfacesOf("openrouter.svg")).toEqual([LIGHT]);
     expect(surfacesOf("openrouter-mono.svg")).toEqual([ONYX]);
   });
 
@@ -325,7 +326,7 @@ describe("ProviderLogo", () => {
   });
 
   it("swaps Gladia for the white sibling on the dark surface", () => {
-    // The half that would have passed vacuously if the test never left cream.
+    // The half that would have passed vacuously if the test never left white.
     renderOnDarkSurface(createElement(ProviderLogo, { provider: "gladia" }));
     expect(container.querySelector("path")?.getAttribute("fill")).toBe(
       "#FFFFFF",

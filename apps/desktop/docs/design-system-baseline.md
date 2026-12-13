@@ -7,7 +7,7 @@ two never drift apart.
 
 ## Colour
 
-- **One accent: silver/ink chrome.** `palette.chrome` (`#6B6760` light /
+- **One accent: silver/ink chrome.** `palette.chrome` (`#444850` light /
   `#C4C0B8` dark). Focus rings, selection wash, sliders. Switches use
   ink/chalk, not this metal. Never hue-blue. Never decoration.
 - **Never hard-code a mode-specific colour.** Use a palette token
@@ -17,8 +17,9 @@ two never drift apart.
   is resolved once when the theme is built, so it freezes styling to whichever
   scheme loaded first. Use `theme.applyStyles("dark", { ... })`, which compiles
   to a `[data-mui-color-scheme="dark"]` selector and switches live.
-- Surfaces come from the level ladder (`level0`–`level3`), never pure
-  `#000`/`#fff`.
+- Surfaces come from the level ladder (`level0`–`level3`). Light level1 is
+  white against a neutral silver-grey canvas. Do not reintroduce cream or beige
+  for general surfaces, or flatten the four tiers into the same colour.
 - Literal colours are acceptable in exactly one case: artwork that deliberately
   imitates a third-party UI (for example the Notes/Gmail mock-ups in
   `TutorialForm`). Comment why.

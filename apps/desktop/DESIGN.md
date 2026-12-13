@@ -6,24 +6,24 @@ Durable visual decisions for the mausVoice desktop app. This is an **existing, e
 
 Tokens live in `src/styles/palette.ts` and are wired into `src/theme.ts` (`palette` colorSchemes). 4-step elevation driven by luminance, not shadow. **Never hand-type a surface, hairline or shadow colour at a call site. Import the token.**
 
-The two schemes have their own temperature rather than being inversions of each other: light is warm **cream paper**, dark is neutral **onyx** (the old blue-cast `#14161B` ladder is gone).
+Light uses a neutral **silver-white** ladder. Dark retains its neutral **onyx** ladder. General application surfaces must not use cream or beige; semantic colours such as the activity heatmap remain separate.
 
-| Tier              | Light (cream) | Dark (onyx) |
-| ----------------- | ------------- | ----------- |
-| level0 background | `#F5F2ED`     | `#0C0C0D`   |
-| level1 surface    | `#FDFBF8`     | `#161617`   |
-| level2 raised     | `#ECE8E1`     | `#1F1F21`   |
-| level3 elevated   | `#E0DBD2`     | `#2A2A2C`   |
+| Tier              | Light (silver-white) | Dark (onyx) |
+| ----------------- | -------------------- | ----------- |
+| level0 background | `#F3F4F6`            | `#0C0C0D`   |
+| level1 surface    | `#FFFFFF`            | `#161617`   |
+| level2 raised     | `#E9EBEE`            | `#1F1F21`   |
+| level3 elevated   | `#DADDE1`            | `#2A2A2C`   |
 
-- **Never pure `#000` / `#fff`** for surfaces or text. Light tints from the warm ink `ink(α)` = `rgba(26,23,18,α)`; dark tints from `highlight(α)` / `onDark(α)`. The one sanctioned `#FFFFFF` is the inverted CTA fill in dark (`chalkSolid`).
-- **Borders over shadows.** Cards/surfaces separated by 1px translucent hairlines. Use `hairline.light(α)` / `hairline.dark(α)` from `styles/shadows.ts` (0.04-0.08). Elevation shadows (`premiumSurface`) only on layered/floating surfaces (cards, hover), not every face.
+- Light level1 is crisp white against the neutral canvas. Keep the remaining light tiers distinct and avoid pure black text. Light hairlines and shadows use neutral `ink(α)` = `rgba(28,29,32,α)`; dark tints use `highlight(α)` / `onDark(α)`.
+- **Borders over shadows.** Cards/surfaces separated by 1px translucent hairlines. Use `hairline.light(α)` / `hairline.dark(α)` from `styles/shadows.ts` (typically 0.04-0.08; stronger on active controls). Elevation shadows (`premiumSurface`) only on layered/floating surfaces (cards, hover), not every face.
 - `premiumSurface` = `insetRim` (2px inner top highlight, emboss) + multi‑stop soft drop shadow; distinct rest/hover/active/selected. This is the "machined keycap" treatment (Raycast class). `insetRim` is exported separately so a surface that has to read as a different _plane_ can borrow the rim without also borrowing the lift. Settings groups use the resting surface in each scheme, with their hairlines and destructive tint intact. Individual rows keep their existing interaction states rather than lifting the whole group.
 - Backdrop-filtered chrome uses `surfaceAlpha(tier, α)` so the translucent face can never drift from its opaque tier.
 
 ## Color (restrained, one accent)
 
-- `primary` = warm near-black charcoal in light (`inkSolid.base` `#1A1712`), `#FFFFFF` in dark (white CTA is the primary).
-- Chrome accent is **silver/ink** (`accent` in `palette.ts`: `#6B6760` / `#C4C0B8`) for focus rings, selection wash, sliders. Never hue-blue.
+- `primary` = neutral near-black charcoal in light (`inkSolid.base` `#1C1D20`), `#FFFFFF` in dark (white CTA is the primary).
+- Chrome accent is **silver/ink** (`accent` in `palette.ts`: `#444850` / `#C4C0B8`) for focus rings, selection wash, sliders. Never hue-blue.
 - Switches/toggles: grey track + black (light) / chalk (dark) thumb — not the silver accent and not blue.
 - `gold` is a reward/secondary class only (inactive feature); `error.main` for destructive only.
 - Status vocabulary must be semantic; never color-only.
@@ -62,7 +62,7 @@ The two schemes have their own temperature rather than being inversions of each 
 
 ## Anti-patterns
 
-- Side-stripe borders >1px; gradient text; decorative glass; `transition-all`; pure black/white; lucide-only generic icon (once stroke); ceil matching radius; drop-shadowed in-flow cards; icon tiles behind neutral glyphs; arrows on secondary actions. See `craft-floor`.
+- Side-stripe borders >1px; gradient text; decorative glass; `transition-all`; pure black text or flattened surface tiers; lucide-only generic icon (once stroke); ceil matching radius; drop-shadowed in-flow cards; icon tiles behind neutral glyphs; arrows on secondary actions. See `craft-floor`.
 - Native endonyms in pickers for scripts the font stack cannot render (tofu). Outside Latin/Cyrillic coverage, menus fall back to English exonyms.
 - Emoji‑as‑icons. No.
 

@@ -15,7 +15,7 @@ import { cssTransition } from "./motion";
  * Theme-aware selected outline for cards/rows that signal selection with a
  * stroke (API-key cards, model download rows).
  *
- * The stroke is the scheme's own text token — dark ink on cream in light mode,
+ * The stroke is the scheme's own text token — dark ink on white in light mode,
  * light text on onyx in dark mode — so the ring is unmistakable in both
  * schemes. Two subtleties make the `theme.vars` read necessary:
  *
