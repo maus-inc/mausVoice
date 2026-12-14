@@ -32,7 +32,12 @@ object TranscriptPipeline {
                     apiKey = apiKey,
                 )
                 when (processed) {
-                    is TranscriptionResult.Success -> text = processed.text
+                    is TranscriptionResult.Success ->
+                        if (processed.text.isBlank()) {
+                            notice = append(notice, "Style pass returned no text. Inserted the raw transcript.")
+                        } else {
+                            text = processed.text
+                        }
                     is TranscriptionResult.Failure -> notice = append(notice, "Style pass failed. Inserted the raw transcript.")
                 }
             }
