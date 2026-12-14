@@ -34,6 +34,41 @@ Run compile, clippy, and test gates locally, and leave installer bundling and si
 
 Run `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` (or `--ignore-scripts` when only `vitest` and `tsc` are needed, noting that `turbo run build` needs the `esbuild` and `sharp` postinstalls). When running `pnpm --filter desktop test:webdriver`, put `drivers/chromedriver-*` and `drivers/tauri-driver` from `vendor/sandbox-toolchain` on `PATH` instead of relying on the npm postinstall download.
 
+### G28. `libpulsecommon` off the link path and `libunistring2` absent from the sysroot
+
+Measured 2026-12-14 on the vendored Debian 12 sysroot. `cargo test --locked --lib`
+failed to link with `libpulse.so: undefined reference to pa_hashmap_new` and about
+thirty sibling symbols. `libpulse.so.0` carries
+`DT_NEEDED libpulsecommon-16.1.so`, and the sysroot keeps that file only in
+`usr/lib/x86_64-linux-gnu/pulseaudio/`, so the linker cannot follow the chain.
+After the link is fixed, the test binary then fails at startup with
+`libunistring.so.2: cannot open shared object file`, because the sysroot's
+`libpsl.so.5` needs that soname and neither the sysroot nor the Debian 13 host
+carries it.
+
+Both steps stay under `/tmp` and outside the repository:
+
+```
+ln -sfn pulseaudio/libpulsecommon-16.1.so /tmp/sysroot/usr/lib/x86_64-linux-gnu/libpulsecommon-16.1.so
+cd /tmp && curl -sO http://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb
+dpkg-deb -x /tmp/libunistring2_1.0-2_amd64.deb /tmp/unistring
+cp -a /tmp/unistring/usr/lib/x86_64-linux-gnu/libunistring.so.2* /tmp/sysroot/usr/lib/x86_64-linux-gnu/
+```
+
+After both steps, on head `035f618e`:
+
+```
+$ cargo test --locked --lib
+test result: ok. 1152 passed; 0 failed; 55 ignored; 0 measured; 0 filtered out; finished in 36.29s
+
+$ bash scripts/ci/run-alsa-fault-tests.sh
+run-alsa-fault-tests: 52 passed, 0 failed, 0 filtered out
+```
+
+Closing the gap in the payload means adding `libunistring2` to the sysroot and
+placing `libpulsecommon-16.1.so` beside `libpulse.so.0`, so the linker resolves
+the `DT_NEEDED` chain without the symlink.
+
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.

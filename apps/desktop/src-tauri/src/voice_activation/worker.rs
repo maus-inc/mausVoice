@@ -1406,6 +1406,19 @@ fn reconcile_recording(
 /// Stops a voice take that the renderer owns when the worker is detached
 /// mid-take. Disabling the feature must not leave the recorder running without
 /// the worker that would detect the stop phrase.
+/// One line per emitted activation event, so a hardware acceptance run can prove
+/// which event started and ended a take from the log instead of from the UI.
+fn log_event(payload: &ActivationEvent) {
+    log::info!(
+        "voice activation event: kind={} state={} cue={} accepted={} sample={}",
+        payload.kind,
+        payload.state,
+        payload.cue.as_deref().unwrap_or("none"),
+        payload.accepted,
+        payload.phrase_end_sample,
+    );
+}
+
 pub fn emit_stop(app: &AppHandle) {
     let payload = ActivationEvent {
         kind: "stop".to_owned(),
@@ -1415,6 +1428,7 @@ pub fn emit_stop(app: &AppHandle) {
         cue: Some("stop".to_owned()),
         accepted: false,
     };
+    log_event(&payload);
     if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {
         log::error!("failed to emit voice activation stop: {error}");
     }
@@ -1482,6 +1496,7 @@ fn emit_effects<R: tauri::Runtime>(
                 accepted: false,
             },
         };
+        log_event(&payload);
         if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {
             log::error!("failed to emit voice activation event: {error}");
         }

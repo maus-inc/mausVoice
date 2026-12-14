@@ -136,3 +136,31 @@ The runner also swallows cargo's diagnostics, because it captures
 `--message-format=json` in a command substitution, so a link failure prints only
 "cargo produced no test binary". Worth fixing the next time that script is
 touched.
+
+## Correction, 2026-12-14: the suite runs here now
+
+The 2026-12-12 section says `cargo test --locked --lib` cannot link in this
+sandbox. That is no longer true, and the reason was two missing files rather than
+a property of the crate.
+
+`libpulse.so.0` carries `DT_NEEDED libpulsecommon-16.1.so`, and the vendored
+sysroot keeps that file only in `usr/lib/x86_64-linux-gnu/pulseaudio/`, so the
+linker could not follow the chain. After linking, the test binary stopped at
+startup on `libunistring.so.2`, which the sysroot's `libpsl.so.5` needs and
+neither the sysroot nor the Debian 13 host provides.
+
+Both are fixed with the recipe recorded as gap G28 in
+`engineering/sandbox-coverage-gaps.md`. On head `035f618e` plus the log-line
+commit:
+
+```
+$ cargo test --locked --lib
+test result: ok. 1152 passed; 0 failed; 55 ignored; 0 measured; 0 filtered out; finished in 36.29s
+
+$ bash scripts/ci/run-alsa-fault-tests.sh
+run-alsa-fault-tests: 52 passed, 0 failed, 0 filtered out
+```
+
+Both numbers match the CI job on the same head. The 52 recorder tests are now
+proven on this host, not only by CI, and the earlier note about the runner
+swallowing cargo's diagnostics still stands.
