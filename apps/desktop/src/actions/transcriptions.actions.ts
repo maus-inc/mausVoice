@@ -57,6 +57,7 @@ import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
   getMyUserPreferences,
+  resolveConcreteDictationLanguage,
 } from "../utils/user.utils";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import {
@@ -200,19 +201,29 @@ const processAudio = async ({
   languageCode,
   postProcessEditFailureCount,
 }: ProcessAudioParams) => {
+  // `keyboard-layout` names the layout in use, not a language, and the
+  // transcription action throws on it while the sanitizer skips its English-only
+  // steps. Resolve an explicit choice once here so the transcription, the
+  // sanitizer and the styling all receive the same concrete code, which is what
+  // the live dictation path already does. No choice stays no choice: the steps
+  // below resolve the saved preference themselves, and the retry context keeps
+  // the original selection, so a recovery pass replays it.
+  const dictationLanguage = languageCode
+    ? await resolveConcreteDictationLanguage(languageCode)
+    : undefined;
   const transcribeResult = await transcribeAudio({
     samples,
     sampleRate,
-    dictationLanguage: languageCode ?? undefined,
+    dictationLanguage,
   });
   const sanitizedTranscript = sanitizeImportedTranscript(
     transcribeResult.sanitizedTranscript,
-    languageCode,
+    dictationLanguage,
   );
   const postProcessResult = await postProcessTranscript({
     rawTranscript: sanitizedTranscript,
     toneId: toneId ?? null,
-    dictationLanguage: languageCode ?? undefined,
+    dictationLanguage,
     postProcessEditFailureCount,
   });
 

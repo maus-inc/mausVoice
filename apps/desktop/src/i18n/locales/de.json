@@ -708,7 +708,7 @@
   "local_style_sections": "Abschnitte für lokale Stile",
   "local_style_to_tune": "Lokaler Stil zum Anpassen",
   "local_styles": "Lokale Stile",
-  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Local styling could not be applied, so the transcript was left unchanged.",
+  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Die lokale Gestaltung konnte nicht angewendet werden, daher blieb das Transkript unverändert.",
   "local_styling_failed_so_the_transcript_was_left_unchanged": "Die lokale Gestaltung ist fehlgeschlagen, daher blieb das Transkript unverändert.",
   "local_styling_removed_the_whole_transcript_so_the_original_t": "Die lokale Gestaltung hat das gesamte Transkript entfernt, daher wurde der Originaltext beibehalten.",
   "local_styling_supports_english_only_so_this_dictation_was_le": "Die lokale Gestaltung unterstützt nur Englisch, daher blieb dieses Diktat unverändert.",

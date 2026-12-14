@@ -17,6 +17,7 @@ import {
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
 } from "../utils/local-data-write-gate";
 import { sampleTranscription } from "../test/helpers/transcription-fixture";
+import { KEYBOARD_LAYOUT_LANGUAGE } from "../utils/language.utils";
 
 const {
   loadTranscriptionAudio,
@@ -48,6 +49,12 @@ const {
   showCompletionToast: vi.fn(() => Promise.resolve()),
   dismissToast: vi.fn(() => Promise.resolve()),
 }));
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
 
 vi.mock("../repos", () => ({
   getTranscriptionRepo: () => ({
@@ -918,6 +925,27 @@ describe("retranscribeTranscription persistence gate", () => {
     );
     expect(getAppState().transcriptionById["tx-gate"]?.transcript).toBe(
       "retranscribed text",
+    );
+  });
+
+  it("resolves the keyboard layout once for a retranscription", async () => {
+    seedGated(false);
+    invokeMock.mockResolvedValue("en-US");
+
+    await retranscribeTranscription({
+      transcriptionId: "tx-gate",
+      languageCode: KEYBOARD_LAYOUT_LANGUAGE,
+    });
+
+    // `keyboard-layout` names the layout in use, and the transcription action
+    // throws on it. The run resolves it once and hands the same code to the
+    // transcription and to the styling.
+    expect(invokeMock).toHaveBeenCalledWith("get_keyboard_language");
+    expect(transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ dictationLanguage: "en" }),
+    );
+    expect(postProcessTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ dictationLanguage: "en" }),
     );
   });
 

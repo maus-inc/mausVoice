@@ -708,7 +708,7 @@
   "local_style_sections": "本地风格分区",
   "local_style_to_tune": "要调整的本地风格",
   "local_styles": "本地风格",
-  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Local styling could not be applied, so the transcript was left unchanged.",
+  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "无法应用本地样式，因此转录内容保持不变。",
   "local_styling_failed_so_the_transcript_was_left_unchanged": "本地样式失败，因此转录内容保持不变。",
   "local_styling_removed_the_whole_transcript_so_the_original_t": "本地样式删除了整个转录内容，因此保留了原始文本。",
   "local_styling_supports_english_only_so_this_dictation_was_le": "本地样式仅支持英语，因此此口述保持不变。",
