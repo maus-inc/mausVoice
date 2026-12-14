@@ -256,3 +256,13 @@ Verify links and run the body/evidence policy against the exact final head.
 - The PR's existing body and bot/review records are historical snapshots; fetch
   them again before relying on them. `/tmp/pr454-new.md` and `/tmp/ba/` are
   conveniences, not durable evidence or substitutes for GitHub's current state.
+
+## Verification after the dictionary callback fix
+
+At local code commit `1f6fa9d`, a subsequent serial repository run completed
+22/22 Turbo tasks; desktop reported 500 test files/5,810 tests passed and 2
+files/54 tests skipped. Format, 54/54 locked skills, the new-only Fallow gate,
+and 801 CI-policy tests passed. Fallow retained inherited warnings. The log
+prefix is `/tmp/ba/verification-1f6fa9d-`; documentation was being updated around
+this run, so these results are not presented as an exact-final-tree attestation.
+The receiver native qualifications and all outstanding gates above still apply.

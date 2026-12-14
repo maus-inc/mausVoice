@@ -1847,3 +1847,15 @@ throws in the later checklist callback, and verifies the same item in the store
 and after loading the repository's produced value. That test also failed against
 the original catch scope. This does not verify SQLite or prove the ancillary
 error message communicates the partial success clearly; those are still open.
+
+The partial-add failure was also reproduced in the Chromium desktop preview at
+360 × 380 and 800 × 600 with verified light and dark schemes. A temporary,
+preview-only injection rejected the synthetic second item's repository call;
+the first synthetic item appeared in the preview dictionary, the error snackbar
+appeared, and reopening Add term showed a blank input in all four cases. The
+[synthetic failure and reopen screenshots](../assets/437-dictionary-partial-failure/)
+are evidence of the unfixed defect, not an after-fix or a native SQLite failure.
+The 800px light failure image shows the first item; at 360px it is below the
+initial viewport even though the probe found its input. The dark 360px and
+light 800px failure images were inspected. The injected code was removed and
+the served module checked for its absence after the run.

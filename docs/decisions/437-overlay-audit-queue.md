@@ -134,3 +134,44 @@ screenshot was inspected; the dimmed section text was difficult to read. No
 screen reader, touch, keyboard traversal, desktop route or actual plan gating
 was tested. The 30%-opacity treatment and pointer-only reason should be evaluated
 against the intended semantics and real caller before modifying the component.
+
+## Add term save boundary: investigation queue
+
+The partial-save result in the interaction evidence is not resolved by the
+post-create callback fix. The current page issues independent inserts with a new
+UUID for each entry; the native `term_create` handler calls `insert_term` once,
+and `insert_term` uses one ordinary SQLite `INSERT`. There is no batch transaction
+in this path. The dialog's callbacks are typed as returning `void`, although the
+page supplies async functions, and the dialog closes without awaiting them.
+Failures are handled by a per-item optimistic rollback and an error snackbar.
+This is source-traced and exercised with an injected repository failure, not a
+native fault injection.
+
+Before choosing an implementation, trace the whole effect boundary: a failed
+response does not prove an insert never committed, list reads omit soft-deleted
+rows, and the create command currently rejects duplicate IDs. Consider an atomic
+batch command with stable operation/item identities and outcome reconciliation,
+or an explicitly partial workflow with stable IDs and a way to resolve unknown
+writes. Neither "retry all" with new IDs nor silent success after a callback
+error is acceptable. Account for concurrent local-data clear, a parent that
+unmounts or reopens, and another action touching a newly created row; do not
+replay cleared data or overwrite newer edits. Any change to native commands must
+include Tauri registration, generated bindings, preview command parity and real
+SQLite transaction tests, as well as upgrade/backward compatibility as relevant.
+
+Required discriminating scenarios include: one item succeeds and the next
+fails; an insert commits but the response fails; the list/reconciliation read
+also fails; a user retries without duplicating successes; duplicate input lines
+remain distinct if intended; a late result arrives after dismissal or data clear;
+user edits or deletes a saved item before a late callback; and a subsequent reload
+reads exactly the data that the producer wrote. Verify pending focus, duplicate
+submission guards, error wording, keyboard dismissal and draft recovery in both
+themes and small windows. Mocked repository tests and native SQLite tests answer
+different questions; retain both and document remaining platform limitations.
+
+A follow-up Chromium preview probe confirmed the same visible partial-failure
+sequence in verified light/dark at 360 × 380 and 800 × 600, using a temporary
+preview-only failure on the second synthetic term. See the interaction evidence
+for screenshots and limits. The injection was restored and the served module
+checked afterwards. This strengthens reproduction but does not decide the safe
+persistence contract or constitute a fix.
