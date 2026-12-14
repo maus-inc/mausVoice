@@ -9,65 +9,40 @@ import { accent, darkInk, highlight, ink } from "./palette";
  * composes this so the two can never drift apart.
  */
 export const insetRim = {
-  light: `inset 0 1px 0 ${highlight(0.42)}, inset 0 2px 0 ${highlight(0.14)}`,
+  light: `inset 0 1px 0 ${highlight(0.28)}, inset 0 2px 0 ${highlight(0.08)}`,
   dark: `inset 0 1px 0 ${highlight(0.08)}, inset 0 2px 0 ${highlight(0.03)}`,
 } as const;
 
 /**
- * Sigma-style layered surfaces:
- * - 2px inner highlight from the top (emboss)
- * - soft multi-stop drop shadow below (premium lift)
- *
- * Both schemes share one structure — the same stop geometry with
- * mode-tuned alphas — so the layered language reads the same in light and
- * dark. Light shadows are tinted with the warm `ink` so they sit on cream
- * instead of greying it out; dark shadows stay neutral black.
- *
- * Light-mode rationale (A14 insets — kept; A16 drops — mirrored from dark):
- * The inset emboss is A14's compromise between flat (level1 #FDFBF8 on
- * level0 #F5F2ED) and contained (inkSolid.base #1A1712) buttons:
- * - rest 0.42 (1px crisp) + 0.14 (2px halo): visible on flat without a thick
- *   white band; on dark contained blends to ~rgb122 vs previous ~rgb191 at
- *   0.72, closer to dark's refined ~rgb49 at 0.08.
- * - hover 0.58/0.20: slightly stronger lift than rest, analogue to dark
- *   0.12/0.05.
- * - active (pressed) ink(0.07) + highlight(0.18) + outer contact: subtle
- *   inner dark inset suggests press without muddy interior; dark uses
- *   darkInk(0.45)+highlight(0.04) heavier because near-black hides more.
- * - selected 0.18/0.06: on the dark selected bg (#1A1712) distinct but not
- *   engraved.
- * The drop stops mirror dark's geometry 1:1 — contact 1px/2px, mid 8px/20px,
- * ambient 18px/40px (hover 2/4, 12/28, 28/56; selected 1/2, 10/24) — with
- * warm ink at roughly a third of dark's alpha, so light surfaces carry the
- * same layered lift without greying the cream; selected runs heavier because
- * it marks the active item. The state ramp tracks dark's: hover > rest,
- * active collapses to contact-only, selected is heaviest.
+ * Restrained layered elevation. The light scheme uses neutral ink and a
+ * lighter drop than the dark scheme. The state layers share a structure.
+ * The dark press inset uses a 4px blur and 0.45 alpha; light uses 3px and 0.06.
  */
 export const premiumSurface = {
   light: {
     rest: `
       ${insetRim.light},
-      0 1px 2px ${ink(0.1)},
-      0 8px 20px ${ink(0.12)},
-      0 18px 40px ${ink(0.1)}
+      0 1px 2px ${ink(0.06)},
+      0 8px 20px ${ink(0.06)},
+      0 18px 40px ${ink(0.035)}
     `,
     hover: `
-      inset 0 1px 0 ${highlight(0.58)},
-      inset 0 2px 0 ${highlight(0.2)},
-      0 2px 4px ${ink(0.12)},
-      0 12px 28px ${ink(0.16)},
-      0 28px 56px ${ink(0.13)}
+      inset 0 1px 0 ${highlight(0.4)},
+      inset 0 2px 0 ${highlight(0.12)},
+      0 2px 4px ${ink(0.08)},
+      0 12px 28px ${ink(0.09)},
+      0 28px 56px ${ink(0.06)}
     `,
     active: `
-      inset 0 2px 3px ${ink(0.07)},
+      inset 0 2px 3px ${ink(0.06)},
       inset 0 1px 0 ${highlight(0.18)},
-      0 1px 2px ${ink(0.1)}
+      0 1px 2px ${ink(0.06)}
     `,
     selected: `
       inset 0 1px 0 ${highlight(0.18)},
       inset 0 2px 0 ${highlight(0.06)},
-      0 1px 2px ${ink(0.2)},
-      0 10px 24px ${ink(0.26)}
+      0 1px 2px ${ink(0.12)},
+      0 10px 24px ${ink(0.14)}
     `,
   },
   dark: {
@@ -128,7 +103,7 @@ export const accentSurface = {
  * look like it is hovering in the middle of the window.
  */
 export const raisedEdge = {
-  light: `0 1px 2px ${ink(0.12)}, 1px 4px 10px ${ink(0.1)}, 4px 14px 28px ${ink(0.07)}`,
+  light: `0 1px 2px ${ink(0.06)}, 1px 4px 10px ${ink(0.05)}, 4px 14px 28px ${ink(0.03)}`,
   dark: `0 1px 2px ${darkInk(0.5)}, 1px 4px 10px ${darkInk(0.45)}, 4px 14px 28px ${darkInk(0.32)}`,
 } as const;
 
@@ -155,7 +130,7 @@ export const titleBarShadow = {
 /**
  * Compact switch chrome: 1px top rim + contact drop on the thumb, inset
  * well on the track. Same geometry in both schemes; alphas follow
- * premiumSurface (light warm ink, dark neutral).
+ * premiumSurface (neutral ink in light, black in dark).
  */
 export const switchThumb = {
   light: `inset 0 1px 0 ${highlight(0.42)}, 0 1px 2px ${ink(0.18)}`,

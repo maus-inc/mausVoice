@@ -83,7 +83,7 @@ describe("BouncyTooltip", () => {
     // Hairline + soft lift (ink shadows) for the light scheme, plus the dark
     // scheme override (white hairline, deeper shadows) so the bubble stays
     // legible on dark surfaces — both variants are emitted.
-    expect(css).toContain("inset 0 0 0 1px rgba(26, 23, 18, 0.08)");
+    expect(css).toContain("inset 0 0 0 1px rgba(28, 29, 32, 0.08)");
     expect(css).toContain("inset 0 0 0 1px rgba(255, 255, 255, 0.1)");
     // Bubble radius rides the theme's shape scale (one step = 14px), the
     // same rounding every Paper chip in the app gets.
