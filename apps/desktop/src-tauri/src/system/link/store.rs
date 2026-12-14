@@ -474,11 +474,8 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Profile, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Profile, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "name": row.get::<String, _>("name"),
                 "bio": row.get::<String, _>("bio"),
@@ -489,19 +486,9 @@ impl LinkStore {
                 "selectedToneId": row.try_get::<Option<String>, _>("selected_tone_id").unwrap_or(None),
                 "activeToneIds": row.try_get::<Option<String>, _>("active_tone_ids").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Profile,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT user_id, transcription_mode, transcription_model_size, post_processing_mode,
@@ -514,11 +501,8 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Preferences, rows, |row| {
             let id: String = row.get("user_id");
-            if sync_record_exists(&mut tx, SyncGroupId::Preferences, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "transcriptionMode": row.try_get::<Option<String>, _>("transcription_mode").unwrap_or(None),
                 "transcriptionModelSize": row.try_get::<Option<String>, _>("transcription_model_size").unwrap_or(None),
@@ -536,19 +520,9 @@ impl LinkStore {
                 "autoLearnFromEditsEnabled": row.try_get::<Option<i64>, _>("auto_learn_from_edits_enabled").unwrap_or(None).unwrap_or(0) != 0,
                 "expansionFlags": row.try_get::<Option<String>, _>("expansion_flags").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Preferences,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT id, name, provider, transcription_model, post_processing_model,
@@ -558,11 +532,8 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Providers, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Providers, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "name": row.get::<String, _>("name"),
                 "provider": row.get::<String, _>("provider"),
@@ -574,19 +545,9 @@ impl LinkStore {
                 "includeV1Path": row.try_get::<Option<i64>, _>("include_v1_path").unwrap_or(None).map(|value| value != 0),
                 "transcriptionPath": row.try_get::<Option<String>, _>("transcription_path").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Providers,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT id, name, prompt_template, created_at, sort_order, category,
@@ -595,11 +556,8 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Styles, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Styles, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "name": row.get::<String, _>("name"),
                 "promptTemplate": row.get::<String, _>("prompt_template"),
@@ -609,19 +567,9 @@ impl LinkStore {
                 "outputLength": row.try_get::<Option<String>, _>("output_length").unwrap_or(None),
                 "exampleInputOutput": row.try_get::<Option<String>, _>("example_input_output").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Styles,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT id, transcript, timestamp, model_size, sanitized_transcript,
@@ -630,11 +578,8 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::History, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::History, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "transcript": row.get::<String, _>("transcript"),
                 "timestamp": row.get::<i64, _>("timestamp"),
@@ -643,59 +588,34 @@ impl LinkStore {
                 "transcriptionMode": row.try_get::<Option<String>, _>("transcription_mode").unwrap_or(None),
                 "postProcessMode": row.try_get::<Option<String>, _>("post_process_mode").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::History,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query("SELECT id, title, created_at, updated_at FROM conversations")
             .fetch_all(&mut *tx)
             .await
             .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Chat, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Chat, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "recordType": "conversation",
                 "title": row.get::<String, _>("title"),
                 "createdAt": row.get::<i64, _>("created_at"),
                 "updatedAt": row.get::<i64, _>("updated_at"),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Chat,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
+
         let rows = sqlx::query(
             "SELECT id, conversation_id, role, content, created_at, metadata FROM chat_messages",
         )
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Chat, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Chat, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "recordType": "message",
                 "conversationId": row.get::<String, _>("conversation_id"),
@@ -704,19 +624,9 @@ impl LinkStore {
                 "createdAt": row.get::<i64, _>("created_at"),
                 "metadata": row.try_get::<Option<String>, _>("metadata").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Chat,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT event_id, local_date, word_count, source FROM daily_word_activity_events",
@@ -724,57 +634,31 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Usage, rows, |row| {
             let id: String = row.get("event_id");
-            if sync_record_exists(&mut tx, SyncGroupId::Usage, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "localDate": row.get::<String, _>("local_date"),
                 "wordCount": row.get::<i64, _>("word_count"),
                 "source": row.get::<String, _>("source"),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Usage,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query("SELECT id, name, created_at, tone_id FROM app_targets")
             .fetch_all(&mut *tx)
             .await
             .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Targets, rows, |row| {
             let id: String = row.get("id");
-            if sync_record_exists(&mut tx, SyncGroupId::Targets, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "name": row.get::<String, _>("name"),
                 "createdAt": row.get::<String, _>("created_at"),
                 "toneId": row.try_get::<Option<String>, _>("tone_id").unwrap_or(None),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Targets,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         let rows = sqlx::query(
             "SELECT user_id, agent_mode, agent_max_iterations, agent_permission_timeout_ms
@@ -783,29 +667,16 @@ impl LinkStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
-        for row in rows {
+        written += backfill_rows(&mut tx, &origin, SyncGroupId::Agent, rows, |row| {
             let id: String = row.get("user_id");
-            if sync_record_exists(&mut tx, SyncGroupId::Agent, &id).await? {
-                continue;
-            }
             let payload = serde_json::json!({
                 "agentMode": row.try_get::<Option<String>, _>("agent_mode").unwrap_or(None),
                 "agentMaxIterations": row.get::<i64, _>("agent_max_iterations"),
                 "agentPermissionTimeoutMs": row.get::<i64, _>("agent_permission_timeout_ms"),
             });
-            let seq = next_origin_seq(&mut tx, &origin).await?;
-            upsert_sync_record(
-                &mut tx,
-                SyncGroupId::Agent,
-                &id,
-                &origin,
-                seq,
-                false,
-                Some(payload),
-            )
-            .await?;
-            written += 1;
-        }
+            (id, payload)
+        })
+        .await?;
 
         tx.commit().await.map_err(db_error)?;
         Ok(written)
@@ -860,6 +731,29 @@ impl LinkStore {
         }
         Ok((records, next_cursor, has_more))
     }
+}
+
+async fn backfill_rows<F>(
+    tx: &mut Transaction<'_, sqlx::Sqlite>,
+    origin: &str,
+    group: SyncGroupId,
+    rows: Vec<sqlx::sqlite::SqliteRow>,
+    payload_for: F,
+) -> Result<u32, String>
+where
+    F: Fn(&sqlx::sqlite::SqliteRow) -> (String, serde_json::Value),
+{
+    let mut written = 0;
+    for row in rows {
+        let (id, payload) = payload_for(&row);
+        if sync_record_exists(tx, group, &id).await? {
+            continue;
+        }
+        let seq = next_origin_seq(tx, origin).await?;
+        upsert_sync_record(tx, group, &id, origin, seq, false, Some(payload)).await?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 async fn sync_record_exists(
