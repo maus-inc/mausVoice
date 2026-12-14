@@ -60,7 +60,7 @@ fun StylesScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         if (tone != null) {
             viewModel.selectStyle(tone)
         } else if (selected == "custom" && prompt.isNotBlank()) {
-            viewModel.saveStyle("Custom", prompt)
+            viewModel.selectStyle(viewModel.saveStyle("Custom", prompt))
         }
         viewModel.saveDictation(
             viewModel.dictationPrefs.copy(

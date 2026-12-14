@@ -48,7 +48,7 @@ class ChatStore(
             createdAtEpochMs = System.currentTimeMillis(),
             conversationId = "phone",
         )
-        val messages = (all() + message).takeLast(MAX_MESSAGES)
+        val messages = all() + message
         persist(messages)
         syncEngine?.recordLocal(
             group = SyncGroupId.CHAT,
@@ -77,8 +77,7 @@ class ChatStore(
     fun upsertFromSync(message: ChatMessage) {
         persist(
             (all().filterNot { it.id == message.id } + message)
-                .sortedBy { it.createdAtEpochMs }
-                .takeLast(MAX_MESSAGES),
+                .sortedBy { it.createdAtEpochMs },
         )
     }
 
@@ -97,6 +96,5 @@ class ChatStore(
 
     private companion object {
         const val KEY_MESSAGES = "messages"
-        const val MAX_MESSAGES = 500
     }
 }

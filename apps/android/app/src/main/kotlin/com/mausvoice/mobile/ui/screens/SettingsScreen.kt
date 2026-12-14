@@ -54,8 +54,8 @@ fun SettingsScreen(
     var showClearHistory by remember { mutableStateOf(false) }
     val dictation = viewModel.dictationPrefs
     val overlay = viewModel.overlayPrefs
-    var profileName by remember { mutableStateOf(viewModel.profile.name) }
-    var profileBio by remember { mutableStateOf(viewModel.profile.bio) }
+    var profileName by remember(viewModel.profile.name) { mutableStateOf(viewModel.profile.name) }
+    var profileBio by remember(viewModel.profile.bio) { mutableStateOf(viewModel.profile.bio) }
     var profileSaved by remember { mutableStateOf(false) }
 
     MvScreen(

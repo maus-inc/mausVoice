@@ -76,10 +76,12 @@ class WavRecorder(
             while (running) {
                 val read = audioRecord.read(buffer, 0, buffer.size)
                 if (read > 0) {
-                    pcm.write(buffer, 0, read)
+                    synchronized(pcm) { pcm.write(buffer, 0, read) }
                     onPcmChunk?.invoke(buffer.copyOf(read))
                 } else if (read < 0) {
                     failure = "The microphone stopped unexpectedly."
+                    running = false
+                    runCatching { audioRecord.stop() }
                     break
                 }
             }
@@ -88,14 +90,22 @@ class WavRecorder(
     }
 
     fun stop(): CaptureResult {
-        running = false
-        thread?.join(2_000)
-        thread = null
         val audioRecord = recorder
         recorder = null
+        running = false
         runCatching { audioRecord?.stop() }
+        val worker = thread
+        thread = null
+        worker?.join(2_000)
         runCatching { audioRecord?.release() }
-        val samples = pcm.toByteArray()
+        if (worker?.isAlive == true) {
+            worker.interrupt()
+            worker.join(500)
+        }
+        if (worker?.isAlive == true) {
+            return CaptureResult.Failure("The microphone did not stop cleanly.")
+        }
+        val samples = synchronized(pcm) { pcm.toByteArray() }
         val durationMs = (samples.size / 2L) * 1000L / SAMPLE_RATE
         return if (failure != null) {
             CaptureResult.Failure(failure ?: "Microphone failure.")
@@ -111,12 +121,18 @@ class WavRecorder(
     }
 
     fun release() {
-        running = false
-        thread?.join(1_000)
-        thread = null
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
+        val audioRecord = recorder
         recorder = null
+        running = false
+        runCatching { audioRecord?.stop() }
+        val worker = thread
+        thread = null
+        worker?.join(1_000)
+        runCatching { audioRecord?.release() }
+        if (worker?.isAlive == true) {
+            worker.interrupt()
+            worker.join(500)
+        }
     }
 
     private fun writeWav(samples: ByteArray) {

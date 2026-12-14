@@ -92,12 +92,21 @@ function connectedDevices() {
 }
 
 function targetSerial(args) {
-  if (args.serial) return args.serial;
+  const requested = args.serial || process.env.ANDROID_SERIAL;
+  if (requested) {
+    const devices = connectedDevices();
+    if (!devices.includes(requested)) {
+      throw new Error(
+        `Device ${requested} is not attached (${devices.join(", ") || "none"}).`,
+      );
+    }
+    return requested;
+  }
   const devices = connectedDevices();
   if (devices.length === 1) return devices[0];
   if (devices.length === 0) return null;
   throw new Error(
-    `More than one device is attached (${devices.join(", ")}). Pass --serial.`,
+    `More than one device is attached (${devices.join(", ")}). Pass --serial or set ANDROID_SERIAL.`,
   );
 }
 
@@ -232,22 +241,16 @@ function prepareDevice(serial) {
     "animator_duration_scale",
     "0",
   ]);
-  adbTarget(serial, [
-    "shell",
-    "settings",
-    "put",
-    "global",
-    "hide_error_dialogs",
-    "0",
-  ], { allowFailure: true });
-  adbTarget(serial, [
-    "shell",
-    "settings",
-    "put",
-    "secure",
-    "anr_show_background",
-    "0",
-  ], { allowFailure: true });
+  adbTarget(
+    serial,
+    ["shell", "settings", "put", "global", "hide_error_dialogs", "0"],
+    { allowFailure: true },
+  );
+  adbTarget(
+    serial,
+    ["shell", "settings", "put", "secure", "anr_show_background", "0"],
+    { allowFailure: true },
+  );
 }
 
 function install(serial) {
@@ -329,11 +332,12 @@ function launchPreview(serial, screen, theme) {
 }
 
 function dumpUi(serial) {
-  return adbTarget(
-    serial,
-    ["exec-out", "uiautomator", "dump", "/dev/tty"],
-    { allowFailure: true, timeout: 60_000 },
-  ).stdout || "";
+  return (
+    adbTarget(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"], {
+      allowFailure: true,
+      timeout: 60_000,
+    }).stdout || ""
+  );
 }
 
 function dismissAnrIfVisible(serial) {
@@ -342,7 +346,9 @@ function dismissAnrIfVisible(serial) {
   }).stdout;
   if (!focus.includes("Application Not Responding")) return false;
   const xml = dumpUi(serial);
-  const wait = xml.match(/text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  const wait = xml.match(
+    /text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/,
+  );
   if (!wait) return false;
   const x = Math.round((Number(wait[1]) + Number(wait[3])) / 2);
   const y = Math.round((Number(wait[2]) + Number(wait[4])) / 2);
