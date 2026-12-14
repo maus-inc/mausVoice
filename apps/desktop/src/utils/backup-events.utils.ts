@@ -222,13 +222,52 @@ const finishBrowserState = (outcome: string): boolean => {
  */
 let startupRecovery: Promise<void> | null = null;
 
+const RECOVERY_RELOAD_ATTEMPT_KEY = "__mausvoice-restore-recovery-reload";
+
+const readRecoveryReloadAttempts = (): number => {
+  try {
+    return Number(sessionStorage.getItem(RECOVERY_RELOAD_ATTEMPT_KEY) ?? "0");
+  } catch {
+    return 0;
+  }
+};
+
+const recordRecoveryReloadAttempt = (): void => {
+  try {
+    sessionStorage.setItem(
+      RECOVERY_RELOAD_ATTEMPT_KEY,
+      String(readRecoveryReloadAttempts() + 1),
+    );
+  } catch (error) {
+    getLogger().error("Failed to record the restore recovery reload", error);
+  }
+};
+
 const runStartupRecovery = async (): Promise<void> => {
   if (typeof window === "undefined" || !isMainLocalDataWindow()) return;
   const outcome = await recoverWithRetries();
   if (outcome === null) return;
-  if (finishBrowserState(outcome)) {
+  const reload = finishBrowserState(outcome);
+  if (outcome === "rolled-back" && !hasPendingBrowserStateRecovery()) {
+    try {
+      await getBackupRepo().acknowledgeRestoreRollback();
+    } catch (error) {
+      getLogger().error("Failed to acknowledge the restore rollback", error);
+    }
+  }
+  if (reload) {
+    if (readRecoveryReloadAttempts() > 0) {
+      showRestartRequired();
+      return;
+    }
+    recordRecoveryReloadAttempt();
     window.location.reload();
     return;
+  }
+  try {
+    sessionStorage.removeItem(RECOVERY_RELOAD_ATTEMPT_KEY);
+  } catch {
+    // Session storage is unavailable; the in-memory attempt count still stops a loop.
   }
   showRestoreFailureNotice();
   showRestoreCredentialNotice();

@@ -13,8 +13,8 @@ use zip::ZipArchive;
 use super::{
     io_context, validate_entry_path, BackupError, BackupManifest, BackupResult, ASSETS_PREFIX,
     CREDENTIALS_ENTRY, DATABASE_ENTRY, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
-    MANIFEST_ENTRY, MAX_ARCHIVE_ENTRIES, MAX_MANIFEST_BYTES, MAX_SINGLE_ENTRY_BYTES,
-    MAX_UNCOMPRESSED_BYTES, MODELS_PREFIX, RECORDINGS_PREFIX,
+    MANIFEST_ENTRY, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MAX_MANIFEST_BYTES,
+    MAX_SINGLE_ENTRY_BYTES, MAX_UNCOMPRESSED_BYTES, MODELS_PREFIX, RECORDINGS_PREFIX,
 };
 
 /// Progress is reported in coarse steps so a multi-gigabyte model backup does
@@ -24,6 +24,9 @@ pub(crate) const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
 /// Pin scrypt on both sides. The age default calibrates to about one second on
 /// the writing machine, so a fast machine can pick a factor our reader rejects.
 const SCRYPT_WORK_FACTOR: u8 = 18;
+
+const MAX_CENTRAL_NAME_BYTES: u64 = 4096;
+const MAX_CENTRAL_METADATA_BYTES: u64 = 64 * 1024 * 1024;
 
 struct CountingReader<'a, R> {
     inner: R,
@@ -146,17 +149,28 @@ pub fn decrypt_file(
     identity.set_max_work_factor(SCRYPT_WORK_FACTOR);
     let mut plaintext = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|error| {
-            if matches!(error, age::DecryptError::ExcessiveWork { .. }) {
+        .map_err(|error| match error {
+            age::DecryptError::ExcessiveWork { .. } => BackupError::Unsupported(
+                "This backup needs more memory to decrypt than mausVoice allows.".to_string(),
+            ),
+            age::DecryptError::NoMatchingKeys
+            | age::DecryptError::KeyDecryptionFailed
+            | age::DecryptError::DecryptionFailed => BackupError::WrongPassword,
+            age::DecryptError::InvalidHeader | age::DecryptError::InvalidMac => {
                 BackupError::Unsupported(
-                    "This backup needs more memory to decrypt than mausVoice allows.".to_string(),
+                    "The backup could not be decrypted. The file is damaged.".to_string(),
                 )
-            } else {
-                BackupError::WrongPassword
             }
+            other => io_context(
+                "Could not read the backup header",
+                std::io::Error::other(other.to_string()),
+            ),
         })?;
     let mut destination = File::create(output)
         .map_err(|error| io_context("Could not create the decrypted staging file", error))?;
+    let max_plaintext = total
+        .saturating_add(64 * 1024 * 1024)
+        .min(MAX_ARCHIVE_BYTES);
     let mut reader = CountingReader {
         inner: &mut plaintext,
         processed: 0,
@@ -165,6 +179,7 @@ pub fn decrypt_file(
         cancelled,
         report,
     };
+    let mut written = 0u64;
     let mut buffer = vec![0u8; 256 * 1024];
     loop {
         if cancelled() {
@@ -176,6 +191,9 @@ pub fn decrypt_file(
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionAborted => {
                 return Err(cancelled_io_error());
             }
+            // age reports a failed payload authentication as InvalidData. A
+            // wrong password and a corrupted stream are indistinguishable at
+            // this point, so keep the actionable message for the common case.
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                 return Err(BackupError::WrongPassword);
             }
@@ -185,6 +203,13 @@ pub fn decrypt_file(
         };
         if read == 0 {
             break;
+        }
+        written = written.saturating_add(read as u64);
+        if written > max_plaintext {
+            return Err(BackupError::Unsupported(
+                "The decrypted backup is larger than this version of mausVoice supports."
+                    .to_string(),
+            ));
         }
         destination
             .write_all(&buffer[..read])
@@ -362,18 +387,34 @@ fn reject_duplicate_central_names(zip_path: &Path) -> BackupResult<()> {
     file.seek(SeekFrom::Start(directory_offset))
         .map_err(|error| io_context("Could not read the decrypted archive", error))?;
     let mut seen = HashSet::new();
+    let mut metadata_bytes = 0u64;
     for _ in 0..entries {
         let mut header = [0u8; 46];
         if file.read_exact(&mut header).is_err() || &header[..4] != b"PK\x01\x02" {
             return Ok(());
         }
-        let name_len = u16::from_le_bytes([header[28], header[29]]) as usize;
+        let name_len = u16::from_le_bytes([header[28], header[29]]) as u64;
         let extra_len = u16::from_le_bytes([header[30], header[31]]) as u64;
         let comment_len = u16::from_le_bytes([header[32], header[33]]) as u64;
-        let mut name = vec![0u8; name_len];
+        if name_len > MAX_CENTRAL_NAME_BYTES {
+            return Err(BackupError::Unsupported(
+                "The archive contains a file name that is too long.".to_string(),
+            ));
+        }
+        metadata_bytes = metadata_bytes.saturating_add(name_len + extra_len + comment_len);
+        if metadata_bytes > MAX_CENTRAL_METADATA_BYTES {
+            return Err(BackupError::Unsupported(
+                "The archive directory is larger than this version of mausVoice supports."
+                    .to_string(),
+            ));
+        }
+        let mut name = vec![0u8; name_len as usize];
         file.read_exact(&mut name)
             .map_err(|error| io_context("Could not read the decrypted archive", error))?;
-        let name = String::from_utf8_lossy(&name).into_owned();
+        let name = String::from_utf8_lossy(&name)
+            .nfc()
+            .collect::<String>()
+            .to_lowercase();
         if !seen.insert(name) {
             return Err(BackupError::Unsupported(
                 "The archive contains the same file twice.".to_string(),
@@ -388,7 +429,6 @@ fn reject_duplicate_central_names(zip_path: &Path) -> BackupResult<()> {
 /// The writer always starts the ZIP at offset zero. Pin that offset so a
 /// crafted file cannot make the parser scan for a directory that is not there.
 fn open_zip(zip_path: &Path) -> BackupResult<ZipArchive<File>> {
-    reject_duplicate_central_names(zip_path)?;
     let file = File::open(zip_path)
         .map_err(|error| io_context("Could not open the decrypted archive", error))?;
     let archive = ZipArchive::with_config(
@@ -418,8 +458,8 @@ fn record_entry_name(name: &str, state: &mut ExtractionState) -> BackupResult<()
     Ok(())
 }
 
-fn validate_entry_metadata<'a>(
-    entry: &zip::read::ZipFile<'_>,
+fn validate_entry_metadata<'a, R: Read>(
+    entry: &zip::read::ZipFile<'_, R>,
     name: &str,
     declared: &DeclaredEntries<'a>,
 ) -> BackupResult<(u64, &'a str)> {
@@ -433,20 +473,25 @@ fn validate_entry_metadata<'a>(
             "The archive entry {name} has an unexpected size."
         )));
     }
-    if entry
-        .unix_mode()
-        .is_some_and(|mode| mode & 0o170000 == 0o120000)
-    {
-        return Err(BackupError::Unsupported(format!(
-            "The archive entry {name} is a symbolic link."
-        )));
+    if let Some(mode) = entry.unix_mode() {
+        let kind = mode & 0o170000;
+        if kind == 0o120000 {
+            return Err(BackupError::Unsupported(format!(
+                "The archive entry {name} is a symbolic link, which is not supported."
+            )));
+        }
+        if kind != 0 && kind != 0o100000 {
+            return Err(BackupError::Unsupported(format!(
+                "The archive entry {name} is not a regular file."
+            )));
+        }
     }
     Ok((**declared_size, *declared_hash))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn copy_entry_to_staging(
-    entry: &mut zip::read::ZipFile<'_>,
+fn copy_entry_to_staging<R: Read>(
+    entry: &mut zip::read::ZipFile<'_, R>,
     name: &str,
     destination: &Path,
     declared_size: u64,
@@ -560,6 +605,7 @@ pub fn extract_verified(
     report: &mut dyn FnMut(u64, u64),
 ) -> BackupResult<()> {
     let (declared, declared_total) = declared_entries(manifest)?;
+    reject_duplicate_central_names(zip_path)?;
     let mut archive = open_zip(zip_path)?;
     let mut state = ExtractionState {
         seen: HashSet::new(),

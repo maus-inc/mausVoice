@@ -11,13 +11,18 @@ use crate::system::{audio_store, paths::STORAGE_DIR_NAME};
 /// Local repository for app-owned files such as app icons.
 pub struct StorageRepo {
     base_dir: Dir,
+    base_path: PathBuf,
 }
 
 impl StorageRepo {
     /// Opens the application's storage directory without following links.
     pub fn new(app: &AppHandle) -> io::Result<Self> {
+        let base_path = crate::system::paths::storage_dir(app)?;
         let base_dir = audio_store::open_storage_dir(app)?;
-        Ok(Self { base_dir })
+        Ok(Self {
+            base_dir,
+            base_path,
+        })
     }
 
     fn resolve_relative_path(&self, relative_path: &str) -> io::Result<PathBuf> {
@@ -130,6 +135,41 @@ impl StorageRepo {
     pub fn copy_file_in(&self, relative_path: &str, source: &mut std::fs::File) -> io::Result<()> {
         let mut target = self.open_target_for_write(relative_path)?;
         io::copy(source, &mut target)?;
+        target.sync_all()
+    }
+
+    /// Flush a stored file and every directory entry created to hold it.
+    pub fn sync_file(&self, relative_path: &str) -> io::Result<()> {
+        let target = self.resolve_relative_path(relative_path)?;
+        let name = target.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Storage path has no file")
+        })?;
+        let parent = target
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let parent_dir = match parent {
+            Some(parent) => Some(self.open_parent_dir(parent, false)?),
+            None => None,
+        };
+        let dir = parent_dir.as_ref().unwrap_or(&self.base_dir);
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .follow(FollowSymlinks::No)
+            .nonblock(true);
+        let file = dir.open_with(name, &options)?;
+        audio_store::into_proved_std_file(file, false, "sync")?.sync_all()?;
+        let mut current = target.parent();
+        while let Some(dir) = current {
+            if !dir.starts_with(&self.base_path) {
+                break;
+            }
+            std::fs::File::open(dir)?.sync_all()?;
+            if dir == self.base_path {
+                break;
+            }
+            current = dir.parent();
+        }
         Ok(())
     }
 
@@ -265,7 +305,13 @@ mod tests {
         fs::create_dir_all(&storage).expect("failed to create storage directory");
         let base_dir = Dir::open_ambient_dir(&storage, cap_std::ambient_authority())
             .expect("failed to open storage directory capability");
-        (root, StorageRepo { base_dir })
+        (
+            root,
+            StorageRepo {
+                base_dir,
+                base_path: storage,
+            },
+        )
     }
 
     #[test]

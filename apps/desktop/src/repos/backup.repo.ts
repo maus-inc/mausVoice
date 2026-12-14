@@ -19,10 +19,16 @@ export type BackupProgressPayload = {
   totalBytes: number;
 };
 
+export type PickedBackupDestination = {
+  path: string;
+  replaceExisting: boolean;
+};
+
 export type CreateBackupInput = {
   destination: string;
   password: string;
   includeModels: boolean;
+  replaceExisting: boolean;
   frontendState: string | null;
   applicationStorage: string | null;
 };
@@ -33,7 +39,7 @@ const unwrap = <T>(result: Result<T, string>): T => {
 };
 
 export abstract class BaseBackupRepo extends BaseRepo {
-  abstract pickDestination(): Promise<string | null>;
+  abstract pickDestination(): Promise<PickedBackupDestination | null>;
   abstract pickArchive(): Promise<string | null>;
   abstract create(input: CreateBackupInput): Promise<BackupCreateResult>;
   abstract inspect(archive: string, password: string): Promise<BackupPreview>;
@@ -46,11 +52,12 @@ export abstract class BaseBackupRepo extends BaseRepo {
   abstract completeRestore(): Promise<void>;
   abstract abortRestore(): Promise<void>;
   abstract recoverPendingRestore(): Promise<BackupRestoreRecovery>;
+  abstract acknowledgeRestoreRollback(): Promise<void>;
   abstract cancel(): Promise<boolean>;
 }
 
 export class LocalBackupRepo extends BaseBackupRepo {
-  pickDestination(): Promise<string | null> {
+  pickDestination(): Promise<PickedBackupDestination | null> {
     return commands.backupPickDestination();
   }
 
@@ -64,6 +71,7 @@ export class LocalBackupRepo extends BaseBackupRepo {
         destination: input.destination,
         password: input.password,
         includeModels: input.includeModels,
+        replaceExisting: input.replaceExisting,
         frontendState: input.frontendState,
         applicationStorage: input.applicationStorage,
       }),
@@ -100,6 +108,10 @@ export class LocalBackupRepo extends BaseBackupRepo {
 
   async abortRestore(): Promise<void> {
     unwrap(await commands.backupAbortRestore());
+  }
+
+  async acknowledgeRestoreRollback(): Promise<void> {
+    unwrap(await commands.backupAcknowledgeRestoreRollback());
   }
 
   async recoverPendingRestore(): Promise<BackupRestoreRecovery> {

@@ -12,6 +12,7 @@ fn main() {
         app_target_list,
         app_target_upsert,
         backup_abort_restore,
+        backup_acknowledge_restore_rollback,
         backup_cancel,
         backup_recover_restore,
         backup_complete_restore,

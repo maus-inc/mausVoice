@@ -252,6 +252,26 @@ describe("restoreBackupProfile", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("reloads when the native marker already reached the commit point", async () => {
+    const rollback = vi.fn();
+    mocks.repo.restore.mockResolvedValue(restored);
+    mocks.apply.mockReturnValue(rollback);
+    mocks.repo.markRestoreApplied.mockRejectedValue(
+      new Error("Could not record the restore."),
+    );
+    mocks.repo.abortRestore.mockRejectedValue(
+      new Error("The restore already reached its commit point."),
+    );
+
+    const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
+
+    expect(outcome).toEqual({ status: "reloaded", keepGateClosed: true });
+    expect(mocks.reload).toHaveBeenCalledOnce();
+    expect(mocks.markSnapshot).not.toHaveBeenCalled();
+    expect(rollback).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it("keeps the gate closed when the commit point is passed", async () => {
     mocks.repo.restore.mockResolvedValue(restored);
     mocks.apply.mockReturnValue(vi.fn());

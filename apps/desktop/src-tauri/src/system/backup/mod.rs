@@ -90,13 +90,20 @@ pub fn publish_file(
     context: &str,
 ) -> BackupResult<()> {
     if replace_existing {
-        return replace_file(temp, destination, context);
+        sync_file(temp, context)?;
+        let result = replace_file(temp, destination, context);
+        if result.is_ok() {
+            sync_parent_dir(destination)?;
+        }
+        return result;
     }
+    sync_file(temp, context)?;
     let source = platform_path(temp);
     let target = platform_path(destination);
     match std::fs::hard_link(&source, &target) {
         Ok(()) => {
             let _ = std::fs::remove_file(temp);
+            sync_parent_dir(destination)?;
             Ok(())
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -106,8 +113,6 @@ pub fn publish_file(
                     .to_string(),
             ))
         }
-        // A filesystem without hard links still reserves the destination with
-        // create_new, so a file that appeared late is never replaced.
         Err(_) if !destination.exists() => copy_to_new_file(&source, &target, temp, context),
         Err(error) => {
             let _ = std::fs::remove_file(temp);
@@ -116,31 +121,129 @@ pub fn publish_file(
     }
 }
 
+fn sync_file(path: &Path, context: &str) -> BackupResult<()> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|error| io_context("Could not reopen the completed backup", error))?;
+    file.sync_all().map_err(|error| {
+        let _ = std::fs::remove_file(path);
+        io_context(context, error)
+    })
+}
+
 fn copy_to_new_file(source: &Path, target: &Path, temp: &Path, context: &str) -> BackupResult<()> {
-    let mut created = false;
+    let parent = target
+        .parent()
+        .ok_or_else(|| BackupError::Io("The published file has no parent folder.".to_string()))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| BackupError::Io("The published file has no name.".to_string()))?;
+    let mut staged_name = std::ffi::OsString::from(".");
+    staged_name.push(name);
+    staged_name.push(format!(".tmp-{}", std::process::id()));
+    let staged = parent.join(staged_name);
     let result = (|| {
         let mut source = std::fs::File::open(source)?;
-        let mut target = std::fs::OpenOptions::new()
+        let mut output = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(target)?;
-        created = true;
-        std::io::copy(&mut source, &mut target)?;
-        target.sync_all()
+            .open(&staged)?;
+        std::io::copy(&mut source, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        rename_noreplace(&staged, target)
     })();
     match result {
         Ok(()) => {
             let _ = std::fs::remove_file(temp);
+            sync_parent_dir(target)?;
             Ok(())
         }
         Err(error) => {
-            if created {
-                let _ = std::fs::remove_file(target);
-            }
+            let _ = std::fs::remove_file(&staged);
             let _ = std::fs::remove_file(temp);
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(BackupError::InvalidInput(
+                    "A backup appeared at that path while it was being created. Choose another name so the existing file is not replaced."
+                        .to_string(),
+                ));
+            }
             Err(io_context(context, error))
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let to = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let to = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from)
+}
+
+#[cfg(target_os = "windows")]
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let from = wide(&platform_path(from));
+    let to = wide(&platform_path(to));
+    let result = unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    result.map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// Replace `destination` with `temp` in one step where the platform allows it.

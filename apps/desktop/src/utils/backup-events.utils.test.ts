@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   recoverPendingRestore: vi.fn(),
+  acknowledgeRestoreRollback: vi.fn(),
   restoreBrowserSnapshot: vi.fn(),
   clearBrowserSnapshot: vi.fn(),
   hasPendingBrowserSnapshot: vi.fn(),
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../repos", () => ({
   getBackupRepo: () => ({
     recoverPendingRestore: mocks.recoverPendingRestore,
+    acknowledgeRestoreRollback: mocks.acknowledgeRestoreRollback,
   }),
 }));
 
@@ -61,9 +63,11 @@ describe("backup restore startup recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     mocks.showToast.mockResolvedValue(undefined);
     mocks.hasPendingBrowserSnapshot.mockReturnValue(false);
     mocks.restoreBrowserSnapshot.mockReturnValue(true);
+    mocks.acknowledgeRestoreRollback.mockResolvedValue(undefined);
     vi.useFakeTimers();
   });
 

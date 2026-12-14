@@ -133,7 +133,10 @@ describe("CreateBackupDialog", () => {
   it("requires a destination and matching passwords before creating", async () => {
     mocks.invoke.mockImplementation((command: string) =>
       command === "backup_pick_destination"
-        ? Promise.resolve("/tmp/profile.mvbackup")
+        ? Promise.resolve({
+            path: "/tmp/profile.mvbackup",
+            replaceExisting: false,
+          })
         : Promise.resolve(undefined),
     );
     openDialog();
@@ -162,7 +165,10 @@ describe("CreateBackupDialog", () => {
   it("passes the models choice to the create command", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {
-        return Promise.resolve("/tmp/profile.mvbackup");
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: false,
+        });
       }
       if (command === "backup_create") {
         return Promise.resolve(createdResult);
@@ -198,10 +204,49 @@ describe("CreateBackupDialog", () => {
     });
   });
 
+  it("passes the overwrite approval returned by the save dialog", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: true,
+        });
+      }
+      if (command === "backup_create") {
+        return Promise.resolve(createdResult);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+    const passwords = document.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
+    await act(async () => button("Create backup")?.click());
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("backup_create", {
+        request: expect.objectContaining({ replaceExisting: true }),
+      });
+    });
+  });
+
   it("reports a cancellation the backend rejects", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {
-        return Promise.resolve("/tmp/profile.mvbackup");
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: false,
+        });
       }
       if (command === "backup_create") {
         return new Promise(() => undefined);
@@ -241,7 +286,10 @@ describe("CreateBackupDialog", () => {
   it("shows the saved path and clears the password after a successful create", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {
-        return Promise.resolve("/tmp/profile.mvbackup");
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: false,
+        });
       }
       if (command === "backup_create") {
         return Promise.resolve(createdResult);

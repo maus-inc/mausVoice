@@ -21,6 +21,43 @@ export const closeBackupDialog = (flag: BackupDialogFlag): void => {
   });
 };
 
+export const localizeLocalDataGateMessage = (
+  message: string,
+): string | null => {
+  if (/Only the main window can restore local data/i.test(message)) {
+    return getIntl().formatMessage({
+      defaultMessage: "Restore the backup from the main mausVoice window.",
+    });
+  }
+  if (
+    /Browser storage is unavailable, so local data cannot be restored/i.test(
+      message,
+    )
+  ) {
+    return getIntl().formatMessage({
+      defaultMessage:
+        "mausVoice cannot reach this computer's storage, so the backup was not restored.",
+    });
+  }
+  if (/Finish the pending local-data clear before restoring/i.test(message)) {
+    return getIntl().formatMessage({
+      defaultMessage: "Finish clearing local data before restoring a backup.",
+    });
+  }
+  if (/Unable to confirm that no local-data clear is pending/i.test(message)) {
+    return getIntl().formatMessage({
+      defaultMessage:
+        "mausVoice could not confirm that clearing local data finished, so the backup was not restored. Restart mausVoice and try again.",
+    });
+  }
+  if (/Finish the restore before clearing local data/i.test(message)) {
+    return getIntl().formatMessage({
+      defaultMessage: "Finish restoring the backup before clearing local data.",
+    });
+  }
+  return null;
+};
+
 export const backupErrorMessage = (error: unknown): string => {
   if (error instanceof BackupValidationError) {
     switch (error.code) {
@@ -56,7 +93,8 @@ export const backupErrorMessage = (error: unknown): string => {
         "mausVoice could not read the saved settings for the backup.",
     });
   }
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return localizeLocalDataGateMessage(message) ?? message;
 };
 
 export const isBackupCancellation = (message: string): boolean =>

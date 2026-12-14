@@ -115,12 +115,21 @@ const handleNativeOnlyFailure = async (
   return failedWithMessage(combineFailureMessages(error, abort.error), true);
 };
 
+const isAlreadyCommitted = (error: unknown): boolean =>
+  /already reached its commit point/i.test(
+    error instanceof Error ? error.message : String(error),
+  );
+
 const handleBrowserAppliedFailure = async (
   error: unknown,
   rollbackBrowser: (() => void) | null,
 ): Promise<RestoreBackupOutcome> => {
   const abort = await abortProfile();
   if (!abort.ok) {
+    // The native marker already reached `applied`, so rollback cannot run.
+    // A reload lets startup recovery keep the new profile and reconcile the
+    // browser snapshot, instead of forcing the previous browser state onto it.
+    if (isAlreadyCommitted(abort.error)) return reloaded();
     try {
       markBrowserStateRecoveryPending();
     } catch (markError) {
@@ -208,6 +217,9 @@ const handleRestoreFailure = async (
   state: RestoreProgress,
   rollbackBrowser: (() => void) | null,
 ): Promise<RestoreBackupOutcome> => {
+  if (isBackupCancellation(backupErrorMessage(error))) {
+    return { status: "cancelled", keepGateClosed: false };
+  }
   if (isBrowserStateRollbackError(error)) {
     return handleBrowserRollbackFailure(error);
   }
@@ -269,6 +281,18 @@ export const restoreBackupProfile = async (
     throwIfCancelled();
     const result = await getBackupRepo().restore(archive, password, expected);
     state.restoredNative = true;
+    if (isCancelled()) {
+      const abort = await abortProfile();
+      if (abort.ok) {
+        throw new Error("The restore was cancelled.");
+      }
+      throw new Error(
+        combineFailureMessages(
+          new Error("The restore was cancelled."),
+          abort.error,
+        ),
+      );
+    }
     rollbackBrowser = applyBrowserState(result);
     state.browserApplied = true;
     await recordApplied(state);

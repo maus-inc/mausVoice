@@ -30,6 +30,7 @@ import { getLogger } from "../../utils/log.utils";
 import { disableAnalyticsPersistenceForLocalDataClear } from "../../utils/analytics-persistence.utils";
 import { resetPendingTranscriptionDeletes } from "../../utils/pending-transcription-delete";
 import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
+import { localizeLocalDataGateMessage } from "./backup-dialog.utils";
 
 const CONFIRMATION_PHRASE = "clear";
 
@@ -53,7 +54,7 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
     });
   }
   if (error instanceof Error) {
-    return error.message;
+    return localizeLocalDataGateMessage(error.message) ?? error.message;
   }
   return intl.formatMessage({
     defaultMessage: "Failed to clear local data.",
@@ -208,6 +209,16 @@ export const ClearLocalDataDialog = () => {
       // Keep the browser-side gate closed until this reload resets the stores.
       window.location.reload();
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/Local data is (?:already )?being cleared/i.test(message)) {
+        // The native gate refused the clear before deleting anything, so the
+        // browser latch this attempt wrote must not outlive it.
+        releaseClearRef.current?.();
+        releaseClearRef.current = null;
+        removeLocalDataClearPendingMarker();
+        clearStartedRef.current = false;
+        setClearStarted(false);
+      }
       getLogger().error(
         "Failed to clear local data",
         typeof error === "string" ? new Error(error) : error,

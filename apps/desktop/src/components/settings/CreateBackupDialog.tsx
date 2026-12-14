@@ -46,6 +46,7 @@ import {
 const useCreateBackupDialog = (open: boolean) => {
   const intl = useIntl();
   const [destination, setDestination] = useState<string | null>(null);
+  const [replaceExisting, setReplaceExisting] = useState(false);
   const [includeModels, setIncludeModels] = useState(true);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -96,7 +97,8 @@ const useCreateBackupDialog = (open: boolean) => {
     try {
       const chosen = await getBackupRepo().pickDestination();
       if (chosen) {
-        setDestination(chosen);
+        setDestination(chosen.path);
+        setReplaceExisting(chosen.replaceExisting);
         setErrorMessage(null);
         setResult(null);
         setCancelled(false);
@@ -121,7 +123,7 @@ const useCreateBackupDialog = (open: boolean) => {
 
   const cancel = async () => {
     const cancelled = await cancelBackupOperation();
-    if (!cancelled) {
+    if (!cancelled && busyRef.current) {
       setErrorMessage(
         intl.formatMessage({
           defaultMessage:
@@ -144,6 +146,7 @@ const useCreateBackupDialog = (open: boolean) => {
         destination,
         password,
         includeModels,
+        replaceExisting,
         frontendState: readPersistedLocalState(),
         applicationStorage: readApplicationStorage(),
       });

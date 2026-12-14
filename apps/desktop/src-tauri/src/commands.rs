@@ -3820,15 +3820,28 @@ pub async fn complete_local_data_clear(app: AppHandle) -> Result<(), String> {
     .map_err(|err| err.to_string())
 }
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedBackupDestination {
+    path: String,
+    replace_existing: bool,
+}
+
 #[tauri::command]
 #[specta::specta]
-pub async fn backup_pick_destination() -> Option<String> {
+pub async fn backup_pick_destination() -> Option<PickedBackupDestination> {
     rfd::AsyncFileDialog::new()
         .set_file_name("mausvoice-backup.mvbackup")
         .add_filter("mausVoice backup", &["mvbackup"])
         .save_file()
         .await
-        .map(|handle| handle.path().to_string_lossy().to_string())
+        .map(|handle| {
+            let path = handle.path();
+            PickedBackupDestination {
+                path: path.to_string_lossy().to_string(),
+                replace_existing: path.exists(),
+            }
+        })
 }
 
 #[tauri::command]
@@ -3918,11 +3931,13 @@ pub async fn backup_restore(
     }
     let restore_app = app.clone();
     let restore_database = database.inner().clone();
+    let restore_recorder = Arc::clone(recorder.inner());
     let result = run_backup_task(move || async move {
         crate::system::backup::restore::restore_backup(
             restore_app,
             restore_database,
             &crate::system::backup::BACKUP_OPERATION,
+            restore_recorder,
             archive,
             password,
             expected_archive_size,
@@ -3995,6 +4010,13 @@ pub async fn backup_recover_restore(
         }
     }
     Ok(outcome)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn backup_acknowledge_restore_rollback(app: AppHandle) -> Result<(), String> {
+    crate::system::backup::restore::acknowledge_restore_rollback(&app)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

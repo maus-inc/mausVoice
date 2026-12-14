@@ -30,6 +30,7 @@ import { useBackupProgress } from "./useBackupProgress";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
 import { ConfirmationField } from "./ConfirmationField";
+import { settingGlyphProps } from "./setting-row-chassis";
 import {
   BACKUP_MIN_PASSWORD_LENGTH,
   backupErrorMessage,
@@ -454,7 +455,7 @@ const RestoreBackupBody = ({
                     color: "text.secondary",
                   }}
                 >
-                  <FileArchive size={18} strokeWidth={1.9} />
+                  <FileArchive {...settingGlyphProps} />
                 </Box>
                 <Box sx={{ minWidth: 0 }}>
                   <Typography

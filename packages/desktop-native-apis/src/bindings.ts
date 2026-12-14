@@ -67,6 +67,14 @@ async backupAbortRestore() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async backupAcknowledgeRestoreRollback() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_acknowledge_restore_rollback") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async backupCancel() : Promise<boolean> {
     return await TAURI_INVOKE("backup_cancel");
 },
@@ -113,7 +121,7 @@ async backupInspect(archive: string, password: string) : Promise<Result<BackupPr
 async backupPickArchive() : Promise<string | null> {
     return await TAURI_INVOKE("backup_pick_archive");
 },
-async backupPickDestination() : Promise<string | null> {
+async backupPickDestination() : Promise<PickedBackupDestination | null> {
     return await TAURI_INVOKE("backup_pick_destination");
 },
 async backupRestore(archive: string, password: string, expectedArchiveSize: number | null, expectedArchiveModifiedMs: number | null, expectedArchiveSha256: string | null) : Promise<Result<BackupRestoreResult, string>> {
@@ -1520,7 +1528,7 @@ export type ChannelUpdateMetadata = { rid: number; currentVersion: string; versi
 export type ChatMessage = { id: string; conversationId: string; role: string; content: string; createdAt: number; metadata: string | null }
 export type CompositorBinding = { actionName: string; keys: string[] }
 export type Conversation = { id: string; title: string; createdAt: number; updatedAt: number }
-export type CreateBackupRequest = { destination: string; password: string; includeModels?: boolean; frontendState: string | null; applicationStorage: string | null }
+export type CreateBackupRequest = { destination: string; password: string; includeModels?: boolean; replaceExisting?: boolean; frontendState: string | null; applicationStorage: string | null }
 export type CreateFloatingWindowArgs = { url: string; 
 /**
  * When set, load a local app route instead of an external URL. This is
@@ -1630,6 +1638,7 @@ export type PasteTargetState = "editable" | "not_editable" | "unknown"
 export type PermissionKind = "microphone" | "accessibility"
 export type PermissionState = "authorized" | "denied" | "restricted" | "not-determined"
 export type PermissionStatus = { kind: PermissionKind; state: PermissionState; promptShown: boolean }
+export type PickedBackupDestination = { path: string; replaceExisting: boolean }
 export type PillWindowSize = "dictation" | "assistant_compact" | "assistant_expanded" | "assistant_typing"
 export type PrivateHttpRequest = { requestId: string; url: string; method: string; redirect?: HttpRedirectMode | null; headers: Partial<{ [key in string]: string }>; 
 /**

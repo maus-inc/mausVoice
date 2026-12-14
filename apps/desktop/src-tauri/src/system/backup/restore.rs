@@ -298,6 +298,7 @@ pub async fn restore_backup(
     app: AppHandle,
     database: OptionKeyDatabase,
     state: &'static BackupOperationState,
+    recorder: std::sync::Arc<dyn crate::platform::Recorder>,
     archive: String,
     password: String,
     expected_archive_size: Option<u64>,
@@ -305,6 +306,13 @@ pub async fn restore_backup(
     expected_archive_sha256: Option<String>,
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
+    // A recording admitted between the command's pre-check and this gate would
+    // write into folders the restore is about to replace.
+    if recorder.is_recording() {
+        return Err(BackupError::Busy(
+            "Stop the current recording before restoring a backup.".to_string(),
+        ));
+    }
     if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
         let metadata = tokio::fs::metadata(&archive)
             .await
@@ -383,6 +391,15 @@ pub async fn restore_backup(
     if let Err(error) = state.check_cancelled() {
         gate.finish();
         return Err(error);
+    }
+    // A recording can start while the archive is decrypted, before the gate
+    // blocks new writes. Refuse it once the gate is held instead of letting it
+    // write into folders this restore replaces.
+    if recorder.is_recording() {
+        gate.finish();
+        return Err(BackupError::Busy(
+            "Stop the current recording before restoring a backup.".to_string(),
+        ));
     }
     let recovery_dir = match recovery_directory(&app) {
         Ok(path) => path,
@@ -492,6 +509,14 @@ pub async fn abort_restore(app: &AppHandle, database: &OptionKeyDatabase) -> Bac
         .map_err(|error| BackupError::Busy(error.to_string()))
 }
 
+/// Remove the rollback receipt only after the renderer durably recorded or
+/// restored its browser state. Consuming it during recovery loses the only
+/// signal that the native profile was rolled back if the WebView stops first.
+pub fn acknowledge_restore_rollback(app: &AppHandle) -> BackupResult<()> {
+    let _ = take_restore_rolled_back(app)?;
+    Ok(())
+}
+
 /// Finish a restore whose frontend disappeared before it could commit. A
 /// prepared marker rolls the native profile back. An applied marker keeps the
 /// new profile and reopens writes. A reloaded WebView uses this instead of
@@ -508,7 +533,7 @@ pub async fn recover_pending_restore(
                 "The restored profile is waiting to be completed, but its recovery marker is missing. Restart mausVoice.".to_string(),
             ));
         }
-        if take_restore_rolled_back(app)? {
+        if restore_rolled_back_path(app)?.exists() {
             return Ok("rolled-back".to_string());
         }
         return Ok("none".to_string());
@@ -671,10 +696,7 @@ fn write_restore_marker(app: &AppHandle, recovery_dir: &Path, phase: &str) -> Ba
 fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
     let path = restore_marker_path(app)?;
     match std::fs::remove_file(&path) {
-        Ok(()) => {
-            sync_parent_after_unlink(&path);
-            Ok(())
-        }
+        Ok(()) => super::sync_parent_dir(&path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_context("Could not clear the restore marker", error)),
     }
@@ -790,6 +812,13 @@ fn recover_prepared_restore(app_data: &Path, db_path: &Path, recovery: &Path) ->
     remove_database_files(db_path)?;
     std::fs::copy(&snapshot, db_path)
         .map_err(|error| io_context("Could not put back the previous database", error))?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(db_path)
+        .map_err(|error| io_context("Could not reopen the previous database", error))?;
+    file.sync_all()
+        .map_err(|error| io_context("Could not flush the previous database", error))?;
+    super::sync_parent_dir(db_path)?;
     for name in ["transcription-audio", "storage", "transcription-models"] {
         let absent_marker = recovery.join(format!(".absent-{name}"));
         if !rollback_dir(&recovery.join(name), &app_data.join(name), &absent_marker) {
@@ -859,6 +888,7 @@ fn recovery_directory(app: &AppHandle) -> BackupResult<PathBuf> {
     let path = root.join(format!("recovery-{}-{stamp}", std::process::id()));
     std::fs::create_dir(&path)
         .map_err(|error| io_context("Could not create a recovery snapshot folder", error))?;
+    super::sync_parent_dir(&path)?;
     super::restrict_to_owner(&path)?;
     Ok(path)
 }
@@ -1012,7 +1042,9 @@ fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> Ba
                     "Could not move the current profile aside for a recovery snapshot",
                     error,
                 )
-            })
+            })?;
+            super::sync_parent_dir(source)?;
+            super::sync_parent_dir(destination)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             std::fs::write(absent_marker, b"1").map_err(|error| {
@@ -1020,7 +1052,14 @@ fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> Ba
                     "Could not record that a profile folder did not exist",
                     error,
                 )
-            })
+            })?;
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(absent_marker)
+                .map_err(|error| io_context("Could not reopen the absent-folder record", error))?;
+            file.sync_all()
+                .map_err(|error| io_context("Could not flush the absent-folder record", error))?;
+            super::sync_parent_dir(absent_marker)
         }
         Err(error) => Err(io_context("Could not inspect the current profile", error)),
     }
@@ -1056,6 +1095,7 @@ where
         .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
     let destination_root = audio_store::audio_dir(&app)
         .map_err(|error| io_context("Could not resolve the recordings folder", error))?;
+    super::sync_parent_dir(&destination_root)?;
     sqlx::query("UPDATE transcriptions SET audio_path = NULL")
         .execute(&pool)
         .await
@@ -1100,6 +1140,15 @@ where
             .await;
         audio_store::write_managed_file(&audio_dir, std::ffi::OsStr::new(name), source)
             .map_err(|error| io_context("Could not restore a recording", error))?;
+        let restored = destination_root.join(name);
+        let restored_file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&restored)
+            .map_err(|error| io_context("Could not reopen a restored recording", error))?;
+        restored_file
+            .sync_all()
+            .map_err(|error| io_context("Could not flush a restored recording", error))?;
+        super::sync_parent_dir(&restored)?;
         match &recording.transcription_id {
             Some(id) => {
                 if !seen_ids.insert(id.as_str()) {
@@ -1141,6 +1190,9 @@ fn restore_assets(
     }
     let repo = StorageRepo::new(app)
         .map_err(|error| io_context("Could not open the managed assets folder", error))?;
+    let storage_root = crate::system::paths::storage_dir(app)
+        .map_err(|error| io_context("Could not resolve the managed assets folder", error))?;
+    super::sync_parent_dir(&storage_root)?;
     let staged_root = payload.join("assets/storage");
     let files = collect_staged_files(&staged_root)?;
     for relative in files {
@@ -1157,6 +1209,8 @@ fn restore_assets(
             .map_err(|error| io_context("Could not read a staged asset", error))?;
         repo.copy_file_in(&relative_str, &mut source)
             .map_err(|error| io_context("Could not restore a managed asset", error))?;
+        repo.sync_file(&relative_str)
+            .map_err(|error| io_context("Could not flush a restored managed asset", error))?;
     }
     Ok(())
 }
@@ -1170,8 +1224,11 @@ async fn restore_models(
     if !manifest.included.models {
         return Ok(());
     }
-    let destination = paths::models_dir(app)
+    let destination = paths::models_dir_path(app)
         .map_err(|error| io_context("Could not resolve the models folder", error))?;
+    std::fs::create_dir_all(&destination)
+        .map_err(|error| io_context("Could not create the models folder", error))?;
+    super::sync_parent_dir(&destination)?;
     let staged_root = payload.join("models");
     let files = collect_staged_files(&staged_root)?;
     for relative in files {
@@ -1419,6 +1476,14 @@ async fn rollback_restore(
     if tokio::fs::copy(&snapshot, &db_path).await.is_err() {
         return false;
     }
+    let sync = (|| {
+        let file = std::fs::OpenOptions::new().write(true).open(&db_path)?;
+        file.sync_all()?;
+        super::sync_parent_dir(&db_path)
+    })();
+    if sync.is_err() {
+        return false;
+    }
     for name in ["transcription-audio", "storage", "transcription-models"] {
         let absent_marker = recovery_dir.join(format!(".absent-{name}"));
         if !rollback_dir(
@@ -1460,7 +1525,9 @@ fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
         if current.exists() && std::fs::remove_dir_all(current).is_err() {
             return false;
         }
-        return std::fs::remove_file(absent_marker).is_ok();
+        return std::fs::remove_file(absent_marker)
+            .map(|()| super::sync_parent_dir(current).is_ok())
+            .unwrap_or(false);
     }
     let _ = std::fs::remove_dir_all(current);
     if restore_dir(recovery, current).is_err() {
@@ -1472,8 +1539,12 @@ fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
 
 fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
     match std::fs::symlink_metadata(source) {
-        Ok(_) => std::fs::rename(source, destination)
-            .map_err(|error| io_context("Could not restore a previous profile folder", error)),
+        Ok(_) => {
+            std::fs::rename(source, destination).map_err(|error| {
+                io_context("Could not restore a previous profile folder", error)
+            })?;
+            super::sync_parent_dir(destination)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_context("Could not inspect the recovery snapshot", error)),
     }

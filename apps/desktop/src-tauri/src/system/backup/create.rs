@@ -35,6 +35,8 @@ pub struct CreateBackupRequest {
     pub password: String,
     #[serde(default = "default_include_models")]
     pub include_models: bool,
+    #[serde(default)]
+    pub replace_existing: bool,
     pub frontend_state: Option<String>,
     pub application_storage: Option<String>,
 }
@@ -71,6 +73,9 @@ struct ProgressEmitter {
 
 impl ProgressEmitter {
     fn stage(&mut self, stage: &str) {
+        if self.stage == stage {
+            return;
+        }
         self.stage = stage.to_string();
         emit_progress(
             &self.app,
@@ -107,10 +112,17 @@ pub async fn create_backup(
     validate_password(&request.password)?;
     let destination = normalize_destination(&request.destination)?;
     let selected = Path::new(request.destination.trim());
-    let replace_existing = selected == destination.as_path() && destination.exists();
     if selected != destination.as_path() && destination.exists() {
         return Err(BackupError::InvalidInput(
             "A backup already exists at the .mvbackup path for that name. Choose another name so the existing file is not replaced without confirmation."
+                .to_string(),
+        ));
+    }
+    let replace_existing =
+        request.replace_existing && selected == destination.as_path() && destination.exists();
+    if destination.exists() && !replace_existing {
+        return Err(BackupError::InvalidInput(
+            "A backup already exists at that path. Choose another name so the existing file is not replaced."
                 .to_string(),
         ));
     }
@@ -393,13 +405,39 @@ async fn collect_credentials(pool: &SqlitePool) -> BackupResult<PortableCredenti
     let mut credentials = Vec::new();
     let mut unrecoverable = Vec::new();
     for row in rows {
-        let id: String = row.get("id");
-        let name: String = row.get("name");
-        let provider: String = row.get("provider");
-        let salt: String = row.get("salt");
-        let ciphertext: String = row.get("key_ciphertext");
-        let base_url: Option<String> = row.get("base_url");
-        let azure_region: Option<String> = row.get("azure_region");
+        let id: String = row
+            .try_get("id")
+            .map_err(|error| BackupError::Io(format!("Could not read an API key id: {error}")))?;
+        let name: String = row.try_get("name").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the name of a stored API key: {error}"
+            ))
+        })?;
+        let provider: String = row.try_get("provider").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the provider of a stored API key: {error}"
+            ))
+        })?;
+        let salt: String = row.try_get("salt").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the salt of a stored API key: {error}"
+            ))
+        })?;
+        let ciphertext: String = row.try_get("key_ciphertext").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the ciphertext of a stored API key: {error}"
+            ))
+        })?;
+        let base_url: Option<String> = row.try_get("base_url").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the endpoint of a stored API key: {error}"
+            ))
+        })?;
+        let azure_region: Option<String> = row.try_get("azure_region").map_err(|error| {
+            BackupError::Io(format!(
+                "Could not read the Azure region of a stored API key: {error}"
+            ))
+        })?;
         let inspection = inspect_api_key_credential(
             &provider,
             &salt,
@@ -1090,6 +1128,8 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
 }
 
 fn collect_models(app: &AppHandle) -> BackupResult<Vec<PlannedEntry>> {
+    paths::migrate_legacy_models(app)
+        .map_err(|error| io_context("Could not migrate the legacy models folder", error))?;
     let root = paths::models_dir_path(app)
         .map_err(|error| io_context("Could not resolve the models folder", error))?;
     let parent = root

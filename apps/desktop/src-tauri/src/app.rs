@@ -1153,6 +1153,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::backup_restore,
             crate::commands::backup_abort_restore,
             crate::commands::backup_recover_restore,
+            crate::commands::backup_acknowledge_restore_rollback,
             crate::commands::backup_mark_restore_applied,
             crate::commands::backup_complete_restore,
             crate::commands::backup_cancel,
