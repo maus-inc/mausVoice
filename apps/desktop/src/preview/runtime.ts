@@ -1592,10 +1592,7 @@ class PreviewRuntime {
    * live in Rust; this answers the same command shapes so the dialogs can be
    * recorded against the real components in the browser preview.
    */
-  private async dispatchBackup(
-    command: string,
-    args: WireRecord,
-  ): Promise<unknown> {
+  private dispatchBackup(command: string, args: WireRecord): unknown {
     const handlers: Record<string, () => unknown> = {
       backup_pick_destination: () => PREVIEW_BACKUP_ARCHIVE_PATH,
       backup_pick_archive: () =>
