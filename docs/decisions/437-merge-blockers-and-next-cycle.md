@@ -133,6 +133,18 @@ user sees. Do not broaden this into an unrelated receiver rewrite; preserve
 existing data and explicitly expose partial outcomes. See the receiver section
 of the evidence record for the exact provenance and limits.
 
+### Dictionary partial-save risk discovered after the snapshot
+
+A synthetic integration probe reproduced a partial Add term submission: the
+first glossary item saved, the second failed after the dialog closed, and the
+reopened draft was empty. This is a real UI-boundary failure in the test setup,
+not proof of a real SQLite failure. It remains unresolved and is a merge blocker.
+Do not suggest blindly retrying the batch: successful or ambiguously committed
+writes could be duplicated. Design and test a safe partial/unknown-outcome and
+reconciliation strategy, including local-data clear, dismissal, and actual
+producer-to-reload behavior. The evidence record describes the separate
+post-create callback rollback fix and its limits.
+
 ### 6. The required full-diff standards review is incomplete
 
 The local review packet at `.git/standards-review/` is stale (`f141e5e`); its

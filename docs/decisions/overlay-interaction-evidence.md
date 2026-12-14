@@ -1812,3 +1812,38 @@ shows creation of the fixture, keyboard focus, pointer departure and Escape. It
 passed capture validation with warnings: the Add Style selector matched three
 buttons (the first was used) and a 4.9-second hold allowed the saved notification
 to clear. The named stills and contact sheet were visually inspected.
+
+## Dictionary creation: partial failure and post-create callback
+
+A follow-up boundary review found two distinct failure paths in the Add term
+workflow. In a jsdom component integration probe, the actual DictionaryPage,
+AddTermDialog, write lease and mutation queue used a synthetic repository: the
+first of two glossary creates succeeded, the second stayed pending and then
+rejected. The dialog closed immediately; the first item remained, the failed
+item was rolled back, an error snackbar was requested, and reopening the dialog
+showed a blank draft. The pre-existing implementation therefore leaves a partial
+result and loses the failed input. This probe does not establish native SQLite
+or real user-device behavior, and **the partial-save/draft issue remains
+unfixed**. Retrying the whole pasted list can duplicate the successful term. A
+rejected write may also have committed before its response was lost, so a
+simple "retry all" or an assertion that every rejection means no write is not a
+safe fix. A durable solution needs explicit pending, partial and unknown outcomes,
+idempotent reconciliation or an atomic boundary, and tests of late completion,
+clear-data coordination, dismissal and reload. The temporary characterization
+probe and output are `/tmp/ba/DictionaryPage.partial-audit.test.tsx` and
+`/tmp/ba/dictionary-partial-repro3.log`; they are not counted as a fixed
+regression and the temporary test is not in the suite.
+
+The queue also caught exceptions thrown **after** the repository returned a
+created term as if the database insert itself had failed. The Add term caller's
+failure callback then removed the successful item from the in-memory dictionary.
+The catch now surrounds only the repository operation; after a successful return
+the queue records the saved term before invoking the callback. A thrown callback
+still rejects to the caller and can be reported, but it no longer invokes the
+insert-failure rollback. A queue test rejects the original implementation and
+checks that a queued edit still reaches the saved term. A DictionaryPage
+integration test uses a synthetic repository that retains the term it was given,
+throws in the later checklist callback, and verifies the same item in the store
+and after loading the repository's produced value. That test also failed against
+the original catch scope. This does not verify SQLite or prove the ancillary
+error message communicates the partial success clearly; those are still open.

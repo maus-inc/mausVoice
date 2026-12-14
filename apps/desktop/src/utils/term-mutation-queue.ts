@@ -89,13 +89,17 @@ export const createDictionaryTerm = (
   enqueue(
     term,
     async (lane, lease) => {
+      let created: Term;
       try {
-        const created = await getTermRepo().createTerm(term, lease);
-        lane.saved = created;
-        onSuccess(created);
+        created = await getTermRepo().createTerm(term, lease);
       } catch (error) {
         onFailure(error);
+        return;
       }
+      // The database write already succeeded. A later UI/checklist callback
+      // error must not be reported as a failed insert and roll it back locally.
+      lane.saved = created;
+      onSuccess(created);
     },
     null,
     existingLease,
