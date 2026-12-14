@@ -815,10 +815,7 @@ impl Worker {
         // Capture the ownership before `Disable` resets the machine, so a
         // disable during a take reports the take it owned and the caller still
         // closes it.
-        *self.retired.lock().unwrap() = Some(RetiredWorker {
-            state: self.machine.state(),
-            owns_take: self.machine.owns_take(),
-        });
+        *self.retired.lock().unwrap() = Some(self.machine.snapshot());
         self.publish(VaEvent::Disable);
     }
 }

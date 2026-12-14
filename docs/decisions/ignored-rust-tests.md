@@ -82,3 +82,57 @@ The 112 `voice_activation::*` tests all run by default:
 $ cargo test --locked --lib voice_activation
 test result: ok. 112 passed; 0 failed; 0 ignored
 ```
+
+## Correction and re-measurement, 2026-12-12
+
+Head when re-measured: `d703665e`. Two things above need correcting.
+
+**The count came from CI, not from a local `--list`.** `cargo test --locked --lib`
+cannot link in this sandbox. The vendored sysroot under `/tmp/sysroot` does not
+satisfy the `libpulse` symbols, so the linker fails on `pa_getpwuid_malloc`. The
+authoritative number is the CI job `Desktop Rust Unit Tests` on `d703665e`, job
+`150829621804`:
+
+```
+test result: ok. 1151 passed; 0 failed; 55 ignored; 0 measured; 0 filtered out; finished in 18.43s
+```
+
+That log prints every ignored case by name, so the 55 are the run's own output.
+
+**The 55th ignore does not live in `src-tauri/src`.** A source grep finds 54
+attributes, and the missing one is `commands::shared_audio::tests` in
+`packages/rust_transcription/src/audio.rs:514`, pulled into the same test binary
+by `#[path = "../../../../packages/rust_transcription/src/audio.rs"] mod
+shared_audio;` at `apps/desktop/src-tauri/src/commands.rs:353`. Any future audit
+of this number has to grep `packages/` as well.
+
+**The timing test, run rather than quoted.** The shared audio file depends only
+on `std`, so it compiles without the crate:
+
+```
+$ rustc --edition 2021 --test packages/rust_transcription/src/audio.rs -o /tmp/audio_tests
+$ /tmp/audio_tests --include-ignored --test-threads=1
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.34s
+```
+
+`resampling_long_input_stays_within_time_budget` passed. The earlier note that it
+passes in 5.53 s holds on this head too, so the ignore is a margin against a
+loaded runner rather than a broken assertion. It stays ignored, because
+un-ignoring a wall-clock budget in the default suite is the same flake class the
+review flagged in `apps/desktop/src/preview/PreviewApp.test.tsx`.
+
+**The 52 recorder tests are proven by CI, not by this host.** The note above says
+`scripts/ci/run-alsa-fault-tests.sh` ran here on `ca010c9d`. On this host it does
+not. `cargo check --lib --tests` finishes clean in 3m 01s, and the runner's
+`cargo test --locked --lib --no-run` then fails to link for the `libpulse`
+reason, so the script exits with `cargo produced no test binary`. The proof for
+the 52 is the CI step of the same job on `d703665e`:
+
+```
+run-alsa-fault-tests: 52 passed, 0 failed, 0 filtered out
+```
+
+The runner also swallows cargo's diagnostics, because it captures
+`--message-format=json` in a command substitution, so a link failure prints only
+"cargo produced no test binary". Worth fixing the next time that script is
+touched.

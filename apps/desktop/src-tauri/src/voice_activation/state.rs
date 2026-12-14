@@ -167,6 +167,17 @@ impl VoiceActivationMachine {
         self.owns_take
     }
 
+    /// What a retiring worker reports. Read it before `Disable`, which clears
+    /// ownership, so a stop during a take still closes the take this worker
+    /// started instead of leaving the renderer listening with nothing to end
+    /// it.
+    pub fn snapshot(&self) -> RetiredWorker {
+        RetiredWorker {
+            state: self.state,
+            owns_take: self.owns_take,
+        }
+    }
+
     pub fn set_sensitivity(&mut self, sensitivity: Sensitivity) {
         self.profile = sensitivity.profile();
     }
@@ -361,6 +372,30 @@ mod tests {
         machine.reduce(VaEvent::Ready, now);
         assert_eq!(machine.state(), VaState::Armed);
         machine
+    }
+
+    #[test]
+    fn a_retiring_take_reports_ownership_before_disable_clears_it() {
+        // `voice_activation_stop` emits the stop only when the retired worker
+        // still owns the take, so this ordering is what ends the renderer's
+        // take. Snapshot after `Disable` and the UI keeps listening with
+        // nothing left to end it.
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(VaEvent::WakeDetected { phrase_end_sample: 0 }, now);
+        machine.reduce(VaEvent::Started, now);
+        assert_eq!(machine.state(), VaState::Dictating);
+
+        let retired = machine.snapshot();
+        machine.reduce(VaEvent::Disable, now);
+
+        assert!(
+            retired.owns_take,
+            "a stop during a take must still close it"
+        );
+        assert_eq!(retired.state, VaState::Dictating);
+        assert_eq!(machine.state(), VaState::Disabled);
+        assert!(!machine.owns_take(), "disable clears ownership");
     }
 
     #[test]
