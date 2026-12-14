@@ -105,3 +105,32 @@ windows and scaling; visible outcome and persistence boundary; finding, fix, tes
 screenshots/GIF, environment, and any explicit not-applicable or blocked reason.
 Link to a dated, versioned observation rather than marking a row complete from
 source text alone.
+
+## First candidate reconciliation: `common/Section.tsx`
+
+Source inspection found a blocked-state tooltip attached to a wrapper whose
+reason is otherwise hover-dependent, and an enabled toggle rendered as a
+clickable `Box`. These warrant keyboard and disabled-state investigation **if
+the component is reachable**; source inspection alone is not a reproduced
+product defect. At the snapshot above, `rg -n '\bSection\b' apps/desktop/src`
+returned only its export in `common/Section.tsx`, with no direct reference in
+that source tree. A workspace search found an actual consumer in the component
+catalogue: `apps/preview/src/demos/layout.tsx` renders both enabled and blocked
+examples. The preview registry and generated specs also refer to it. Those are
+catalogue usages, not evidence of a reachable desktop route. The search cannot
+exclude dynamic or generated imports; check the build graph before treating it
+as unused. Do not modify or delete it just to close the queue. Audit the catalogue
+instance separately, and if a desktop caller exists, reproduce that instance's
+actual pointer and keyboard behavior before deciding on a fix.
+
+In the component catalogue at `/#/c/layout`, a Chromium pointer check at
+360 × 380 and 800 × 600 with `mui-mode` set before load and the resulting scheme
+asserted found that hovering the blocked Cloud sync example showed “Requires Pro”
+in both light and dark. The corresponding wrapper had no `tabindex` and no
+focusable descendants in this fixture, so the visible explanation is not
+reachable through that wrapper by normal tab navigation. This is a catalogue
+observation, not proof that a desktop user encounters it. The dark 360px
+screenshot was inspected; the dimmed section text was difficult to read. No
+screen reader, touch, keyboard traversal, desktop route or actual plan gating
+was tested. The 30%-opacity treatment and pointer-only reason should be evaluated
+against the intended semantics and real caller before modifying the component.

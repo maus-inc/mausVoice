@@ -189,7 +189,7 @@ usable.
 | --- | --- |
 | `chats/ConversationListItem.tsx` | Conversation options and context menus. In a Chromium component harness with a long title, Tab revealed the contextual options button, Enter opened Delete, and Escape returned focus. Right-click opened Delete conversation and Escape closed it. Both themes were checked at 360 × 380; deletion was not executed. |
 | `common/OverflowTypography.tsx` | Reveals clipped text on hover and keyboard focus. Focused standalone text and clickable rows now retain the tooltip when the pointer leaves; both were checked in a Chromium component harness in both themes and sizes. Actual routes, native Tauri and screen readers remain unverified. |
-| `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
+| `common/Section.tsx` | Defines a blocked-section tooltip. A desktop source search found no direct consumer; the component catalogue does render enabled and blocked examples in `apps/preview/src/demos/layout.tsx`. Desktop runtime reachability has not been established. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
 | `dictionary/DictionaryRowActions.tsx` | The organization-managed explanation was hover-only on a disabled icon. It is now a named, keyboard- and click-operable status button; Chromium component checks covered both themes. |
 | `home/ActivityHeatmap.tsx` | Per-day activity tooltip. The single focusable viewport now supports arrow-key exploration, Home and End, with a visible tooltip and live announcement; it does not add hundreds of tab stops. Chromium preview checked navigation, scrolling and Escape in both themes. |
