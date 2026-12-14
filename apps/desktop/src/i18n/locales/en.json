@@ -708,6 +708,7 @@
   "local_style_sections": "Local style sections",
   "local_style_to_tune": "Local style to tune",
   "local_styles": "Local styles",
+  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Local styling could not be applied, so the transcript was left unchanged.",
   "local_styling_failed_so_the_transcript_was_left_unchanged": "Local styling failed, so the transcript was left unchanged.",
   "local_styling_removed_the_whole_transcript_so_the_original_t": "Local styling removed the whole transcript, so the original text was kept.",
   "local_styling_supports_english_only_so_this_dictation_was_le": "Local styling supports English only, so this dictation was left unchanged.",

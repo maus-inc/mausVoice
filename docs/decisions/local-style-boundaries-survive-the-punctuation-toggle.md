@@ -23,7 +23,9 @@ Sentence boundaries are restored for every structured format whether the toggle
 is on or off. The formatter finds a sentence by the capital that follows its
 terminator, so a structured format also capitalises the sentence starts it
 inserts, and finishes them with the surface passes. Prose follows the toggle
-exactly: with it off, the speaker's words and case come back unchanged.
+for sentence starts, standalone I, spacing and question marks. With it off,
+those stay as dictated. Calendar words and dictionary terms still take their
+casing, and category switches such as Remove filler words still apply.
 
 `restorePunctuation` takes a `language` option and returns the text untouched
 when that language is not English. `applyLocalStyle` passes it through the

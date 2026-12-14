@@ -708,6 +708,7 @@
   "local_style_sections": "本機樣式區段",
   "local_style_to_tune": "要調整的本機風格",
   "local_styles": "本機樣式",
+  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Local styling could not be applied, so the transcript was left unchanged.",
   "local_styling_failed_so_the_transcript_was_left_unchanged": "本地樣式失敗，因此轉錄內容保持不變。",
   "local_styling_removed_the_whole_transcript_so_the_original_t": "本地樣式刪除了整個轉錄內容，因此保留了原始文字。",
   "local_styling_supports_english_only_so_this_dictation_was_le": "本地樣式僅支援英文，因此此口述保持不變。",

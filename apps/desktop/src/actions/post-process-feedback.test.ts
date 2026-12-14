@@ -74,6 +74,17 @@ describe("getPostProcessFeedback", () => {
     expect(new Set(messages).size).toBe(4);
   });
 
+  it("does not claim the transcript was removed when no reason was recorded", () => {
+    // An absent reason is not proof that cleanup removed every word, so the run
+    // must not borrow the empty-cleanup sentence.
+    const feedback = getPostProcessFeedback(
+      { postProcessUnsupportedLocal: true },
+      "dictation",
+    );
+    expect(feedback?.message).toMatch(/could not be applied/i);
+    expect(feedback?.message).not.toMatch(/removed the whole transcript/i);
+  });
+
   it("explains the provider cause when local styling succeeds and offers Fix", () => {
     expect(
       getPostProcessFeedback(

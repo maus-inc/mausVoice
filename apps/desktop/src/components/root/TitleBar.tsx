@@ -293,8 +293,15 @@ const useWindowMetrics = (platform: Platform) => {
     const initialWidth = node.getBoundingClientRect().width;
     if (initialWidth > 0) applyWidth(initialWidth);
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
-      if (width !== undefined && width > 0) applyWidth(width);
+      const entry = entries[0];
+      if (!entry) return;
+      // `contentRect` excludes padding, and `compact` narrows the bar's own
+      // horizontal padding, so a content-box read flips the state back at the
+      // width band equal to that difference. The border box is the same in both
+      // states, and it matches the initial read above.
+      const width =
+        entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (width > 0) applyWidth(width);
     });
     observer.observe(node);
     return () => observer.disconnect();

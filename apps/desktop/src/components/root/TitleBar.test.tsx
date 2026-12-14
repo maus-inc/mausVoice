@@ -992,12 +992,13 @@ it("measures its own rendered container in browser preview, so compact and hideW
   // since jsdom's own ResizeObserver stub (see jsdom-ui-harness.ts) never
   // invokes its callback.
   platformState.native = false;
-  let resizeCallback:
-    ((entries: Array<{ contentRect: { width: number } }>) => void) | undefined;
+  type FakeEntry = {
+    contentRect: { width: number };
+    borderBoxSize?: Array<{ inlineSize: number }>;
+  };
+  let resizeCallback: ((entries: FakeEntry[]) => void) | undefined;
   class FakeResizeObserver {
-    constructor(
-      callback: (entries: Array<{ contentRect: { width: number } }>) => void,
-    ) {
+    constructor(callback: (entries: FakeEntry[]) => void) {
       resizeCallback = callback;
     }
     observe() {
@@ -1036,6 +1037,21 @@ it("measures its own rendered container in browser preview, so compact and hideW
       (node) => node.textContent === "mausVoice",
     );
     expect(getComputedStyle(wordmark!).display).not.toBe("none");
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(
+      captionButtonSize(false),
+    );
+
+    // `compact` narrows the bar's own padding, so a content-box read flips back
+    // at the width band equal to that difference. The border box is the same in
+    // both states, and the observer must read it.
+    await act(async () => {
+      resizeCallback?.([
+        {
+          contentRect: { width: compactChromeThreshold("unknown") },
+          borderBoxSize: [{ inlineSize: 800 }],
+        },
+      ]);
+    });
     expect(pxOf(requireByLabel("Close"), "width")).toBe(
       captionButtonSize(false),
     );

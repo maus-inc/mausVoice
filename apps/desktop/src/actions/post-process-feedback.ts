@@ -68,11 +68,20 @@ const UNSUPPORTED_REASON_MESSAGES: Record<
   }),
 };
 
+// A run recorded as unsupported without a reason is not proof that cleanup
+// removed every word, so it must not borrow the empty-cleanup sentence.
+const UNKNOWN_UNSUPPORTED_MESSAGE = defineMessage({
+  defaultMessage:
+    "Local styling could not be applied, so the transcript was left unchanged.",
+});
+
 /** The sentence that explains an unstyled local run, localized. */
 export const localUnsupportedMessage = (
   reason: PostProcessUnsupportedReason | null | undefined,
 ): string =>
-  getIntl().formatMessage(UNSUPPORTED_REASON_MESSAGES[reason ?? "empty"]);
+  getIntl().formatMessage(
+    reason ? UNSUPPORTED_REASON_MESSAGES[reason] : UNKNOWN_UNSUPPORTED_MESSAGE,
+  );
 
 const LOCAL_FALLBACK_MESSAGE = defineMessage({
   defaultMessage:

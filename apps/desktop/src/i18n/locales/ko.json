@@ -708,6 +708,7 @@
   "local_style_sections": "로컬 스타일 섹션",
   "local_style_to_tune": "조정할 로컬 스타일",
   "local_styles": "로컬 스타일",
+  "local_styling_could_not_be_applied_so_the_transcript_was_lef": "Local styling could not be applied, so the transcript was left unchanged.",
   "local_styling_failed_so_the_transcript_was_left_unchanged": "로컬 스타일이 실패하여 전사가 변경되지 않았습니다.",
   "local_styling_removed_the_whole_transcript_so_the_original_t": "로컬 스타일이 전체 전사를 제거하여 원본 텍스트를 유지했습니다.",
   "local_styling_supports_english_only_so_this_dictation_was_le": "로컬 스타일은 영어만 지원하므로 이 받아쓰기는 변경되지 않았습니다.",
