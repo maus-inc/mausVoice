@@ -239,7 +239,7 @@ Not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboar
 
 ## 2026-12-14: CodeAnt review round
 
-Ran on Linux x86-64 against `ebfbe05b`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`. CodeAnt reviewed the 176-file pull request after the explicit `@codeant-ai : review` request and posted eight findings.
+Ran on Linux x86-64 against `fc0569ea`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`. CodeAnt reviewed the 176-file pull request after the explicit `@codeant-ai : review` request and posted eight findings.
 
 | Finding | Disposition |
 | --- | --- |
@@ -250,13 +250,15 @@ Ran on Linux x86-64 against `ebfbe05b`, based on `arena/0.1.6-consolidation` at 
 | A negative `AudioRecord.read` left the microphone active | Fixed. The capture thread stops the recorder before it exits. |
 | `stop()` snapshotted PCM while the capture thread could still write | Fixed. `stop()` stops the recorder first, joins the worker, releases the recorder, and snapshots the synchronized buffer only after the worker exits. A worker that will not exit returns a failure instead of a partial WAV. |
 | The visual harness ignored `ANDROID_SERIAL` | Fixed. The harness now prefers the explicit serial or the environment value and rejects a serial that is not attached. |
+| A whitespace-only rewrite replaced a usable transcript with blank text | Fixed. `TranscriptPipeline` keeps the raw transcript and reports the fallback, and `TranscriptPipelineTest` covers it. |
 | Empty `company` or `title` did not clear the desktop value | Not applicable. The phone Settings screen has no company or title field, and `profile_projection_preserves_untouched_fields` asserts that empty unowned fields preserve the desktop value. The thread records the evidence and stays open for the maintainer. |
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest :app:lintDebug` | 137 tests, 0 failures, 0 skipped across 23 XML suites |
+| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest :app:lintDebug` | 138 tests, 0 failures, 0 skipped across 24 XML suites |
 | Android lint | same run | BUILD SUCCESSFUL, 0 errors |
 | Chat retention regression | `ChatStoreTest` | 2 tests, 0 failures |
+| Blank rewrite regression | `TranscriptPipelineTest` | 1 test, 0 failures |
 | Harness syntax | `node --check scripts/android/visual-harness.mjs` | pass |
 | Harness format | `node_modules/.bin/prettier --check scripts/android/visual-harness.mjs` | pass |
 
