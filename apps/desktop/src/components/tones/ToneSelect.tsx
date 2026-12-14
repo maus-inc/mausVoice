@@ -1,5 +1,6 @@
 import { Add, Edit, Public } from "@mui/icons-material";
 import {
+  Box,
   FormControl,
   IconButton,
   InputLabel,
@@ -14,11 +15,12 @@ import {
 } from "@mui/material";
 import type { Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { useAppStore } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import { toneNeedsLlm } from "../../utils/post-processing.utils";
 import { getSortedToneIds } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
@@ -32,14 +34,15 @@ type ToneSelectProps = {
   disabled?: boolean;
   formControlSx?: SxProps<Theme>;
   selectSize?: "small" | "medium";
-  label?: string;
   trueDefault?: boolean;
   /**
    * Whether AI post-processing is off. Styles that only a provider can apply
    * then say so in the menu instead of promising text the app will not produce.
    */
   postProcessingOff?: boolean;
-};
+} & (
+  { label: string; ariaLabel?: never } | { label?: never; ariaLabel: string }
+);
 
 type ToneOptionLabelProps = {
   tone: Tone;
@@ -135,8 +138,24 @@ const renderToneValue = (
   return toneById[selected]?.name ?? selected;
 };
 
-const ToneSelectLabel = ({ label }: { label?: string }) =>
-  label ? <InputLabel shrink>{label}</InputLabel> : null;
+const ToneSelectLabel = ({
+  label,
+  ariaLabel,
+  id,
+}: {
+  label?: string;
+  ariaLabel?: string;
+  id: string;
+}) =>
+  label ? (
+    <InputLabel id={id} shrink>
+      {label}
+    </InputLabel>
+  ) : (
+    <Box component="span" id={id} sx={visuallyHidden}>
+      {ariaLabel}
+    </Box>
+  );
 
 const AddToneItem = () => (
   <MenuItem value={ADD_TONE_MENU_VALUE}>
@@ -155,29 +174,10 @@ const AddToneItem = () => (
   </MenuItem>
 );
 
-export const ToneSelect = ({
-  value,
-  onToneChange,
-  addToneTargetId = null,
-  disabled = false,
-  formControlSx,
-  selectSize = "small",
-  label,
-  trueDefault,
-  postProcessingOff = false,
-}: ToneSelectProps) => {
-  const toneById = useAppStore((state) => state.toneById);
-  const defaultTone = useAppStore((state) => {
-    const userPreferences = getMyUserPreferences(state);
-    return getRec(state.toneById, userPreferences?.activeToneId);
-  });
-
-  const sortedToneIds = useAppStore((state) => getSortedToneIds(state));
-  const tones = useMemo(
-    () => sortedToneIds.map((id) => toneById[id]).filter(Boolean) as Tone[],
-    [sortedToneIds, toneById],
-  );
-
+const useToneSelection = (
+  onToneChange: ToneSelectProps["onToneChange"],
+  addToneTargetId: string | null,
+) => {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleToneChange = useCallback(
@@ -197,18 +197,60 @@ export const ToneSelect = ({
 
   const handleSelectOpen = useCallback(() => setMenuOpen(true), []);
   const handleSelectClose = useCallback(() => setMenuOpen(false), []);
-
   const handleToneEdit = (toneId: string) => {
     setMenuOpen(false);
     openToneEditorDialog({ mode: "edit", toneId });
   };
 
+  return {
+    menuOpen,
+    handleToneChange,
+    handleSelectOpen,
+    handleSelectClose,
+    handleToneEdit,
+  };
+};
+
+export const ToneSelect = ({
+  value,
+  onToneChange,
+  addToneTargetId = null,
+  disabled = false,
+  formControlSx,
+  selectSize = "small",
+  label,
+  ariaLabel,
+  trueDefault,
+  postProcessingOff = false,
+}: ToneSelectProps) => {
+  const labelId = useId();
+  const toneById = useAppStore((state) => state.toneById);
+  const defaultTone = useAppStore((state) => {
+    const userPreferences = getMyUserPreferences(state);
+    return getRec(state.toneById, userPreferences?.activeToneId);
+  });
+
+  const sortedToneIds = useAppStore((state) => getSortedToneIds(state));
+  const tones = useMemo(
+    () => sortedToneIds.map((id) => toneById[id]).filter(Boolean) as Tone[],
+    [sortedToneIds, toneById],
+  );
+
+  const {
+    menuOpen,
+    handleToneChange,
+    handleSelectOpen,
+    handleSelectClose,
+    handleToneEdit,
+  } = useToneSelection(onToneChange, addToneTargetId);
+
   const resolvedValue = getRec(toneById, value)?.id ?? "default";
 
   return (
     <FormControl size={selectSize} sx={formControlSx}>
-      <ToneSelectLabel label={label} />
+      <ToneSelectLabel label={label} ariaLabel={ariaLabel} id={labelId} />
       <Select
+        labelId={labelId}
         open={menuOpen}
         onOpen={handleSelectOpen}
         onClose={handleSelectClose}

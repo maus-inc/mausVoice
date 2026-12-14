@@ -6,6 +6,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  openEditor: vi.fn(),
+  markChecklist: vi.fn(),
+  onToneChange: vi.fn(),
+}));
+vi.mock("../../actions/tone.actions", () => ({
+  openToneEditorDialog: mocks.openEditor,
+}));
+vi.mock("../../actions/local-storage.actions", () => ({
+  setLocalStorageValue: mocks.markChecklist,
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");
@@ -45,7 +57,7 @@ describe("ToneSelect off-state labels", () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  const render = (postProcessingOff: boolean) =>
+  const render = (postProcessingOff: boolean, label?: string) =>
     act(() => {
       root.render(
         createElement(
@@ -56,8 +68,9 @@ describe("ToneSelect off-state labels", () => {
             { locale: "en", messages: en },
             createElement(ToneSelect, {
               value: "default",
-              onToneChange: () => {},
+              onToneChange: mocks.onToneChange,
               postProcessingOff,
+              ...(label ? { label } : { ariaLabel: "Writing style" }),
             }),
           ),
         ),
@@ -84,6 +97,7 @@ describe("ToneSelect off-state labels", () => {
   };
 
   beforeEach(() => {
+    vi.clearAllMocks();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -97,6 +111,37 @@ describe("ToneSelect off-state labels", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("associates the visible default-style label with the picker and its list", () => {
+    render(false, "Default style");
+    const picker = container.querySelector<HTMLElement>('[role="combobox"]')!;
+    const labelId = picker.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Default style",
+    );
+    openMenu();
+    expect(
+      document
+        .querySelector('[role="listbox"]')
+        ?.getAttribute("aria-labelledby"),
+    ).toBe(labelId);
+  });
+
+  it("names the per-app list using its visually hidden label", () => {
+    render(false);
+    const picker = container.querySelector<HTMLElement>('[role="combobox"]')!;
+    const labelId = picker.getAttribute("aria-labelledby");
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Writing style",
+    );
+    openMenu();
+    expect(
+      document
+        .querySelector('[role="listbox"]')
+        ?.getAttribute("aria-labelledby"),
+    ).toBe(labelId);
   });
 
   it("labels a custom style as needing AI post-processing while it is off", () => {
@@ -123,6 +168,35 @@ describe("ToneSelect off-state labels", () => {
     expect(option("Project update")).toContain(
       "This is a global style and cannot be edited",
     );
+  });
+
+  it("selects a style without opening the editor", () => {
+    render(false);
+    openMenu();
+    const choice = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((element) => element.textContent?.startsWith("Project update"))!;
+    act(() => choice.click());
+    expect(mocks.onToneChange).toHaveBeenCalledWith("my-style");
+    expect(mocks.markChecklist).toHaveBeenCalledWith(
+      "mausvoice:checklist-writing-style",
+      true,
+    );
+    expect(mocks.openEditor).not.toHaveBeenCalled();
+  });
+
+  it("opens the editor for a custom style without selecting it", () => {
+    render(false);
+    openMenu();
+    const edit = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Edit style: Project update"]',
+    )!;
+    act(() => edit.click());
+    expect(mocks.openEditor).toHaveBeenCalledWith({
+      mode: "edit",
+      toneId: "my-style",
+    });
+    expect(mocks.onToneChange).not.toHaveBeenCalled();
   });
 
   it("leaves every option unlabelled once post-processing is on", () => {

@@ -175,3 +175,7 @@ preview-only failure on the second synthetic term. See the interaction evidence
 for screenshots and limits. The injection was restored and the served module
 checked afterwards. This strengthens reproduction but does not decide the safe
 persistence contract or constitute a fix.
+
+#### Additional style picker finding
+
+The default and per-app style selectors lacked purpose-specific accessible names. A focused fix now associates the visible default label and supplies localized per-app labels to both combobox and listbox. See `overlay-interaction-evidence.md` and `docs/assets/437-style-picker-name/` for the synthetic preview before/after and its limits. Do not mark the overall picker audit complete: native/screen-reader behavior, duplicate and long app names, localized visual rendering, and remaining interaction states still require examination.

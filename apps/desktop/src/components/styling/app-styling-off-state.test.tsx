@@ -114,6 +114,11 @@ describe("application styling with AI post-processing off", () => {
     // tooltip that contradicted the engine.
     expect(picker).toBeDefined();
     expect(picker?.classList.contains("Mui-disabled")).toBe(false);
+    const labelId = picker?.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Default style",
+    );
     expect(container.textContent).toContain("AI post-processing is off");
     expect(container.textContent).toContain(
       "Built-in styles still run on this device, with no network call. Custom styles need AI.",
@@ -127,6 +132,41 @@ describe("application styling with AI post-processing off", () => {
     const [picker] = comboboxes();
     expect(picker).toBeDefined();
     expect(picker?.classList.contains("Mui-disabled")).toBe(false);
+    expect(
+      document.getElementById(picker?.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+    ).toBe("Writing style for Slack");
+  });
+
+  it("distinguishes per-app pickers and names a missing target without an empty placeholder", () => {
+    setAppState((state) => ({
+      ...state,
+      appTargetById: {
+        ...state.appTargetById,
+        second: { ...TARGET, id: "second", name: "Notion" },
+      },
+    }));
+    render(
+      createElement(
+        "div",
+        null,
+        createElement(AppStylingRow, { id: TARGET.id }),
+        createElement(AppStylingRow, { id: "second" }),
+        createElement(AppStylingRow, { id: "missing" }),
+      ),
+    );
+    expect(
+      comboboxes().map(
+        (picker) =>
+          document.getElementById(picker.getAttribute("aria-labelledby") ?? "")
+            ?.textContent,
+      ),
+    ).toEqual([
+      "Writing style for Slack",
+      "Writing style for Notion",
+      "Writing style",
+    ]);
+    expect(comboboxes()[2]?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("explains the off state on the manual style list as well", () => {

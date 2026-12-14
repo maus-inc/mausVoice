@@ -55,6 +55,8 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "paste_binding_for_app",
   "simulated_typing_speed_for_app",
   "use_default_typing_speed_for_app",
+  "writing_style",
+  "writing_style_for_appname",
   "could_not_activate_the_current_hotkey_please_try_again",
   "could_not_load_shortcuts",
   "does_the_shortcut_highlight_when_pressed",
@@ -101,6 +103,7 @@ const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
   paste_binding_for_app: ["app"],
   simulated_typing_speed_for_app: ["app"],
   use_default_typing_speed_for_app: ["app"],
+  writing_style_for_appname: ["appName"],
   fast_styling_left_the_last_droppedchars_characters_of_that_d: [
     "droppedChars",
   ],

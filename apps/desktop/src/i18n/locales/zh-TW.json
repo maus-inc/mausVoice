@@ -1397,6 +1397,8 @@
   "writing_a_longer_passage_shortcut_is_ready_when_you_want_to": "正在寫較長段落？想直接說出來時，{shortcut} 隨時可用。",
   "writing_a_longer_passage_voice_typing_is_ready_when_you_want": "正在寫較長段落？想直接說出來時，語音輸入隨時可用。",
   "writing_notes_developer": "寫作、筆記、開發者……",
+  "writing_style": "寫作風格",
+  "writing_style_for_appname": "{appName}的寫作風格",
   "writing_styles": "寫作樣式",
   "writing_tips": "寫作提示",
   "yes_cancel": "是，取消",

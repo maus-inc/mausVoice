@@ -1397,6 +1397,8 @@
   "writing_a_longer_passage_shortcut_is_ready_when_you_want_to": "긴 문단을 작성 중이신가요? 말로 풀고 싶을 때 언제든 {shortcut} 키를 사용할 수 있습니다.",
   "writing_a_longer_passage_voice_typing_is_ready_when_you_want": "긴 문단을 작성 중이신가요? 말로 풀고 싶을 때 언제든 음성 입력을 사용할 수 있습니다.",
   "writing_notes_developer": "글쓰기, 노트, 개발자...",
+  "writing_style": "글쓰기 스타일",
+  "writing_style_for_appname": "{appName}의 글쓰기 스타일",
   "writing_styles": "글쓰기 스타일",
   "writing_tips": "작성 팁",
   "yes_cancel": "예, 취소",

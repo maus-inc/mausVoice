@@ -155,6 +155,14 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         value={toneValue}
         onToneChange={handleToneChange}
         addToneTargetId={target?.id ?? null}
+        ariaLabel={
+          target?.name?.trim()
+            ? intl.formatMessage(
+                { defaultMessage: "Writing style for {appName}" },
+                { appName: target.name.trim() },
+              )
+            : intl.formatMessage({ defaultMessage: "Writing style" })
+        }
         disabled={!target}
         postProcessingOff={postProcessingOff}
         formControlSx={{ minWidth: 140 }}

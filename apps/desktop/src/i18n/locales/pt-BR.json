@@ -1397,6 +1397,8 @@
   "writing_a_longer_passage_shortcut_is_ready_when_you_want_to": "Escrevendo um trecho longo? {shortcut} está pronto quando você preferir falar.",
   "writing_a_longer_passage_voice_typing_is_ready_when_you_want": "Escrevendo um trecho longo? A digitação por voz está pronta quando você preferir falar.",
   "writing_notes_developer": "Escrita, notas, desenvolvedor...",
+  "writing_style": "Estilo de escrita",
+  "writing_style_for_appname": "Estilo de escrita para {appName}",
   "writing_styles": "Estilos de escrita",
   "writing_tips": "Dicas de escrita",
   "yes_cancel": "Sim, cancelar",

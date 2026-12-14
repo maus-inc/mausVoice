@@ -1397,6 +1397,8 @@
   "writing_a_longer_passage_shortcut_is_ready_when_you_want_to": "Längerer Abschnitt? {shortcut} steht bereit, wenn du ihn lieber einsprechen möchtest.",
   "writing_a_longer_passage_voice_typing_is_ready_when_you_want": "Längerer Abschnitt? Die Spracheingabe steht bereit, wenn du ihn lieber einsprechen möchtest.",
   "writing_notes_developer": "Schreiben, Notizen, Entwickler...",
+  "writing_style": "Schreibstil",
+  "writing_style_for_appname": "Schreibstil für {appName}",
   "writing_styles": "Schreibstile",
   "writing_tips": "Schreibtipps",
   "yes_cancel": "Ja, abbrechen",

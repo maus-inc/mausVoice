@@ -1397,6 +1397,8 @@
   "writing_a_longer_passage_shortcut_is_ready_when_you_want_to": "Vous écrivez un long passage ? {shortcut} est prêt dès que vous préférez le dire à voix haute.",
   "writing_a_longer_passage_voice_typing_is_ready_when_you_want": "Vous écrivez un long passage ? La saisie vocale est prête dès que vous préférez le dire à voix haute.",
   "writing_notes_developer": "Rédaction, notes, développeur...",
+  "writing_style": "Style de rédaction",
+  "writing_style_for_appname": "Style de rédaction pour {appName}",
   "writing_styles": "Styles d'écriture",
   "writing_tips": "Conseils de rédaction",
   "yes_cancel": "Oui, annuler",
