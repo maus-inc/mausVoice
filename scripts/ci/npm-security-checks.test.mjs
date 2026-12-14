@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
+  downgradeReason,
   packageOf,
   parseLockfile,
   satisfies,
@@ -43,6 +44,19 @@ describe("lockfile-versions", () => {
     assert.equal(selectorOf("@grpc/grpc-js@<1.14.5"), "<1.14.5");
     assert.equal(packageOf("ws"), "ws");
     assert.equal(selectorOf("ws"), "*");
+  });
+});
+
+describe("downgradeReason", () => {
+  it("flags a downgrade inside an advisory", () => {
+    const advisories = [{ module_name: "foo", vulnerable_versions: ">=1.0.0 <2.5.0" }];
+    assert.equal(
+      downgradeReason("foo", new Set(["2.0.0"]), new Set(["1.0.0"]), advisories),
+      "foo: 2.0.0 -> 1.0.0",
+    );
+  });
+  it("passes an upgrade", () => {
+    assert.equal(downgradeReason("foo", new Set(["1.0.0"]), new Set(["2.0.0"]), []), null);
   });
 });
 
