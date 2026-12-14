@@ -1,5 +1,4 @@
-const ATEXT_SOURCE =
-  String.raw`\p{L}\p{N}\p{M}!#$%&'*+/=?^_` + "`" + String.raw`{|}~-`;
+const ATEXT_SOURCE = String.raw`\p{L}\p{N}\p{M}!#$%&'*+/=?^_` + "`" + `{|}~-`;
 
 /**
  * The RFC 5322 `atext` set plus the dot, as a character-class source. A local
