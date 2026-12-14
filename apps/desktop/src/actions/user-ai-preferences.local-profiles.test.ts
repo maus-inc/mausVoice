@@ -3,6 +3,10 @@ import type { Tone, UserPreferences } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../store";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import {
+  applyLocalProfileTones,
+  sweepDanglingLocalAssignments,
+} from "../utils/local-style/local-profile-tones.utils";
 import { setUserPreferences } from "../utils/user.utils";
 
 const mocks = vi.hoisted(() => ({
@@ -198,6 +202,73 @@ it("keeps an app assignment while the delete is in flight and the save fails", a
   // The profile is still there, so the assignment it holds must be too, and the
   // row is never asked to clear it.
   expect(mocks.clearAssignments).not.toHaveBeenCalled();
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
+it("keeps an assignment when the store dropped the profile and the save fails", async () => {
+  const id = localProfileToneId(profile.id);
+  // An earlier, failed delete already dropped the profile from the settings
+  // slice while the last saved payload and the row kept it. This save is the one
+  // that proves the removal from that payload, and it fails too.
+  setAppState(
+    {
+      ...getAppState(),
+      userPrefs: {
+        ...createDefaultPreferences(),
+        activeToneId: id,
+        localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+      },
+      settings: {
+        ...getAppState().settings,
+        localStyleProfiles: { builtIn: {}, custom: [] },
+      },
+      toneById: {},
+      appTargetById: {
+        "target-1": {
+          id: "target-1",
+          name: "Notes",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          toneId: id,
+          iconPath: null,
+          pasteKeybind: null,
+          insertionMethod: null,
+          typingSpeedMs: null,
+        },
+      },
+    },
+    true,
+  );
+  mocks.get.mockResolvedValue({
+    ...createDefaultPreferences(),
+    activeToneId: id,
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  });
+  let failSave: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<UserPreferences>((_resolve, reject) => {
+        failSave = () => reject(new Error("offline"));
+      }),
+  );
+
+  const saving = setLocalStyleProfiles({ builtIn: {}, custom: [] });
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+  // A tone read lands while the write is in flight. The store holds no tone for
+  // the profile, so only the write's own pending mark keeps the sweep off the
+  // assignment it still holds.
+  produceAppState((draft) => {
+    draft.tones.status = "success";
+    draft.tones.userTonesComplete = true;
+    applyLocalProfileTones(draft, { clearAssignments: false });
+    sweepDanglingLocalAssignments(draft);
+  });
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+
+  failSave();
+  await expect(saving).rejects.toThrow("offline");
+
+  expect(getAppState().toneById[id]).toBeDefined();
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 

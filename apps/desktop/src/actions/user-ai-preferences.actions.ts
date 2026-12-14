@@ -228,6 +228,15 @@ export const setLocalStyleProfiles = (
         goneAtWrite.add(id);
       }
     }
+    // A profile the store already dropped is proved only by the row it
+    // replaces, so the optimistic mark above never covered it. Mark the write's
+    // own set here, or a sweep that lands mid-write reads the missing profile as
+    // committed and clears the assignment a failed save then cannot restore.
+    if (goneAtWrite.size > 0) {
+      produceAppState((draft) => {
+        markLocalProfileDeletionsPending(draft, goneAtWrite);
+      });
+    }
     clearRemovedToneIds(preferences, goneAtWrite);
   })
     .then(async () => {
@@ -256,6 +265,7 @@ export const setLocalStyleProfiles = (
       // removal means.
       produceAppState((draft) => {
         settleLocalProfileDeletions(draft, gone);
+        settleLocalProfileDeletions(draft, goneAtWrite);
       });
     });
 };
