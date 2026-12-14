@@ -382,7 +382,12 @@ mod tests {
         // nothing left to end it.
         let mut machine = machine();
         let now = Instant::now();
-        machine.reduce(VaEvent::WakeDetected { phrase_end_sample: 0 }, now);
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 0,
+            },
+            now,
+        );
         machine.reduce(VaEvent::Started, now);
         assert_eq!(machine.state(), VaState::Dictating);
 
