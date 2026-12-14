@@ -152,39 +152,28 @@ const collectBrowserState = (): BrowserStateSnapshot => {
   };
 };
 
-const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
+const isRestorableStorageKey = (key: string): boolean =>
+  key !== BROWSER_STATE_RECOVERY_STORAGE_KEY &&
+  (isAppOwnedStorageKey(key) || key === LOCAL_STATE_STORAGE_KEY);
+
+const clearAppOwnedBrowserState = (): void => {
   for (let index = localStorage.length - 1; index >= 0; index -= 1) {
     const key = localStorage.key(index);
-    if (
-      key &&
-      key !== BROWSER_STATE_RECOVERY_STORAGE_KEY &&
-      (isAppOwnedStorageKey(key) || key === LOCAL_STATE_STORAGE_KEY)
-    ) {
-      localStorage.removeItem(key);
-    }
+    if (key && isRestorableStorageKey(key)) localStorage.removeItem(key);
   }
+};
+
+const writeStoredValue = (key: string, value: string | null): void => {
+  if (value !== null) localStorage.setItem(key, value);
+};
+
+const restoreBrowserState = (snapshot: BrowserStateSnapshot): void => {
+  clearAppOwnedBrowserState();
   for (const [key, value] of snapshot.entries) localStorage.setItem(key, value);
-  if (snapshot.previewLocalState !== null) {
-    localStorage.setItem(
-      PREVIEW_LOCAL_STATE_STORAGE_KEY,
-      snapshot.previewLocalState,
-    );
-  }
-  if (snapshot.legacyLocalState !== null) {
-    localStorage.setItem(
-      LEGACY_LOCAL_STATE_STORAGE_KEY,
-      snapshot.legacyLocalState,
-    );
-  }
-  if (snapshot.clearLatch !== null) {
-    localStorage.setItem(
-      LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
-      snapshot.clearLatch,
-    );
-  }
-  if (snapshot.pendingDeletes !== null) {
-    localStorage.setItem(PENDING_DELETE_STORAGE_KEY, snapshot.pendingDeletes);
-  }
+  writeStoredValue(PREVIEW_LOCAL_STATE_STORAGE_KEY, snapshot.previewLocalState);
+  writeStoredValue(LEGACY_LOCAL_STATE_STORAGE_KEY, snapshot.legacyLocalState);
+  writeStoredValue(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, snapshot.clearLatch);
+  writeStoredValue(PENDING_DELETE_STORAGE_KEY, snapshot.pendingDeletes);
 };
 
 type StoredBrowserStateSnapshot = {

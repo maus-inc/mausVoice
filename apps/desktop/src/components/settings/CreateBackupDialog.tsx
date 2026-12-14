@@ -43,13 +43,34 @@ import {
   isBackupCancellation,
 } from "./backup-dialog.utils";
 
+type CreateBackupForm = {
+  destination: string | null;
+  replaceExisting: boolean;
+  includeModels: boolean;
+  password: string;
+  confirmation: string;
+};
+
+const INITIAL_CREATE_FORM: CreateBackupForm = {
+  destination: null,
+  replaceExisting: false,
+  includeModels: true,
+  password: "",
+  confirmation: "",
+};
+
 const useCreateBackupDialog = (open: boolean) => {
   const intl = useIntl();
-  const [destination, setDestination] = useState<string | null>(null);
-  const [replaceExisting, setReplaceExisting] = useState(false);
-  const [includeModels, setIncludeModels] = useState(true);
-  const [password, setPassword] = useState("");
-  const [confirmation, setConfirmation] = useState("");
+  const [form, setForm] = useState<CreateBackupForm>(INITIAL_CREATE_FORM);
+  const {
+    destination,
+    replaceExisting,
+    includeModels,
+    password,
+    confirmation,
+  } = form;
+  const updateForm = (patch: Partial<CreateBackupForm>) =>
+    setForm((current) => ({ ...current, ...patch }));
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BackupProgressState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -59,14 +80,10 @@ const useCreateBackupDialog = (open: boolean) => {
 
   useEffect(() => {
     if (!open) {
-      setPassword("");
-      setConfirmation("");
+      setForm((current) => ({ ...current, password: "", confirmation: "" }));
       return;
     }
-    setDestination(null);
-    setIncludeModels(true);
-    setPassword("");
-    setConfirmation("");
+    setForm({ ...INITIAL_CREATE_FORM });
     setBusy(false);
     setProgress(null);
     setErrorMessage(null);
@@ -83,10 +100,7 @@ const useCreateBackupDialog = (open: boolean) => {
 
   const reset = () => {
     if (busyRef.current) return;
-    setDestination(null);
-    setIncludeModels(true);
-    setPassword("");
-    setConfirmation("");
+    setForm({ ...INITIAL_CREATE_FORM });
     setResult(null);
     setErrorMessage(null);
     setCancelled(false);
@@ -97,8 +111,10 @@ const useCreateBackupDialog = (open: boolean) => {
     try {
       const chosen = await getBackupRepo().pickDestination();
       if (chosen) {
-        setDestination(chosen.path);
-        setReplaceExisting(chosen.replaceExisting);
+        updateForm({
+          destination: chosen.path,
+          replaceExisting: chosen.replaceExisting,
+        });
         setErrorMessage(null);
         setResult(null);
         setCancelled(false);
@@ -151,8 +167,7 @@ const useCreateBackupDialog = (open: boolean) => {
         applicationStorage: readApplicationStorage(),
       });
       setResult(created);
-      setPassword("");
-      setConfirmation("");
+      updateForm({ password: "", confirmation: "" });
       setProgress(null);
     } catch (error) {
       const message = backupErrorMessage(error);
@@ -182,9 +197,9 @@ const useCreateBackupDialog = (open: boolean) => {
     cancelled,
     showMismatch,
     canCreate,
-    setIncludeModels,
-    setPassword,
-    setConfirmation,
+    setIncludeModels: (includeModels: boolean) => updateForm({ includeModels }),
+    setPassword: (password: string) => updateForm({ password }),
+    setConfirmation: (confirmation: string) => updateForm({ confirmation }),
     close,
     reset,
     chooseDestination,

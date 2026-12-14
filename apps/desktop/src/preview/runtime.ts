@@ -1596,29 +1596,25 @@ class PreviewRuntime {
     command: string,
     args: WireRecord,
   ): Promise<unknown> {
-    switch (command) {
-      case "backup_pick_destination":
-        return PREVIEW_BACKUP_ARCHIVE_PATH;
-      case "backup_pick_archive":
-        return "/Users/preview/Downloads/mausVoice-backup.mvbackup";
-      case "backup_create":
-        return this.createPreviewBackup(args);
-      case "backup_inspect":
-        return this.inspectPreviewBackup(args);
-      case "backup_restore":
-        return this.restorePreviewBackup();
-      case "backup_mark_restore_applied":
-      case "backup_complete_restore":
-      case "backup_abort_restore":
-        return null;
-      case "backup_recover_restore":
-        return "none";
-      case "backup_cancel":
+    const handlers: Record<string, () => unknown> = {
+      backup_pick_destination: () => PREVIEW_BACKUP_ARCHIVE_PATH,
+      backup_pick_archive: () =>
+        "/Users/preview/Downloads/mausVoice-backup.mvbackup",
+      backup_create: () => this.createPreviewBackup(args),
+      backup_inspect: () => this.inspectPreviewBackup(args),
+      backup_restore: () => this.restorePreviewBackup(),
+      backup_mark_restore_applied: () => null,
+      backup_complete_restore: () => null,
+      backup_abort_restore: () => null,
+      backup_recover_restore: () => "none",
+      backup_cancel: () => {
         this.backupCancelled = true;
         return true;
-      default:
-        throw new PreviewOperationError(command);
-    }
+      },
+    };
+    const handler = handlers[command];
+    if (!handler) throw new PreviewOperationError(command);
+    return handler();
   }
 
   private async runPreviewBackupStages(

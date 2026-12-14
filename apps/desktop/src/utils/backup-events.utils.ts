@@ -243,32 +243,43 @@ const recordRecoveryReloadAttempt = (): void => {
   }
 };
 
-const runStartupRecovery = async (): Promise<void> => {
-  if (typeof window === "undefined" || !isMainLocalDataWindow()) return;
-  const outcome = await recoverWithRetries();
-  if (outcome === null) return;
-  const reload = finishBrowserState(outcome);
-  if (outcome === "rolled-back" && !hasPendingBrowserStateRecovery()) {
-    try {
-      await getBackupRepo().acknowledgeRestoreRollback();
-    } catch (error) {
-      getLogger().error("Failed to acknowledge the restore rollback", error);
-    }
+const acknowledgeRolledBackRestore = async (outcome: string): Promise<void> => {
+  if (outcome !== "rolled-back" || hasPendingBrowserStateRecovery()) return;
+  try {
+    await getBackupRepo().acknowledgeRestoreRollback();
+  } catch (error) {
+    getLogger().error("Failed to acknowledge the restore rollback", error);
   }
-  if (reload) {
-    if (readRecoveryReloadAttempts() > 0) {
-      showRestartRequired();
-      return;
-    }
-    recordRecoveryReloadAttempt();
-    window.location.reload();
+};
+
+const reloadAfterRecovery = (): void => {
+  if (readRecoveryReloadAttempts() > 0) {
+    showRestartRequired();
     return;
   }
+  recordRecoveryReloadAttempt();
+  window.location.reload();
+};
+
+const clearRecoveryReloadAttempts = (): void => {
   try {
     sessionStorage.removeItem(RECOVERY_RELOAD_ATTEMPT_KEY);
   } catch {
     // Session storage is unavailable; the in-memory attempt count still stops a loop.
   }
+};
+
+const runStartupRecovery = async (): Promise<void> => {
+  if (typeof window === "undefined" || !isMainLocalDataWindow()) return;
+  const outcome = await recoverWithRetries();
+  if (outcome === null) return;
+  const reload = finishBrowserState(outcome);
+  await acknowledgeRolledBackRestore(outcome);
+  if (reload) {
+    reloadAfterRecovery();
+    return;
+  }
+  clearRecoveryReloadAttempts();
   showRestoreFailureNotice();
   showRestoreCredentialNotice();
 };

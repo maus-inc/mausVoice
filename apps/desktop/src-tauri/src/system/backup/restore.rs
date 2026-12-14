@@ -1141,12 +1141,14 @@ where
         audio_store::write_managed_file(&audio_dir, std::ffi::OsStr::new(name), source)
             .map_err(|error| io_context("Could not restore a recording", error))?;
         let restored = destination_root.join(name);
-        let restored_file = std::fs::OpenOptions::new()
+        let restored_file = tokio::fs::OpenOptions::new()
             .write(true)
             .open(&restored)
+            .await
             .map_err(|error| io_context("Could not reopen a restored recording", error))?;
         restored_file
             .sync_all()
+            .await
             .map_err(|error| io_context("Could not flush a restored recording", error))?;
         super::sync_parent_dir(&restored)?;
         match &recording.transcription_id {
@@ -1226,7 +1228,8 @@ async fn restore_models(
     }
     let destination = paths::models_dir_path(app)
         .map_err(|error| io_context("Could not resolve the models folder", error))?;
-    std::fs::create_dir_all(&destination)
+    tokio::fs::create_dir_all(&destination)
+        .await
         .map_err(|error| io_context("Could not create the models folder", error))?;
     super::sync_parent_dir(&destination)?;
     let staged_root = payload.join("models");
@@ -1476,12 +1479,14 @@ async fn rollback_restore(
     if tokio::fs::copy(&snapshot, &db_path).await.is_err() {
         return false;
     }
-    let sync = (|| {
-        let file = std::fs::OpenOptions::new().write(true).open(&db_path)?;
-        file.sync_all()?;
-        super::sync_parent_dir(&db_path)
-    })();
-    if sync.is_err() {
+    let sync_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&db_path)
+        .await;
+    let Ok(sync_file) = sync_file else {
+        return false;
+    };
+    if sync_file.sync_all().await.is_err() || super::sync_parent_dir(&db_path).is_err() {
         return false;
     }
     for name in ["transcription-audio", "storage", "transcription-models"] {

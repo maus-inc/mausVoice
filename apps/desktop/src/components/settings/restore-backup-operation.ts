@@ -82,6 +82,28 @@ const abortProfile = async (): Promise<{ ok: boolean; error?: unknown }> => {
   }
 };
 
+const abortCancelledRestore = async (): Promise<never> => {
+  const abort = await abortProfile();
+  if (abort.ok) throw new Error("The restore was cancelled.");
+  throw new Error(
+    combineFailureMessages(
+      new Error("The restore was cancelled."),
+      abort.error,
+    ),
+  );
+};
+
+const clearRecoverySnapshotQuietly = (): void => {
+  try {
+    clearBrowserStateRecoverySnapshot();
+  } catch (error) {
+    getLogger().error(
+      "Failed to clear the browser-state recovery snapshot",
+      error,
+    );
+  }
+};
+
 const reloaded = (failureNotice?: string): RestoreBackupOutcome => {
   if (failureNotice) storeRestoreFailureNotice(failureNotice);
   reloadWindow();
@@ -282,29 +304,13 @@ export const restoreBackupProfile = async (
     const result = await getBackupRepo().restore(archive, password, expected);
     state.restoredNative = true;
     if (isCancelled()) {
-      const abort = await abortProfile();
-      if (abort.ok) {
-        throw new Error("The restore was cancelled.");
-      }
-      throw new Error(
-        combineFailureMessages(
-          new Error("The restore was cancelled."),
-          abort.error,
-        ),
-      );
+      await abortCancelledRestore();
     }
     rollbackBrowser = applyBrowserState(result);
     state.browserApplied = true;
     await recordApplied(state);
     await getBackupRepo().completeRestore();
-    try {
-      clearBrowserStateRecoverySnapshot();
-    } catch (error) {
-      getLogger().error(
-        "Failed to clear the browser-state recovery snapshot",
-        error,
-      );
-    }
+    clearRecoverySnapshotQuietly();
     storeRestoreCredentialNotice(result.credentialIssues);
     keepGateClosed = true;
     return reloaded();

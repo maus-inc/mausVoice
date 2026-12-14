@@ -166,6 +166,14 @@ export const ClearLocalDataDialog = () => {
   const confirmationMatches =
     confirmationValue.trim().toLowerCase() === CONFIRMATION_PHRASE;
 
+  const releaseRefusedClear = () => {
+    releaseClearRef.current?.();
+    releaseClearRef.current = null;
+    removeLocalDataClearPendingMarker();
+    clearStartedRef.current = false;
+    setClearStarted(false);
+  };
+
   const handleClear = async () => {
     if (!confirmationMatches || isClearing || clearInFlight.current) {
       return;
@@ -213,11 +221,7 @@ export const ClearLocalDataDialog = () => {
       if (/Local data is (?:already )?being cleared/i.test(message)) {
         // The native gate refused the clear before deleting anything, so the
         // browser latch this attempt wrote must not outlive it.
-        releaseClearRef.current?.();
-        releaseClearRef.current = null;
-        removeLocalDataClearPendingMarker();
-        clearStartedRef.current = false;
-        setClearStarted(false);
+        releaseRefusedClear();
       }
       getLogger().error(
         "Failed to clear local data",
