@@ -356,6 +356,34 @@ it("clears a dangling assignment on a reload but not on a save response", () => 
   expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
 });
 
+it("keeps an assignment when the stored profile payload cannot be read", () => {
+  const id = localProfileToneId(profile.id);
+  const target = {
+    id: "target-1",
+    name: "Notes",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    toneId: id,
+    iconPath: null,
+    pasteKeybind: null,
+    insertionMethod: null,
+    typingSpeedMs: null,
+  };
+  setAppState(
+    { ...getAppState(), appTargetById: { "target-1": target } },
+    true,
+  );
+
+  // A payload that does not parse reads as no profiles, and that is not proof
+  // that any of them was deleted, so the sweep keeps the assignment.
+  produceAppState((draft) => {
+    setUserPreferences(draft, {
+      ...createDefaultPreferences(),
+      localStyleProfiles: "{not json",
+    });
+  });
+  expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+});
+
 it("keeps the saved default style while a failed delete is in flight", async () => {
   const id = localProfileToneId(profile.id);
   // The stored record still holds the profile and names it as the default, as

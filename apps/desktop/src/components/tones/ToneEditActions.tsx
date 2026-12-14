@@ -1,6 +1,5 @@
-import { DeleteForeverOutlined } from "@mui/icons-material";
-import SaveIcon from "@mui/icons-material/Save";
 import { Button, DialogActions } from "@mui/material";
+import { Save, Trash2 } from "lucide-react";
 import { FormattedMessage } from "react-intl";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 
@@ -17,7 +16,7 @@ const DeleteToneButton = ({
     disabled={isBusy}
     color="warning"
     sx={{ mr: "auto" }}
-    startIcon={<DeleteForeverOutlined />}
+    startIcon={<Trash2 size={16} strokeWidth={1.9} />}
   >
     <FormattedMessage defaultMessage="Delete" />
   </Button>
@@ -36,7 +35,7 @@ const SaveToneButton = ({
 }) => (
   <Button
     variant="contained"
-    startIcon={isSaving ? undefined : <SaveIcon />}
+    startIcon={isSaving ? undefined : <Save size={16} strokeWidth={1.9} />}
     onClick={onSave}
     disabled={isBusy || !canSave}
     aria-busy={isSaving || undefined}

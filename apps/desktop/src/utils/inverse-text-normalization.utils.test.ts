@@ -20,6 +20,18 @@ describe("spokenNumberRuns", () => {
 });
 
 describe("normalizeSpokenForms", () => {
+  it("protects a whole address whose local part carries a sign", () => {
+    // `=` is valid in a dot-atom local part, and a match that stops at it lets
+    // the time rule read "oneam" as a clock time.
+    expect(normalizeSpokenForms("Email oneam=dev@example.com")).toBe(
+      "Email oneam=dev@example.com",
+    );
+  });
+
+  it("still writes a spoken time outside an address", () => {
+    expect(normalizeSpokenForms("Call at one am")).toBe("Call at 1 AM");
+  });
+
   it("keeps an infinitive after to out of an address", () => {
     // The recipient of "send" is the team, and "to work at example.com" is a
     // plan. Joining it would invent an address nobody dictated.

@@ -269,20 +269,31 @@ export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({
 });
 
 /**
- * The config a stored preference holds. A missing or unreadable value is the
- * empty config, which every reader treats as the built-in defaults, so one
- * corrupt row cannot take the settings screen down with it.
+ * The config a stored preference holds, and whether the payload could be read.
+ * A missing value is a real empty config. An unreadable one is also read as
+ * empty, so one corrupt row cannot take the settings screen down with it, but
+ * `readable` is false: an empty config that came from a parse failure is not
+ * evidence that any profile was deleted, and the sweep must not clear app
+ * assignments on the strength of it.
  */
-export const parseLocalStyleProfilesConfig = (
+export const readLocalStyleProfilesConfig = (
   value: string | null | undefined,
-): LocalStyleProfilesConfig => {
-  if (!value) return emptyLocalStyleProfilesConfig();
+): { config: LocalStyleProfilesConfig; readable: boolean } => {
+  if (!value)
+    return { config: emptyLocalStyleProfilesConfig(), readable: true };
   try {
-    return normalizeLocalStyleProfilesConfig(JSON.parse(value));
+    return {
+      config: normalizeLocalStyleProfilesConfig(JSON.parse(value)),
+      readable: true,
+    };
   } catch {
-    return emptyLocalStyleProfilesConfig();
+    return { config: emptyLocalStyleProfilesConfig(), readable: false };
   }
 };
+
+export const parseLocalStyleProfilesConfig = (
+  value: string | null | undefined,
+): LocalStyleProfilesConfig => readLocalStyleProfilesConfig(value).config;
 
 /**
  * Parse the persisted config. Unknown built-in tone ids are dropped, a custom

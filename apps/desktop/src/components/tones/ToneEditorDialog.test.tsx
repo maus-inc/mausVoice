@@ -783,7 +783,9 @@ it("does not offer to save a read-only local profile", () => {
     "local-tone": {
       id: "local-tone",
       name: "My local style",
-      promptTemplate: "",
+      // A valid prompt, so the read-only check is what disables Save. An empty
+      // prompt would disable it on its own and the test would prove nothing.
+      promptTemplate: "Write in a polite tone.",
       isSystem: false,
       createdAt: 0,
       sortOrder: 0,

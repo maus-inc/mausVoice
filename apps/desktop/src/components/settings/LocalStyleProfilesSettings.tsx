@@ -41,7 +41,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
   type SyntheticEvent,
 } from "react";
 import {
@@ -492,6 +494,11 @@ const LocalSectionTabs = ({
         sx={{ alignItems: "center", justifyContent: "space-between" }}
       >
         <Tabs
+          // The Reset button shares the row, and a long localized label can
+          // otherwise push the last tab past the clipped tab root. A scrollable
+          // strip keeps every tab reachable with a pointer at any width.
+          variant="scrollable"
+          scrollButtons="auto"
           value={section}
           onChange={(_event: SyntheticEvent, next: LocalSection) =>
             onChange(next)
@@ -1064,7 +1071,7 @@ const useLocalProfileWrites = ({
   intl: ReturnType<typeof useIntl>;
   onProfilePending: (profileId: string | null) => void;
   selectedToneId: string;
-  setSelectedToneId: (toneId: string) => void;
+  setSelectedToneId: Dispatch<SetStateAction<string>>;
 }) => {
   const saveProfiles = useCallback(
     (update: LocalStyleProfilesUpdate, onFailure?: () => void): void => {
@@ -1109,11 +1116,21 @@ const useLocalProfileWrites = ({
     // moment. Recording the id keeps the editor on it until the write lands or
     // fails, rather than selecting Polished and never selecting it again.
     onProfilePending(id);
+    const createdToneId = localProfileToneId(id);
     saveProfiles(
       (current) => withNewProfile(current, id, baseName),
-      () => onProfilePending(null),
+      () => {
+        onProfilePending(null);
+        // The write failed, so the profile never existed. Clearing the pending
+        // mark alone does not re-run the selection effect, so a picker left on
+        // the failed id would name a style that cannot be edited. A profile the
+        // person chose meanwhile is theirs and stays.
+        setSelectedToneId((current) =>
+          current === createdToneId ? POLISHED_TONE_ID : current,
+        );
+      },
     );
-    setSelectedToneId(localProfileToneId(id));
+    setSelectedToneId(createdToneId);
   }, [intl, onProfilePending, saveProfiles, setSelectedToneId]);
 
   const resetSection = useCallback(

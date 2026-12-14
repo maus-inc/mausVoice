@@ -53,7 +53,7 @@ vi.mock("../../actions/user.actions", async (importOriginal) => {
 
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { KEYBOARD_LAYOUT_LANGUAGE } from "../../utils/language.utils";
-import { getAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import {
   LocalStyleProfilesSettings,
   profileOptionLabel,
@@ -182,9 +182,10 @@ beforeEach(() => {
     const current = getAppState().settings.localStyleProfiles;
     const next = typeof update === "function" ? update(current) : update;
     lastStoredProfiles = next;
-    setAppState((draft) => {
+    // The store notifies subscribers only when the state object changes, so a
+    // mock that mutates in place would let a stale editor pass this suite.
+    produceAppState((draft) => {
       draft.settings.localStyleProfiles = next;
-      return draft;
     });
     return Promise.resolve();
   });
@@ -292,6 +293,32 @@ describe("LocalStyleProfilesSettings", () => {
       "Applies to My style wherever you use it.",
     );
     expect(container.querySelector("input[maxlength]")).not.toBeNull();
+  });
+
+  it("returns to a style that exists when a create is rejected", async () => {
+    seed();
+    render();
+    setLocalStyleProfilesMock.mockRejectedValueOnce(new Error("offline"));
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+
+    // The failed write left no profile behind, and clearing the pending mark
+    // does not re-run the selection effect, so the picker itself has to move.
+    // The name field exists only for a custom profile, and the row names the
+    // built-in style the editor fell back to.
+    expect(container.querySelector("input[maxlength]")).toBeNull();
+    expect(container.textContent).toContain(
+      "Applies to default wherever you use it.",
+    );
   });
 
   it("explains the profile limit in text instead of a hover tooltip", () => {
@@ -771,9 +798,8 @@ describe("LocalStyleProfilesSettings", () => {
         finish = () =>
           act(() => {
             lastStoredProfiles = next;
-            setAppState((draft) => {
+            produceAppState((draft) => {
               draft.settings.localStyleProfiles = next;
-              return draft;
             });
             resolve();
           });
@@ -786,10 +812,10 @@ describe("LocalStyleProfilesSettings", () => {
       field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
     });
     type("Other draft");
-    finish?.();
     // The store now holds the suffixed name the older save produced, and the
-    // render that follows it must leave the newer keystrokes alone.
-    render();
+    // subscription that follows it must leave the newer keystrokes alone. No
+    // forced render: the mock notifies subscribers like the action does.
+    finish?.();
 
     expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
       "Other 2",

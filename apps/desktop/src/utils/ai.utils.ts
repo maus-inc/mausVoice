@@ -8,7 +8,7 @@ import {
   supportsGpuTranscriptionDevice,
 } from "./local-transcription.utils";
 import { applyLocalProfileTones } from "./local-style/local-profile-tones.utils";
-import { parseLocalStyleProfilesConfig } from "./local-style/profiles.utils";
+import { readLocalStyleProfilesConfig } from "./local-style/profiles.utils";
 
 export const extractJsonFromMarkdown = (text: string): string => {
   // Try to extract JSON from markdown code blocks
@@ -642,10 +642,13 @@ const applyFeaturePreferences = (
     preferences.fastStyleShortDictationsEnabled,
     true,
   );
-  draft.settings.localStyleProfiles = parseLocalStyleProfilesConfig(
-    preferences.localStyleProfiles,
-  );
-  applyLocalProfileTones(draft, { clearAssignments: clearStaleAssignments });
+  const profiles = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
+  draft.settings.localStyleProfiles = profiles.config;
+  // A payload that could not be read holds no proof that a profile was
+  // deleted, so the sweep keeps the assignments that name one.
+  applyLocalProfileTones(draft, {
+    clearAssignments: clearStaleAssignments && profiles.readable,
+  });
   draft.settings.reviewBeforeInsert = preferences.reviewBeforeInsert === true;
   // `preferenceOr` preserves an explicit `[]` (deny-all) because `[] ?? null`
   // is `[]`, and defaults to `null` ("follow registry defaults") rather than

@@ -15,6 +15,13 @@ describe("sentenceSpans", () => {
     ]);
   });
 
+  it("splits before a capital outside the basic plane after a closing quote", () => {
+    expect(split('He said "Ship it." \u{10400}a replied.')).toEqual([
+      'He said "Ship it."',
+      "\u{10400}a replied.",
+    ]);
+  });
+
   it("keeps a dot inside a URL out of the split", () => {
     expect(split("read http://example.com/docs now. then reply.")).toEqual([
       "read http://example.com/docs now.",

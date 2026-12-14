@@ -1003,7 +1003,12 @@ const splitIntoSentenceRanges = (
 
 const splitIntoSentences = (text: string): string[] =>
   splitIntoSentenceRanges(text).map(({ start, end }) =>
-    text.slice(start, end).replace(/\s+/g, " ").trim(),
+    collapseWhitespaceOutsideSpans(
+      text.slice(start, end),
+      0,
+      findProtectedSpans(text.slice(start, end)),
+      /\s+/gu,
+    ),
   );
 
 /**
@@ -1058,7 +1063,7 @@ const removeFillerWords = (
   // has a profile, including the chunk seam; this path does not repair a seam,
   // because a run longer than a chunk here is one word per chunk.
   out = mapOutsideRanges(out, findProtectedSpans(out), collapseRepeatedWords);
-  out = out.replace(/\s{2,}/g, " ").trim();
+  out = collapseWhitespace(out);
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
   // to `^` and it DELETES, so on a chunk cut at whitespace it would take a connective the
   // speaker used mid-sentence. `startsSentence` is what distinguishes the two, and it
@@ -1243,7 +1248,7 @@ const fixSelfCorrections = (text: string): string => {
   } catch {
     return text;
   }
-  return out.replace(/\s{2,}/g, " ").trim();
+  return collapseWhitespace(out);
 };
 
 const SYMBOL_MAP: Array<[RegExp, string]> = [
@@ -1442,10 +1447,7 @@ const toChat = (
     .map((s) => (prepared ? s : deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE)))
     .map((s) => s.replace(/^[,.\s]+/, "").trim())
     .filter(Boolean);
-  let joined = cleaned
-    .join(" ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  let joined = collapseWhitespace(cleaned.join(" "));
   // Same seam problem as `ensureSentencePunctuation`, and this one appends the stop
   // directly rather than going through the shared helper. The terminator test is
   // `ENDS_SENTENCE_RE` rather than a bare `[.!?]`, so a dictation already ending in
@@ -1511,9 +1513,9 @@ const toFormal = (
     prepared,
   );
   if (prepared) return polished;
-  const text = rewriteInformalRegister(expandContractions(polished))
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  const text = collapseWhitespace(
+    rewriteInformalRegister(expandContractions(polished)),
+  );
   return fixCapitalizationAndPunctuation(text, isFinal);
 };
 
@@ -1680,19 +1682,54 @@ const splitAtUnprotectedSemicolons = (
   sentence: string,
   offset: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
-): string[] => {
-  if (!sentence.includes(";")) return [sentence];
-  const parts: string[] = [];
+): Array<{ text: string; start: number }> => {
+  const parts: Array<{ text: string; start: number }> = [];
   let from = 0;
-  for (let index = 0; index < sentence.length; index += 1) {
-    if (sentence[index] !== ";") continue;
-    if (intersectsSpan(spans, offset + index, offset + index + 1)) continue;
-    parts.push(sentence.slice(from, index));
+  for (let index = 0; index <= sentence.length; index += 1) {
+    const atEnd = index === sentence.length;
+    const breaks =
+      atEnd ||
+      (sentence[index] === ";" &&
+        !intersectsSpan(spans, offset + index, offset + index + 1));
+    if (!breaks) continue;
+    parts.push({ text: sentence.slice(from, index), start: offset + from });
     from = index + 1;
   }
-  parts.push(sentence.slice(from));
   return parts;
 };
+
+/**
+ * Collapse runs of whitespace outside the protected spans and keep the text
+ * inside them as the speaker wrote it. `say "red  blue" now` is one bullet, so
+ * the two spaces inside the quote are the speaker's, not formatting.
+ */
+const collapseWhitespaceOutsideSpans = (
+  value: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  runs: RegExp = /\s{2,}/gu,
+): string => {
+  let out = "";
+  let cursor = 0;
+  const flush = (end: number) => {
+    out += value.slice(cursor, end).replace(runs, " ");
+    cursor = end;
+  };
+  for (const span of spans) {
+    const start = Math.max(span.start - offset, cursor);
+    const end = Math.min(span.end - offset, value.length);
+    if (start >= end || start >= value.length) continue;
+    flush(start);
+    out += value.slice(start, end);
+    cursor = end;
+  }
+  flush(value.length);
+  return out.trim();
+};
+
+/** Collapse whitespace runs outside protected spans. */
+const collapseWhitespace = (text: string): string =>
+  collapseWhitespaceOutsideSpans(text, 0, findProtectedSpans(text));
 
 const toBullets = (
   raw: string,
@@ -1710,16 +1747,21 @@ const toBullets = (
   const sentences = splitIntoSentenceRanges(text, protectedSpans);
   if (sentences.length === 0) return text;
 
-  const normalize = (value: string): string =>
-    value.replace(/\s+/g, " ").trim();
   const ideas: string[] = [];
   for (const { start, end } of sentences) {
     // The ranges index the text that owns the protected spans, so a run of
     // spaces cannot shift the semicolon check onto the wrong character.
     const sentence = text.slice(start, end);
     const parts = splitAtUnprotectedSemicolons(sentence, start, protectedSpans);
-    for (const p of parts) {
-      const trimmed = stripEdgePunctuation(normalize(p));
+    for (const part of parts) {
+      const trimmed = stripEdgePunctuation(
+        collapseWhitespaceOutsideSpans(
+          part.text,
+          part.start,
+          protectedSpans,
+          /\s+/gu,
+        ),
+      );
       // An idea is anything with a letter or a digit in it. A length threshold
       // cannot decide this: at 2 characters it drops "no", and because the
       // fallback below only applies when EVERY fragment was short, one longer
@@ -1734,7 +1776,13 @@ const toBullets = (
   const source =
     ideas.length > 0
       ? ideas
-      : sentences.map(({ start, end }) => normalize(text.slice(start, end)));
+      : sentences.map(({ start, end }) =>
+          collapseWhitespaceOutsideSpans(
+            text.slice(start, end),
+            start,
+            protectedSpans,
+          ),
+        );
 
   const bullets = source.map((idea) => {
     let out = idea.trim().replace(/^[•\-*]\s*/u, "");
@@ -1754,12 +1802,12 @@ const toConcise = (
   let text = prepared
     ? assertWithinChunkSize(raw).trim()
     : cleanDictation(raw, startsSentence);
-  if (prepared) return text.replace(/\s{2,}/g, " ").trim();
+  if (prepared) return collapseWhitespace(text);
   text = deleteLeadingPhrase(text, HEDGING_RE);
   for (const [re, repl] of REDUNDANT_PHRASES) {
     text = text.replace(re, repl);
   }
-  text = text.replace(/\s{2,}/g, " ").trim();
+  text = collapseWhitespace(text);
   return fixCapitalizationAndPunctuation(text, isFinal);
 };
 

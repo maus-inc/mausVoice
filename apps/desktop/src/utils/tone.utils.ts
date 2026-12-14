@@ -249,8 +249,10 @@ Use short headings or bullets when helpful. Never invent a decision or task that
         defaultMessage:
           "Clean up the dictation on this computer and format it as prose.",
       }),
-      promptTemplate:
-        "Runs on this computer. Cleans up speech, spelling, grammar and punctuation, then formats the result as prose. No provider request is made.",
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up speech, spelling, grammar and punctuation, then formats the result as prose. No provider request is made.",
+      }),
       category: "local",
       isSystem: true,
       isLocalStyle: true,
@@ -264,8 +266,10 @@ Use short headings or bullets when helpful. Never invent a decision or task that
         defaultMessage:
           "Fix speech, spelling and grammar on this computer without changing the wording.",
       }),
-      promptTemplate:
-        "Runs on this computer. Fixes speech, spelling and grammar but keeps your wording and does not rewrite sentences.",
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Fixes speech, spelling and grammar but keeps your wording and does not rewrite sentences.",
+      }),
       category: "local",
       isSystem: true,
       isLocalStyle: true,
@@ -279,8 +283,10 @@ Use short headings or bullets when helpful. Never invent a decision or task that
         defaultMessage:
           "Clean up a message on this computer and keep it casual and short.",
       }),
-      promptTemplate:
-        "Runs on this computer. Cleans up the dictation and formats it as a casual chat message.",
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up the dictation and formats it as a casual chat message.",
+      }),
       category: "local",
       isSystem: true,
       isLocalStyle: true,
@@ -294,8 +300,10 @@ Use short headings or bullets when helpful. Never invent a decision or task that
         defaultMessage:
           "Clean up the dictation on this computer in a professional register.",
       }),
-      promptTemplate:
-        "Runs on this computer. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      }),
       category: "local",
       isSystem: true,
       isLocalStyle: true,
@@ -309,8 +317,10 @@ Use short headings or bullets when helpful. Never invent a decision or task that
         defaultMessage:
           "Your own on-device style. Change its options in AI post processing settings.",
       }),
-      promptTemplate:
-        "Runs on this computer with the cleanup, register and format options you choose in AI post processing settings.",
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer with the cleanup, register and format options you choose in AI post processing settings.",
+      }),
       category: "local",
       isSystem: true,
       isLocalStyle: true,

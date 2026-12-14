@@ -1,4 +1,5 @@
 import type { ProtectedSpan } from "./protected-spans.utils";
+import { pointAt } from "../../utils/code-point.utils";
 
 export type SentenceSpan = { start: number; end: number };
 
@@ -91,8 +92,10 @@ const wordBefore = (text: string, index: number): string => {
 const wordAfter = (text: string, index: number): string =>
   /^\s*(\p{L}+)/u.exec(text.slice(index + 1))?.[1] ?? "";
 
-export const capitalizeWord = (word: string): string =>
-  word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
+export const capitalizeWord = (word: string): string => {
+  const { char, width } = pointAt(word, 0);
+  return char === "" ? word : char.toUpperCase() + word.slice(width);
+};
 
 /** What follows the apostrophe in a contraction, never in an apostrophized name. */
 const CONTRACTION_SUFFIXES: ReadonlySet<string> = new Set([
@@ -384,7 +387,9 @@ const nextTokenStart = (text: string, index: number): string | undefined => {
     next += 1;
   }
   while (next < text.length && /\s/u.test(text[next] ?? "")) next += 1;
-  return text[next];
+  // A capital outside the basic plane is two units, and reading one rejects it,
+  // so "He said \"Ship it.\" \u{10400}a replied" would merge into one sentence.
+  return next < text.length ? pointAt(text, next).char : undefined;
 };
 
 /**

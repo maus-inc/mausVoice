@@ -203,14 +203,14 @@ const processAudio = async ({
 }: ProcessAudioParams) => {
   // `keyboard-layout` names the layout in use, not a language, and the
   // transcription action throws on it while the sanitizer skips its English-only
-  // steps. Resolve an explicit choice once here so the transcription, the
-  // sanitizer and the styling all receive the same concrete code, which is what
-  // the live dictation path already does. No choice stays no choice: the steps
-  // below resolve the saved preference themselves, and the retry context keeps
-  // the original selection, so a recovery pass replays it.
-  const dictationLanguage = languageCode
-    ? await resolveConcreteDictationLanguage(languageCode)
-    : undefined;
+  // steps. The saved preference can hold the sentinel too, so resolve whichever
+  // one applies, once, and hand the transcription, the sanitizer and the styling
+  // the same concrete code. Resolving per stage let the styling read a
+  // preference the person changed while the transcription was in flight. The
+  // retry context keeps the original selection, so a recovery pass replays it.
+  const dictationLanguage = await resolveConcreteDictationLanguage(
+    languageCode ?? getMyDictationLanguage(getAppState()),
+  );
   const transcribeResult = await transcribeAudio({
     samples,
     sampleRate,

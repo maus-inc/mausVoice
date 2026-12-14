@@ -1819,10 +1819,17 @@ describe("retranscribeTranscription unstyled post-processing", () => {
         expect.objectContaining({ id: row.id, transcript: "Hello there" }),
         expect.any(Object),
       );
-      // The claim recorded no tone and no language override, so the pass runs
-      // under those defaults rather than whatever the user has selected since.
+      // The claim recorded no tone and no language override, so the pass keeps
+      // the recorded "none" and resolves the saved preference once, up front.
+      // Every stage reads that one code, so a language switch mid-pass cannot
+      // split the transcription from the styling.
+      const [asrInput] = transcribeAudio.mock.calls[0] ?? [];
+      expect(asrInput?.dictationLanguage).toBe("en");
       expect(postProcessTranscript).toHaveBeenCalledWith(
-        expect.objectContaining({ toneId: null, dictationLanguage: undefined }),
+        expect.objectContaining({
+          toneId: null,
+          dictationLanguage: asrInput?.dictationLanguage,
+        }),
       );
     } finally {
       vi.useRealTimers();

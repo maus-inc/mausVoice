@@ -12,6 +12,11 @@ import {
   dictionaryTermPattern,
   stripTrailingCharacters,
 } from "@maus-inc/utilities";
+import { pointAt, pointBefore } from "../../utils/code-point.utils";
+import {
+  EMAIL_LOCAL_CHAR,
+  EMAIL_LOCAL_START_CHAR,
+} from "../../utils/email-chars.utils";
 
 export type ProtectedSpanKind =
   | "url"
@@ -49,35 +54,7 @@ type ProtectedPattern = {
 // A decomposed letter is a base plus combining marks, so a mark continues the
 // address; without it the span stopped at the accent and the tail was free to
 // be corrected.
-const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~.-]/u;
-const EMAIL_LOCAL_START = /[\p{L}\p{N}_]/u;
 const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}\p{M}-]/u;
-
-/**
- * The character at `index` with the width it occupies. `charAt` returns one
- * UTF-16 unit, so a letter outside the basic plane reads as half a surrogate
- * and `\p{L}` rejects it. An address written in such a script would then be
- * left unprotected and the correction rules could rewrite it.
- */
-const pointAt = (
-  text: string,
-  index: number,
-): { char: string; width: number } => {
-  const code = text.codePointAt(index) ?? 0;
-  return { char: String.fromCodePoint(code), width: code > 0xffff ? 2 : 1 };
-};
-
-/** The character that ends at `index`, with the index it starts at. */
-const pointBefore = (
-  text: string,
-  index: number,
-): { char: string; start: number } => {
-  const low = text.codePointAt(index - 1) ?? 0;
-  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
-    return { char: text.slice(index - 2, index), start: index - 2 };
-  }
-  return { char: text.charAt(index - 1), start: index - 1 };
-};
 
 /**
  * Where the domain that starts at `from` ends, or null when it is not one. A
@@ -130,7 +107,7 @@ const emailSpans = (
     // part of the address.
     while (start < at) {
       const point = pointAt(text, start);
-      if (EMAIL_LOCAL_START.test(point.char)) break;
+      if (EMAIL_LOCAL_START_CHAR.test(point.char)) break;
       start += point.width;
     }
     const end = domainEnd(text, at + 1);

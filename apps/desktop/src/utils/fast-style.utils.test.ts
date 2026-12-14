@@ -2250,6 +2250,17 @@ describe("fast style review findings", () => {
     ).toBe('- Say "red; blue" now');
   });
 
+  it("keeps whitespace inside a quoted phrase in one bullet", () => {
+    // The two spaces are the speaker's, inside a protected quote, so collapsing
+    // them would rewrite quoted text while ordinary prose is still collapsed.
+    expect(applyFastStyle('say "red  blue" now', "bullets")).toBe(
+      '- Say "red  blue" now',
+    );
+    expect(applyFastStyle("ship   it;   check the logs", "bullets")).toBe(
+      "- Ship it\n- Check the logs",
+    );
+  });
+
   it("keeps the request framing off a dictionary term it would cut", () => {
     // The term starts inside "Can you", so trimming the framing would cut it.
     expect(

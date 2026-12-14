@@ -30,6 +30,7 @@
  * languages the app supports.
  */
 import { stripTrailingCharacters } from "@maus-inc/utilities";
+import { EMAIL_LOCAL_CHARS_SOURCE } from "./email-chars.utils";
 
 const SPOKEN_TLD_SOURCE = "com|org|net|io|ai|co|dev|app";
 
@@ -1384,8 +1385,11 @@ const applyCardinalRules = (text: string): string => {
  * for the same reason `SPOKEN_DOMAIN_RE` uses them: `\b` is ASCII-only and
  * would start the match inside an accented label.
  */
-const EMAIL_RE =
-  /(?<![\p{L}\p{N}\p{M}._%+-])[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
+const EMAIL_LOCAL = `[${EMAIL_LOCAL_CHARS_SOURCE}]`;
+const EMAIL_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}\p{M}${EMAIL_LOCAL_CHARS_SOURCE}])${EMAIL_LOCAL}+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])`,
+  "gu",
+);
 const HOST_RE =
   /(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
 

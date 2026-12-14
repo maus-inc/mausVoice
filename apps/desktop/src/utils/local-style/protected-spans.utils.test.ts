@@ -18,6 +18,20 @@ describe("findProtectedSpans", () => {
     expect(spanAt(text, 4, 14, [])?.kinds).toContain("file-path");
   });
 
+  it("keeps a leading atext sign inside the address", () => {
+    const text = "Send to !dev@example.com today.";
+
+    // `!` is valid at the start of a dot-atom local part, and a span that drops
+    // it exposes a sentence terminator inside the address.
+    expect(spanAt(text, 8, 24, [])?.kinds).toContain("email");
+  });
+
+  it("leaves a separator dot outside the address", () => {
+    const text = "Send to .dev@example.com today.";
+
+    expect(spanAt(text, 9, 24, [])?.kinds).toContain("email");
+  });
+
   it("protects a quotation longer than the old length cap", () => {
     const quoted = `he said "${"word ".repeat(140)}"`;
     const spans = findProtectedSpans(quoted, []);

@@ -19,6 +19,14 @@ const restore = (
   }).text;
 
 describe("restorePunctuation", () => {
+  it("capitalizes a letter outside the basic plane at a sentence start", () => {
+    // U+10400 DESERET CAPITAL LONG I uppercases from U+10428, two UTF-16 units
+    // each, so a single-unit read left the sentence lowercase.
+    expect(
+      restore("\u{10428} was the first letter", { capitalize: true }),
+    ).toBe("\u{10400} was the first letter");
+  });
+
   it("places an inferred question mark after a quoted object", () => {
     // The quotation is what the question is about, not a question of its own,
     // so the mark belongs outside it.
@@ -364,6 +372,18 @@ describe("restorePunctuation", () => {
         listMode: true,
       }),
     ).toBe("We shipped the build.\n\nWe checked the logs");
+  });
+
+  it("keeps the comma a dictionary term ends on", () => {
+    // The comma belongs to the term, so replacing it with an inferred stop would
+    // rewrite the user's own spelling. The boundary is declined instead.
+    expect(
+      restore("we signed with Acme, then we shipped", { terms: ["Acme,"] }),
+    ).toBe("We signed with Acme, then we shipped");
+    // A comma outside the term is still a weak mark a stop may replace.
+    expect(
+      restore("we signed with Acme, then we shipped", { terms: ["Acme"] }),
+    ).toBe("We signed with Acme. Then we shipped");
   });
 
   it("keeps the period a dictionary term ends on when a sentence follows", () => {

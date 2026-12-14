@@ -11,6 +11,7 @@ import {
   sentenceSpans,
   withoutSentenceClosers,
 } from "./sentences.utils";
+import { pointAt } from "../../utils/code-point.utils";
 
 type Token = { start: number; end: number; lower: string };
 
@@ -1057,9 +1058,9 @@ const findBoundaries = (
 };
 
 const capitalizeAt = (text: string, index: number): string => {
-  const head = text.charAt(index);
-  if (!/\p{L}/u.test(head)) return text;
-  return `${text.slice(0, index)}${head.toUpperCase()}${text.slice(index + 1)}`;
+  const { char, width } = pointAt(text, index);
+  if (!/\p{L}/u.test(char)) return text;
+  return `${text.slice(0, index)}${char.toUpperCase()}${text.slice(index + width)}`;
 };
 
 /**
@@ -1148,6 +1149,16 @@ const assemble = (
       boundary,
       cursor,
     );
+    // A boundary that would replace a mark the protected text ends on is
+    // declined, so a dictionary term saved as "Acme," keeps its comma instead
+    // of becoming "Acme.". A protected full stop already reads as the sentence
+    // end, and the mark below reuses it instead.
+    if (
+      overlapsProtectedSpan(cut - 1, cut, spans) &&
+      /[,;:]/u.test(text.charAt(cut - 1))
+    ) {
+      continue;
+    }
     out += text.slice(cursor, cut);
     // A closer belongs to the sentence its mark ended, so the mark this boundary
     // adds goes back inside it, as in `He said "ship it." Then`, and never after
