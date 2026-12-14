@@ -236,3 +236,30 @@ The final check suite on `faf99e23` reports 36 success, 5 skipped, 1 neutral and
 The APK artifact `mausvoice-android` from run 49270519073 is 20,034,843 bytes as uploaded. The unpacked `app-debug.apk` is 20,785,961 bytes with SHA-256 `afafd6697e9aa09ecb604aa4bace3ccc8dc15dbadb34d85b84adea294bcd9566`, matching the workflow checksum file. It is the debug variant, package `com.mausvoice.mobile.debug`, version name `0.1.0-ci-debug`, version code 54, target SDK 35, with no input method service. The repository has no `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` or `ANDROID_KEY_PASSWORD`, so the production signature remains unverified and no public release was published.
 
 Not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard or a second keyboard, real microphone capture and permission denial, LAN pairing and sync between Android and desktop, and instrumentation tests.
+
+## 2026-12-14: CodeAnt review round
+
+Ran on Linux x86-64 against `ebfbe05b`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`. CodeAnt reviewed the 176-file pull request after the explicit `@codeant-ai : review` request and posted eight findings.
+
+| Finding | Disposition |
+| --- | --- |
+| `ChatStore` evicted records past 500, contrary to the no-eviction contract | Fixed. Removed the count cap from local capture and sync upsert, and added `ChatStoreTest` with 501 local and 501 synced messages. |
+| `ChatStore.clear()` tombstoned only retained messages | Fixed by the same root cause. Every local message is retained, so clear now tombstones the full set. |
+| Settings kept stale name and bio when sync updated the profile | Fixed. The fields are keyed on the synced values, so an external update replaces the editor state. |
+| A saved custom style did not become the selected tone | Fixed. The save path selects the returned custom tone before persisting the dictation preferences. |
+| A negative `AudioRecord.read` left the microphone active | Fixed. The capture thread stops the recorder before it exits. |
+| `stop()` snapshotted PCM while the capture thread could still write | Fixed. `stop()` stops the recorder first, joins the worker, releases the recorder, and snapshots the synchronized buffer only after the worker exits. A worker that will not exit returns a failure instead of a partial WAV. |
+| The visual harness ignored `ANDROID_SERIAL` | Fixed. The harness now prefers the explicit serial or the environment value and rejects a serial that is not attached. |
+| Empty `company` or `title` did not clear the desktop value | Not applicable. The phone Settings screen has no company or title field, and `profile_projection_preserves_untouched_fields` asserts that empty unowned fields preserve the desktop value. The thread records the evidence and stays open for the maintainer. |
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Android unit tests | `cd apps/android && ./gradlew :app:testDebugUnitTest :app:lintDebug` | 137 tests, 0 failures, 0 skipped across 23 XML suites |
+| Android lint | same run | BUILD SUCCESSFUL, 0 errors |
+| Chat retention regression | `ChatStoreTest` | 2 tests, 0 failures |
+| Harness syntax | `node --check scripts/android/visual-harness.mjs` | pass |
+| Harness format | `node_modules/.bin/prettier --check scripts/android/visual-harness.mjs` | pass |
+
+CodeRabbit did not review this pull request. Its response was `Review skipped: 176 files exceed the limit of 150.` The repository `AGENTS.md` requests CodeRabbit only for substantially critical PRs and this is one, but the service cap blocks it. That gap is recorded rather than represented as a review.
+
+A physical device, LAN Link session, instrumentation tests and a signed release remain unverified.
