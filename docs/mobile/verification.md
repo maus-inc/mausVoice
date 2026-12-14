@@ -216,3 +216,23 @@ The pass moved every screen to `MvSection`, which owns the 17 sp title and the 8
 Captures were inspected for Home, History, Settings, Link, Chat, Sync, Onboarding, Permissions, Diagnostics, Dictionary, Provider and Styles in both themes, plus the wide onboarding steps. The Settings, History and Link captures show one title style and one section gap. Home shows the setup checklist and recent history on one rhythm. Chat keeps the list anchored to the composer, with the last bubble above the input rather than under it.
 
 Not run here: root JavaScript and Rust gates, because this diff touches no TypeScript, Rust or workflow file. The Android jobs in `build-android.yml` run `testDebugUnitTest`, `lintDebug` and `assembleDebug`, and those three commands ran here. A physical device, overlay layering above a third-party keyboard, real microphone capture, LAN pairing and a signed release remain unverified. Production signing secrets are still absent.
+
+## 2026-12-14: Final review head and CI evidence
+
+Ran on Linux x86-64 against `faf99e2300ce115c0189157abd61df8530bb8a84`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`. The head contains the review hardening, the boundary decision record and the backfill refactor that clears the Sonar complexity finding.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Rust format | `cargo fmt --check` in `apps/desktop/src-tauri` | pass |
+| Rust check | `cargo check --lib` | pass |
+| Rust lint | `cargo clippy --locked -- -D warnings` | pass |
+| Backfill test | `cargo test --locked --lib backfill_exports_existing_rows` | 1 passed, 0 failed |
+| Android unit tests and lint | CI job `Android unit tests and lint` on `faf99e23` | pass |
+| Android APK build | CI job `Build Android APK` on `faf99e23` | pass |
+| CI guard tests | `node --test scripts/ci/*.test.mjs` | 797 passed, 0 failed |
+
+The final check suite on `faf99e23` reports 36 success, 5 skipped, 1 neutral and 2 cancelled duplicate runs, with 0 failures and 0 pending jobs. SonarCloud reports 0 new issues and no annotations. Kilo reports 0 issues, 0 warnings and 0 suggestions. The pull request has 0 unresolved review threads.
+
+The APK artifact `mausvoice-android` from run 49270519073 is 20,034,843 bytes as uploaded. The unpacked `app-debug.apk` is 20,785,961 bytes with SHA-256 `afafd6697e9aa09ecb604aa4bace3ccc8dc15dbadb34d85b84adea294bcd9566`, matching the workflow checksum file. It is the debug variant, package `com.mausvoice.mobile.debug`, version name `0.1.0-ci-debug`, version code 54, target SDK 35, with no input method service. The repository has no `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` or `ANDROID_KEY_PASSWORD`, so the production signature remains unverified and no public release was published.
+
+Not run: a physical Redmi 15C or Android 17 device, overlay layering above Gboard or a second keyboard, real microphone capture and permission denial, LAN pairing and sync between Android and desktop, and instrumentation tests.
