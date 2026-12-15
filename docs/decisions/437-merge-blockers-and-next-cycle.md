@@ -61,6 +61,10 @@ list as the whole inventory. Perform the work, prioritize user impact, fix the
 actual findings, and rerun their scenarios; an expanded checklist alone does not
 satisfy the issue.
 
+### Additional finding: style-picker edit is not keyboard reachable in the list
+
+A subsequent synthetic Chromium audit found that Tab from the open style list closes it rather than reaching the edit button nested within an option. The “New style” action was separately found broken and fixed locally, and picker names were added; neither fix resolves editing semantics. See the style-picker entries in [the interaction evidence](overlay-interaction-evidence.md). Design and test an independently keyboard-operable editing action with valid semantics; do not treat the partial picker matrix as a complete audit or infer native or screen-reader behavior from it.
+
 ### 2. Design and behavior acceptance must be demonstrated, not inferred
 
 Revisit the full `apps/desktop/DESIGN.md`, design baseline, `engineering/design-skills.md`,
