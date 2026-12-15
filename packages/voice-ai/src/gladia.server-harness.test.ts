@@ -1,4 +1,8 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -22,10 +26,15 @@ let wsUrl = "";
 let client: GladiaClient;
 
 const json = (res: ServerResponse, status: number, value: unknown): void => {
-  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+  res
+    .writeHead(status, { "content-type": "application/json" })
+    .end(JSON.stringify(value));
 };
 
-const waitFor = async (predicate: () => boolean, timeoutMs = 8000): Promise<void> => {
+const waitFor = async (
+  predicate: () => boolean,
+  timeoutMs = 8000,
+): Promise<void> => {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) {
@@ -48,7 +57,9 @@ beforeAll(async () => {
       else res.writeHead(404).end();
     });
   });
-  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) =>
+    httpServer.listen(0, "127.0.0.1", resolve),
+  );
   const httpPort = (httpServer.address() as AddressInfo).port;
 
   wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -98,7 +109,10 @@ describe("Gladia against a real local server", () => {
             : {
                 id: "job-1",
                 status: "done",
-                result: { metadata: {}, transcription: { full_transcript: "hello" } },
+                result: {
+                  metadata: {},
+                  transcription: { full_transcript: "hello" },
+                },
               },
         );
       },
@@ -131,7 +145,11 @@ describe("Gladia against a real local server", () => {
     };
     routes = {
       "POST /v2/live": (_req, res) =>
-        json(res, 201, { id: "live-1", created_at: new Date().toISOString(), url: wsUrl }),
+        json(res, 201, {
+          id: "live-1",
+          created_at: new Date().toISOString(),
+          url: wsUrl,
+        }),
     };
 
     const session = client.liveV2().startSession({
