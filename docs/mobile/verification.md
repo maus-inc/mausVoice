@@ -268,7 +268,7 @@ A physical device, LAN Link session, instrumentation tests and a signed release 
 
 ## 2026-12-15: Review packet, instrumentation and signing gate
 
-Ran on Linux x86-64 against `28a89e1ffded1ac7a30aedbce1c8393a4a810828`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`.
+Ran on Linux x86-64 against `7ce8b658e7225a96c87f0c9d2b1db5649638437a`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`.
 
 The review packet is complete for the code and design layers. It is not complete for the device and production-signing layers. The rows below separate what ran from what still needs hardware.
 
@@ -301,6 +301,6 @@ Not captured: recording pulse, live transcript, review card, focus rings, TalkBa
 
 ### Review evidence
 
-At the prior remote head `28a89e1f`, the pull request had 42 passing checks, 6 skipped checks and 0 failing checks. SonarCloud reports 0 new issues, 0 accepted issues, 0 hotspots and 0 annotations. Kilo reports 0 issues. CodeAnt posted nine findings; eight were fixed with tests and one is a tested boundary that the thread records. At that head the pull request was mergeable and blocked only by `REVIEW_REQUIRED`.
+At the review head `7ce8b658`, the pull request had 42 passing checks, 5 skipped checks, 1 neutral check and 0 failing checks. SonarCloud reports 0 new issues, 0 accepted issues, 0 hotspots, 0 annotations and 0.9 percent duplication on new code. Kilo reports 0 issues. CodeAnt posted nine findings; eight were fixed with tests and the ninth was answered and resolved with the contract-test evidence. The pull request is mergeable and has 0 open review threads.
 
 Not run: a physical Redmi 15C or Android 17 device, LAN Link pairing and sync, remote dictation start and cancel, and a production-signed APK. The four signing secrets are absent. No public release was published.
