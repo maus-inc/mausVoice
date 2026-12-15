@@ -673,12 +673,16 @@ jobs:
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          SIGNING_MODE="$(node scripts/ci/validate-android-signing.mjs)" || exit 1
+          if [ "$SIGNING_MODE" = "signed" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mausvoice.jks"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::ANDROID_KEYSTORE_BASE64 is not configured. Building an unsigned engineering APK; it will not be attached to the public release."
+            echo "::notice::Android signing is not configured. Building an unsigned engineering APK; it will not be attached to the public release."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Build APK

@@ -24,11 +24,13 @@ cd apps/android
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug
+./gradlew :app:assembleDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
 ```
 
 The JVM tests cover the protocol codec, canonical JSON, HMAC pairing proofs, sync merge rules, command authorization, local remote-control consent, field eligibility, text insertion planning, reconnect backoff, spoken commands and the dictation state machine.
 
-Instrumentation and real-device tests are not run in this environment. They remain a named release limitation.
+The Compose instrumentation tests cover a fresh-install onboarding run and navigation from Settings to Writing styles. `:app:assembleDebugAndroidTest` proves they compile. `:app:connectedDebugAndroidTest` needs a device or emulator. The device script is `docs/mobile/device-verification.md` and the release gate is `docs/mobile/release-checklist.md`.
 
 ## Layout and hierarchy
 

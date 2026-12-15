@@ -265,3 +265,42 @@ Ran on Linux x86-64 against `fc0569ea`, based on `arena/0.1.6-consolidation` at 
 CodeRabbit did not review this pull request. Its response was `Review skipped: 176 files exceed the limit of 150.` The repository `AGENTS.md` requests CodeRabbit only for substantially critical PRs and this is one, but the service cap blocks it. That gap is recorded rather than represented as a review.
 
 A physical device, LAN Link session, instrumentation tests and a signed release remain unverified.
+
+## 2026-12-15: Review packet, instrumentation and signing gate
+
+Ran on Linux x86-64 against `28a89e1ffded1ac7a30aedbce1c8393a4a810828`, based on `arena/0.1.6-consolidation` at `07b21007d3e6be8e1a200f528c04d86e7898ef27`.
+
+The review packet is complete for the code and design layers. It is not complete for the device and production-signing layers. The rows below separate what ran from what still needs hardware.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Android unit tests | `./gradlew :app:testDebugUnitTest` | 138 tests, 0 failures, 0 errors, 0 skipped across 25 XML suites |
+| Android lint | `./gradlew :app:lintDebug` | BUILD SUCCESSFUL, 0 errors in the debug report |
+| Debug APK | `./gradlew :app:assembleDebug` | BUILD SUCCESSFUL, `app-debug.apk` 20,786,168 bytes, SHA-256 `5e362f13a04a85c830d09422a3411aa35881cc98367b52757bdfdb78763c9b08`, version `0.1.0-debug`, no input method service |
+| Unsigned release APK | `./gradlew :app:assembleRelease` | BUILD SUCCESSFUL, `app-release-unsigned.apk` 14,092,014 bytes, SHA-256 `d7ef22a73ac8883f41839979bea7e26beb13e7b68b4bf55e2ba48b576b6cf60b`, package `com.mausvoice.mobile`, target SDK 35, no input method service |
+| Test-signed release APK | `MAUSVOICE_ANDROID_SIGNING_PROPERTIES=/tmp/release-signing.properties ./gradlew :app:assembleRelease` | BUILD SUCCESSFUL with a locally generated test keystore, `apksigner verify` reports one signer, certificate `CN=mausVoice Test`, SHA-256 `127dd3d094c73428f6e20f2edfe2d75e7d93a18bf62a2dc2ef59401bb53022f6` |
+| Instrumentation compile | `./gradlew :app:assembleDebugAndroidTest` | BUILD SUCCESSFUL, `app-debug-androidTest.apk` 961,694 bytes |
+| Instrumentation run | `./gradlew :app:connectedDebugAndroidTest` | FAILED, `No connected devices!` because this sandbox has no `/dev/kvm` and no emulator image |
+| Preview captures | `:app:testDebugUnitTest --tests '*PreviewScreenshotTest*'` | 33 tests, 33 PNGs across phone and wide widths in light and dark |
+| Signing gate tests | `node --test scripts/ci/validate-android-signing.test.mjs` | 5 tests, 0 failures |
+| CI guard tests | `node --test scripts/ci/*.test.mjs` | 802 passed, 0 failed |
+| Workspace lint | `pnpm run lint` | 4 tasks successful, 0 warnings, 0 errors |
+| Workspace typecheck | `pnpm run check-types` | 10 tasks successful, 0 errors |
+| Docs format | `node_modules/.bin/prettier --check apps/android/README.md docs/mobile/*.md docs/RELEASE.md` | All matched files use Prettier code style |
+| Skills lock | `pnpm run skills:verify` | 54 of 54 locked skills verified, 6 unrecorded |
+
+The Compose instrumentation suite is `apps/android/app/src/androidTest/kotlin/com/mausvoice/mobile/ui/AppFlowTest.kt`. It covers a fresh install through all three onboarding steps to Home, and navigation from Settings to Writing styles. The test APK compiles. It cannot execute here because the host has no `/dev/kvm` and no Android emulator image.
+
+The signing gate is `scripts/ci/validate-android-signing.mjs`. It returns `signed` when all four secrets are set, `unsigned` when none are set, and exits 1 naming every missing secret for a partial configuration. `release.yml` calls it before decoding the keystore. `.github/workflows/build-android.yml` does not read secrets, because the repository security policy forbids it on a pull request workflow. The release workflow is the only signing path. The full release procedure is `docs/mobile/release-checklist.md`.
+
+### Design pass
+
+The current preview captures were regenerated and inspected in both themes. Settings, Writing styles, Chat, Home, Permissions and Onboarding were checked for hierarchy, spacing, radius, contrast, selected states, disabled states and bottom bar rhythm. The Settings rows keep the 48 dp touch target, the selected tab keeps a filled pill with an inverted label, the Writing styles radio rows keep a visible selected mark, and the Chat composer stays above the bottom bar. No confirmed visual defect was found in those captures.
+
+Not captured: recording pulse, live transcript, review card, focus rings, TalkBack focus order, dynamic type at 1.3 and 2.0, overlay layering above Gboard or a second keyboard, and the real microphone permission dialog. Those need a device and are covered by `docs/mobile/device-verification.md`.
+
+### Review evidence
+
+At the prior remote head `28a89e1f`, the pull request had 42 passing checks, 6 skipped checks and 0 failing checks. SonarCloud reports 0 new issues, 0 accepted issues, 0 hotspots and 0 annotations. Kilo reports 0 issues. CodeAnt posted nine findings; eight were fixed with tests and one is a tested boundary that the thread records. At that head the pull request was mergeable and blocked only by `REVIEW_REQUIRED`.
+
+Not run: a physical Redmi 15C or Android 17 device, LAN Link pairing and sync, remote dictation start and cancel, and a production-signed APK. The four signing secrets are absent. No public release was published.

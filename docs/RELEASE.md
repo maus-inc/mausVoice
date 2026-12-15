@@ -126,12 +126,22 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 
 ## Android signing
 
-The Android job signs a release APK only when `ANDROID_KEYSTORE_BASE64` is set.
-The workflow decodes the keystore into `$RUNNER_TEMP`, writes a temporary
-`release-signing.properties`, builds `:app:assembleRelease`, verifies the result
-with `apksigner verify --print-certs`, and writes a SHA-256 checksum. The
-keystore and passwords stay in Actions secrets and the temporary runner path.
-They are never echoed and never committed.
+The Android job signs a release APK only when all four Android secrets are set.
+`scripts/ci/validate-android-signing.mjs` returns `signed` when
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD` are present. It returns `unsigned` when none are set. A
+partial configuration fails the job with an error that names every missing
+secret. The workflow then decodes the keystore into `$RUNNER_TEMP`, writes a
+temporary `release-signing.properties`, builds `:app:assembleRelease`, verifies
+the result with `apksigner verify --print-certs`, and writes a SHA-256 checksum.
+The keystore and passwords stay in Actions secrets and the temporary runner
+path. They are never echoed and never committed.
+
+The pull request workflow `.github/workflows/build-android.yml` builds the
+debug APK and does not read signing secrets. The repository security policy
+forbids a pull request workflow from reading secrets, and a fork pull request
+has none. The release workflow is the only signing path. The full checklist is
+`docs/mobile/release-checklist.md`.
 
 Use one keystore for every Android release. Losing it means existing installs
 cannot update in place. Back it up in a password manager or another protected
