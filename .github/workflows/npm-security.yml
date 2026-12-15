@@ -49,11 +49,11 @@ jobs:
       - name: Base lockfile and audit
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --depth=1 origin "$BASE_SHA"
           mkdir -p /tmp/base
-          git show "$BASE_SHA:pnpm-lock.yaml" > /tmp/base/pnpm-lock.yaml
-          git show "$BASE_SHA:package.json" > /tmp/base/package.json
+          gh api "repos/${GITHUB_REPOSITORY}/contents/pnpm-lock.yaml?ref=${BASE_SHA}" --jq .content | base64 -d > /tmp/base/pnpm-lock.yaml
+          gh api "repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${BASE_SHA}" --jq .content | base64 -d > /tmp/base/package.json
           (cd /tmp/base && pnpm audit --json > base-audit.json || true)
       - name: Zero-downgrade
         run: |
