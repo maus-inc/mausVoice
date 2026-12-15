@@ -42,7 +42,8 @@
   "devDependencies": {
     "@maus-inc/typescript-config": "workspace:*",
     "typescript": "5.9.3",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.2"
   },
   "publishConfig": {
     "access": "public",
