@@ -124,14 +124,19 @@ export const settleLocalProfileDeletions = (
 /**
  * Clear an app target that names a style a complete registry does not hold.
  *
- * Three things make a missing tone evidence of removal, and the sweep needs all
- * of them: a tone read that succeeded, a preference payload that holds the
- * profiles, and no deletion of that profile still in flight. A cloud tone id is
+ * Four things make a missing tone evidence of removal, and the sweep needs all
+ * of them: a preference payload it could read, a tone read that succeeded, a
+ * preference payload that holds the profiles, and no deletion of that profile
+ * still in flight. The readability check lives here rather than at the call
+ * sites, because every caller inherits it: a payload the reader could not
+ * understand reads as an empty config, and an empty config looks exactly like
+ * every profile being deleted. A cloud tone id is
  * an unrestricted string, so a target can name one that starts with the local
  * prefix, and clearing it from a half-loaded registry dropped a style that
  * still exists.
  */
 export const sweepDanglingLocalAssignments = (draft: AppState): void => {
+  if (!draft.settings.localStyleProfilesReadable) return;
   if (draft.tones.status !== "success") return;
   // The read falls back to built-in styles when the user-defined query fails,
   // so a style missing from a partial read is not evidence of removal.

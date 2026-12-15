@@ -636,3 +636,25 @@ it("keeps the saved selection when the tone read was partial", async () => {
   expect(mocks.save.mock.calls[0]?.[0]?.activeToneId).toBe(id);
   expect(mocks.clearAssignments).not.toHaveBeenCalled();
 });
+
+it("refuses to save over a stored payload it could not read", async () => {
+  // The stored value is valid JSON with a shape no writer produces. Saving over
+  // it would replace every profile it might still hold with this edit's config,
+  // so the write stops and the row keeps the value a person can repair by hand.
+  const corrupt = JSON.stringify({ builtIn: {}, custom: { weekly: {} } });
+  // The store holds the raw preference the loader read, which is the value the
+  // write derives from.
+  produceAppState((draft) => {
+    draft.userPrefs = {
+      ...createDefaultPreferences(),
+      localStyleProfiles: corrupt,
+    };
+  });
+  mocks.save.mockClear();
+
+  await expect(
+    setLocalStyleProfiles({ builtIn: {}, custom: [] }),
+  ).rejects.toThrow(/could not be read/u);
+
+  expect(mocks.save).not.toHaveBeenCalled();
+});

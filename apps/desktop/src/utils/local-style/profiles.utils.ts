@@ -269,12 +269,38 @@ export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({
 });
 
 /**
+ * Whether a parsed value has the shape a stored config is written with.
+ *
+ * Valid JSON is not the same as a config. A payload whose `custom` is an object
+ * normalizes to an empty list, and a reader that called that readable would let
+ * a reload treat every assignment to a profile as stale. So a value that cannot
+ * be a config is unreadable, which keeps the assignments and stops the writer
+ * from replacing a payload it did not understand.
+ */
+const hasStoredConfigShape = (value: unknown): boolean => {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const record = value as Record<string, unknown>;
+  if (
+    record.custom !== undefined &&
+    record.custom !== null &&
+    !Array.isArray(record.custom)
+  )
+    return false;
+  return (
+    record.builtIn === undefined ||
+    record.builtIn === null ||
+    (typeof record.builtIn === "object" && !Array.isArray(record.builtIn))
+  );
+};
+
+/**
  * The config a stored preference holds, and whether the payload could be read.
  * A missing value is a real empty config. An unreadable one is also read as
  * empty, so one corrupt row cannot take the settings screen down with it, but
- * `readable` is false: an empty config that came from a parse failure is not
- * evidence that any profile was deleted, and the sweep must not clear app
- * assignments on the strength of it.
+ * `readable` is false: an empty config that came from a payload the reader could
+ * not understand is not evidence that any profile was deleted, and neither the
+ * sweep nor the writer may act on it.
  */
 export const readLocalStyleProfilesConfig = (
   value: string | null | undefined,
@@ -282,10 +308,10 @@ export const readLocalStyleProfilesConfig = (
   if (!value)
     return { config: emptyLocalStyleProfilesConfig(), readable: true };
   try {
-    return {
-      config: normalizeLocalStyleProfilesConfig(JSON.parse(value)),
-      readable: true,
-    };
+    const parsed: unknown = JSON.parse(value);
+    if (!hasStoredConfigShape(parsed))
+      return { config: emptyLocalStyleProfilesConfig(), readable: false };
+    return { config: normalizeLocalStyleProfilesConfig(parsed), readable: true };
   } catch {
     return { config: emptyLocalStyleProfilesConfig(), readable: false };
   }

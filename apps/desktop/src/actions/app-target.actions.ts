@@ -310,13 +310,14 @@ export const clearDeletedToneAssignments = async (
     return await enqueueAppTargetWrite(async (lease) => {
       const targets = await getAppTargetRepo().listAppTargets();
       const stale = targets.filter(
-        (target) =>
-          target.toneId != null &&
-          toneIds.has(target.toneId) &&
-          isStillGone(target.toneId),
+        (target) => target.toneId != null && toneIds.has(target.toneId),
       );
       let cleared = true;
       for (const target of stale) {
+        // Ownership is read again for every row, after the await that stored
+        // the previous one: a tone read can register a surviving cloud tone
+        // under this id while the clears run, and the style is then not gone.
+        if (target.toneId == null || !isStillGone(target.toneId)) continue;
         try {
           // Every clear shares one lease, so they stay sequential.
           await persistAppTarget(toUpsertRow(target, { toneId: null }), lease); // NOSONAR(S9382): one lease, sequential

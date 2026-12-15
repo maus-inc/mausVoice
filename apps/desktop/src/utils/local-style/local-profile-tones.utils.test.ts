@@ -6,6 +6,7 @@ import type { LocalStyleProfileDefinition } from "./local-style.types";
 import {
   applyLocalProfileTones,
   isToneRemovalProved,
+  sweepDanglingLocalAssignments,
 } from "./local-profile-tones.utils";
 
 vi.mock("../../i18n/intl", () => ({
@@ -242,6 +243,30 @@ describe("sweepDanglingLocalAssignments", () => {
     draft.settings.localStyleProfiles.custom = [];
 
     applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:notes");
+  });
+
+  it("keeps an assignment while the stored profile payload is unreadable", () => {
+    // An unreadable payload reads as an empty config, which looks exactly like
+    // every profile being deleted. A sweep that runs later, from an app-target
+    // load, must still refuse to act on it.
+    const draft = draftWith({}, []);
+    draft.settings.localStyleProfilesReadable = false;
+    draft.appTargetById = {
+      "target-1": {
+        id: "target-1",
+        name: "Notes",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "local:notes",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      },
+    };
+
+    sweepDanglingLocalAssignments(draft);
 
     expect(draft.appTargetById["target-1"]?.toneId).toBe("local:notes");
   });

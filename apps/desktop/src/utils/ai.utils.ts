@@ -644,6 +644,7 @@ const applyFeaturePreferences = (
   );
   const profiles = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
   draft.settings.localStyleProfiles = profiles.config;
+  draft.settings.localStyleProfilesReadable = profiles.readable;
   // A payload that could not be read holds no proof that a profile was
   // deleted, so the sweep keeps the assignments that name one.
   applyLocalProfileTones(draft, {

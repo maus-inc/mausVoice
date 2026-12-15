@@ -18,7 +18,7 @@ import {
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
 import {
   normalizeLocalStyleProfilesConfig,
-  parseLocalStyleProfilesConfig,
+  readLocalStyleProfilesConfig,
 } from "../utils/local-style/profiles.utils";
 import {
   type PostProcessingMode,
@@ -208,9 +208,14 @@ export const setLocalStyleProfiles = (
     // the optimistic store. Two overlapping deletes can leave the store without
     // a profile the stored row still holds, and the second save would then
     // neither clear the saved default nor ask for the app-target cleanup.
-    const stored = parseLocalStyleProfilesConfig(
-      preferences.localStyleProfiles,
-    );
+    const read = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
+    // A payload the reader could not understand is not a base to extend. Saving
+    // over it would replace every stored profile with the one this edit names,
+    // so the write stops and the row keeps the value a person can still repair
+    // by hand. The caller reports the failed save.
+    if (!read.readable)
+      throw new Error("The stored local style profiles could not be read");
+    const stored = read.config;
     const next = applyUpdate(stored);
     preferences.localStyleProfiles = JSON.stringify(next);
     goneAtWrite.clear();

@@ -217,7 +217,13 @@ const reconcilePreferences = async (
 ): Promise<void> => {
   const latest = await getUserPreferencesRepo().getUserPreferences();
   produceAppState((draft) => {
-    setUserPreferences(draft, latest ?? createDefaultPreferences());
+    // A recovery is not a reload: it runs after a failed save, against a row
+    // that can be behind a profile whose own save is still queued. Clearing a
+    // stale assignment here would delete the style that queued save is about
+    // to store.
+    setUserPreferences(draft, latest ?? createDefaultPreferences(), {
+      clearStaleAssignments: false,
+    });
   }, lease);
   preferencesNeedReconciliation = false;
 };

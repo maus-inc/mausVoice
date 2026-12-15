@@ -599,6 +599,27 @@ describe("concurrent app target changes", () => {
     expect(getAppState().appTargetById.app.toneId).toBeNull();
   });
 
+  it("rechecks ownership before every row it clears", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "email");
+    });
+    upsertAppTargetMock.mockClear();
+    // A tone read lands while the first clear is in flight and registers a
+    // surviving cloud style under this id, so the second row is no longer
+    // stale. The test is read again for that row, after the first write.
+    let gone = true;
+    upsertAppTargetMock.mockImplementationOnce(async (params) => {
+      gone = false;
+      return { ...targetWithTone(params.id, params.toneId), name: params.name };
+    });
+
+    await clearDeletedToneAssignments(new Set(["email"]), () => gone);
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+    expect(getAppState().appTargetById.other.toneId).toBe("email");
+  });
+
   it("keeps an assignment whose style came back before the clear ran", async () => {
     seedAppTarget(targetWithTone("app", "email"));
     upsertAppTargetMock.mockClear();
