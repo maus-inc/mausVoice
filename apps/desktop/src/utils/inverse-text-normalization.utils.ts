@@ -493,6 +493,15 @@ const CURRENCY_SYMBOLS: Readonly<Record<string, string>> = {
   pounds: "£",
 };
 
+/**
+ * A plain-object lookup answers for inherited names too, and a spoken word is
+ * untrusted: `twenty constructor` would otherwise read as a currency and write
+ * the `Object` constructor into the text. Every currency read goes through this
+ * own-key test.
+ */
+const currencySymbolForWord = (word: string): string | undefined =>
+  Object.hasOwn(CURRENCY_SYMBOLS, word) ? CURRENCY_SYMBOLS[word] : undefined;
+
 const NUMBER_WORDS: ReadonlySet<string> = new Set([
   ...Object.keys(SMALL_NUMBERS),
   ...Object.keys(TENS),
@@ -603,7 +612,7 @@ export const spokenNumberRuns = (
     if (next + 1 < segments.length && segments[next].isSpace) {
       const unit = segments[next + 1];
       const word = numberTokenText(unit.text).toLowerCase();
-      if (CURRENCY_SYMBOLS[word] !== undefined) {
+      if (currencySymbolForWord(word) !== undefined) {
         end = unit.start + numberTokenText(unit.text).length;
         next += 2;
       }
@@ -1192,7 +1201,7 @@ const currencySymbolFor = (
 ): string | undefined =>
   isWeightPound(segments, nextIndex, runStart, lowered)
     ? undefined
-    : CURRENCY_SYMBOLS[lowered];
+    : currencySymbolForWord(lowered);
 
 /** "per cent" and "per cents", where the space and the second word are the unit. */
 const readPerCentUnit = (

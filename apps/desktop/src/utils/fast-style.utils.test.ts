@@ -2325,7 +2325,45 @@ describe("fast style review findings", () => {
     const out = applyFastStyleFormatting(text, "notes", [
       { start, end: start + url.length },
     ]);
-    expect(out.split(url)).toHaveLength(2);
+    // The full result, not just the link count: the note is formatted and the
+    // link appears exactly once.
+    expect(out).toBe(`- See ${url} for details`);
+  });
+
+  it("does not delete framing a protected span reaches into", () => {
+    // The greeting pattern swallows the comma, and the caller protects from the
+    // comma on, so deleting the framing would take a protected character.
+    expect(
+      applyFastStyleFormatting("Hello, build the report", "prompt", [
+        { start: 5, end: 12 },
+      ]),
+    ).toBe("Hello, build the report");
+  });
+
+  it("keeps a protected term's own final stop in a bullet", () => {
+    const text = "Use Acme Inc.";
+
+    expect(
+      applyFastStyleFormatting(text, "bullets", [
+        { start: 4, end: text.length },
+      ]),
+    ).toBe("- Use Acme Inc.");
+  });
+
+  it("keeps a protected phrase's spacing in Chat", () => {
+    const text = "keep alpha  beta here";
+
+    expect(
+      applyFastStyleFormatting(text, "chat", [{ start: 5, end: 16 }]),
+    ).toBe("keep alpha  beta here");
+  });
+
+  it("keeps a protected phrase's spacing in Concise", () => {
+    const text = "keep alpha  beta here";
+
+    expect(
+      applyFastStyleFormatting(text, "concise", [{ start: 5, end: 16 }]),
+    ).toBe("keep alpha  beta here");
   });
 
   it("keeps a dictionary term whole when splitting bullets", () => {

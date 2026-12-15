@@ -355,6 +355,11 @@ const isCollapsibleRepeat = (
   const second = words.slice(index + size, index + size * 2).map(normalizeWord);
   if (first.some((word) => word.length === 0)) return false;
   if (first.join(" ") !== second.join(" ")) return false;
+  // A repeated run of spoken number words is a value the speaker said twice,
+  // not a stutter: "my access code is one two one two" is a code, and the
+  // cardinal rules do not rejoin a pair that the collapse removed. The
+  // single-word rule already leaves number words alone for the same reason.
+  if (first.every((word) => isSpokenNumberWord(word))) return false;
   // A dictated paragraph break or a sentence end is a boundary the speaker put
   // there, so the same words on either side of it are two statements, not one
   // repeat. "Buy milk. Buy milk." keeps both sentences.

@@ -141,6 +141,17 @@ describe("restorePunctuation", () => {
     ).toBe("I need to buy milk and eggs. Then call the dentist about it");
   });
 
+  it("keeps an adverb that sits between a modal and its verb", () => {
+    // "should" governs "send", so the clause never ended at the cue.
+    expect(restore("i think we should also send the report")).toBe(
+      "I think we should also send the report",
+    );
+    // A cue followed by a subject is still a boundary.
+    expect(
+      restore("we shipped the release and then we started the migration work"),
+    ).toBe("We shipped the release. Then we started the migration work");
+  });
+
   it("splits a request that follows a statement", () => {
     expect(
       restore(

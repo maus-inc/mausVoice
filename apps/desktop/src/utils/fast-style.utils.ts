@@ -1438,16 +1438,31 @@ const toChat = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  // A prepared input keeps the caller's ranges, so the collapse runs against
+  // the text they describe and a protected phrase keeps its spacing. The raw
+  // path re-detects its own spans after cleaning, in the final collapse.
   const text = prepared
-    ? assertWithinChunkSize(raw).trim()
-    : cleanDictation(raw, startsSentence);
-  const sentences = splitIntoSentences(text);
+    ? collapseWhitespaceOutsideSpans(input.text, 0, input.spans, /\s{2,}/gu)
+    : input.text;
+  // Ranges rather than `splitIntoSentences`, which collapses each sentence
+  // against spans it detects itself and would drop the caller's ranges with the
+  // protected spacing they describe.
+  const protectedSpans = prepared ? input.spans : findProtectedSpans(text);
+  const sentences = splitIntoSentenceRanges(text, protectedSpans).map(
+    ({ start, end }) => text.slice(start, end),
+  );
   const cleaned = sentences
     .map((s) => (prepared ? s : deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE)))
     .map((s) => s.replace(/^[,.\s]+/, "").trim())
     .filter(Boolean);
-  let joined = collapseWhitespace(cleaned.join(" "));
+  // The prepared text is already collapsed against its own ranges, and a join
+  // of trimmed sentences cannot introduce a second space.
+  let joined = prepared
+    ? cleaned.join(" ")
+    : collapseWhitespace(cleaned.join(" "));
   // Same seam problem as `ensureSentencePunctuation`, and this one appends the stop
   // directly rather than going through the shared helper. The terminator test is
   // `ENDS_SENTENCE_RE` rather than a bare `[.!?]`, so a dictation already ending in
@@ -1531,21 +1546,6 @@ const PROMPT_OPENER_RE = /^(?:hey|hi|hello)\b[,\s]*/i;
 const PROMPT_REQUEST_RE =
   /^(?:can you|could you|would you|please|I need you to|I want you to|I need|I want)\b\s*/i;
 
-/**
- * The length of `value` once trailing commas and whitespace are dropped. A
- * `[,\s]+$` regex backtracks from every start position of a long separator
- * run, so a dictation that opens with thousands of spaces costs quadratic time.
- */
-const lengthWithoutTrailingSeparators = (value: string): number => {
-  let end = value.length;
-  while (end > 0) {
-    const char = value.charAt(end - 1);
-    if (char !== "," && char.trim() !== "") break;
-    end -= 1;
-  }
-  return end;
-};
-
 /** Whether `[start, end)` touches any part of a protected span. */
 const intersectsSpan = (
   spans: ReadonlyArray<{ start: number; end: number }>,
@@ -1584,15 +1584,12 @@ const stripPromptFraming = (
   for (const pattern of [PROMPT_OPENER_RE, PROMPT_REQUEST_RE]) {
     const match = pattern.exec(text.slice(removed));
     if (!match) continue;
-    // The patterns swallow the separator after the phrase, comma included, and
-    // a span ends at the last letter, so the coverage test reads the letters
-    // alone. Trimmed as whitespace only, a dictionary "Hello" lost its comma
-    // and read as uncovered, so the greeting was deleted anyway.
-    const phrase = lengthWithoutTrailingSeparators(match[0]);
-    // The phrase itself must not touch a protected span. A dictionary term can
-    // begin inside the framing ("you build" in "Can you build"), and deleting
-    // the framing took the term's first word with it.
-    if (intersectsSpan(spans, removed, removed + phrase)) continue;
+    // The guard covers every character the delete removes, the separator after
+    // the phrase included: the patterns swallow it, and a span that starts on
+    // the comma (", build" in "Hello, build the report") is still protected.
+    // A dictionary term can also begin inside the framing ("you build" in "Can
+    // you build"), and deleting the framing took the term's first word with it.
+    if (intersectsSpan(spans, removed, removed + match[0].length)) continue;
     removed += match[0].length;
   }
   return removed === 0 ? text : text.slice(removed);
@@ -1664,14 +1661,49 @@ const EDGE_PUNCTUATION_RE = /[,.;\s]/;
  * ideographic space. Deriving the predicate from the class removes the way the
  * two could drift apart again.
  */
-export const stripEdgePunctuation = (text: string): string => {
-  if (!EDGE_PUNCTUATION_RE.test(text)) return text;
+export const stripEdgePunctuation = (text: string): string =>
+  trimEdgePunctuation(text).text;
+
+/**
+ * Strip edge punctuation while keeping any character a protected span covers.
+ * The offset the result starts at comes back with it, so a caller can keep
+ * mapping spans into the text that follows.
+ */
+const trimEdgePunctuation = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  offset = 0,
+): { text: string; offset: number } => {
+  if (!EDGE_PUNCTUATION_RE.test(text)) return { text, offset };
   let start = 0;
   let end = text.length;
-  while (start < end && EDGE_PUNCTUATION_RE.test(text[start])) start += 1;
-  while (end > start && EDGE_PUNCTUATION_RE.test(text[end - 1])) end -= 1;
-  return text.slice(start, end);
+  while (
+    start < end &&
+    EDGE_PUNCTUATION_RE.test(text[start]) &&
+    !intersectsSpan(spans, offset + start, offset + start + 1)
+  ) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    EDGE_PUNCTUATION_RE.test(text[end - 1]) &&
+    !intersectsSpan(spans, offset + end - 1, offset + end)
+  ) {
+    end -= 1;
+  }
+  return { text: text.slice(start, end), offset: offset + start };
 };
+
+/** Whether `value` ends with the text of a protected span. */
+const endsWithProtectedText = (
+  value: string,
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): boolean =>
+  spans.some((span) => {
+    const protectedText = text.slice(span.start, span.end);
+    return protectedText.length > 0 && value.endsWith(protectedText);
+  });
 
 /**
  * Splits a sentence at its semicolons, keeping any that sit inside a protected
@@ -1754,13 +1786,15 @@ const toBullets = (
     const sentence = text.slice(start, end);
     const parts = splitAtUnprotectedSemicolons(sentence, start, protectedSpans);
     for (const part of parts) {
-      const trimmed = stripEdgePunctuation(
-        collapseWhitespaceOutsideSpans(
-          part.text,
-          part.start,
-          protectedSpans,
-          /\s+/gu,
-        ),
+      // The trim runs first, on the part whose coordinates the spans describe,
+      // and it keeps a protected term's own trailing stop ("Acme Inc."). The
+      // collapse then works from the offset the trim returned.
+      const edge = trimEdgePunctuation(part.text, protectedSpans, part.start);
+      const trimmed = collapseWhitespaceOutsideSpans(
+        edge.text,
+        edge.offset,
+        protectedSpans,
+        /\s+/gu,
       );
       // An idea is anything with a letter or a digit in it. A length threshold
       // cannot decide this: at 2 characters it drops "no", and because the
@@ -1786,8 +1820,12 @@ const toBullets = (
 
   const bullets = source.map((idea) => {
     let out = idea.trim().replace(/^[•\-*]\s*/u, "");
-    out = capitalizeFirst(out.replace(/\.$/, "").trim());
-    return `- ${out}`;
+    // The bullet rule drops the sentence-final stop it adds, and a protected
+    // term keeps the one it came with: a company name is not a sentence.
+    if (!endsWithProtectedText(out, text, protectedSpans)) {
+      out = out.replace(/\.$/, "");
+    }
+    return `- ${capitalizeFirst(out.trim())}`;
   });
 
   return bullets.join("\n");
@@ -1798,11 +1836,15 @@ const toConcise = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  let text = prepared
-    ? assertWithinChunkSize(raw).trim()
-    : cleanDictation(raw, startsSentence);
-  if (prepared) return collapseWhitespace(text);
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  if (prepared) {
+    // The caller's ranges index this text, so the collapse protects them and a
+    // protected phrase keeps its spacing.
+    return collapseWhitespaceOutsideSpans(input.text, 0, input.spans, /\s{2,}/gu);
+  }
+  let text = input.text;
   text = deleteLeadingPhrase(text, HEDGING_RE);
   for (const [re, repl] of REDUNDANT_PHRASES) {
     text = text.replace(re, repl);
@@ -2023,7 +2065,13 @@ const applyStyleToChunk = (
         prepared,
       });
     case CHAT_TONE_ID:
-      return toChat(chunk, position.isLast, position.startsSentence, prepared);
+      return toChat(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     case FORMAL_TONE_ID:
       return toFormal(
         chunk,
@@ -2047,6 +2095,7 @@ const applyStyleToChunk = (
         position.isLast,
         position.startsSentence,
         prepared,
+        spans,
       );
     default:
       // Custom and deprecated tones reach here only when a caller skipped

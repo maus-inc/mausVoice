@@ -797,7 +797,26 @@ const cueForSplit = (
   // sentence. Absorbing the "or" would delete the word that carries the
   // alternative, so this cue does not split at all.
   if (cue.split && tokenWord(tokens, index - 1) === "or") return null;
+  // "i think we should also send the report": the cue is an adverb between a
+  // modal and the verb it governs, so the clause never ended there. The
+  // question check keeps a cue followed by a subject splitting as before.
+  if (sitsBetweenModalAndVerb(tokens, index, cue)) return null;
   return cue;
+};
+
+/** Whether the cue at `index` is an adverb inside one clause, not a boundary. */
+const sitsBetweenModalAndVerb = (
+  tokens: readonly Token[],
+  index: number,
+  cue: CueMatch,
+): boolean => {
+  if (!cue.split) return false;
+  const following = tokenWord(tokens, index + cue.length);
+  return (
+    AUXILIARIES.has(tokenWord(tokens, index - 1)) &&
+    IMPERATIVE_OPENERS.has(following) &&
+    !CLAUSE_OPENERS.has(following)
+  );
 };
 
 /**

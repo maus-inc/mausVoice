@@ -455,6 +455,14 @@ describe("local style engine", () => {
     expect(run("buy milk buy milk")).toBe("Buy milk.");
   });
 
+  it("keeps a repeated run of spoken number words", () => {
+    // A code said twice is a value the speaker meant, not a stutter, and the
+    // cardinal rules do not rejoin a pair the collapse removed.
+    expect(run("my access code is one two one two")).toBe(
+      "My access code is one two one two.",
+    );
+  });
+
   it("keeps a demonstrative that is the object of the verb before it", () => {
     // "this" is the object of "do" and "are" agrees with "people", so the verb
     // is already right. A demonstrative that opens a clause is the subject.

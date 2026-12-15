@@ -14,6 +14,13 @@ describe("spokenNumberRuns", () => {
     ]);
   });
 
+  it("does not read an inherited object name as a currency", () => {
+    // A plain-object lookup answers for `constructor`, and the value it
+    // returned was written into the text as the unit.
+    expect(normalizeSpokenForms("twenty constructor")).toBe("20 constructor");
+    expect(normalizeSpokenForms("twenty dollars")).toBe("$20");
+  });
+
   it("leaves a word that only follows a number alone", () => {
     expect(spokenNumberRuns("twenty items")).toEqual([{ start: 0, end: 6 }]);
   });
