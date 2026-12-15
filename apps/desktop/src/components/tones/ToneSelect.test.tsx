@@ -57,7 +57,11 @@ describe("ToneSelect off-state labels", () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  const render = (postProcessingOff: boolean, label?: string) =>
+  const render = (
+    postProcessingOff: boolean,
+    label?: string,
+    addToneTargetId?: string,
+  ) =>
     act(() => {
       root.render(
         createElement(
@@ -70,6 +74,7 @@ describe("ToneSelect off-state labels", () => {
               value: "default",
               onToneChange: mocks.onToneChange,
               postProcessingOff,
+              addToneTargetId,
               ...(label ? { label } : { ariaLabel: "Writing style" }),
             }),
           ),
@@ -168,6 +173,35 @@ describe("ToneSelect off-state labels", () => {
     expect(option("Project update")).toContain(
       "This is a global style and cannot be edited",
     );
+  });
+
+  it("opens the new-style editor from the list without selecting a style", () => {
+    render(false);
+    openMenu();
+    const add = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((element) => element.textContent?.includes("New style"));
+    expect(add).toBeDefined();
+    act(() => add!.click());
+    expect(mocks.openEditor).toHaveBeenCalledWith({
+      mode: "create",
+      targetId: null,
+    });
+    expect(mocks.onToneChange).not.toHaveBeenCalled();
+  });
+
+  it("passes the app target when creating from a per-app picker", () => {
+    render(false, undefined, "target-123");
+    openMenu();
+    const add = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((element) => element.textContent?.includes("New style"))!;
+    act(() => add.click());
+    expect(mocks.openEditor).toHaveBeenCalledWith({
+      mode: "create",
+      targetId: "target-123",
+    });
+    expect(mocks.onToneChange).not.toHaveBeenCalled();
   });
 
   it("selects a style without opening the editor", () => {

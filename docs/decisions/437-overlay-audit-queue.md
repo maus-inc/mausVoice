@@ -179,3 +179,7 @@ persistence contract or constitute a fix.
 #### Additional style picker finding
 
 The default and per-app style selectors lacked purpose-specific accessible names. A focused fix now associates the visible default label and supplies localized per-app labels to both combobox and listbox. See `overlay-interaction-evidence.md` and `docs/assets/437-style-picker-name/` for the synthetic preview before/after and its limits. Do not mark the overall picker audit complete: native/screen-reader behavior, duplicate and long app names, localized visual rendering, and remaining interaction states still require examination.
+
+#### Style picker create and edit audit
+
+“New style” did not respond in the per-app Chromium fixture because a wrapper swallowed MUI Select's injected props. The direct-child fix and limited keyboard/pointer evidence are recorded in `overlay-interaction-evidence.md`. Separately, the edit button nested inside a listbox option was not reached by Tab in the same preview: Tab closed the list. This remains an unresolved accessibility finding, not a completed picker audit. Select a semantically valid and independently keyboard-operable edit interaction, and verify focus restoration, selected value, target, pointer behavior and screen readers before closing it.

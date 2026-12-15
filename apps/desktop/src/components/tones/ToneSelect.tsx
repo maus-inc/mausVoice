@@ -157,21 +157,19 @@ const ToneSelectLabel = ({
     </Box>
   );
 
-const AddToneItem = () => (
-  <MenuItem value={ADD_TONE_MENU_VALUE}>
-    <Stack
-      direction="row"
-      spacing={1}
-      sx={{
-        alignItems: "center",
-      }}
-    >
-      <Add fontSize="small" />
-      <div>
-        <FormattedMessage defaultMessage="New style" />
-      </div>
-    </Stack>
-  </MenuItem>
+const AddToneLabel = () => (
+  <Stack
+    direction="row"
+    spacing={1}
+    sx={{
+      alignItems: "center",
+    }}
+  >
+    <Add fontSize="small" />
+    <div>
+      <FormattedMessage defaultMessage="New style" />
+    </div>
+  </Stack>
 );
 
 const useToneSelection = (
@@ -268,7 +266,9 @@ export const ToneSelect = ({
           })
         }
       >
-        <AddToneItem />
+        <MenuItem value={ADD_TONE_MENU_VALUE}>
+          <AddToneLabel />
+        </MenuItem>
         {tones.map((tone) => (
           <MenuItem key={tone.id} value={tone.id}>
             <ToneOptionLabel
