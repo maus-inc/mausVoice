@@ -9,9 +9,11 @@ name: NPM Security Checks
 on:
   pull_request:
     paths:
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "scripts/ci/**"
+      - "scripts/ci/npm-security-checks.test.mjs"
 
 permissions: {}
 
@@ -38,6 +40,8 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           CHROMEDRIVER_SKIP_DOWNLOAD: "true"
+      - name: Guard unit tests
+        run: node --test scripts/ci/npm-security-checks.test.mjs
       - name: Audit the head
         run: pnpm audit --json > audit.json || true
       - name: Override audit
