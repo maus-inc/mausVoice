@@ -37,7 +37,11 @@ describe("preview router", () => {
     expect(getBrowserRouterMock).not.toHaveBeenCalled();
 
     const navigate = registerAppNavigationMock.mock.calls[0]?.[0];
-    expect(typeof navigate).toBe("function");
+    if (typeof navigate !== "function") {
+      throw new Error(
+        "the preview root did not register a navigation function",
+      );
+    }
     navigate("/dashboard/transcriptions");
     expect(previewNavigateMock).toHaveBeenCalledWith(
       "/dashboard/transcriptions",

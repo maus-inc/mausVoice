@@ -13,7 +13,7 @@ The feature is off by default. Turn it on in **Settings → Dictation → Voice 
 
 - The microphone stays active while voice activation is on. The Voice activation card shows whether it is listening.
 - Recognition runs through a local speech model in the transcription sidecar. It does not use an API provider.
-- The first enable downloads the SenseVoice model, about 226 MB, and a small voice activity model. The Dictation settings show the model status.
+- The first enable downloads the SenseVoice model, about 226 MB, plus a small voice activity model. While it downloads, the toggle row reads "Preparing the local speech model. The first run downloads about 226 MB." There is no percentage.
 - The phrases are personal. Choose phrases you do not say in normal speech.
 
 ## Set the phrases
@@ -30,7 +30,7 @@ A phrase needs 2 to 64 characters and at least one letter or number. The start a
 
 While voice activation is armed, the app keeps a warm microphone stream and sends it to the local sidecar. The sidecar runs a Silero voice activity detector on the stream. When speech ends, SenseVoice transcribes the segment and returns per-token timestamps, and the app compares the text with your phrases. The timestamps place the phrase boundary on the words themselves, so speech spoken in the same breath is kept. A start match begins the normal dictation path. A stop match ends the session and finalises the transcription.
 
-The spoken phrase is removed from the recording and the transcript, so it does not appear in the text you get back. Chunks captured just after the stop phrase can still reach a live streaming provider before the recording is sealed (#432).
+The spoken phrase is removed from the recording and the transcript, so it does not appear in the text you get back.
 
 ## Accents and languages
 
