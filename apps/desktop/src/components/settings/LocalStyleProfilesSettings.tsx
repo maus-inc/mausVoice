@@ -22,6 +22,7 @@ import {
   Palette,
   PenLine,
   Pilcrow,
+  Plus,
   Quote,
   Repeat2,
   Replace,
@@ -52,6 +53,7 @@ import {
   useIntl,
   type MessageDescriptor,
 } from "react-intl";
+import { showErrorSnackbar } from "../../actions/app.actions";
 import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
@@ -366,10 +368,10 @@ const LocalProfileCard = ({
           </Button>
         )}
         <Button
-          variant="outlined"
           size="small"
           onClick={onCreate}
           disabled={atProfileLimit}
+          startIcon={<Plus size={18} strokeWidth={1.9} aria-hidden />}
         >
           <FormattedMessage defaultMessage="New profile" />
         </Button>
@@ -614,7 +616,7 @@ const LocalCorrectionsCard = ({
       icon={<VolumeX {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Remove filler words" />}
       description={
-        <FormattedMessage defaultMessage='Hesitations and discourse markers such as "um" and "you know".' />
+        <FormattedMessage defaultMessage='Drops "um", "you know", and similar fillers.' />
       }
       checked={profile.cleanup.fillers}
       onChange={(event) =>
@@ -1073,23 +1075,33 @@ const useLocalProfileWrites = ({
   selectedToneId: string;
   setSelectedToneId: Dispatch<SetStateAction<string>>;
 }) => {
+  const notifySaveFailed = useCallback(() => {
+    showErrorSnackbar(
+      intl.formatMessage({
+        defaultMessage: "Could not save this style. Your change was not kept.",
+      }),
+    );
+  }, [intl]);
+
   const saveProfiles = useCallback(
     (update: LocalStyleProfilesUpdate, onFailure?: () => void): void => {
       setLocalStyleProfiles(update).catch((error: unknown) => {
         getLogger().error("Failed to save local style profiles", error);
+        notifySaveFailed();
         onFailure?.();
       });
     },
-    [],
+    [notifySaveFailed],
   );
 
   const saveOverrides = useCallback(
     (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
       setLocalStyleProfileOverrides(toneId, update).catch((error: unknown) => {
         getLogger().error("Failed to save local style overrides", error);
+        notifySaveFailed();
       });
     },
-    [],
+    [notifySaveFailed],
   );
 
   const updateProfile = useCallback(
@@ -1477,7 +1489,7 @@ const PreviewSampleField = ({
         size="small"
         fullWidth
         multiline
-        minRows={3}
+        minRows={2}
         value={sample}
         onChange={(event) => onChange(event.target.value)}
         slotProps={{ htmlInput: { maxLength: PREVIEW_SAMPLE_MAX_LENGTH } }}
@@ -1664,17 +1676,10 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   };
 
   return (
-    <SettingGroup
-      flush
-      surface="flat"
-      title={<FormattedMessage defaultMessage="Preview" />}
-      description={
-        <FormattedMessage defaultMessage="See what this style does to a sentence." />
-      }
-    >
+    <SettingCard surface="flat">
       <PreviewSampleField sample={sample} onChange={setSample} />
       <PreviewResultBody diff={diff} shown={shown} state={state} />
-    </SettingGroup>
+    </SettingCard>
   );
 };
 
@@ -1779,32 +1784,7 @@ export const LocalStyleProfilesSettings = () => {
           },
         }}
       >
-        <Stack
-          spacing={2}
-          sx={{
-            minWidth: 0,
-            // The preview leads in the DOM, so a stacked layout reads and tabs
-            // through it before the controls it explains. The wide layout puts
-            // it back in the right column without reordering the DOM.
-            "@container local-style-panel (min-width: 820px)": {
-              gridColumn: 2,
-              gridRow: 1,
-            },
-          }}
-        >
-          <LocalPreviewCard profile={profile} />
-          <LocalPrivacyCard />
-        </Stack>
-        <Stack
-          spacing={2}
-          sx={{
-            minWidth: 0,
-            "@container local-style-panel (min-width: 820px)": {
-              gridColumn: 1,
-              gridRow: 1,
-            },
-          }}
-        >
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
           <LocalProfileCard
             intl={intl}
             profileOptions={profileOptions}
@@ -1829,6 +1809,10 @@ export const LocalStyleProfilesSettings = () => {
             onResetSection={resetSection}
             panels={sectionContent}
           />
+        </Stack>
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          <LocalPreviewCard profile={profile} />
+          <LocalPrivacyCard />
         </Stack>
       </Box>
       <ConfirmDialog

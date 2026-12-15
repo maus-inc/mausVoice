@@ -20,7 +20,7 @@ export const LocalModeNotice = () => (
       <FormattedMessage defaultMessage="Styling stays on this device" />
     </Typography>
     <Typography variant="body2" component="p" color="text.secondary">
-      <FormattedMessage defaultMessage="Every local style runs here at any dictation length, with no network call. A custom prompt style cannot run here, so the transcript is left unchanged and a notice says why." />
+      <FormattedMessage defaultMessage="Every local style runs here at any dictation length, with no network call." />
     </Typography>
   </Stack>
 );

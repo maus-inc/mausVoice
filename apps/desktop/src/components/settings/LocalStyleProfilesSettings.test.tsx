@@ -321,6 +321,29 @@ describe("LocalStyleProfilesSettings", () => {
     );
   });
 
+  it("says a failed save did not keep the change", async () => {
+    seed();
+    render();
+    setLocalStyleProfilesMock.mockRejectedValueOnce(new Error("offline"));
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+
+    // The write is optimistic, so a rejected save leaves the previous value on
+    // screen. Without a message the person would believe the change landed.
+    expect(getAppState().snackbarMessage).toBe(
+      "Could not save this style. Your change was not kept.",
+    );
+  });
+
   it("explains the profile limit in text instead of a hover tooltip", () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {
@@ -1254,24 +1277,21 @@ describe("LocalStyleProfilesSettings", () => {
     }
   });
 
-  it("puts the preview before the controls in the document", () => {
+  it("puts the preview after the controls in the document", () => {
     seed();
     render();
 
-    const preview = must(
-      Array.from(container.querySelectorAll("h6, p, span, div")).find(
-        (candidate) => candidate.textContent === "Preview",
-      ) ?? null,
-      "preview heading",
-    );
+    const sample = must(container.querySelector("textarea"), "sample field");
     const controls = must(
       container.querySelector<HTMLElement>("#setting-local-style-profile"),
       "profile row",
     );
-    // Stacked, the sample leads the controls it explains, so the reading order
-    // and the tab order agree with the visual order without a CSS reorder.
+    // The knobs come before the result. Preview-first put the first control
+    // 525px below the top of the dialog body at an 820px window, so a person
+    // could not change anything without scrolling past a result for a style
+    // they had not chosen yet.
     expect(
-      preview.compareDocumentPosition(controls) &
+      controls.compareDocumentPosition(sample) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
