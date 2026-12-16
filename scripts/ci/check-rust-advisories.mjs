@@ -49,8 +49,15 @@ const SUPPRESSION_FILE = "scripts/ci/rust-advisory-suppressions.json";
 // crates.io purl. A git dependency has a source too and a path dependency has
 // none; both are reported as unscanned rather than queried with a name that
 // would return another package's advisories.
-export const isCratesIoSource = (source) =>
-  /^registry\+[^ ]*crates\.io/.test(source ?? "");
+//
+// The identities are listed in full rather than matched by substring, because a
+// third-party registry can name itself anything, including a URL that contains
+// `crates.io`, and its packages are not the crates.io packages OSV indexes.
+export const CRATES_IO_SOURCES = new Set([
+  "registry+https://github.com/rust-lang/crates.io-index",
+  "sparse+https://index.crates.io/",
+]);
+export const isCratesIoSource = (source) => CRATES_IO_SOURCES.has(source ?? "");
 
 // Directory names that never hold a lockfile this repository builds.
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", "vendor"]);
@@ -500,9 +507,11 @@ async function main() {
     suppressions,
   );
   const compared = base ? compareFindings(headFindings, baseFindings) : null;
-  const suppressedKeys = new Set(suppressed.map(keyOf));
+  // Version-scoped, so suppressing one resolved version cannot hide an advisory
+  // on another version of the same crate.
+  const suppressedKeys = new Set(suppressed.map(suppressionKey));
   const gate = (compared ? compared.introduced : headFindings).filter(
-    (finding) => !suppressedKeys.has(keyOf(finding)),
+    (finding) => !suppressedKeys.has(suppressionKey(finding)),
   );
   const counts = describeCounts(head, headFindings, compared);
 

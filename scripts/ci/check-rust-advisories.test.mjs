@@ -18,6 +18,7 @@ import {
   collectCrates,
   compareFindings,
   discoverLockfiles,
+  isCratesIoSource,
   OsvUnreachable,
   parseCargoLock,
   queryOsv,
@@ -86,6 +87,28 @@ function run(args, env = {}) {
     child.on("close", (code) => resolve({ code, out }));
   });
 }
+
+describe("isCratesIoSource", () => {
+  it("accepts the two crates.io source identities", () => {
+    assert.equal(
+      isCratesIoSource("registry+https://github.com/rust-lang/crates.io-index"),
+      true,
+    );
+    assert.equal(isCratesIoSource("sparse+https://index.crates.io/"), true);
+  });
+
+  it("rejects a source that only contains the crates.io name", () => {
+    assert.equal(
+      isCratesIoSource("registry+https://registry.example/crates.io-index"),
+      false,
+    );
+    assert.equal(
+      isCratesIoSource("registry+https://crates.io.example/api"),
+      false,
+    );
+    assert.equal(isCratesIoSource(null), false);
+  });
+});
 
 describe("parseCargoLock", () => {
   it("reads every package and stops before [metadata]", () => {
@@ -449,6 +472,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     });
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /suppressed by a reviewed exception/);
+  });
+
+  it("keeps an advisory on another version of a suppressed crate", async () => {
+    const twoVersions = fixture({
+      "Cargo.lock": `version = 4
+
+[[package]]
+name = "serde"
+version = "1.0.210"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde"
+version = "1.0.211"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`,
+    });
+    try {
+      respondAdvising(new Set(["serde"]));
+      const suppressions = join(twoVersions, "suppressions.json");
+      writeFileSync(
+        suppressions,
+        JSON.stringify({
+          suppressions: [
+            {
+              id: "RUSTSEC-2024-0001",
+              package: "serde",
+              version: "1.0.210",
+              reason: "only the older copy is reachable",
+              expires: "2099-01-01",
+            },
+          ],
+        }),
+      );
+      const result = await run(
+        ["--root", twoVersions, "--suppressions", suppressions],
+        { OSV_ENDPOINT: endpoint },
+      );
+      assert.equal(result.code, 1, result.out);
+      assert.match(
+        result.out,
+        /1 finding\(s\) suppressed by a reviewed exception:\n\s+serde@1\.0\.210/,
+      );
+      assert.match(result.out, /1 advisory finding\(s\):\n\s+serde@1\.0\.211/);
+    } finally {
+      rmSync(twoVersions, { recursive: true, force: true });
+    }
   });
 
   it("exits 3 when OSV cannot answer", async () => {

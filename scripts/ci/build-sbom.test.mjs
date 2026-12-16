@@ -74,9 +74,24 @@ describe("purls", () => {
       cargoPurl("serde", "1.0.210", registry),
       "pkg:cargo/serde@1.0.210",
     );
+    assert.equal(
+      cargoPurl("serde", "1.0.210", "sparse+https://index.crates.io/"),
+      "pkg:cargo/serde@1.0.210",
+    );
     assert.equal(cargoPurl("mausvoice", "0.1.6", null), null);
     assert.equal(
       cargoPurl("vendored", "0.1.0", "git+https://example.com/vendored"),
+      null,
+    );
+  });
+
+  it("gives no crates.io purl to a registry that only looks like crates.io", () => {
+    assert.equal(
+      cargoPurl(
+        "internal",
+        "2.0.0",
+        "registry+https://registry.example/crates.io-index",
+      ),
       null,
     );
   });
