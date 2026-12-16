@@ -232,6 +232,22 @@ const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
 const asRecord = (value: unknown): WireRecord => value as WireRecord;
+
+// Match the native Term shape before mutating any preview rows.
+const isPreviewBatchTerm = (value: unknown): value is WireRecord => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const term = asRecord(value);
+  return (
+    typeof term.id === "string" &&
+    typeof term.createdAt === "number" &&
+    Number.isSafeInteger(term.createdAt) &&
+    typeof term.createdByUserId === "string" &&
+    typeof term.sourceValue === "string" &&
+    typeof term.destinationValue === "string" &&
+    typeof term.isReplacement === "boolean" &&
+    typeof term.isDeleted === "boolean"
+  );
+};
 const isDenseStringArray = (value: unknown): value is string[] => {
   if (!Array.isArray(value)) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -805,6 +821,25 @@ class PreviewRuntime {
         return getList(this.database.terms).filter(
           (term) => term.isDeleted !== true,
         );
+      case "term_create_batch": {
+        if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
+          throw new Error("Invalid term batch");
+        const terms = args.terms.map((term) => clone(asRecord(term)));
+        const ids = new Set<string>();
+        for (const term of terms) {
+          if (
+            typeof term?.id !== "string" ||
+            ids.has(term.id) ||
+            this.database.terms.has(term.id)
+          ) {
+            throw new Error("Term batch contains a conflicting ID");
+          }
+          ids.add(term.id);
+        }
+        for (const term of terms)
+          this.database.terms.set(term.id as string, term);
+        return clone(terms);
+      }
       case "term_create":
       case "term_update": {
         const term = clone(asRecord(args.term));

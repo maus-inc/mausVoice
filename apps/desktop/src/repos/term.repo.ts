@@ -35,6 +35,10 @@ const fromLocalTerm = (term: LocalTerm): Term => ({
 export abstract class BaseTermRepo extends BaseRepo {
   abstract listTerms(): Promise<Term[]>;
   abstract createTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term>;
+  abstract createTermsAtomically(
+    terms: Term[],
+    lease?: LocalDataWriteLease,
+  ): Promise<Term[]>;
   abstract updateTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term>;
   abstract deleteTerm(
     termId: string,
@@ -54,6 +58,19 @@ export class LocalTermRepo extends BaseTermRepo {
         term: toLocalTerm(term),
       });
       return fromLocalTerm(created);
+    }, lease);
+  }
+
+  // A rejected invocation may still have committed. Never retry blindly.
+  createTermsAtomically(
+    terms: Term[],
+    lease?: LocalDataWriteLease,
+  ): Promise<Term[]> {
+    return withLocalDataWrite(async () => {
+      const created = await invoke<LocalTerm[]>("term_create_batch", {
+        terms: terms.map(toLocalTerm),
+      });
+      return created.map(fromLocalTerm);
     }, lease);
   }
 

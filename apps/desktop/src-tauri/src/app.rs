@@ -1111,6 +1111,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::export_transcription,
             crate::commands::export_diagnostics,
             crate::commands::term_create,
+            crate::commands::term_create_batch,
             crate::commands::term_update,
             crate::commands::term_list,
             crate::commands::term_delete,

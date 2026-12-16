@@ -558,6 +558,53 @@ describe("browser preview transport", () => {
     expect(after.wordsThisMonthMonth).toBe(currentMonth);
   });
 
+  it("creates a term batch atomically and rejects conflicting IDs", async () => {
+    const makeTerm = (id: string) => ({
+      id,
+      createdAt: 123,
+      createdByUserId: "",
+      sourceValue: id,
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    });
+    const first = makeTerm("batch-first");
+    const second = makeTerm("batch-second");
+    await expect(
+      invokePreviewCommand("term_create_batch", { terms: [first, second] }),
+    ).resolves.toEqual([first, second]);
+    const before = await invokePreviewCommand("term_list");
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-not-saved"), first],
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-duplicate"), makeTerm("batch-duplicate")],
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-valid"), { id: "invalid" }],
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await invokePreviewCommand("term_delete", { id: first.id });
+    const afterDelete = await invokePreviewCommand("term_list");
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-unsaved"), first],
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(afterDelete);
+    await expect(
+      invokePreviewCommand("term_create_batch", { terms: [] }),
+    ).resolves.toEqual([]);
+  });
+
   it("persists supported dictionary mutations until the scenario is reset", async () => {
     await invokePreviewCommand("term_create", {
       term: {

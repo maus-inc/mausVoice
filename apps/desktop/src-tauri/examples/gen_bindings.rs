@@ -134,6 +134,7 @@ fn main() {
         sync_hotkey_combos,
         sync_native_pill_assistant,
         term_create,
+        term_create_batch,
         term_delete,
         term_list,
         term_update,

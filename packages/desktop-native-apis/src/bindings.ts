@@ -1113,6 +1113,18 @@ async termCreate(term: Term) : Promise<Result<Term, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Atomically insert a batch. An IPC failure does not prove that the batch
+ * failed to commit; callers must not retry blindly.
+ */
+async termCreateBatch(terms: Term[]) : Promise<Result<Term[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("term_create_batch", { terms }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async termDelete(id: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("term_delete", { id }) };

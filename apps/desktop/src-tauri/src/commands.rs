@@ -3126,6 +3126,20 @@ pub async fn term_create(
         .map_err(|err| err.to_string())
 }
 
+/// Atomically insert a batch. An IPC failure does not prove that the batch
+/// failed to commit; callers must not retry blindly.
+#[tauri::command]
+#[specta::specta]
+pub async fn term_create_batch(
+    terms: Vec<crate::domain::Term>,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<Vec<crate::domain::Term>, String> {
+    let _write_guard = acquire_local_data_write_guard().await?;
+    crate::db::term_queries::insert_terms_atomically(database.pool(), &terms)
+        .await
+        .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn term_update(
