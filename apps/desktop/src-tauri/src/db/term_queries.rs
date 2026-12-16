@@ -194,6 +194,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_commit_and_rollback_survive_reopening_an_on_disk_database() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("maus-term-batch-{}-{unique}", std::process::id())),
+        );
+        std::fs::create_dir(&dir.0).unwrap();
+        let options = SqliteConnectOptions::new()
+            .filename(dir.0.join("terms.db"))
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("migrations/003_terms.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("migrations/012_terms_is_replacement.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_terms_atomically(
+            pool.clone(),
+            &[term("committed-one"), term("committed-two")],
+        )
+        .await
+        .unwrap();
+        sqlx::query("CREATE TRIGGER reject_blocked BEFORE INSERT ON terms WHEN NEW.id = 'blocked' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
+            .execute(&pool).await.unwrap();
+        assert!(
+            insert_terms_atomically(pool.clone(), &[term("rolled-back"), term("blocked")])
+                .await
+                .is_err()
+        );
+        pool.close().await;
+        let reopened = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let rows = fetch_terms(reopened.clone()).await.unwrap();
+        let mut ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["committed-one", "committed-two"]);
+        reopened.close().await;
+    }
+
+    #[tokio::test]
     async fn stale_edits_cannot_restore_deleted_or_missing_rows() {
         let pool = pool().await;
         let original = term("one");
