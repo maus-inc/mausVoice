@@ -103,12 +103,16 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
     ]);
     setFieldValue(replacementFields[0], " before ");
     setFieldValue(replacementFields[1], " after ");
-    act(() => {
+    await act(async () => {
       [...dialog.querySelectorAll("button")]
         .find((button) => button.textContent?.trim().startsWith("Add"))!
         .click();
     });
-    expect(onAddReplacement).toHaveBeenCalledWith("before", "after");
+    expect(onAddReplacement).toHaveBeenCalledWith(
+      "before",
+      "after",
+      expect.any(AbortSignal),
+    );
     expect(onAddGlossaryTerms).not.toHaveBeenCalled();
 
     await act(async () => renderDialog(false));
@@ -123,12 +127,15 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
     )!;
     expect(accessibleName(glossaryField)).toBe("Term or terms");
     setFieldValue(glossaryField, "alpha\n\nbeta");
-    act(() => {
+    await act(async () => {
       [...reopenedDialog.querySelectorAll("button")]
         .find((button) => button.textContent?.trim().startsWith("Add"))!
         .click();
     });
-    expect(onAddGlossaryTerms).toHaveBeenCalledWith(["alpha", "beta"]);
+    expect(onAddGlossaryTerms).toHaveBeenCalledWith(
+      ["alpha", "beta"],
+      expect.any(AbortSignal),
+    );
     expect(onClose).toHaveBeenCalledTimes(2);
   } finally {
     act(() => root.unmount());
@@ -369,3 +376,226 @@ it.each(["Cancel", "close", "backdrop"])(
     }
   },
 );
+
+it("keeps the draft and prevents duplicate submission when saving is uncertain", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  let fail!: (error: Error) => void;
+  const onAddGlossaryTerms = vi.fn(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <AddTermDialog
+          open
+          onClose={onClose}
+          onAddGlossaryTerms={onAddGlossaryTerms}
+          onAddReplacement={() => {}}
+        />,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(field, "first\nsecond");
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => {
+      add.click();
+      add.click();
+    });
+    expect(onAddGlossaryTerms).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => fail(new Error("synthetic response failure")));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(field.value).toBe("first\nsecond");
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
+      /may have been added/i,
+    );
+    act(() => add.click());
+    expect(onAddGlossaryTerms).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("ignores completion from an older dialog session", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  let complete!: () => void;
+  const onAddGlossaryTerms = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const render = (open: boolean) =>
+    root.render(
+      <AddTermDialog
+        open={open}
+        onClose={onClose}
+        onAddGlossaryTerms={onAddGlossaryTerms}
+        onAddReplacement={() => {}}
+      />,
+    );
+  try {
+    await act(async () => render(true));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(field, "older draft");
+    const add = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add",
+    )!;
+    act(() => {
+      add.focus();
+      add.click();
+    });
+    expect(document.activeElement).toBe(add);
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
+      "Saving",
+    );
+    expect(
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
+        ?.disabled,
+    ).toBe(false);
+    await act(async () => render(false));
+    await act(async () => render(true));
+    const reopened = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const newField = reopened.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(newField, "newer draft");
+    await act(async () => complete());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(newField.value).toBe("newer draft");
+    expect(reopened.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("retains both replacement fields if saving cannot be confirmed", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  const onAddReplacement = vi
+    .fn()
+    .mockRejectedValue(new Error("synthetic failure"));
+  try {
+    await act(async () =>
+      root.render(
+        <AddTermDialog
+          open
+          onClose={onClose}
+          onAddGlossaryTerms={() => {}}
+          onAddReplacement={onAddReplacement}
+        />,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() =>
+      dialog.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+    );
+    const source = dialog.querySelector<HTMLInputElement>(
+      'input[placeholder="What you say"]',
+    )!;
+    const destination = dialog.querySelector<HTMLInputElement>(
+      'input[placeholder="How it is written"]',
+    )!;
+    setFieldValue(source, "spoken");
+    setFieldValue(destination, "written");
+    const add = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add",
+    )!;
+    await act(async () => add.click());
+    expect(onAddReplacement).toHaveBeenCalledExactlyOnceWith(
+      "spoken",
+      "written",
+      expect.any(AbortSignal),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect([source.value, destination.value]).toEqual(["spoken", "written"]);
+    expect(source.readOnly && destination.readOnly).toBe(true);
+    expect(dialog.querySelector('[role="alert"]')).toBe(document.activeElement);
+    act(() => add.click());
+    expect(onAddReplacement).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("keeps focus in the discard confirmation if a pending save fails", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let fail!: (error: Error) => void;
+  const onAddGlossaryTerms = () =>
+    new Promise<void>((_, reject) => {
+      fail = reject;
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <AddTermDialog
+          open
+          onClose={() => {}}
+          onAddGlossaryTerms={onAddGlossaryTerms}
+          onAddReplacement={() => {}}
+        />,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    setFieldValue(
+      dialog.querySelector<HTMLTextAreaElement>("textarea:not([aria-hidden])")!,
+      "draft",
+    );
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Add")!
+        .click(),
+    );
+    await act(async () =>
+      [...dialog.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Cancel")!
+        .click(),
+    );
+    const confirmation = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((el) => el.textContent?.includes("Saving may finish"))!;
+    const cancel = [...confirmation.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    act(() => cancel.focus());
+    await act(async () => fail(new Error("synthetic failure")));
+    expect(confirmation.contains(document.activeElement)).toBe(true);
+    expect(confirmation.textContent).toContain(
+      "adding it again could create duplicates",
+    );
+    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => {
+      cancel.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(dialog.querySelector('[role="alert"]'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

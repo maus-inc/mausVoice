@@ -270,3 +270,7 @@ and 801 CI-policy tests passed. Fallow retained inherited warnings. The log
 prefix is `/tmp/ba/verification-1f6fa9d-`; documentation was being updated around
 this run, so these results are not presented as an exact-final-tree attestation.
 The receiver native qualifications and all outstanding gates above still apply.
+
+## Add term mitigation after the original blocker assessment
+
+A local change retains the draft and warns instead of silently closing after an unconfirmed write. It stops later batch items and blocks blind resubmission in the same dialog session. It does **not** provide atomic inserts, durable draft recovery or authoritative reconciliation of an ambiguous commit. Duplicate lines, concurrent edits/deletes, page loss and indefinite pending work remain material risks; the merge blocker remains open. The exact simulated tests and browser limitations are recorded in `overlay-interaction-evidence.md` and `437-overlay-audit-queue.md`.

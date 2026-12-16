@@ -11,6 +11,7 @@ import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { DictionaryState } from "../../state/dictionary.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
+import { getLogger } from "../../utils/log.utils";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
@@ -101,13 +102,14 @@ const addTerm = async (
               (termId) => termId !== newTerm.id,
             );
           }, lease);
-          showErrorSnackbar(error);
+          throw error;
         },
         lease,
       );
     });
   } catch (error) {
-    showErrorSnackbar(error);
+    getLogger().warning("Could not confirm dictionary term creation", error);
+    throw error;
   }
 };
 
@@ -121,11 +123,15 @@ export default function DictionaryPage() {
     await retryDictionaryLoad();
   }, []);
 
-  const handleAddGlossaryTerms = useCallback(async (terms: string[]) => {
-    for (const term of terms) {
-      await addTerm(term, "", false);
-    }
-  }, []);
+  const handleAddGlossaryTerms = useCallback(
+    async (terms: string[], signal: AbortSignal) => {
+      for (const term of terms) {
+        if (signal.aborted) return;
+        await addTerm(term, "", false);
+      }
+    },
+    [],
+  );
 
   const handleAddReplacement = useCallback(
     async (source: string, destination: string) => {

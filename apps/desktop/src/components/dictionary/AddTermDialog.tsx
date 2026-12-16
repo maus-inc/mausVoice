@@ -1,5 +1,6 @@
 import { ArrowDown, Check } from "lucide-react";
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -29,8 +30,15 @@ import {
 type AddTermDialogProps = {
   open: boolean;
   onClose: () => void;
-  onAddGlossaryTerms: (terms: string[]) => void;
-  onAddReplacement: (source: string, destination: string) => void;
+  onAddGlossaryTerms: (
+    terms: string[],
+    signal: AbortSignal,
+  ) => void | Promise<void>;
+  onAddReplacement: (
+    source: string,
+    destination: string,
+    signal: AbortSignal,
+  ) => void | Promise<void>;
 };
 
 /**
@@ -49,11 +57,13 @@ type AddTermDialogProps = {
 const ReplacementFields = ({
   sourceValue,
   destinationValue,
+  readOnly,
   onSourceChange,
   onDestinationChange,
 }: {
   sourceValue: string;
   destinationValue: string;
+  readOnly: boolean;
   onSourceChange: (value: string) => void;
   onDestinationChange: (value: string) => void;
 }) => {
@@ -63,6 +73,7 @@ const ReplacementFields = ({
       <TextField
         fullWidth
         label={<FormattedMessage defaultMessage="Original term" />}
+        slotProps={{ htmlInput: { readOnly } }}
         placeholder={intl.formatMessage({ defaultMessage: "What you say" })}
         value={sourceValue}
         onChange={(e) => onSourceChange(e.target.value)}
@@ -84,6 +95,7 @@ const ReplacementFields = ({
       <TextField
         fullWidth
         label={<FormattedMessage defaultMessage="Replacement term" />}
+        slotProps={{ htmlInput: { readOnly } }}
         placeholder={intl.formatMessage({
           defaultMessage: "How it is written",
         })}
@@ -116,9 +128,11 @@ const ReplacementModeToggle = ({
   onChange,
   labelId,
   hintId,
+  disabled,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
+  disabled: boolean;
   labelId: string;
   hintId: string;
 }) => (
@@ -127,6 +141,7 @@ const ReplacementModeToggle = ({
     control={
       <Switch
         checked={checked}
+        disabled={disabled}
         onChange={(_, next) => onChange(next)}
         slotProps={{
           input: {
@@ -163,11 +178,13 @@ const ModeFields = ({
   sourceValue,
   destinationValue,
   glossaryText,
+  readOnly,
   onSourceChange,
   onDestinationChange,
   onGlossaryChange,
 }: {
   isReplacement: boolean;
+  readOnly: boolean;
   autoFocusGlossary: boolean;
   glossaryInputRef: React.RefObject<HTMLTextAreaElement | null>;
   sourceValue: string;
@@ -184,6 +201,7 @@ const ModeFields = ({
         <ReplacementFields
           sourceValue={sourceValue}
           destinationValue={destinationValue}
+          readOnly={readOnly}
           onSourceChange={onSourceChange}
           onDestinationChange={onDestinationChange}
         />
@@ -196,6 +214,7 @@ const ModeFields = ({
           minRows={3}
           maxRows={8}
           label={<FormattedMessage defaultMessage="Term or terms" />}
+          slotProps={{ htmlInput: { readOnly } }}
           placeholder={intl.formatMessage({ defaultMessage: "Enter a term" })}
           value={glossaryText}
           onChange={(e) => onGlossaryChange(e.target.value)}
@@ -244,8 +263,26 @@ const useAddTermForm = ({
   const [glossaryText, setGlossaryText] = useState("");
   const [sourceValue, setSourceValue] = useState("");
   const [destinationValue, setDestinationValue] = useState("");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "uncertain">(
+    "idle",
+  );
+  const inFlight = useRef(false);
+  const controller = useRef<AbortController | null>(null);
+  const session = useRef(0);
 
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      session.current += 1;
+    },
+    [],
+  );
   useEffect(() => {
+    controller.current?.abort();
+    controller.current = null;
+    session.current += 1;
+    inFlight.current = false;
+    setSaveStatus("idle");
     if (!open) {
       setHasSwitchedMode(false);
       return;
@@ -272,16 +309,35 @@ const useAddTermForm = ({
     glossaryCount: glossaryTerms.length,
   });
 
-  const save = useCallback(() => {
-    if (!canSave) return;
-    if (isReplacement) {
-      onAddReplacement(sourceValue.trim(), destinationValue.trim());
-    } else {
-      onAddGlossaryTerms(glossaryTerms);
+  const save = useCallback(async () => {
+    if (!canSave || inFlight.current || saveStatus !== "idle") return;
+    inFlight.current = true;
+    const currentSession = session.current;
+    const saveController = new AbortController();
+    controller.current = saveController;
+    setSaveStatus("saving");
+    try {
+      if (isReplacement) {
+        await onAddReplacement(
+          sourceValue.trim(),
+          destinationValue.trim(),
+          saveController.signal,
+        );
+      } else {
+        await onAddGlossaryTerms(glossaryTerms, saveController.signal);
+      }
+      if (session.current === currentSession) onClose();
+    } catch {
+      if (session.current === currentSession) setSaveStatus("uncertain");
+    } finally {
+      if (session.current === currentSession) {
+        inFlight.current = false;
+        controller.current = null;
+      }
     }
-    onClose();
   }, [
     canSave,
+    saveStatus,
     isReplacement,
     sourceValue,
     destinationValue,
@@ -306,7 +362,13 @@ const useAddTermForm = ({
     setDestinationValue,
     glossaryTerms,
     canSave,
+    saveStatus,
     save,
+    abandonPending: () => {
+      controller.current?.abort();
+      controller.current = null;
+      session.current += 1;
+    },
   };
 };
 
@@ -332,6 +394,70 @@ const hasSavableTerm = ({
   return source.trim().length > 0 && destination.trim().length > 0;
 };
 
+const TermSaveFeedback = ({
+  status,
+  active,
+}: {
+  status: "idle" | "saving" | "uncertain";
+  active: boolean;
+}) => {
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active && status === "uncertain") errorRef.current?.focus();
+  }, [status, active]);
+  if (status === "saving") {
+    return (
+      <Typography role="status" variant="body2" sx={{ mt: 2 }}>
+        <FormattedMessage defaultMessage="Saving..." />
+      </Typography>
+    );
+  }
+  if (status !== "uncertain") return null;
+  return (
+    <Alert
+      ref={errorRef}
+      tabIndex={-1}
+      severity="warning"
+      role="alert"
+      sx={{ mt: 2 }}
+    >
+      <FormattedMessage defaultMessage="Some terms may have been added. Copy your text. Check your dictionary; adding them again could create duplicates." />
+    </Alert>
+  );
+};
+
+const TermDiscardConfirmation = ({
+  open,
+  status,
+  onCancel,
+  onConfirm,
+  onExited,
+}: {
+  open: boolean;
+  status: "idle" | "saving" | "uncertain";
+  onCancel: () => void;
+  onConfirm: () => void;
+  onExited: () => void;
+}) => (
+  <ConfirmDialog
+    isOpen={open}
+    title={<FormattedMessage defaultMessage="Discard changes?" />}
+    content={
+      status !== "idle" ? (
+        <FormattedMessage defaultMessage="Saving may finish after you close. Cancel to copy your text; adding it again could create duplicates." />
+      ) : (
+        <FormattedMessage defaultMessage="You have unsaved changes. Closing now loses them." />
+      )
+    }
+    onCancel={onCancel}
+    onConfirm={onConfirm}
+    onExited={onExited}
+    cancelButtonProps={{ autoFocus: true }}
+    confirmLabel={<FormattedMessage defaultMessage="Discard" />}
+    confirmButtonProps={{ color: "warning" }}
+  />
+);
+
 export const AddTermDialog = ({
   open,
   onClose,
@@ -345,6 +471,7 @@ export const AddTermDialog = ({
   const glossaryInputRef = useRef<HTMLTextAreaElement>(null);
   const discardAfterExit = useRef(false);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const [confirmationActive, setConfirmationActive] = useState(false);
   const form = useAddTermForm({
     open,
     onClose,
@@ -355,12 +482,14 @@ export const AddTermDialog = ({
   useEffect(() => {
     if (!open) {
       setDiscardOpen(false);
+      setConfirmationActive(false);
       discardAfterExit.current = false;
     }
   }, [open]);
 
   const requestClose = () => {
     if (form.glossaryText || form.sourceValue || form.destinationValue) {
+      setConfirmationActive(true);
       setDiscardOpen(true);
     } else {
       onClose();
@@ -409,6 +538,7 @@ export const AddTermDialog = ({
             onChange={form.setIsReplacement}
             labelId={replacementId}
             hintId={replacementHintId}
+            disabled={form.saveStatus !== "idle"}
           />
 
           <ModeFields
@@ -418,9 +548,14 @@ export const AddTermDialog = ({
             sourceValue={form.sourceValue}
             destinationValue={form.destinationValue}
             glossaryText={form.glossaryText}
+            readOnly={form.saveStatus !== "idle"}
             onSourceChange={form.setSourceValue}
             onDestinationChange={form.setDestinationValue}
             onGlossaryChange={form.setGlossaryText}
+          />
+          <TermSaveFeedback
+            status={form.saveStatus}
+            active={!confirmationActive}
           />
         </DialogContent>
 
@@ -431,8 +566,10 @@ export const AddTermDialog = ({
           <Button
             variant="contained"
             startIcon={<Check size={18} strokeWidth={1.9} aria-hidden />}
-            onClick={form.save}
+            onClick={() => void form.save()}
+            aria-disabled={form.saveStatus !== "idle" || undefined}
             disabled={!form.canSave}
+            sx={{ '&[aria-disabled="true"]': { opacity: 0.55 } }}
           >
             <AddButtonLabel
               isReplacement={form.isReplacement}
@@ -441,26 +578,22 @@ export const AddTermDialog = ({
           </Button>
         </DialogActions>
       </Dialog>
-      <ConfirmDialog
-        isOpen={open && discardOpen}
-        title={<FormattedMessage defaultMessage="Discard changes?" />}
-        content={
-          <FormattedMessage defaultMessage="You have unsaved changes. Closing now loses them." />
-        }
+      <TermDiscardConfirmation
+        open={open && discardOpen}
+        status={form.saveStatus}
         onCancel={() => setDiscardOpen(false)}
         onConfirm={() => {
+          form.abandonPending();
           discardAfterExit.current = true;
           setDiscardOpen(false);
         }}
         onExited={() => {
+          setConfirmationActive(false);
           if (discardAfterExit.current) {
             discardAfterExit.current = false;
             onClose();
           }
         }}
-        cancelButtonProps={{ autoFocus: true }}
-        confirmLabel={<FormattedMessage defaultMessage="Discard" />}
-        confirmButtonProps={{ color: "warning" }}
       />
     </>
   );

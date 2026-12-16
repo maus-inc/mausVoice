@@ -57,6 +57,8 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "use_default_typing_speed_for_app",
   "writing_style",
   "writing_style_for_appname",
+  "some_terms_may_have_been_added_copy_your_text_check_your_dic",
+  "saving_may_finish_after_you_close_cancel_to_copy_your_text_a",
   "could_not_activate_the_current_hotkey_please_try_again",
   "could_not_load_shortcuts",
   "does_the_shortcut_highlight_when_pressed",
