@@ -1281,6 +1281,7 @@
   "the_request_was_cancelled": "o pedido foi cancelado",
   "the_requested_styling_edits_failed_so_the_complete_raw_trans": "As alterações de estilo solicitadas falharam, por isso a transcrição bruta completa foi mantida no Histórico.",
   "the_restore_did_not_finish_try_again_or_restart_mausvoice": "O restauro não terminou. Tente novamente ou reinicie o mausVoice.",
+  "the_restore_was_cancelled_but_mausvoice_could_not_restore_th": "O restauro foi cancelado, mas o mausVoice não conseguiu restaurar o perfil anterior. Reinicie o mausVoice antes de tentar novamente.",
   "the_restored_profile_is_in_place_but_mausvoice_could_not_fin": "O perfil restaurado está no lugar, mas o mausVoice não conseguiu terminar. Reinicie o mausVoice para continuar.",
   "the_saved_api_key_has_an_invalid_format_enter_a_valid_key_to": "A chave API guardada tem um formato inválido. Introduza uma chave válida para a substituir.",
   "the_saved_audio_for_this_entry_is_unavailable": "O áudio salvo deste item está indisponível.",

@@ -1281,6 +1281,7 @@
   "the_request_was_cancelled": "die Anfrage abgebrochen wurde",
   "the_requested_styling_edits_failed_so_the_complete_raw_trans": "Die angeforderten Formatierungsänderungen sind fehlgeschlagen, daher wurde das vollständige rohe Transkript im Verlauf behalten.",
   "the_restore_did_not_finish_try_again_or_restart_mausvoice": "Die Wiederherstellung wurde nicht abgeschlossen. Versuche es erneut oder starte mausVoice neu.",
+  "the_restore_was_cancelled_but_mausvoice_could_not_restore_th": "Die Wiederherstellung wurde abgebrochen, aber mausVoice konnte das vorherige Profil nicht wiederherstellen. Starte mausVoice neu, bevor du es erneut versuchst.",
   "the_restored_profile_is_in_place_but_mausvoice_could_not_fin": "Das wiederhergestellte Profil ist vorhanden, aber mausVoice konnte nicht abschließen. Starte mausVoice neu, um fortzufahren.",
   "the_saved_api_key_has_an_invalid_format_enter_a_valid_key_to": "Der gespeicherte API-Schlüssel hat ein ungültiges Format. Gib einen gültigen Schlüssel ein, um ihn zu ersetzen.",
   "the_saved_audio_for_this_entry_is_unavailable": "Die gespeicherte Audiodatei für diesen Eintrag ist nicht verfügbar.",

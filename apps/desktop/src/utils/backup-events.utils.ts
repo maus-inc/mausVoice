@@ -206,7 +206,7 @@ const finishBrowserState = (outcome: string): BrowserStateFinish => {
     outcome === "rolled-back" ||
     (outcome !== "completed" && hasPendingBrowserStateRecoverySafely());
   let reload = outcome === "completed";
-  let reconciled = outcome === "completed";
+  let reconciled: boolean;
   let markedPending = false;
   try {
     if (restoreSnapshot) {

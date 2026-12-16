@@ -1281,6 +1281,7 @@
   "the_request_was_cancelled": "請求已取消",
   "the_requested_styling_edits_failed_so_the_complete_raw_trans": "要求的樣式編輯失敗，因此完整的原始逐字稿已保留在歷史記錄中。",
   "the_restore_did_not_finish_try_again_or_restart_mausvoice": "還原未完成。請再試一次或重新啟動 mausVoice。",
+  "the_restore_was_cancelled_but_mausvoice_could_not_restore_th": "還原已取消，但 mausVoice 無法還原先前的設定檔。請重新啟動 mausVoice 後再試。",
   "the_restored_profile_is_in_place_but_mausvoice_could_not_fin": "還原的設定檔已就位，但 mausVoice 無法完成。請重新啟動 mausVoice 以繼續。",
   "the_saved_api_key_has_an_invalid_format_enter_a_valid_key_to": "已儲存的 API 金鑰格式無效。請輸入有效的金鑰以取代。",
   "the_saved_audio_for_this_entry_is_unavailable": "此項目的儲存音訊無法使用。",
