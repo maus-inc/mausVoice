@@ -115,6 +115,15 @@ const PhaseMark = ({ status }: { status: "done" | "current" | "pending" }) => {
   );
 };
 
+const phaseStatus = (
+  index: number,
+  currentPhase: number,
+): "done" | "current" | "pending" => {
+  if (index < currentPhase) return "done";
+  if (index === currentPhase) return "current";
+  return "pending";
+};
+
 export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
   const intl = useIntl();
   const phases = RESTORE_STAGES.has(state.stage)
@@ -140,15 +149,10 @@ export const BackupProgress = ({ state }: { state: BackupProgressState }) => {
     <Stack spacing={2}>
       <Stack component="ol" spacing={1} sx={{ m: 0, p: 0, listStyle: "none" }}>
         {phases.map((phase, index) => {
-          const status =
-            index < currentPhase
-              ? "done"
-              : index === currentPhase
-                ? "current"
-                : "pending";
+          const status = phaseStatus(index, currentPhase);
           return (
             <Stack
-              key={index}
+              key={phase.stages[0]}
               component="li"
               direction="row"
               spacing={1}

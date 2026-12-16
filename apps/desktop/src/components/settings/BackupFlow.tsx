@@ -18,6 +18,12 @@ type BackupStepRailProps = {
   active: number;
 };
 
+const stepBorderColor = (done: boolean, current: boolean): string => {
+  if (done) return "transparent";
+  if (current) return "text.primary";
+  return "divider";
+};
+
 const BackupStepMark = ({
   index,
   done,
@@ -37,7 +43,7 @@ const BackupStepMark = ({
       placeItems: "center",
       flexShrink: 0,
       border: 1,
-      borderColor: done ? "transparent" : current ? "text.primary" : "divider",
+      borderColor: stepBorderColor(done, current),
       bgcolor: done ? "text.primary" : "transparent",
       color: done ? "level1" : "text.secondary",
     }}

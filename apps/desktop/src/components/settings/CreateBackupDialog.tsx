@@ -707,48 +707,65 @@ const CreateBackupActions = ({
     <DialogActions sx={{ justifyContent: "space-between", gap: 2 }}>
       <BackupFooterHint>{hint}</BackupFooterHint>
       <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-        {controller.result ? (
-          <>
-            <Button onClick={controller.reset}>
-              <FormattedMessage defaultMessage="Create another" />
-            </Button>
-            <Button variant="contained" onClick={controller.close}>
-              <FormattedMessage defaultMessage="Done" />
-            </Button>
-          </>
-        ) : controller.busy ? (
-          <Button onClick={() => void controller.cancel()}>
-            <FormattedMessage defaultMessage="Stop backup" />
-          </Button>
-        ) : controller.step === "destination" ? (
-          <>
-            <Button onClick={controller.close}>
-              <FormattedMessage defaultMessage="Cancel" />
-            </Button>
-            <Button
-              variant="contained"
-              onClick={controller.goToPassword}
-              disabled={!controller.canContinue}
-            >
-              <FormattedMessage defaultMessage="Continue" />
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button onClick={controller.goToDestination}>
-              <FormattedMessage defaultMessage="Back" />
-            </Button>
-            <Button
-              variant="contained"
-              onClick={() => void controller.create()}
-              disabled={!controller.canCreate}
-            >
-              <FormattedMessage defaultMessage="Create backup" />
-            </Button>
-          </>
-        )}
+        <CreateBackupActionButtons controller={controller} />
       </Stack>
     </DialogActions>
+  );
+};
+
+const CreateBackupActionButtons = ({
+  controller,
+}: {
+  controller: CreateBackupController;
+}) => {
+  if (controller.result) {
+    return (
+      <>
+        <Button onClick={controller.reset}>
+          <FormattedMessage defaultMessage="Create another" />
+        </Button>
+        <Button variant="contained" onClick={controller.close}>
+          <FormattedMessage defaultMessage="Done" />
+        </Button>
+      </>
+    );
+  }
+  if (controller.busy) {
+    return (
+      <Button onClick={() => void controller.cancel()}>
+        <FormattedMessage defaultMessage="Stop backup" />
+      </Button>
+    );
+  }
+  if (controller.step === "destination") {
+    return (
+      <>
+        <Button onClick={controller.close}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+        <Button
+          variant="contained"
+          onClick={controller.goToPassword}
+          disabled={!controller.canContinue}
+        >
+          <FormattedMessage defaultMessage="Continue" />
+        </Button>
+      </>
+    );
+  }
+  return (
+    <>
+      <Button onClick={controller.goToDestination}>
+        <FormattedMessage defaultMessage="Back" />
+      </Button>
+      <Button
+        variant="contained"
+        onClick={() => void controller.create()}
+        disabled={!controller.canCreate}
+      >
+        <FormattedMessage defaultMessage="Create backup" />
+      </Button>
+    </>
   );
 };
 

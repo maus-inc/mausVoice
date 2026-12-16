@@ -75,7 +75,7 @@ const describeClearCleanupError = (
   return describeClearFailure(error, intl) || message;
 };
 
-const stopSubsystemsOrError = async (): Promise<unknown | null> => {
+const stopSubsystemsOrError = async (): Promise<unknown> => {
   try {
     await stopLocalDataSubsystems();
     return null;

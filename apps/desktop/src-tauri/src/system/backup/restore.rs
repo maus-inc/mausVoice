@@ -954,12 +954,14 @@ async fn perform_restore(
         .await
         .map_err(|error| io_context("Could not install the restored database", error))?;
     {
-        let installed = std::fs::OpenOptions::new()
+        let installed = tokio::fs::OpenOptions::new()
             .write(true)
             .open(&db_path)
+            .await
             .map_err(|error| io_context("Could not reopen the restored database", error))?;
         installed
             .sync_all()
+            .await
             .map_err(|error| io_context("Could not flush the restored database", error))?;
     }
     super::sync_parent_dir(&db_path)?;
