@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { CHROME_MENU_Z_INDEX } from "./chromeMenu";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenuSurface";
 import {
   MENU_OFFSET,
@@ -369,7 +370,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
           position: "fixed",
           left: state.position.left,
           top: state.position.top,
-          zIndex: 1400,
+          zIndex: CHROME_MENU_Z_INDEX,
         }}
       >
         <ContextMenu items={wrappedItems} />

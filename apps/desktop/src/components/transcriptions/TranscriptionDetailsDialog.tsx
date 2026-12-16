@@ -17,6 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
+import { useEffect, useId, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   closeTranscriptionDetailsDialog,
@@ -49,6 +50,9 @@ const DetailField = ({
 
 export const TranscriptionDetailsDialog = () => {
   const intl = useIntl();
+  const finalLabelId = useId();
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const wasEditingFinal = useRef(false);
   const open = useAppStore((state) => state.transcriptions.detailsDialogOpen);
   const transcription = useAppStore((state) => {
     const transcriptionId = state.transcriptions.detailsDialogTranscriptionId;
@@ -123,6 +127,18 @@ export const TranscriptionDetailsDialog = () => {
     handleSaveFinal,
   } = editor;
 
+  useEffect(() => {
+    if (
+      wasEditingFinal.current &&
+      !isEditingFinal &&
+      open &&
+      document.activeElement === document.body
+    ) {
+      editButtonRef.current?.focus();
+    }
+    wasEditingFinal.current = isEditingFinal;
+  }, [isEditingFinal, open]);
+
   return (
     <Dialog
       open={open}
@@ -168,6 +184,7 @@ export const TranscriptionDetailsDialog = () => {
                 {isEditingFinal ? (
                   <Box>
                     <Typography
+                      id={finalLabelId}
                       variant="caption"
                       sx={{
                         color: "text.secondary",
@@ -177,6 +194,9 @@ export const TranscriptionDetailsDialog = () => {
                     </Typography>
                     <TextField
                       inputRef={finalDraftRef}
+                      slotProps={{
+                        htmlInput: { "aria-labelledby": finalLabelId },
+                      }}
                       fullWidth
                       multiline
                       minRows={3}
@@ -237,6 +257,7 @@ export const TranscriptionDetailsDialog = () => {
                     />
                     {finalTranscriptText.trim().length > 0 && (
                       <Button
+                        ref={editButtonRef}
                         size="small"
                         startIcon={<EditRoundedIcon />}
                         onClick={startEditingFinal}

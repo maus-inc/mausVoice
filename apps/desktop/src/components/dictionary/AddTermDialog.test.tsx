@@ -12,6 +12,22 @@ vi.mock("react-intl", async (importOriginal) => {
 import { AddTermDialog } from "./AddTermDialog";
 ensureUiHarness();
 
+/**
+ * The accessible name of a field, resolved the way a screen reader does it:
+ * an explicit `aria-label`, else the `<label>` bound to the control.
+ *
+ * AddTermDialog used to carry its field names only in placeholders, so the
+ * name was read from there and vanished from the document as soon as the
+ * person typed. These helpers assert the name comes from a visible label and
+ * that the placeholder is not standing in for one.
+ */
+const accessibleName = (field: HTMLInputElement | HTMLTextAreaElement) =>
+  field.getAttribute("aria-label") ??
+  [...document.querySelectorAll("label")]
+    .filter((label) => label.htmlFor && label.htmlFor === field.id)
+    .map((label) => label.textContent?.trim())
+    .join(" ");
+
 const setFieldValue = (
   field: HTMLInputElement | HTMLTextAreaElement,
   value: string,
@@ -65,11 +81,14 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
       document.getElementById(toggle.getAttribute("aria-labelledby")!)
         ?.textContent,
     ).toBe("Replacement");
-    expect(
-      dialog
-        .querySelector("textarea:not([aria-hidden])")
-        ?.getAttribute("aria-label"),
-    ).toBe("Enter a term");
+    const glossaryFieldInAddMode = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    expect(accessibleName(glossaryFieldInAddMode)).toBe("Term or terms");
+    // The placeholder is an example, never the name.
+    expect(glossaryFieldInAddMode.getAttribute("placeholder")).not.toBe(
+      accessibleName(glossaryFieldInAddMode),
+    );
 
     act(() => toggle.click());
     expect(toggle.checked).toBe(true);
@@ -78,9 +97,10 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
         'input:not([role="switch"])',
       ),
     ];
-    expect(
-      replacementFields.map((field) => field.getAttribute("aria-label")),
-    ).toEqual(["Original term", "Replacement term"]);
+    expect(replacementFields.map(accessibleName)).toEqual([
+      "Original term",
+      "Replacement term",
+    ]);
     setFieldValue(replacementFields[0], " before ");
     setFieldValue(replacementFields[1], " after ");
     act(() => {
@@ -101,7 +121,7 @@ it("preserves switch presentation, term modes, callbacks and reset behavior", as
     const glossaryField = reopenedDialog.querySelector<HTMLTextAreaElement>(
       "textarea:not([aria-hidden])",
     )!;
-    expect(glossaryField.getAttribute("aria-label")).toBe("Enter a term");
+    expect(accessibleName(glossaryField)).toBe("Term or terms");
     setFieldValue(glossaryField, "alpha\n\nbeta");
     act(() => {
       [...reopenedDialog.querySelectorAll("button")]

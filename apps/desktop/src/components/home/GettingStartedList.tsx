@@ -1,11 +1,12 @@
 import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
+import { FOCUS_OUTLINE_WIDTH, infoButtonFeedbackSx } from "../../styles/a11y";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -17,6 +18,8 @@ type ChecklistItem = {
 };
 
 function ChecklistRow({ item }: { item: ChecklistItem }) {
+  const intl = useIntl();
+  const [infoOpen, setInfoOpen] = useState(false);
   return (
     <Stack
       direction="row"
@@ -54,12 +57,36 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
       </Typography>
       {item.extra}
       <Box sx={{ flex: 1 }} />
-      <Tooltip title={item.info} arrow>
+      <Tooltip
+        title={item.info}
+        arrow
+        describeChild
+        open={infoOpen}
+        onOpen={() => setInfoOpen(true)}
+        onClose={() => setInfoOpen(false)}
+      >
         <Box
+          component="button"
+          type="button"
+          aria-label={intl.formatMessage(
+            { defaultMessage: "More information about {item}" },
+            { item: item.label },
+          )}
+          onClick={() => setInfoOpen(true)}
           sx={{
             display: "inline-flex",
             color: "text.disabled",
             cursor: "help",
+            background: "none",
+            border: 0,
+            p: 0,
+            borderRadius: 0.5,
+            ...infoButtonFeedbackSx,
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: 2,
+            },
           }}
         >
           <Info size={16} strokeWidth={1.9} />
@@ -225,7 +252,7 @@ export function GettingStartedList() {
               borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
               "&:focus-visible": {
-                outline: "2px solid",
+                outline: `${FOCUS_OUTLINE_WIDTH} solid`,
                 outlineColor: "primary.main",
                 outlineOffset: 2,
               },

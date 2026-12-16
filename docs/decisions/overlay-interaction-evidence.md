@@ -1,0 +1,267 @@
+# Overlay interaction evidence
+
+This record separates observed states from source inspection. It is not a claim
+that the full issue #437 interaction audit is complete.
+
+## Desktop preview: default state and Escape
+
+In Chromium, the populated desktop-preview scenario was opened at 1157 × 727,
+with reduced motion and device scale factor 2. Each row below was opened from
+its settings button. The dialog exposed a title through `aria-labelledby`,
+Escape dismissed it, and focus returned to the opening button. Width and height
+are CSS pixels. These are default-state observations, **not** verification of
+all controls or states. In the AI transcription dialog, a preview native-API
+error notification overlapped the lower-right part of the dialog, so that
+screenshot cannot establish an unobscured visual inspection.
+
+| Dialog | Width × height | Result |
+| --- | --- | --- |
+| Microphone settings | 600 × 663 | Named, Escape and focus return observed |
+| Audio | 444 × 530 | Named, Escape and focus return observed |
+| Dictation language | 480 × 324 | Named, Escape and focus return observed; its open select paper and rows both measured 12px |
+| Text insertion options | 600 × 655 | Named, Escape and focus return observed |
+| Keyboard shortcuts | 600 × 663 | Named, Escape and focus return observed |
+| Edit profile | 444 × 445 | Named, Escape and focus return observed |
+| AI transcription | 600 × 663 | Named, Escape and focus return observed; visual view partly obscured by preview error |
+| AI post processing | 600 × 339 | Named, Escape and focus return observed |
+| Assistant mode | 600 × 663 | Named, Escape and focus return observed |
+| Style hotkeys | 600 × 663 | Named, Escape and focus return observed |
+| Clear local data | 600 × 459 | Named, Escape and focus return observed; destructive action not executed |
+| Delete account | 600 × 382 | Named, Escape and focus return observed; destructive action not executed |
+| Diagnostics | 444 × 428 | Named, Escape and focus return observed |
+| Multi-device | 600 × 663 | Named, Escape and focus return observed |
+
+The first attempt to find app keybindings, shortcuts and profile by their presumed
+labels failed; the actual labels on the settings page led to the observations
+above. Change password was not exposed by this preview account, so it was not
+inspected in this run. Other overlays and non-default states also remain
+unverified; the source inventory is in `overlay-naming-and-icons.md`.
+
+The fourteen settings dialogs in the table were also opened in both themes at
+720 × 620 and at 900 × 650 with 125% CSS zoom (device scale factor 1). In each
+of the 56 cases, Chromium measured the dialog paper inside the viewport, no
+horizontal overflow on the paper, Escape dismissal, and focus returning to the
+trigger. A selector initially failed to find Edit profile; rerunning it with the
+actual Name row completed those four checks. This is a geometry and dismissal
+matrix, not a visual or interaction audit of every nested control; CSS zoom is
+not a native OS scaling test.
+
+For Clear local data and Delete account, the preview kept the destructive button
+disabled with an empty or incorrect confirmation phrase, enabled it for the
+matching phrase, and Cancel dismissed the dialog and returned focus. The
+operations themselves were not executed.
+
+In Multi-device, Import invite opened a named nested dialog with Pair disabled
+while the invite was empty. An invalid invite did not close the dialog; the
+error notification was not inspected. Add device opened a named nested dialog.
+Its Device role and Device platform selects exposed two options each and returned
+focus after Escape. Saving an empty form displayed the required-fields message.
+Escape closed each nested dialog and returned focus to its opening button. No
+pairing or network operation was completed.
+
+In the Audio dialog, keyboard arrows changed pill click volume from 35% to 40%
+and dictation dim from 100% to 95%. Both values were retained after closing and
+reopening the dialog in the preview session. Turning feedback off disabled only
+the pill slider; turning it back on re-enabled it. This checks preview persistence,
+not native audio output. The Add term dialog was opened in glossary and replacement
+modes; Add was disabled while empty, and Escape dismissed it and restored focus.
+A two-line glossary entry produced an “Add 2 terms” action and both values
+appeared in dictionary inputs. In replacement mode, Add stayed disabled with
+only an original term, became enabled when the replacement was filled, and the
+submitted original appeared in the preview dictionary. These were mock-backend
+interactions, not native persistence verification.
+
+In Dictation language, ArrowDown opened the language list, and Add language added
+a second combobox. In Edit profile, clearing the name left Save disabled. Keyboard
+shortcuts was opened and its available rows inspected in the preview, but hotkey
+capture and native global shortcuts were not exercised. In Text insertion options,
+all six initial select controls lacked names despite adjacent visible labels.
+The defaults, per-app selects and conditionally displayed typing-speed slider and
+switch now have localized, app-specific names. Chromium verified the six initial
+names, opened the default select with ArrowDown, selected simulated typing, and
+used Space on Slack's default-speed switch to expose its named slider. The test
+covers both paste and typing branches; this was a preview session, not verification
+of native text insertion.
+
+In the three AI dialogs, selecting API from the initial local/off state exposed
+provider controls. The seeded OpenAI preview key reported that it could not be
+decrypted and offered re-entry; Assistant mode additionally showed its iteration
+and timeout controls. The transcription dialog initially showed device loading,
+then the preview reported no devices. In the local transcription configuration,
+ArrowDown opened both the empty processing-device list and the grouped model list;
+Escape returned focus to each select. The Microphone select opened with Automatic
+and the preview microphone and also returned focus after Escape. No physical device
+was tested. No real provider key or model download was used, so successful
+connection, saving, and native device paths remain unchecked.
+
+On the History preview, the first Retranscribe dialog and Options menu both
+opened, dismissed with Escape and returned focus to their trigger. In
+Retranscribe, ArrowDown opened the named Style and Language lists (9 and 106
+options); both papers measured 12px radius, the long language list scrolled, and
+Escape closed each list with focus on its select. Transcription Details opened
+from the Options menu and dismissed with Escape. Its inline final
+transcript editor had an unnamed field, and Cancel removed the focused control,
+leaving focus on the document body so Escape no longer reached the dialog. The
+field now references its visible label; in Chromium it received focus on Edit,
+Save was disabled when empty, and Cancel returned focus to Edit so Escape closed
+the dialog. A regression test exercises the same focus and dismissal path. On
+Styles, both
+the Add Style and Polished options menus opened and restored focus on Escape;
+New style opened the create wizard, and View full prompt opened the prompt dialog.
+Both dialogs dismissed with Escape. In the Create style wizard, Next was disabled
+until a name was entered, then disabled on Tune until a prompt was entered. The
+review step stated that preview could not run without a provider and offered to
+create without one. In the mock preview, Create added a custom style; its options
+menu exposed Edit, View full prompt, Deselect and Delete. Edit opened a form with
+Save changes disabled until the name changed. Escape on the dirty editor opened
+Discard changes; Cancel returned to the editor and Discard closed it. This was a
+mock-backend style creation, not native persistence verification. No
+transcription, model download or destructive action was performed in those checks.
+The History Import audio dialog was also opened at 720 × 620. Both named Style
+and Language selects opened with ArrowDown, with 9 and 106 options respectively
+and 12px papers. Escape returned focus to each select, then closed the dialog and
+returned focus to Import audio. The native file chooser was not opened.
+
+In AI post processing, Add another key exposed an inline provider form; Save was
+disabled with empty fields. The provider select listed ten providers, and choosing
+OpenAI Compatible exposed the base URL, optional key and `/v1` guidance. The
+`/v1` switch was not associated with its visible label, and the help button's
+name was hard-coded English. It is now named by the visible label; the help button
+has a translated name, exposes the explanation as a description, and opens on
+activation as well as focus. In Chromium, Space toggled the named switch, Enter
+opened the help, and Escape closed it. A regression test covers the association,
+change callback and help text. No real key was submitted. In AI post processing,
+the seeded key's Delete key button opened a named confirmation dialog at 720 × 620. Escape closed the nested
+dialog and returned focus to Delete key; deletion was not executed. On Home, the
+theme menu exposed Light, Dark and System and returned
+focus after Escape. Keyboard Tab reached the speed metric and opened its tooltip;
+the heatmap's focusable region exposes a summary and the source also renders a
+visually hidden daily-count list. Individual heatmap cells were not keyboard
+navigated in this check.
+
+## Permission parameters
+
+The tool-parameter icon was hover-only. In a Chromium component harness using
+production theme and an 800-character unbroken command, the previous tooltip's
+513px-tall box started at y=-369 in a 360 × 380 viewport, hiding most of the
+parameters. This is high priority because the parameters inform an approval
+decision. The icon now opens a named, focusable, scrollable popover with a close
+button. In light and dark at 360 × 380 and 800 × 600, the new paper stayed within
+the viewport, had no horizontal overflow, scrolled to the end with the keyboard,
+and returned focus on Escape. The smaller viewport's paper measured 328 × 284px
+with 500px scroll height and 282px client height. Tests cover the parameter content,
+reason omission, close button, Escape and focus return. These are component-harness
+observations, not a native assistant-permission session. Before and after captures
+are `tool-params-{old,new}-{light,dark}.png` under `docs/assets/437/`; the old
+component was loaded from the previous PR head.
+
+## Focusable checklist guidance
+
+The getting-started information icons were source-inspected and found to be
+non-focusable. They are now named buttons that show the guidance on activation
+or focus and have a visible focus ring. In the populated desktop preview,
+programmatic focus opened the tooltip and produced a 2px focus outline. The
+regression test checks focus, activation and tooltip text; it does not test a
+complete keyboard traversal. The captured frame is
+`docs/assets/437/checklist-tooltip-keyboard.png`.
+
+## Disabled slider and menu
+
+In the desktop preview, switching interaction feedback off disabled the pill
+click slider in both themes. Before the last change, its dark thumb border used
+the low-contrast rail colour and was difficult to locate. It now retains the
+accent ring at 0.7 opacity; Chromium reported `rgb(107, 103, 96)` in light and
+`rgb(196, 192, 184)` in dark before opacity is composited. Captures from the
+same preview and viewport, immediately before and after this change, are
+`audio-disabled-before-ring-{light,dark}.png` and
+`audio-disabled-current-{light,dark}.png` in `docs/assets/437/`.
+`menu-current-{light,dark}.png` show the current open dictation-language menu;
+in both schemes Chromium reported 12px for the paper and the first option.
+A context menu opened over the Add term dialog in the preview; Chromium reported
+`1399` for its paper and portal wrapper and `1300` for the dialog's modal root.
+The comparison with the MUI snackbar band is asserted in the component test;
+no overlapping notification was exercised in that browser check.
+
+A reduced-motion dark recording shows opening Audio, dragging pill volume from
+35% to 30%, and switching feedback off. The 12-frame inspection sheet showed
+the cursor on each intended control and the disabled value at the end; captions
+matched the three actions. The capture validator passed its motion, length,
+caption-presence and three click-position checks, with OCR skipped because
+Tesseract was unavailable. The preview-only eye control remains in the
+background, outside the dialog; the clip does not demonstrate native audio.
+
+## Model picker component harness
+
+A temporary Chromium harness rendered the actual `FreeSoloModelAutocomplete`
+with the production theme and three fixture models. The popup paper measured
+14px in both schemes; ArrowDown and Enter selected the first model. This isolates
+the shared component and does not exercise network-backed provider state or
+its surrounding dialog.
+
+## Shared confirmation and GPU migration dialogs
+
+A temporary Chromium component harness rendered the production theme and the
+actual `ConfirmDialog` and `GpuMigrationDialog`. In light and dark at 360 × 380
+and 800 × 600, both papers stayed inside the viewport without horizontal paper
+overflow. Enter opened each from a focused button. Escape closed it and returned
+focus to that button. With the confirmation callback held busy, both actions were
+disabled, the Confirm label remained present with `aria-busy`, a progress bar was
+present, and Escape did not dismiss the dialog. This tests the shared component,
+not every caller or a real GPU migration. The external download link was not opened.
+
+## WebKitGTK preview of Audio
+
+A Debian WebKitGTK MiniBrowser rendered the desktop preview under Xvfb. This was
+not the Tauri application or a physical audio test. In light mode, the Audio
+slider's hover halo was visible in WebKitGTK. Clicking the pill slider changed
+its readout from 35% to 20%, and clicking the dim slider changed 100% to 50%.
+Turning interaction feedback off dimmed the pill slider while the dim slider
+remained enabled. Closing and reopening Audio retained both values and the off
+state in the preview session. Cropped captures are
+`audio-webkit-{hover,adjusted,disabled,reopened}.png` in `docs/assets/437/`.
+In dark mode the disabled pill thumb and enabled hover halo remained visible.
+After clicking each thumb to focus it, Right changed pill volume from 20% to
+25%, and Left changed dim from 50% to 45%; the focused dim thumb showed its
+ring. Captures are `audio-webkit-dark-{disabled,hover,keys}.png`. This did not
+check native audio output. The sysroot archive passed its manifest checksum.
+The full vendor manifest had four failures for font-configuration symlinks that resolve to host
+files, so the complete vendor payload was not verified.
+
+The same WebKitGTK preview opened Add term in dark mode. The empty glossary
+form showed a disabled Add action. Switching to replacement displayed the two
+fields and kept Add disabled; Escape closed the dialog. The frames are
+`add-term-webkit-dark-{glossary,replacement}.png` in `docs/assets/437/`. This
+check did not submit a term or measure the accessibility tree.
+
+## Long unbroken dialog content
+
+A Chromium component harness opened Change password with a long fixture email
+at 360 × 380. The dialog paper fit, but its content measured 514px scroll width
+against 294px client width and clipped the address. This was missed by the
+paper-only geometry matrix. `MuiDialogContent` now allows long words to wrap,
+which also covers other dialog bodies that contain user-provided identifiers.
+In light and dark, the same content measured 294px by 294px after the change.
+Scrolling the shorter viewport exposed the full address. Escape still closed
+this fixture dialog and returned focus. The before images simulate the old rule
+by setting `overflow-wrap: normal` on the same component; the after images use
+the shared theme. Files are `password-overflow-{before,after}-{light,dark}.png`
+and `password-overflow-after-scrolled-dark.png` in `docs/assets/437/`.
+
+An initial attempt put wrapping on the whole dialog paper. At 360px it split the
+Cancel action across lines, so the rule was narrowed to the content slot. The
+check did not send a reset email or test every dialog's long-content state.
+
+## Information button feedback
+
+CodeRabbit identified missing pointer feedback on the tool-parameters and
+checklist guidance buttons. Both now use the same hover and pressed states.
+In Chromium, each button changed from transparent to the theme's hover colour,
+then to its selected colour and 0.94 scale while pressed. The checks covered
+light and dark with reduced motion. Component tests check that both buttons emit
+hover and active rules and retain their keyboard and disclosure behavior.
+
+After the wrapping change, the Chromium settings matrix was repeated serially:
+13 dialogs passed geometry, Escape and focus checks at both themes and both
+viewport/zoom cases (52 combinations). The profile case used a separate corrected
+locator and passed all four combinations. CSS zoom does not establish native OS
+scaling behavior.

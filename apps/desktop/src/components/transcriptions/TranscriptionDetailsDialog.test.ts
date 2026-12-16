@@ -89,6 +89,39 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
     resetState();
   });
 
+  it("names the editable transcript with its visible label", async () => {
+    seed({});
+    root = await render(container);
+    const edit = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    expect(edit).toBeDefined();
+    act(() => edit!.click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    const label = document.getElementById(
+      field.getAttribute("aria-labelledby")!,
+    );
+    expect(label?.textContent).toBe("Final transcription");
+    expect(field.value).toBe("hello world");
+    expect(document.activeElement).toBe(field);
+    const cancel = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    act(() => {
+      cancel.focus();
+      cancel.click();
+    });
+    expect(document.activeElement?.textContent?.trim()).toBe("Edit");
+    act(() =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
+  });
+
   it("renders the persisted post-processing model", async () => {
     seed({
       postProcessMode: "api",

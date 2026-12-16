@@ -57,16 +57,10 @@ export const ChangePasswordDialog = () => {
       fullWidth
       maxWidth="sm"
     >
+      {/* DialogTitle already sets the title role's type; a nested h6 rendered
+          the same words a step smaller than every other dialog heading. */}
       <DialogTitle>
-        <Typography
-          variant="h6"
-          component="div"
-          sx={{
-            fontWeight: 600,
-          }}
-        >
-          <FormattedMessage defaultMessage="Change password" />
-        </Typography>
+        <FormattedMessage defaultMessage="Change password" />
       </DialogTitle>
       <DialogContent>
         <Typography variant="body1" component="div" sx={{ mb: 2 }}>
