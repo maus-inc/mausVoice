@@ -65,8 +65,20 @@ export function cargoPurl(name, version, source) {
 }
 
 /**
- * Every component, deduplicated by purl and sorted, so two runs over the same
- * lockfiles produce the same list.
+ * A reference for a crate that has no purl. Cargo allows the same name and
+ * version from two different sources, so a git crate carries its source in the
+ * reference; without it two such crates would collapse into one component and
+ * the document would under-report what the build consumed. A path crate has no
+ * source, so its reference is the name and version alone.
+ */
+function cargoRef(pkg) {
+  const base = `cargo:${pkg.name}@${pkg.version}`;
+  return pkg.source ? `${base}?source=${pkg.source}` : base;
+}
+
+/**
+ * Every component, deduplicated by reference and sorted, so two runs over the
+ * same lockfiles produce the same list.
  */
 export function collectComponents({ npm, cargo }) {
   const byRef = new Map();
@@ -84,12 +96,7 @@ export function collectComponents({ npm, cargo }) {
   }
   for (const pkg of cargo) {
     const purl = cargoPurl(pkg.name, pkg.version, pkg.source);
-    add(
-      pkg.name,
-      pkg.version,
-      purl ?? `cargo:${pkg.name}@${pkg.version}`,
-      purl,
-    );
+    add(pkg.name, pkg.version, purl ?? cargoRef(pkg), purl);
   }
   return [...byRef.values()].sort((a, b) =>
     a["bom-ref"] < b["bom-ref"] ? -1 : a["bom-ref"] > b["bom-ref"] ? 1 : 0,

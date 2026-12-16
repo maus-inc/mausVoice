@@ -196,6 +196,35 @@ describe("buildSbom", () => {
   });
 });
 
+describe("collectComponents", () => {
+  it("keeps two sources of one crate apart", () => {
+    const components = collectComponents({
+      npm: new Map(),
+      cargo: [
+        {
+          name: "same",
+          version: "1.0.0",
+          source: "git+https://one.example/same#aaa",
+        },
+        {
+          name: "same",
+          version: "1.0.0",
+          source: "git+https://two.example/same#bbb",
+        },
+        { name: "same", version: "1.0.0", source: null },
+      ],
+    });
+    assert.deepEqual(
+      components.map((component) => component["bom-ref"]),
+      [
+        "cargo:same@1.0.0",
+        "cargo:same@1.0.0?source=git+https://one.example/same#aaa",
+        "cargo:same@1.0.0?source=git+https://two.example/same#bbb",
+      ],
+    );
+  });
+});
+
 describe("command line", () => {
   const run = (args, env) =>
     spawnSync(process.execPath, [script, ...args], {
@@ -226,6 +255,43 @@ describe("command line", () => {
       const document = JSON.parse(bytes);
       assert.equal(document.components.length, 4);
       assert.match(first.stdout, /wrote 4 components/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("produces the same bytes for a second dispatch of the same commit", () => {
+    const root = fixture({
+      "pnpm-lock.yaml": PNPM_LOCK,
+      "apps/desktop/src-tauri/Cargo.lock": CARGO_LOCK,
+    });
+    try {
+      const out = join(root, "dist", "sbom.cdx.json");
+      const env = {
+        RELEASE_VERSION: "0.1.6",
+        SOURCE_COMMIT: "b".repeat(40),
+        SOURCE_REPOSITORY: "maus-inc/mausVoice",
+        RELEASE_TAG: "mausVoice-v0.1.6",
+        SBOM_OUT: out,
+      };
+      const first = run(["--root", root], {
+        ...env,
+        WORKFLOW_REF:
+          "maus-inc/mausVoice/.github/workflows/release.yml@refs/heads/main",
+        WORKFLOW_RUN_ID: "9001",
+        WORKFLOW_RUN_ATTEMPT: "1",
+      });
+      assert.equal(first.status, 0, first.stderr);
+      const bytes = readFileSync(out, "utf8");
+      const second = run(["--root", root], {
+        ...env,
+        WORKFLOW_REF:
+          "maus-inc/mausVoice/.github/workflows/release.yml@refs/heads/main",
+        WORKFLOW_RUN_ID: "9002",
+        WORKFLOW_RUN_ATTEMPT: "2",
+      });
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(readFileSync(out, "utf8"), bytes);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
