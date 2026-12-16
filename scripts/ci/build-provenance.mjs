@@ -105,13 +105,23 @@ function parseDigestList(file) {
  * the run.
  */
 export function verifyProvenance(document, { identity, artifacts, digests }) {
+  const recorded = new Map(
+    (document.artifacts ?? []).map((entry) => [entry.path, entry]),
+  );
+  const onDisk = new Map(artifacts.map((entry) => [entry.path, entry]));
+  return [
+    ...identityProblems(document, identity),
+    ...artifactProblems(recorded, onDisk),
+    ...digestProblems(digests, onDisk),
+  ];
+}
+
+/** Every field naming the run that produced the record. */
+const IDENTITY_FIELDS = ["repository", "commit", "tag", "version"];
+
+function identityProblems(document, identity) {
   const errors = [];
-  for (const field of [
-    "repository",
-    "commit",
-    "tag",
-    "version",
-  ]) {
+  for (const field of IDENTITY_FIELDS) {
     if ((document[field] ?? "") !== (identity[field] ?? "")) {
       errors.push(
         `${field} is ${JSON.stringify(document[field])}, expected ${JSON.stringify(identity[field])}`,
@@ -119,14 +129,15 @@ export function verifyProvenance(document, { identity, artifacts, digests }) {
     }
   }
   if (document.schema !== SCHEMA) {
-    errors.push(`schema is ${JSON.stringify(document.schema)}, expected ${SCHEMA}`);
+    errors.push(
+      `schema is ${JSON.stringify(document.schema)}, expected ${SCHEMA}`,
+    );
   }
+  return errors;
+}
 
-  const recorded = new Map(
-    (document.artifacts ?? []).map((entry) => [entry.path, entry]),
-  );
-  const onDisk = new Map(artifacts.map((entry) => [entry.path, entry]));
-
+function artifactProblems(recorded, onDisk) {
+  const errors = [];
   for (const [name, entry] of onDisk) {
     const previous = recorded.get(name);
     if (!previous) {
@@ -143,17 +154,25 @@ export function verifyProvenance(document, { identity, artifacts, digests }) {
   for (const name of recorded.keys()) {
     if (!onDisk.has(name)) errors.push(`${name} is recorded but not on disk`);
   }
+  return errors;
+}
 
-  if (digests) {
-    for (const [name, digest] of digests) {
-      const entry = onDisk.get(name);
-      if (!entry) {
-        errors.push(`${DIGEST_LIST} covers ${name}, which is not in the artifacts`);
-        continue;
-      }
-      if (entry.sha256 !== digest) {
-        errors.push(`${name} does not match the digest the signing stage recorded`);
-      }
+/** What the signing stage recorded, against the bytes about to be published. */
+function digestProblems(digests, onDisk) {
+  if (!digests) return [];
+  const errors = [];
+  for (const [name, digest] of digests) {
+    const entry = onDisk.get(name);
+    if (!entry) {
+      errors.push(
+        `${DIGEST_LIST} covers ${name}, which is not in the artifacts`,
+      );
+      continue;
+    }
+    if (entry.sha256 !== digest) {
+      errors.push(
+        `${name} does not match the digest the signing stage recorded`,
+      );
     }
   }
   return errors;
@@ -179,6 +198,31 @@ function identityFromEnv() {
   };
 }
 
+/** Compares the record against the artifacts on disk and the run identity. */
+function verifyAgainstRecord({ out, artifactsDir, identity, artifacts }) {
+  let document;
+  try {
+    document = JSON.parse(readFileSync(out, "utf8"));
+  } catch {
+    console.error(`provenance: cannot read ${out}`);
+    process.exit(2);
+  }
+  const errors = verifyProvenance(document, {
+    identity,
+    artifacts,
+    digests: parseDigestList(path.join(artifactsDir, DIGEST_LIST)),
+  });
+  if (errors.length === 0) {
+    console.log(
+      `provenance: ok, ${artifacts.length} artifacts match commit ${identity.commit}`,
+    );
+    return;
+  }
+  console.error(`provenance: ${errors.length} problem(s):`);
+  for (const line of errors) console.error(`  ${line}`);
+  process.exit(1);
+}
+
 async function main() {
   const verify = process.argv.includes("--verify");
   const artifactsDir = path.resolve(process.env.ARTIFACTS_DIR ?? "dist");
@@ -195,7 +239,9 @@ async function main() {
     process.exit(2);
   }
 
-  const artifacts = await collectArtifacts(artifactsDir, { exclude: [relative] });
+  const artifacts = await collectArtifacts(artifactsDir, {
+    exclude: [relative],
+  });
   // Publishing with nothing to describe would read as a complete record of an
   // empty release, so an empty tree is a broken invocation rather than a pass.
   if (artifacts.length === 0) {
@@ -204,26 +250,7 @@ async function main() {
   }
 
   if (verify) {
-    let document;
-    try {
-      document = JSON.parse(readFileSync(out, "utf8"));
-    } catch {
-      console.error(`provenance: cannot read ${out}`);
-      process.exit(2);
-    }
-    const errors = verifyProvenance(document, {
-      identity,
-      artifacts,
-      digests: parseDigestList(path.join(artifactsDir, DIGEST_LIST)),
-    });
-    if (errors.length > 0) {
-      console.error(`provenance: ${errors.length} problem(s):`);
-      for (const line of errors) console.error(`  ${line}`);
-      process.exit(1);
-    }
-    console.log(
-      `provenance: ok, ${artifacts.length} artifacts match commit ${identity.commit}`,
-    );
+    verifyAgainstRecord({ out, artifactsDir, identity, artifacts });
     return;
   }
 

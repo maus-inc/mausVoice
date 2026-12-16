@@ -48,9 +48,7 @@ export function deterministicUuid(seed) {
 
 /** purl for an npm package, percent-encoding the scope separator. */
 export function npmPurl(name, version) {
-  const encoded = name.startsWith("@")
-    ? `%40${name.slice(1)}`
-    : name;
+  const encoded = name.startsWith("@") ? `%40${name.slice(1)}` : name;
   return `pkg:npm/${encoded}@${version}`;
 }
 
@@ -86,7 +84,12 @@ export function collectComponents({ npm, cargo }) {
   }
   for (const pkg of cargo) {
     const purl = cargoPurl(pkg.name, pkg.version, pkg.source);
-    add(pkg.name, pkg.version, purl ?? `cargo:${pkg.name}@${pkg.version}`, purl);
+    add(
+      pkg.name,
+      pkg.version,
+      purl ?? `cargo:${pkg.name}@${pkg.version}`,
+      purl,
+    );
   }
   return [...byRef.values()].sort((a, b) =>
     a["bom-ref"] < b["bom-ref"] ? -1 : a["bom-ref"] > b["bom-ref"] ? 1 : 0,
@@ -152,30 +155,33 @@ function requireEnv(name) {
   return value;
 }
 
-function main() {
-  const rootFlag = process.argv.indexOf("--root");
-  const rootValue = rootFlag === -1 ? null : process.argv[rootFlag + 1];
-  if (rootFlag !== -1 && (!rootValue || rootValue.startsWith("--"))) {
+/** Where the tree is. A flag with no value is a broken invocation. */
+function resolveRoot(argv) {
+  const index = argv.indexOf("--root");
+  if (index === -1) return path.resolve(process.env.REPO_ROOT ?? process.cwd());
+  const value = argv[index + 1];
+  if (!value || value.startsWith("--")) {
     console.error("sbom: --root needs a path");
     process.exit(2);
   }
-  const root = path.resolve(rootValue ?? process.env.REPO_ROOT ?? process.cwd());
+  return path.resolve(value);
+}
 
-  let version;
-  let commit;
-  let repository;
+function readIdentity() {
   try {
-    version = requireEnv("RELEASE_VERSION");
-    commit = requireEnv("SOURCE_COMMIT");
-    repository = requireEnv("SOURCE_REPOSITORY");
+    return {
+      version: requireEnv("RELEASE_VERSION"),
+      commit: requireEnv("SOURCE_COMMIT"),
+      repository: requireEnv("SOURCE_REPOSITORY"),
+    };
   } catch (error) {
     console.error(`sbom: ${error.message}`);
     process.exit(2);
   }
-  const out = path.resolve(
-    process.env.SBOM_OUT ?? path.join(root, "dist", "sbom.cdx.json"),
-  );
+}
 
+/** Every component resolved in the lockfiles, or a reason the run cannot go on. */
+function readComponents(root) {
   const lockfile = path.join(root, "pnpm-lock.yaml");
   let npm;
   try {
@@ -199,7 +205,16 @@ function main() {
     console.error("sbom: no components resolved from the lockfiles");
     process.exit(2);
   }
+  return components;
+}
 
+function main() {
+  const root = resolveRoot(process.argv);
+  const { version, commit, repository } = readIdentity();
+  const components = readComponents(root);
+  const out = path.resolve(
+    process.env.SBOM_OUT ?? path.join(root, "dist", "sbom.cdx.json"),
+  );
   const document = buildSbom({
     version,
     commit,

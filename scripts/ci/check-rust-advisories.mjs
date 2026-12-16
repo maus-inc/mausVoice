@@ -82,30 +82,39 @@ export function parseCargoLock(text) {
   return packages;
 }
 
+/** The lockfiles and the directories worth walking inside `dir`. */
+function listDirectory(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    // A directory removed between listing and reading holds nothing to find.
+    // Any other error would hide the lockfiles under it, and a scan that cannot
+    // read a directory is not a clean scan.
+    if (error.code === "ENOENT") return { locks: [], dirs: [] };
+    throw error;
+  }
+  const locks = [];
+  const dirs = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) dirs.push(full);
+    } else if (entry.name === "Cargo.lock") {
+      locks.push(full);
+    }
+  }
+  return { locks, dirs };
+}
+
 /** Every Cargo.lock under `root`, in a stable order. */
 export function discoverLockfiles(root) {
   const found = [];
   const queue = [root];
   while (queue.length > 0) {
-    const dir = queue.pop();
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      // A directory removed between listing and reading holds nothing to find.
-      // Any other error would hide the lockfiles under it, and a scan that
-      // cannot read a directory is not a clean scan.
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) queue.push(full);
-      } else if (entry.name === "Cargo.lock") {
-        found.push(full);
-      }
-    }
+    const { locks, dirs } = listDirectory(queue.pop());
+    found.push(...locks);
+    queue.push(...dirs);
   }
   return found.sort();
 }
@@ -227,35 +236,35 @@ const isoDate = (date) => date.toISOString().slice(0, 10);
  * @param {Array<object>} suppressions
  * @param {Date} [today]
  */
+/** Why an entry cannot be honoured, or null when it is usable. */
+function suppressionProblem(entry, todayIso) {
+  const label = `${entry.id ?? "<no id>"} ${entry.package ?? "<no package>"}`;
+  if (!entry.id || !entry.package) {
+    return `${label}: every suppression needs an id and a package`;
+  }
+  if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
+    return `${label}: every suppression needs a reason`;
+  }
+  if (typeof entry.version !== "string" || entry.version.trim() === "") {
+    return `${label}: every suppression needs the exact version it covers, so an upgrade reopens the advisory`;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.expires ?? "")) {
+    return `${label}: expires must be a YYYY-MM-DD date`;
+  }
+  if (entry.expires < todayIso) {
+    return `${label}: suppression expired on ${entry.expires}`;
+  }
+  return null;
+}
+
 export function applySuppressions(findings, suppressions, today = new Date()) {
   const errors = [];
   const active = new Map();
   const todayIso = isoDate(today);
   for (const entry of suppressions) {
-    const label = `${entry.id ?? "<no id>"} ${entry.package ?? "<no package>"}`;
-    if (!entry.id || !entry.package) {
-      errors.push(`${label}: every suppression needs an id and a package`);
-      continue;
-    }
-    if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
-      errors.push(`${label}: every suppression needs a reason`);
-      continue;
-    }
-    if (typeof entry.version !== "string" || entry.version.trim() === "") {
-      errors.push(
-        `${label}: every suppression needs the exact version it covers, so an upgrade reopens the advisory`,
-      );
-      continue;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.expires ?? "")) {
-      errors.push(`${label}: expires must be a YYYY-MM-DD date`);
-      continue;
-    }
-    if (entry.expires < todayIso) {
-      errors.push(`${label}: suppression expired on ${entry.expires}`);
-      continue;
-    }
-    active.set(suppressionKey(entry), entry);
+    const problem = suppressionProblem(entry, todayIso);
+    if (problem) errors.push(problem);
+    else active.set(suppressionKey(entry), entry);
   }
 
   const open = [];
@@ -351,70 +360,54 @@ function writeSummary(lines) {
   }
 }
 
-async function main() {
+/** Parses the flags. A flag with no value is a broken invocation, not a default. */
+function parseArgs(argv) {
   const flag = (name) => {
-    const index = process.argv.indexOf(name);
+    const index = argv.indexOf(name);
     if (index === -1) return null;
-    const value = process.argv[index + 1];
+    const value = argv[index + 1];
     if (!value || value.startsWith("--")) {
       console.error(`rust-advisories: ${name} needs a path`);
       process.exit(2);
     }
     return path.resolve(value);
   };
-  const report = process.argv.includes("--report");
   const root =
     flag("--root") ?? path.resolve(process.env.REPO_ROOT ?? process.cwd());
-  const baseRoot = flag("--base");
-  const suppressionFile =
-    flag("--suppressions") ?? path.join(root, SUPPRESSION_FILE);
+  return {
+    root,
+    baseRoot: flag("--base"),
+    suppressionFile:
+      flag("--suppressions") ?? path.join(root, SUPPRESSION_FILE),
+    report: argv.includes("--report"),
+  };
+}
 
-  let head;
-  let base = null;
+/** Runs a reader that exits 2 with its message rather than a stack trace. */
+function readOrExit(read) {
   try {
-    head = readLockfileSet(root);
-    if (baseRoot) base = readLockfileSet(baseRoot);
+    return read();
   } catch (error) {
     console.error(`rust-advisories: ${error.message}`);
     process.exit(2);
   }
+}
 
-  let suppressions;
+/** Queries OSV, exiting 3 when the scan could not run at all. */
+async function queryOrExit(crates, endpoint) {
   try {
-    suppressions = readSuppressions(suppressionFile);
+    return await queryOsv(crates, { endpoint });
   } catch (error) {
-    console.error(`rust-advisories: ${error.message}`);
-    process.exit(2);
+    if (!(error instanceof OsvUnreachable)) throw error;
+    console.error(`rust-advisories: ${error.message}; the scan did not run`);
+    process.exit(3);
   }
+}
 
-  const endpoint = process.env.OSV_ENDPOINT || OSV_BATCH_ENDPOINT;
-  let headFindings;
-  let baseFindings = [];
-  try {
-    headFindings = await queryOsv(head.crates, { endpoint });
-    if (base) baseFindings = await queryOsv(base.crates, { endpoint });
-  } catch (error) {
-    if (error instanceof OsvUnreachable) {
-      console.error(`rust-advisories: ${error.message}; the scan did not run`);
-      process.exit(3);
-    }
-    throw error;
-  }
-
-  const { open, suppressed, errors } = applySuppressions(
-    headFindings,
-    suppressions,
-  );
-  const suppressedKeys = new Set(suppressed.map(keyOf));
-
-  const compared = base ? compareFindings(headFindings, baseFindings) : null;
-  const gate = (compared ? compared.introduced : headFindings).filter(
-    (finding) => !suppressedKeys.has(keyOf(finding)),
-  );
-
+function describeCounts(head, findings, compared) {
   const counts = [
     `${head.crates.length} crates across ${head.lockfiles.length} lockfiles`,
-    `${dedupe(headFindings).length} advisory-covered package(s)`,
+    `${dedupe(findings).length} advisory-covered package(s)`,
   ];
   if (compared) {
     counts.push(`${dedupe(compared.introduced).length} introduced`);
@@ -423,75 +416,106 @@ async function main() {
   if (head.unscanned.length > 0) {
     counts.push(`${head.unscanned.length} non-registry package(s) not in OSV`);
   }
+  return counts;
+}
 
-  if (suppressed.length > 0) {
-    console.log(
-      `rust-advisories: ${dedupe(suppressed).length} finding(s) suppressed by a reviewed exception:`,
+function printSuppressed(suppressed) {
+  if (suppressed.length === 0) return;
+  console.log(
+    `rust-advisories: ${dedupe(suppressed).length} finding(s) suppressed by a reviewed exception:`,
+  );
+  for (const finding of dedupe(suppressed))
+    console.log(`  ${describe(finding)}`);
+}
+
+function printUnscanned(unscanned) {
+  if (unscanned.length === 0) return;
+  console.log(
+    `rust-advisories: ${unscanned.length} non-registry package(s) not in OSV: ${unscanned
+      .map((entry) => entry.key)
+      .join(", ")}`,
+  );
+}
+
+/** The scheduled run's full inventory, in the log and the job summary. */
+function printInventory(open, counts) {
+  const inventory = dedupe(open);
+  console.log(`rust-advisories: full inventory, ${counts.join(", ")}`);
+  for (const finding of inventory) {
+    console.log(`  ::warning title=Rust advisory::${describe(finding)}`);
+  }
+  if (inventory.length === 0) return;
+  writeSummary([
+    "### Rust advisory inventory",
+    "",
+    `${inventory.length} package(s) are covered by an OSV advisory at their resolved version.`,
+    "This run reports them; the pull-request check blocks a new one.",
+    "",
+    "| Package | Advisory |",
+    "| --- | --- |",
+    ...inventory.map(
+      (finding) => `| \`${finding.name}@${finding.version}\` | ${finding.id} |`,
+    ),
+  ]);
+}
+
+function fail(gate, compared, errors) {
+  if (gate.length > 0) {
+    const unique = dedupe(gate);
+    console.error(
+      compared
+        ? `rust-advisories: ${unique.length} advisory finding(s) this change introduces:`
+        : `rust-advisories: ${unique.length} advisory finding(s):`,
     );
-    for (const finding of dedupe(suppressed))
-      console.log(`  ${describe(finding)}`);
-  }
-
-  if (head.unscanned.length > 0) {
-    console.log(
-      `rust-advisories: ${head.unscanned.length} non-registry package(s) not in OSV: ${head.unscanned
-        .map((entry) => entry.key)
-        .join(", ")}`,
-    );
-  }
-
-  if (report) {
-    const inventory = dedupe(open);
-    console.log(`rust-advisories: full inventory, ${counts.join(", ")}`);
-    for (const finding of inventory) {
-      console.log(`  ::warning title=Rust advisory::${describe(finding)}`);
-    }
-    if (inventory.length > 0) {
-      writeSummary([
-        "### Rust advisory inventory",
-        "",
-        `${inventory.length} package(s) are covered by an OSV advisory at their resolved version.`,
-        "This run reports them; the pull-request check blocks a new one.",
-        "",
-        "| Package | Advisory |",
-        "| --- | --- |",
-        ...inventory.map(
-          (finding) =>
-            `| \`${finding.name}@${finding.version}\` | ${finding.id} |`,
-        ),
-      ]);
+    for (const finding of unique) console.error(`  ${describe(finding)}`);
+    if (compared) {
+      console.error(
+        "  Fix the dependency, or record a reviewed exception in scripts/ci/rust-advisory-suppressions.json.",
+      );
     }
   }
+  if (errors.length > 0) {
+    console.error(`rust-advisories: ${errors.length} suppression problem(s):`);
+    for (const line of errors) console.error(`  ${line}`);
+  }
+  process.exit(1);
+}
+
+async function main() {
+  const options = parseArgs(process.argv);
+  const head = readOrExit(() => readLockfileSet(options.root));
+  const base = options.baseRoot
+    ? readOrExit(() => readLockfileSet(options.baseRoot))
+    : null;
+  const suppressions = readOrExit(() =>
+    readSuppressions(options.suppressionFile),
+  );
+
+  const endpoint = process.env.OSV_ENDPOINT || OSV_BATCH_ENDPOINT;
+  const headFindings = await queryOrExit(head.crates, endpoint);
+  const baseFindings = base ? await queryOrExit(base.crates, endpoint) : [];
+
+  const { open, suppressed, errors } = applySuppressions(
+    headFindings,
+    suppressions,
+  );
+  const compared = base ? compareFindings(headFindings, baseFindings) : null;
+  const suppressedKeys = new Set(suppressed.map(keyOf));
+  const gate = (compared ? compared.introduced : headFindings).filter(
+    (finding) => !suppressedKeys.has(keyOf(finding)),
+  );
+  const counts = describeCounts(head, headFindings, compared);
+
+  printSuppressed(suppressed);
+  printUnscanned(head.unscanned);
+  if (options.report) printInventory(open, counts);
 
   // A report run is monitoring: it lists the inventory and only fails when the
   // scanner itself is wrong. The pull-request run is the blocking gate.
-  if (errors.length > 0 || (!report && gate.length > 0)) {
-    if (!report && gate.length > 0) {
-      const unique = dedupe(gate);
-      console.error(
-        compared
-          ? `rust-advisories: ${unique.length} advisory finding(s) this change introduces:`
-          : `rust-advisories: ${unique.length} advisory finding(s):`,
-      );
-      for (const finding of unique) console.error(`  ${describe(finding)}`);
-      if (compared) {
-        console.error(
-          "  Fix the dependency, or record a reviewed exception in scripts/ci/rust-advisory-suppressions.json.",
-        );
-      }
-    }
-    if (errors.length > 0) {
-      console.error(
-        `rust-advisories: ${errors.length} suppression problem(s):`,
-      );
-      for (const line of errors) console.error(`  ${line}`);
-    }
-    process.exit(1);
+  if (errors.length > 0 || (!options.report && gate.length > 0)) {
+    fail(options.report ? [] : gate, compared, errors);
   }
-
-  if (report) {
-    process.exit(0);
-  }
+  if (options.report) process.exit(0);
   console.log(`rust-advisories: ok, ${counts.join(", ")}`);
 }
 
