@@ -73,7 +73,9 @@ export function cargoPurl(name, version, source) {
  */
 function cargoRef(pkg) {
   const base = `cargo:${pkg.name}@${pkg.version}`;
-  return pkg.source ? `${base}?source=${pkg.source}` : base;
+  // Encoded, because a git source carries `#` and can carry `?` or `&`, which
+  // would run into the query the reference already uses.
+  return pkg.source ? `${base}?source=${encodeURIComponent(pkg.source)}` : base;
 }
 
 /**

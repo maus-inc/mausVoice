@@ -218,9 +218,15 @@ describe("collectComponents", () => {
       components.map((component) => component["bom-ref"]),
       [
         "cargo:same@1.0.0",
-        "cargo:same@1.0.0?source=git+https://one.example/same#aaa",
-        "cargo:same@1.0.0?source=git+https://two.example/same#bbb",
+        `cargo:same@1.0.0?source=${encodeURIComponent("git+https://one.example/same#aaa")}`,
+        `cargo:same@1.0.0?source=${encodeURIComponent("git+https://two.example/same#bbb")}`,
       ],
+    );
+    // The `#` and `?` in a source are encoded, so the reference parses to one
+    // value rather than running into the query it sits in.
+    assert.equal(
+      components[1]["bom-ref"],
+      "cargo:same@1.0.0?source=git%2Bhttps%3A%2F%2Fone.example%2Fsame%23aaa",
     );
   });
 });

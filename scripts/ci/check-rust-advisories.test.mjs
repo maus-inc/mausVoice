@@ -321,6 +321,21 @@ describe("applySuppressions", () => {
     assert.equal(result.errors.length, 2);
   });
 
+  it("fails an expires value that is not a real date", () => {
+    const result = applySuppressions(
+      findings,
+      [
+        { ...entry, expires: "2099-99-99" },
+        { ...entry, id: "RUSTSEC-2", expires: "2026-02-30" },
+      ],
+      today,
+    );
+    assert.equal(result.open.length, 1);
+    assert.equal(result.errors.length, 2);
+    assert.match(result.errors[0], /real YYYY-MM-DD date/);
+    assert.match(result.errors[1], /real YYYY-MM-DD date/);
+  });
+
   it("fails a suppression that names no version", () => {
     const { version: _dropped, ...withoutVersion } = entry;
     const result = applySuppressions(findings, [withoutVersion], today);

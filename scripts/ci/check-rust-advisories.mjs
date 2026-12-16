@@ -253,6 +253,22 @@ const isoDate = (date) => date.toISOString().slice(0, 10);
  * @param {Array<object>} suppressions
  * @param {Date} [today]
  */
+/**
+ * A `YYYY-MM-DD` string naming a date that exists. A shape check alone accepts
+ * `2099-99-99`, which then compares as later than any real expiry and keeps a
+ * suppression alive forever.
+ */
+function isRealDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
+
 /** Why an entry cannot be honoured, or null when it is usable. */
 function suppressionProblem(entry, todayIso) {
   const label = `${entry.id ?? "<no id>"} ${entry.package ?? "<no package>"}`;
@@ -265,8 +281,8 @@ function suppressionProblem(entry, todayIso) {
   if (typeof entry.version !== "string" || entry.version.trim() === "") {
     return `${label}: every suppression needs the exact version it covers, so an upgrade reopens the advisory`;
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.expires ?? "")) {
-    return `${label}: expires must be a YYYY-MM-DD date`;
+  if (!isRealDate(entry.expires)) {
+    return `${label}: expires must be a real YYYY-MM-DD date, got ${JSON.stringify(entry.expires)}`;
   }
   if (entry.expires < todayIso) {
     return `${label}: suppression expired on ${entry.expires}`;
