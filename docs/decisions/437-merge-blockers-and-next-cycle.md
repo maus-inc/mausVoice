@@ -63,7 +63,7 @@ satisfy the issue.
 
 ### Additional finding: style-picker edit is not keyboard reachable in the list
 
-A synthetic Chromium audit found that Tab from the open style list could not reach the edit button nested inside an option. A subsequent local change replaces that nested action with a separate edit menu and tests keyboard access without changing the selection; see [the interaction evidence](overlay-interaction-evidence.md). This removes the observed preview obstruction, but native and screen-reader behavior, full picker audit and the collapsed-header scroll reset remain open. Do not treat the partial matrix as merge clearance.
+A synthetic Chromium audit found that Tab from the open style list could not reach the edit button nested inside an option. A subsequent local change replaces that nested action with a separate edit menu and tests keyboard access without changing the selection; see [the interaction evidence](overlay-interaction-evidence.md). This removes the observed preview obstruction. A subsequent local sticky-header focus-offset change also preserved scroll in synthetic style and dictionary Chromium cases; native and screen-reader behavior and the full picker audit remain open. Do not treat the partial matrix as merge clearance.
 
 ### 2. Design and behavior acceptance must be demonstrated, not inferred
 

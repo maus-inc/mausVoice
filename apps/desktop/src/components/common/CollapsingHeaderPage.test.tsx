@@ -157,6 +157,17 @@ describe("CollapsingHeaderPage", () => {
     expect(document.querySelectorAll("h1")).toHaveLength(1);
   });
 
+  it("offsets the scroller inset for focus targets inside the sticky header only", () => {
+    stubHeaderGeometry();
+    render({ action: <button>Header action</button> });
+    const rules = emittedRules(container).join("\n");
+    expect(rules).toContain(
+      ":is(button, input, select, textarea, a[href], [tabindex])",
+    );
+    expect(rules).toContain("scroll-margin-top:calc(0px-calc(");
+    expect(rules).toContain("scroll-margin-top:0px");
+  });
+
   it("passes root attributes through to the page root", () => {
     render({ "data-scroll-list-page": "" });
 

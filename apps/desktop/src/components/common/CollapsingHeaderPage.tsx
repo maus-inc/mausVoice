@@ -358,6 +358,15 @@ export function CollapsingHeaderPage({
             height: headerHeight,
             overflow: "hidden",
             overflowAnchor: "none",
+            // The scroller reserves the sticky band for list rows. Cancel
+            // that inset only for controls in the band itself: restoring
+            // focus there must not scroll the page back to its beginning.
+            "& :is(button, input, select, textarea, a[href], [tabindex])": {
+              scrollMarginTop: headerHeight ? `calc(0px - ${headerHeight})` : 0,
+              [`@media ${collapsingHeaderDisabledQuery}`]: {
+                scrollMarginTop: 0,
+              },
+            },
           })}
         >
           <Container {...bandContainerProps} sx={expandedBandSx}>
