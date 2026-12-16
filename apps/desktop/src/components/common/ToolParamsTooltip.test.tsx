@@ -34,8 +34,8 @@ it("opens parameters for keyboard and touch, and Escape restores focus", async (
     const button = host.querySelector("button")!;
     expect(button.getAttribute("aria-label")).toBe("Tool parameters");
     expect(button.tabIndex).toBe(0);
-    expect(getComputedStyle(button).minWidth).toBe("24px");
-    expect(getComputedStyle(button).minHeight).toBe("24px");
+    expect(getComputedStyle(button).minWidth).toBe("30px");
+    expect(getComputedStyle(button).minHeight).toBe("30px");
     expect(interactionFeedback(button, ":hover")?.backgroundColor).toBeTruthy();
     expect(
       interactionFeedback(button, ":active")?.backgroundColor,

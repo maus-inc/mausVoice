@@ -42,8 +42,9 @@ export const ToolParamsTooltip = ({
           flex: "none",
           alignItems: "center",
           justifyContent: "center",
-          minWidth: 24,
-          minHeight: 24,
+          // Leave room for a 24px square inside the rounded hit area.
+          minWidth: 30,
+          minHeight: 30,
           color: iconColor,
           cursor: "pointer",
           background: "none",
