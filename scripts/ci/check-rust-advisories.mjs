@@ -196,8 +196,18 @@ export async function queryOsv(
     if (!response.ok) {
       throw new OsvUnreachable(`OSV returned HTTP ${response.status}`);
     }
-    const json = await response.json();
-    const results = json.results ?? [];
+    // A 200 with a truncated or non-JSON body is OSV failing to answer, not an
+    // answer. Reading it as a finding would report a vulnerability that is not
+    // there and bury the real cause, so it fails as unreachable instead.
+    let json;
+    try {
+      json = await response.json();
+    } catch (error) {
+      throw new OsvUnreachable(
+        `OSV answered unreadable JSON: ${error.message}`,
+      );
+    }
+    const results = Array.isArray(json?.results) ? json.results : [];
     // A short answer would leave the crates past its end unchecked, and the
     // scan would report a clean range it never asked about.
     if (results.length !== batch.length) {

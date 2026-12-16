@@ -194,6 +194,35 @@ describe("queryOsv", () => {
     { key: "b@2", name: "b", version: "2.0.0" },
   ];
 
+  it("treats an unreadable body as unreachable, not as a finding", async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected end of JSON input");
+      },
+    });
+    await assert.rejects(queryOsv(crates, { fetchImpl }), (error) => {
+      assert.ok(error instanceof OsvUnreachable);
+      assert.match(error.message, /unreadable JSON/);
+      return true;
+    });
+  });
+
+  it("treats a body that is not an object as unreachable", async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => null,
+    });
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl }),
+      (error) =>
+        error instanceof OsvUnreachable &&
+        /answered 0 of 2/.test(error.message),
+    );
+  });
+
   it("maps advisories back to the crate that asked", async () => {
     const seen = [];
     const fetchImpl = async (url, options) => {
