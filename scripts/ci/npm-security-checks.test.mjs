@@ -86,6 +86,58 @@ describe("downgradeReason", () => {
       null,
     );
   });
+  it("does not treat a multi-digit minor bump as a downgrade", () => {
+    const advisories = [
+      { module_name: "re2js", vulnerable_versions: ">=2.8.0 <2.8.7" },
+    ];
+    assert.equal(
+      downgradeReason(
+        "re2js",
+        new Set(["2.8.6"]),
+        new Set(["2.11.0"]),
+        advisories,
+      ),
+      null,
+    );
+  });
+  it("flags a prerelease downgrade inside an advisory", () => {
+    const advisories = [
+      { module_name: "foo", vulnerable_versions: ">=2.8.0 <2.8.8" },
+    ];
+    assert.equal(
+      downgradeReason(
+        "foo",
+        new Set(["2.8.7-rc.2"]),
+        new Set(["2.8.7-beta.1"]),
+        advisories,
+      ),
+      "foo: 2.8.7-rc.2 -> 2.8.7-beta.1",
+    );
+  });
+  it("ignores build metadata in precedence", () => {
+    const advisories = [{ module_name: "foo", vulnerable_versions: "*" }];
+    assert.equal(
+      downgradeReason(
+        "foo",
+        new Set(["1.0.0"]),
+        new Set(["1.0.0+exp-sha"]),
+        advisories,
+      ),
+      null,
+    );
+  });
+  it("orders large numeric prerelease identifiers exactly", () => {
+    const advisories = [{ module_name: "foo", vulnerable_versions: "*" }];
+    assert.equal(
+      downgradeReason(
+        "foo",
+        new Set(["1.0.0-9007199254740993"]),
+        new Set(["1.0.0-9007199254740992"]),
+        advisories,
+      ),
+      "foo: 1.0.0-9007199254740993 -> 1.0.0-9007199254740992",
+    );
+  });
 });
 
 describe("check-override-audit", () => {
