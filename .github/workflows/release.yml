@@ -947,6 +947,58 @@ jobs:
           node scripts/ci/build-changelog.mjs
           cat dist/changelog.json
 
+      # A checksum proves the bytes match another copy of the same bytes, and an
+      # updater signature proves who signed them. Neither says what is inside the
+      # installer or which commit and workflow produced it. The SBOM lists every
+      # package resolved in the lockfiles at the dispatch commit; the provenance
+      # record names that commit, the workflow, the run and every artifact digest.
+      # The SBOM names the source only, because it has to be byte-identical across
+      # dispatches of the same commit; the run identity lives in the provenance
+      # record, which is written for exactly one dispatch.
+      - name: Build SBOM
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SBOM_OUT: dist/sbom.cdx.json
+        run: node scripts/ci/build-sbom.mjs
+
+      - name: Build provenance record
+        env:
+          ARTIFACTS_DIR: dist
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RUNNER_OS: ${{ runner.os }}
+          PROVENANCE_OUT: dist/provenance.json
+        run: node scripts/ci/build-provenance.mjs
+
+      # The record has to agree with the run it was written for and with the
+      # digests the signing stage saw, or the release publishes bytes no one can
+      # tie to this dispatch.
+      - name: Verify the provenance record before publishing
+        env:
+          ARTIFACTS_DIR: dist
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RUNNER_OS: ${{ runner.os }}
+          PROVENANCE_OUT: dist/provenance.json
+        run: node scripts/ci/build-provenance.mjs --verify
+
       # Both channels use the same signing gate, signature verification, and
       # manifest builder above. Only the validated output filename differs.
 
@@ -1017,6 +1069,8 @@ jobs:
             dist/**/*.sig
             dist/latest.json
             dist/changelog.json
+            dist/sbom.cdx.json
+            dist/provenance.json
 
       # The pre-check above can pass and the tag can still be moved before the
       # action attaches assets to it. Re-read it after publishing so the job
