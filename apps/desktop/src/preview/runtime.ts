@@ -1594,7 +1594,10 @@ class PreviewRuntime {
    */
   private dispatchBackup(command: string, args: WireRecord): unknown {
     const handlers: Record<string, () => unknown> = {
-      backup_pick_destination: () => PREVIEW_BACKUP_ARCHIVE_PATH,
+      backup_pick_destination: () => ({
+        path: PREVIEW_BACKUP_ARCHIVE_PATH,
+        replaceExisting: false,
+      }),
       backup_pick_archive: () =>
         "/Users/preview/Downloads/mausVoice-backup.mvbackup",
       backup_create: () => this.createPreviewBackup(args),

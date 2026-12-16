@@ -46,7 +46,7 @@ describe("BackupProgress", () => {
     expect(status).not.toBeNull();
     expect(status?.getAttribute("aria-live")).toBe("polite");
     expect(status?.getAttribute("aria-atomic")).toBe("true");
-    expect(status?.textContent).toContain("Collecting recordings");
+    expect(status?.textContent).toContain("Gathering recordings");
     expect(status?.textContent).toContain("42%");
   });
 });

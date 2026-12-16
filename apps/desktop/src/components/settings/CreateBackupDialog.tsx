@@ -1,6 +1,4 @@
 import {
-  Alert,
-  Box,
   Button,
   DialogActions,
   DialogContent,
@@ -8,8 +6,8 @@ import {
   Switch,
   Typography,
 } from "@mui/material";
-import { CircleCheck, FolderOpen, LockKeyhole } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { FolderOpen, LockKeyhole } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackupCreateResult } from "@maus-inc/desktop-native-apis";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -21,19 +19,24 @@ import {
 } from "../../utils/backup-storage.utils";
 import { formatBytes } from "../../utils/format-bytes.utils";
 import { getLogger } from "../../utils/log.utils";
-import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { SettingSection } from "../common/SettingSection";
 import { BackupPasswordField } from "./BackupPasswordField";
-import { settingGlyphProps } from "./setting-row-chassis";
 import {
   BackupDialogSection,
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
-import { BackupWarningAlert } from "./BackupWarningAlert";
 import { BackupDialogShell } from "./BackupDialogShell";
+import {
+  BackupCoverageList,
+  BackupFlowHeader,
+  BackupFooterHint,
+  BackupNotice,
+  BackupNoticeList,
+  BackupOperationStage,
+} from "./BackupFlow";
 import { useBackupProgress } from "./useBackupProgress";
-import { BackupProgress, type BackupProgressState } from "./BackupProgress";
+import type { BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
 import {
   BACKUP_MIN_PASSWORD_LENGTH,
@@ -50,6 +53,8 @@ type CreateBackupForm = {
   password: string;
   confirmation: string;
 };
+
+type CreateBackupStep = "destination" | "password";
 
 const INITIAL_CREATE_FORM: CreateBackupForm = {
   destination: null,
@@ -71,6 +76,7 @@ const useCreateBackupDialog = (open: boolean) => {
   } = form;
   const updateForm = (patch: Partial<CreateBackupForm>) =>
     setForm((current) => ({ ...current, ...patch }));
+  const [step, setStep] = useState<CreateBackupStep>("destination");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BackupProgressState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -84,6 +90,7 @@ const useCreateBackupDialog = (open: boolean) => {
       return;
     }
     setForm({ ...INITIAL_CREATE_FORM });
+    setStep("destination");
     setBusy(false);
     setProgress(null);
     setErrorMessage(null);
@@ -101,6 +108,7 @@ const useCreateBackupDialog = (open: boolean) => {
   const reset = () => {
     if (busyRef.current) return;
     setForm({ ...INITIAL_CREATE_FORM });
+    setStep("destination");
     setResult(null);
     setErrorMessage(null);
     setCancelled(false);
@@ -134,6 +142,7 @@ const useCreateBackupDialog = (open: boolean) => {
     Array.from(password).length >= BACKUP_MIN_PASSWORD_LENGTH;
   const passwordsMatch = password === confirmation;
   const showMismatch = confirmation.length > 0 && !passwordsMatch;
+  const canContinue = !busy && destination !== null;
   const canCreate =
     !busy && destination !== null && passwordLongEnough && passwordsMatch;
 
@@ -143,7 +152,7 @@ const useCreateBackupDialog = (open: boolean) => {
       setErrorMessage(
         intl.formatMessage({
           defaultMessage:
-            "mausVoice could not cancel the backup. It is still running.",
+            "mausVoice could not stop the backup. It is still running.",
         }),
       );
     }
@@ -186,6 +195,7 @@ const useCreateBackupDialog = (open: boolean) => {
 
   return {
     open,
+    step,
     destination,
     includeModels,
     password,
@@ -196,10 +206,20 @@ const useCreateBackupDialog = (open: boolean) => {
     result,
     cancelled,
     showMismatch,
+    canContinue,
     canCreate,
     setIncludeModels: (includeModels: boolean) => updateForm({ includeModels }),
     setPassword: (password: string) => updateForm({ password }),
     setConfirmation: (confirmation: string) => updateForm({ confirmation }),
+    goToPassword: () => {
+      if (destination === null) return;
+      setStep("password");
+      setErrorMessage(null);
+    },
+    goToDestination: () => {
+      setStep("destination");
+      setErrorMessage(null);
+    },
     close,
     reset,
     chooseDestination,
@@ -210,116 +230,206 @@ const useCreateBackupDialog = (open: boolean) => {
 
 type CreateBackupController = ReturnType<typeof useCreateBackupDialog>;
 
-const BackupSavedStatus = ({ children }: { children: ReactNode }) => {
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    headingRef.current?.focus();
-  }, []);
-
-  return (
-    <Typography
-      ref={headingRef}
-      variant="subtitle1"
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      tabIndex={-1}
-      sx={{ fontWeight: 700 }}
-    >
-      {children}
-    </Typography>
-  );
-};
-
-const CreateBackupResultView = ({ result }: { result: BackupCreateResult }) => {
+const CreateBackupResultView = ({
+  result,
+  headingRef,
+}: {
+  result: BackupCreateResult;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) => {
+  const intl = useIntl();
   const [revealFailed, setRevealFailed] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  const warnings = [...result.warnings];
+  if (
+    result.counts.missingRecordings > 0 &&
+    !warnings.some((warning) => /recording/i.test(warning))
+  ) {
+    warnings.push(
+      intl.formatMessage(
+        {
+          defaultMessage:
+            "{count, plural, one {# recording was already missing when this backup was made.} other {# recordings were already missing when this backup was made.}}",
+        },
+        { count: result.counts.missingRecordings },
+      ),
+    );
+  }
+
   return (
-    <Stack spacing={3}>
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
-        <Box
-          aria-hidden
-          sx={{
-            display: "flex",
-            flexShrink: 0,
-            mt: 0.25,
-            color: "success.main",
-          }}
+    <Stack spacing={2.5}>
+      <BackupNotice
+        tone="success"
+        title={<FormattedMessage defaultMessage="Backup ready" />}
+        titleRef={headingRef}
+      >
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
         >
-          <CircleCheck {...settingGlyphProps} />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <BackupSavedStatus>
-            <FormattedMessage defaultMessage="Backup saved" />
-          </BackupSavedStatus>
+          <FormattedMessage
+            defaultMessage="Saved to {path} ({size})."
+            values={{
+              path: result.path,
+              size: formatBytes(result.sizeBytes),
+            }}
+          />
+        </Typography>
+        <Button
+          variant="text"
+          size="small"
+          startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
+          disabled={revealing}
+          aria-busy={revealing || undefined}
+          onClick={() => {
+            if (revealing) return;
+            setRevealFailed(false);
+            setRevealing(true);
+            void revealItemInDir(result.path)
+              .catch((error) => {
+                getLogger().error("Failed to reveal the backup", error);
+                setRevealFailed(true);
+              })
+              .finally(() => setRevealing(false));
+          }}
+          sx={{ mt: 0.5, px: 0.5 }}
+        >
+          <FormattedMessage defaultMessage="Show in folder" />
+        </Button>
+        {revealFailed ? (
           <Typography
             variant="body2"
-            sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+            role="alert"
+            sx={{ color: "error.main", mt: 1 }}
           >
-            <FormattedMessage
-              defaultMessage="Saved to {path} ({size})."
-              values={{
-                path: result.path,
-                size: formatBytes(result.sizeBytes),
-              }}
-            />
+            <FormattedMessage defaultMessage="mausVoice could not open the folder. Open it yourself to find the file." />
           </Typography>
-          <Button
-            variant="text"
-            size="small"
-            startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
-            disabled={revealing}
-            aria-busy={revealing || undefined}
-            onClick={() => {
-              if (revealing) return;
-              setRevealFailed(false);
-              setRevealing(true);
-              void revealItemInDir(result.path)
-                .catch((error) => {
-                  getLogger().error("Failed to reveal the backup", error);
-                  setRevealFailed(true);
-                })
-                .finally(() => setRevealing(false));
-            }}
-            sx={{ mt: 0.5, px: 0.5 }}
-          >
-            <FormattedMessage defaultMessage="Show in folder" />
-          </Button>
-          {revealFailed ? (
-            <Alert severity="error" variant="outlined" sx={{ mt: 1 }}>
-              <FormattedMessage defaultMessage="Could not show the backup in its folder. Open the folder yourself to find the file." />
-            </Alert>
-          ) : null}
-        </Box>
-      </Stack>
-      <BackupDialogSection
-        title={<FormattedMessage defaultMessage="This backup contains" />}
-      >
-        <BackupSummary counts={result.counts} included={result.included} />
-      </BackupDialogSection>
+        ) : null}
+      </BackupNotice>
+      <BackupSummary
+        counts={result.counts}
+        included={result.included}
+        sizeBytes={result.sizeBytes}
+        showMissingRecordings={
+          !warnings.some((warning) => /recording/i.test(warning))
+        }
+      />
       {!result.included.frontend ? (
-        <BackupWarningAlert>
-          <FormattedMessage defaultMessage="This backup does not include browser preferences. Your database and files are still in the backup." />
-        </BackupWarningAlert>
+        <BackupNotice
+          tone="info"
+          title={
+            <FormattedMessage defaultMessage="Preferences were not included" />
+          }
+        >
+          <FormattedMessage defaultMessage="Your history and files are still in the backup. Restoring it keeps the preferences already on this computer." />
+        </BackupNotice>
       ) : null}
-      {result.warnings.length > 0 ? (
-        <BackupWarningAlert>
-          <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 2 }}>
-            {result.warnings.map((warning, index) => (
-              <li key={`${index}-${warning}`}>{warning}</li>
-            ))}
-          </Stack>
-        </BackupWarningAlert>
+      {warnings.length > 0 ? (
+        <BackupNotice
+          tone="warning"
+          title={
+            <FormattedMessage defaultMessage="Some items need attention" />
+          }
+        >
+          <BackupNoticeList items={warnings} />
+        </BackupNotice>
       ) : null}
     </Stack>
   );
 };
 
-const CreateBackupBody = ({
+const CreateBackupDestinationStep = ({
   controller,
+  headingRef,
 }: {
   controller: CreateBackupController;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) => {
+  const intl = useIntl();
+  const { destination, includeModels, busy } = controller;
+  return (
+    <>
+      <BackupFlowHeader
+        title={<FormattedMessage defaultMessage="Choose where it goes" />}
+        description={
+          <FormattedMessage defaultMessage="One encrypted file with everything mausVoice stores for you on this computer." />
+        }
+        headingRef={headingRef}
+      />
+      <BackupFileField
+        label={intl.formatMessage({ defaultMessage: "Save to" })}
+        placeholder={intl.formatMessage({
+          defaultMessage: "Choose a folder and file name",
+        })}
+        value={destination ?? ""}
+        chooseLabel={<FormattedMessage defaultMessage="Choose" />}
+        onChoose={() => void controller.chooseDestination()}
+        disabled={busy}
+      />
+      <SettingSection
+        titleComponent="h3"
+        title={<FormattedMessage defaultMessage="Include downloaded models" />}
+        description={
+          <FormattedMessage defaultMessage="Adds several gigabytes. Without them, mausVoice downloads what it needs after restoring." />
+        }
+        action={
+          <Switch
+            checked={includeModels}
+            onChange={(event) =>
+              controller.setIncludeModels(event.target.checked)
+            }
+            disabled={busy}
+            slotProps={{
+              input: {
+                role: "switch",
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Include downloaded models",
+                }),
+              },
+            }}
+          />
+        }
+        sx={{ alignItems: "flex-start" }}
+      />
+      <BackupDialogSection
+        title={<FormattedMessage defaultMessage="What's included" />}
+      >
+        <BackupCoverageList
+          items={[
+            <FormattedMessage
+              key="history"
+              defaultMessage="History and recordings"
+            />,
+            <FormattedMessage
+              key="preferences"
+              defaultMessage="Preferences and writing styles"
+            />,
+            <FormattedMessage key="dictionary" defaultMessage="Dictionary" />,
+            <FormattedMessage
+              key="credentials"
+              defaultMessage="Stored API keys"
+            />,
+            ...(includeModels
+              ? [
+                  <FormattedMessage
+                    key="models"
+                    defaultMessage="Downloaded models"
+                  />,
+                ]
+              : []),
+          ]}
+        />
+      </BackupDialogSection>
+    </>
+  );
+};
+
+const CreateBackupPasswordStep = ({
+  controller,
+  headingRef,
+}: {
+  controller: CreateBackupController;
+  headingRef: RefObject<HTMLHeadingElement | null>;
 }) => {
   const intl = useIntl();
   const {
@@ -327,137 +437,150 @@ const CreateBackupBody = ({
     includeModels,
     password,
     confirmation,
-    busy,
-    progress,
-    errorMessage,
-    result,
-    cancelled,
     showMismatch,
+    busy,
   } = controller;
-  const locked = busy;
+  return (
+    <>
+      <BackupFlowHeader
+        title={<FormattedMessage defaultMessage="Protect the file" />}
+        description={
+          <FormattedMessage defaultMessage="This password is the only way to open the backup. Store it somewhere safe." />
+        }
+        headingRef={headingRef}
+      />
+      <Stack spacing={1.5}>
+        <BackupPasswordField
+          value={password}
+          onChange={controller.setPassword}
+          disabled={busy}
+          autoComplete="new-password"
+          helperText={intl.formatMessage(
+            { defaultMessage: "At least {count} characters." },
+            { count: BACKUP_MIN_PASSWORD_LENGTH },
+          )}
+        />
+        <BackupPasswordField
+          value={confirmation}
+          onChange={controller.setConfirmation}
+          disabled={busy}
+          autoComplete="new-password"
+          label={intl.formatMessage({ defaultMessage: "Confirm password" })}
+          helperText={
+            showMismatch
+              ? intl.formatMessage({
+                  defaultMessage: "The passwords do not match.",
+                })
+              : undefined
+          }
+          error={showMismatch}
+        />
+        <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
+          <FormattedMessage defaultMessage="mausVoice cannot recover this password. Without it, the backup cannot be opened." />
+        </BackupInlineNote>
+      </Stack>
+      <BackupDialogSection
+        title={<FormattedMessage defaultMessage="Saving to" />}
+      >
+        <Stack spacing={0.5}>
+          <Typography
+            variant="body2"
+            sx={{ overflowWrap: "anywhere", fontWeight: 600 }}
+          >
+            {destination}
+          </Typography>
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            {includeModels ? (
+              <FormattedMessage defaultMessage="Downloaded models included." />
+            ) : (
+              <FormattedMessage defaultMessage="Downloaded models not included." />
+            )}
+          </Typography>
+        </Stack>
+      </BackupDialogSection>
+    </>
+  );
+};
 
-  if (result) {
+const CreateBackupOperationView = ({
+  controller,
+  headingRef,
+}: {
+  controller: CreateBackupController;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) => (
+  <DialogContent dividers>
+    <Stack spacing={3}>
+      <BackupOperationStage
+        title={<FormattedMessage defaultMessage="Saving your backup" />}
+        description={
+          <FormattedMessage defaultMessage="mausVoice is packing your data into one encrypted file. Keep the app open." />
+        }
+        state={controller.progress}
+        headingRef={headingRef}
+      />
+      {controller.errorMessage ? (
+        <BackupNotice tone="error">{controller.errorMessage}</BackupNotice>
+      ) : null}
+    </Stack>
+  </DialogContent>
+);
+
+const CreateBackupBody = ({
+  controller,
+  headingRef,
+  operationHeadingRef,
+  resultHeadingRef,
+}: {
+  controller: CreateBackupController;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  operationHeadingRef: RefObject<HTMLHeadingElement | null>;
+  resultHeadingRef: RefObject<HTMLHeadingElement | null>;
+}) => {
+  if (controller.result) {
     return (
       <DialogContent dividers>
-        <CreateBackupResultView result={result} />
+        <CreateBackupResultView
+          result={controller.result}
+          headingRef={resultHeadingRef}
+        />
       </DialogContent>
+    );
+  }
+
+  if (controller.busy) {
+    return (
+      <CreateBackupOperationView
+        controller={controller}
+        headingRef={operationHeadingRef}
+      />
     );
   }
 
   return (
     <DialogContent dividers>
       <Stack spacing={3} sx={{ pt: 0.5 }}>
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="The backup is one encrypted file. Move it to another computer and restore it there to bring your history, recordings, preferences, dictionary, writing styles and stored API keys with you." />
-        </Typography>
-        <BackupFileField
-          label={intl.formatMessage({ defaultMessage: "Save to" })}
-          placeholder={intl.formatMessage({
-            defaultMessage: "Choose a folder and file name",
-          })}
-          value={destination ?? ""}
-          chooseLabel={<FormattedMessage defaultMessage="Choose" />}
-          onChoose={() => void controller.chooseDestination()}
-          disabled={locked}
-        />
-        <BackupDialogSection
-          title={<FormattedMessage defaultMessage="Password" />}
-        >
-          <BackupPasswordField
-            value={password}
-            onChange={controller.setPassword}
-            disabled={locked}
-            autoComplete="new-password"
-            helperText={intl.formatMessage(
-              { defaultMessage: "At least {count} characters." },
-              { count: BACKUP_MIN_PASSWORD_LENGTH },
-            )}
+        {controller.step === "destination" ? (
+          <CreateBackupDestinationStep
+            controller={controller}
+            headingRef={headingRef}
           />
-          <BackupPasswordField
-            value={confirmation}
-            onChange={controller.setConfirmation}
-            disabled={locked}
-            autoComplete="new-password"
-            label={intl.formatMessage({ defaultMessage: "Confirm password" })}
-            helperText={
-              showMismatch
-                ? intl.formatMessage({
-                    defaultMessage: "The passwords do not match.",
-                  })
-                : undefined
-            }
-            error={showMismatch}
+        ) : (
+          <CreateBackupPasswordStep
+            controller={controller}
+            headingRef={headingRef}
           />
-          <BackupInlineNote icon={<LockKeyhole size={16} strokeWidth={1.9} />}>
-            <FormattedMessage defaultMessage="There is no way to recover this password. Without it, the backup cannot be opened." />
-          </BackupInlineNote>
-        </BackupDialogSection>
-        <BackupDialogSection
-          title={<FormattedMessage defaultMessage="Options" />}
-        >
-          <SettingSection
-            titleComponent="h4"
-            title={
-              <FormattedMessage defaultMessage="Include downloaded models" />
-            }
-            description={
-              <FormattedMessage defaultMessage="Models can be several gigabytes. Leaving them out keeps the backup small. mausVoice downloads them again after restoring." />
-            }
-            action={
-              <Switch
-                checked={includeModels}
-                onChange={(event) =>
-                  controller.setIncludeModels(event.target.checked)
-                }
-                disabled={locked}
-                slotProps={{
-                  input: {
-                    role: "switch",
-                    "aria-label": intl.formatMessage({
-                      defaultMessage: "Include downloaded models",
-                    }),
-                  },
-                }}
-              />
-            }
-            sx={{ alignItems: "flex-start" }}
-          />
-        </BackupDialogSection>
-        {progress ? <BackupProgress state={progress} /> : null}
-        {cancelled ? (
-          <Alert severity="info" variant="outlined">
-            <FormattedMessage defaultMessage="The backup was cancelled. No file was saved." />
-          </Alert>
+        )}
+        {controller.cancelled ? (
+          <BackupNotice tone="info">
+            <FormattedMessage defaultMessage="Backup cancelled. No file was saved." />
+          </BackupNotice>
         ) : null}
-        {errorMessage ? (
-          <Alert severity="error" variant="outlined">
-            {errorMessage}
-          </Alert>
+        {controller.errorMessage ? (
+          <BackupNotice tone="error">{controller.errorMessage}</BackupNotice>
         ) : null}
       </Stack>
     </DialogContent>
-  );
-};
-
-const dismissAction = (controller: CreateBackupController) => {
-  if (controller.result) {
-    return (
-      <Button onClick={controller.reset}>
-        <FormattedMessage defaultMessage="Create another" />
-      </Button>
-    );
-  }
-  if (controller.busy) {
-    return (
-      <Button onClick={() => void controller.cancel()}>
-        <FormattedMessage defaultMessage="Cancel backup" />
-      </Button>
-    );
-  }
-  return (
-    <Button onClick={controller.close}>
-      <FormattedMessage defaultMessage="Cancel" />
-    </Button>
   );
 };
 
@@ -467,34 +590,70 @@ const CreateBackupActions = ({
   controller: CreateBackupController;
 }) => {
   const intl = useIntl();
+  const hint = (() => {
+    if (controller.result) return null;
+    if (controller.busy) {
+      return intl.formatMessage({
+        defaultMessage: "No file is saved if you stop.",
+      });
+    }
+    if (controller.step === "destination") {
+      return controller.destination
+        ? intl.formatMessage({
+            defaultMessage: "Next, protect the file with a password.",
+          })
+        : intl.formatMessage({
+            defaultMessage: "Choose where to save the file.",
+          });
+    }
+    return null;
+  })();
 
   return (
-    <DialogActions>
-      {dismissAction(controller)}
-      {controller.result ? (
-        <Button variant="contained" onClick={controller.close}>
-          <FormattedMessage defaultMessage="Done" />
-        </Button>
-      ) : (
-        <Button
-          variant="contained"
-          onClick={() => void controller.create()}
-          disabled={!controller.canCreate}
-          aria-busy={controller.busy || undefined}
-        >
-          {controller.busy ? (
-            <BusyButtonLabel
-              label={intl.formatMessage({
-                defaultMessage: "Creating backup",
-              })}
+    <DialogActions sx={{ justifyContent: "space-between", gap: 2 }}>
+      <BackupFooterHint>{hint}</BackupFooterHint>
+      <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+        {controller.result ? (
+          <>
+            <Button onClick={controller.reset}>
+              <FormattedMessage defaultMessage="Create another" />
+            </Button>
+            <Button variant="contained" onClick={controller.close}>
+              <FormattedMessage defaultMessage="Done" />
+            </Button>
+          </>
+        ) : controller.busy ? (
+          <Button onClick={() => void controller.cancel()}>
+            <FormattedMessage defaultMessage="Stop backup" />
+          </Button>
+        ) : controller.step === "destination" ? (
+          <>
+            <Button onClick={controller.close}>
+              <FormattedMessage defaultMessage="Cancel" />
+            </Button>
+            <Button
+              variant="contained"
+              onClick={controller.goToPassword}
+              disabled={!controller.canContinue}
+            >
+              <FormattedMessage defaultMessage="Continue" />
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={controller.goToDestination}>
+              <FormattedMessage defaultMessage="Back" />
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => void controller.create()}
+              disabled={!controller.canCreate}
             >
               <FormattedMessage defaultMessage="Create backup" />
-            </BusyButtonLabel>
-          ) : (
-            <FormattedMessage defaultMessage="Create backup" />
-          )}
-        </Button>
-      )}
+            </Button>
+          </>
+        )}
+      </Stack>
     </DialogActions>
   );
 };
@@ -505,8 +664,19 @@ const CreateBackupActions = ({
  * where the file goes, whether large models travel with it, and the password.
  */
 export const CreateBackupDialog = () => {
+  const intl = useIntl();
   const open = useAppStore((state) => state.settings.createBackupDialogOpen);
   const controller = useCreateBackupDialog(open);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const operationHeadingRef = useRef<HTMLHeadingElement>(null);
+  const resultHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    if (controller.result) resultHeadingRef.current?.focus();
+    else if (controller.busy) operationHeadingRef.current?.focus();
+    else headingRef.current?.focus();
+  }, [open, controller.busy, controller.result, controller.step]);
 
   return (
     <BackupDialogShell
@@ -514,8 +684,24 @@ export const CreateBackupDialog = () => {
       onClose={controller.close}
       closeDisabled={controller.busy}
       title={<FormattedMessage defaultMessage="Create a backup" />}
+      steps={
+        controller.result || controller.busy
+          ? undefined
+          : {
+              labels: [
+                intl.formatMessage({ defaultMessage: "Where it goes" }),
+                intl.formatMessage({ defaultMessage: "Protect it" }),
+              ],
+              active: controller.step === "destination" ? 0 : 1,
+            }
+      }
     >
-      <CreateBackupBody controller={controller} />
+      <CreateBackupBody
+        controller={controller}
+        headingRef={headingRef}
+        operationHeadingRef={operationHeadingRef}
+        resultHeadingRef={resultHeadingRef}
+      />
       <CreateBackupActions controller={controller} />
     </BackupDialogShell>
   );

@@ -72,9 +72,9 @@ const chooseArchiveAndInspect = async () => {
     document.querySelector<HTMLInputElement>('input[type="password"]')!,
     "correct horse",
   );
-  await act(async () => button("Check backup")?.click());
+  await act(async () => button("Open backup")?.click());
   await vi.waitFor(() => {
-    expect(document.body.textContent).toContain("This backup contains");
+    expect(document.body.textContent).toContain("Review this backup");
   });
 };
 
@@ -83,7 +83,7 @@ const confirmRestore = async () => {
     ...document.querySelectorAll<HTMLInputElement>("input"),
   ].at(-1)!;
   await setInput(confirmation, "restore");
-  const restore = button("Restore this backup") as HTMLButtonElement;
+  const restore = button("Restore backup") as HTMLButtonElement;
   expect(restore.disabled).toBe(false);
   return restore;
 };
@@ -183,7 +183,7 @@ describe("RestoreBackupDialog", () => {
       ),
     ).toEqual(["History", "Library", "Setup"]);
 
-    const restore = button("Restore this backup") as HTMLButtonElement;
+    const restore = button("Restore backup") as HTMLButtonElement;
     expect(restore.disabled).toBe(true);
     await confirmRestore();
   });
@@ -213,7 +213,7 @@ describe("RestoreBackupDialog", () => {
     expect(document.body.textContent).toContain(
       "Restart mausVoice before restoring another backup.",
     );
-    expect((button("Check backup") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Open backup") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("returns to the file step with the password intact when the file changes", async () => {
@@ -230,13 +230,13 @@ describe("RestoreBackupDialog", () => {
     render();
     await chooseArchiveAndInspect();
 
-    await act(async () => button("Change file")?.click());
+    await act(async () => button("Back")?.click());
 
-    expect(document.body.textContent).toContain("Restoring will replace");
+    expect(document.body.textContent).toContain("Open a backup");
     expect(
       document.querySelector<HTMLInputElement>('input[type="password"]')?.value,
     ).toBe("correct horse");
-    expect((button("Check backup") as HTMLButtonElement).disabled).toBe(false);
+    expect((button("Open backup") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("keeps restore disabled when the archive has no database", async () => {
@@ -263,7 +263,7 @@ describe("RestoreBackupDialog", () => {
       ...document.querySelectorAll<HTMLInputElement>("input"),
     ].at(-1)!;
     await setInput(confirmation, "restore");
-    const restore = button("Restore this backup") as HTMLButtonElement;
+    const restore = button("Restore backup") as HTMLButtonElement;
     expect(restore.disabled).toBe(true);
   });
 
@@ -291,7 +291,7 @@ describe("RestoreBackupDialog", () => {
       ...document.querySelectorAll<HTMLInputElement>("input"),
     ].at(-1)!;
     await setInput(confirmation, "restore");
-    const restore = button("Restore this backup") as HTMLButtonElement;
+    const restore = button("Restore backup") as HTMLButtonElement;
     expect(restore.disabled).toBe(true);
   });
 
@@ -350,11 +350,11 @@ describe("RestoreBackupDialog", () => {
       document.querySelector<HTMLInputElement>('input[type="password"]')!,
       "correct horse",
     );
-    await act(async () => button("Check backup")?.click());
+    await act(async () => button("Open backup")?.click());
     await vi.waitFor(() => {
-      expect(button("Cancel operation")).toBeTruthy();
+      expect(button("Stop")).toBeTruthy();
     });
-    await act(async () => button("Cancel operation")?.click());
+    await act(async () => button("Stop")?.click());
     await act(async () => undefined);
 
     expect(document.body.textContent).not.toContain(
@@ -387,11 +387,11 @@ describe("RestoreBackupDialog", () => {
       document.querySelector<HTMLInputElement>('input[type="password"]')!,
       "correct horse",
     );
-    await act(async () => button("Check backup")?.click());
+    await act(async () => button("Open backup")?.click());
     await vi.waitFor(() => {
-      expect(button("Cancel operation")).toBeTruthy();
+      expect(button("Stop")).toBeTruthy();
     });
-    await act(async () => button("Cancel operation")?.click());
+    await act(async () => button("Stop")?.click());
     await act(async () => undefined);
 
     expect(document.body.textContent).not.toContain(

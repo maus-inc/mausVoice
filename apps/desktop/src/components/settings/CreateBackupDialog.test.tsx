@@ -81,6 +81,9 @@ const setInput = async (input: HTMLInputElement, value: string) => {
   });
 };
 
+const passwordInputs = () =>
+  document.querySelectorAll<HTMLInputElement>('input[type="password"]');
+
 describe("CreateBackupDialog", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -114,55 +117,24 @@ describe("CreateBackupDialog", () => {
     });
   };
 
-  it("bounds the password fields at the native code-point limit", async () => {
-    openDialog();
-    render();
-
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
-    expect(passwords).toHaveLength(2);
-    for (const input of passwords) {
-      expect(input.hasAttribute("maxlength")).toBe(false);
-      expect(input.required).toBe(true);
-    }
-    await setInput(passwords[0], "😀".repeat(1025));
-    expect(Array.from(passwords[0].value)).toHaveLength(1024);
-  });
-
-  it("requires a destination and matching passwords before creating", async () => {
-    mocks.invoke.mockImplementation((command: string) =>
-      command === "backup_pick_destination"
-        ? Promise.resolve({
-            path: "/tmp/profile.mvbackup",
-            replaceExisting: false,
-          })
-        : Promise.resolve(undefined),
-    );
-    openDialog();
-    render();
-
-    const create = button("Create backup") as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-
+  const chooseDestination = async () => {
     await act(async () => button("Choose")?.click());
     await vi.waitFor(() => {
       expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
         "/tmp/profile.mvbackup",
       );
     });
-    expect(create.disabled).toBe(true);
+  };
 
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
-    await setInput(passwords[0], "correct horse");
-    await setInput(passwords[1], "correct horse");
-    expect(create.disabled).toBe(false);
-    expect(getAppState().settings.createBackupDialogOpen).toBe(true);
-  });
+  const goToPasswordStep = async () => {
+    await chooseDestination();
+    await act(async () => button("Continue")?.click());
+    await vi.waitFor(() => {
+      expect(passwordInputs()).toHaveLength(2);
+    });
+  };
 
-  it("passes the models choice to the create command", async () => {
+  const mockDestination = () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_destination") {
         return Promise.resolve({
@@ -175,25 +147,61 @@ describe("CreateBackupDialog", () => {
       }
       return Promise.resolve(undefined);
     });
+  };
+
+  it("bounds the password fields at the native code-point limit", async () => {
+    mockDestination();
+    openDialog();
+    render();
+    await goToPasswordStep();
+
+    const passwords = passwordInputs();
+    for (const input of passwords) {
+      expect(input.hasAttribute("maxlength")).toBe(false);
+      expect(input.required).toBe(true);
+    }
+    await setInput(passwords[0], "😀".repeat(1025));
+    expect(Array.from(passwords[0].value)).toHaveLength(1024);
+  });
+
+  it("requires a destination and matching passwords before creating", async () => {
+    mockDestination();
     openDialog();
     render();
 
-    await act(async () => button("Choose")?.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
-        "/tmp/profile.mvbackup",
-      );
-    });
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
+    const continueButton = button("Continue") as HTMLButtonElement;
+    expect(continueButton.disabled).toBe(true);
+
+    await chooseDestination();
+    expect(continueButton.disabled).toBe(false);
+
+    await act(async () => continueButton.click());
+    await vi.waitFor(() => expect(passwordInputs()).toHaveLength(2));
+
+    const create = button("Create backup") as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+
+    const passwords = passwordInputs();
     await setInput(passwords[0], "correct horse");
     await setInput(passwords[1], "correct horse");
+    expect(create.disabled).toBe(false);
+    expect(getAppState().settings.createBackupDialogOpen).toBe(true);
+  });
+
+  it("passes the models choice to the create command", async () => {
+    mockDestination();
+    openDialog();
+    render();
 
     const models = document.querySelector<HTMLInputElement>('[role="switch"]');
     expect(models?.checked).toBe(true);
     await act(async () => models?.click());
     expect(models?.checked).toBe(false);
+
+    await goToPasswordStep();
+    const passwords = passwordInputs();
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
 
     await act(async () => button("Create backup")?.click());
 
@@ -219,16 +227,8 @@ describe("CreateBackupDialog", () => {
     });
     openDialog();
     render();
-
-    await act(async () => button("Choose")?.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
-        "/tmp/profile.mvbackup",
-      );
-    });
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
+    await goToPasswordStep();
+    const passwords = passwordInputs();
     await setInput(passwords[0], "correct horse");
     await setInput(passwords[1], "correct horse");
     await act(async () => button("Create backup")?.click());
@@ -258,75 +258,44 @@ describe("CreateBackupDialog", () => {
     });
     openDialog();
     render();
-
-    await act(async () => button("Choose")?.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
-        "/tmp/profile.mvbackup",
-      );
-    });
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
+    await goToPasswordStep();
+    const passwords = passwordInputs();
     await setInput(passwords[0], "correct horse");
     await setInput(passwords[1], "correct horse");
     await act(async () => button("Create backup")?.click());
     await vi.waitFor(() => {
-      expect(button("Cancel backup")).toBeTruthy();
+      expect(button("Stop backup")).toBeTruthy();
     });
-    await act(async () => button("Cancel backup")?.click());
+    await act(async () => button("Stop backup")?.click());
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain(
-        "mausVoice could not cancel the backup. It is still running.",
+        "mausVoice could not stop the backup. It is still running.",
       );
     });
   });
 
   it("shows the saved path and clears the password after a successful create", async () => {
-    mocks.invoke.mockImplementation((command: string) => {
-      if (command === "backup_pick_destination") {
-        return Promise.resolve({
-          path: "/tmp/profile.mvbackup",
-          replaceExisting: false,
-        });
-      }
-      if (command === "backup_create") {
-        return Promise.resolve(createdResult);
-      }
-      return Promise.resolve(undefined);
-    });
+    mockDestination();
     openDialog();
     render();
-
-    await act(async () => button("Choose")?.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
-        "/tmp/profile.mvbackup",
-      );
-    });
-    const passwords = document.querySelectorAll<HTMLInputElement>(
-      'input[type="password"]',
-    );
+    await goToPasswordStep();
+    const passwords = passwordInputs();
     await setInput(passwords[0], "correct horse");
     await setInput(passwords[1], "correct horse");
     await act(async () => button("Create backup")?.click());
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Backup saved");
+      expect(document.body.textContent).toContain("Backup ready");
       expect(document.body.textContent).toContain("/tmp/profile.mvbackup");
     });
     const status = document.querySelector('[role="status"]');
-    expect(status?.textContent).toContain("Backup saved");
-    expect(document.activeElement).toBe(status);
-    expect(
-      document.querySelectorAll<HTMLInputElement>('input[type="password"]'),
-    ).toHaveLength(0);
+    expect(status?.textContent).toContain("Backup ready");
+    expect(document.activeElement?.textContent).toContain("Backup ready");
+    expect(passwordInputs()).toHaveLength(0);
 
     await act(async () => button("Create another")?.click());
-    expect(
-      document.querySelectorAll<HTMLInputElement>('input[type="password"]'),
-    ).toHaveLength(2);
+    expect(passwordInputs()).toHaveLength(0);
     expect(
       document.querySelector<HTMLInputElement>("input[readonly]")?.value,
     ).toBe("");

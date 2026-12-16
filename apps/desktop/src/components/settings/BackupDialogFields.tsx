@@ -45,11 +45,9 @@ export const BackupFileField = ({
 );
 
 /**
- * A titled group inside a backup dialog.
- *
- * The dialog is one task with three decisions, so each decision gets a heading
- * and the fields that answer it. Without the headings the file picker, the
- * options and the password read as one undifferentiated form.
+ * A labelled group inside a backup dialog. The label is small and quiet so the
+ * step heading stays the only title in the body; the group names the decision
+ * without competing with it.
  */
 export const BackupDialogSection = ({
   title,
@@ -60,9 +58,13 @@ export const BackupDialogSection = ({
   description?: ReactNode;
   children: ReactNode;
 }) => (
-  <Stack spacing={1.5}>
+  <Stack spacing={1.25}>
     <Box>
-      <Typography variant="subtitle2" component="h3" sx={{ fontWeight: 700 }}>
+      <Typography
+        variant="labelSmall"
+        component="h3"
+        sx={{ display: "block", color: "text.secondary", fontWeight: 600 }}
+      >
         {title}
       </Typography>
       {description ? (
