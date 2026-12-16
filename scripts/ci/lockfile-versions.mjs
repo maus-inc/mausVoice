@@ -102,8 +102,53 @@ export function selectorOf(key) {
   return key.length > name.length ? key.slice(name.length + 1) : "*";
 }
 
+function splitVersion(v) {
+  const noBuild = v.split("+")[0];
+  const i = noBuild.indexOf("-");
+  return i === -1 ? [noBuild, ""] : [noBuild.slice(0, i), noBuild.slice(i + 1)];
+}
+
+function compareNumeric(x, y) {
+  const xs = x.replace(/^0+(?=\d)/, "");
+  const ys = y.replace(/^0+(?=\d)/, "");
+  if (xs.length !== ys.length) return xs.length - ys.length;
+  if (xs === ys) return 0;
+  return xs < ys ? -1 : 1;
+}
+
+function compareIdentifier(x, y) {
+  const xn = /^\d+$/.test(x);
+  const yn = /^\d+$/.test(y);
+  if (xn && yn) return compareNumeric(x, y);
+  if (xn !== yn) return xn ? -1 : 1;
+  if (x === y) return 0;
+  return x < y ? -1 : 1;
+}
+
+function comparePrerelease(aPre, bPre) {
+  if (aPre === bPre) return 0;
+  if (aPre === "") return 1;
+  if (bPre === "") return -1;
+  const ai = aPre.split(".");
+  const bi = bPre.split(".");
+  for (let k = 0; k < Math.max(ai.length, bi.length); k += 1) {
+    if (k >= ai.length) return -1;
+    if (k >= bi.length) return 1;
+    const d = compareIdentifier(ai[k], bi[k]);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function compareSemver(a, b) {
+  const [aCore, aPre] = splitVersion(a);
+  const [bCore, bPre] = splitVersion(b);
+  const core = cmp(parseVer(aCore), parseVer(bCore));
+  return core !== 0 ? core : comparePrerelease(aPre, bPre);
+}
+
 function maxVersion(versions) {
-  return [...versions].sort((a, b) => cmp(parseVer(a), parseVer(b))).at(-1);
+  return [...versions].sort(compareSemver).at(-1);
 }
 
 function inertReason(key, target, lock) {
@@ -135,7 +180,9 @@ function carriesAdvisory(name, version, advisories) {
 }
 
 function isDowngrade(baseMax, headMax) {
-  return Boolean(baseMax) && Boolean(headMax) && headMax < baseMax;
+  return (
+    Boolean(baseMax) && Boolean(headMax) && compareSemver(headMax, baseMax) < 0
+  );
 }
 
 // One message when `name` moved to a lower version an advisory still covers.
