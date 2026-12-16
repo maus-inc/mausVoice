@@ -1,0 +1,440 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, before, describe, it } from "node:test";
+
+import {
+  applySuppressions,
+  collectCrates,
+  compareFindings,
+  discoverLockfiles,
+  OsvUnreachable,
+  parseCargoLock,
+  queryOsv,
+} from "./check-rust-advisories.mjs";
+
+const script = fileURLToPath(
+  new URL("./check-rust-advisories.mjs", import.meta.url),
+);
+
+const LOCK = `version = 4
+
+[[package]]
+name = "serde"
+version = "1.0.210"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0000"
+dependencies = [
+ "serde_derive",
+]
+
+[[package]]
+name = "mausvoice"
+version = "0.1.6"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "vendored"
+version = "0.1.0"
+source = "git+https://github.com/example/vendored?rev=abc#abc"
+
+[metadata]
+checksum serde 1.0.210 (registry+https://github.com/rust-lang/crates.io-index) = "1111"
+`;
+
+function fixture(files) {
+  const root = mkdtempSync(join(tmpdir(), "rust-advisories-"));
+  for (const [rel, contents] of Object.entries(files)) {
+    const full = join(root, rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, contents);
+  }
+  return root;
+}
+
+// The CLI tests run a local OSV stand-in inside this process, so the child has
+// to be spawned asynchronously. `spawnSync` blocks the event loop and the server
+// could never answer the request it is waiting for, which reads as a scanner
+// that hung rather than a test that deadlocked itself.
+function run(args, env = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, ...args], {
+      env: { ...process.env, ...env },
+    });
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.on("close", (code) => resolve({ code, out }));
+  });
+}
+
+describe("parseCargoLock", () => {
+  it("reads every package and stops before [metadata]", () => {
+    const packages = parseCargoLock(LOCK);
+    assert.deepEqual(
+      packages.map((pkg) => `${pkg.name}@${pkg.version}`),
+      ["serde@1.0.210", "mausvoice@0.1.6", "vendored@0.1.0"],
+    );
+    assert.equal(
+      packages[0].source,
+      "registry+https://github.com/rust-lang/crates.io-index",
+    );
+    assert.equal(packages[1].source, null);
+  });
+
+  it("does not read a metadata checksum as a package source", () => {
+    const packages = parseCargoLock(LOCK);
+    assert.ok(
+      !packages.some((pkg) => pkg.source?.startsWith("checksum")),
+      "the [metadata] table must not be attached to the last package",
+    );
+  });
+});
+
+describe("discoverLockfiles", () => {
+  it("finds nested lockfiles and skips build and dependency trees", () => {
+    const root = fixture({
+      "Cargo.lock": LOCK,
+      "apps/desktop/src-tauri/Cargo.lock": LOCK,
+      "node_modules/pkg/Cargo.lock": LOCK,
+      "target/debug/Cargo.lock": LOCK,
+    });
+    try {
+      assert.deepEqual(
+        discoverLockfiles(root).map((file) =>
+          file
+            .slice(root.length + 1)
+            .split("\\")
+            .join("/"),
+        ),
+        ["Cargo.lock", "apps/desktop/src-tauri/Cargo.lock"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("collectCrates", () => {
+  it("deduplicates across lockfiles and separates non-registry packages", () => {
+    const { crates, unscanned } = collectCrates([
+      { file: "a/Cargo.lock", packages: parseCargoLock(LOCK) },
+      { file: "b/Cargo.lock", packages: parseCargoLock(LOCK) },
+    ]);
+    assert.deepEqual(
+      crates.map((crate) => crate.key),
+      ["serde@1.0.210"],
+    );
+    assert.deepEqual(crates[0].files, ["a/Cargo.lock", "b/Cargo.lock"]);
+    assert.deepEqual(
+      unscanned.map((entry) => entry.key),
+      ["mausvoice@0.1.6", "vendored@0.1.0"],
+    );
+  });
+});
+
+describe("queryOsv", () => {
+  const crates = [
+    { key: "a@1", name: "a", version: "1.0.0" },
+    { key: "b@2", name: "b", version: "2.0.0" },
+  ];
+
+  it("maps advisories back to the crate that asked", async () => {
+    const seen = [];
+    const fetchImpl = async (url, options) => {
+      seen.push(JSON.parse(options.body));
+      return {
+        ok: true,
+        json: async () => ({
+          results: [{ vulns: [{ id: "RUSTSEC-1", summary: "bad" }] }, {}],
+        }),
+      };
+    };
+    const findings = await queryOsv(crates, { fetchImpl });
+    assert.deepEqual(seen[0].queries, [
+      { package: { name: "a", ecosystem: "crates.io" }, version: "1.0.0" },
+      { package: { name: "b", ecosystem: "crates.io" }, version: "2.0.0" },
+    ]);
+    assert.deepEqual(findings, [
+      { name: "a", version: "1.0.0", id: "RUSTSEC-1", summary: "bad" },
+    ]);
+  });
+
+  it("fails closed when the request throws", async () => {
+    await assert.rejects(
+      queryOsv(crates, {
+        fetchImpl: async () => {
+          throw new Error("ECONNREFUSED");
+        },
+      }),
+      OsvUnreachable,
+    );
+  });
+
+  it("fails closed on a non-OK response", async () => {
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl: async () => ({ ok: false, status: 503 }) }),
+      /HTTP 503/,
+    );
+  });
+
+  it("fails closed when the answer covers fewer queries than were sent", async () => {
+    await assert.rejects(
+      queryOsv(crates, {
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({ results: [{}] }),
+        }),
+      }),
+      /answered 1 of 2/,
+    );
+  });
+});
+
+describe("applySuppressions", () => {
+  const today = new Date("2026-12-16T00:00:00Z");
+  const findings = [{ name: "serde", version: "1.0.0", id: "RUSTSEC-1" }];
+  const entry = {
+    id: "RUSTSEC-1",
+    package: "serde",
+    reason: "the vulnerable function is not compiled in",
+    expires: "2027-01-01",
+  };
+
+  it("keeps an unmatched finding open", () => {
+    const result = applySuppressions(findings, [], today);
+    assert.equal(result.open.length, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  it("suppresses a matching finding", () => {
+    const result = applySuppressions(findings, [entry], today);
+    assert.deepEqual(result.open, []);
+    assert.equal(result.suppressed.length, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  it("fails an expired suppression instead of honouring it", () => {
+    const result = applySuppressions(
+      findings,
+      [{ ...entry, expires: "2026-12-15" }],
+      today,
+    );
+    assert.equal(result.open.length, 1);
+    assert.match(result.errors[0], /expired on 2026-12-15/);
+  });
+
+  it("fails a suppression with no reason or a bad date", () => {
+    const result = applySuppressions(
+      findings,
+      [
+        { ...entry, reason: "  " },
+        { ...entry, id: "RUSTSEC-2", expires: "next year" },
+      ],
+      today,
+    );
+    assert.equal(result.errors.length, 2);
+  });
+
+  it("fails a suppression that matches nothing", () => {
+    const result = applySuppressions(
+      [],
+      [{ ...entry, id: "RUSTSEC-9" }],
+      today,
+    );
+    assert.match(result.errors[0], /matches no finding/);
+  });
+});
+
+describe("compareFindings", () => {
+  const finding = (name, id) => ({ name, version: "1.0.0", id });
+  it("splits introduced, inherited and fixed advisories", () => {
+    const head = [finding("serde", "RUSTSEC-1"), finding("tokio", "RUSTSEC-2")];
+    const base = [finding("serde", "RUSTSEC-1"), finding("zip", "RUSTSEC-3")];
+    const compared = compareFindings(head, base);
+    assert.deepEqual(
+      compared.introduced.map((f) => f.name),
+      ["tokio"],
+    );
+    assert.deepEqual(
+      compared.inherited.map((f) => f.name),
+      ["serde"],
+    );
+    assert.deepEqual(
+      compared.fixed.map((f) => f.name),
+      ["zip"],
+    );
+  });
+});
+
+describe("command line", () => {
+  let server;
+  let endpoint;
+  let response;
+  let root;
+
+  before(async () => {
+    server = createServer((request, reply) => {
+      let body = "";
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const parsed = JSON.parse(body);
+        const payload = response.build
+          ? response.build(parsed)
+          : JSON.parse(response.json);
+        reply.writeHead(response.status, {
+          "content-type": "application/json",
+        });
+        reply.end(JSON.stringify(payload));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    endpoint = `http://127.0.0.1:${server.address().port}/v1/querybatch`;
+    root = fixture({ "Cargo.lock": LOCK });
+  });
+
+  after(() => {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const respond = (status, payload) => {
+    response = { status, json: JSON.stringify(payload), build: null };
+  };
+
+  // Every query for one of `advised` comes back with the advisory, so a compare
+  // run can differ by package rather than by request.
+  const respondAdvising = (advised) => {
+    response = {
+      status: 200,
+      json: null,
+      build: (body) => ({
+        results: body.queries.map((query) =>
+          advised.has(query.package.name)
+            ? {
+                vulns: [{ id: "RUSTSEC-2024-0001", summary: "use after free" }],
+              }
+            : {},
+        ),
+      }),
+    };
+  };
+
+  it("fails with the finding when OSV reports an advisory", async () => {
+    respondAdvising(new Set(["serde"]));
+    const result = await run(["--root", root], { OSV_ENDPOINT: endpoint });
+    assert.equal(result.code, 1);
+    assert.match(result.out, /serde@1\.0\.210 RUSTSEC-2024-0001/);
+    assert.match(result.out, /non-registry package/);
+  });
+
+  it("reports the inventory without failing in report mode", async () => {
+    respondAdvising(new Set(["serde"]));
+    const result = await run(["--root", root, "--report"], {
+      OSV_ENDPOINT: endpoint,
+    });
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /full inventory/);
+    assert.match(result.out, /::warning title=Rust advisory::serde@1\.0\.210/);
+  });
+
+  it("fails only on an advisory the base does not already carry", async () => {
+    const base = fixture({
+      "Cargo.lock": `version = 4
+
+[[package]]
+name = "other"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`,
+    });
+    try {
+      respondAdvising(new Set(["serde"]));
+      const result = await run(["--root", root, "--base", base], {
+        OSV_ENDPOINT: endpoint,
+      });
+      assert.equal(result.code, 1, result.out);
+      assert.match(result.out, /this change introduces/);
+      assert.match(result.out, /serde@1\.0\.210/);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the base already carries the advisory", async () => {
+    const base = fixture({ "Cargo.lock": LOCK });
+    try {
+      respondAdvising(new Set(["serde"]));
+      const result = await run(["--root", root, "--base", base], {
+        OSV_ENDPOINT: endpoint,
+      });
+      assert.equal(result.code, 0, result.out);
+      assert.match(result.out, /0 introduced/);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when a reviewed suppression covers the finding", async () => {
+    respondAdvising(new Set(["serde"]));
+    const suppressions = join(root, "suppressions.json");
+    writeFileSync(
+      suppressions,
+      JSON.stringify({
+        suppressions: [
+          {
+            id: "RUSTSEC-2024-0001",
+            package: "serde",
+            reason: "not reachable from the shipped code",
+            expires: "2099-01-01",
+          },
+        ],
+      }),
+    );
+    const result = await run(["--root", root, "--suppressions", suppressions], {
+      OSV_ENDPOINT: endpoint,
+    });
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /suppressed by a reviewed exception/);
+  });
+
+  it("exits 3 when OSV cannot answer", async () => {
+    respond(500, {});
+    const result = await run(["--root", root], { OSV_ENDPOINT: endpoint });
+    assert.equal(result.code, 3);
+    assert.match(result.out, /the scan did not run/);
+  });
+
+  it("exits 2 when there is no lockfile to scan", async () => {
+    const empty = fixture({ "README.md": "no lockfile here" });
+    try {
+      const result = await run(["--root", empty], { OSV_ENDPOINT: endpoint });
+      assert.equal(result.code, 2);
+      assert.match(result.out, /no Cargo\.lock/);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  it("exits 2 when the suppression file is not JSON", async () => {
+    const suppressions = join(root, "broken.json");
+    writeFileSync(suppressions, "not json");
+    const result = await run(["--root", root, "--suppressions", suppressions], {
+      OSV_ENDPOINT: endpoint,
+    });
+    assert.equal(result.code, 2);
+    assert.match(result.out, /not valid JSON/);
+  });
+});
