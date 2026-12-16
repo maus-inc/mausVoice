@@ -7,7 +7,13 @@ import {
   Typography,
 } from "@mui/material";
 import { FolderOpen, LockKeyhole } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type MutableRefObject,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackupCreateResult } from "@maus-inc/desktop-native-apis";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -62,6 +68,117 @@ const INITIAL_CREATE_FORM: CreateBackupForm = {
   includeModels: true,
   password: "",
   confirmation: "",
+};
+
+type PickDestinationDeps = {
+  pickingRef: MutableRefObject<boolean>;
+  setPicking: (picking: boolean) => void;
+  onChosen: (chosen: { path: string; replaceExisting: boolean }) => void;
+  onError: (message: string) => void;
+  pickerErrorMessage: () => string;
+};
+
+const pickBackupDestination = async ({
+  pickingRef,
+  setPicking,
+  onChosen,
+  onError,
+  pickerErrorMessage,
+}: PickDestinationDeps) => {
+  if (pickingRef.current) return;
+  pickingRef.current = true;
+  setPicking(true);
+  try {
+    const chosen = await getBackupRepo().pickDestination();
+    if (chosen) onChosen(chosen);
+  } catch (error) {
+    onError(error instanceof Error ? error.message : pickerErrorMessage());
+  } finally {
+    pickingRef.current = false;
+    setPicking(false);
+  }
+};
+
+type CreateBackupDeps = {
+  destination: string | null;
+  password: string;
+  includeModels: boolean;
+  replaceExisting: boolean;
+  canCreate: boolean;
+  busyRef: MutableRefObject<boolean>;
+  setBusy: (busy: boolean) => void;
+  setErrorMessage: (message: string | null) => void;
+  setCancelled: (cancelled: boolean) => void;
+  setResult: (result: BackupCreateResult | null) => void;
+  setProgress: (progress: BackupProgressState | null) => void;
+  clearPassword: () => void;
+};
+
+const createBackup = async ({
+  destination,
+  password,
+  includeModels,
+  replaceExisting,
+  canCreate,
+  busyRef,
+  setBusy,
+  setErrorMessage,
+  setCancelled,
+  setResult,
+  setProgress,
+  clearPassword,
+}: CreateBackupDeps) => {
+  if (!canCreate || busyRef.current || destination === null) return;
+  busyRef.current = true;
+  setBusy(true);
+  setErrorMessage(null);
+  setCancelled(false);
+  setResult(null);
+  setProgress({ stage: "preparing", processedBytes: 0, totalBytes: 0 });
+  try {
+    const created = await getBackupRepo().create({
+      destination,
+      password,
+      includeModels,
+      replaceExisting,
+      frontendState: readPersistedLocalState(),
+      applicationStorage: readApplicationStorage(),
+    });
+    setResult(created);
+    clearPassword();
+    setProgress(null);
+  } catch (error) {
+    const message = backupErrorMessage(error);
+    if (isBackupCancellation(message)) {
+      setCancelled(true);
+    } else {
+      getLogger().error("Failed to create a backup", error);
+      setErrorMessage(message);
+    }
+    setProgress(null);
+  } finally {
+    busyRef.current = false;
+    setBusy(false);
+  }
+};
+
+type CancelBackupDeps = {
+  busyRef: MutableRefObject<boolean>;
+  setErrorMessage: (message: string | null) => void;
+  cancelOperation: () => Promise<boolean>;
+  stillRunningMessage: () => string;
+};
+
+const cancelBackup = async ({
+  busyRef,
+  setErrorMessage,
+  cancelOperation,
+  stillRunningMessage,
+}: CancelBackupDeps) => {
+  const cancelled = await cancelOperation();
+  if (!cancelled && busyRef.current) {
+    setErrorMessage(stillRunningMessage());
+  }
 };
 
 const useCreateBackupDialog = (open: boolean) => {
@@ -121,13 +238,11 @@ const useCreateBackupDialog = (open: boolean) => {
     pickingDestinationRef.current = false;
   };
 
-  const chooseDestination = async () => {
-    if (pickingDestinationRef.current) return;
-    pickingDestinationRef.current = true;
-    setPickingDestination(true);
-    try {
-      const chosen = await getBackupRepo().pickDestination();
-      if (chosen) {
+  const chooseDestination = () =>
+    pickBackupDestination({
+      pickingRef: pickingDestinationRef,
+      setPicking: setPickingDestination,
+      onChosen: (chosen) => {
         updateForm({
           destination: chosen.path,
           replaceExisting: chosen.replaceExisting,
@@ -135,79 +250,47 @@ const useCreateBackupDialog = (open: boolean) => {
         setErrorMessage(null);
         setResult(null);
         setCancelled(false);
-      }
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : intl.formatMessage({
-              defaultMessage: "Could not open the file picker.",
-            }),
-      );
-    } finally {
-      pickingDestinationRef.current = false;
-      setPickingDestination(false);
-    }
-  };
+      },
+      onError: setErrorMessage,
+      pickerErrorMessage: () =>
+        intl.formatMessage({
+          defaultMessage: "Could not open the file picker.",
+        }),
+    });
 
   const passwordLongEnough =
     Array.from(password).length >= BACKUP_MIN_PASSWORD_LENGTH;
   const passwordsMatch = password === confirmation;
-  const showMismatch = confirmation.length > 0 && !passwordsMatch;
-  const canContinue = !busy && !pickingDestination && destination !== null;
-  const canCreate =
-    !busy &&
-    !pickingDestination &&
-    destination !== null &&
-    passwordLongEnough &&
-    passwordsMatch;
+  const canContinue = !busy && destination !== null;
+  const canCreate = canContinue && passwordLongEnough && passwordsMatch;
 
-  const cancel = async () => {
-    const cancelled = await cancelBackupOperation();
-    if (!cancelled && busyRef.current) {
-      setErrorMessage(
+  const cancel = () =>
+    cancelBackup({
+      busyRef,
+      setErrorMessage,
+      cancelOperation: cancelBackupOperation,
+      stillRunningMessage: () =>
         intl.formatMessage({
           defaultMessage:
             "mausVoice could not stop the backup. It is still running.",
         }),
-      );
-    }
-  };
+    });
 
-  const create = async () => {
-    if (!canCreate || busyRef.current || destination === null) return;
-    busyRef.current = true;
-    setBusy(true);
-    setErrorMessage(null);
-    setCancelled(false);
-    setResult(null);
-    setProgress({ stage: "preparing", processedBytes: 0, totalBytes: 0 });
-    try {
-      const created = await getBackupRepo().create({
-        destination,
-        password,
-        includeModels,
-        replaceExisting,
-        frontendState: readPersistedLocalState(),
-        applicationStorage: readApplicationStorage(),
-      });
-      setResult(created);
-      updateForm({ password: "", confirmation: "" });
-      setProgress(null);
-    } catch (error) {
-      const message = backupErrorMessage(error);
-      if (isBackupCancellation(message)) {
-        setCancelled(true);
-      } else {
-        getLogger().error("Failed to create a backup", error);
-        setErrorMessage(message);
-      }
-      setProgress(null);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  };
+  const create = () =>
+    createBackup({
+      destination,
+      password,
+      includeModels,
+      replaceExisting,
+      canCreate,
+      busyRef,
+      setBusy,
+      setErrorMessage,
+      setCancelled,
+      setResult,
+      setProgress,
+      clearPassword: () => updateForm({ password: "", confirmation: "" }),
+    });
 
   return {
     open,
@@ -222,7 +305,6 @@ const useCreateBackupDialog = (open: boolean) => {
     errorMessage,
     result,
     cancelled,
-    showMismatch,
     canContinue,
     canCreate,
     setIncludeModels: (includeModels: boolean) => updateForm({ includeModels }),
@@ -449,14 +531,9 @@ const CreateBackupPasswordStep = ({
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) => {
   const intl = useIntl();
-  const {
-    destination,
-    includeModels,
-    password,
-    confirmation,
-    showMismatch,
-    busy,
-  } = controller;
+  const { destination, includeModels, password, confirmation, busy } =
+    controller;
+  const showMismatch = confirmation.length > 0 && password !== confirmation;
   return (
     <>
       <BackupFlowHeader

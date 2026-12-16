@@ -75,6 +75,15 @@ const describeClearCleanupError = (
   return describeClearFailure(error, intl) || message;
 };
 
+const stopSubsystemsOrError = async (): Promise<unknown | null> => {
+  try {
+    await stopLocalDataSubsystems();
+    return null;
+  } catch (error) {
+    return error;
+  }
+};
+
 const useLocalDataClearState = () => {
   const [clearStarted, setClearStarted] = useState(false);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
@@ -316,6 +325,22 @@ export const ClearLocalDataDialog = () => {
     setClearStarted(false);
   };
 
+  const reportClearFailure = (error: unknown, stoppingSubsystems: boolean) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/Local data is (?:already )?being cleared/i.test(message)) {
+      // The native gate refused the clear before deleting anything, so the
+      // browser latch this attempt wrote must not outlive it.
+      releaseRefusedClear();
+    }
+    getLogger().error(
+      "Failed to clear local data",
+      typeof error === "string" ? new Error(error) : error,
+    );
+    setErrorMessage(describeClearCleanupError(error, stoppingSubsystems, intl));
+    clearInFlight.current = false;
+    setIsClearing(false);
+  };
+
   const handleClear = async () => {
     if (!confirmationMatches || isClearing || clearInFlight.current) {
       return;
@@ -334,14 +359,7 @@ export const ClearLocalDataDialog = () => {
         setClearStarted(true);
       }
 
-      let subsystemStopError: unknown;
-      let subsystemStopFailed = false;
-      try {
-        await stopLocalDataSubsystems();
-      } catch (stopError) {
-        subsystemStopFailed = true;
-        subsystemStopError = stopError;
-      }
+      const subsystemStopError = await stopSubsystemsOrError();
 
       await invoke("clear_local_data");
       resetPendingTranscriptionDeletes();
@@ -349,7 +367,7 @@ export const ClearLocalDataDialog = () => {
       resetVoiceTypingTipSessionState();
       clearAppLocalStorage();
 
-      if (subsystemStopFailed) {
+      if (subsystemStopError !== null) {
         stoppingSubsystems = true;
         throw subsystemStopError;
       }
@@ -359,21 +377,7 @@ export const ClearLocalDataDialog = () => {
       // Keep the browser-side gate closed until this reload resets the stores.
       window.location.reload();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/Local data is (?:already )?being cleared/i.test(message)) {
-        // The native gate refused the clear before deleting anything, so the
-        // browser latch this attempt wrote must not outlive it.
-        releaseRefusedClear();
-      }
-      getLogger().error(
-        "Failed to clear local data",
-        typeof error === "string" ? new Error(error) : error,
-      );
-      setErrorMessage(
-        describeClearCleanupError(error, stoppingSubsystems, intl),
-      );
-      clearInFlight.current = false;
-      setIsClearing(false);
+      reportClearFailure(error, stoppingSubsystems);
     }
   };
 

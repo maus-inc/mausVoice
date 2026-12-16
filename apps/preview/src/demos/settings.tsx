@@ -61,125 +61,106 @@ const ollamaKey = {
  * preview never shows a state under the wrong task (e.g. "off" under
  * transcription, where it cannot occur).
  */
-export const AI_TRANSCRIPTION_STATES: {
+type AiStateRow = {
   /** Stable anchor suffix, so a state keeps one row while it is edited. */
   id: string;
   label: string;
   summary: AiProviderSummary;
-}[] = [
-  {
-    id: "configured",
-    label: "configured · provider + saved key",
-    summary: {
-      kind: "configured",
-      provider: "openai",
-      providerName: "OpenAI",
-      apiKey: providerKey,
-    },
+};
+
+const configuredState: AiStateRow = {
+  id: "configured",
+  label: "configured · provider + saved key",
+  summary: {
+    kind: "configured",
+    provider: "openai",
+    providerName: "OpenAI",
+    apiKey: providerKey,
   },
-  {
-    id: "needs_reentry",
-    label: "needs-reentry · saved key cannot be unlocked",
-    summary: {
-      kind: "needs-reentry",
-      provider: "groq",
-      providerName: "Groq",
-      apiKey: groqKey,
-    },
+};
+
+const needsReentryState: AiStateRow = {
+  id: "needs_reentry",
+  label: "needs-reentry · saved key cannot be unlocked",
+  summary: {
+    kind: "needs-reentry",
+    provider: "groq",
+    providerName: "Groq",
+    apiKey: groqKey,
   },
-  {
-    id: "needs_attention",
-    label: "needs-attention · saved key is incomplete",
-    summary: {
-      kind: "needs-attention",
-      provider: "openai-compatible",
-      providerName: "OpenAI Compatible",
-      apiKey: providerKey,
-    },
+};
+
+const needsAttentionState: AiStateRow = {
+  id: "needs_attention",
+  label: "needs-attention · saved key is incomplete",
+  summary: {
+    kind: "needs-attention",
+    provider: "openai-compatible",
+    providerName: "OpenAI Compatible",
+    apiKey: providerKey,
   },
-  {
-    id: "missing_key",
-    label: "missing-key · selection survived a deletion",
-    summary: { kind: "missing-key" },
-  },
-  {
-    id: "not_configured",
-    label: "not-configured · mode wants a provider, none chosen",
-    summary: { kind: "not-configured" },
-  },
+};
+
+const missingKeyState: AiStateRow = {
+  id: "missing_key",
+  label: "missing-key · selection survived a deletion",
+  summary: { kind: "missing-key" },
+};
+
+const notConfiguredState: AiStateRow = {
+  id: "not_configured",
+  label: "not-configured · mode wants a provider, none chosen",
+  summary: { kind: "not-configured" },
+};
+
+const unknownProviderState: AiStateRow = {
+  id: "unknown_provider",
+  label: "unknown-provider · written by a newer build",
+  summary: { kind: "unknown-provider" },
+};
+
+const loadingState: AiStateRow = {
+  id: "loading",
+  label: "loading · key list not read yet",
+  summary: { kind: "loading" },
+};
+
+const unsupportedForTaskState = (
+  provider: string,
+  providerName: string,
+): AiStateRow => ({
+  id: "unsupported_for_task",
+  label: "unsupported-for-task · key is fine, provider cannot do this job",
+  summary: {
+    kind: "unsupported-for-task",
+    provider,
+    providerName,
+    apiKey: providerKey,
+  } as AiProviderSummary,
+});
+
+export const AI_TRANSCRIPTION_STATES: AiStateRow[] = [
+  configuredState,
+  needsReentryState,
+  needsAttentionState,
+  missingKeyState,
+  notConfiguredState,
   {
     id: "local",
     label: "local · on this computer",
     summary: { kind: "local" },
   },
-  {
-    id: "unknown_provider",
-    label: "unknown-provider · written by a newer build",
-    summary: { kind: "unknown-provider" },
-  },
-  {
-    id: "unsupported_for_task",
-    label: "unsupported-for-task · key is fine, provider cannot do this job",
-    summary: {
-      kind: "unsupported-for-task",
-      provider: "claude",
-      providerName: "Claude",
-      apiKey: providerKey,
-    },
-  },
-  {
-    id: "loading",
-    label: "loading · key list not read yet",
-    summary: { kind: "loading" },
-  },
+  unknownProviderState,
+  unsupportedForTaskState("claude", "Claude"),
+  loadingState,
 ];
 
-export const AI_POST_PROCESSING_STATES: {
-  /** Stable anchor suffix, so a state keeps one row while it is edited. */
-  id: string;
-  label: string;
-  summary: AiProviderSummary;
-}[] = [
-  {
-    id: "configured",
-    label: "configured · provider + saved key",
-    summary: {
-      kind: "configured",
-      provider: "openai",
-      providerName: "OpenAI",
-      apiKey: providerKey,
-    },
-  },
-  {
-    id: "needs_reentry",
-    label: "needs-reentry · saved key cannot be unlocked",
-    summary: {
-      kind: "needs-reentry",
-      provider: "groq",
-      providerName: "Groq",
-      apiKey: groqKey,
-    },
-  },
-  {
-    id: "needs_attention",
-    label: "needs-attention · saved key is incomplete",
-    summary: {
-      kind: "needs-attention",
-      provider: "openai-compatible",
-      providerName: "OpenAI Compatible",
-      apiKey: providerKey,
-    },
-  },
-  {
-    id: "missing_key",
-    label: "missing-key · selection survived a deletion",
-    summary: { kind: "missing-key" },
-  },
-  {
-    id: "not_configured",
-    label: "not-configured · mode wants a provider, none chosen",
-    summary: { kind: "not-configured" },
-  },
+export const AI_POST_PROCESSING_STATES: AiStateRow[] = [
+  configuredState,
+  needsReentryState,
+  needsAttentionState,
+  missingKeyState,
+  notConfiguredState,
   {
     id: "off",
     label: "off · post processing disabled",
@@ -197,26 +178,9 @@ export const AI_POST_PROCESSING_STATES: {
       apiKey: ollamaKey,
     },
   },
-  {
-    id: "unknown_provider",
-    label: "unknown-provider · written by a newer build",
-    summary: { kind: "unknown-provider" },
-  },
-  {
-    id: "unsupported_for_task",
-    label: "unsupported-for-task · key is fine, provider cannot do this job",
-    summary: {
-      kind: "unsupported-for-task",
-      provider: "deepgram",
-      providerName: "Deepgram",
-      apiKey: providerKey,
-    },
-  },
-  {
-    id: "loading",
-    label: "loading · key list not read yet",
-    summary: { kind: "loading" },
-  },
+  unknownProviderState,
+  unsupportedForTaskState("deepgram", "Deepgram"),
+  loadingState,
 ];
 
 /**
