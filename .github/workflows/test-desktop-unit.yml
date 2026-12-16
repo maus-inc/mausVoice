@@ -88,6 +88,13 @@ on:
       - "scripts/ci/build-updater-manifest.mjs"
       - "scripts/ci/verify-release-artifacts.test.mjs"
       - "scripts/ci/verify-release-artifacts.mjs"
+      - "scripts/ci/build-sbom.mjs"
+      - "scripts/ci/build-sbom.test.mjs"
+      - "scripts/ci/build-provenance.mjs"
+      - "scripts/ci/build-provenance.test.mjs"
+      # build-sbom reads the Cargo lockfiles through the advisory scanner's
+      # parser, so a change there is a change to the SBOM builder.
+      - "scripts/ci/check-rust-advisories.mjs"
       - "scripts/ci/verify-binary-arch.test.mjs"
       - "scripts/ci/verify-binary-arch.mjs"
       - "scripts/ci/verify-macos-deployment-target.test.mjs"
@@ -175,6 +182,13 @@ on:
       - "scripts/ci/build-updater-manifest.mjs"
       - "scripts/ci/verify-release-artifacts.test.mjs"
       - "scripts/ci/verify-release-artifacts.mjs"
+      - "scripts/ci/build-sbom.mjs"
+      - "scripts/ci/build-sbom.test.mjs"
+      - "scripts/ci/build-provenance.mjs"
+      - "scripts/ci/build-provenance.test.mjs"
+      # build-sbom reads the Cargo lockfiles through the advisory scanner's
+      # parser, so a change there is a change to the SBOM builder.
+      - "scripts/ci/check-rust-advisories.mjs"
       - "scripts/ci/verify-binary-arch.test.mjs"
       - "scripts/ci/verify-binary-arch.mjs"
       - "scripts/ci/verify-macos-deployment-target.test.mjs"
@@ -474,6 +488,8 @@ jobs:
           node --test scripts/ci/release-body.test.mjs
           node --test scripts/ci/updater-manifest.test.mjs
           node --test scripts/ci/verify-release-artifacts.test.mjs
+          node --test scripts/ci/build-sbom.test.mjs
+          node --test scripts/ci/build-provenance.test.mjs
           node --test scripts/ci/verify-binary-arch.test.mjs
           node --test scripts/ci/verify-macos-deployment-target.test.mjs
           node --test scripts/ci/path-walk.test.mjs
