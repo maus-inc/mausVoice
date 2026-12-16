@@ -589,7 +589,17 @@ const LocalCorrectionsCard = ({
       icon={<ShieldCheck {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Correction strictness" />}
       description={
-        <FormattedMessage defaultMessage="Balanced applies every rule. Conservative keeps a phrase unless the correction is near certain." />
+        // Both option names come from the labels the select renders, so a
+        // locale cannot end up with a description naming an English option.
+        <FormattedMessage
+          defaultMessage="{balanced} applies every rule. {conservative} keeps a phrase unless the correction is near certain."
+          values={{
+            balanced: intl.formatMessage({ defaultMessage: "Balanced" }),
+            conservative: intl.formatMessage({
+              defaultMessage: "Conservative",
+            }),
+          }}
+        />
       }
       control={
         <SettingSelect
@@ -857,12 +867,14 @@ const LocalWritingCard = ({
       icon={<Link {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Contractions" />}
       description={
-        // The option name is formatted rather than spelled out, so every
-        // locale's description names the label that locale actually shows.
+        // Every option name here is formatted rather than spelled out, so each
+        // locale's description names the labels that locale actually shows.
         <FormattedMessage
-          defaultMessage="{option} expands contractions in Formal and contracts them in Casual."
+          defaultMessage="{option} expands contractions in {formal} and contracts them in {casual}."
           values={{
             option: intl.formatMessage({ defaultMessage: "Match register" }),
+            formal: intl.formatMessage({ defaultMessage: "Formal" }),
+            casual: intl.formatMessage({ defaultMessage: "Casual" }),
           }}
         />
       }

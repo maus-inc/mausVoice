@@ -955,6 +955,57 @@ describe("LocalStyleProfilesSettings", () => {
     expect(grammar.textContent).toContain("customized");
   });
 
+  it("names the strictness options in the description the reader sees", () => {
+    seed();
+    render();
+
+    // The description points at two option labels. Spelled out by hand it
+    // drifted from the select in every locale, so both names are read from the
+    // same descriptors the options render.
+    const row = must(
+      container.querySelector<HTMLElement>("#setting-local-style-strictness"),
+      "strictness row",
+    );
+    const text = row.textContent ?? "";
+    expect(text).toContain("Balanced applies every rule.");
+    expect(text).toContain(
+      "Conservative keeps a phrase unless the correction is near certain.",
+    );
+    expect(
+      must(
+        row.querySelector<HTMLElement>('[role="combobox"]'),
+        "strictness select",
+      ).textContent,
+    ).toBe("Balanced");
+  });
+
+  it("names the contractions options in the description the reader sees", () => {
+    seed();
+    render();
+
+    const writing = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (candidate) => candidate.textContent?.startsWith("Writing"),
+      ) ?? null,
+      "writing tab",
+    );
+    act(() => writing.click());
+
+    const row = must(
+      container.querySelector<HTMLElement>("#setting-local-style-contractions"),
+      "contractions row",
+    );
+    const text = row.textContent ?? "";
+    const selected = must(
+      row.querySelector<HTMLElement>('[role="combobox"]'),
+      "contractions select",
+    ).textContent;
+    expect(selected).toBe("Match register");
+    expect(text).toContain(
+      "Match register expands contractions in Formal and contracts them in Casual.",
+    );
+  });
+
   it("stores correction strictness for the style being tuned", () => {
     seed();
     render();
