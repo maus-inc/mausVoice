@@ -203,6 +203,13 @@ export const restartVoiceActivationIfEnabled = (
 export const RESTART_FAILED_FLAG = "voiceActivationRestartFailed";
 
 /**
+ * Marks a preference write that failed after the worker already stopped. The
+ * microphone is off, so the toggle must not report one that may still be
+ * listening, and the saved setting stays on until a retry writes it.
+ */
+export const VOICE_ACTIVATION_STOPPED_FLAG = "voiceActivationStoppedNotSaved";
+
+/**
  * Applies a phrase write and reports a restart that rolled activation back, so
  * the dialog shows a restart error instead of the disabled checklist with no
  * explanation. The preference itself was written, so the message names the
@@ -255,9 +262,16 @@ export const setVoiceActivationEnabled = async (
     // leaves the saved state on, so the switch matches a worker that is still
     // listening instead of reporting off over a live microphone.
     await stopVoiceActivation();
-    await updateUserPreferences((preferences) => {
-      preferences.voiceActivationEnabled = false;
-    }, saveError());
+    try {
+      await updateUserPreferences((preferences) => {
+        preferences.voiceActivationEnabled = false;
+      }, saveError());
+    } catch (cause) {
+      throw Object.assign(new Error(saveError()), {
+        [VOICE_ACTIVATION_STOPPED_FLAG]: true,
+        cause,
+      });
+    }
     // A restart queued before the write can arm a worker between the stop above
     // and this commit, and a start that re-reads the preference can do so
     // before the write lands. Stop again now that the preference is durable.

@@ -40,6 +40,7 @@ import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { VOICE_SAMPLE_UNDO_MS } from "../../utils/pending-voice-sample-delete";
 import {
   RESTART_FAILED_FLAG,
+  VOICE_ACTIVATION_STOPPED_FLAG,
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
   getVoiceActivationModelStatus,
@@ -1315,7 +1316,7 @@ const EnableAlerts = ({
   onDownload,
 }: {
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabled: boolean;
   status: string;
   modelMissing: boolean;
@@ -1328,7 +1329,14 @@ const EnableAlerts = ({
       </Alert>
     );
   }
-  if (disableError) {
+  if (disableError === "save-failed") {
+    return (
+      <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
+        <FormattedMessage defaultMessage="Voice activation stopped listening, but the change was not saved, so it turns back on next launch. Try again." />
+      </Alert>
+    );
+  }
+  if (disableError === "stop-failed") {
     return (
       <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
         <FormattedMessage defaultMessage="Voice activation could not be turned off. The microphone may still be listening. Try again." />
@@ -1562,11 +1570,20 @@ const PhraseFooter = ({
 
 type VoiceActivationSensitivityValue = (typeof SENSITIVITIES)[number];
 
+type DisableFailure = "stop-failed" | "save-failed";
+
 /** A phrase write reports a rolled-back restart as a marked error, so the
  *  dialog can show its message instead of a generic save failure. */
 const isRestartFailure = (cause: unknown): cause is Error =>
   cause instanceof Error &&
   (cause as Error & Record<string, unknown>)[RESTART_FAILED_FLAG] === true;
+
+/** A disable that stopped the worker and then failed to save must not report a
+ *  microphone that may still be listening. */
+const isStoppedNotSaved = (cause: unknown): cause is Error =>
+  cause instanceof Error &&
+  (cause as Error & Record<string, unknown>)[VOICE_ACTIVATION_STOPPED_FLAG] ===
+    true;
 
 const persistPhrase = (
   save: () => Promise<void>,
@@ -1587,11 +1604,14 @@ const persistPhrase = (
 const applyEnableChange = (
   next: boolean,
   setEnableError: (value: boolean) => void,
-  setDisableError: (value: boolean) => void,
+  setDisableError: (value: DisableFailure | null) => void,
 ): Promise<void> => {
   setEnableError(false);
-  setDisableError(false);
-  const reportFailure = () => (next ? setEnableError : setDisableError)(true);
+  setDisableError(null);
+  const reportFailure = (cause?: unknown) => {
+    if (next) return setEnableError(true);
+    setDisableError(isStoppedNotSaved(cause) ? "save-failed" : "stop-failed");
+  };
   return setVoiceActivationEnabled(next)
     .then((ok) => {
       if (!ok) reportFailure();
@@ -1603,7 +1623,7 @@ const applyEnableChange = (
       getLogger().warning(
         `voice activation toggle failed: ${errorText(cause)}`,
       );
-      reportFailure();
+      reportFailure(cause);
     });
 };
 
@@ -1631,7 +1651,7 @@ const EnableCard = ({
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabling: boolean;
   busy: boolean;
   status: string;
@@ -1896,7 +1916,7 @@ const SetupChecklist = ({
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabling: boolean;
   busy: boolean;
   status: string;
@@ -2154,7 +2174,7 @@ const SetupOrEnableCard = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabling: boolean;
   busy: boolean;
   onEnableChange: (next: boolean) => void;
@@ -2207,7 +2227,7 @@ const VoiceActivationDialogBody = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabling: boolean;
   busy: boolean;
   activeTab: VoiceActivationTab;
@@ -2291,7 +2311,7 @@ const VoiceActivationDialog = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
-  disableError: boolean;
+  disableError: DisableFailure | null;
   enabling: boolean;
   busy: boolean;
   activeTab: VoiceActivationTab;
@@ -2505,7 +2525,7 @@ export const VoiceActivationSettingsSection = () => {
   const status = useVoiceActivationStatus(enabled);
   const drafts = useVoiceActivationDrafts(startPhrase, stopPhrase);
   const [enableError, setEnableError] = useState(false);
-  const [disableError, setDisableError] = useState(false);
+  const [disableError, setDisableError] = useState<DisableFailure | null>(null);
   const [enabling, setEnabling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [expandedPhrase, setExpandedPhrase] =

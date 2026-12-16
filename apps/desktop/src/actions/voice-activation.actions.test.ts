@@ -76,6 +76,7 @@ import {
 import { runToast } from "./toast.actions";
 import { updateUserPreferences } from "./user-actions-core";
 import {
+  VOICE_ACTIVATION_STOPPED_FLAG,
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
   getVoiceActivationStatus,
@@ -167,6 +168,28 @@ describe("restoreVoiceActivation", () => {
 
     expect(mocks.warning).toHaveBeenCalled();
     expect(userPrefs().voiceActivationEnabled).toBe(true);
+  });
+
+  it("marks a failed write that follows a successful stop", async () => {
+    // The worker is already stopped, so a caller must be able to report a
+    // stopped microphone with an unsaved setting instead of one that may still
+    // be listening. The write still attempts to persist off, so a retry works.
+    const prefs = { ...enabledPrefs };
+    setPrefs(prefs);
+    vi.mocked(updateUserPreferences).mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+
+    const failure = await setVoiceActivationEnabled(false).catch(
+      (cause: unknown) => cause,
+    );
+
+    expect(failure).toMatchObject({ [VOICE_ACTIVATION_STOPPED_FLAG]: true });
+    expect(mocks.invoke).toHaveBeenCalledWith("voice_activation_stop");
+    const update = vi.mocked(updateUserPreferences).mock.calls[0]?.[0];
+    const next = { ...prefs } as { voiceActivationEnabled?: boolean };
+    update?.(next as never);
+    expect(next.voiceActivationEnabled).toBe(false);
   });
 
   it("releases the sidecar lease when a disable lands during restore", async () => {

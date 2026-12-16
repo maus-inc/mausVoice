@@ -40,6 +40,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   setVoiceActivationSensitivity: vi.fn(async () => {}),
   setVoiceActivationVisualFeedback: vi.fn(async () => {}),
   RESTART_FAILED_FLAG: "voiceActivationRestartFailed",
+  VOICE_ACTIVATION_STOPPED_FLAG: "voiceActivationStoppedNotSaved",
   testVoiceActivationPhrase: vi.fn(async () => ({
     detected: true,
     heard: "hey maus",
@@ -49,6 +50,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
 
 import { showSnackbar } from "../../actions/app.actions";
 import {
+  VOICE_ACTIVATION_STOPPED_FLAG,
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
   setVoiceActivationAudibleFeedback,
@@ -321,6 +323,31 @@ describe("VoiceActivationSettingsSection", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Voice activation could not be turned off",
     );
+  });
+
+  it("reports a stopped microphone when only the setting failed to save", async () => {
+    // The stop succeeded and the write failed, so the microphone is off. The
+    // alert must not claim it may still be listening.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      Object.assign(new Error("disk full"), {
+        [VOICE_ACTIVATION_STOPPED_FLAG]: true,
+      }),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    expect(toggle?.checked).toBe(true);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    const text = document.querySelector('[role="dialog"]')?.textContent;
+    expect(text).toContain(
+      "Voice activation stopped listening, but the change was not saved",
+    );
+    expect(text).not.toContain("could not be turned off");
   });
 
   // The Behavior-tab setters are the same fire-and-forget pattern as the

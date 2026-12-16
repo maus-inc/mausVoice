@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "Die Sprachaktivierung benötigt ihr Sprachmodell. Öffne die Einstellungen, um es herunterzuladen.",
   "voice_activation_sections": "Abschnitte der Sprachaktivierung",
   "voice_activation_sensitivity": "Empfindlichkeit der Sprachaktivierung",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "Die Sprachaktivierung hat aufgehört zu lauschen, aber die Änderung wurde nicht gespeichert und ist beim nächsten Start wieder aktiv. Versuche es erneut.",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "Die Sprachaktivierung hat aufgehört zu lauschen. Schalte sie aus und wieder ein. Wenn es weiterhin fehlschlägt, prüfe das Mikrofon und das lokale Modell.",
   "voice_edit_mode": "Sprach-Bearbeitungsmodus",
   "voice_editing_is_not_supported_on_this_platform": "Sprachbearbeitung wird auf dieser Plattform nicht unterstützt",

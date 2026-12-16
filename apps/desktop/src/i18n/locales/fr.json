@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "L'activation vocale a besoin de son modèle vocal. Ouvrez les Réglages pour le télécharger.",
   "voice_activation_sections": "Sections d'activation vocale",
   "voice_activation_sensitivity": "Sensibilité de l'activation vocale",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "L'activation vocale a cessé d'écouter, mais la modification n'a pas été enregistrée, elle sera donc réactivée au prochain démarrage. Réessayez.",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "L'activation vocale a cessé d'écouter. Désactivez-la puis réactivez-la. Si le problème persiste, vérifiez le microphone et le modèle local.",
   "voice_edit_mode": "Mode d'édition vocale",
   "voice_editing_is_not_supported_on_this_platform": "L'édition vocale n'est pas prise en charge sur cette plateforme",

@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "語音啟用需要其語音模型。開啟設定進行下載。",
   "voice_activation_sections": "語音啟用區段",
   "voice_activation_sensitivity": "語音啟用靈敏度",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "語音啟用已停止監聽，但變更未儲存，因此下次啟動時會重新開啟。請再試一次。",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "語音啟用已停止監聽。請關閉後重新開啟。如果仍然失敗，請檢查麥克風和本機模型。",
   "voice_edit_mode": "語音編輯模式",
   "voice_editing_is_not_supported_on_this_platform": "此平台不支援語音編輯",

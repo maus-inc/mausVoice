@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "La activación por voz necesita su modelo de voz. Abre Ajustes para descargarlo.",
   "voice_activation_sections": "Secciones de activación por voz",
   "voice_activation_sensitivity": "Sensibilidad de la activación por voz",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "La activación por voz dejó de escuchar, pero el cambio no se guardó, así que volverá a activarse en el próximo inicio. Inténtalo de nuevo.",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "La activación por voz dejó de escuchar. Desactívala y vuelve a activarla. Si sigue fallando, comprueba el micrófono y el modelo local.",
   "voice_edit_mode": "Modo de edición por voz",
   "voice_editing_is_not_supported_on_this_platform": "La edición por voz no es compatible con esta plataforma",

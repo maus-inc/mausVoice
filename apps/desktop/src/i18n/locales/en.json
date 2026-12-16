@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "Voice activation needs its speech model. Open Settings to download it.",
   "voice_activation_sections": "Voice activation sections",
   "voice_activation_sensitivity": "Voice activation sensitivity",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "Voice activation stopped listening, but the change was not saved, so it turns back on next launch. Try again.",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "Voice activation stopped listening. Turn it off and on again. If it keeps failing, check the microphone and the local model.",
   "voice_edit_mode": "Voice Edit Mode",
   "voice_editing_is_not_supported_on_this_platform": "Voice editing is not supported on this platform",

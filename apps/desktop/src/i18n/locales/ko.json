@@ -1421,6 +1421,7 @@
   "voice_activation_needs_its_speech_model_open_settings_to_dow": "음성 활성화에는 음성 모델이 필요합니다. 설정을 열어 다운로드하세요.",
   "voice_activation_sections": "음성 활성화 섹션",
   "voice_activation_sensitivity": "음성 활성화 민감도",
+  "voice_activation_stopped_listening_but_the_change_was_not_sa": "음성 활성화가 듣기를 중지했지만 변경 사항이 저장되지 않아 다음 실행 시 다시 켜집니다. 다시 시도하세요.",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "음성 활성화가 듣기를 중지했습니다. 껐다가 다시 켜세요. 계속 실패하면 마이크와 로컬 모델을 확인하세요.",
   "voice_edit_mode": "음성 편집 모드",
   "voice_editing_is_not_supported_on_this_platform": "이 플랫폼에서는 음성 편집을 지원하지 않습니다",
