@@ -330,7 +330,11 @@ export const ClearLocalDataDialog = () => {
     if (/Local data is (?:already )?being cleared/i.test(message)) {
       // The native gate refused the clear before deleting anything, so the
       // browser latch this attempt wrote must not outlive it.
-      releaseRefusedClear();
+      try {
+        releaseRefusedClear();
+      } catch (releaseError) {
+        getLogger().error("Failed to release the refused clear", releaseError);
+      }
     }
     getLogger().error(
       "Failed to clear local data",
