@@ -133,6 +133,7 @@ export function AppStylingLayout() {
 
   return (
     <ScrollListPage
+      wrapHeaderAction
       title={<FormattedMessage defaultMessage="Writing Styles" />}
       subtitle={
         <Stack spacing={1.5}>
@@ -158,7 +159,10 @@ export function AppStylingLayout() {
           value={activeToneId}
           trueDefault={true}
           onToneChange={handleActiveToneChange}
-          formControlSx={{ minWidth: 200 }}
+          formControlSx={{
+            minWidth: 200,
+            "@media (max-width: 900px)": { minWidth: 160 },
+          }}
           label={intl.formatMessage({ defaultMessage: "Default style" })}
           postProcessingOff={postProcessingOff}
         />

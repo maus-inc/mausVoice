@@ -250,6 +250,7 @@ type MenuPopoverProps = {
   anchorEl?: HTMLElement | null;
   onClose: () => void;
   items: MenuPopoverItem[];
+  menuAriaLabelledBy?: string;
   sx?: SxProps;
   anchorOrigin?: PopoverOrigin;
   transformOrigin?: PopoverOrigin;
@@ -265,6 +266,7 @@ export const MenuPopover = ({
   anchorEl,
   onClose,
   items,
+  menuAriaLabelledBy,
   sx,
   anchorOrigin,
   transformOrigin,
@@ -323,6 +325,7 @@ export const MenuPopover = ({
       <Stack
         sx={[...(Array.isArray(sx) ? sx : [sx ?? {}]), keyboardMenuSx]}
         role="menu"
+        aria-labelledby={menuAriaLabelledBy}
         ref={menuNavigation.ref}
         data-keyboard-navigation={menuNavigation.keyboardNavigation}
         onKeyDown={menuNavigation.onKeyDown}

@@ -61,6 +61,7 @@ describe("ToneSelect off-state labels", () => {
     postProcessingOff: boolean,
     label?: string,
     addToneTargetId?: string,
+    disabled = false,
   ) =>
     act(() => {
       root.render(
@@ -75,6 +76,7 @@ describe("ToneSelect off-state labels", () => {
               onToneChange: mocks.onToneChange,
               postProcessingOff,
               addToneTargetId,
+              disabled,
               ...(label ? { label } : { ariaLabel: "Writing style" }),
             }),
           ),
@@ -219,18 +221,120 @@ describe("ToneSelect off-state labels", () => {
     expect(mocks.openEditor).not.toHaveBeenCalled();
   });
 
-  it("opens the editor for a custom style without selecting it", () => {
+  it("provides a separate edit menu without nested listbox controls or selection", async () => {
     render(false);
+    const editMenuButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    );
+    expect(editMenuButton).not.toBeNull();
+    const ids = editMenuButton!.getAttribute("aria-labelledby")!.split(" ");
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual([
+      "Edit style",
+      "Writing style",
+    ]);
     openMenu();
-    const edit = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Edit style: Project update"]',
-    )!;
-    act(() => edit.click());
+    expect(document.querySelector('[role="option"] button')).toBeNull();
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    act(() => editMenuButton!.click());
+    const edit = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((item) => item.textContent?.includes("Project update"));
+    expect(edit).not.toBeNull();
+    expect(
+      document.querySelector('[role="menu"]')?.getAttribute("aria-labelledby"),
+    ).toBe(editMenuButton!.getAttribute("aria-labelledby"));
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain(
+      "Polished",
+    );
+    await act(async () => {
+      edit!.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
     expect(mocks.openEditor).toHaveBeenCalledWith({
       mode: "edit",
       toneId: "my-style",
     });
     expect(mocks.onToneChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the edit tooltip on keyboard focus and dismisses it with Escape", async () => {
+    vi.useFakeTimers();
+    try {
+      render(false);
+      const edit = container.querySelector<HTMLButtonElement>(
+        'button[aria-haspopup="menu"]',
+      )!;
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        edit.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        "Edit style",
+      );
+      act(() => {
+        edit.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        edit.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(
+        document.querySelector<HTMLElement>('[role="tooltip"] > div')?.style
+          .opacity,
+      ).toBe("1");
+      act(() =>
+        edit.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      const tooltip = document.querySelector<HTMLElement>(
+        '[role="tooltip"] > div',
+      );
+      expect(tooltip === null || tooltip.style.opacity === "0").toBe(true);
+      expect(document.activeElement).toBe(edit);
+      expect(mocks.openEditor).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("disables both selection and editing when the picker is disabled", () => {
+    render(false, undefined, undefined, true);
+    const edit = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    )!;
+    expect(edit.disabled).toBe(true);
+    expect(
+      container
+        .querySelector('[role="combobox"]')
+        ?.getAttribute("aria-disabled"),
+    ).toBe("true");
+    act(() => edit.click());
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(mocks.openEditor).not.toHaveBeenCalled();
+  });
+
+  it("omits the edit menu when no style is editable", () => {
+    setAppState((state) => ({
+      ...state,
+      toneById: {
+        default: BUILT_IN,
+        "my-style": { ...CUSTOM, isGlobal: true },
+      },
+    }));
+    render(false);
+    expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
   });
 
   it("leaves every option unlabelled once post-processing is on", () => {

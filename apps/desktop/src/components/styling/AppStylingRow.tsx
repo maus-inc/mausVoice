@@ -165,7 +165,10 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         }
         disabled={!target}
         postProcessingOff={postProcessingOff}
-        formControlSx={{ minWidth: 140 }}
+        formControlSx={{
+          minWidth: 140,
+          "@media (max-width: 900px)": { minWidth: 100 },
+        }}
       />
       {!isMacOS() && (
         <MenuPopoverBuilder items={pasteKeybindMenuItems}>

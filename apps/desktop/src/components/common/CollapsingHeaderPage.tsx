@@ -46,6 +46,8 @@ export type CollapsingHeaderPageProps = Omit<
   subtitle?: ReactNode;
   /** A control on the title row that stays put while the header collapses. */
   action?: ReactNode;
+  /** Stack the action below the title when the header container is narrow. */
+  wrapHeaderAction?: boolean;
   subtitleSx?: SystemStyleObject<Theme>;
   /** Props for the band's inner container. The measure clones share them. */
   headerContainerProps?: BandContainerProps;
@@ -254,6 +256,7 @@ export function CollapsingHeaderPage({
   title,
   subtitle,
   action,
+  wrapHeaderAction = false,
   subtitleSx,
   headerContainerProps,
   resetKey,
@@ -277,8 +280,28 @@ export function CollapsingHeaderPage({
     maxWidth: "sm",
     ...headerContainerRest,
   };
-  const expandedBandSx = { ...expandedBandPadding, ...headerContainerSx };
-  const collapsedBandSx = { ...collapsedBandPadding, ...headerContainerSx };
+  const containerSx = wrapHeaderAction
+    ? { containerType: "inline-size" as const }
+    : {};
+  const expandedBandSx = {
+    ...expandedBandPadding,
+    ...headerContainerSx,
+    ...containerSx,
+  };
+  const collapsedBandSx = {
+    ...collapsedBandPadding,
+    ...headerContainerSx,
+    ...containerSx,
+  };
+  const rowSx: SxProps<Theme> = wrapHeaderAction
+    ? {
+        ...titleRowSx,
+        "@container (max-width: 460px)": {
+          flexDirection: "column",
+          "& > :first-of-type": { flex: "none", width: "100%" },
+        },
+      }
+    : titleRowSx;
 
   return (
     <Box {...rootProps} data-collapsing-header-page="" sx={rootSx}>
@@ -339,7 +362,12 @@ export function CollapsingHeaderPage({
         >
           <Container {...bandContainerProps} sx={expandedBandSx}>
             <Stack spacing={1.5}>
-              <Stack direction="row" spacing={2} sx={titleRowSx}>
+              <Stack
+                direction="row"
+                spacing={2}
+                useFlexGap={wrapHeaderAction}
+                sx={rowSx}
+              >
                 <Box sx={{ height: titleHeight, flex: 1, minWidth: 0 }}>
                   <Typography
                     component="h1"
@@ -401,7 +429,12 @@ export function CollapsingHeaderPage({
           sx={expandedBandSx}
         >
           <Stack spacing={1.5}>
-            <Stack direction="row" spacing={2} sx={titleRowSx}>
+            <Stack
+              direction="row"
+              spacing={2}
+              useFlexGap={wrapHeaderAction}
+              sx={rowSx}
+            >
               <Typography
                 component="span"
                 ref={refs.expandedTitle}
@@ -428,7 +461,12 @@ export function CollapsingHeaderPage({
           ref={refs.collapsedHeader}
           sx={collapsedBandSx}
         >
-          <Stack direction="row" spacing={2} sx={titleRowSx}>
+          <Stack
+            direction="row"
+            spacing={2}
+            useFlexGap={wrapHeaderAction}
+            sx={rowSx}
+          >
             <Typography
               component="span"
               ref={refs.collapsedTitle}

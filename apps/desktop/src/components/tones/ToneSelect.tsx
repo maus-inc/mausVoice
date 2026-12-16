@@ -15,12 +15,16 @@ import {
 } from "@mui/material";
 import type { Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { useAppStore } from "../../store";
 import { visuallyHidden } from "../../styles/a11y";
+import {
+  MenuPopoverBuilder,
+  type MenuPopoverItem,
+} from "../common/MenuPopover";
 import { toneNeedsLlm } from "../../utils/post-processing.utils";
 import { getSortedToneIds } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
@@ -47,14 +51,9 @@ type ToneSelectProps = {
 type ToneOptionLabelProps = {
   tone: Tone;
   postProcessingOff: boolean;
-  onEdit: (toneId: string) => void;
 };
 
-const ToneOptionLabel = ({
-  tone,
-  postProcessingOff,
-  onEdit,
-}: ToneOptionLabelProps) => {
+const ToneOptionLabel = ({ tone, postProcessingOff }: ToneOptionLabelProps) => {
   const intl = useIntl();
 
   return (
@@ -91,24 +90,7 @@ const ToneOptionLabel = ({
         >
           <Public fontSize="small" sx={{ color: "text.secondary" }} />
         </Tooltip>
-      ) : (
-        !tone.isSystem && (
-          <IconButton
-            size="small"
-            aria-label={intl.formatMessage(
-              { defaultMessage: "Edit style: {toneName}" },
-              { toneName: tone.name },
-            )}
-            onClick={(event) => {
-              event.stopPropagation();
-              event.preventDefault();
-              onEdit(tone.id);
-            }}
-          >
-            <Edit fontSize="small" />
-          </IconButton>
-        )
-      )}
+      ) : null}
     </Stack>
   );
 };
@@ -195,18 +177,93 @@ const useToneSelection = (
 
   const handleSelectOpen = useCallback(() => setMenuOpen(true), []);
   const handleSelectClose = useCallback(() => setMenuOpen(false), []);
-  const handleToneEdit = (toneId: string) => {
-    setMenuOpen(false);
-    openToneEditorDialog({ mode: "edit", toneId });
-  };
 
   return {
     menuOpen,
     handleToneChange,
     handleSelectOpen,
     handleSelectClose,
-    handleToneEdit,
   };
+};
+
+/** Edit is a separate menu, not an interactive control inside a listbox option. */
+const ToneEditMenu = ({
+  tones,
+  labelId,
+  disabled,
+}: {
+  tones: Tone[];
+  labelId: string;
+  disabled: boolean;
+}) => {
+  const intl = useIntl();
+  const editLabelId = useId();
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const editableTones = tones.filter(
+    (tone) => !tone.isGlobal && !tone.isSystem,
+  );
+  const editItems: MenuPopoverItem[] = editableTones.map((tone) => ({
+    id: tone.id,
+    kind: "listItem",
+    title: tone.name,
+    onClick: ({ closeThen }) =>
+      closeThen(() => openToneEditorDialog({ mode: "edit", toneId: tone.id })),
+  }));
+  if (!editableTones.length) return null;
+  return (
+    <MenuPopoverBuilder
+      items={editItems}
+      sx={{ maxWidth: 320 }}
+      menuAriaLabelledBy={`${editLabelId} ${labelId}`}
+    >
+      {({ ref, open, isOpen }) => (
+        <Tooltip
+          disableInteractive
+          title={intl.formatMessage({ defaultMessage: "Edit style" })}
+          open={tooltipOpen && !isOpen}
+          onOpen={() => setTooltipOpen(true)}
+          onClose={(event) => {
+            if (
+              event.type === "mouseleave" &&
+              document.activeElement === editRef.current
+            )
+              return;
+            setTooltipOpen(false);
+          }}
+        >
+          <span>
+            <IconButton
+              ref={(node) => {
+                editRef.current = node;
+                ref(node);
+              }}
+              size="small"
+              disabled={disabled}
+              aria-labelledby={`${editLabelId} ${labelId}`}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              onClick={(event) => {
+                setTooltipOpen(false);
+                open(event);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && tooltipOpen && !isOpen) {
+                  event.stopPropagation();
+                  setTooltipOpen(false);
+                }
+              }}
+            >
+              <Box component="span" id={editLabelId} sx={visuallyHidden}>
+                {intl.formatMessage({ defaultMessage: "Edit style" })}
+              </Box>
+              <Edit fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+      )}
+    </MenuPopoverBuilder>
+  );
 };
 
 export const ToneSelect = ({
@@ -234,51 +291,52 @@ export const ToneSelect = ({
     [sortedToneIds, toneById],
   );
 
-  const {
-    menuOpen,
-    handleToneChange,
-    handleSelectOpen,
-    handleSelectClose,
-    handleToneEdit,
-  } = useToneSelection(onToneChange, addToneTargetId);
+  const { menuOpen, handleToneChange, handleSelectOpen, handleSelectClose } =
+    useToneSelection(onToneChange, addToneTargetId);
 
   const resolvedValue = getRec(toneById, value)?.id ?? "default";
 
   return (
-    <FormControl size={selectSize} sx={formControlSx}>
-      <ToneSelectLabel label={label} ariaLabel={ariaLabel} id={labelId} />
-      <Select
-        labelId={labelId}
-        open={menuOpen}
-        onOpen={handleSelectOpen}
-        onClose={handleSelectClose}
-        value={resolvedValue}
-        displayEmpty
-        onChange={handleToneChange}
-        size={selectSize}
-        disabled={disabled}
-        label={label}
-        renderValue={(selected) =>
-          renderToneValue(selected, {
-            trueDefault,
-            defaultTone,
-            toneById,
-          })
-        }
-      >
-        <MenuItem value={ADD_TONE_MENU_VALUE}>
-          <AddToneLabel />
-        </MenuItem>
-        {tones.map((tone) => (
-          <MenuItem key={tone.id} value={tone.id}>
-            <ToneOptionLabel
-              tone={tone}
-              postProcessingOff={postProcessingOff}
-              onEdit={handleToneEdit}
-            />
+    <Stack
+      direction="row"
+      spacing={0.5}
+      sx={{ alignItems: "center", minWidth: 0 }}
+    >
+      <FormControl size={selectSize} sx={formControlSx}>
+        <ToneSelectLabel label={label} ariaLabel={ariaLabel} id={labelId} />
+        <Select
+          labelId={labelId}
+          open={menuOpen}
+          onOpen={handleSelectOpen}
+          onClose={handleSelectClose}
+          value={resolvedValue}
+          displayEmpty
+          onChange={handleToneChange}
+          size={selectSize}
+          disabled={disabled}
+          label={label}
+          renderValue={(selected) =>
+            renderToneValue(selected, {
+              trueDefault,
+              defaultTone,
+              toneById,
+            })
+          }
+        >
+          <MenuItem value={ADD_TONE_MENU_VALUE}>
+            <AddToneLabel />
           </MenuItem>
-        ))}
-      </Select>
-    </FormControl>
+          {tones.map((tone) => (
+            <MenuItem key={tone.id} value={tone.id}>
+              <ToneOptionLabel
+                tone={tone}
+                postProcessingOff={postProcessingOff}
+              />
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+      <ToneEditMenu tones={tones} labelId={labelId} disabled={disabled} />
+    </Stack>
   );
 };

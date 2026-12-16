@@ -142,6 +142,21 @@ describe("CollapsingHeaderPage", () => {
     expect(scroller().contains(cloneRoot)).toBe(false);
   });
 
+  it("opts the live header and both measurement headers into the same container layout", () => {
+    render({ wrapHeaderAction: true, action: <button>Actions</button> });
+    const containers = [
+      ...container.querySelectorAll<HTMLElement>(".MuiContainer-root"),
+    ];
+    const headerContainers = containers.filter((node) =>
+      node.querySelector("button"),
+    );
+    expect(headerContainers).toHaveLength(3);
+    for (const header of headerContainers) {
+      expect(getComputedStyle(header).containerType).toBe("inline-size");
+    }
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+  });
+
   it("passes root attributes through to the page root", () => {
     render({ "data-scroll-list-page": "" });
 
