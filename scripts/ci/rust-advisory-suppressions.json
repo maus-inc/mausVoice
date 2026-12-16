@@ -1,0 +1,4 @@
+{
+  "description": "Reviewed exceptions to the Rust advisory scan in scripts/ci/check-rust-advisories.mjs. Each entry names the advisory, the package, the exact version it covers, why it does not reach shipped code, and the date it expires. An upgrade that leaves the entry matching nothing fails the scan, an expired entry fails it too, and an entry without a version fails it, so a suppression cannot outlive the crate it was written for. Empty is the correct state: a dependency that can be upgraded should be, and this file is for the case where it cannot.",
+  "suppressions": []
+}
