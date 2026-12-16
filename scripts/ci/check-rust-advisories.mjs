@@ -18,7 +18,8 @@
  *
  * OSV is queried by exact `name@version`, so the answer is about the resolved
  * crate, not the manifest range. Git and path dependencies are not in OSV and
- * are listed rather than silently dropped.
+ * are listed rather than silently dropped, and a tree made only of them is a
+ * completed scan with nothing to query rather than a broken one.
  *
  * A suppression is a reviewed exception, not a mute. Every entry names the
  * advisory, the package, why it does not apply, and a date after which the entry
@@ -377,8 +378,17 @@ function readLockfileSet(root) {
     );
   }
   const { crates, unscanned } = collectCrates(parsed);
-  if (crates.length === 0) {
-    throw new Error(`no crates.io packages under ${root}`);
+  // A registry package the classifier refused means the crates.io source list is
+  // stale or a lockfile is written in a form this scanner does not know, and
+  // skipping it would report a clean tree it never queried. A tree of only git
+  // and path crates leaves nothing to query, and that is a completed scan.
+  const rejected = unscanned.filter((entry) =>
+    /^(registry|sparse)\+/.test(entry.source ?? ""),
+  );
+  if (rejected.length > 0) {
+    throw new Error(
+      `unrecognized registry source on ${rejected.length} package(s), starting with ${rejected[0].key} (${rejected[0].source})`,
+    );
   }
   return { lockfiles, crates, unscanned };
 }
@@ -439,7 +449,9 @@ async function queryOrExit(crates, endpoint) {
 
 function describeCounts(head, findings, compared) {
   const counts = [
-    `${head.crates.length} crates across ${head.lockfiles.length} lockfiles`,
+    head.crates.length === 0
+      ? `no crates.io package across ${head.lockfiles.length} lockfiles`
+      : `${head.crates.length} crates across ${head.lockfiles.length} lockfiles`,
     `${dedupe(findings).length} advisory-covered package(s)`,
   ];
   if (compared) {

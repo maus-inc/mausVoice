@@ -592,6 +592,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     assert.match(result.out, /the scan did not run/);
   });
 
+  it("completes the scan when only git and path crates are resolved", async () => {
+    const localOnly = fixture({
+      "Cargo.lock": `version = 4
+
+[[package]]
+name = "vendored"
+version = "0.1.0"
+source = "git+https://github.com/example/vendored?rev=abc#abc"
+
+[[package]]
+name = "workspace-crate"
+version = "0.1.0"
+`,
+    });
+    try {
+      respondAdvising(new Set());
+      const result = await run(["--root", localOnly], {
+        OSV_ENDPOINT: endpoint,
+      });
+      assert.equal(result.code, 0, result.out);
+      assert.match(result.out, /no crates\.io package across 1 lockfiles/);
+      assert.match(result.out, /2 non-registry package\(s\) not in OSV/);
+      assert.match(result.out, /vendored@0\.1\.0/);
+    } finally {
+      rmSync(localOnly, { recursive: true, force: true });
+    }
+  });
+
+  it("still fails when a registry source is not a known crates.io form", async () => {
+    const lookalike = fixture({
+      "Cargo.lock": `version = 4
+
+[[package]]
+name = "internal"
+version = "2.0.0"
+source = "registry+https://registry.example/crates.io-index"
+`,
+    });
+    try {
+      const result = await run(["--root", lookalike], {
+        OSV_ENDPOINT: endpoint,
+      });
+      assert.equal(result.code, 2);
+      assert.match(result.out, /unrecognized registry source on 1 package/);
+      assert.match(result.out, /internal@2\.0\.0/);
+    } finally {
+      rmSync(lookalike, { recursive: true, force: true });
+    }
+  });
+
   it("exits 2 when there is no lockfile to scan", async () => {
     const empty = fixture({ "README.md": "no lockfile here" });
     try {
