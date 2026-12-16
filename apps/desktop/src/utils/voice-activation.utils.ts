@@ -146,7 +146,12 @@ export const normalizePhrase = (input: string): string =>
     // `i` first so a phrase that contains İ still matches.
     .replaceAll("\u0130", "i")
     .trim()
-    .toLowerCase();
+    .toLowerCase()
+    // Native lowercases one character at a time, so every capital sigma becomes
+    // U+03C3. JavaScript applies the final-sigma rule and yields U+03C2 at a
+    // word end, which would let a pair the worker treats as identical pass
+    // validation.
+    .replaceAll("\u03C2", "\u03C3");
 
 type PhraseProblem = "empty" | "too-short" | "too-long" | "no-letters";
 
@@ -451,15 +456,28 @@ export const derivePhraseFromTranscripts = (transcripts: string[]): string => {
   return best?.text ?? "";
 };
 
+/**
+ * Native reports a stop trim position as a sample index, and `u64::MAX` when a
+ * rebuilt sink invalidated the deferred stop, which arrives above the safe
+ * integer range. Only a known position means the capture dropped the phrase.
+ */
+export const stopBoundaryKnown = (sample: number | undefined): boolean =>
+  typeof sample === "number" &&
+  Number.isFinite(sample) &&
+  sample < Number.MAX_SAFE_INTEGER;
+
 // Trims the wake and stop phrases from a finished voice-activated take. A
 // local transcript was sealed out of the audio before recognition, so its stop
 // phrase is not stripped again; only a cloud or streaming transcript, which
-// heard the phrase live, takes the text fallback.
+// heard the phrase live, takes the text fallback. A stop the sink rebuild left
+// untrimmed keeps its phrase in the local audio too, so the fallback applies
+// there as well.
 export const trimVoiceActivatedResult = (
   result: TranscriptionSessionResult | undefined,
   phrases: VoiceActivationPhrases | null,
   stopCommandAccepted: boolean,
   nativeTrimmedWake: boolean,
+  nativeSealedStop: boolean,
 ): TranscriptionSessionResult | undefined => {
   const transcript = result?.rawTranscript;
   if (!transcript || !phrases) return result;
@@ -469,7 +487,8 @@ export const trimVoiceActivatedResult = (
   // transcription already sealed it out of the audio, but a cloud or streaming
   // provider received it live, so its text fallback applies only when the
   // transcript was not produced from the sealed local audio.
-  const nativeSealed = result?.metadata?.transcriptionMode === "local";
+  const nativeSealed =
+    nativeSealedStop && result?.metadata?.transcriptionMode === "local";
   const trimmed = trimVoiceActivationPhrases(
     transcript,
     nativeTrimmedWake ? "" : phrases.startPhrase,

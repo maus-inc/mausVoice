@@ -1616,6 +1616,7 @@ describe("endVoiceTake", () => {
       takeActivated: { current: true },
       keepFromSample: { current: null },
       stopCommand: { current: false },
+      stopSealed: { current: false },
     },
   });
   const noController = { current: null };
@@ -1632,6 +1633,33 @@ describe("endVoiceTake", () => {
     endVoiceTake(stop(true), cue, noController, refs);
     endVoiceTake(stop(false), cue, noController, refs);
     expect(refs.stopCommand.current).toBe(true);
+  });
+
+  it("records whether native capture sealed the accepted stop phrase", () => {
+    const known = setup();
+    endVoiceTake(
+      { kind: "stop", cue: "stop", accepted: true, phraseStartSample: 8_000 },
+      known.cue,
+      noController,
+      known.refs,
+    );
+    expect(known.refs.stopSealed.current).toBe(true);
+
+    // A rebuilt sink sends u64::MAX, so the capture kept the phrase and the
+    // text fallback still has to remove it.
+    const kept = setup();
+    endVoiceTake(
+      {
+        kind: "stop",
+        cue: "stop",
+        accepted: true,
+        phraseStartSample: 18_446_744_073_709_552_000,
+      },
+      kept.cue,
+      noController,
+      kept.refs,
+    );
+    expect(kept.refs.stopSealed.current).toBe(false);
   });
 
   it("does not mark the take for a halt alone", () => {

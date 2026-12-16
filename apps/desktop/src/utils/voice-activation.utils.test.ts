@@ -15,6 +15,7 @@ import {
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
   shouldPlayActivationCue,
+  stopBoundaryKnown,
   trimVoiceActivatedResult,
   trimVoiceActivationPhrases,
   voiceTakeStartCue,
@@ -70,6 +71,13 @@ describe("validateVoiceActivationPhrases", () => {
     expect(validateVoiceActivationPhrases("a".repeat(65), "stop")).toBe(
       "too-long",
     );
+  });
+
+  it("treats a final and medial sigma as the same letter, as native does", () => {
+    // Native lowercases one character at a time, so a capital sigma at a word
+    // end becomes U+03C3 and this pair collapses to one phrase there.
+    expect(validateVoiceActivationPhrases("ΑΣ", "ασ")).toBe("same");
+    expect(normalizePhrase("ΑΣ")).toBe(normalizePhrase("ασ"));
   });
 });
 
@@ -449,12 +457,31 @@ describe("trimVoiceActivatedResult", () => {
     // The user said the stop phrase as their own words in a sentence; the
     // local session already removed the command audio, so it stays.
     const local = result("local", "I'll stop listening. Stop listening");
-    expect(trimVoiceActivatedResult(local, phrases, true, false)).toBe(local);
+    expect(trimVoiceActivatedResult(local, phrases, true, false, true)).toBe(
+      local,
+    );
+  });
+
+  it("trims a local transcript when a rebuilt sink left the stop phrase in the audio", () => {
+    // The deferred stop carried KEEP_ALL, so native capture kept the whole
+    // capture and the local transcript still heard the command.
+    const local = result("local", "Send the report. Stop listening");
+    const trimmed = trimVoiceActivatedResult(
+      local,
+      phrases,
+      true,
+      false,
+      false,
+    );
+    expect(trimmed).not.toBe(local);
+    expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
+      "Send the report",
+    );
   });
 
   it("trims a trailing stop phrase from a cloud transcript that heard it live", () => {
     const cloud = result("cloud", "Send the report. Stop listening");
-    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false);
+    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false, true);
     expect(trimmed).not.toBe(cloud);
     expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
       "Send the report",
@@ -468,7 +495,7 @@ describe("trimVoiceActivatedResult", () => {
       warnings: [],
       metadata: { transcriptionMode: "cloud" },
     } as never;
-    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false);
+    const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false, true);
     expect(
       (trimmed as { processedTranscript: string | null }).processedTranscript,
     ).toBeNull();
@@ -476,7 +503,18 @@ describe("trimVoiceActivatedResult", () => {
 
   it("leaves the transcript alone when the stop command was not accepted", () => {
     const cloud = result("cloud", "Send the report. Stop listening");
-    expect(trimVoiceActivatedResult(cloud, phrases, false, false)).toBe(cloud);
+    expect(trimVoiceActivatedResult(cloud, phrases, false, false, true)).toBe(
+      cloud,
+    );
+  });
+});
+
+describe("stopBoundaryKnown", () => {
+  it("accepts a real sample index and rejects the keep-all sentinel", () => {
+    expect(stopBoundaryKnown(8_000)).toBe(true);
+    expect(stopBoundaryKnown(undefined)).toBe(false);
+    // `u64::MAX` arrives above the safe integer range once serialized.
+    expect(stopBoundaryKnown(18_446_744_073_709_552_000)).toBe(false);
   });
 });
 

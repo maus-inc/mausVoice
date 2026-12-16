@@ -221,6 +221,7 @@ import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
   shouldPlayActivationCue,
+  stopBoundaryKnown,
   trimVoiceActivatedResult,
   type ActivationCue,
   type VoiceActivationPhrases,
@@ -318,12 +319,18 @@ type VoiceTakeRefs = {
   keepFromSample: { current: number | null };
   /** Set when an accepted voice stop closed this take, so its phrase is trimmed. */
   stopCommand: { current: boolean };
+  /**
+   * Set when that accepted stop carried a known trim position, so native
+   * capture removed the phrase from the audio a local transcript reads.
+   */
+  stopSealed: { current: boolean };
 };
 
 type VoiceActivationPayload = {
   kind: string;
   state?: string;
   cue?: string | null;
+  phraseStartSample?: number;
   phraseEndSample?: number;
   /** True only for a recognized start or stop command, never for a safety halt. */
   accepted?: boolean;
@@ -408,7 +415,10 @@ export const endVoiceTake = (
   // stop phrase. A safety halt that stops the take because the worker is
   // retiring leaves the phrase as spoken words, but it must not clear a mark an
   // accepted stop already set for this take, or the phrase would be inserted.
-  if (payload.accepted === true) voiceRefs.stopCommand.current = true;
+  if (payload.accepted === true) {
+    voiceRefs.stopCommand.current = true;
+    voiceRefs.stopSealed.current = stopBoundaryKnown(payload.phraseStartSample);
+  }
   // A halt from a worker that no longer owns a take must not cut a manual
   // recording, and must not leave a stop cue for it to consume. The ref is set
   // by every take start, so it names the take that is active now, and a manual
@@ -1769,6 +1779,13 @@ type DictationTake = CancellableDictationTake & {
    */
   nativeTrimmedWake: boolean;
   /**
+   * True when the accepted stop carried a trim position, so native capture
+   * dropped the stop phrase from the audio a local transcript reads. False
+   * when a rebuilt sink forced it to keep the whole capture, and the text
+   * fallback must still remove the phrase. A snapshot taken at stop.
+   */
+  nativeSealedStop: boolean;
+  /**
    * Set when the user cancels while this take is still finalizing. The take
    * keeps its session and its slot, but it must not deliver or persist.
    */
@@ -2044,12 +2061,14 @@ export const DictationSideEffects = () => {
   const takeNativeTrimmedWakeRef = useRef(false);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
   const voiceStopCommandRef = useRef(false);
+  const voiceStopSealedRef = useRef(false);
   const voiceTakeRefs = useMemo(
     () => ({
       origin: voiceOriginRef,
       takeActivated: takeVoiceActivatedRef,
       keepFromSample: voiceKeepFromSampleRef,
       stopCommand: voiceStopCommandRef,
+      stopSealed: voiceStopSealedRef,
     }),
     [],
   );
@@ -2920,6 +2939,7 @@ export const DictationSideEffects = () => {
             take.activationPhrases,
             take.stopCommandAccepted,
             take.nativeTrimmedWake,
+            take.nativeSealedStop,
           )
         : transcribeResult;
       const rawTranscript = trimmedResult?.rawTranscript;
@@ -3328,6 +3348,7 @@ export const DictationSideEffects = () => {
       const activationPhrases = takeActivationPhrasesRef.current;
       const stopCommandAccepted = voiceStopCommandRef.current;
       const nativeTrimmedWake = takeNativeTrimmedWakeRef.current;
+      const nativeSealedStop = voiceStopSealedRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -3412,6 +3433,7 @@ export const DictationSideEffects = () => {
         activationPhrases,
         stopCommandAccepted,
         nativeTrimmedWake,
+        nativeSealedStop,
         utterance,
         cancelled: false,
         deliveryClosed: false,
@@ -3815,6 +3837,7 @@ export const DictationSideEffects = () => {
       takeNativeTrimmedWakeRef.current = keepFromSample != null;
       // A new take starts with no voice stop yet.
       voiceStopCommandRef.current = false;
+      voiceStopSealedRef.current = false;
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
       // The recording that is starting, for the cancel prompt's identity. Taken
