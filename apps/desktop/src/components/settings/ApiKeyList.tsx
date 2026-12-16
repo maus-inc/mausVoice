@@ -560,6 +560,15 @@ type BuildEditApiKeySavePayloadInput = {
   apiKey: SettingsApiKey;
 };
 
+const optionalFieldForSave = (
+  fields: ProviderFormConfig["fields"],
+  fieldValues: Record<string, string>,
+  key: string,
+): string | null | undefined => {
+  if (!fields.some((field) => field.key === key)) return undefined;
+  return fieldValues[key] || null;
+};
+
 const buildEditApiKeyProviderFields = ({
   fieldValues,
   clearKey,
@@ -578,12 +587,16 @@ const buildEditApiKeyProviderFields = ({
     includeV1Path: config.showIncludeV1Path
       ? includeV1Path
       : apiKey.includeV1Path,
-    transcriptionModel: hasField("transcriptionModel")
-      ? fieldValues.transcriptionModel || null
-      : undefined,
-    transcriptionPath: hasField("transcriptionPath")
-      ? fieldValues.transcriptionPath || null
-      : undefined,
+    transcriptionModel: optionalFieldForSave(
+      config.fields,
+      fieldValues,
+      "transcriptionModel",
+    ),
+    transcriptionPath: optionalFieldForSave(
+      config.fields,
+      fieldValues,
+      "transcriptionPath",
+    ),
     customStreamingConfig: customStreamingConfigForSave(
       hasField,
       fieldValues,
@@ -637,6 +650,49 @@ const isEditTestDisabled = (
   enteredKey: string | undefined,
 ): boolean => apiKeyNeedsReentry(apiKey) && !(enteredKey ?? "").trim();
 
+const isRequiredEditFieldSatisfied = (
+  field: ProviderFormConfig["fields"][number],
+  provider: SettingsApiKeyProvider,
+  requiresKeyReentry: boolean,
+  fieldValues: Record<string, string>,
+): boolean => {
+  if (field.type !== "password") return Boolean(fieldValues[field.key]?.trim());
+  return (
+    provider !== "custom-websocket" ||
+    !requiresKeyReentry ||
+    Boolean(fieldValues.apiKey?.trim())
+  );
+};
+
+const canSaveApiKeyEdit = (
+  name: string,
+  hasInvalidJsonDraft: boolean,
+  fields: ProviderFormConfig["fields"],
+  apiKey: SettingsApiKey,
+  fieldValues: Record<string, string>,
+): boolean =>
+  Boolean(name) &&
+  !hasInvalidJsonDraft &&
+  fields
+    .filter((field) => field.required)
+    .every((field) =>
+      isRequiredEditFieldSatisfied(
+        field,
+        apiKey.provider,
+        apiKeyNeedsReentry(apiKey),
+        fieldValues,
+      ),
+    );
+
+const canResetApiKeyToKeyless = (
+  apiKey: SettingsApiKey,
+  fields: ProviderFormConfig["fields"],
+): boolean =>
+  apiKeyNeedsReentry(apiKey) &&
+  !fields.some((field) => field.key === "apiKey" && field.required) &&
+  (apiKey.provider !== "custom-websocket" ||
+    apiKey.customStreamingConfig?.auth.type === "none");
+
 const EditApiKeyCard = ({
   apiKey,
   onSave,
@@ -666,29 +722,17 @@ const EditApiKeyCard = ({
       ),
     [apiKey, context, fieldValues.customStreamingConfig],
   );
-  const canResetToKeyless =
-    apiKeyNeedsReentry(apiKey) &&
-    !config.fields.some((f) => f.key === "apiKey" && f.required) &&
-    (apiKey.provider !== "custom-websocket" ||
-      apiKey.customStreamingConfig?.auth.type === "none");
+  const canResetToKeyless = canResetApiKeyToKeyless(apiKey, config.fields);
   const testDisabled =
     hasInvalidJsonDraft || isEditTestDisabled(apiKey, fieldValues.apiKey);
 
-  const canSave =
-    !!name &&
-    !hasInvalidJsonDraft &&
-    config.fields
-      .filter((f) => f.required)
-      .every((field) => {
-        if (field.type === "password") {
-          return (
-            apiKey.provider !== "custom-websocket" ||
-            !apiKeyNeedsReentry(apiKey) ||
-            Boolean(fieldValues["apiKey"]?.trim())
-          );
-        }
-        return Boolean(fieldValues[field.key]?.trim());
-      });
+  const canSave = canSaveApiKeyEdit(
+    name,
+    hasInvalidJsonDraft,
+    config.fields,
+    apiKey,
+    fieldValues,
+  );
 
   const handleFieldChange = useCallback((key: string, value: string) => {
     setFormState((previous) => ({

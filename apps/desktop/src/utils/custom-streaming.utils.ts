@@ -3,6 +3,7 @@ import type {
   CustomWebSocketTranscriptionConfig,
   OpenAIRealtimeCompatibleConfig,
 } from "@maus-inc/types";
+import { buildWaveFile } from "./audio.utils";
 import { secureFetch } from "./secure-fetch.utils";
 import { isSecureFetchDestinationAllowed } from "./secure-fetch-allowed-hosts.utils";
 
@@ -175,27 +176,43 @@ const walkJsonArray = (
   return true;
 };
 
+const walkJsonObjectEntry = (
+  key: string,
+  value: unknown,
+  index: number,
+  depth: number,
+  budget: { bytes: number },
+): boolean => {
+  if (index > 0 && !addSerializedValueToBudget(",", budget)) return false;
+  if (FORBIDDEN_PATH_SEGMENTS.has(key)) return false;
+  if (!addSerializedValueToBudget(JSON.stringify(key), budget)) return false;
+  if (!addSerializedValueToBudget(":", budget)) return false;
+  return walkJson(value, depth + 1, budget);
+};
+
 const walkJsonObject = (
   value: Record<string, unknown>,
   depth: number,
   budget: { bytes: number },
 ): boolean => {
   const entries = Object.entries(value);
-  if (entries.length > 512) return false;
-  if (!addSerializedValueToBudget("{}", budget)) return false;
-  for (let index = 0; index < entries.length; index += 1) {
-    const [key, entry] = entries[index]!;
-    if (
-      (index > 0 && !addSerializedValueToBudget(",", budget)) ||
-      FORBIDDEN_PATH_SEGMENTS.has(key) ||
-      !addSerializedValueToBudget(JSON.stringify(key), budget) ||
-      !addSerializedValueToBudget(":", budget) ||
-      !walkJson(entry, depth + 1, budget)
-    ) {
-      return false;
-    }
-  }
-  return true;
+  if (entries.length > 512 || !addSerializedValueToBudget("{}", budget))
+    return false;
+  return entries.every(([key, entry], index) =>
+    walkJsonObjectEntry(key, entry, index, depth, budget),
+  );
+};
+
+const walkJsonPrimitive = (
+  value: string | number | boolean | null,
+  budget: { bytes: number },
+): boolean => {
+  if (typeof value === "number" && !Number.isFinite(value)) return false;
+  const serialized = JSON.stringify(value);
+  return (
+    typeof serialized === "string" &&
+    addSerializedValueToBudget(serialized, budget)
+  );
 };
 
 const walkJson = (
@@ -207,21 +224,10 @@ const walkJson = (
   if (
     typeof value === "string" ||
     value === null ||
-    typeof value === "boolean"
+    typeof value === "boolean" ||
+    typeof value === "number"
   ) {
-    const serialized = JSON.stringify(value);
-    return (
-      typeof serialized === "string" &&
-      addSerializedValueToBudget(serialized, budget)
-    );
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return false;
-    const serialized = JSON.stringify(value);
-    return (
-      typeof serialized === "string" &&
-      addSerializedValueToBudget(serialized, budget)
-    );
+    return walkJsonPrimitive(value, budget);
   }
   if (Array.isArray(value)) return walkJsonArray(value, depth, budget);
   if (isPlainObject(value)) return walkJsonObject(value, depth, budget);
@@ -314,6 +320,70 @@ const cancelResponseBody = async (response: Response): Promise<void> => {
   }
 };
 
+const readAbortableChunk = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> => {
+  if (signal.aborted) throw signal.reason;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        onAbort = () => {
+          void reader.cancel(signal.reason).catch(() => undefined);
+          reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        if (signal.aborted) onAbort();
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+};
+
+const readBoundedChunks = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+): Promise<{ chunks: Uint8Array[]; byteLength: number }> => {
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await readAbortableChunk(reader, signal);
+      if (signal.aborted) throw signal.reason;
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > MAX_JSON_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Token endpoint response exceeded 64 KiB.");
+      }
+      chunks.push(value);
+    }
+    return { chunks, byteLength };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // A pending native read may still be settling after cancellation.
+    }
+  }
+};
+
+const joinResponseChunks = (
+  chunks: Uint8Array[],
+  byteLength: number,
+): Uint8Array => {
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+};
+
 const readBoundedJsonResponse = async (
   response: Response,
   signal: AbortSignal,
@@ -325,54 +395,10 @@ const readBoundedJsonResponse = async (
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Token endpoint returned invalid JSON.");
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  const readNext = async () => {
-    if (signal.aborted) throw signal.reason;
-    let onAbort: (() => void) | undefined;
-    try {
-      return await Promise.race([
-        reader.read(),
-        new Promise<never>((_, reject) => {
-          onAbort = () => {
-            void reader.cancel(signal.reason).catch(() => undefined);
-            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-          if (signal.aborted) onAbort();
-        }),
-      ]);
-    } finally {
-      if (onAbort) signal.removeEventListener("abort", onAbort);
-    }
-  };
+  const { chunks, byteLength } = await readBoundedChunks(reader, signal);
+  const body = new TextDecoder().decode(joinResponseChunks(chunks, byteLength));
   try {
-    while (true) {
-      const { done, value } = await readNext();
-      if (signal.aborted) throw signal.reason;
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_JSON_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        throw new Error("Token endpoint response exceeded 64 KiB.");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // A pending native read may still be settling after cancellation.
-    }
-  }
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return JSON.parse(body) as unknown;
   } catch {
     throw new Error("Token endpoint returned invalid JSON.");
   }
@@ -546,25 +572,31 @@ const isValidHeaderValue = (value: string): boolean =>
     );
   });
 
+const authQueryParameterName = (
+  auth: PartialCustomWebSocketConfig["auth"],
+): string | undefined => {
+  if (auth?.type === "query") return auth.parameterName;
+  if (auth?.type === "temporary-token" && auth.tokenTarget === "query")
+    return auth.parameterName;
+  return undefined;
+};
+
+const endpointHasQueryParameter = (
+  endpointUrl: PartialCustomWebSocketConfig["endpointUrl"],
+  parameterName: string,
+): boolean => {
+  if (typeof endpointUrl !== "string") return false;
+  return Boolean(parseEndpoint(endpointUrl)?.searchParams.has(parameterName));
+};
+
 const validateAuthQueryTarget = (
   config: PartialCustomWebSocketConfig,
   issues: string[],
 ): void => {
-  const auth = config.auth;
-  let parameterName: string | undefined;
-  if (
-    auth?.type === "query" ||
-    (auth?.type === "temporary-token" && auth.tokenTarget === "query")
-  ) {
-    parameterName = auth.parameterName;
-  }
+  const parameterName = authQueryParameterName(config.auth);
   if (!parameterName || !validQueryName(parameterName)) return;
-  const endpoint =
-    typeof config.endpointUrl === "string"
-      ? parseEndpoint(config.endpointUrl)
-      : null;
   if (
-    endpoint?.searchParams.has(parameterName) ||
+    endpointHasQueryParameter(config.endpointUrl, parameterName) ||
     Object.hasOwn(config.queryParams ?? {}, parameterName)
   ) {
     issues.push(
@@ -745,33 +777,36 @@ const isValidTranscriptMapping = (
     ["append", "replace"].includes(mapping.finalMode),
   );
 
-const validateTranscriptEventNames = (
+const isValidOptionalEventName = (name: unknown): boolean =>
+  typeof name === "string" &&
+  name.length <= 128 &&
+  (name.length === 0 || Boolean(name.trim()));
+
+const hasRequiredFinalEventName = (name: unknown): name is string =>
+  typeof name === "string" && name.trim().length > 0;
+
+const transcriptEventNamesAreValid = (
   mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
-  issues: string[],
-): void => {
-  const names = [
+): boolean =>
+  [
     mapping?.readyEventValue,
     mapping?.interimEventValue,
     mapping?.finalEventValue,
     mapping?.completionEventValue,
     mapping?.errorEventValue,
-  ];
-  if (
-    typeof mapping?.finalEventValue !== "string" ||
-    !mapping.finalEventValue.trim()
-  ) {
+  ].every(isValidOptionalEventName);
+
+const validateTranscriptEventNames = (
+  mapping: CustomWebSocketTranscriptionConfig["transcriptMapping"] | undefined,
+  issues: string[],
+): void => {
+  if (!hasRequiredFinalEventName(mapping?.finalEventValue)) {
     issues.push("Final transcript event name cannot be empty.");
   }
-  for (const name of names) {
-    if (
-      typeof name !== "string" ||
-      name.length > 128 ||
-      (name.length > 0 && !name.trim())
-    ) {
-      issues.push(
-        "Event names must be empty or contain non-whitespace text up to 128 characters.",
-      );
-    }
+  if (!transcriptEventNamesAreValid(mapping)) {
+    issues.push(
+      "Event names must be empty or contain non-whitespace text up to 128 characters.",
+    );
   }
 };
 
@@ -945,6 +980,63 @@ const addRenderedStringSize = (
   return true;
 };
 
+const addRenderedBytes = (
+  bytes: number,
+  budget: { bytes: number },
+): boolean => {
+  if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
+  budget.bytes += bytes;
+  return true;
+};
+
+const measureRenderedPrimitive = (
+  value: null | boolean | number,
+  budget: { bytes: number },
+): boolean => {
+  const serialized = JSON.stringify(value);
+  return addRenderedBytes(
+    new TextEncoder().encode(serialized ?? "").byteLength,
+    budget,
+  );
+};
+
+const measureRenderedArray = (
+  entries: unknown[],
+  context: StreamingTemplateContext,
+  budget: { bytes: number },
+): boolean => {
+  const punctuation = entries.length === 0 ? 2 : entries.length + 1;
+  return (
+    addRenderedBytes(punctuation, budget) &&
+    entries.every((entry) => measureRenderedJson(entry, context, budget))
+  );
+};
+
+const measureRenderedObjectEntry = (
+  key: string,
+  entry: unknown,
+  index: number,
+  context: StreamingTemplateContext,
+  budget: { bytes: number },
+): boolean => {
+  const commaBytes = index === 0 ? 0 : 1;
+  const keyBytes = new TextEncoder().encode(JSON.stringify(key)).byteLength + 1;
+  return (
+    addRenderedBytes(commaBytes + keyBytes, budget) &&
+    measureRenderedJson(entry, context, budget)
+  );
+};
+
+const measureRenderedObject = (
+  value: Record<string, unknown>,
+  context: StreamingTemplateContext,
+  budget: { bytes: number },
+): boolean =>
+  addRenderedBytes(2, budget) &&
+  Object.entries(value).every(([key, entry], index) =>
+    measureRenderedObjectEntry(key, entry, index, context, budget),
+  );
+
 const measureRenderedJson = (
   value: unknown,
   context: StreamingTemplateContext,
@@ -952,40 +1044,11 @@ const measureRenderedJson = (
 ): boolean => {
   if (typeof value === "string")
     return addRenderedStringSize(value, context, budget);
-  if (
-    value === null ||
-    typeof value === "boolean" ||
-    typeof value === "number"
-  ) {
-    const serialized = JSON.stringify(value);
-    const bytes = new TextEncoder().encode(serialized ?? "").byteLength;
-    if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-    budget.bytes += bytes;
-    return true;
-  }
-  if (Array.isArray(value)) {
-    const punctuation = value.length === 0 ? 2 : value.length + 1;
-    if (punctuation > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-    budget.bytes += punctuation;
-    return value.every((entry) => measureRenderedJson(entry, context, budget));
-  }
-  if (isPlainObject(value)) {
-    const entries = Object.entries(value);
-    const punctuation = 2;
-    if (punctuation > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-    budget.bytes += punctuation;
-    return entries.every(([key, entry], index) => {
-      if (index > 0) {
-        if (budget.bytes >= MAX_RENDERED_JSON_BYTES) return false;
-        budget.bytes += 1;
-      }
-      const keyBytes =
-        new TextEncoder().encode(JSON.stringify(key)).byteLength + 1;
-      if (keyBytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-      budget.bytes += keyBytes;
-      return measureRenderedJson(entry, context, budget);
-    });
-  }
+  if (value === null || typeof value === "boolean" || typeof value === "number")
+    return measureRenderedPrimitive(value, budget);
+  if (Array.isArray(value)) return measureRenderedArray(value, context, budget);
+  if (isPlainObject(value))
+    return measureRenderedObject(value, context, budget);
   return false;
 };
 
@@ -1300,31 +1363,6 @@ const toPcm16 = (samples: Float32Array): Uint8Array => {
   return bytes;
 };
 
-const toWavPcm16 = (samples: Float32Array, sampleRate: number): Uint8Array => {
-  const pcm = toPcm16(samples);
-  const bytes = new Uint8Array(44 + pcm.length);
-  const view = new DataView(bytes.buffer);
-  const write = (offset: number, text: string) => {
-    for (let index = 0; index < text.length; index += 1)
-      view.setUint8(offset + index, text.codePointAt(index) ?? 0);
-  };
-  write(0, "RIFF");
-  view.setUint32(4, 36 + pcm.length, true);
-  write(8, "WAVE");
-  write(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  write(36, "data");
-  view.setUint32(40, pcm.length, true);
-  bytes.set(pcm, 44);
-  return bytes;
-};
-
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8_192) {
@@ -1340,7 +1378,7 @@ export const encodeCustomAudioChunk = (
 ): Uint8Array | string => {
   const audio =
     config.encoding === "wav_pcm16"
-      ? toWavPcm16(samples, sampleRate)
+      ? new Uint8Array(buildWaveFile(samples, sampleRate))
       : toPcm16(samples);
   if (config.mode === "binary") return audio;
   const message: Record<string, unknown> = { type: config.jsonType };
