@@ -34,22 +34,28 @@ type ProviderFieldProps = {
 
 const isRetainedPassword = (
   field: ProviderFormConfig["fields"][number],
+  providerName: string,
   isEditing: boolean | undefined,
-): boolean => isEditing === true && field.type === "password";
+): boolean =>
+  isEditing === true &&
+  field.type === "password" &&
+  !(providerName === "Custom WebSocket" && field.required);
 
 const providerFieldPlaceholder = (
   field: ProviderFormConfig["fields"][number],
+  providerName: string,
   isEditing: boolean | undefined,
 ): string | undefined =>
-  isRetainedPassword(field, isEditing)
+  isRetainedPassword(field, providerName, isEditing)
     ? "Leave blank to keep current key"
     : field.placeholder;
 
 const providerFieldHelperText = (
   field: ProviderFormConfig["fields"][number],
+  providerName: string,
   isEditing: boolean | undefined,
 ) =>
-  isRetainedPassword(field, isEditing) ? (
+  isRetainedPassword(field, providerName, isEditing) ? (
     <FormattedMessage defaultMessage="Leave blank to keep current key" />
   ) : (
     field.helperText
@@ -87,14 +93,19 @@ const ProviderField = ({
       label={field.label}
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      placeholder={providerFieldPlaceholder(field, isEditing)}
+      placeholder={providerFieldPlaceholder(field, providerName, isEditing)}
       size="small"
       fullWidth
       type={field.type ?? "text"}
       multiline={field.multiline}
       minRows={providerFieldMinRows(field)}
       disabled={disabled}
-      helperText={providerFieldHelperText(field, isEditing)}
+      required={
+        providerName === "Custom WebSocket" && field.key === "apiKey"
+          ? field.required
+          : undefined
+      }
+      helperText={providerFieldHelperText(field, providerName, isEditing)}
     />
   );
 };

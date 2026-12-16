@@ -109,6 +109,14 @@ describe("CustomStreamingConfigEditor", () => {
     ).not.toBeNull();
     expect(container.textContent).toContain("Streaming configuration (JSON)*");
     expect(container.textContent).toContain("must be a JSON object");
+
+    renderEditor(root, {
+      value: JSON.stringify(DEFAULT_CUSTOM_WEBSOCKET_CONFIG()),
+      onChange,
+      onInvalidJsonChange,
+      required: true,
+    });
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(false);
   });
 
   it("keeps the JSON error visible after its accordion section is collapsed", () => {

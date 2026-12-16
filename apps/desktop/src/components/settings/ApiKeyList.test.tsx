@@ -616,6 +616,14 @@ describe("ApiKeyList", () => {
     ].find((option) => option.textContent?.includes("Custom WebSocket"));
     expect(customOption).toBeDefined();
     await act(async () => customOption?.click());
+    expect(
+      container.querySelector<HTMLInputElement>('input[type="password"]')
+        ?.required,
+    ).toBe(true);
+    const initialSave = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    expect(initialSave?.disabled).toBe(true);
 
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
@@ -674,6 +682,10 @@ describe("ApiKeyList", () => {
         (button) => button.textContent?.trim() === "Use without key",
       ),
     ).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('input[type="password"]')
+        ?.required,
+    ).toBe(false);
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
     ].find((button) => button.textContent?.includes("2. Authentication"));
@@ -694,14 +706,17 @@ describe("ApiKeyList", () => {
     ].find((option) => option.textContent?.trim() === "Bearer authorization");
     await act(async () => bearer?.click());
 
+    const apiKeyInput = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    expect(apiKeyInput?.required).toBe(true);
     const save = [
       ...container.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent?.trim() === "Save");
+    expect(save?.disabled).toBe(true);
     await act(async () => save?.click());
 
-    expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(
-      "Enter an API key for this authentication method.",
-    );
+    expect(mocks.showErrorSnackbar).not.toHaveBeenCalled();
     expect(mocks.updateApiKey).not.toHaveBeenCalled();
   });
 

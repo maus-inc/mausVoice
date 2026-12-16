@@ -290,7 +290,7 @@ describe("custom streaming configuration", () => {
     };
 
     expect(validateCustomWebSocketConfig(unsupportedConfig)).toContain(
-      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
+      "The token URL must be HTTPS on a host in mausVoice's approved network policy. Use a supported provider's token endpoint.",
     );
     await expect(
       resolveCustomWebSocketConnectArgs(
@@ -300,7 +300,7 @@ describe("custom streaming configuration", () => {
         fetcher as unknown as typeof fetch,
       ),
     ).rejects.toThrow(
-      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
+      "The token URL must be HTTPS on a host in mausVoice's approved network policy. Use a supported provider's token endpoint.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -350,7 +350,7 @@ describe("custom streaming configuration", () => {
     const issues = validateCustomWebSocketConfig(unsupported);
 
     expect(issues).toContain(
-      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
+      "The token URL must be HTTPS on a host in mausVoice's approved network policy. Use a supported provider's token endpoint.",
     );
     await expect(
       resolveCustomWebSocketConnectArgs(
@@ -360,7 +360,7 @@ describe("custom streaming configuration", () => {
         fetcher as unknown as typeof fetch,
       ),
     ).rejects.toThrow(
-      "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy.",
+      "The token URL must be HTTPS on a host in mausVoice's approved network policy. Use a supported provider's token endpoint.",
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -555,6 +555,27 @@ describe("custom streaming configuration", () => {
       type: "audio.append",
       data: [{ audio: "AAA=" }],
     });
+  });
+
+  it("rejects unsafe sparse-array indexes in base64 JSON audio paths", () => {
+    const audioConfig = {
+      mode: "base64-json" as const,
+      encoding: "pcm_s16le" as const,
+      chunkDurationMs: 100,
+      jsonType: "audio.append",
+      jsonAudioPath: "data.1025.audio",
+    };
+    expect(() =>
+      encodeCustomAudioChunk(Float32Array.of(0), 16_000, audioConfig),
+    ).toThrow("Base64 audio path is invalid.");
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        audio: audioConfig,
+      }),
+    ).toContain(
+      "Base64 JSON audio needs a message type and a safe field path.",
+    );
   });
 
   it("encodes little-endian PCM16 and WAV or JSON-wrapped audio", () => {

@@ -32,6 +32,30 @@ type Props = {
 const stringify = (value: CustomWebSocketTranscriptionConfig) =>
   JSON.stringify(value, null, 2);
 
+const defaultAuthFor = (
+  type: CustomStreamingAuth["type"],
+): CustomStreamingAuth => {
+  switch (type) {
+    case "header":
+      return { type, headerName: "X-API-Key" };
+    case "query":
+      return { type, parameterName: "api_key" };
+    case "subprotocol":
+      return { type, protocolPrefix: "" };
+    case "temporary-token":
+      return {
+        type,
+        tokenUrl: "https://",
+        tokenPath: "access_token",
+        tokenPayload: {},
+        tokenTarget: "bearer",
+        timeoutMs: 10_000,
+      };
+    default:
+      return { type };
+  }
+};
+
 const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {
   try {
     const result: unknown = JSON.parse(value);
@@ -308,23 +332,7 @@ const StructuredStreamingConfigEditor = ({
                   return { json, invalid };
                 });
               }
-              const auth: CustomStreamingAuth =
-                type === "header"
-                  ? { type, headerName: "X-API-Key" }
-                  : type === "query"
-                    ? { type, parameterName: "api_key" }
-                    : type === "subprotocol"
-                      ? { type, protocolPrefix: "" }
-                      : type === "temporary-token"
-                        ? {
-                            type,
-                            tokenUrl: "https://",
-                            tokenPath: "access_token",
-                            tokenPayload: {},
-                            tokenTarget: "bearer",
-                            timeoutMs: 10_000,
-                          }
-                        : { type };
+              const auth = defaultAuthFor(type);
               update((current) => ({ ...current, auth }));
             }}
           >
@@ -942,7 +950,7 @@ export const CustomStreamingConfigEditor = ({
   };
   const config = useMemo(() => parse(value), [value]);
   useEffect(() => {
-    if (!config) onInvalidJsonChange?.(true);
+    onInvalidJsonChange?.(!config);
   }, [config, onInvalidJsonChange]);
 
   return (

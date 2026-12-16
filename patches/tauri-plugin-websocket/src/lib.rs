@@ -20,7 +20,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tokio::{
     net::TcpStream,
-    sync::{oneshot, Mutex},
+    sync::{oneshot, Mutex, RwLock},
 };
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use tokio_tungstenite::connect_async_tls_with_config;
@@ -94,7 +94,9 @@ pub struct AllowedHosts {
     trusted_origins: std::collections::HashSet<String>,
     session_approved_origins: std::sync::RwLock<std::collections::HashSet<String>>,
     prompt_lock: Mutex<()>,
-    authorization_lock: Mutex<()>,
+    // Concurrent sockets may send independently; approval changes and session
+    // revocation take the exclusive side before updating the policy.
+    authorization_lock: RwLock<()>,
     authorization_epoch: std::sync::atomic::AtomicU64,
 }
 
@@ -107,7 +109,7 @@ impl Default for AllowedHosts {
                 .collect(),
             session_approved_origins: std::sync::RwLock::default(),
             prompt_lock: Mutex::new(()),
-            authorization_lock: Mutex::new(()),
+            authorization_lock: RwLock::new(()),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -192,7 +194,7 @@ impl AllowedHosts {
             });
 
         let approved = decision_rx.await.unwrap_or(false);
-        let _authorization_guard = self.authorization_lock.lock().await;
+        let _authorization_guard = self.authorization_lock.write().await;
         if self.record_user_decision(origin, approved, prompt_epoch) {
             Ok(())
         } else {
@@ -208,7 +210,7 @@ pub async fn clear_session_authorizations<R: Runtime>(app: &AppHandle<R>) {
     let Some(allowed_hosts) = app.try_state::<AllowedHosts>() else {
         return;
     };
-    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    let _authorization_guard = allowed_hosts.authorization_lock.write().await;
     allowed_hosts.clear_session_approvals();
 
     let Some(manager) = app.try_state::<ConnectionManager>() else {
@@ -376,7 +378,7 @@ async fn connect<R: Runtime>(
     #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
     let (ws_stream, _) = connect_async_with_config(request, config.map(Into::into), false).await?;
 
-    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    let _authorization_guard = allowed_hosts.authorization_lock.read().await;
     if !allowed_hosts.permits_origin(&origin) {
         return Err(Error::DestinationNotAllowed);
     }
@@ -466,7 +468,7 @@ async fn send(
             reason: v.reason.into(),
         })),
     };
-    let _authorization_guard = allowed_hosts.authorization_lock.lock().await;
+    let _authorization_guard = allowed_hosts.authorization_lock.read().await;
     let connection = manager
         .0
         .lock()

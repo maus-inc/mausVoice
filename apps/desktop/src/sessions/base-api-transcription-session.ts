@@ -73,6 +73,10 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     return this.batchFallback !== null;
   }
 
+  get usesCapturedAudioForFinalize(): boolean {
+    return this.batchFallback !== null;
+  }
+
   /** Use the same provider's established batch path if Realtime setup fails. */
   protected async startRealtimeWithBatchFallback(
     startRealtime: () => Promise<void>,

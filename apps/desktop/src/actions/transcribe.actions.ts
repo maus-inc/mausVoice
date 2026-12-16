@@ -662,11 +662,11 @@ const recordFastStyleTruncation = (
 };
 
 /**
- * Deterministic local styling, shared by both fast paths: no LLM configured,
- * and the LLM path falling back after a provider failure. Records mode,
- * duration and any reported truncation, then returns the styled text, or null when the
- * tone has no local transform or the transform threw, so the caller keeps its
- * own behaviour.
+ * Deterministic local styling, shared by eligible short dictations and the LLM
+ * path falling back after a provider failure. Records mode, duration and any
+ * reported truncation, then returns the styled text, or null when the tone has
+ * no local transform or the transform threw, so the caller keeps its own
+ * behaviour.
  *
  * Deliberately does not touch postProcessProvider, postProcessApiKeyId or
  * postProcessModel. Those record which provider the user chose and which model
@@ -872,12 +872,25 @@ const applyWithoutPostProcessRepo = (
   metadata: PostProcessMetadata,
   warnings: string[],
 ): string => {
+  const language = input.dictationLanguage ?? getMyDictationLanguage(state);
+  const route = resolvePostProcessingRoute({
+    transcript: input.rawTranscript,
+    toneId: input.toneId,
+    enabled: state.settings.fastStyleShortDictationsEnabled,
+    language,
+  });
+  if (route.route !== "local") {
+    getLogger().info("No post-processing repo configured, skipping");
+    metadata.postProcessMode = "none";
+    return input.rawTranscript;
+  }
+
   const fast = applyFastLocalStyle({
     rawTranscript: input.rawTranscript,
     toneId: input.toneId,
     metadata,
     warnings,
-    reason: "no-llm",
+    reason: "short-input",
     dictionaryTerms: getFastStyleDictionaryTerms(state),
   });
   if (fast !== null) {

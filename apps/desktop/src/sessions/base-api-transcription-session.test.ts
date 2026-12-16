@@ -91,6 +91,17 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     mocks.batchInstances.length = 0;
   });
 
+  it("advertises captured-audio finalization only while the startup batch fallback is active", async () => {
+    const session = new TestTranscriptionSession();
+
+    expect(session.usesCapturedAudioForFinalize).toBe(false);
+    await session.begin();
+    expect(session.usesCapturedAudioForFinalize).toBe(true);
+
+    session.cleanup();
+    expect(session.usesCapturedAudioForFinalize).toBe(false);
+  });
+
   it("does not publish a batch fallback if cleanup occurs during its startup", async () => {
     let resolveStartup!: () => void;
     mocks.batchStartup.mockReturnValue(

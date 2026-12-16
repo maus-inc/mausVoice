@@ -10,6 +10,8 @@ const MAX_ENDPOINT_LENGTH = 2_048;
 const MAX_JSON_BYTES = 64 * 1_024;
 const MAX_QUERY_PARAMS = 32;
 const MAX_HEADERS = 16;
+// Bound sparse array output generated from user-configured audio JSON paths.
+const MAX_AUDIO_JSON_ARRAY_INDEX = 1_024;
 const MAX_TEMPLATE_DEPTH = 12;
 const PATH_SEGMENT = /^[A-Za-z_$][\w$]*$|^\d+$/;
 const FORBIDDEN_PATH_SEGMENTS = new Set([
@@ -267,6 +269,21 @@ export const parseJsonPath = (path: unknown): string[] | null => {
         !PATH_SEGMENT.test(segment) ||
         FORBIDDEN_PATH_SEGMENTS.has(segment),
     )
+  ) {
+    return null;
+  }
+  return segments;
+};
+
+const parseAudioJsonPath = (path: unknown): string[] | null => {
+  const segments = parseJsonPath(path);
+  if (!segments || segments[0] === "type") return null;
+  if (
+    segments.slice(1).some((segment) => {
+      if (!/^\d+$/.test(segment)) return false;
+      const index = Number(segment);
+      return !Number.isSafeInteger(index) || index > MAX_AUDIO_JSON_ARRAY_INDEX;
+    })
   ) {
     return null;
   }
@@ -535,9 +552,10 @@ const validateAuthQueryTarget = (
 ): void => {
   const auth = config.auth;
   let parameterName: string | undefined;
-  if (auth?.type === "query") {
-    parameterName = auth.parameterName;
-  } else if (auth?.type === "temporary-token" && auth.tokenTarget === "query") {
+  if (
+    auth?.type === "query" ||
+    (auth?.type === "temporary-token" && auth.tokenTarget === "query")
+  ) {
     parameterName = auth.parameterName;
   }
   if (!parameterName || !validQueryName(parameterName)) return;
@@ -611,7 +629,7 @@ const validateConnectionSettings = (
     issues.push(
       config.auth?.type === "temporary-token" &&
         !validHttpsEndpoint(config.auth.tokenUrl)
-        ? "Use HTTPS with an approved token issuer host, such as api.openai.com, api.deepgram.com, or api.soniox.com. Arbitrary custom issuer hosts are blocked by mausVoice's network policy."
+        ? "The token URL must be HTTPS on a host in mausVoice's approved network policy. Use a supported provider's token endpoint."
         : "Choose a supported authentication method and valid field name.",
     );
   }
@@ -698,8 +716,7 @@ const validateAudio = (
     (typeof audio.jsonType !== "string" ||
       !audio.jsonType.trim() ||
       audio.jsonType.length > 128 ||
-      !parseJsonPath(audio.jsonAudioPath) ||
-      parseJsonPath(audio.jsonAudioPath)?.[0] === "type")
+      !parseAudioJsonPath(audio.jsonAudioPath))
   ) {
     issues.push(
       "Base64 JSON audio needs a message type and a safe field path.",
@@ -1327,9 +1344,8 @@ export const encodeCustomAudioChunk = (
       : toPcm16(samples);
   if (config.mode === "binary") return audio;
   const message: Record<string, unknown> = { type: config.jsonType };
-  const path = parseJsonPath(config.jsonAudioPath);
-  if (!path || path[0] === "type")
-    throw new Error("Base64 audio path is invalid.");
+  const path = parseAudioJsonPath(config.jsonAudioPath);
+  if (!path) throw new Error("Base64 audio path is invalid.");
   let target: Record<string, unknown> | unknown[] = message;
   for (let index = 0; index < path.length - 1; index += 1) {
     const key = path[index]!;

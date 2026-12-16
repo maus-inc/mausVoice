@@ -1249,6 +1249,30 @@ const readCaptureRefs = (
  * is read after it: building a take there would reserve a slot for a recording
  * the user already cancelled, and run it against a dead session.
  */
+export const createStartupCompletionBarrier = (operationId: number) => {
+  let resolve!: () => void;
+  let providerStartup: Promise<void> | null = null;
+  const entry: PendingProviderStartup = {
+    operationId,
+    promise: new Promise<void>((complete) => {
+      resolve = complete;
+    }),
+  };
+  return {
+    entry,
+    extendUntil(startup: Promise<unknown>): void {
+      providerStartup = startup.then(
+        () => undefined,
+        () => undefined,
+      );
+    },
+    complete(): void {
+      if (providerStartup) void providerStartup.then(resolve);
+      else resolve();
+    },
+  };
+};
+
 const startupCancelledTake = async (
   pending: PendingProviderStartup | null,
   isStillLive: () => boolean,
@@ -3484,6 +3508,10 @@ export const DictationSideEffects = () => {
       lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
+      // Publish the whole startup window before the first await. A stop can land
+      // before session initialization begins and must wait for it before finalize.
+      const startupBarrier = createStartupCompletionBarrier(operationId);
+      providerStartupRef.current = startupBarrier.entry;
       // The recording that is starting, for the cancel prompt's identity. Taken
       // here, before anything else in the start can suspend.
       utteranceRef.current += 1;
@@ -3780,6 +3808,9 @@ export const DictationSideEffects = () => {
             operationId,
             promise: startupPromise,
           };
+          // A stop may already have captured the whole-startup promise above.
+          // Keep that barrier pending through live-provider initialization too.
+          startupBarrier.extendUntil(startupPromise);
           sendPillStageText(
             intl.formatMessage({ defaultMessage: "Connecting" }),
           );
@@ -3812,6 +3843,11 @@ export const DictationSideEffects = () => {
         startActiveRecordingEffects();
       } catch (error) {
         handleStartFailure(error, activeSession, operationId);
+      } finally {
+        startupBarrier.complete();
+        if (providerStartupRef.current === startupBarrier.entry) {
+          providerStartupRef.current = null;
+        }
       }
     },
     [

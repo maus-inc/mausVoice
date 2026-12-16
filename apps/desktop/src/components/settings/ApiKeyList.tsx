@@ -59,6 +59,7 @@ import { ApiKeyAttentionMessage } from "./ApiKeyAttentionMessage";
 import {
   ApiKeyProviderTestError,
   getProviderFormConfig,
+  type ProviderFormConfig,
 } from "./api-key-provider-config";
 import { OllamaModelPicker } from "./OllamaModelPicker";
 import { OpenAICompatibleModelPicker } from "./OpenAICompatibleModelPicker";
@@ -239,6 +240,50 @@ type AddApiKeyPayload = {
   customStreamingConfig?: SavedStreamingConfig | null;
 };
 
+const customStreamingRequiresApiKey = (value: string | undefined): boolean => {
+  if (!value?.trim()) return true;
+  try {
+    const config: unknown = JSON.parse(value);
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      return true;
+    }
+    const auth = (config as { auth?: unknown }).auth;
+    return (
+      !auth ||
+      typeof auth !== "object" ||
+      (auth as { type?: unknown }).type !== "none"
+    );
+  } catch {
+    return true;
+  }
+};
+
+const configWithCustomApiKeyRequirement = (
+  config: ProviderFormConfig,
+  provider: SettingsApiKeyProvider,
+  customConfigValue: string | undefined,
+  credentialMissing: boolean,
+): ProviderFormConfig => {
+  if (provider !== "custom-websocket") return config;
+  const required =
+    credentialMissing && customStreamingRequiresApiKey(customConfigValue);
+  return {
+    ...config,
+    fields: config.fields.map((field) => {
+      if (field.key !== "apiKey") return field;
+      return required
+        ? {
+            ...field,
+            label: <FormattedMessage defaultMessage="API key" />,
+            placeholder: "Paste your API key",
+            helperText: undefined,
+            required: true,
+          }
+        : { ...field, required: false };
+    }),
+  };
+};
+
 const buildAddApiKeyOptionalFields = (
   fieldValues: Record<string, string>,
   includeV1Path: boolean,
@@ -302,8 +347,14 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const [saving, setSaving] = useState(false);
 
   const config = useMemo(
-    () => getProviderFormConfig(provider, context),
-    [provider, context],
+    () =>
+      configWithCustomApiKeyRequirement(
+        getProviderFormConfig(provider, context),
+        provider,
+        fieldValues.customStreamingConfig,
+        true,
+      ),
+    [provider, context, fieldValues.customStreamingConfig],
   );
 
   const providers = useMemo(() => getAvailableProviders(context), [context]);
@@ -311,7 +362,9 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const canSave =
     !!name &&
     !hasInvalidJsonDraft &&
-    config.fields.filter((f) => f.required).every((f) => !!fieldValues[f.key]);
+    config.fields
+      .filter((field) => field.required)
+      .every((field) => Boolean(fieldValues[field.key]?.trim()));
 
   const handleFieldChange = useCallback((key: string, value: string) => {
     setFieldValues((previous) => ({ ...previous, [key]: value }));
@@ -604,8 +657,14 @@ const EditApiKeyCard = ({
     formState;
 
   const config = useMemo(
-    () => getProviderFormConfig(apiKey.provider, context),
-    [apiKey.provider, context],
+    () =>
+      configWithCustomApiKeyRequirement(
+        getProviderFormConfig(apiKey.provider, context),
+        apiKey.provider,
+        fieldValues.customStreamingConfig,
+        apiKeyNeedsReentry(apiKey),
+      ),
+    [apiKey, context, fieldValues.customStreamingConfig],
   );
   const canResetToKeyless =
     apiKeyNeedsReentry(apiKey) &&
@@ -620,9 +679,15 @@ const EditApiKeyCard = ({
     !hasInvalidJsonDraft &&
     config.fields
       .filter((f) => f.required)
-      .every((f) => {
-        if (f.type === "password") return true;
-        return !!fieldValues[f.key];
+      .every((field) => {
+        if (field.type === "password") {
+          return (
+            apiKey.provider !== "custom-websocket" ||
+            !apiKeyNeedsReentry(apiKey) ||
+            Boolean(fieldValues["apiKey"]?.trim())
+          );
+        }
+        return Boolean(fieldValues[field.key]?.trim());
       });
 
   const handleFieldChange = useCallback((key: string, value: string) => {

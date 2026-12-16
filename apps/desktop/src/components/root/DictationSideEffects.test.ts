@@ -45,6 +45,7 @@ vi.mock("../../utils/log.utils", () => ({
 }));
 
 import {
+  createStartupCompletionBarrier,
   createPhaseBookkeeper,
   orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
@@ -104,6 +105,36 @@ const deferred = <T>() => {
   });
   return { promise, resolve, reject };
 };
+
+describe("recording startup barrier", () => {
+  it("keeps stop waiting through live-provider startup, including an early capture", async () => {
+    const startup = createStartupCompletionBarrier(7);
+    let settleTake!: () => void;
+    let settled = false;
+    const takeStartup = startup.entry.promise.then(() => {
+      settled = true;
+    });
+
+    const providerStartup = new Promise<void>((resolve) => {
+      settleTake = resolve;
+    });
+    startup.extendUntil(providerStartup);
+    startup.complete();
+    await Promise.resolve();
+
+    expect(startup.entry.operationId).toBe(7);
+    expect(settled).toBe(false);
+    settleTake();
+    await takeStartup;
+    expect(settled).toBe(true);
+  });
+
+  it("settles once setup completes when no separate provider startup exists", async () => {
+    const startup = createStartupCompletionBarrier(8);
+    startup.complete();
+    await expect(startup.entry.promise).resolves.toBeUndefined();
+  });
+});
 
 describe("recording control completion", () => {
   it.each([false, true])(
