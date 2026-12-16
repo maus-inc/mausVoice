@@ -162,6 +162,52 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
     expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
   });
 
+  it("makes the feedback container the keyboard-scrollable region", async () => {
+    saveMocks.save.mockReset().mockResolvedValue({
+      learnedTerms: [],
+      failedTerms: 1,
+      dictionarySuppressed: false,
+    });
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    const alert = document.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(alert.tabIndex).toBe(0);
+    const rules = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .map((rule) => rule.cssText)
+      .join("\n");
+    const classes = [...alert.classList].filter((name) =>
+      name.startsWith("css-"),
+    );
+    expect(
+      classes.some((name) =>
+        rules
+          .split("\n")
+          .some(
+            (rule) =>
+              rule.startsWith(`.${name} .MuiAlert-message`) &&
+              /overflow:\s*visible/.test(rule),
+          ),
+      ),
+    ).toBe(true);
+  });
+
   it("does not move focus when a save starts from another control", async () => {
     saveMocks.save.mockReset().mockImplementation(() => new Promise(() => {}));
     seed({});

@@ -73,8 +73,11 @@ const TranscriptSaveFeedback = ({
         sx={{
           boxShadow: "none",
           overflowWrap: "anywhere",
-          maxHeight: "25vh",
+          maxHeight: "35vh",
           overflowY: "auto",
+          // Let the focusable alert itself scroll; MUI's nested message
+          // scroller cannot be reached reliably with the keyboard.
+          "& .MuiAlert-message": { overflow: "visible" },
         }}
       >
         {feedback.earlier ? (
