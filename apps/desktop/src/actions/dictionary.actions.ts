@@ -64,6 +64,16 @@ export const loadDictionary = async (): Promise<void> => {
   }
 };
 
+// The checklist is ancillary: after persistence succeeds, failure here must
+// not turn a confirmed insert into a reported uncertain dictionary write.
+export const markDictionaryChecklist = (lease: LocalDataWriteLease): void => {
+  try {
+    setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+  } catch (error) {
+    getLogger().warning("Could not update dictionary checklist", error);
+  }
+};
+
 type GlossaryResult = { created: Term[]; failed: number };
 
 /**
@@ -107,7 +117,7 @@ const addGlossaryTerm = async (
       }
       result.created.push(persisted);
       // All glossary creation paths satisfy the onboarding checklist.
-      setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+      markDictionaryChecklist(lease);
     },
     (error) => {
       produceAppState((draft) => {

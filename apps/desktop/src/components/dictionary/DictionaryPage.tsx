@@ -5,10 +5,12 @@ import dayjs from "dayjs";
 import { useCallback, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { loadDictionary } from "../../actions/dictionary.actions";
+import {
+  loadDictionary,
+  markDictionaryChecklist,
+} from "../../actions/dictionary.actions";
 import { getTermRepo } from "../../repos";
 import { trackDictionaryMutation } from "../../utils/dictionary-mutations";
-import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { DictionaryState } from "../../state/dictionary.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
@@ -95,7 +97,7 @@ const addTerm = async (
               draft.termById[created.id] = created;
             }, lease);
           }
-          setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+          markDictionaryChecklist(lease);
         },
         (error) => {
           produceAppState((draft) => {
@@ -140,7 +142,7 @@ const addGlossaryBatch = (
           ...draft.dictionary.termIds,
         ];
       }, lease);
-      setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+      markDictionaryChecklist(lease);
     }),
   );
 

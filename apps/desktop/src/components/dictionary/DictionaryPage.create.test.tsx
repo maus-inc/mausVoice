@@ -38,7 +38,7 @@ import { loadDictionary } from "../../actions/dictionary.actions";
 import DictionaryPage from "./DictionaryPage";
 ensureUiHarness();
 
-it("keeps a created term visible if the later checklist callback throws", async () => {
+it("confirms a committed batch even if the optional checklist update throws", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
   mocks.createBatch.mockReset();
@@ -90,9 +90,11 @@ it("keeps a created term visible if the later checklist callback throws", async 
     expect(mocks.createBatch).toHaveBeenCalledTimes(1);
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.error).not.toHaveBeenCalled();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
-      /may have been added/i,
-    );
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     const id = written[0].id;
     expect(getAppState().dictionary.termIds).toContain(id);
     expect(getAppState().termById[id].sourceValue).toBe("synthetic term");
@@ -602,6 +604,90 @@ it("keeps an unsuccessful batch out of state while preserving its draft", async 
     expect(mocks.storage).not.toHaveBeenCalled();
     await act(async () => loadDictionary());
     expect(getAppState().dictionary.termIds).toEqual([]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("confirms a replacement even if the optional checklist update throws", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.error.mockReset();
+  mocks.storage.mockReset();
+  const written: Term[] = [];
+  mocks.list.mockImplementation(async () => [...written]);
+  mocks.create.mockImplementation(async (term: Term) => {
+    written.push(term);
+    return term;
+  });
+  mocks.storage.mockImplementationOnce(() => {
+    throw new Error("checklist failure");
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const mode = dialog.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    )!;
+    await act(async () => mode.click());
+    const fields = [
+      ...dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input:not([type="checkbox"]), textarea:not([aria-hidden])',
+      ),
+    ];
+    expect(fields).toHaveLength(2);
+    act(() => {
+      for (const [field, value] of [
+        [fields[0], "spoken"],
+        [fields[1], "written"],
+      ] as const) {
+        const proto =
+          field instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const add = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add",
+    )!;
+    await act(async () => add.click());
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      sourceValue: "spoken",
+      destinationValue: "written",
+      isReplacement: true,
+    });
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(getAppState().dictionary.termIds).toContain(written[0].id);
+    await act(async () => loadDictionary());
+    expect(getAppState().dictionary.termIds).toContain(written[0].id);
   } finally {
     act(() => root.unmount());
     host.remove();

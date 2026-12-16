@@ -82,6 +82,21 @@ describe("createGlossaryTerms", () => {
     ]);
   });
 
+  it("continues after a confirmed insert when checklist storage fails", async () => {
+    termMocks.createTerm.mockImplementation(persistAs);
+    termMocks.setLocalStorageValue.mockImplementationOnce(() => {
+      throw new Error("checklist failure");
+    });
+    const result = await createGlossaryTerms(["first", "second"]);
+    expect(result.failed).toBe(0);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(sources()).toEqual(["second", "first"]);
+    expect(termMocks.warning).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a value that is only whitespace", async () => {
     termMocks.createTerm.mockImplementation(persistAs);
 
