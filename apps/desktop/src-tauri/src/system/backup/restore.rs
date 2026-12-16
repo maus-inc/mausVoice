@@ -307,7 +307,7 @@ pub async fn restore_backup(
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
     // A receipt from an earlier rollback must not be applied to this restore.
-    take_restore_rolled_back(app)?;
+    take_restore_rolled_back(&app)?;
     // A recording admitted between the command's pre-check and this gate would
     // write into folders the restore is about to replace.
     if recorder.is_recording() {
