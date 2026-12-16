@@ -306,6 +306,8 @@ pub async fn restore_backup(
     expected_archive_sha256: Option<String>,
 ) -> BackupResult<BackupRestoreResult> {
     let _guard = state.begin("restore")?;
+    // A receipt from an earlier rollback must not be applied to this restore.
+    take_restore_rolled_back(app)?;
     // A recording admitted between the command's pre-check and this gate would
     // write into folders the restore is about to replace.
     if recorder.is_recording() {
@@ -355,10 +357,15 @@ pub async fn restore_backup(
     }
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
+    let archive_snapshot = staging.path().join("source.mvbackup");
+    tokio::fs::copy(&archive, &archive_snapshot)
+        .await
+        .map_err(|error| io_context("Could not copy the selected backup", error))?;
+    let archive_snapshot = archive_snapshot.to_string_lossy().to_string();
     let (manifest, credentials, frontend_state, application_storage) = decrypt_and_extract(
         &app,
         &staging,
-        &archive,
+        &archive_snapshot,
         &password,
         expected_archive_sha256.as_deref(),
         state,
@@ -946,6 +953,16 @@ async fn perform_restore(
     tokio::fs::copy(&staged_db, &db_path)
         .await
         .map_err(|error| io_context("Could not install the restored database", error))?;
+    {
+        let installed = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&db_path)
+            .map_err(|error| io_context("Could not reopen the restored database", error))?;
+        installed
+            .sync_all()
+            .map_err(|error| io_context("Could not flush the restored database", error))?;
+    }
+    super::sync_parent_dir(&db_path)?;
     let new_pool = crate::db::open::open_app_database_strict(&db_path)
         .await
         .map_err(|error| {
@@ -1528,6 +1545,9 @@ fn rollback_dir(recovery: &Path, current: &Path, absent_marker: &Path) -> bool {
             return true;
         }
         if current.exists() && std::fs::remove_dir_all(current).is_err() {
+            return false;
+        }
+        if super::sync_parent_dir(current).is_err() {
             return false;
         }
         return std::fs::remove_file(absent_marker)

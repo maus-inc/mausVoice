@@ -317,6 +317,9 @@ const beginExclusiveLocalDataOperation = async (
   if (markClearPending && activeRestores > 0) {
     throw new Error("Finish the restore before clearing local data.");
   }
+  if (!markClearPending && activeRestores > 0) {
+    throw new Error("Finish the current restore before starting another.");
+  }
   if (markClearPending) writeClearLatch(storage);
 
   clearRequested = true;

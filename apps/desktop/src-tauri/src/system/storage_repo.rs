@@ -11,18 +11,13 @@ use crate::system::{audio_store, paths::STORAGE_DIR_NAME};
 /// Local repository for app-owned files such as app icons.
 pub struct StorageRepo {
     base_dir: Dir,
-    base_path: PathBuf,
 }
 
 impl StorageRepo {
     /// Opens the application's storage directory without following links.
     pub fn new(app: &AppHandle) -> io::Result<Self> {
-        let base_path = crate::system::paths::storage_dir(app)?;
         let base_dir = audio_store::open_storage_dir(app)?;
-        Ok(Self {
-            base_dir,
-            base_path,
-        })
+        Ok(Self { base_dir })
     }
 
     fn resolve_relative_path(&self, relative_path: &str) -> io::Result<PathBuf> {
@@ -159,16 +154,14 @@ impl StorageRepo {
             .nonblock(true);
         let file = dir.open_with(name, &options)?;
         audio_store::into_proved_std_file(file, false, "sync")?.sync_all()?;
-        let mut current = target.parent();
-        while let Some(dir) = current {
-            if !dir.starts_with(&self.base_path) {
-                break;
+        #[cfg(unix)]
+        {
+            let mut current = parent;
+            while let Some(dir) = current {
+                self.open_parent_dir(dir, false)?.open(".")?.sync_all()?;
+                current = dir.parent().filter(|path| !path.as_os_str().is_empty());
             }
-            std::fs::File::open(dir)?.sync_all()?;
-            if dir == self.base_path {
-                break;
-            }
-            current = dir.parent();
+            self.base_dir.open(".")?.sync_all()?;
         }
         Ok(())
     }
@@ -305,13 +298,7 @@ mod tests {
         fs::create_dir_all(&storage).expect("failed to create storage directory");
         let base_dir = Dir::open_ambient_dir(&storage, cap_std::ambient_authority())
             .expect("failed to open storage directory capability");
-        (
-            root,
-            StorageRepo {
-                base_dir,
-                base_path: storage,
-            },
-        )
+        (root, StorageRepo { base_dir })
     }
 
     #[test]

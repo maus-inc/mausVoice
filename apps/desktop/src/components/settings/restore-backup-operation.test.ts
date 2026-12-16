@@ -364,6 +364,30 @@ describe("restoreBackupProfile", () => {
     expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
+  it("keeps the gate closed when a cancelled restore cannot roll back", async () => {
+    let cancelled = false;
+    mocks.repo.restore.mockImplementation(async () => {
+      cancelled = true;
+      return restored;
+    });
+    mocks.repo.abortRestore.mockRejectedValue(
+      new Error("Could not restore the previous profile."),
+    );
+
+    const outcome = await restoreBackupProfile(
+      "/tmp/backup.mvbackup",
+      "pw",
+      undefined,
+      () => cancelled,
+    );
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.keepGateClosed).toBe(true);
+    expect(outcome.message).toContain("could not restore the previous profile");
+    expect(release).not.toHaveBeenCalled();
+    expect(mocks.reload).not.toHaveBeenCalled();
+  });
+
   it("refuses to overwrite a pending browser-state recovery snapshot", async () => {
     mocks.hasPendingSnapshot.mockReturnValue(true);
 

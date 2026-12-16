@@ -173,6 +173,18 @@ const markRollbackPending = (outcome: string): boolean => {
   return true;
 };
 
+const hasPendingBrowserStateRecoverySafely = (): boolean => {
+  try {
+    return hasPendingBrowserStateRecovery();
+  } catch (error) {
+    getLogger().error(
+      "Failed to read the browser-state recovery snapshot",
+      error,
+    );
+    return true;
+  }
+};
+
 const keepSnapshotPending = (markedPending: boolean): void => {
   if (markedPending) return;
   try {
@@ -187,31 +199,38 @@ const keepSnapshotPending = (markedPending: boolean): void => {
   }
 };
 
-const finishBrowserState = (outcome: string): boolean => {
+type BrowserStateFinish = { reload: boolean; reconciled: boolean };
+
+const finishBrowserState = (outcome: string): BrowserStateFinish => {
   const restoreSnapshot =
     outcome === "rolled-back" ||
-    (outcome !== "completed" && hasPendingBrowserStateRecovery());
+    (outcome !== "completed" && hasPendingBrowserStateRecoverySafely());
   let reload = outcome === "completed";
+  let reconciled = outcome === "completed";
   let markedPending = false;
   try {
     if (restoreSnapshot) {
       markedPending = markRollbackPending(outcome);
-      reload = restoreBrowserStateFromRecoverySnapshot() || reload;
+      const restored = restoreBrowserStateFromRecoverySnapshot();
+      reload = restored || reload;
+      reconciled = true;
     } else {
       clearBrowserStateRecoverySnapshot();
+      reconciled = true;
     }
   } catch (error) {
     getLogger().error(
       "Failed to finish the browser state for an interrupted restore",
       error,
     );
+    reconciled = false;
     if (restoreSnapshot) {
       keepSnapshotPending(markedPending);
       showRestartRequired();
       reload = true;
     }
   }
-  return reload;
+  return { reload, reconciled };
 };
 
 /**
@@ -232,19 +251,30 @@ const readRecoveryReloadAttempts = (): number => {
   }
 };
 
-const recordRecoveryReloadAttempt = (): void => {
+const recordRecoveryReloadAttempt = (): boolean => {
   try {
     sessionStorage.setItem(
       RECOVERY_RELOAD_ATTEMPT_KEY,
       String(readRecoveryReloadAttempts() + 1),
     );
+    return true;
   } catch (error) {
     getLogger().error("Failed to record the restore recovery reload", error);
+    return false;
   }
 };
 
-const acknowledgeRolledBackRestore = async (outcome: string): Promise<void> => {
-  if (outcome !== "rolled-back" || hasPendingBrowserStateRecovery()) return;
+const acknowledgeRolledBackRestore = async (
+  outcome: string,
+  reconciled: boolean,
+): Promise<void> => {
+  if (
+    outcome !== "rolled-back" ||
+    !reconciled ||
+    hasPendingBrowserStateRecoverySafely()
+  ) {
+    return;
+  }
   try {
     await getBackupRepo().acknowledgeRestoreRollback();
   } catch (error) {
@@ -257,7 +287,10 @@ const reloadAfterRecovery = (): void => {
     showRestartRequired();
     return;
   }
-  recordRecoveryReloadAttempt();
+  if (!recordRecoveryReloadAttempt()) {
+    showRestartRequired();
+    return;
+  }
   window.location.reload();
 };
 
@@ -265,7 +298,7 @@ const clearRecoveryReloadAttempts = (): void => {
   try {
     sessionStorage.removeItem(RECOVERY_RELOAD_ATTEMPT_KEY);
   } catch {
-    // Session storage is unavailable; the in-memory attempt count still stops a loop.
+    // Session storage is unavailable, so there is no stored counter to clear.
   }
 };
 
@@ -273,8 +306,8 @@ const runStartupRecovery = async (): Promise<void> => {
   if (typeof window === "undefined" || !isMainLocalDataWindow()) return;
   const outcome = await recoverWithRetries();
   if (outcome === null) return;
-  const reload = finishBrowserState(outcome);
-  await acknowledgeRolledBackRestore(outcome);
+  const { reload, reconciled } = finishBrowserState(outcome);
+  await acknowledgeRolledBackRestore(outcome, reconciled);
   if (reload) {
     reloadAfterRecovery();
     return;

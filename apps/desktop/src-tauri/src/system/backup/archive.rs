@@ -21,9 +21,10 @@ use super::{
 /// not flood the event channel.
 pub(crate) const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Pin scrypt on both sides. The age default calibrates to about one second on
-/// the writing machine, so a fast machine can pick a factor our reader rejects.
+/// Write with a pinned work factor so every build produces the same cost, and
+/// accept a higher ceiling so a backup from a faster build still opens.
 const SCRYPT_WORK_FACTOR: u8 = 18;
+const SCRYPT_MAX_WORK_FACTOR: u8 = 22;
 
 const MAX_CENTRAL_NAME_BYTES: u64 = 4096;
 const MAX_CENTRAL_METADATA_BYTES: u64 = 64 * 1024 * 1024;
@@ -146,7 +147,7 @@ pub fn decrypt_file(
         BackupError::Unsupported("This file is not a mausVoice backup archive.".to_string())
     })?;
     let mut identity = age::scrypt::Identity::new(SecretString::from(password.to_owned()));
-    identity.set_max_work_factor(SCRYPT_WORK_FACTOR);
+    identity.set_max_work_factor(SCRYPT_MAX_WORK_FACTOR);
     let mut plaintext = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(|error| match error {

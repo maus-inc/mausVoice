@@ -73,6 +73,7 @@ describe("backup restore startup recovery", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -182,6 +183,45 @@ describe("backup restore startup recovery", () => {
     expect(mocks.logError).toHaveBeenCalledOnce();
     expect(mocks.markBrowserSnapshotPending).toHaveBeenCalledOnce();
     expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeRestoreRollback).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rollback receipt when the pending check throws", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("rolled-back");
+    mocks.hasPendingBrowserSnapshot.mockImplementation(() => {
+      throw new Error("localStorage is unavailable");
+    });
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(mocks.logError).toHaveBeenCalled();
+    expect(mocks.acknowledgeRestoreRollback).not.toHaveBeenCalled();
+  });
+
+  it("does not reload when the reload counter cannot be saved", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("completed");
+    const originalSetItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === "__mausvoice-restore-recovery-reload") {
+        throw new Error("storage is unavailable");
+      }
+      originalSetItem.call(this, key, value);
+    });
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(mocks.logError).toHaveBeenCalled();
   });
 
   it("puts the previous browser state back before reloading a rolled-back restore", async () => {
@@ -193,6 +233,7 @@ describe("backup restore startup recovery", () => {
 
     expect(mocks.restoreBrowserSnapshot).toHaveBeenCalledOnce();
     expect(mocks.clearBrowserSnapshot).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeRestoreRollback).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledOnce();
   });
 

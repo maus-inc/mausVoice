@@ -106,6 +106,8 @@ pub fn migrate_legacy_models(app: &tauri::AppHandle) -> io::Result<()> {
     let current_dir = app_data_dir.join(MODELS_DIR_NAME);
     let legacy_dir = app_data_dir.join(LEGACY_MODELS_DIR_NAME);
 
+    reject_linked_model_dir(&current_dir)?;
+    reject_linked_model_dir(&legacy_dir)?;
     fs::create_dir_all(&current_dir)?;
     let migrated = migrate_model_files(&legacy_dir, &current_dir)?;
     if migrated > 0 {
@@ -121,15 +123,32 @@ pub(crate) fn models_dir_path(app: &tauri::AppHandle) -> io::Result<PathBuf> {
     Ok(resolved_app_data_dir(app)?.join(MODELS_DIR_NAME))
 }
 
+fn reject_linked_model_dir(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Refusing to use a linked model folder: {path:?}"),
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn models_dir(app: &tauri::AppHandle) -> io::Result<PathBuf> {
     let path = models_dir_path(app)?;
+    reject_linked_model_dir(&path)?;
     fs::create_dir_all(&path)?;
     let app_data_dir = resolved_app_data_dir(app)?;
-    migrate_model_files(&app_data_dir.join(LEGACY_MODELS_DIR_NAME), &path)?;
+    let legacy_dir = app_data_dir.join(LEGACY_MODELS_DIR_NAME);
+    reject_linked_model_dir(&legacy_dir)?;
+    migrate_model_files(&legacy_dir, &path)?;
     Ok(path)
 }
 
 fn migrate_model_files(legacy_dir: &Path, current_dir: &Path) -> io::Result<usize> {
+    reject_linked_model_dir(legacy_dir)?;
+    reject_linked_model_dir(current_dir)?;
     if !legacy_dir.is_dir() {
         return Ok(0);
     }

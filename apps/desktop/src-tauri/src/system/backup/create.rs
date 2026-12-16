@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
@@ -111,6 +111,11 @@ pub async fn create_backup(
     let _guard = state.begin("create")?;
     validate_password(&request.password)?;
     let destination = normalize_destination(&request.destination)?;
+    if destination_is_in_work_tree(app, &destination) {
+        return Err(BackupError::InvalidInput(
+            "Choose a backup location outside the app's backup work folder.".to_string(),
+        ));
+    }
     let selected = Path::new(request.destination.trim());
     if selected != destination.as_path() && destination.exists() {
         return Err(BackupError::InvalidInput(
@@ -257,6 +262,23 @@ pub async fn create_backup(
 
 fn snapshot_path_for(staging: &Path) -> PathBuf {
     staging.join("profile.sqlite")
+}
+
+fn destination_is_in_work_tree(app: &AppHandle, destination: &Path) -> bool {
+    let Ok(app_data) = app.path().app_data_dir() else {
+        return false;
+    };
+    let work_root = app_data.join(super::BACKUP_WORK_DIR);
+    if destination.starts_with(&work_root) {
+        return true;
+    }
+    let Ok(work_root) = work_root.canonicalize() else {
+        return false;
+    };
+    destination
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(&work_root))
 }
 
 pub(crate) fn normalize_destination(raw: &str) -> BackupResult<PathBuf> {

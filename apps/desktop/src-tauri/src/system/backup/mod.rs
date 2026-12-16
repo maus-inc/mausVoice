@@ -818,7 +818,18 @@ pub(crate) fn ensure_work_subdir(app_data: &Path, name: &str) -> BackupResult<Pa
     Ok(path)
 }
 
+fn work_dir_is_linked(dir: &Path) -> bool {
+    [Some(dir), dir.parent()].into_iter().flatten().any(|path| {
+        std::fs::symlink_metadata(path)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(true)
+    })
+}
+
 pub(crate) fn remove_entries(dir: &Path) {
+    if work_dir_is_linked(dir) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

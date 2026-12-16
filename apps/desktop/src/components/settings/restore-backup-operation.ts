@@ -82,15 +82,19 @@ const abortProfile = async (): Promise<{ ok: boolean; error?: unknown }> => {
   }
 };
 
+class RestoreAbortError extends Error {
+  constructor(readonly abortError: unknown) {
+    super("The restore was cancelled, but rollback failed.", {
+      cause: abortError,
+    });
+    this.name = "RestoreAbortError";
+  }
+}
+
 const abortCancelledRestore = async (): Promise<never> => {
   const abort = await abortProfile();
   if (abort.ok) throw new Error("The restore was cancelled.");
-  throw new Error(
-    combineFailureMessages(
-      new Error("The restore was cancelled."),
-      abort.error,
-    ),
-  );
+  throw new RestoreAbortError(abort.error);
 };
 
 const clearRecoverySnapshotQuietly = (): void => {
@@ -239,6 +243,17 @@ const handleRestoreFailure = async (
   state: RestoreProgress,
   rollbackBrowser: (() => void) | null,
 ): Promise<RestoreBackupOutcome> => {
+  if (error instanceof RestoreAbortError) {
+    getLogger().error("Failed to roll back a cancelled restore", error);
+    return {
+      status: "failed",
+      message: getIntl().formatMessage({
+        defaultMessage:
+          "The restore was cancelled, but mausVoice could not restore the previous profile. Restart mausVoice before trying again.",
+      }),
+      keepGateClosed: true,
+    };
+  }
   if (isBackupCancellation(backupErrorMessage(error))) {
     return { status: "cancelled", keepGateClosed: false };
   }
