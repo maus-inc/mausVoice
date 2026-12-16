@@ -19,6 +19,15 @@ const describeDictionaryOutcome = (
   intl: IntlShape,
   { learnedTerms, failedTerms, dictionarySuppressed }: DictionaryOutcome,
 ): { message: string; mode: "success" | "error" } => {
+  if (failedTerms > 0) {
+    return {
+      message: intl.formatMessage({
+        defaultMessage:
+          "Transcript updated. Check your dictionary; some words may have been added.",
+      }),
+      mode: "error",
+    };
+  }
   if (learnedTerms.length === 1 && failedTerms === 0) {
     return {
       message: intl.formatMessage(
@@ -35,27 +44,6 @@ const describeDictionaryOutcome = (
         { count: learnedTerms.length },
       ),
       mode: "success",
-    };
-  }
-  if (learnedTerms.length > 0) {
-    return {
-      message: intl.formatMessage(
-        {
-          defaultMessage:
-            "Added {added} words to your dictionary ({failed} failed)",
-        },
-        { added: learnedTerms.length, failed: failedTerms },
-      ),
-      mode: "success",
-    };
-  }
-  if (failedTerms > 0) {
-    return {
-      message: intl.formatMessage({
-        defaultMessage:
-          "Transcript updated, but the corrected words could not be added to your dictionary.",
-      }),
-      mode: "error",
     };
   }
   if (dictionarySuppressed) {

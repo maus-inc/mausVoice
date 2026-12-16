@@ -802,7 +802,7 @@ export const AppSideEffects = () => {
         sendPillFlashMessage(
           intl.formatMessage({
             defaultMessage:
-              "Could not add the selection to your dictionary. Please try again.",
+              "Check your dictionary; the selection may have been added.",
           }),
         );
       }

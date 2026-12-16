@@ -16,7 +16,7 @@ import { createGlossaryTerms } from "./dictionary.actions";
 export type SaveCorrectedTranscriptResult = {
   /** Glossary terms that were auto-learned from the correction. */
   learnedTerms: string[];
-  /** Glossary-term inserts that failed, so callers can report partial success. */
+  /** Glossary-term inserts whose outcome could not be confirmed. */
   failedTerms: number;
   /**
    * Auto-learn was wanted but the glossary write was refused, so the caller can
@@ -45,9 +45,8 @@ const learnTermsFromCorrection = async (
     return { learnedTerms: [], failedTerms: 0 };
   }
 
-  // createGlossaryTerms absorbs per-term persistence errors (it logs and
-  // continues) and reports them through `failed`, so a glossary failure is
-  // surfaced as partial success rather than thrown here.
+  // A rejected insert can have committed before its response was lost. The
+  // count is unconfirmed, not proof that those terms were never saved.
   const { created, failed } = await createGlossaryTerms(learnedTerms, lease);
   return {
     learnedTerms: created.map((term) => term.sourceValue),

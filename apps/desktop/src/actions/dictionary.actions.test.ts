@@ -134,6 +134,27 @@ describe("createGlossaryTerms", () => {
     expect(termMocks.setLocalStorageValue).toHaveBeenCalledTimes(2);
   });
 
+  it("exposes the current limitation when a per-term response is lost after commit", async () => {
+    const written: Term[] = [];
+    termMocks.createTerm.mockImplementation(async (term: Term) => {
+      written.push(term);
+      if (term.sourceValue === "second") throw new Error("response lost");
+      return term;
+    });
+    const result = await createGlossaryTerms(["first", "second", "third"]);
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "third",
+    ]);
+    expect(result.failed).toBe(1);
+    expect(sources()).toEqual(["third", "first"]);
+  });
+
   it("adds one value at a time, in the order given", async () => {
     const inFlight: string[] = [];
     const peak: string[] = [];

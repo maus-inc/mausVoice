@@ -249,3 +249,47 @@ it("keeps a reopened draft and identifies an earlier failed save", async () => {
     host.remove();
   }
 });
+
+it.each([{ learnedTerms: [] }, { learnedTerms: ["confirmed"] }])(
+  "reports uncertain auto-learn outcomes without asserting failure (%j)",
+  async ({ learnedTerms }) => {
+    mocks.save.mockReset().mockResolvedValue({
+      learnedTerms,
+      failedTerms: 1,
+      dictionarySuppressed: false,
+    });
+    let editor!: FinalTranscriptEditor;
+    const Probe = () => {
+      editor = useFinalTranscriptEditor({
+        transcriptionId: "tx",
+        open: true,
+        finalTranscriptText: "original",
+        intl: useIntl(),
+      });
+      return null;
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          createElement(IntlProvider, { locale: "en" }, createElement(Probe)),
+        ),
+      );
+      act(() => editor.startEditingFinal());
+      act(() => editor.setFinalDraft("corrected"));
+      await act(async () => editor.handleSaveFinal());
+      expect(editor.saveFeedback).toEqual({
+        message:
+          "Transcript updated. Check your dictionary; some words may have been added.",
+        mode: "error",
+        earlier: false,
+      });
+      expect(editor.isEditingFinal).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);

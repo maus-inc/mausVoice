@@ -74,6 +74,8 @@ export const markDictionaryChecklist = (lease: LocalDataWriteLease): void => {
   }
 };
 
+// `failed` counts unconfirmed responses, not proven rollbacks: an insert may
+// have committed before the transport rejected its response.
 type GlossaryResult = { created: Term[]; failed: number };
 
 /**
@@ -126,7 +128,7 @@ const addGlossaryTerm = async (
           (id) => id !== newTerm.id,
         );
       }, lease);
-      getLogger().warning(`Failed to create glossary term: ${error}`);
+      getLogger().warning(`Could not confirm glossary term creation: ${error}`);
       result.failed += 1;
     },
     lease,
@@ -136,7 +138,7 @@ const addGlossaryTerm = async (
 /**
  * Adds each value as a glossary term (not a replacement rule). Optimistic
  * update with rollback per term, so one failure does not abort the rest.
- * Returns the terms that were persisted and how many failed.
+ * Returns confirmed terms and the number of unconfirmed responses.
  */
 export const createGlossaryTerms = async (
   sourceValues: string[],
