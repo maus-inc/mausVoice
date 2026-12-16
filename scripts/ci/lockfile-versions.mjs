@@ -135,7 +135,11 @@ function carriesAdvisory(name, version, advisories) {
 }
 
 function isDowngrade(baseMax, headMax) {
-  return Boolean(baseMax) && Boolean(headMax) && headMax < baseMax;
+  return (
+    Boolean(baseMax) &&
+    Boolean(headMax) &&
+    cmp(parseVer(headMax), parseVer(baseMax)) < 0
+  );
 }
 
 // One message when `name` moved to a lower version an advisory still covers.

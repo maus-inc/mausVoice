@@ -86,6 +86,20 @@ describe("downgradeReason", () => {
       null,
     );
   });
+  it("does not treat a multi-digit minor bump as a downgrade", () => {
+    const advisories = [
+      { module_name: "re2js", vulnerable_versions: ">=2.8.0 <2.8.7" },
+    ];
+    assert.equal(
+      downgradeReason(
+        "re2js",
+        new Set(["2.8.6"]),
+        new Set(["2.11.0"]),
+        advisories,
+      ),
+      null,
+    );
+  });
 });
 
 describe("check-override-audit", () => {
