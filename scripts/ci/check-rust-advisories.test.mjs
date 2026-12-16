@@ -365,6 +365,26 @@ describe("applySuppressions", () => {
 
 describe("compareFindings", () => {
   const finding = (name, id) => ({ name, version: "1.0.0", id });
+  it("inherits one advisory across two resolved versions of a crate", () => {
+    // Deliberate: the gate asks whether the change introduced an advisory, and
+    // the same advisory on the same package in the base is not a new one. A
+    // suppression, by contrast, names one exact version.
+    const head = [
+      { name: "serde", version: "1.0.211", id: "RUSTSEC-1" },
+      { name: "serde", version: "1.0.211", id: "RUSTSEC-9" },
+    ];
+    const base = [{ name: "serde", version: "1.0.210", id: "RUSTSEC-1" }];
+    const compared = compareFindings(head, base);
+    assert.deepEqual(
+      compared.inherited.map((finding) => finding.id),
+      ["RUSTSEC-1"],
+    );
+    assert.deepEqual(
+      compared.introduced.map((finding) => finding.id),
+      ["RUSTSEC-9"],
+    );
+  });
+
   it("splits introduced, inherited and fixed advisories", () => {
     const head = [finding("serde", "RUSTSEC-1"), finding("tokio", "RUSTSEC-2")];
     const base = [finding("serde", "RUSTSEC-1"), finding("zip", "RUSTSEC-3")];

@@ -161,7 +161,12 @@ for.
   holds `contents: write`.
 - **The Rust advisory backlog is inherited, not cleared.** The pull-request gate
   blocks a new advisory and the scheduled run reports the existing ones; the
-  crates that already carry advisories need their own upgrade work.
+  crates that already carry advisories need their own upgrade work. Inheritance is
+  keyed on advisory id and package name, so a change that resolves another version
+  of an already-advised crate inherits the finding rather than being blocked by
+  it. The question the gate answers is whether the change brought an advisory in,
+  and the same advisory on the same package is not one. A suppression is stricter
+  and names one resolved version, so it cannot hide a second affected version.
 - **Branch and tag protection is applied, and tag creation is restricted.**
   Ruleset `29369366` protects both branches, `29369367` protects release tags
   against updates and deletion with no bypass, and `29372551` restricts tag
