@@ -165,12 +165,15 @@ it("preserves the draft when a committed batch loses its response", async () => 
     act(() => add.click());
     expect(mocks.createBatch).toHaveBeenCalledTimes(1);
     expect(mocks.create).not.toHaveBeenCalled();
-    await act(async () => loadDictionary());
-    expect(
-      getAppState()
-        .dictionary.termIds.map((id) => getAppState().termById[id].sourceValue)
-        .sort(),
-    ).toEqual(["first", "second", "third"]);
+    await vi.waitFor(() =>
+      expect(
+        getAppState()
+          .dictionary.termIds.map(
+            (id) => getAppState().termById[id].sourceValue,
+          )
+          .sort(),
+      ).toEqual(["first", "second", "third"]),
+    );
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -688,6 +691,144 @@ it("confirms a replacement even if the optional checklist update throws", async 
     expect(getAppState().dictionary.termIds).toContain(written[0].id);
     await act(async () => loadDictionary());
     expect(getAppState().dictionary.termIds).toContain(written[0].id);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("does not delay the uncertainty warning or retry if the background refresh hangs", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.storage.mockReset();
+  mocks.error.mockReset();
+  mocks.list.mockResolvedValueOnce([]);
+  let finishRead!: (terms: Term[]) => void;
+  mocks.list.mockImplementation(
+    () =>
+      new Promise<Term[]>((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  mocks.createBatch.mockRejectedValue(new Error("unconfirmed"));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "one\ntwo");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => add.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
+      /may have been added/i,
+    );
+    expect(field.value).toBe("one\ntwo");
+    expect(field.readOnly).toBe(true);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(finishRead).toBeDefined();
+    await act(async () => {
+      finishRead([]);
+      await Promise.resolve();
+    });
+    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("refreshes the list after a committed replacement loses its response", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.storage.mockReset();
+  mocks.error.mockReset();
+  const written: Term[] = [];
+  mocks.list.mockImplementation(async () => [...written]);
+  mocks.create.mockImplementation(async (term: Term) => {
+    written.push(term);
+    throw new Error("response lost");
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    await act(async () =>
+      dialog.querySelector<HTMLInputElement>('input[role="switch"]')!.click(),
+    );
+    const fields = [
+      ...dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input:not([type="checkbox"]), textarea:not([aria-hidden])',
+      ),
+    ];
+    act(() => {
+      for (const [field, value] of [
+        [fields[0], "spoken"],
+        [fields[1], "written"],
+      ] as const) {
+        const proto =
+          field instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const add = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add",
+    )!;
+    await act(async () => add.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
+      /may have been added/i,
+    );
+    expect(fields.map((field) => field.value)).toEqual(["spoken", "written"]);
+    expect(getAppState().dictionary.termIds).toContain(written[0].id);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
     host.remove();

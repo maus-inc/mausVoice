@@ -67,6 +67,18 @@ const retryDictionaryLoad = async () => {
   }
 };
 
+// A rejected response may follow a committed write. Refresh in the background
+// so the list can show it, but never treat a read (which can race a late write)
+// as proof of the outcome or delay the warning if the read hangs.
+const refreshAfterUnconfirmedWrite = (): void => {
+  void loadDictionary().catch((error) => {
+    getLogger().warning(
+      "Could not refresh dictionary after an unconfirmed save",
+      error,
+    );
+  });
+};
+
 // Module scope so the nested save callbacks stay shallow enough to read; the
 // term itself carries no component state.
 const addTerm = async (
@@ -113,6 +125,7 @@ const addTerm = async (
     });
   } catch (error) {
     getLogger().warning("Could not confirm dictionary term creation", error);
+    refreshAfterUnconfirmedWrite();
     throw error;
   }
 };
@@ -144,7 +157,10 @@ const addGlossaryBatch = (
       }, lease);
       markDictionaryChecklist(lease);
     }),
-  );
+  ).catch((error) => {
+    refreshAfterUnconfirmedWrite();
+    throw error;
+  });
 
 export default function DictionaryPage() {
   const intl = useIntl();
