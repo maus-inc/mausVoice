@@ -36,6 +36,7 @@ recent merged pull requests target it.
 | `lint-desktop` | push `main`, pull_request | none | none |
 | `pr-body` | pull_request | none | none |
 | `release` | workflow_dispatch | `RELEASE_TOKEN`, `HOMEBREW_TAP_TOKEN`, `UPDATER_*` | `release` |
+| `rust-security` | pull_request, schedule, workflow_dispatch | none | none |
 | `secret-scan` | push `main`, pull_request | none | none |
 | `test-desktop-integration` | push `main`, pull_request | `GROQ_API_KEY` (main only) | `integration` |
 | `test-desktop-unit` | push `main`, pull_request | none | none |
@@ -65,6 +66,7 @@ change:
 | `release` / publish | `contents: write` | create release and upload assets | yes |
 | `release` / publish (before) | `contents: write` plus `UPDATER_PRIVATE_KEY` in env | none; the key was only checked for presence | **removed** |
 | `release` / publish-cask | `contents: read` | read the published release; tap token is separate | yes |
+| `rust-security` / advisories | `contents: read` | checkout and the base blob listing | yes |
 
 ## Findings
 
@@ -85,8 +87,8 @@ change:
 | Release dispatch not ref-restricted on `main` | Critical | main | legacy `release.yml` on `main` | Workflow dispatch against a branch | Privileged jobs run branch code | Not changed here; consolidation has the `refs/heads/main` assertion | `release-integrity.test.mjs` (consolidation) | Local test passes for consolidation | **Open on `main`** |
 | Updater endpoint mismatch on `main` | Medium | main | `tauri.prod.conf.json` points at `mausvoice/mausvoice`; releases publish to `maus-inc/mausVoice` | None by itself | Clients may poll a stale endpoint | Not changed here | none | Not verified | **Open on `main`** |
 | Signing shares the build boundary | High | consolidation | `release.yml` build job before this change passed `TAURI_SIGNING_PRIVATE_KEY` to `tauri build` | Compromised build script or dependency | Signing key is present while arbitrary build logic runs | Build uses a per-run ephemeral key; an isolated `sign` job holds the real key, signs the artifacts, and the publish job verifies the digests | `release-signing.test.mjs` | Local tests pass | The `sign` job trusts the pinned Tauri CLI package |
-| No SBOM or provenance attestation | Medium | both | release publishes checksums and a signed manifest only | None by itself | A checksum does not prove which commit or workflow produced the bytes | Not implemented | none | Not verified | **Open.** Needs a pinned attestation/SBOM action and `id-token: write` |
-| No `cargo audit` or OSV job | Medium | both | dependency review covers the GitHub graph only | Vulnerable Rust crate | Advisory may not appear in the PR check | Not implemented | none | Not verified | **Open.** A scheduled audit job is the next step |
+| No SBOM or provenance record | Medium | consolidation | release published checksums and a signed manifest only | None by itself | A checksum does not prove which commit or workflow produced the bytes | `scripts/ci/build-sbom.mjs` writes a deterministic CycloneDX 1.5 SBOM, `scripts/ci/build-provenance.mjs` records commit, ref, workflow, run and every artifact digest, and the publish job verifies the record and attaches both | `build-sbom.test.mjs`, `build-provenance.test.mjs` | Local suites pass; the release run exercises the wiring | **Reduced, not closed.** No cryptographic, OIDC-signed build attestation yet; the record is generated and verified in the publish job rather than attested by an independent service. `main` still carries the legacy pipeline |
+| No Rust advisory scan | Medium | consolidation | dependency review covered the GitHub graph only and compares a pull-request diff | Vulnerable Rust crate | An advisory published after a crate landed was never checked | `rust-security.yml` queries OSV for every crate resolved in each committed `Cargo.lock`; a pull request fails on an advisory the base does not already carry; weekly runs report the full inventory | `check-rust-advisories.test.mjs` (25 cases, including the local OSV stand-in) | Local suite passes; the workflow runs on a Rust manifest change and on schedule | **Reduced.** The inherited advisory backlog is not cleared; the gate blocks new debt, and a reviewed, expiring suppression file exists for anything that cannot be upgraded |
 
 Confirmed vulnerabilities are the first two rows, the `main` key, and the
 `main` release dispatch. Branch protection is now applied through repository
@@ -96,7 +98,8 @@ was used.
 
 ## Verification
 
-Run locally on 2026-12-12 against this branch:
+Run locally against this branch. The first table ran on 2026-12-12; the whole
+set re-ran on the supply-chain change, which added the last three rows:
 
 | Check | Result |
 | --- | --- |
@@ -110,6 +113,9 @@ Run locally on 2026-12-12 against this branch:
 | `node --test scripts/ci/pr28-contracts.test.mjs` | 173 pass |
 | `node --test scripts/ci/check-gitleaks-config.test.mjs` | 44 pass |
 | `node --test scripts/ci/release-cask-workflow.test.mjs` | 10 pass |
+| `node --test scripts/ci/check-rust-advisories.test.mjs` | 25 pass |
+| `node --test scripts/ci/build-sbom.test.mjs` | 10 pass |
+| `node --test scripts/ci/build-provenance.test.mjs` | 13 pass |
 | Gitleaks 8.30.1 against the repository | 0 findings |
 | Gitleaks 8.30.1 against a workflow-file fixture | detected, exit 1 |
 | Gitleaks 8.30.1 against a docs-file fixture | detected, exit 1 |
@@ -149,10 +155,14 @@ branch does not change them.
 
 - The `main` branch is 1973 commits behind and still carries the legacy key and
   release dispatch. This PR cannot fix `main` without a separate change.
-- Branch protection is unset, so none of the checks above is enforced yet.
-- Signing still shares the build boundary on consolidation.
-- SBOM, provenance attestation, `cargo audit`, and OSV scanning are not
-  implemented.
+- The rulesets in `docs/security/481-repository-protection.md` require the
+  always-running checks. A path-filtered workflow is advisory, so a Rust or UI
+  change can merge with that job red or never started.
+- No cryptographic build attestation is produced. The SBOM and provenance record
+  are generated and verified inside the publish job; an OIDC attestation signed
+  by an independent service is a follow-up.
+- The Rust advisory backlog is inherited, not cleared. The pull-request gate
+  blocks a new advisory; the scheduled run reports the existing ones.
 - Pinned actions are not audited. A SHA pin stops a moved tag; it does not prove
   the pinned code is safe.
 - Self-hosted runners are not in use. A compromised runner is outside what a
