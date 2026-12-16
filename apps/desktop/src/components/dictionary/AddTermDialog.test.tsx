@@ -465,6 +465,7 @@ it("ignores completion from an older dialog session", async () => {
     });
     expect(document.activeElement).toBe(add);
     expect(add.getAttribute("aria-disabled")).toBe("true");
+    expect(add.textContent).toContain("Saving");
     expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
       "Saving",
     );

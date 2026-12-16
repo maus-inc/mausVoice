@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { visuallyHidden } from "../../styles/a11y";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import {
   DialogTitleWithClose,
@@ -407,7 +408,7 @@ const TermSaveFeedback = ({
   }, [status, active]);
   if (status === "saving") {
     return (
-      <Typography role="status" variant="body2" sx={{ mt: 2 }}>
+      <Typography role="status" variant="body2" sx={visuallyHidden}>
         <FormattedMessage defaultMessage="Saving..." />
       </Typography>
     );
@@ -565,16 +566,24 @@ export const AddTermDialog = ({
           </Button>
           <Button
             variant="contained"
-            startIcon={<Check size={18} strokeWidth={1.9} aria-hidden />}
+            startIcon={
+              form.saveStatus === "saving" ? undefined : (
+                <Check size={18} strokeWidth={1.9} aria-hidden />
+              )
+            }
             onClick={() => void form.save()}
             aria-disabled={form.saveStatus !== "idle" || undefined}
             disabled={!form.canSave}
             sx={{ '&[aria-disabled="true"]': { opacity: 0.55 } }}
           >
-            <AddButtonLabel
-              isReplacement={form.isReplacement}
-              termCount={form.glossaryTerms.length}
-            />
+            {form.saveStatus === "saving" ? (
+              <FormattedMessage defaultMessage="Saving..." />
+            ) : (
+              <AddButtonLabel
+                isReplacement={form.isReplacement}
+                termCount={form.glossaryTerms.length}
+              />
+            )}
           </Button>
         </DialogActions>
       </Dialog>
