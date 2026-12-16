@@ -1,5 +1,7 @@
 {
-  "config": {
-    "exclude_files": "apps/desktop/src/i18n/locales/**"
+  "file_filters": {
+    "config": {
+      "exclude_files": "apps/desktop/src/i18n/locales/**"
+    }
   }
 }
