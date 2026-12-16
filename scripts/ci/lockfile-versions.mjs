@@ -102,8 +102,41 @@ export function selectorOf(key) {
   return key.length > name.length ? key.slice(name.length + 1) : "*";
 }
 
+function compareSemver(a, b) {
+  const split = (v) => {
+    const i = v.indexOf("-");
+    return i === -1 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)];
+  };
+  const [aCore, aPre] = split(a);
+  const [bCore, bPre] = split(b);
+  const core = cmp(parseVer(aCore), parseVer(bCore));
+  if (core !== 0) return core;
+  if (aPre === bPre) return 0;
+  if (aPre === "") return 1;
+  if (bPre === "") return -1;
+  const ai = aPre.split(".");
+  const bi = bPre.split(".");
+  for (let k = 0; k < Math.max(ai.length, bi.length); k += 1) {
+    if (k >= ai.length) return -1;
+    if (k >= bi.length) return 1;
+    const x = ai[k];
+    const y = bi[k];
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 function maxVersion(versions) {
-  return [...versions].sort((a, b) => cmp(parseVer(a), parseVer(b))).at(-1);
+  return [...versions].sort(compareSemver).at(-1);
 }
 
 function inertReason(key, target, lock) {
@@ -136,9 +169,7 @@ function carriesAdvisory(name, version, advisories) {
 
 function isDowngrade(baseMax, headMax) {
   return (
-    Boolean(baseMax) &&
-    Boolean(headMax) &&
-    cmp(parseVer(headMax), parseVer(baseMax)) < 0
+    Boolean(baseMax) && Boolean(headMax) && compareSemver(headMax, baseMax) < 0
   );
 }
 

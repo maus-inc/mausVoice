@@ -100,6 +100,20 @@ describe("downgradeReason", () => {
       null,
     );
   });
+  it("flags a prerelease downgrade inside an advisory", () => {
+    const advisories = [
+      { module_name: "foo", vulnerable_versions: ">=2.8.0 <2.8.8" },
+    ];
+    assert.equal(
+      downgradeReason(
+        "foo",
+        new Set(["2.8.7-rc.2"]),
+        new Set(["2.8.7-beta.1"]),
+        advisories,
+      ),
+      "foo: 2.8.7-rc.2 -> 2.8.7-beta.1",
+    );
+  });
 });
 
 describe("check-override-audit", () => {
