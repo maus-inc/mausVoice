@@ -119,8 +119,10 @@ carried advisories when this landed, so the pull-request run compares against
 the base commit's lockfiles and fails only on an advisory the base does not
 already carry. A weekly scheduled run reports the full inventory to the job
 summary. A reviewed suppression file, `scripts/ci/rust-advisory-suppressions.json`,
-carries a reason and an expiry per entry; an expired entry and an entry that
-matches nothing both fail the scan.
+carries a reason, the exact version it covers and an expiry per entry. An
+expired entry, an entry without a version, and an entry that matches nothing
+all fail the scan, so a suppression cannot outlive the crate it was written
+for.
 
 ## Consequences
 

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,6 +129,19 @@ describe("discoverLockfiles", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("refuses to skip a directory it cannot read", (t) => {
+    // root reads through a mode bit, so the fixture cannot create the failure.
+    if (process.getuid?.() === 0) return t.skip("running as root");
+    const root = fixture({ "locked/Cargo.lock": LOCK });
+    chmodSync(join(root, "locked"), 0o000);
+    try {
+      assert.throws(() => discoverLockfiles(root), /EACCES|permission denied/);
+    } finally {
+      chmodSync(join(root, "locked"), 0o755);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("collectCrates", () => {
@@ -207,6 +226,7 @@ describe("applySuppressions", () => {
   const entry = {
     id: "RUSTSEC-1",
     package: "serde",
+    version: "1.0.0",
     reason: "the vulnerable function is not compiled in",
     expires: "2027-01-01",
   };
@@ -244,6 +264,23 @@ describe("applySuppressions", () => {
       today,
     );
     assert.equal(result.errors.length, 2);
+  });
+
+  it("fails a suppression that names no version", () => {
+    const { version: _dropped, ...withoutVersion } = entry;
+    const result = applySuppressions(findings, [withoutVersion], today);
+    assert.equal(result.open.length, 1);
+    assert.match(result.errors[0], /exact version/);
+  });
+
+  it("keeps the advisory open when the suppressed version is not the resolved one", () => {
+    const result = applySuppressions(
+      findings,
+      [{ ...entry, version: "1.0.1" }],
+      today,
+    );
+    assert.equal(result.open.length, 1);
+    assert.match(result.errors[0], /matches no finding/);
   });
 
   it("fails a suppression that matches nothing", () => {
@@ -397,6 +434,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
           {
             id: "RUSTSEC-2024-0001",
             package: "serde",
+            version: "1.0.210",
             reason: "not reachable from the shipped code",
             expires: "2099-01-01",
           },

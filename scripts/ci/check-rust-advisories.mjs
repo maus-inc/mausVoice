@@ -55,6 +55,10 @@ const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", "vendor"]);
 
 const byKey = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 const keyOf = (finding) => `${finding.id}\0${finding.name}`;
+// A suppression names one resolved crate, not every version of its package: two
+// versions of the same crate can both be in a lockfile and only one be affected.
+const suppressionKey = (finding) =>
+  `${finding.id}\0${finding.package ?? finding.name}\0${finding.version}`;
 
 /** Every package one Cargo.lock resolves, with its source when it has one. */
 export function parseCargoLock(text) {
@@ -85,8 +89,12 @@ export function discoverLockfiles(root) {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
+    } catch (error) {
+      // A directory removed between listing and reading holds nothing to find.
+      // Any other error would hide the lockfiles under it, and a scan that
+      // cannot read a directory is not a clean scan.
+      if (error.code === "ENOENT") continue;
+      throw error;
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
@@ -231,6 +239,12 @@ export function applySuppressions(findings, suppressions, today = new Date()) {
       errors.push(`${label}: every suppression needs a reason`);
       continue;
     }
+    if (typeof entry.version !== "string" || entry.version.trim() === "") {
+      errors.push(
+        `${label}: every suppression needs the exact version it covers, so an upgrade reopens the advisory`,
+      );
+      continue;
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.expires ?? "")) {
       errors.push(`${label}: expires must be a YYYY-MM-DD date`);
       continue;
@@ -239,14 +253,14 @@ export function applySuppressions(findings, suppressions, today = new Date()) {
       errors.push(`${label}: suppression expired on ${entry.expires}`);
       continue;
     }
-    active.set(`${entry.id}\0${entry.package}`, entry);
+    active.set(suppressionKey(entry), entry);
   }
 
   const open = [];
   const suppressed = [];
   const used = new Set();
   for (const finding of findings) {
-    const key = keyOf(finding);
+    const key = suppressionKey(finding);
     if (active.has(key)) {
       used.add(key);
       suppressed.push(finding);
@@ -257,7 +271,7 @@ export function applySuppressions(findings, suppressions, today = new Date()) {
   for (const [key, entry] of active) {
     if (!used.has(key)) {
       errors.push(
-        `${entry.id} ${entry.package}: suppression matches no finding; delete it`,
+        `${entry.id} ${entry.package}@${entry.version}: suppression matches no finding; delete it`,
       );
     }
   }
@@ -290,7 +304,7 @@ function readSuppressions(file) {
 const dedupe = (findings) => {
   const unique = new Map();
   for (const finding of findings) {
-    const key = keyOf(finding);
+    const key = suppressionKey(finding);
     if (!unique.has(key)) unique.set(key, finding);
   }
   return [...unique.values()].sort(
