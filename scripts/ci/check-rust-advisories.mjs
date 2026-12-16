@@ -44,6 +44,8 @@ import { runIfDirect } from "./direct-invocation.mjs";
 const ECOSYSTEM = "crates.io";
 const OSV_BATCH_ENDPOINT = "https://api.osv.dev/v1/querybatch";
 const BATCH_SIZE = 500;
+// A page limit keeps a repeated token from looping forever.
+const MAX_PAGES = 50;
 const SUPPRESSION_FILE = "scripts/ci/rust-advisory-suppressions.json";
 
 // Only the crates.io registry is in OSV, and only a crates.io crate has a
@@ -128,6 +130,24 @@ export function discoverLockfiles(root) {
 }
 
 /**
+ * Whether a package is queried, listed, or refused.
+ *
+ * A source that names a registry but is not crates.io cannot be classified, so
+ * it stops the scan. Checking here, before deduplication, is what stops a git
+ * entry with the same name and version from hiding the registry entry and
+ * leaving it out of both the query and the unscanned list.
+ */
+function classifySource(pkg) {
+  if (isCratesIoSource(pkg.source)) return "crates";
+  if (/^(registry|sparse)\+/.test(pkg.source ?? "")) {
+    throw new Error(
+      `unrecognized registry source on ${pkg.name}@${pkg.version} (${pkg.source})`,
+    );
+  }
+  return "unscanned";
+}
+
+/**
  * The crates.io packages to query, deduplicated across lockfiles, plus the
  * packages that cannot be queried.
  */
@@ -137,7 +157,7 @@ export function collectCrates(lockfiles) {
   for (const { file, packages } of lockfiles) {
     for (const pkg of packages) {
       const key = `${pkg.name}@${pkg.version}`;
-      if (!isCratesIoSource(pkg.source)) {
+      if (classifySource(pkg) === "unscanned") {
         if (!unscanned.has(key)) {
           unscanned.set(key, { key, source: pkg.source ?? null, file });
         }
@@ -164,7 +184,86 @@ export function collectCrates(lockfiles) {
 export class OsvUnreachable extends Error {}
 
 /**
+ * Posts one page of queries, and returns the parsed body.
+ *
+ * @param {typeof fetch} fetchImpl
+ * @param {string} endpoint
+ * @param {Array<Record<string, unknown>>} queries
+ */
+async function postBatch(fetchImpl, endpoint, queries) {
+  let response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ queries }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    throw new OsvUnreachable(`OSV query failed: ${error.message}`);
+  }
+  if (!response.ok) {
+    throw new OsvUnreachable(`OSV returned HTTP ${response.status}`);
+  }
+  // A 200 with a truncated or non-JSON body is OSV failing to answer, not an
+  // answer. Reading it as a finding would report a vulnerability that is not
+  // there and bury the real cause, so it fails as unreachable instead.
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new OsvUnreachable(`OSV answered unreadable JSON: ${error.message}`);
+  }
+}
+
+const isRecord = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The validated results for one page, one per query, in query order.
+ *
+ * Every shape OSV documents is checked, because a result read as empty is a
+ * vulnerability reported as absent. A short array would leave the queries past
+ * its end unchecked, a non-object result has no `vulns` at all, and an advisory
+ * with no id cannot be reported or suppressed.
+ *
+ * @param {unknown} json
+ * @param {Array<Record<string, unknown>>} queries
+ */
+function readResults(json, queries) {
+  const results =
+    isRecord(json) && Array.isArray(json.results) ? json.results : [];
+  if (results.length !== queries.length) {
+    throw new OsvUnreachable(
+      `OSV answered ${results.length} of ${queries.length} queries`,
+    );
+  }
+  results.forEach((result, index) => {
+    const label = `${queries[index].package.name}@${queries[index].version}`;
+    if (!isRecord(result)) {
+      throw new OsvUnreachable(`OSV answered a non-object result for ${label}`);
+    }
+    if (result.vulns !== undefined && !Array.isArray(result.vulns)) {
+      throw new OsvUnreachable(`OSV answered a non-list vulns for ${label}`);
+    }
+    for (const vuln of result.vulns ?? []) {
+      if (!isRecord(vuln) || typeof vuln.id !== "string" || vuln.id === "") {
+        throw new OsvUnreachable(
+          `OSV answered an advisory without an id for ${label}`,
+        );
+      }
+    }
+  });
+  return results;
+}
+
+/**
  * Every advisory OSV carries for the resolved crates.
+ *
+ * A batch answer is paginated when one query returns more than a thousand
+ * advisories or the batch returns more than three thousand. The documented
+ * continuation is a new batch holding only the queries that returned a
+ * `next_page_token`, each carrying its token, so a single request per batch
+ * would report a page as the whole answer.
  *
  * @param {Array<{name: string, version: string}>} crates
  * @param {{fetchImpl?: typeof fetch, endpoint?: string}} [options]
@@ -177,55 +276,40 @@ export async function queryOsv(
   const findings = [];
   for (let start = 0; start < crates.length; start += BATCH_SIZE) {
     const batch = crates.slice(start, start + BATCH_SIZE);
-    const body = {
-      queries: batch.map((crate) => ({
-        package: { name: crate.name, ecosystem: ECOSYSTEM },
-        version: crate.version,
-      })),
-    };
-    let response;
-    try {
-      response = await fetchImpl(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (error) {
-      throw new OsvUnreachable(`OSV query failed: ${error.message}`);
-    }
-    if (!response.ok) {
-      throw new OsvUnreachable(`OSV returned HTTP ${response.status}`);
-    }
-    // A 200 with a truncated or non-JSON body is OSV failing to answer, not an
-    // answer. Reading it as a finding would report a vulnerability that is not
-    // there and bury the real cause, so it fails as unreachable instead.
-    let json;
-    try {
-      json = await response.json();
-    } catch (error) {
-      throw new OsvUnreachable(
-        `OSV answered unreadable JSON: ${error.message}`,
-      );
-    }
-    const results = Array.isArray(json?.results) ? json.results : [];
-    // A short answer would leave the crates past its end unchecked, and the
-    // scan would report a clean range it never asked about.
-    if (results.length !== batch.length) {
-      throw new OsvUnreachable(
-        `OSV answered ${results.length} of ${batch.length} queries`,
-      );
-    }
-    results.forEach((result, index) => {
-      for (const vuln of result.vulns ?? []) {
-        findings.push({
-          name: batch[index].name,
-          version: batch[index].version,
-          id: vuln.id,
-          summary: vuln.summary ?? "",
-        });
+    let queries = batch.map((crate) => ({
+      package: { name: crate.name, ecosystem: ECOSYSTEM },
+      version: crate.version,
+    }));
+    let page = 0;
+    while (queries.length > 0) {
+      page += 1;
+      if (page > MAX_PAGES) {
+        throw new OsvUnreachable(
+          `OSV paginated past ${MAX_PAGES} pages without finishing`,
+        );
       }
-    });
+      const results = readResults(
+        await postBatch(fetchImpl, endpoint, queries),
+        queries,
+      );
+      const next = [];
+      results.forEach((result, index) => {
+        const name = queries[index].package.name;
+        const version = queries[index].version;
+        for (const vuln of result.vulns ?? []) {
+          findings.push({
+            name,
+            version,
+            id: vuln.id,
+            summary: vuln.summary ?? "",
+          });
+        }
+        if (result.next_page_token) {
+          next.push({ ...queries[index], page_token: result.next_page_token });
+        }
+      });
+      queries = next;
+    }
   }
   return findings;
 }
@@ -378,18 +462,6 @@ function readLockfileSet(root) {
     );
   }
   const { crates, unscanned } = collectCrates(parsed);
-  // A registry package the classifier refused means the crates.io source list is
-  // stale or a lockfile is written in a form this scanner does not know, and
-  // skipping it would report a clean tree it never queried. A tree of only git
-  // and path crates leaves nothing to query, and that is a completed scan.
-  const rejected = unscanned.filter((entry) =>
-    /^(registry|sparse)\+/.test(entry.source ?? ""),
-  );
-  if (rejected.length > 0) {
-    throw new Error(
-      `unrecognized registry source on ${rejected.length} package(s), starting with ${rejected[0].key} (${rejected[0].source})`,
-    );
-  }
   return { lockfiles, crates, unscanned };
 }
 

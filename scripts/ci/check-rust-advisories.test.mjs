@@ -171,6 +171,35 @@ describe("discoverLockfiles", () => {
 });
 
 describe("collectCrates", () => {
+  it("stops on an unknown registry source even when a git entry shares its key", () => {
+    assert.throws(
+      () =>
+        collectCrates([
+          {
+            file: "a/Cargo.lock",
+            packages: [
+              {
+                name: "internal",
+                version: "2.0.0",
+                source: "git+https://example.com/internal#abc",
+              },
+            ],
+          },
+          {
+            file: "b/Cargo.lock",
+            packages: [
+              {
+                name: "internal",
+                version: "2.0.0",
+                source: "registry+https://registry.example/crates.io-index",
+              },
+            ],
+          },
+        ]),
+      /unrecognized registry source on internal@2\.0\.0/,
+    );
+  });
+
   it("deduplicates across lockfiles and separates non-registry packages", () => {
     const { crates, unscanned } = collectCrates([
       { file: "a/Cargo.lock", packages: parseCargoLock(LOCK) },
@@ -207,6 +236,76 @@ describe("queryOsv", () => {
       assert.match(error.message, /unreadable JSON/);
       return true;
     });
+  });
+
+  it("rejects a result that is not an object", async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ results: [false, {}] }),
+    });
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl }),
+      (error) =>
+        error instanceof OsvUnreachable &&
+        /non-object result for a@1\.0\.0/.test(error.message),
+    );
+  });
+
+  it("rejects vulns that are not a list, or carry no id", async () => {
+    const notAList = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ results: [{ vulns: "RUSTSEC-1" }, {}] }),
+    });
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl: notAList }),
+      (error) =>
+        error instanceof OsvUnreachable &&
+        /non-list vulns for a@1\.0\.0/.test(error.message),
+    );
+    const noId = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ results: [{ vulns: [{ summary: "no id" }] }, {}] }),
+    });
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl: noId }),
+      (error) =>
+        error instanceof OsvUnreachable &&
+        /advisory without an id for a@1\.0\.0/.test(error.message),
+    );
+  });
+
+  it("follows next_page_token for the queries that carry one", async () => {
+    const seen = [];
+    const fetchImpl = async (url, options) => {
+      const body = JSON.parse(options.body);
+      seen.push(body.queries);
+      const page = {
+        results: body.queries.map((query) =>
+          query.page_token
+            ? { vulns: [{ id: "RUSTSEC-2", summary: "second page" }] }
+            : query.package.name === "a"
+              ? {
+                  vulns: [{ id: "RUSTSEC-1", summary: "first page" }],
+                  next_page_token: "token-a",
+                }
+              : {},
+        ),
+      };
+      return { ok: true, status: 200, json: async () => page };
+    };
+    const findings = await queryOsv(crates, { fetchImpl });
+    assert.equal(seen.length, 2);
+    assert.deepEqual(
+      seen[1].map((query) => `${query.package.name}:${query.page_token}`),
+      ["a:token-a"],
+    );
+    assert.deepEqual(
+      findings.map((finding) => finding.id),
+      ["RUSTSEC-1", "RUSTSEC-2"],
+    );
   });
 
   it("treats a body that is not an object as unreachable", async () => {
@@ -635,8 +734,10 @@ source = "registry+https://registry.example/crates.io-index"
         OSV_ENDPOINT: endpoint,
       });
       assert.equal(result.code, 2);
-      assert.match(result.out, /unrecognized registry source on 1 package/);
-      assert.match(result.out, /internal@2\.0\.0/);
+      assert.match(
+        result.out,
+        /unrecognized registry source on internal@2\.0\.0 \(registry\+https:\/\/registry\.example\/crates\.io-index\)/,
+      );
     } finally {
       rmSync(lookalike, { recursive: true, force: true });
     }
