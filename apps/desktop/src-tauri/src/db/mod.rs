@@ -11,6 +11,7 @@ pub mod paired_remote_device_queries;
 pub mod pill_position_queries;
 pub mod preferences_queries;
 pub mod term_queries;
+pub mod term_write_commands;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod tone_queries;

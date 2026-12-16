@@ -133,6 +133,7 @@ fn main() {
         sync_compositor_hotkeys,
         sync_hotkey_combos,
         sync_native_pill_assistant,
+        get_local_data_write_generation,
         term_create,
         term_create_batch,
         term_delete,

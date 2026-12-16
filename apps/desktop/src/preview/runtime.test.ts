@@ -559,6 +559,9 @@ describe("browser preview transport", () => {
   });
 
   it("creates a term batch atomically and rejects conflicting IDs", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
     const makeTerm = (id: string) => ({
       id,
       createdAt: 123,
@@ -571,24 +574,30 @@ describe("browser preview transport", () => {
     const first = makeTerm("batch-first");
     const second = makeTerm("batch-second");
     await expect(
-      invokePreviewCommand("term_create_batch", { terms: [first, second] }),
+      invokePreviewCommand("term_create_batch", {
+        terms: [first, second],
+        generation,
+      }),
     ).resolves.toEqual([first, second]);
     const before = await invokePreviewCommand("term_list");
     await expect(
       invokePreviewCommand("term_create_batch", {
         terms: [makeTerm("batch-not-saved"), first],
+        generation,
       }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual(before);
     await expect(
       invokePreviewCommand("term_create_batch", {
         terms: [makeTerm("batch-duplicate"), makeTerm("batch-duplicate")],
+        generation,
       }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual(before);
     await expect(
       invokePreviewCommand("term_create_batch", {
         terms: [makeTerm("batch-valid"), { id: "invalid" }],
+        generation,
       }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual(before);
@@ -597,16 +606,54 @@ describe("browser preview transport", () => {
     await expect(
       invokePreviewCommand("term_create_batch", {
         terms: [makeTerm("batch-unsaved"), first],
+        generation,
       }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual(afterDelete);
     await expect(
-      invokePreviewCommand("term_create_batch", { terms: [] }),
+      invokePreviewCommand("term_create_batch", { terms: [], generation }),
     ).resolves.toEqual([]);
   });
 
+  it("rejects dictionary writes carrying a pre-clear generation", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const term = {
+      id: "delayed",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "delayed",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    await invokePreviewCommand("clear_local_data");
+    await invokePreviewCommand("complete_local_data_clear");
+    await expect(
+      invokePreviewCommand("term_create_batch", { terms: [term], generation }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([]);
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(generation);
+    await invokePreviewCommand("term_create_batch", {
+      terms: [term],
+      generation: fresh,
+    });
+    expect(await invokePreviewCommand("term_list")).toEqual([term]);
+  });
+
   it("persists supported dictionary mutations until the scenario is reset", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
     await invokePreviewCommand("term_create", {
+      generation,
       term: {
         id: "term-preview-new",
         createdAt: Date.now(),

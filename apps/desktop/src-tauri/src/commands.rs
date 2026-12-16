@@ -3114,14 +3114,22 @@ pub async fn export_diagnostics(app: AppHandle, diagnostics_info: String) -> Res
     .map_err(|err| err.to_string())?
 }
 
+/// Snapshot the native clear fence before dispatching a dictionary insert.
+#[tauri::command]
+#[specta::specta]
+pub fn get_local_data_write_generation() -> Result<u64, String> {
+    crate::db::local_data_write_gate::current_write_generation()
+        .ok_or_else(|| "Local data is being cleared".to_string())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn term_create(
     term: crate::domain::Term,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::insert_term(database.pool(), &term)
+    crate::db::term_write_commands::create_term(database.pool(), &term, generation)
         .await
         .map_err(|err| err.to_string())
 }
@@ -3132,10 +3140,10 @@ pub async fn term_create(
 #[specta::specta]
 pub async fn term_create_batch(
     terms: Vec<crate::domain::Term>,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<Vec<crate::domain::Term>, String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::insert_terms_atomically(database.pool(), &terms)
+    crate::db::term_write_commands::create_batch(database.pool(), &terms, generation)
         .await
         .map_err(|err| err.to_string())
 }

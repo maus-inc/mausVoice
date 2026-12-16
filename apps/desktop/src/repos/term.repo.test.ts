@@ -33,22 +33,59 @@ describe("LocalTermRepo batch", () => {
       createdByUserId: "",
       isDeleted: false,
     }));
-    invokeMock.mockResolvedValueOnce(local);
+    invokeMock.mockResolvedValueOnce(41).mockResolvedValueOnce(local);
     await expect(
       new LocalTermRepo().createTermsAtomically(terms),
     ).resolves.toEqual(terms);
-    expect(invokeMock).toHaveBeenCalledTimes(1);
-    expect(invokeMock).toHaveBeenCalledWith("term_create_batch", {
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      1,
+      "get_local_data_write_generation",
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "term_create_batch", {
       terms: local,
+      generation: 41,
     });
   });
 
   it("propagates uncertain failures without retrying", async () => {
-    invokeMock.mockRejectedValueOnce(new Error("response lost"));
+    invokeMock
+      .mockResolvedValueOnce(41)
+      .mockRejectedValueOnce(new Error("response lost"));
     await expect(
       new LocalTermRepo().createTermsAtomically(terms),
     ).rejects.toThrow("response lost");
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not send a batch if the generation request fails", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("generation unavailable"));
+    await expect(
+      new LocalTermRepo().createTermsAtomically(terms),
+    ).rejects.toThrow("generation unavailable");
     expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("get_local_data_write_generation");
+  });
+
+  it("fences a single term with the captured native generation", async () => {
+    const local = {
+      ...terms[0],
+      createdAt: Date.parse(terms[0].createdAt),
+      createdByUserId: "",
+      isDeleted: false,
+    };
+    invokeMock.mockResolvedValueOnce(41).mockResolvedValueOnce(local);
+    await expect(new LocalTermRepo().createTerm(terms[0])).resolves.toEqual(
+      terms[0],
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      1,
+      "get_local_data_write_generation",
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "term_create", {
+      term: local,
+      generation: 41,
+    });
   });
 
   it("blocks a batch during clear", async () => {
@@ -66,12 +103,13 @@ describe("LocalTermRepo batch", () => {
 
   it("holds the write lease until the batch invocation settles", async () => {
     let resolve!: (value: unknown) => void;
-    invokeMock.mockReturnValueOnce(
+    invokeMock.mockResolvedValueOnce(41).mockReturnValueOnce(
       new Promise((done) => {
         resolve = done;
       }),
     );
     const write = new LocalTermRepo().createTermsAtomically(terms);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
     let clearAcquired = false;
     const clear = beginLocalDataClear().then((release) => {
       clearAcquired = true;

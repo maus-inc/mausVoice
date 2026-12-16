@@ -526,8 +526,10 @@ class PreviewRuntime {
     createPreviewScenario("populated").data,
   );
   private scenario: PreviewScenarioId = "populated";
+  private writeGeneration = 0;
 
   reset(scenario: PreviewScenarioId): void {
+    this.writeGeneration += 1;
     const snapshot = createPreviewScenario(scenario);
     this.scenario = scenario;
     this.database = toDatabase(snapshot.data);
@@ -776,6 +778,7 @@ class PreviewRuntime {
         return this.dispatchVoquillMigration(command);
       case "clear":
       case "complete":
+        if (command.startsWith("clear_")) this.writeGeneration += 1;
         // The desktop command wipes the SQLite database and the managed audio
         // directory, and the settings dialog reloads the window straight after.
         // Emptying the preview's tables keeps that call sequence drivable from
@@ -815,32 +818,36 @@ class PreviewRuntime {
     }
   }
 
+  private createTermBatch(args: WireRecord): WireRecord[] {
+    if (args.generation !== this.writeGeneration)
+      throw new Error("Local data is being cleared");
+    if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
+      throw new Error("Invalid term batch");
+    const terms = args.terms.map((term) => clone(asRecord(term)));
+    const ids = new Set<string>();
+    for (const term of terms) {
+      if (
+        typeof term.id !== "string" ||
+        ids.has(term.id) ||
+        this.database.terms.has(term.id)
+      )
+        throw new Error("Term batch contains a conflicting ID");
+      ids.add(term.id);
+    }
+    for (const term of terms) this.database.terms.set(term.id as string, term);
+    return clone(terms);
+  }
+
   private dispatchTerm(command: string, args: WireRecord): unknown {
     switch (command) {
       case "term_list":
         return getList(this.database.terms).filter(
           (term) => term.isDeleted !== true,
         );
-      case "term_create_batch": {
-        if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
-          throw new Error("Invalid term batch");
-        const terms = args.terms.map((term) => clone(asRecord(term)));
-        const ids = new Set<string>();
-        for (const term of terms) {
-          if (
-            typeof term?.id !== "string" ||
-            ids.has(term.id) ||
-            this.database.terms.has(term.id)
-          ) {
-            throw new Error("Term batch contains a conflicting ID");
-          }
-          ids.add(term.id);
-        }
-        for (const term of terms)
-          this.database.terms.set(term.id as string, term);
-        return clone(terms);
-      }
+      case "term_create_batch":
+        return this.createTermBatch(args);
       case "term_create":
+        return this.createTermBatch({ ...args, terms: [args.term] })[0];
       case "term_update": {
         const term = clone(asRecord(args.term));
         this.database.terms.set(String(term.id), term);
@@ -1569,8 +1576,10 @@ class PreviewRuntime {
   }
 
   private invokeSystem(command: string): unknown {
-    // The native write generation is fixed for a preview session, which keeps
-    // the real hotkey sync call sequence compatible without simulating a clear.
+    // Dictionary writes model generation changes at preview clear/reset; the
+    // hotkey stub still uses its fixed synthetic token.
+    if (command === "get_local_data_write_generation")
+      return this.writeGeneration;
     if (command === "get_hotkey_sync_generation") return 0;
     // These commands exist only so a page can drive the same call sequence
     // the desktop does. None of them reports anything back, so they share one

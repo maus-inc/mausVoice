@@ -1105,9 +1105,20 @@ async syncHotkeyCombos(combos: string[][], generation: number) : Promise<Result<
 async syncNativePillAssistant(payload: string) : Promise<void> {
     await TAURI_INVOKE("sync_native_pill_assistant", { payload });
 },
-async termCreate(term: Term) : Promise<Result<Term, string>> {
+/**
+ * Snapshot the native clear fence before dispatching a dictionary insert.
+ */
+async getLocalDataWriteGeneration() : Promise<Result<number, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_create", { term }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_local_data_write_generation") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async termCreate(term: Term, generation: number) : Promise<Result<Term, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("term_create", { term, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1117,9 +1128,9 @@ async termCreate(term: Term) : Promise<Result<Term, string>> {
  * Atomically insert a batch. An IPC failure does not prove that the batch
  * failed to commit; callers must not retry blindly.
  */
-async termCreateBatch(terms: Term[]) : Promise<Result<Term[], string>> {
+async termCreateBatch(terms: Term[], generation: number) : Promise<Result<Term[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_create_batch", { terms }) };
+    return { status: "ok", data: await TAURI_INVOKE("term_create_batch", { terms, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
