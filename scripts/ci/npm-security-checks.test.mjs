@@ -45,6 +45,10 @@ describe("lockfile-versions", () => {
   it("handles caret, tilde and union ranges", () => {
     assert.equal(satisfies("1.5.0", "^1.2.3"), true);
     assert.equal(satisfies("2.0.0", "^1.2.3"), false);
+    assert.equal(satisfies("0.0.5", "^0.0"), true);
+    assert.equal(satisfies("0.5.0", "^0"), true);
+    assert.equal(satisfies("1.0.0", "^0"), false);
+    assert.equal(satisfies("0.0.4", "^0.0.3"), false);
     assert.equal(satisfies("1.2.9", "~1.2.3"), true);
     assert.equal(satisfies("1.3.0", "~1.2.3"), false);
     assert.equal(satisfies("1.0.0", "<1.2.3 || >=2.0.0"), true);

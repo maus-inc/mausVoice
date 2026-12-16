@@ -47,11 +47,12 @@ function matchesComparator(version, part) {
 function expandToken(token) {
   const caret = token.match(/^\^(\d+(?:\.\d+){0,2})$/);
   if (caret) {
+    const parts = caret[1].split(".").length;
     const [major, minor, patch] = parseVer(caret[1]);
     const upper =
-      major > 0
+      major > 0 || parts === 1
         ? [major + 1, 0, 0]
-        : minor > 0
+        : minor > 0 || parts === 2
           ? [0, minor + 1, 0]
           : [0, 0, patch + 1];
     return [`>=${caret[1]}`, `<${upper.join(".")}`];

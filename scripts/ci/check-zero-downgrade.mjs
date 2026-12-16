@@ -9,7 +9,7 @@
  *
  * Usage:
  *   node scripts/ci/check-zero-downgrade.mjs \
- *     --base <base-lockfile> --head <head-lockfile> [--base-audit <audit.json>]
+ *     --base <base-lockfile> --head <head-lockfile> --base-audit <audit.json>
  * Exit: 0 pass, 1 advisory-carrying downgrade, 2 usage or unreadable input.
  */
 import {
@@ -28,7 +28,7 @@ const basePath = arg("--base");
 const headPath = arg("--head");
 if (!basePath || !headPath) {
   console.error(
-    "usage: check-zero-downgrade.mjs --base <file> --head <file> [--base-audit <json>]",
+    "usage: check-zero-downgrade.mjs --base <file> --head <file> --base-audit <json>",
   );
   process.exit(2);
 }
