@@ -7,12 +7,11 @@
  * produced the artifact a user downloads. This writes that record next to the
  * artifacts and verifies it before publication.
  *
- * `--verify` fails when the record names a commit, tag or version other than the
- * one the run was dispatched for, when an artifact on disk is missing from the
- * record, when the record names a file that is not there, when any digest has
- * changed, or when a digest disagrees with the sign job's `unsigned-sha256.txt`.
- * That last check is the one that binds the published bytes to the artifacts the
- * signing stage saw.
+ * `--verify` fails when any recorded identity field names a run other than the
+ * one verifying, when an artifact on disk is missing from the record, when the
+ * record names a file that is not there, when any digest has changed, or when a
+ * digest disagrees with the sign job's `unsigned-sha256.txt`. That last check is
+ * the one that binds the published bytes to the artifacts the signing stage saw.
  *
  * This is a signed-in-manifest-grade record, not a cryptographic attestation.
  * A build-provenance attestation signed through OIDC is a separate control; it
@@ -116,8 +115,22 @@ export function verifyProvenance(document, { identity, artifacts, digests }) {
   ];
 }
 
-/** Every field naming the run that produced the record. */
-const IDENTITY_FIELDS = ["repository", "commit", "tag", "version"];
+/**
+ * Every field naming the run that produced the record. Comparing all of them is
+ * what makes `--verify` a check on the dispatch rather than on the commit alone.
+ */
+const IDENTITY_FIELDS = [
+  "repository",
+  "commit",
+  "ref",
+  "workflow",
+  "runId",
+  "runAttempt",
+  "event",
+  "tag",
+  "version",
+  "runner",
+];
 
 function identityProblems(document, identity) {
   const errors = [];

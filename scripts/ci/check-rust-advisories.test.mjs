@@ -71,7 +71,10 @@ function fixture(files) {
 function run(args, env = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [script, ...args], {
-      env: { ...process.env, ...env },
+      // A report run writes its inventory to the job summary, and the fixture
+      // advises a package that is not there, so inheriting the real path would
+      // put a fabricated finding in the workflow summary.
+      env: { ...process.env, GITHUB_STEP_SUMMARY: "", ...env },
     });
     let out = "";
     child.stdout.on("data", (chunk) => {

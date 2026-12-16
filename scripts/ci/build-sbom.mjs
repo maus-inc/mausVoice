@@ -9,14 +9,14 @@
  * affected by advisory X" without a build.
  *
  * The output is byte-for-byte deterministic for a given commit and version. No
- * timestamp is written, and the serial number is derived from the commit, so
- * re-running a release cannot publish a differently-shaped SBOM for the same
- * source.
+ * timestamp is written, the serial number is derived from the commit, and no run
+ * identity is recorded, so two dispatches of the same source publish the same
+ * bytes. The run that produced them is the provenance record's job.
  *
  * Usage:
  *   node scripts/ci/build-sbom.mjs [--root <dir>]
  * Reads:  RELEASE_VERSION, SOURCE_COMMIT, SOURCE_REPOSITORY, RELEASE_TAG,
- *         WORKFLOW_REF, WORKFLOW_RUN_ID, SBOM_OUT
+ *         SBOM_OUT
  * Exit:   0 written, 2 missing input or unreadable lockfile.
  */
 import { createHash } from "node:crypto";
@@ -102,8 +102,6 @@ export function buildSbom({
   commit,
   repository,
   tag = "",
-  workflow = "",
-  runId = "",
   components,
 }) {
   return {
@@ -136,8 +134,6 @@ export function buildSbom({
         { name: "mausvoice:source-repository", value: repository },
         { name: "mausvoice:source-commit", value: commit },
         { name: "mausvoice:release-tag", value: tag },
-        { name: "mausvoice:release-workflow", value: workflow },
-        { name: "mausvoice:workflow-run-id", value: runId },
         {
           name: "mausvoice:sbom-scope",
           value:
@@ -220,8 +216,6 @@ function main() {
     commit,
     repository,
     tag: process.env.RELEASE_TAG ?? "",
-    workflow: process.env.WORKFLOW_REF ?? "",
-    runId: process.env.WORKFLOW_RUN_ID ?? "",
     components,
   });
   mkdirSync(path.dirname(out), { recursive: true });

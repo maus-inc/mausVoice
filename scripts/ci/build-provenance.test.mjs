@@ -24,15 +24,13 @@ const script = fileURLToPath(
   new URL("./build-provenance.mjs", import.meta.url),
 );
 
-const digest = (value) =>
-  createHash("sha256").update(value).digest("hex");
+const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 const IDENTITY = {
   repository: "maus-inc/mausVoice",
   commit: "c".repeat(40),
   ref: "refs/heads/main",
-  workflow:
-    "maus-inc/mausVoice/.github/workflows/release.yml@refs/heads/main",
+  workflow: "maus-inc/mausVoice/.github/workflows/release.yml@refs/heads/main",
   runId: "9001",
   runAttempt: "1",
   event: "workflow_dispatch",
@@ -155,6 +153,24 @@ describe("verifyProvenance", () => {
     assert.match(errors[0], /commit is .*expected/);
   });
 
+  it("rejects a record written for another dispatch of the same commit", () => {
+    const errors = verifyProvenance(document, {
+      identity: { ...IDENTITY, runId: "9002" },
+      artifacts,
+    });
+    assert.match(errors[0], /runId is "9001", expected "9002"/);
+  });
+
+  it("rejects a record written on another runner and attempt", () => {
+    const errors = verifyProvenance(document, {
+      identity: { ...IDENTITY, runner: "macOS", runAttempt: "2" },
+      artifacts,
+    });
+    assert.equal(errors.length, 2);
+    assert.match(errors.join("\n"), /runAttempt is "1", expected "2"/);
+    assert.match(errors.join("\n"), /runner is "Linux", expected "macOS"/);
+  });
+
   it("rejects an artifact whose digest changed", () => {
     const errors = verifyProvenance(document, {
       identity: IDENTITY,
@@ -164,7 +180,10 @@ describe("verifyProvenance", () => {
   });
 
   it("rejects an artifact with no entry and an entry with no file", () => {
-    const extra = [...artifacts, { path: "b.exe", bytes: 1, sha256: digest("b") }];
+    const extra = [
+      ...artifacts,
+      { path: "b.exe", bytes: 1, sha256: digest("b") },
+    ];
     const missing = verifyProvenance(document, {
       identity: IDENTITY,
       artifacts: extra,
@@ -184,7 +203,10 @@ describe("verifyProvenance", () => {
       artifacts,
       digests: new Map([["a.deb", digest("other")]]),
     });
-    assert.match(errors[0], /does not match the digest the signing stage recorded/);
+    assert.match(
+      errors[0],
+      /does not match the digest the signing stage recorded/,
+    );
   });
 });
 

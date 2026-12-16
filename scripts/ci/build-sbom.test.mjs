@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,8 +150,6 @@ describe("buildSbom", () => {
     commit: "a".repeat(40),
     repository: "maus-inc/mausVoice",
     tag: "mausVoice-v0.1.6",
-    workflow: "maus-inc/mausVoice/.github/workflows/release.yml@refs/heads/main",
-    runId: "12345",
     components,
   };
 
@@ -161,16 +165,19 @@ describe("buildSbom", () => {
     );
     assert.equal(properties["mausvoice:source-commit"], "a".repeat(40));
     assert.equal(properties["mausvoice:release-tag"], "mausVoice-v0.1.6");
-    assert.equal(properties["mausvoice:workflow-run-id"], "12345");
     assert.deepEqual(sbom.components, components);
   });
 
-  it("carries no timestamp, so the same commit is byte-identical", () => {
-    assert.equal(buildSbom(input).metadata.timestamp, undefined);
+  it("carries no timestamp and no run identity, so two dispatches match", () => {
+    const sbom = buildSbom(input);
+    assert.equal(sbom.metadata.timestamp, undefined);
     assert.equal(
-      JSON.stringify(buildSbom(input)),
-      JSON.stringify(buildSbom(input)),
+      sbom.metadata.properties.some((entry) =>
+        /run-id|workflow/.test(entry.name),
+      ),
+      false,
     );
+    assert.equal(JSON.stringify(sbom), JSON.stringify(buildSbom({ ...input })));
   });
 });
 

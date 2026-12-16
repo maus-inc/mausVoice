@@ -952,16 +952,15 @@ jobs:
       # installer or which commit and workflow produced it. The SBOM lists every
       # package resolved in the lockfiles at the dispatch commit; the provenance
       # record names that commit, the workflow, the run and every artifact digest.
-      # Both are deterministic, so re-running the same commit cannot publish a
-      # different record.
+      # The SBOM names the source only, because it has to be byte-identical across
+      # dispatches of the same commit; the run identity lives in the provenance
+      # record, which is written for exactly one dispatch.
       - name: Build SBOM
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           SOURCE_COMMIT: ${{ github.sha }}
           SOURCE_REPOSITORY: ${{ github.repository }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WORKFLOW_RUN_ID: ${{ github.run_id }}
           SBOM_OUT: dist/sbom.cdx.json
         run: node scripts/ci/build-sbom.mjs
 
