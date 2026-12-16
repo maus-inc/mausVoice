@@ -270,9 +270,7 @@ describe("createUtteranceToneSnapshots", () => {
     const { start, stop } = store.read();
 
     expect(
-      finalizeId(
-        manual({ toneIdAtStart: start.id, toneIdAtStop: stop.id }),
-      ),
+      finalizeId(manual({ toneIdAtStart: start.id, toneIdAtStop: stop.id })),
     ).toBe(SWITCHED);
   });
 });

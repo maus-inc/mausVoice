@@ -311,7 +311,10 @@ export const readLocalStyleProfilesConfig = (
     const parsed: unknown = JSON.parse(value);
     if (!hasStoredConfigShape(parsed))
       return { config: emptyLocalStyleProfilesConfig(), readable: false };
-    return { config: normalizeLocalStyleProfilesConfig(parsed), readable: true };
+    return {
+      config: normalizeLocalStyleProfilesConfig(parsed),
+      readable: true,
+    };
   } catch {
     return { config: emptyLocalStyleProfilesConfig(), readable: false };
   }

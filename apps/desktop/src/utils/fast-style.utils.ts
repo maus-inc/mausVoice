@@ -1842,7 +1842,12 @@ const toConcise = (
   if (prepared) {
     // The caller's ranges index this text, so the collapse protects them and a
     // protected phrase keeps its spacing.
-    return collapseWhitespaceOutsideSpans(input.text, 0, input.spans, /\s{2,}/gu);
+    return collapseWhitespaceOutsideSpans(
+      input.text,
+      0,
+      input.spans,
+      /\s{2,}/gu,
+    );
   }
   let text = input.text;
   text = deleteLeadingPhrase(text, HEDGING_RE);
