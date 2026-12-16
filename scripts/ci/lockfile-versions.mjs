@@ -41,12 +41,50 @@ function matchesComparator(version, part) {
   return OPS[m[1] || "="](cmp(version, parseVer(m[2])));
 }
 
-// True when `version` satisfies every supported comparator in `range`. Tokens
-// it does not understand (^, ~, ||, x) are ignored rather than guessed.
+// Expands a `^` or `~` token into its `>=x <y` comparators and passes a plain
+// comparator through. An unsupported token throws, so a range the guard cannot
+// read fails loudly instead of silently matching every version.
+function expandToken(token) {
+  const caret = token.match(/^\^(\d+(?:\.\d+){0,2})$/);
+  if (caret) {
+    const [major, minor, patch] = parseVer(caret[1]);
+    const upper =
+      major > 0
+        ? [major + 1, 0, 0]
+        : minor > 0
+          ? [0, minor + 1, 0]
+          : [0, 0, patch + 1];
+    return [`>=${caret[1]}`, `<${upper.join(".")}`];
+  }
+  const tilde = token.match(/^~(\d+(?:\.\d+){0,2})$/);
+  if (tilde) {
+    const [major, minor] = parseVer(tilde[1]);
+    const upper = tilde[1].includes(".")
+      ? [major, minor + 1, 0]
+      : [major + 1, 0, 0];
+    return [`>=${tilde[1]}`, `<${upper.join(".")}`];
+  }
+  if (/^(>=|<=|>|<|=)?\d+(?:\.\d+){0,2}$/.test(token)) return [token];
+  throw new Error(`unsupported range token: ${token}`);
+}
+
+// True when `version` satisfies any `||` alternative and every comparator in
+// it. `^`, `~` and `||` are supported; anything else throws rather than
+// silently matching.
 export function satisfies(version, range) {
   if (!range || range === "*") return true;
   const v = parseVer(version);
-  return range.trim().split(/\s+/).every((part) => matchesComparator(v, part));
+  return range
+    .trim()
+    .split(/\s*\|\|\s*/)
+    .some((alt) =>
+      alt
+        .trim()
+        .split(/\s+/)
+        .every((part) =>
+          expandToken(part).every((c) => matchesComparator(v, c)),
+        ),
+    );
 }
 
 export function packageOf(key) {
@@ -114,7 +152,12 @@ export function findDowngrades(base, head, advisories) {
   for (const [name, baseVersions] of base) {
     const headVersions = head.get(name);
     if (!headVersions) continue;
-    const reason = downgradeReason(name, baseVersions, headVersions, advisories);
+    const reason = downgradeReason(
+      name,
+      baseVersions,
+      headVersions,
+      advisories,
+    );
     if (reason) found.push(reason);
   }
   return found;
