@@ -102,15 +102,21 @@ export function selectorOf(key) {
   return key.length > name.length ? key.slice(name.length + 1) : "*";
 }
 
-function compareSemver(a, b) {
-  const split = (v) => {
-    const i = v.indexOf("-");
-    return i === -1 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)];
-  };
-  const [aCore, aPre] = split(a);
-  const [bCore, bPre] = split(b);
-  const core = cmp(parseVer(aCore), parseVer(bCore));
-  if (core !== 0) return core;
+function splitVersion(v) {
+  const i = v.indexOf("-");
+  return i === -1 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)];
+}
+
+function compareIdentifier(x, y) {
+  const xn = /^\d+$/.test(x);
+  const yn = /^\d+$/.test(y);
+  if (xn && yn) return Number(x) - Number(y);
+  if (xn !== yn) return xn ? -1 : 1;
+  if (x === y) return 0;
+  return x < y ? -1 : 1;
+}
+
+function comparePrerelease(aPre, bPre) {
   if (aPre === bPre) return 0;
   if (aPre === "") return 1;
   if (bPre === "") return -1;
@@ -119,20 +125,17 @@ function compareSemver(a, b) {
   for (let k = 0; k < Math.max(ai.length, bi.length); k += 1) {
     if (k >= ai.length) return -1;
     if (k >= bi.length) return 1;
-    const x = ai[k];
-    const y = bi[k];
-    const xn = /^\d+$/.test(x);
-    const yn = /^\d+$/.test(y);
-    if (xn && yn) {
-      const d = Number(x) - Number(y);
-      if (d !== 0) return d;
-    } else if (xn !== yn) {
-      return xn ? -1 : 1;
-    } else if (x !== y) {
-      return x < y ? -1 : 1;
-    }
+    const d = compareIdentifier(ai[k], bi[k]);
+    if (d !== 0) return d;
   }
   return 0;
+}
+
+function compareSemver(a, b) {
+  const [aCore, aPre] = splitVersion(a);
+  const [bCore, bPre] = splitVersion(b);
+  const core = cmp(parseVer(aCore), parseVer(bCore));
+  return core !== 0 ? core : comparePrerelease(aPre, bPre);
 }
 
 function maxVersion(versions) {
