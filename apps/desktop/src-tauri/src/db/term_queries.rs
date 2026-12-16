@@ -20,6 +20,32 @@ pub async fn insert_term(pool: SqlitePool, term: &Term) -> Result<Term, sqlx::Er
     Ok(term.clone())
 }
 
+/// Insert a batch in one SQLite transaction. A successful commit is atomic,
+/// but a lost response still leaves the caller uncertain whether it committed.
+pub async fn insert_terms_atomically(
+    pool: SqlitePool,
+    terms: &[Term],
+) -> Result<Vec<Term>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    for term in terms {
+        sqlx::query(
+            "INSERT INTO terms (id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(&term.id)
+        .bind(term.created_at)
+        .bind(&term.created_by_user_id)
+        .bind(&term.source_value)
+        .bind(&term.destination_value)
+        .bind(term.is_replacement as i64)
+        .bind(term.is_deleted as i64)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(terms.to_vec())
+}
+
 pub async fn fetch_terms(pool: SqlitePool) -> Result<Vec<Term>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted
@@ -115,6 +141,56 @@ mod tests {
             is_replacement: false,
             is_deleted: false,
         }
+    }
+
+    #[tokio::test]
+    async fn batch_insert_commits_every_term_and_preserves_input_order() {
+        let pool = pool().await;
+        let terms = vec![term("one"), term("two"), term("three")];
+        let created = insert_terms_atomically(pool.clone(), &terms).await.unwrap();
+        assert_eq!(
+            created.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["one", "two", "three"]
+        );
+        let rows = fetch_terms(pool).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        for expected in &terms {
+            assert!(rows
+                .iter()
+                .any(|row| row.id == expected.id && row.source_value == expected.source_value));
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_insert_rolls_back_all_new_terms_when_any_id_conflicts() {
+        let pool = pool().await;
+        let mut existing = term("taken");
+        existing.source_value = "keep existing".into();
+        insert_term(pool.clone(), &existing).await.unwrap();
+        let terms = vec![term("first"), term("taken"), term("last")];
+        assert!(insert_terms_atomically(pool.clone(), &terms).await.is_err());
+        let rows = fetch_terms(pool).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "taken");
+        assert_eq!(rows[0].source_value, "keep existing");
+    }
+
+    #[tokio::test]
+    async fn batch_insert_rejects_duplicate_ids_with_no_partial_write() {
+        let pool = pool().await;
+        let terms = vec![term("same"), term("same")];
+        assert!(insert_terms_atomically(pool.clone(), &terms).await.is_err());
+        assert!(fetch_terms(pool).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_batch_is_a_noop() {
+        let pool = pool().await;
+        assert!(insert_terms_atomically(pool.clone(), &[])
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(fetch_terms(pool).await.unwrap().is_empty());
     }
 
     #[tokio::test]
