@@ -98,7 +98,8 @@ was used.
 
 ## Verification
 
-Run locally on 2026-12-12 against this branch:
+Run locally against this branch. The first table ran on 2026-12-12; the whole
+set re-ran on the supply-chain change, which added the last three rows:
 
 | Check | Result |
 | --- | --- |
@@ -154,7 +155,9 @@ branch does not change them.
 
 - The `main` branch is 1973 commits behind and still carries the legacy key and
   release dispatch. This PR cannot fix `main` without a separate change.
-- Branch protection is unset, so none of the checks above is enforced yet.
+- The rulesets in `docs/security/481-repository-protection.md` require the
+  always-running checks. A path-filtered workflow is advisory, so a Rust or UI
+  change can merge with that job red or never started.
 - No cryptographic build attestation is produced. The SBOM and provenance record
   are generated and verified inside the publish job; an OIDC attestation signed
   by an independent service is a follow-up.

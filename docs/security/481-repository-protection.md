@@ -25,8 +25,8 @@ Rules:
 
 Path-filtered workflows (`Build Desktop`, `Lint Desktop`, `Test Desktop Unit`,
 `Test Desktop Integration`, `Test Docs`, `Verify Vendored Skills`, `NPM Security
-Checks`, `Rust Security`) are deliberately not required. A change outside their paths leaves them pending,
-which would block the pull request forever.
+Checks`, `Rust Security`) are deliberately not required. A change outside their
+paths leaves them pending, which would block the pull request forever.
 
 ## Tag ruleset
 
