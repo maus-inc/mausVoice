@@ -93,6 +93,35 @@ updater bundle and the DMG with the real key, and uploads the signatures. The
 publish job copies the signatures next to the artifacts, verifies the digests
 are unchanged, and never holds the private key.
 
+### Supply-chain evidence
+
+A checksum proves the bytes match and a signature proves who signed, but
+neither says what is inside the installer or which commit produced it. The
+publish job now attaches two more assets.
+
+- `sbom.cdx.json` is a CycloneDX 1.5 document built by
+  `scripts/ci/build-sbom.mjs` from `pnpm-lock.yaml` and every committed
+  `Cargo.lock`. It is deterministic: no timestamp, and a serial number derived
+  from the commit, so re-running a release cannot publish a different SBOM for
+  the same source.
+- `provenance.json` is built by `scripts/ci/build-provenance.mjs`. It records
+  the repository, commit, ref, workflow, run id and attempt, event, tag,
+  version, and a SHA-256 and size per artifact. `--verify` runs before
+  publication and fails when the identity disagrees with the dispatch, an
+  artifact is missing from the record, a recorded file is absent, a digest
+  changed, or a digest disagrees with the sign job's `unsigned-sha256.txt`.
+
+### Rust advisory scanning
+
+`rust-security.yml` queries OSV for every crate resolved in each committed
+`Cargo.lock` through `scripts/ci/check-rust-advisories.mjs`. The tree already
+carried advisories when this landed, so the pull-request run compares against
+the base commit's lockfiles and fails only on an advisory the base does not
+already carry. A weekly scheduled run reports the full inventory to the job
+summary. A reviewed suppression file, `scripts/ci/rust-advisory-suppressions.json`,
+carries a reason and an expiry per entry; an expired entry and an entry that
+matches nothing both fail the scan.
+
 ## Consequences
 
 ### Operator actions required
@@ -115,21 +144,22 @@ are unchanged, and never holds the private key.
    updates and deletion. The settings are in `scripts/ci/rulesets/` and are
    applied by `scripts/ci/apply-repo-rulesets.sh`. Do not require a path-filtered
    workflow (`Build Desktop`, `Lint Desktop`, `Test Desktop Unit`, `Test Desktop
-   Integration`, `Test Docs`, `Verify Vendored Skills`) on its own: a change
+   Integration`, `Test Docs`, `Verify Vendored Skills`, `NPM Security Checks`,
+   `Rust Security`) on its own: a change
    outside its paths leaves it pending and blocks the pull request. Keep those
    advisory or add one always-running aggregator job that reports their
    conditional result.
 
 ### Residual risks and follow-ups
 
-- **No SBOM or artifact attestation yet.** The release publishes checksums and
-  a signed updater manifest, but it does not attach a CycloneDX SBOM or a
-  GitHub build-provenance attestation. Adding either needs a new pinned action
-  and a decision about which job may hold `id-token: write`. Left out rather
-  than shipped half-verified.
-- **No `cargo audit` job yet.** Dependency review covers the dependency graph
-  GitHub indexes, which does not include every Rust advisory. A scheduled
-  `cargo audit` job is the next step.
+- **No cryptographic build attestation yet.** The SBOM and the provenance
+  record are generated and verified inside the publish job. A GitHub
+  build-provenance attestation signed through OIDC would need `id-token: write`
+  and `attestations: write`, which this change did not add to a job that already
+  holds `contents: write`.
+- **The Rust advisory backlog is inherited, not cleared.** The pull-request gate
+  blocks a new advisory and the scheduled run reports the existing ones; the
+  crates that already carry advisories need their own upgrade work.
 - **Branch and tag protection is applied, and tag creation is restricted.**
   Ruleset `29369366` protects both branches, `29369367` protects release tags
   against updates and deletion with no bypass, and `29372551` restricts tag
