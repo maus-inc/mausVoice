@@ -184,9 +184,8 @@ it("surfaces a real utility startup rejection after releasing the context", asyn
       throw new Error("device start failed");
     }),
   };
-  vi.stubGlobal(
-    "AudioContext",
-    vi.fn(() => ({
+  vi.stubGlobal("AudioContext", function MockAudioContext() {
+    return {
       state: "running",
       currentTime: 0,
       destination: {},
@@ -196,8 +195,8 @@ it("surfaces a real utility startup rejection after releasing the context", asyn
         duration: 1,
         getChannelData: () => new Float32Array(2),
       }),
-    })),
-  );
+    };
+  });
   try {
     load.mockResolvedValue(audio);
     play.mockImplementationOnce(actual.playWebAudio);

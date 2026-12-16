@@ -1,0 +1,65 @@
+name: NPM Security Checks
+
+# Runs the three dependency guards on every pull request that touches a manifest
+# or the lockfile: the override audit prunes inert guards, the zero-downgrade
+# check blocks an advisory-carrying rollback, and the OSV cross-check confirms
+# every advisory `pnpm audit` reports is real. The repository's dependency
+# review action separately fails on a newly introduced high or critical.
+
+on:
+  pull_request:
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "scripts/ci/**"
+      - "scripts/ci/npm-security-checks.test.mjs"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-security:
+    name: Override audit, zero-downgrade, OSV
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+        env:
+          CHROMEDRIVER_SKIP_DOWNLOAD: "true"
+      - name: Guard unit tests
+        run: node --test scripts/ci/npm-security-checks.test.mjs
+      - name: Audit the head
+        run: pnpm audit --json > audit.json || true
+      - name: Override audit
+        run: node scripts/ci/check-override-audit.mjs
+      - name: Base lockfile and audit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/base
+          gh api "repos/${GITHUB_REPOSITORY}/contents/pnpm-lock.yaml?ref=${BASE_SHA}" --jq .content | base64 -d > /tmp/base/pnpm-lock.yaml
+          gh api "repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${BASE_SHA}" --jq .content | base64 -d > /tmp/base/package.json
+          (cd /tmp/base && pnpm audit --json > base-audit.json || true)
+      - name: Zero-downgrade
+        run: |
+          node scripts/ci/check-zero-downgrade.mjs \
+            --base /tmp/base/pnpm-lock.yaml \
+            --head pnpm-lock.yaml \
+            --base-audit /tmp/base/base-audit.json
+      - name: OSV cross-check
+        run: node scripts/ci/check-osv.mjs --audit audit.json
