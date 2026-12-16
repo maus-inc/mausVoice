@@ -103,14 +103,23 @@ export function selectorOf(key) {
 }
 
 function splitVersion(v) {
-  const i = v.indexOf("-");
-  return i === -1 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)];
+  const noBuild = v.split("+")[0];
+  const i = noBuild.indexOf("-");
+  return i === -1 ? [noBuild, ""] : [noBuild.slice(0, i), noBuild.slice(i + 1)];
+}
+
+function compareNumeric(x, y) {
+  const xs = x.replace(/^0+(?=\d)/, "");
+  const ys = y.replace(/^0+(?=\d)/, "");
+  if (xs.length !== ys.length) return xs.length - ys.length;
+  if (xs === ys) return 0;
+  return xs < ys ? -1 : 1;
 }
 
 function compareIdentifier(x, y) {
   const xn = /^\d+$/.test(x);
   const yn = /^\d+$/.test(y);
-  if (xn && yn) return Number(x) - Number(y);
+  if (xn && yn) return compareNumeric(x, y);
   if (xn !== yn) return xn ? -1 : 1;
   if (x === y) return 0;
   return x < y ? -1 : 1;
