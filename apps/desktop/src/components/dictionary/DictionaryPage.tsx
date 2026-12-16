@@ -6,6 +6,8 @@ import { useCallback, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadDictionary } from "../../actions/dictionary.actions";
+import { getTermRepo } from "../../repos";
+import { trackDictionaryMutation } from "../../utils/dictionary-mutations";
 import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { DictionaryState } from "../../state/dictionary.state";
@@ -113,6 +115,35 @@ const addTerm = async (
   }
 };
 
+// Do not expose rows until the whole transaction has committed. In particular,
+// edits cannot race inserts that have not yet reached SQLite. A rejected IPC
+// can still have committed, so the dialog retains its existing uncertainty UI.
+const addGlossaryBatch = (
+  values: string[],
+  signal: AbortSignal,
+): Promise<void> =>
+  withLocalDataWrite((lease) =>
+    trackDictionaryMutation(async () => {
+      if (signal.aborted) return;
+      const terms: Term[] = values.map((sourceValue) => ({
+        id: createId(),
+        createdAt: dayjs().toISOString(),
+        sourceValue,
+        destinationValue: "",
+        isReplacement: false,
+      }));
+      const created = await getTermRepo().createTermsAtomically(terms, lease);
+      produceAppState((draft) => {
+        for (const term of created) draft.termById[term.id] = term;
+        draft.dictionary.termIds = [
+          ...created.map((term) => term.id).reverse(),
+          ...draft.dictionary.termIds,
+        ];
+      }, lease);
+      setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+    }),
+  );
+
 export default function DictionaryPage() {
   const intl = useIntl();
   const termIds = useAppStore((state) => state.dictionary.termIds);
@@ -124,12 +155,7 @@ export default function DictionaryPage() {
   }, []);
 
   const handleAddGlossaryTerms = useCallback(
-    async (terms: string[], signal: AbortSignal) => {
-      for (const term of terms) {
-        if (signal.aborted) return;
-        await addTerm(term, "", false);
-      }
-    },
+    (terms: string[], signal: AbortSignal) => addGlossaryBatch(terms, signal),
     [],
   );
 

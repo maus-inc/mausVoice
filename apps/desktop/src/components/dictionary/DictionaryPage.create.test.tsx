@@ -11,12 +11,17 @@ import en from "../../i18n/locales/en.json";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
+  createBatch: vi.fn(),
   list: vi.fn(),
   error: vi.fn(),
   storage: vi.fn(),
 }));
 vi.mock("../../repos", () => ({
-  getTermRepo: () => ({ listTerms: mocks.list, createTerm: mocks.create }),
+  getTermRepo: () => ({
+    listTerms: mocks.list,
+    createTerm: mocks.create,
+    createTermsAtomically: mocks.createBatch,
+  }),
 }));
 vi.mock("../../actions/app.actions", () => ({
   showErrorSnackbar: mocks.error,
@@ -36,14 +41,15 @@ ensureUiHarness();
 it("keeps a created term visible if the later checklist callback throws", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.error.mockReset();
   mocks.storage.mockReset();
   const written: Term[] = [];
   mocks.list.mockImplementation(async () => [...written]);
-  mocks.create.mockImplementation(async (term: Term) => {
-    written.push(term);
-    return term;
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    written.push(...terms);
+    return terms;
   });
   const callbackError = new Error("synthetic checklist failure");
   mocks.storage.mockImplementationOnce(() => {
@@ -81,6 +87,8 @@ it("keeps a created term visible if the later checklist callback throws", async 
     )!;
     await act(async () => add.click());
     expect(written).toHaveLength(1);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.error).not.toHaveBeenCalled();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
       /may have been added/i,
@@ -98,19 +106,18 @@ it("keeps a created term visible if the later checklist callback throws", async 
   }
 });
 
-it("preserves the draft and stops after an ambiguous partial write", async () => {
+it("preserves the draft when a committed batch loses its response", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.error.mockReset();
   mocks.storage.mockReset();
   const written: Term[] = [];
   mocks.list.mockImplementation(async () => [...written]);
-  mocks.create.mockImplementation(async (term: Term) => {
-    written.push(term);
-    if (term.sourceValue === "second")
-      throw new Error("response lost after commit");
-    return term;
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    written.push(...terms);
+    throw new Error("response lost after commit");
   });
   const host = document.createElement("div");
   document.body.append(host);
@@ -143,20 +150,25 @@ it("preserves the draft and stops after an ambiguous partial write", async () =>
       button.textContent?.trim().startsWith("Add"),
     )!;
     await act(async () => add.click());
-    expect(written.map((t) => t.sourceValue)).toEqual(["first", "second"]);
+    expect(written.map((t) => t.sourceValue)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
     expect(field.value).toBe("first\nsecond\nthird");
     expect(field.readOnly).toBe(true);
     expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
       /may have been added/i,
     );
     act(() => add.click());
-    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
     await act(async () => loadDictionary());
     expect(
       getAppState()
         .dictionary.termIds.map((id) => getAppState().termById[id].sourceValue)
         .sort(),
-    ).toEqual(["first", "second"]);
+    ).toEqual(["first", "second", "third"]);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -164,24 +176,24 @@ it("preserves the draft and stops after an ambiguous partial write", async () =>
   }
 });
 
-it("stops the batch when a local-data clear begins between term writes", async () => {
+it("holds the clear gate until the in-flight batch finishes", async () => {
   const { beginLocalDataClear, LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } =
     await import("../../utils/local-data-write-gate");
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.storage.mockReset();
   mocks.error.mockReset();
   const written: Term[] = [];
   let finishSecond!: () => void;
   mocks.list.mockImplementation(async () => [...written]);
-  mocks.create.mockImplementation(async (term: Term) => {
-    if (term.sourceValue === "second")
-      await new Promise<void>((resolve) => {
-        finishSecond = resolve;
-      });
-    written.push(term);
-    return term;
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    await new Promise<void>((resolve) => {
+      finishSecond = resolve;
+    });
+    written.push(...terms);
+    return terms;
   });
   const host = document.createElement("div");
   document.body.append(host);
@@ -218,24 +230,22 @@ it("stops the batch when a local-data clear begins between term writes", async (
       add.click();
       await vi.waitFor(() => expect(finishSecond).toBeDefined());
     });
-    const clearing = beginLocalDataClear();
+    const clearing = beginLocalDataClear().then((release) => {
+      releaseClear = release;
+    });
+    await Promise.resolve();
+    expect(releaseClear).toBeUndefined();
     await act(async () => {
       finishSecond();
-      await clearing.then((release) => {
-        releaseClear = release;
-      });
-    });
-    await act(async () => {
-      await vi.waitFor(() =>
-        expect(dialog.querySelector('[role="alert"]')).not.toBeNull(),
-      );
+      await clearing;
     });
     expect(written.map((term) => term.sourceValue)).toEqual([
       "first",
       "second",
+      "third",
     ]);
-    expect(mocks.create).toHaveBeenCalledTimes(2);
-    expect(field.value).toBe("first\nsecond\nthird");
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
     releaseClear?.();
@@ -245,21 +255,22 @@ it("stops the batch when a local-data clear begins between term writes", async (
   }
 });
 
-it("lets a pending save be closed with a warning and does not start later terms", async () => {
+it("warns that a pending atomic batch can finish after closing", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.storage.mockReset();
   mocks.error.mockReset();
   const written: Term[] = [];
   let finish!: () => void;
   mocks.list.mockResolvedValue([]);
-  mocks.create.mockImplementation(async (term: Term) => {
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
     await new Promise<void>((resolve) => {
       finish = resolve;
     });
-    written.push(term);
-    return term;
+    written.push(...terms);
+    return terms;
   });
   const host = document.createElement("div");
   document.body.append(host);
@@ -313,8 +324,12 @@ it("lets a pending save be closed with a warning and does not start later terms"
       finish();
       await Promise.resolve();
     });
-    expect(written.map((term) => term.sourceValue)).toEqual(["first"]);
-    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -322,21 +337,22 @@ it("lets a pending save be closed with a warning and does not start later terms"
   }
 });
 
-it("does not start the next batch item after the page unmounts", async () => {
+it("allows an in-flight atomic batch to finish after page unmount", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.storage.mockReset();
   mocks.error.mockReset();
   let finish!: () => void;
   const written: Term[] = [];
   mocks.list.mockResolvedValue([]);
-  mocks.create.mockImplementation(async (term: Term) => {
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
     await new Promise<void>((resolve) => {
       finish = resolve;
     });
-    written.push(term);
-    return term;
+    written.push(...terms);
+    return terms;
   });
   const host = document.createElement("div");
   document.body.append(host);
@@ -382,8 +398,12 @@ it("does not start the next batch item after the page unmounts", async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(written.map((term) => term.sourceValue)).toEqual(["first"]);
-    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
   } finally {
     if (mounted) act(() => root.unmount());
     host.remove();
@@ -391,18 +411,18 @@ it("does not start the next batch item after the page unmounts", async () => {
   }
 });
 
-it("keeps duplicate input lines distinct when a later write is uncertain", async () => {
+it("keeps duplicate input lines distinct when the batch outcome is uncertain", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.create.mockReset();
+  mocks.createBatch.mockReset();
   mocks.list.mockReset();
   mocks.storage.mockReset();
   mocks.error.mockReset();
   mocks.list.mockResolvedValue([]);
   const attempted: Term[] = [];
-  mocks.create.mockImplementation(async (term: Term) => {
-    attempted.push(term);
-    if (attempted.length === 2) throw new Error("unknown outcome");
-    return term;
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    attempted.push(...terms);
+    throw new Error("unknown outcome");
   });
   const host = document.createElement("div");
   document.body.append(host);
@@ -435,10 +455,153 @@ it("keeps duplicate input lines distinct when a later write is uncertain", async
       button.textContent?.trim().startsWith("Add"),
     )!;
     await act(async () => add.click());
-    expect(attempted.map((term) => term.sourceValue)).toEqual(["same", "same"]);
-    expect(attempted[0].id).not.toBe(attempted[1].id);
+    expect(attempted.map((term) => term.sourceValue)).toEqual([
+      "same",
+      "same",
+      "same",
+    ]);
+    expect(new Set(attempted.map((term) => term.id)).size).toBe(3);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
     expect(field.value).toBe("same\nsame\nsame");
     expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("publishes all saved rows together and prevents a concurrent reload from overwriting them", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.storage.mockReset();
+  mocks.error.mockReset();
+  const written: Term[] = [];
+  let finish!: () => void;
+  mocks.list.mockImplementation(async () => [...written]);
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    written.push(...terms);
+    return terms;
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "first\nsecond\nthird");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => {
+      add.click();
+      await vi.waitFor(() => expect(finish).toBeDefined());
+    });
+    expect(getAppState().dictionary.termIds).toEqual([]);
+    const initialListCalls = mocks.list.mock.calls.length;
+    const loading = loadDictionary();
+    await Promise.resolve();
+    expect(mocks.list).toHaveBeenCalledTimes(initialListCalls);
+    await act(async () => {
+      finish();
+      await loading;
+    });
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(
+      getAppState()
+        .dictionary.termIds.map((id) => getAppState().termById[id].sourceValue)
+        .sort(),
+    ).toEqual(["first", "second", "third"]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
+
+it("keeps an unsuccessful batch out of state while preserving its draft", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.storage.mockReset();
+  mocks.error.mockReset();
+  mocks.list.mockResolvedValue([]);
+  mocks.createBatch.mockRejectedValue(
+    new Error("injected transaction failure"),
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "one\ntwo");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => add.click());
+    expect(field.value).toBe("one\ntwo");
+    expect(field.readOnly).toBe(true);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
+      /may have been added/i,
+    );
+    expect(getAppState().dictionary.termIds).toEqual([]);
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.storage).not.toHaveBeenCalled();
+    await act(async () => loadDictionary());
+    expect(getAppState().dictionary.termIds).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();
