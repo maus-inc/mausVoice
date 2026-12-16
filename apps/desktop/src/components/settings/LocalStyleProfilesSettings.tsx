@@ -115,12 +115,14 @@ import { settingGlyphProps } from "./setting-row-chassis";
 const mergeOverrides = (
   base: LocalStyleProfileOverrides,
   patch: LocalStyleProfileOverrides,
-): LocalStyleProfileOverrides => ({
-  ...base,
-  ...patch,
-  cleanup: patch.cleanup ? { ...base.cleanup, ...patch.cleanup } : base.cleanup,
-  grammar: patch.grammar ? { ...base.grammar, ...patch.grammar } : base.grammar,
-});
+): LocalStyleProfileOverrides => {
+  const next: LocalStyleProfileOverrides = { ...base, ...patch };
+  if (base.cleanup || patch.cleanup)
+    next.cleanup = { ...base.cleanup, ...patch.cleanup };
+  if (base.grammar || patch.grammar)
+    next.grammar = { ...base.grammar, ...patch.grammar };
+  return next;
+};
 
 const LocalProfileNameField = ({
   definition,
