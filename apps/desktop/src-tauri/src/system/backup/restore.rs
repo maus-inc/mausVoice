@@ -128,10 +128,16 @@ fn preview_from_manifest(
     })
 }
 
+async fn discard_copy(target: tokio::fs::File, target_path: &Path) {
+    drop(target);
+    let _ = tokio::fs::remove_file(target_path).await;
+}
+
 async fn copy_archive_with_limit(
     source_path: &Path,
     target_path: &Path,
     limit: u64,
+    state: &BackupOperationState,
 ) -> BackupResult<String> {
     let mut source = tokio::fs::File::open(source_path)
         .await
@@ -143,6 +149,10 @@ async fn copy_archive_with_limit(
     let mut buffer = vec![0u8; 256 * 1024];
     let mut copied = 0u64;
     loop {
+        if let Err(error) = state.check_cancelled() {
+            discard_copy(target, target_path).await;
+            return Err(error);
+        }
         let read = source
             .read(&mut buffer)
             .await
@@ -152,8 +162,7 @@ async fn copy_archive_with_limit(
         }
         copied = copied.saturating_add(read as u64);
         if copied > limit {
-            drop(target);
-            let _ = tokio::fs::remove_file(target_path).await;
+            discard_copy(target, target_path).await;
             return Err(BackupError::Unsupported(
                 "The selected backup is larger than this version of mausVoice supports."
                     .to_string(),
@@ -401,8 +410,13 @@ pub async fn restore_backup(
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
     let archive_snapshot = staging.path().join("source.mvbackup");
-    let archive_sha256 =
-        copy_archive_with_limit(Path::new(&archive), &archive_snapshot, MAX_ARCHIVE_BYTES).await?;
+    let archive_sha256 = copy_archive_with_limit(
+        Path::new(&archive),
+        &archive_snapshot,
+        MAX_ARCHIVE_BYTES,
+        state,
+    )
+    .await?;
     if let Some(expected) = expected_archive_sha256.as_deref() {
         if !archive_sha256.eq_ignore_ascii_case(expected) {
             let _ = tokio::fs::remove_file(&archive_snapshot).await;
@@ -1687,17 +1701,37 @@ mod tests {
         let source = dir.path().join("source.mvbackup");
         std::fs::write(&source, b"abcdef").unwrap();
         let target = dir.path().join("target.mvbackup");
+        let state = crate::system::backup::BackupOperationState::default();
         assert!(matches!(
-            copy_archive_with_limit(&source, &target, 5).await,
+            copy_archive_with_limit(&source, &target, 5, &state).await,
             Err(BackupError::Unsupported(_))
         ));
         assert!(!target.exists());
 
         let source = dir.path().join("small.mvbackup");
         std::fs::write(&source, b"abcde").unwrap();
-        let hash = copy_archive_with_limit(&source, &target, 5).await.unwrap();
+        let hash = copy_archive_with_limit(&source, &target, 5, &state)
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"abcde");
         assert_eq!(hash, crate::system::backup::sha256_hex(b"abcde"));
+    }
+
+    #[tokio::test]
+    async fn the_archive_copy_stops_when_the_restore_is_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mvbackup");
+        std::fs::write(&source, vec![7u8; 512 * 1024]).unwrap();
+        let target = dir.path().join("target.mvbackup");
+        let state = crate::system::backup::BackupOperationState::default();
+        let _guard = state.begin("restore").unwrap();
+        assert!(state.cancel());
+
+        assert!(matches!(
+            copy_archive_with_limit(&source, &target, u64::MAX, &state).await,
+            Err(BackupError::Cancelled)
+        ));
+        assert!(!target.exists());
     }
 
     #[test]
