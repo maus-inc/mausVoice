@@ -439,20 +439,19 @@ export const isLocalStyleTone = (
   tone: Nullable<Pick<Tone, "localProfileId" | "isLocalStyle">>,
 ): boolean => Boolean(tone?.localProfileId) || tone?.isLocalStyle === true;
 
+const toneKind = (tone: Nullable<Tone>): ToneSnapshot["kind"] => {
+  if (tone === null) return "missing";
+  return isLocalStyleTone(tone) ? "local" : "cloud";
+};
+
 /** The tone's id and what it named, captured at one instant. */
 export const toneSnapshot = (
   state: AppState,
   id: Nullable<string>,
 ): ToneSnapshot => {
-  const tone = getToneById(state, id);
   return {
     id: id ?? null,
-    kind:
-      tone === null
-        ? ("missing" as const)
-        : isLocalStyleTone(tone)
-          ? ("local" as const)
-          : ("cloud" as const),
+    kind: toneKind(getToneById(state, id)),
   };
 };
 
