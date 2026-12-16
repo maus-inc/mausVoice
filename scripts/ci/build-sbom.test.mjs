@@ -62,8 +62,17 @@ describe("purls", () => {
     assert.equal(npmPurl("react", "19.2.0"), "pkg:npm/react@19.2.0");
   });
 
-  it("builds a cargo purl", () => {
-    assert.equal(cargoPurl("serde", "1.0.210"), "pkg:cargo/serde@1.0.210");
+  it("builds a cargo purl only for a crates.io crate", () => {
+    const registry = "registry+https://github.com/rust-lang/crates.io-index";
+    assert.equal(
+      cargoPurl("serde", "1.0.210", registry),
+      "pkg:cargo/serde@1.0.210",
+    );
+    assert.equal(cargoPurl("mausvoice", "0.1.6", null), null);
+    assert.equal(
+      cargoPurl("vendored", "0.1.0", "git+https://example.com/vendored"),
+      null,
+    );
   });
 });
 
@@ -86,16 +95,26 @@ describe("collectComponents", () => {
       cargo: parseCargoLock(CARGO_LOCK),
     });
     assert.deepEqual(
-      components.map((component) => component.purl),
+      components.map((component) => component["bom-ref"]),
       [
-        "pkg:cargo/mausvoice@0.1.6",
+        "cargo:mausvoice@0.1.6",
+        "pkg:cargo/serde@1.0.210",
+        "pkg:npm/%40scope/bar@4.5.6",
+        "pkg:npm/react@19.2.0",
+      ],
+    );
+    // A workspace crate is in no registry, so it carries a name and a reference
+    // but no purl: `pkg:cargo/` would name a crates.io package that is not it.
+    assert.deepEqual(
+      components.map((component) => component.purl ?? null),
+      [
+        null,
         "pkg:cargo/serde@1.0.210",
         "pkg:npm/%40scope/bar@4.5.6",
         "pkg:npm/react@19.2.0",
       ],
     );
     for (const component of components) {
-      assert.equal(component["bom-ref"], component.purl);
       assert.equal(component.type, "library");
     }
   });

@@ -23,7 +23,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { discoverLockfiles, parseCargoLock } from "./check-rust-advisories.mjs";
+import {
+  discoverLockfiles,
+  isCratesIoSource,
+  parseCargoLock,
+} from "./check-rust-advisories.mjs";
 import { runIfDirect } from "./direct-invocation.mjs";
 import { parseLockfile } from "./lockfile-versions.mjs";
 
@@ -50,9 +54,16 @@ export function npmPurl(name, version) {
   return `pkg:npm/${encoded}@${version}`;
 }
 
-/** purl for a crates.io package. */
-export function cargoPurl(name, version) {
-  return `pkg:cargo/${name}@${version}`;
+/**
+ * purl for a crates.io package, and null for a git or path crate.
+ *
+ * `pkg:cargo/` names a package published on crates.io. A workspace crate or a
+ * `[patch]` checkout is in no registry, so giving it that purl would claim a
+ * public package that does not exist, and a consumer matching on it would get
+ * another project's advisory list.
+ */
+export function cargoPurl(name, version, source) {
+  return isCratesIoSource(source) ? `pkg:cargo/${name}@${version}` : null;
 }
 
 /**
@@ -60,24 +71,24 @@ export function cargoPurl(name, version) {
  * lockfiles produce the same list.
  */
 export function collectComponents({ npm, cargo }) {
-  const byPurl = new Map();
-  const add = (name, version, purl) => {
-    if (byPurl.has(purl)) return;
-    byPurl.set(purl, {
-      type: "library",
-      name,
-      version,
-      purl,
-      "bom-ref": purl,
-    });
+  const byRef = new Map();
+  const add = (name, version, bomRef, purl) => {
+    if (byRef.has(bomRef)) return;
+    const component = { type: "library", name, version, "bom-ref": bomRef };
+    if (purl) component.purl = purl;
+    byRef.set(bomRef, component);
   };
   for (const [name, versions] of npm) {
-    for (const version of versions) add(name, version, npmPurl(name, version));
+    for (const version of versions) {
+      const purl = npmPurl(name, version);
+      add(name, version, purl, purl);
+    }
   }
   for (const pkg of cargo) {
-    add(pkg.name, pkg.version, cargoPurl(pkg.name, pkg.version));
+    const purl = cargoPurl(pkg.name, pkg.version, pkg.source);
+    add(pkg.name, pkg.version, purl ?? `cargo:${pkg.name}@${pkg.version}`, purl);
   }
-  return [...byPurl.values()].sort((a, b) =>
+  return [...byRef.values()].sort((a, b) =>
     a["bom-ref"] < b["bom-ref"] ? -1 : a["bom-ref"] > b["bom-ref"] ? 1 : 0,
   );
 }
@@ -143,10 +154,12 @@ function requireEnv(name) {
 
 function main() {
   const rootFlag = process.argv.indexOf("--root");
-  const root =
-    rootFlag === -1
-      ? path.resolve(process.env.REPO_ROOT ?? process.cwd())
-      : path.resolve(process.argv[rootFlag + 1]);
+  const rootValue = rootFlag === -1 ? null : process.argv[rootFlag + 1];
+  if (rootFlag !== -1 && (!rootValue || rootValue.startsWith("--"))) {
+    console.error("sbom: --root needs a path");
+    process.exit(2);
+  }
+  const root = path.resolve(rootValue ?? process.env.REPO_ROOT ?? process.cwd());
 
   let version;
   let commit;

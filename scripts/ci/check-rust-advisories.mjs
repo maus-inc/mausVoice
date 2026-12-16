@@ -45,10 +45,12 @@ const OSV_BATCH_ENDPOINT = "https://api.osv.dev/v1/querybatch";
 const BATCH_SIZE = 500;
 const SUPPRESSION_FILE = "scripts/ci/rust-advisory-suppressions.json";
 
-// Only the crates.io registry is in OSV. A git dependency has a source too, and
-// a path dependency has none; both are reported as unscanned rather than
-// queried with a name that would return another package's advisories.
-const REGISTRY_SOURCE = /^registry\+[^ ]*crates\.io/;
+// Only the crates.io registry is in OSV, and only a crates.io crate has a
+// crates.io purl. A git dependency has a source too and a path dependency has
+// none; both are reported as unscanned rather than queried with a name that
+// would return another package's advisories.
+export const isCratesIoSource = (source) =>
+  /^registry\+[^ ]*crates\.io/.test(source ?? "");
 
 // Directory names that never hold a lockfile this repository builds.
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", "vendor"]);
@@ -118,7 +120,7 @@ export function collectCrates(lockfiles) {
   for (const { file, packages } of lockfiles) {
     for (const pkg of packages) {
       const key = `${pkg.name}@${pkg.version}`;
-      if (!REGISTRY_SOURCE.test(pkg.source ?? "")) {
+      if (!isCratesIoSource(pkg.source)) {
         if (!unscanned.has(key)) {
           unscanned.set(key, { key, source: pkg.source ?? null, file });
         }
