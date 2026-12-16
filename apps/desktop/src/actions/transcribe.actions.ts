@@ -71,6 +71,7 @@ import {
 import {
   getToneById,
   getToneConfig,
+  isLocalStyleTone,
   resolveEffectiveToneId,
 } from "../utils/tone.utils";
 import {
@@ -147,6 +148,13 @@ export type TranscribeAudioResult = {
 export type PostProcessInput = {
   rawTranscript: string;
   toneId: Nullable<string>;
+  /**
+   * Whether the style this take captured ran on this machine, as it was at
+   * capture time. A profile can be deleted while the take is in flight and a
+   * cloud style can later hold the same id, so the route reads this instead of
+   * resolving the id again. Absent for a fresh selection, which has no gap.
+   */
+  toneIsLocal?: boolean;
   dictationLanguage?: string;
   /** Number of edit-application failures already recorded for this row. */
   postProcessEditFailureCount?: number | null;
@@ -1189,7 +1197,7 @@ const pushLocalUnsupportedWarning = (
 
 type RoutablePostProcessInput = Pick<
   PostProcessInput,
-  "rawTranscript" | "toneId" | "onPolishStart"
+  "rawTranscript" | "toneId" | "toneIsLocal" | "onPolishStart"
 > & { dictationLanguage: string };
 
 const applyLocalModePostProcessing = (
@@ -1316,23 +1324,31 @@ const applyShortInputRoute = (
 
 /**
  * Whether this take was promised on-device styling. A local style is an
- * explicit promise, so it runs locally even while API mode is selected. A local
- * profile has no prompt to send. A take records `local:<id>`, and the profile
- * behind that id may be deleted while the take is in flight; the missing tone
- * then makes the id itself the proof. A cloud tone that holds a `local:` id is a
- * style the person made, so it goes to the provider like any other.
+ * explicit promise, so it runs locally even while API mode is selected, and a
+ * local profile has no prompt to send.
+ *
+ * The route is fixed by what the take captured. A profile can be deleted while
+ * the take is in flight, and a cloud style can later hold the same id, so
+ * resolving the id again would send a take the person styled on device to a
+ * provider. When no capture is available, a missing tone under a `local:` id is
+ * still the proof, because only a deleted profile leaves that shape.
  */
 const isLocalStyledTake = (
   tone: Nullable<Tone>,
   toneId: Nullable<string>,
   state: AppState,
-): boolean =>
-  state.settings.aiPostProcessing.mode === "local" ||
-  Boolean(tone?.localProfileId) ||
-  tone?.isLocalStyle === true ||
-  (tone === null &&
+  toneIsLocal: boolean | undefined,
+): boolean => {
+  if (toneIsLocal === true) return true;
+  if (state.settings.aiPostProcessing.mode === "local") return true;
+  if (isLocalStyleTone(tone)) return true;
+  return (
+    toneIsLocal === undefined &&
+    tone === null &&
     toneId !== null &&
-    parseLocalProfileToneId(toneId) !== null);
+    parseLocalProfileToneId(toneId) !== null
+  );
+};
 
 const applyPreProviderRoute = (
   tone: Nullable<Tone>,
@@ -1358,18 +1374,9 @@ const applyPreProviderRoute = (
       "off",
     );
   }
-  // A local style is an explicit on-device promise, so it runs locally even
-  // while API mode is selected. A local profile has no prompt, and a local
-  // style's prompt documents the on-device behaviour, so sending either to a
-  // provider would ask it to do nothing or to break the promise.
-  // A take records `local:<id>`, and the profile behind that id may be deleted
-  // while the take is still in flight. The tone then resolves to nothing, so
-  // the id itself is the proof that this dictation was promised on-device
-  // styling and must not be sent to a provider.
-  // The id is the record only while the tone it names is missing, which is the
-  // deleted-profile case. A cloud tone that holds a `local:` id is a style the
-  // person made, so it goes to the provider like any other.
-  if (!isLocalStyledTake(tone, input.toneId, state)) return null;
+  if (!isLocalStyledTake(tone, input.toneId, state, input.toneIsLocal)) {
+    return null;
+  }
   return applyLocalModePostProcessing(input, state, metadata, warnings);
 };
 
@@ -1396,7 +1403,13 @@ const applyPostProcessing = async (
   const tone = getToneById(current, toneId);
   const routed = applyPreProviderRoute(
     tone,
-    { rawTranscript, toneId, dictationLanguage, onPolishStart },
+    {
+      rawTranscript,
+      toneId,
+      toneIsLocal: input.toneIsLocal,
+      dictationLanguage,
+      onPolishStart,
+    },
     current,
     metadata,
     warnings,
@@ -1410,7 +1423,13 @@ const applyPostProcessing = async (
 
   if (!gen.repo) {
     return applyNoProviderFallback(
-      { rawTranscript, toneId, dictationLanguage, onPolishStart },
+      {
+        rawTranscript,
+        toneId,
+        toneIsLocal: input.toneIsLocal,
+        dictationLanguage,
+        onPolishStart,
+      },
       current,
       metadata,
       warnings,
@@ -1418,7 +1437,12 @@ const applyPostProcessing = async (
   }
   onPolishStart?.();
   const shortInput = applyShortInputRoute(
-    { rawTranscript, toneId, dictationLanguage },
+    {
+      rawTranscript,
+      toneId,
+      toneIsLocal: input.toneIsLocal,
+      dictationLanguage,
+    },
     current,
     metadata,
     warnings,

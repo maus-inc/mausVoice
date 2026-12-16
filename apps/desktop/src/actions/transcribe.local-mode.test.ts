@@ -437,6 +437,57 @@ describe("local-only post-processing", () => {
     expect(result.warnings.join(" ")).toMatch(/no longer available/i);
   });
 
+  it("keeps a take that captured a local profile on device after the id is reused", async () => {
+    // The take captured `local:p1` while p1 existed, and the profile was
+    // deleted while the take was still in flight. A cloud style now holds that
+    // id. Resolving the id again would send a dictation the person styled on
+    // device to the provider, so the route reads what the take captured.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        promptTemplate: "Rewrite this.",
+      });
+    });
+    generateTextMock.mockResolvedValue({
+      text: JSON.stringify({ result: "Styled by the provider." }),
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "I can't go today.",
+      toneId: "local:p1",
+      toneIsLocal: true,
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.transcript).toBe("I can't go today.");
+    expect(result.metadata.postProcessMode).toBe("none");
+  });
+
+  it("sends a take that captured a cloud style to the provider", async () => {
+    // The capture says the style was a cloud one, so the id must not route it
+    // to the engine even though it starts with the local prefix.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.toneById["local:mine"] = tone({ id: "local:mine" });
+    });
+    generateTextMock.mockResolvedValue({
+      text: JSON.stringify({ result: "Styled by the provider." }),
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "local:mine",
+      toneIsLocal: false,
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+    expect(result.metadata.postProcessMode).toBe("api");
+  });
+
   it("sends a cloud style that holds a local id to the provider", async () => {
     // A cloud tone id is an unrestricted string, so one can start with the
     // local prefix. It has a prompt, and the person picked it in API mode, so

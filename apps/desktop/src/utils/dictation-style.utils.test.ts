@@ -1,21 +1,38 @@
 import { describe, expect, it } from "vitest";
+import type { StylingMode } from "@maus-inc/types";
 import {
   createUtteranceToneSnapshots,
-  getEffectiveToneIdAtFinalize,
+  getEffectiveToneAtFinalize,
   isActivationComboHeld,
   resolveInDictationArrowStyleSwitch,
   resolveNewlyPressedDictationArrow,
   toWritingStyleTransition,
-  type FinalizeToneArgs,
+  type ToneSnapshot,
 } from "./dictation-style.utils";
 
 const START = "polished";
 const SWITCHED = "email";
 const APP_TARGET = "formal";
 
-const manual = (
-  overrides: Partial<FinalizeToneArgs> = {},
-): FinalizeToneArgs => ({
+/** The ids alone, mapped onto snapshots whose kind the id tests ignore. */
+type FinalizeIds = {
+  stylingMode: StylingMode;
+  toneIdAtStart: string | null;
+  toneIdAtStop: string | null;
+  liveSelectedToneId: string | null;
+  appTargetToneId: string | null;
+};
+
+const finalizeId = (args: FinalizeIds): string | null =>
+  getEffectiveToneAtFinalize({
+    stylingMode: args.stylingMode,
+    toneAtStart: { id: args.toneIdAtStart, kind: "missing" },
+    toneAtStop: { id: args.toneIdAtStop, kind: "missing" },
+    liveTone: { id: args.liveSelectedToneId, kind: "missing" },
+    appTargetTone: { id: args.appTargetToneId, kind: "missing" },
+  }).id;
+
+const manual = (overrides: Partial<FinalizeIds> = {}): FinalizeIds => ({
   stylingMode: "manual",
   toneIdAtStart: START,
   toneIdAtStop: START,
@@ -24,13 +41,13 @@ const manual = (
   ...overrides,
 });
 
-describe("getEffectiveToneIdAtFinalize", () => {
+describe("the finalize tone precedence", () => {
   it("styles the whole utterance with a switch made mid-dictation", () => {
     // Contract: one style applies to the WHOLE utterance and the latest
     // style chosen while recording wins, so a mid-dictation switch restyles
     // the entire final transcript rather than only the next recording.
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStop: SWITCHED,
           liveSelectedToneId: SWITCHED,
@@ -41,7 +58,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("applies a switch made during a streaming session to the final text", () => {
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStop: SWITCHED,
           liveSelectedToneId: SWITCHED,
@@ -52,7 +69,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("ignores a switch that arrives after stop has snapshotted the tone", () => {
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStop: START,
           liveSelectedToneId: SWITCHED,
@@ -63,7 +80,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("uses the app-target tone in automatic mode regardless of manual switches", () => {
     expect(
-      getEffectiveToneIdAtFinalize({
+      finalizeId({
         stylingMode: "app",
         toneIdAtStart: START,
         toneIdAtStop: SWITCHED,
@@ -75,7 +92,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("falls back to the live selection in automatic mode when the app has no tone", () => {
     expect(
-      getEffectiveToneIdAtFinalize({
+      finalizeId({
         stylingMode: "app",
         toneIdAtStart: START,
         toneIdAtStop: SWITCHED,
@@ -87,7 +104,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("falls back to the live selection when the stop snapshot is missing", () => {
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStop: null,
           liveSelectedToneId: SWITCHED,
@@ -98,7 +115,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("falls back to the start-time tone when stop and live are missing", () => {
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStop: null,
           liveSelectedToneId: null,
@@ -109,7 +126,7 @@ describe("getEffectiveToneIdAtFinalize", () => {
 
   it("does not fall back to the app-target tone in manual mode", () => {
     expect(
-      getEffectiveToneIdAtFinalize(
+      finalizeId(
         manual({
           toneIdAtStart: null,
           toneIdAtStop: null,
@@ -220,20 +237,26 @@ describe("resolveInDictationArrowStyleSwitch", () => {
 });
 
 describe("createUtteranceToneSnapshots", () => {
+  const cloudStart: ToneSnapshot = { id: START, kind: "cloud" };
+  const localStop: ToneSnapshot = { id: SWITCHED, kind: "local" };
+
   it("seeds start and stop together, then overwrites only stop", () => {
     const store = createUtteranceToneSnapshots();
-    store.seed(START);
-    expect(store.read()).toEqual({ start: START, stop: START });
-    store.snapshotAtStop(SWITCHED);
-    expect(store.read()).toEqual({ start: START, stop: SWITCHED });
+    store.seed(cloudStart);
+    expect(store.read()).toEqual({ start: cloudStart, stop: cloudStart });
+    store.snapshotAtStop(localStop);
+    expect(store.read()).toEqual({ start: cloudStart, stop: localStop });
   });
 
   it("clears both snapshots on teardown", () => {
     const store = createUtteranceToneSnapshots();
-    store.seed(START);
-    store.snapshotAtStop(SWITCHED);
+    store.seed(cloudStart);
+    store.snapshotAtStop(localStop);
     store.clear();
-    expect(store.read()).toEqual({ start: null, stop: null });
+    expect(store.read()).toEqual({
+      start: { id: null, kind: "missing" },
+      stop: { id: null, kind: "missing" },
+    });
   });
 
   it("carries a mid-dictation switch through finalize", () => {
@@ -242,15 +265,78 @@ describe("createUtteranceToneSnapshots", () => {
     // whole transcript with it. The switch also persists the selection, so
     // the next recording starts on the switched style.
     const store = createUtteranceToneSnapshots();
-    store.seed(START);
-    store.snapshotAtStop(SWITCHED);
+    store.seed(cloudStart);
+    store.snapshotAtStop(localStop);
     const { start, stop } = store.read();
 
     expect(
-      getEffectiveToneIdAtFinalize(
-        manual({ toneIdAtStart: start, toneIdAtStop: stop }),
+      finalizeId(
+        manual({ toneIdAtStart: start.id, toneIdAtStop: stop.id }),
       ),
     ).toBe(SWITCHED);
+  });
+});
+
+describe("getEffectiveToneAtFinalize", () => {
+  const snapshot = (
+    id: string | null,
+    kind: ToneSnapshot["kind"],
+  ): ToneSnapshot => ({ id, kind });
+  const pick = (
+    overrides: Partial<Parameters<typeof getEffectiveToneAtFinalize>[0]>,
+  ) =>
+    getEffectiveToneAtFinalize({
+      stylingMode: "manual",
+      toneAtStart: snapshot(null, "missing"),
+      toneAtStop: snapshot(null, "missing"),
+      liveTone: snapshot(null, "missing"),
+      appTargetTone: snapshot(null, "missing"),
+      ...overrides,
+    });
+
+  it("keeps the locality captured with the id it picks", () => {
+    // A profile deleted while the take is in flight leaves an id that a cloud
+    // style can later hold. The captured flag is what keeps the take on device.
+    expect(
+      pick({
+        toneAtStart: snapshot("local:p1", "local"),
+        toneAtStop: snapshot("local:p1", "local"),
+        liveTone: snapshot("polished", "cloud"),
+      }),
+    ).toEqual({ id: "local:p1", kind: "local" });
+  });
+
+  it("prefers the stop snapshot over the live selection", () => {
+    expect(
+      pick({
+        toneAtStop: snapshot("email", "cloud"),
+        liveTone: snapshot("local:p2", "local"),
+      }),
+    ).toEqual({ id: "email", kind: "cloud" });
+  });
+
+  it("falls back to the start snapshot when stop never ran", () => {
+    expect(
+      pick({
+        toneAtStart: snapshot("local:p3", "local"),
+        liveTone: snapshot(null, "missing"),
+      }),
+    ).toEqual({ id: "local:p3", kind: "local" });
+  });
+
+  it("reads the app target in automatic mode and never the start snapshot", () => {
+    expect(
+      pick({
+        stylingMode: "app",
+        toneAtStart: snapshot("local:p4", "local"),
+        appTargetTone: snapshot("formal", "cloud"),
+        liveTone: snapshot("local:p5", "local"),
+      }),
+    ).toEqual({ id: "formal", kind: "cloud" });
+  });
+
+  it("reports no tone when nothing was captured", () => {
+    expect(pick({})).toEqual({ id: null, kind: "missing" });
   });
 });
 

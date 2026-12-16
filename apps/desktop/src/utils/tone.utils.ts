@@ -1,6 +1,7 @@
 import { Nullable, Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getIntl } from "../i18n/intl";
+import type { ToneSnapshot } from "./dictation-style.utils";
 import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
@@ -427,6 +428,32 @@ export const getToneById = (
   id: Nullable<string>,
 ): Nullable<Tone> => {
   return getRec(state.toneById, id) ?? null;
+};
+
+/**
+ * Whether a style runs on this machine. A synthesized local profile and a
+ * built-in local style both promise that, so a take that captured one must not
+ * reach a provider.
+ */
+export const isLocalStyleTone = (
+  tone: Nullable<Pick<Tone, "localProfileId" | "isLocalStyle">>,
+): boolean => Boolean(tone?.localProfileId) || tone?.isLocalStyle === true;
+
+/** The tone's id and what it named, captured at one instant. */
+export const toneSnapshot = (
+  state: AppState,
+  id: Nullable<string>,
+): ToneSnapshot => {
+  const tone = getToneById(state, id);
+  return {
+    id: id ?? null,
+    kind:
+      tone === null
+        ? ("missing" as const)
+        : isLocalStyleTone(tone)
+          ? ("local" as const)
+          : ("cloud" as const),
+  };
 };
 
 /**
