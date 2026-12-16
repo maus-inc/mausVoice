@@ -1055,6 +1055,7 @@ describe("OpenAI-compatible transcription path override", () => {
   });
 
   it("uses the take-start endpoint and key snapshot for recovery", async () => {
+    transcribeUtilMock.mockClear();
     const state = structuredClone(INITIAL_APP_STATE);
     state.settings.aiTranscription.mode = "api";
     state.settings.aiTranscription.selectedApiKeyId = "compat-key";
