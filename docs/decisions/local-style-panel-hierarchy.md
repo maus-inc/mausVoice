@@ -1,12 +1,13 @@
 # The local style panel: one style object, its knobs, then the result
 
 **Date:** 2026-12-15
+**Status:** Accepted
 **Surface:** the Local style panel inside the AI post processing dialog
 (`apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx`), its section tab
 strip, its row cards, and the profile controls beside them.
 **Branch:** `feat/local-offline-style-engine`, PR #425.
 
-## What the panel is for
+## Context
 
 One sentence: choose which style is being tuned and see what it does to a sample
 sentence while you change it.
@@ -14,7 +15,9 @@ sentence while you change it.
 Everything on the panel serves that sentence. A control that does not change the result,
 or a piece of chrome that does not help pick the style, is not part of it.
 
-## Reading order
+## Decision
+
+### Reading order
 
 The eye should hit, in order:
 
@@ -37,7 +40,7 @@ Measured at an 820px window, that put the first control 525px below the top of t
 body, so nothing on the panel could be changed without scrolling past a result for a style
 the reader had not chosen yet.
 
-## Grid, spacing, type
+### Grid, spacing, type
 
 - **Grid.** One column below 820px of the panel's own width. At 820px and above,
   `minmax(0, 1fr) 300px` with a 24px gap, the preview in the second track. The 300px track
@@ -59,7 +62,7 @@ the reader had not chosen yet.
   Surfaces come from `SettingGroup`/`SettingCard`, focus rings from the theme, and the one
   new visual property (sticky) is layout, not paint.
 
-## Controls, rows, containers
+### Controls, rows, containers
 
 | Thing | Primitive |
 | --- | --- |
@@ -75,7 +78,7 @@ the reader had not chosen yet.
 No new primitive was needed. The one change to a shared component's usage is the preview
 group dropping its title and description, which is the group's own prop, not a restyle.
 
-## States, as words and as layout
+### States, as words and as layout
 
 - **Empty.** No custom profiles. The picker shows the selected built-in, "New profile" is
   enabled, the tabs show no dot, and no "Reset section" button is present. There is no
@@ -91,17 +94,17 @@ group dropping its title and description, which is the group's own prop, not a r
 - **Success.** No toast per keystroke. Creating a profile selects it, and the preview
   changes as the style changes.
 
-## References, and what I took from each
+### References
 
-- **mausVoice Settings, Dictation** (`/dashboard/settings/dictation`, captured this round).
+- **mausVoice Settings, Dictation** (`/dashboard/settings/dictation`, captured 2026-12-15).
   Took the house density: section heading on page paper, one card, rows with a 22px glyph
   lane, a 72ch description measure, controls right. Rejected its use of three-line
   descriptions where a two-line one would do; the local panel's rows stay to two.
-- **mausVoice Settings, Appearance** (`/dashboard/settings/appearance`, captured this
-  round). Took the segmented control and the row rhythm for the mode switch and the rows.
+- **mausVoice Settings, Appearance** (`/dashboard/settings/appearance`, captured
+  2026-12-15). Took the segmented control and the row rhythm for the mode switch and the rows.
   Rejected the three-line explanation under "Pill loading indicator"; that length is
   earned by four modes, and nothing in this panel has four.
-- **The AI and models page** (`/dashboard/settings/ai-models`, captured this round). Took
+- **The AI and models page** (`/dashboard/settings/ai-models`, captured 2026-12-15). Took
   the section heading plus card pattern the panel sits inside, so the panel does not
   invent a second container style inside the dialog. Rejected its habit of giving every
   card a heading: inside a dialog, a card title that matches the panel heading's size is
@@ -111,7 +114,7 @@ The committed design wins over all three where they disagree. `DESIGN.md` asks f
 focal object and borders over shadows; the preview card keeps the flat face the dialog
 already draws (`settingsCardFlatSx` behaviour through `SettingGroup surface="flat"`).
 
-## What changed
+## Consequences
 
 1. The preview card drops its title and caption. The sample field and the "Result" label
    name it. This leaves one 20px heading in the panel.
@@ -125,7 +128,7 @@ already draws (`settingsCardFlatSx` behaviour through `SettingGroup surface="fla
 6. Two copy trims: the promise loses its second sentence about a different mode, and the
    filler-word row loses an orphaned word on a third line.
 
-## What did not change, and why
+### What the decision does not change
 
 - The 300px preview track. A full-width preview band would read better at 1440, but it
   moves the result away from the row being changed, and the pinned track is the committed

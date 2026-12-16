@@ -23,6 +23,13 @@ export type TonesState = {
    * save would bring the profile back with the app on the fallback style.
    */
   pendingLocalProfileDeletions?: string[];
+  /**
+   * Local profiles whose creation is in flight. A save response can be behind a
+   * profile this session just added, and a reload inside that window holds a
+   * payload without it, so the sweep must not read the missing tone as a
+   * deletion and clear the app assignment the person just made.
+   */
+  pendingLocalProfileCreations?: string[];
 };
 
 export const INITIAL_TONES_STATE: TonesState = {

@@ -161,6 +161,10 @@ const scanFences = (text: string): FenceScan => {
   const lines = text.split("\n");
   let cursor = 0;
   let open: OpenFence = null;
+  // The line the open fence started on. Tracked beside `open` because the
+  // `forEach` below assigns it inside a callback, and TypeScript narrows
+  // `open` to `null` at the end of the loop.
+  let openLine = -1;
   let lineStart = 0;
   lines.forEach((line, lineIndex) => {
     let belongs = open !== null;
@@ -174,6 +178,7 @@ const scanFences = (text: string): FenceScan => {
           dictated: line.slice(0, index).trim() !== "",
         };
         belongs = true;
+        openLine = lineIndex;
         segments.push(text.slice(cursor, lineStart + index));
         cursor = lineStart + index;
         continue;
@@ -188,6 +193,13 @@ const scanFences = (text: string): FenceScan => {
     lineStart += line.length + 1;
   });
   if (open !== null) {
+    // An opener that never closes is not a fence: the tail joins the prose
+    // segment and is formatted with it, so no line may be reported as fenced.
+    // Reporting one hid those lines from the list and notes passes while the
+    // prose pass rewrote them.
+    for (let index = openLine; index < fenced.length; index += 1) {
+      fenced[index] = false;
+    }
     segments.push(`${segments.pop() ?? ""}${text.slice(cursor)}`);
     return { segments, fenced };
   }

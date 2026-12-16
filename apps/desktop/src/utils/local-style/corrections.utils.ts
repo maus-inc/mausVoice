@@ -1538,6 +1538,14 @@ const CASUAL_CONTRACTION_RULE: PatternRule = {
     ) {
       return null;
     }
+    // "can not only X but also Y" states two abilities. "can't only X" is a
+    // restriction, which is a different sentence, so the pair stays apart.
+    if (
+      match[0].toLowerCase() === "can not" &&
+      /^\s+only\b/iu.test(match.input.slice(match.index + match[0].length))
+    ) {
+      return null;
+    }
     return matchCase(match[0], contraction);
   },
 };

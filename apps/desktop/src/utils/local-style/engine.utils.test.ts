@@ -447,6 +447,19 @@ describe("local style engine", () => {
     );
   });
 
+  it("formats the prose after an unbalanced fence in every pass", () => {
+    // The opener never closes, so the tail is prose. The list pass reads the
+    // same fence report the prose pass does, so it numbers the item instead of
+    // leaving a dictated marker the prose pass already folded into the line.
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle("- Buy milk\n```\n- Call mom", profile).text;
+    expect(text).toContain("1. ");
+    expect(text).not.toContain("- - ");
+  });
+
   it("keeps a repeated sentence that a period separates", () => {
     // "Buy milk. Buy milk." is two dictated sentences. The stutter rule reads
     // the repeat as a slip only when nothing terminates the first copy, so the
@@ -577,6 +590,18 @@ describe("local style engine", () => {
     // that stops "you're." must not stop "don't.".
     expect(run("I do not.", { contractions: "contract" })).toBe("I don't.");
     expect(run("It is not.", { contractions: "contract" })).toBe("It isn't.");
+  });
+
+  it("keeps a paired not only from reading as a restriction", () => {
+    // "can not only X but also Y" states two abilities, and "can't only X"
+    // states a restriction, so the pair stays uncontracted.
+    expect(
+      run("She can not only sing but also dance.", {
+        contractions: "contract",
+      }),
+    ).toBe("She can not only sing but also dance.");
+    // A "can not" that ends the clause is still a negative contraction.
+    expect(run("I can not.", { contractions: "contract" })).toBe("I can't.");
   });
 
   it("keeps inline code a self-correction marker points at", () => {

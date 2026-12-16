@@ -12,7 +12,9 @@ import type {
 import {
   applyLocalProfileTones,
   isToneRemovalProved,
+  markLocalProfileCreationsPending,
   markLocalProfileDeletionsPending,
+  settleLocalProfileCreations,
   settleLocalProfileDeletions,
 } from "../utils/local-style/local-profile-tones.utils";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
@@ -171,6 +173,15 @@ export const setLocalStyleProfiles = (
   const previous = getAppState().settings.localStyleProfiles;
   const next = applyUpdate(previous);
   const removed = removedLocalToneIds(previous, next);
+  // A profile this edit adds is in the store before its save lands, so a
+  // reload that holds the older payload can drop its tone. The sweep must not
+  // read that gap as a deletion and clear the app assignment the person made.
+  const added = next.custom
+    .filter(
+      (candidate) =>
+        !previous.custom.some((profile) => profile.id === candidate.id),
+    )
+    .map((profile) => profile.id);
   // A cloud tone can hold a profile's id, and the sweep leaves that tone in
   // place, so only an id whose tone was ours, or absent already, is gone.
   const gone = new Set(
@@ -178,6 +189,7 @@ export const setLocalStyleProfiles = (
   );
   produceAppState((draft) => {
     markLocalProfileDeletionsPending(draft, gone);
+    markLocalProfileCreationsPending(draft, added);
     draft.settings.localStyleProfiles = next;
     // The app assignment is cleared once the removal is stored, by the queued
     // clear below. Clearing it here let an unrelated app-target write copy the
@@ -271,6 +283,7 @@ export const setLocalStyleProfiles = (
       produceAppState((draft) => {
         settleLocalProfileDeletions(draft, gone);
         settleLocalProfileDeletions(draft, goneAtWrite);
+        settleLocalProfileCreations(draft, added);
       });
     });
 };

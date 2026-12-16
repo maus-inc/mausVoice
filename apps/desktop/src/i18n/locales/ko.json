@@ -407,7 +407,7 @@
   "drafting_at_length_shortcut_lets_you_dictate_right_into_this": "긴 글을 작성 중이신가요? {shortcut} 키로 이 입력란에 바로 받아쓰기할 수 있습니다.",
   "drafting_at_length_voice_typing_inserts_right_into_this_fiel": "긴 글을 작성 중이신가요? 음성 입력으로 이 입력란에 바로 입력할 수 있습니다.",
   "drop_later_messages_and_resend": "이후 메시지 삭제하고 다시 보내기",
-  "drops_um_you_know_and_similar_fillers": "\"음\", \"있잖아요\" 같은 군더더기 말을 제거합니다.",
+  "drops_um_you_know_and_similar_fillers": "\"um\", \"you know\" 같은 군더더기 말을 제거합니다.",
   "e_g_podcast_conference_etc": "예: 팟캐스트, 회의 등",
   "earlier": "이전",
   "edit": "편집",

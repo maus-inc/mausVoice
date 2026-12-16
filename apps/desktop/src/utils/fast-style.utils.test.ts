@@ -5,6 +5,7 @@ import {
   applyFastStyle,
   applyFastStyleFormatting,
   canApplyFastStyle,
+  collapseWhitespaceOutsideSpansWithRanges,
   countFastStyleSentences,
   findChunkCut,
   measureFastStyleTruncation,
@@ -659,6 +660,38 @@ describe("applyFastStyle fast local transforms", () => {
     const huge = `${"a ".repeat(3000)}, actually, the mall yesterday`;
     const out = applyFastStyle(huge, "default");
     expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe("collapseWhitespaceOutsideSpansWithRanges", () => {
+  it("moves the ranges it reports with the runs it collapses", () => {
+    // The caller's range describes the text it passed. A collapsed run before
+    // it shortens that text, so the range has to come back describing the
+    // returned text or a sentence split reads the wrong words as protected.
+    const raw = `say${" ".repeat(20)}Alpha. Beta now`;
+    const result = collapseWhitespaceOutsideSpansWithRanges(
+      raw,
+      0,
+      [{ start: 23, end: raw.length }],
+      /\s{2,}/gu,
+    );
+    expect(result.text).toBe("say Alpha. Beta now");
+    expect(result.spans).toEqual([{ start: 4, end: result.text.length }]);
+    expect(result.text.slice(result.spans[0].start)).toBe("Alpha. Beta now");
+  });
+
+  it("moves a range with the trim and keeps it inside the text", () => {
+    const raw = '   "quoted  phrase"  ';
+    const start = raw.indexOf('"');
+    const end = raw.lastIndexOf('"') + 1;
+    const result = collapseWhitespaceOutsideSpansWithRanges(
+      raw,
+      0,
+      [{ start, end }],
+      /\s{2,}/gu,
+    );
+    expect(result.text).toBe('"quoted  phrase"');
+    expect(result.spans).toEqual([{ start: 0, end: result.text.length }]);
   });
 });
 

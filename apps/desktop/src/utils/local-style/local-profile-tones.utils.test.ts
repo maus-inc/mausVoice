@@ -6,6 +6,8 @@ import type { LocalStyleProfileDefinition } from "./local-style.types";
 import {
   applyLocalProfileTones,
   isToneRemovalProved,
+  markLocalProfileCreationsPending,
+  settleLocalProfileCreations,
   sweepDanglingLocalAssignments,
 } from "./local-profile-tones.utils";
 
@@ -34,6 +36,44 @@ const draftWith = (
   draft.userPrefs = createDefaultPreferences();
   return draft;
 };
+
+const targetNaming = (toneId: string): AppState["appTargetById"] => ({
+  "target-1": {
+    id: "target-1",
+    name: "Notes",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    toneId,
+    iconPath: null,
+    pasteKeybind: null,
+    insertionMethod: null,
+    typingSpeedMs: null,
+  },
+});
+
+describe("a profile write in flight", () => {
+  it("keeps the assignment a pending creation names", () => {
+    // The profile is in the store and its save is queued. A reload that holds
+    // the older payload has no tone for it, and that gap is not a deletion.
+    const draft = draftWith({}, []);
+    draft.appTargetById = targetNaming("local:notes");
+    markLocalProfileCreationsPending(draft, ["notes"]);
+
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBe("local:notes");
+  });
+
+  it("clears it once the creation settles and the profile is still gone", () => {
+    const draft = draftWith({}, []);
+    draft.appTargetById = targetNaming("local:notes");
+    markLocalProfileCreationsPending(draft, ["notes"]);
+    settleLocalProfileCreations(draft, ["notes"]);
+
+    applyLocalProfileTones(draft);
+
+    expect(draft.appTargetById["target-1"]?.toneId).toBeNull();
+  });
+});
 
 describe("applyLocalProfileTones", () => {
   it("clears a target that still names a dropped profile", () => {

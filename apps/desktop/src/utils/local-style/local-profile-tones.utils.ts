@@ -121,6 +121,30 @@ export const settleLocalProfileDeletions = (
   draft.tones.pendingLocalProfileDeletions = remaining;
 };
 
+/** Records profiles whose creation is in flight, so the sweep leaves them be. */
+export const markLocalProfileCreationsPending = (
+  draft: AppState,
+  profileIds: Iterable<string>,
+): void => {
+  const pending = new Set([
+    ...(draft.tones.pendingLocalProfileCreations ?? []),
+    ...profileIds,
+  ]);
+  draft.tones.pendingLocalProfileCreations = [...pending];
+};
+
+/** Drops the in-flight marks once the creation is stored, or has failed. */
+export const settleLocalProfileCreations = (
+  draft: AppState,
+  profileIds: Iterable<string>,
+): void => {
+  const settled = new Set(profileIds);
+  const remaining = (draft.tones.pendingLocalProfileCreations ?? []).filter(
+    (profileId) => !settled.has(profileId),
+  );
+  draft.tones.pendingLocalProfileCreations = remaining;
+};
+
 /**
  * Clear an app target that names a style a complete registry does not hold.
  *
@@ -152,11 +176,12 @@ export const sweepDanglingLocalAssignments = (draft: AppState): void => {
  * not the one the sweep removed: a rename rewrites the tone under the same id,
  * and clearing for that rewrite dropped the app's style on every edit.
  */
-const isProfileDeletionPending = (draft: AppState, toneId: string): boolean => {
+const isProfileWritePending = (draft: AppState, toneId: string): boolean => {
   const profileId = parseLocalProfileToneId(toneId);
+  if (profileId === null) return false;
   return (
-    profileId !== null &&
-    (draft.tones.pendingLocalProfileDeletions ?? []).includes(profileId)
+    (draft.tones.pendingLocalProfileDeletions ?? []).includes(profileId) ||
+    (draft.tones.pendingLocalProfileCreations ?? []).includes(profileId)
   );
 };
 
@@ -166,7 +191,7 @@ const clearDanglingLocalAssignments = (draft: AppState): void => {
     if (
       toneId?.startsWith(LOCAL_PROFILE_TONE_PREFIX) &&
       draft.toneById[toneId] === undefined &&
-      !isProfileDeletionPending(draft, toneId)
+      !isProfileWritePending(draft, toneId)
     ) {
       target.toneId = null;
     }

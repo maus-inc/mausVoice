@@ -407,7 +407,7 @@
   "drafting_at_length_shortcut_lets_you_dictate_right_into_this": "正在撰寫長文？按 {shortcut} 即可直接在此輸入框中聽寫。",
   "drafting_at_length_voice_typing_inserts_right_into_this_fiel": "正在撰寫長文？語音輸入可直接將內容填入此輸入框。",
   "drop_later_messages_and_resend": "刪除後續訊息並重送",
-  "drops_um_you_know_and_similar_fillers": "移除「嗯」「你知道」等填充詞。",
+  "drops_um_you_know_and_similar_fillers": "移除「um」「you know」等填充詞。",
   "e_g_podcast_conference_etc": "例如 Podcast、會議等。",
   "earlier": "更早",
   "edit": "編輯",

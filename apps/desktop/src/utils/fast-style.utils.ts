@@ -1444,13 +1444,20 @@ const toChat = (
   // A prepared input keeps the caller's ranges, so the collapse runs against
   // the text they describe and a protected phrase keeps its spacing. The raw
   // path re-detects its own spans after cleaning, in the final collapse.
-  const text = prepared
-    ? collapseWhitespaceOutsideSpans(input.text, 0, input.spans, /\s{2,}/gu)
-    : input.text;
+  const collapsed = prepared
+    ? collapseWhitespaceOutsideSpansWithRanges(
+        input.text,
+        0,
+        input.spans,
+        /\s{2,}/gu,
+      )
+    : null;
+  const text = collapsed ? collapsed.text : input.text;
   // Ranges rather than `splitIntoSentences`, which collapses each sentence
   // against spans it detects itself and would drop the caller's ranges with the
-  // protected spacing they describe.
-  const protectedSpans = prepared ? input.spans : findProtectedSpans(text);
+  // protected spacing they describe. The collapse above shortens the runs
+  // before a phrase, so the ranges it reports are the ones that describe `text`.
+  const protectedSpans = collapsed ? collapsed.spans : findProtectedSpans(text);
   const sentences = splitIntoSentenceRanges(text, protectedSpans).map(
     ({ start, end }) => text.slice(start, end),
   );
@@ -1735,14 +1742,15 @@ const splitAtUnprotectedSemicolons = (
  * inside them as the speaker wrote it. `say "red  blue" now` is one bullet, so
  * the two spaces inside the quote are the speaker's, not formatting.
  */
-const collapseWhitespaceOutsideSpans = (
+export const collapseWhitespaceOutsideSpansWithRanges = (
   value: string,
   offset: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
   runs: RegExp = /\s{2,}/gu,
-): string => {
+): { text: string; spans: { start: number; end: number }[] } => {
   let out = "";
   let cursor = 0;
+  const mapped: { start: number; end: number }[] = [];
   const flush = (end: number) => {
     out += value.slice(cursor, end).replace(runs, " ");
     cursor = end;
@@ -1752,12 +1760,33 @@ const collapseWhitespaceOutsideSpans = (
     const end = Math.min(span.end - offset, value.length);
     if (start >= end || start >= value.length) continue;
     flush(start);
+    mapped.push({ start: out.length, end: out.length + (end - start) });
     out += value.slice(start, end);
     cursor = end;
   }
   flush(value.length);
-  return out.trim();
+  // A collapsed run before a span moves it left, so the caller cannot keep the
+  // offsets it passed in: the trim moves every span the same way.
+  const lead = out.length - out.trimStart().length;
+  const text = out.trim();
+  return {
+    text,
+    spans: mapped
+      .map(({ start, end }) => ({
+        start: Math.max(start - lead, 0),
+        end: Math.min(Math.max(end - lead, 0), text.length),
+      }))
+      .filter(({ start, end }) => end > start),
+  };
 };
+
+const collapseWhitespaceOutsideSpans = (
+  value: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  runs: RegExp = /\s{2,}/gu,
+): string =>
+  collapseWhitespaceOutsideSpansWithRanges(value, offset, spans, runs).text;
 
 /** Collapse whitespace runs outside protected spans. */
 const collapseWhitespace = (text: string): string =>
