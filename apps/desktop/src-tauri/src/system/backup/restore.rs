@@ -39,8 +39,14 @@ pub async fn inspect_backup(
         .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
     let staging = StagingDir::create(app, "backup-inspect")?;
-    let (_zip_path, manifest, archive_sha256) =
-        decrypt_archive(app, &staging, archive, password, state, &operation)?;
+    let (_zip_path, manifest, archive_sha256) = decrypt_archive(
+        app,
+        &staging,
+        Path::new(archive),
+        password,
+        state,
+        &operation,
+    )?;
     preview_from_manifest(&manifest, &metadata, archive_sha256)
 }
 
@@ -121,27 +127,59 @@ fn preview_from_manifest(
     })
 }
 
-fn decrypt_archive(
-    app: &AppHandle,
-    staging: &StagingDir,
-    archive: &str,
-    password: &str,
-    state: &'static BackupOperationState,
-    operation: &str,
-) -> BackupResult<(PathBuf, BackupManifest, String)> {
-    let archive_path = PathBuf::from(archive);
-    let metadata = std::fs::metadata(&archive_path)
+async fn copy_archive_with_limit(
+    source_path: &Path,
+    target_path: &Path,
+    limit: u64,
+) -> BackupResult<()> {
+    let source = tokio::fs::File::open(source_path)
+        .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
-    if !metadata.is_file() {
-        return Err(BackupError::InvalidInput(
-            "The selected backup is not a file.".to_string(),
-        ));
-    }
-    if metadata.len() > MAX_ARCHIVE_BYTES {
+    let mut target = tokio::fs::File::create(target_path)
+        .await
+        .map_err(|error| io_context("Could not copy the selected backup", error))?;
+    let mut limited = source.take(limit + 1);
+    let copied = tokio::io::copy(&mut limited, &mut target)
+        .await
+        .map_err(|error| io_context("Could not copy the selected backup", error))?;
+    if copied > limit {
+        drop(target);
+        let _ = tokio::fs::remove_file(target_path).await;
         return Err(BackupError::Unsupported(
             "The selected backup is larger than this version of mausVoice supports.".to_string(),
         ));
     }
+    target
+        .sync_all()
+        .await
+        .map_err(|error| io_context("Could not flush the copied backup", error))
+}
+
+fn validate_archive_file(is_file: bool, len: u64) -> BackupResult<()> {
+    if !is_file {
+        return Err(BackupError::InvalidInput(
+            "The selected backup is not a file.".to_string(),
+        ));
+    }
+    if len > MAX_ARCHIVE_BYTES {
+        return Err(BackupError::Unsupported(
+            "The selected backup is larger than this version of mausVoice supports.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn decrypt_archive(
+    app: &AppHandle,
+    staging: &StagingDir,
+    archive: &Path,
+    password: &str,
+    state: &'static BackupOperationState,
+    operation: &str,
+) -> BackupResult<(PathBuf, BackupManifest, String)> {
+    let metadata = std::fs::metadata(archive)
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
+    validate_archive_file(metadata.is_file(), metadata.len())?;
     emit_progress(app, operation, "decrypting", 0, metadata.len());
     let zip_path = staging.path().join("payload.zip");
     let cancelled = || state.check_cancelled().is_err();
@@ -149,7 +187,7 @@ fn decrypt_archive(
         emit_progress(app, operation, "decrypting", processed, metadata.len())
     };
     let archive_sha256 = super::archive::decrypt_file(
-        &archive_path,
+        archive,
         &zip_path,
         password,
         metadata.len(),
@@ -165,7 +203,7 @@ fn decrypt_archive(
 fn decrypt_and_extract(
     app: &AppHandle,
     staging: &StagingDir,
-    archive: &str,
+    archive: &Path,
     password: &str,
     expected_sha256: Option<&str>,
     state: &'static BackupOperationState,
@@ -192,15 +230,12 @@ fn decrypt_and_extract(
             "This backup does not contain a database.".to_string(),
         ));
     }
-    let metadata = std::fs::metadata(Path::new(archive))
-        .map_err(|error| io_context("Could not open the selected backup", error))?;
     let payload = staging.path().join("payload");
     std::fs::create_dir_all(&payload)
         .map_err(|error| io_context("Could not prepare the restore staging area", error))?;
     let cancelled = || state.check_cancelled().is_err();
-    let mut report = |processed: u64, _total: u64| {
-        emit_progress(app, operation, "validating", processed, metadata.len())
-    };
+    let mut report =
+        |processed: u64, total: u64| emit_progress(app, operation, "validating", processed, total);
     super::archive::extract_verified(&zip_path, &payload, &manifest, &cancelled, &mut report)?;
     let _ = std::fs::remove_file(&zip_path);
 
@@ -315,10 +350,11 @@ pub async fn restore_backup(
             "Stop the current recording before restoring a backup.".to_string(),
         ));
     }
+    let metadata = tokio::fs::metadata(&archive)
+        .await
+        .map_err(|error| io_context("Could not open the selected backup", error))?;
+    validate_archive_file(metadata.is_file(), metadata.len())?;
     if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
-        let metadata = tokio::fs::metadata(&archive)
-            .await
-            .map_err(|error| io_context("Could not open the selected backup", error))?;
         let modified_ms = metadata
             .modified()
             .ok()
@@ -358,10 +394,7 @@ pub async fn restore_backup(
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
     let archive_snapshot = staging.path().join("source.mvbackup");
-    tokio::fs::copy(&archive, &archive_snapshot)
-        .await
-        .map_err(|error| io_context("Could not copy the selected backup", error))?;
-    let archive_snapshot = archive_snapshot.to_string_lossy().to_string();
+    copy_archive_with_limit(Path::new(&archive), &archive_snapshot, MAX_ARCHIVE_BYTES).await?;
     let (manifest, credentials, frontend_state, application_storage) = decrypt_and_extract(
         &app,
         &staging,
@@ -996,19 +1029,22 @@ async fn perform_restore(
         restore_credentials(new_pool.clone(), &credentials, state).await?;
     state.check_cancelled()?;
 
-    let mut issues: Vec<String> = credentials
-        .unrecoverable
-        .iter()
-        .map(|issue| format!("{} ({}): {}", issue.name, issue.provider, issue.reason))
-        .collect();
+    let mut issues = Vec::new();
+    let mut seen_issues = HashSet::new();
+    for issue in &credentials.unrecoverable {
+        let message = format!("{} ({}): {}", issue.name, issue.provider, issue.reason);
+        if seen_issues.insert(message.clone()) {
+            issues.push(message);
+        }
+    }
     for message in credential_restore_issues {
-        if !issues.contains(&message) {
+        if seen_issues.insert(message.clone()) {
             issues.push(message);
         }
     }
     for issue in &manifest.credential_issues {
         let message = format!("{} ({}): {}", issue.name, issue.provider, issue.reason);
-        if !issues.contains(&message) {
+        if seen_issues.insert(message.clone()) {
             issues.push(message);
         }
     }
@@ -1580,11 +1616,42 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_archive_outside_replaced_folders, record_restore_rolled_back_at,
-        recover_prepared_restore, rollback_dir, take_restore_rolled_back_at,
-        verify_recovery_snapshot,
+        copy_archive_with_limit, ensure_archive_outside_replaced_folders,
+        record_restore_rolled_back_at, recover_prepared_restore, rollback_dir,
+        take_restore_rolled_back_at, validate_archive_file, verify_recovery_snapshot,
     };
-    use crate::system::backup::IncludedCategories;
+    use crate::system::backup::{BackupError, IncludedCategories, MAX_ARCHIVE_BYTES};
+
+    #[tokio::test]
+    async fn the_archive_copy_stops_at_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mvbackup");
+        std::fs::write(&source, b"abcdef").unwrap();
+        let target = dir.path().join("target.mvbackup");
+        assert!(matches!(
+            copy_archive_with_limit(&source, &target, 5).await,
+            Err(BackupError::Unsupported(_))
+        ));
+        assert!(!target.exists());
+
+        let source = dir.path().join("small.mvbackup");
+        std::fs::write(&source, b"abcde").unwrap();
+        copy_archive_with_limit(&source, &target, 5).await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"abcde");
+    }
+
+    #[test]
+    fn an_oversized_archive_is_refused_before_it_is_copied() {
+        assert!(matches!(
+            validate_archive_file(true, MAX_ARCHIVE_BYTES + 1),
+            Err(BackupError::Unsupported(_))
+        ));
+        assert!(validate_archive_file(true, MAX_ARCHIVE_BYTES).is_ok());
+        assert!(matches!(
+            validate_archive_file(false, 0),
+            Err(BackupError::InvalidInput(_))
+        ));
+    }
 
     #[test]
     fn an_archive_inside_a_replaced_folder_is_refused() {

@@ -192,11 +192,12 @@ pub fn decrypt_file(
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionAborted => {
                 return Err(cancelled_io_error());
             }
-            // age reports a failed payload authentication as InvalidData. A
-            // wrong password and a corrupted stream are indistinguishable at
-            // this point, so keep the actionable message for the common case.
+            // The header already proved the password, so a payload
+            // authentication failure means the encrypted stream is damaged.
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                return Err(BackupError::WrongPassword);
+                return Err(BackupError::Unsupported(
+                    "The backup could not be decrypted. The file is damaged.".to_string(),
+                ));
             }
             Err(error) => {
                 return Err(io_context("Could not decrypt the backup payload", error));
@@ -809,6 +810,23 @@ mod tests {
         manifest
     }
 
+    fn encrypted_fixture(dir: &Path, entries: &[(&str, &[u8])]) -> (BackupManifest, PathBuf, u64) {
+        let zip_path = dir.join("payload.zip");
+        let manifest = write_fixture_zip(&zip_path, entries);
+        let archive = dir.join("profile.mvbackup");
+        let size = std::fs::metadata(&zip_path).unwrap().len();
+        encrypt_file(
+            &zip_path,
+            &archive,
+            "correct horse battery",
+            size,
+            &no_cancel,
+            &mut ignore_progress,
+        )
+        .unwrap();
+        (manifest, archive, size)
+    }
+
     fn no_cancel() -> bool {
         false
     }
@@ -852,25 +870,13 @@ mod tests {
     #[test]
     fn encrypted_archive_round_trips_and_rejects_a_wrong_password() {
         let dir = tempfile::tempdir().unwrap();
-        let zip_path = dir.path().join("payload.zip");
-        let manifest = write_fixture_zip(
-            &zip_path,
+        let (manifest, archive, size) = encrypted_fixture(
+            dir.path(),
             &[
                 (DATABASE_ENTRY, b"sqlite-bytes"),
                 (FRONTEND_STATE_ENTRY, b"{\"state\":{}}"),
             ],
         );
-        let archive = dir.path().join("profile.mvbackup");
-        let size = std::fs::metadata(&zip_path).unwrap().len();
-        encrypt_file(
-            &zip_path,
-            &archive,
-            "correct horse battery",
-            size,
-            &no_cancel,
-            &mut ignore_progress,
-        )
-        .unwrap();
 
         let decrypted = dir.path().join("decrypted.zip");
         let digest = decrypt_file(
@@ -915,6 +921,34 @@ mod tests {
             &mut ignore_progress,
         );
         assert!(matches!(result, Err(BackupError::WrongPassword)));
+    }
+
+    #[test]
+    fn corrupted_payload_reports_a_damaged_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, archive, size) =
+            encrypted_fixture(dir.path(), &[(DATABASE_ENTRY, b"sqlite-bytes")]);
+
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let corrupt = dir.path().join("corrupt.mvbackup");
+        std::fs::write(&corrupt, bytes).unwrap();
+
+        let result = decrypt_file(
+            &corrupt,
+            &dir.path().join("decrypted.zip"),
+            "correct horse battery",
+            size,
+            &no_cancel,
+            &mut ignore_progress,
+        );
+        match result {
+            Err(BackupError::Unsupported(message)) => {
+                assert!(message.contains("damaged"), "{message}");
+            }
+            other => panic!("expected a damaged-archive rejection, got {other:?}"),
+        }
     }
 
     #[test]

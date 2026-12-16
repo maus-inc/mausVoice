@@ -174,15 +174,19 @@ fn copy_to_new_file(source: &Path, target: &Path, temp: &Path, context: &str) ->
     }
 }
 
-#[cfg(target_os = "linux")]
-fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn c_path(path: &Path) -> std::io::Result<std::ffi::CString> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let from = CString::new(from.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
-    let to = CString::new(to.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))
+}
+
+#[cfg(target_os = "linux")]
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    let from = c_path(from)?;
+    let to = c_path(to)?;
     let result = unsafe {
         libc::renameat2(
             libc::AT_FDCWD,
@@ -201,13 +205,8 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let from = CString::new(from.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
-    let to = CString::new(to.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let from = c_path(from)?;
+    let to = c_path(to)?;
     let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
     if result == 0 {
         Ok(())

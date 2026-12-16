@@ -641,8 +641,8 @@ fn validate_portable_entry_names(entries: &[PlannedEntry]) -> BackupResult<()> {
             "This profile has more files than the backup format supports.".to_string(),
         ));
     }
-    let mut seen_files = HashSet::new();
-    let mut seen_directories = HashSet::new();
+    let mut seen_files: HashMap<String, String> = HashMap::new();
+    let mut seen_directories: HashMap<String, String> = HashMap::new();
     for entry in entries {
         if super::validate_entry_path(&entry.entry_path).is_err() {
             return Err(BackupError::Unsupported(format!(
@@ -658,20 +658,29 @@ fn validate_portable_entry_names(entries: &[PlannedEntry]) -> BackupResult<()> {
                 prefix.push('/');
             }
             prefix.push_str(component);
-            if seen_files.contains(&prefix) {
+            if let Some(existing) = seen_files.get(&prefix) {
                 return Err(BackupError::Unsupported(format!(
-                    "A file and a folder in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {}",
+                    "A file and a folder in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {existing} and {}",
                     entry.entry_path
                 )));
             }
-            seen_directories.insert(prefix.clone());
+            seen_directories
+                .entry(prefix.clone())
+                .or_insert_with(|| entry.entry_path.clone());
         }
-        if seen_directories.contains(&key) || !seen_files.insert(key) {
+        if let Some(existing) = seen_directories.get(&key) {
             return Err(BackupError::Unsupported(format!(
-                "Two files in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {}",
+                "A file and a folder in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {} and {existing}",
                 entry.entry_path
             )));
         }
+        if let Some(existing) = seen_files.get(&key) {
+            return Err(BackupError::Unsupported(format!(
+                "Two files in this profile differ only by letter case or Unicode form and cannot be restored on every platform: {existing} and {}",
+                entry.entry_path
+            )));
+        }
+        seen_files.insert(key, entry.entry_path.clone());
     }
     Ok(())
 }
@@ -1092,6 +1101,20 @@ fn collect_recordings(
     Ok((entries, missing))
 }
 
+fn display_asset_name(relative: &Path) -> String {
+    relative
+        .to_string_lossy()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '?'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
 fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<Vec<PlannedEntry>> {
     let repo = StorageRepo::new(app)
         .map_err(|error| io_context("Could not open the managed assets folder", error))?;
@@ -1102,22 +1125,11 @@ fn collect_assets(app: &AppHandle, warnings: &mut Vec<String>) -> BackupResult<V
     let mut skipped = Vec::new();
     for relative in files {
         let Some(relative_str) = relative.to_str() else {
-            skipped.push("a file with a non-text name".to_string());
+            skipped.push(display_asset_name(&relative));
             continue;
         };
         let Some(normalized) = normalized_asset_path(relative_str) else {
-            skipped.push(
-                relative_str
-                    .chars()
-                    .map(|character| {
-                        if character.is_control() {
-                            '?'
-                        } else {
-                            character
-                        }
-                    })
-                    .collect(),
-            );
+            skipped.push(display_asset_name(&relative));
             continue;
         };
         let entry_path = format!("{ASSETS_PREFIX}{normalized}");
@@ -1224,8 +1236,8 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        folded_entry_key, normalize_destination, normalized_asset_path, temporary_destination,
-        validate_portable_entry_names, EntrySource, PlannedEntry,
+        display_asset_name, folded_entry_key, normalize_destination, normalized_asset_path,
+        temporary_destination, validate_portable_entry_names, EntrySource, PlannedEntry,
     };
     use crate::system::backup::{replace_file, BackupError};
 
@@ -1258,10 +1270,56 @@ mod tests {
         match validate_portable_entry_names(&entries) {
             Err(BackupError::Unsupported(message)) => {
                 assert!(message.contains("file and a folder"), "{message}");
+                assert!(message.contains("assets/Theme"), "{message}");
+                assert!(message.contains("assets/theme/logo.png"), "{message}");
             }
             Err(other) => panic!("expected a portable-name rejection, got {other:?}"),
             Ok(()) => panic!("expected a portable-name rejection"),
         }
+    }
+
+    #[test]
+    fn rejects_two_files_that_differ_only_by_case() {
+        let entries = vec![
+            PlannedEntry {
+                entry_path: "assets/Editor.png".to_string(),
+                source: EntrySource::Bytes(Vec::new()),
+                compress: false,
+                recording_id: None,
+            },
+            PlannedEntry {
+                entry_path: "assets/editor.png".to_string(),
+                source: EntrySource::Bytes(Vec::new()),
+                compress: false,
+                recording_id: None,
+            },
+        ];
+        match validate_portable_entry_names(&entries) {
+            Err(BackupError::Unsupported(message)) => {
+                assert!(message.contains("Two files"), "{message}");
+                assert!(message.contains("assets/Editor.png"), "{message}");
+                assert!(message.contains("assets/editor.png"), "{message}");
+            }
+            other => panic!("expected a portable-name rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn skipped_asset_names_stay_identifiable() {
+        assert_eq!(
+            display_asset_name(std::path::Path::new("notes\n2025.png")),
+            "notes?2025.png"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skipped_non_utf8_asset_names_keep_their_context() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let name = std::path::Path::new(OsStr::from_bytes(b"caf\xff.png"));
+        assert_eq!(display_asset_name(name), "caf\u{fffd}.png");
     }
 
     #[test]
