@@ -281,7 +281,7 @@ export const TooltipDemo = () => {
               params={{ path: "src/index.ts", reason: "hidden from display" }}
             />
             <Typography variant="bodySmall" color="text.secondary">
-              hover the ⓘ
+              Open the info button
             </Typography>
           </State>
           <State label="tool params · empty (renders null)">

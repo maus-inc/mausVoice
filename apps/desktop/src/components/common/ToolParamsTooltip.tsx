@@ -40,6 +40,10 @@ export const ToolParamsTooltip = ({
         sx={{
           display: "inline-flex",
           flex: "none",
+          alignItems: "center",
+          justifyContent: "center",
+          minWidth: 24,
+          minHeight: 24,
           color: iconColor,
           cursor: "pointer",
           background: "none",
