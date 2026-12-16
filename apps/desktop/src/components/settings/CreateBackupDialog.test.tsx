@@ -164,6 +164,43 @@ describe("CreateBackupDialog", () => {
     expect(Array.from(passwords[0].value)).toHaveLength(1024);
   });
 
+  it("does not open a second picker while the first is pending", async () => {
+    let resolvePick:
+      ((value: { path: string; replaceExisting: boolean }) => void) | undefined;
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return new Promise((resolve) => {
+          resolvePick = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+
+    const chooseButton = button("Choose") as HTMLButtonElement;
+    await act(async () => chooseButton.click());
+    expect(chooseButton.disabled).toBe(true);
+
+    await act(async () => chooseButton.click());
+    expect(
+      mocks.invoke.mock.calls.filter(
+        ([command]) => command === "backup_pick_destination",
+      ),
+    ).toHaveLength(1);
+
+    await act(async () =>
+      resolvePick?.({
+        path: "/tmp/profile.mvbackup",
+        replaceExisting: false,
+      }),
+    );
+    await vi.waitFor(() => expect(chooseButton.disabled).toBe(false));
+    expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+      "/tmp/profile.mvbackup",
+    );
+  });
+
   it("requires a destination and matching passwords before creating", async () => {
     mockDestination();
     openDialog();

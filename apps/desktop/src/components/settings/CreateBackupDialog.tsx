@@ -78,13 +78,17 @@ const useCreateBackupDialog = (open: boolean) => {
     setForm((current) => ({ ...current, ...patch }));
   const [step, setStep] = useState<CreateBackupStep>("destination");
   const [busy, setBusy] = useState(false);
+  const [pickingDestination, setPickingDestination] = useState(false);
   const [progress, setProgress] = useState<BackupProgressState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<BackupCreateResult | null>(null);
   const [cancelled, setCancelled] = useState(false);
   const busyRef = useRef(false);
+  const pickingDestinationRef = useRef(false);
 
   useEffect(() => {
+    setPickingDestination(false);
+    pickingDestinationRef.current = false;
     if (!open) {
       setForm((current) => ({ ...current, password: "", confirmation: "" }));
       return;
@@ -113,9 +117,14 @@ const useCreateBackupDialog = (open: boolean) => {
     setErrorMessage(null);
     setCancelled(false);
     setProgress(null);
+    setPickingDestination(false);
+    pickingDestinationRef.current = false;
   };
 
   const chooseDestination = async () => {
+    if (pickingDestinationRef.current) return;
+    pickingDestinationRef.current = true;
+    setPickingDestination(true);
     try {
       const chosen = await getBackupRepo().pickDestination();
       if (chosen) {
@@ -135,6 +144,9 @@ const useCreateBackupDialog = (open: boolean) => {
               defaultMessage: "Could not open the file picker.",
             }),
       );
+    } finally {
+      pickingDestinationRef.current = false;
+      setPickingDestination(false);
     }
   };
 
@@ -142,9 +154,13 @@ const useCreateBackupDialog = (open: boolean) => {
     Array.from(password).length >= BACKUP_MIN_PASSWORD_LENGTH;
   const passwordsMatch = password === confirmation;
   const showMismatch = confirmation.length > 0 && !passwordsMatch;
-  const canContinue = !busy && destination !== null;
+  const canContinue = !busy && !pickingDestination && destination !== null;
   const canCreate =
-    !busy && destination !== null && passwordLongEnough && passwordsMatch;
+    !busy &&
+    !pickingDestination &&
+    destination !== null &&
+    passwordLongEnough &&
+    passwordsMatch;
 
   const cancel = async () => {
     const cancelled = await cancelBackupOperation();
@@ -201,6 +217,7 @@ const useCreateBackupDialog = (open: boolean) => {
     password,
     confirmation,
     busy,
+    pickingDestination,
     progress,
     errorMessage,
     result,
@@ -346,7 +363,7 @@ const CreateBackupDestinationStep = ({
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) => {
   const intl = useIntl();
-  const { destination, includeModels, busy } = controller;
+  const { destination, includeModels, busy, pickingDestination } = controller;
   return (
     <>
       <BackupFlowHeader
@@ -364,7 +381,7 @@ const CreateBackupDestinationStep = ({
         value={destination ?? ""}
         chooseLabel={<FormattedMessage defaultMessage="Choose" />}
         onChoose={() => void controller.chooseDestination()}
-        disabled={busy}
+        disabled={busy || pickingDestination}
       />
       <SettingSection
         titleComponent="h3"
