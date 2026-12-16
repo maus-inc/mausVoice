@@ -277,6 +277,20 @@ describe("queryOsv", () => {
     );
   });
 
+  it("rejects a continuation token that is not a string", async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ results: [{ next_page_token: false }, {}] }),
+    });
+    await assert.rejects(
+      queryOsv(crates, { fetchImpl }),
+      (error) =>
+        error instanceof OsvUnreachable &&
+        /non-string next_page_token for a@1\.0\.0/.test(error.message),
+    );
+  });
+
   it("follows next_page_token for the queries that carry one", async () => {
     const seen = [];
     const fetchImpl = async (url, options) => {

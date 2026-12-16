@@ -218,6 +218,9 @@ async function postBatch(fetchImpl, endpoint, queries) {
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const isPageToken = (value) =>
+  value === undefined || (typeof value === "string" && value !== "");
+
 /**
  * The validated results for one page, one per query, in query order.
  *
@@ -251,6 +254,12 @@ function readResults(json, queries) {
           `OSV answered an advisory without an id for ${label}`,
         );
       }
+    }
+    // A token that is present but unreadable would end the scan at this page.
+    if (!isPageToken(result.next_page_token)) {
+      throw new OsvUnreachable(
+        `OSV answered a non-string next_page_token for ${label}`,
+      );
     }
   });
   return results;
