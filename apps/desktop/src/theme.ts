@@ -88,6 +88,12 @@ const elevatedButtonStyle = (
   }),
 });
 
+/** A translucent amber wash read from the warning channel, so the fill tracks both schemes. */
+const warningWash = (
+  theme: { vars?: { palette?: { warning?: { mainChannel?: string } } } },
+  alpha: number,
+) => `rgb(${theme.vars?.palette?.warning?.mainChannel} / ${alpha})`;
+
 const uiFont = '"Satoshi", system-ui, -apple-system, sans-serif';
 /** TAN-PARADISO only via CSS var(--font-display) on logo + welcome/name. */
 
@@ -765,6 +771,44 @@ export const theme = createTheme({
                 active: theme.vars.palette.error.dark,
               },
             ),
+        },
+        // The caution confirmation is a question, not the primary CTA. The
+        // `contained` override paints every contained button ink or chalk with
+        // the raised shadow, so a warning CTA read as the ordinary action at
+        // the moment it asks the person to accept a risk. A dashed amber frame
+        // over a translucent amber wash keeps it flat and marks the caution
+        // without borrowing the CTA's weight.
+        {
+          props: { variant: "contained", color: "warning" },
+          style: ({ theme }) => ({
+            color: theme.vars.palette.text.primary,
+            backgroundColor: warningWash(theme, 0.12),
+            border: `1.5px dashed ${theme.vars.palette.warning.main}`,
+            boxShadow: "none",
+            "&:hover": {
+              backgroundColor: warningWash(theme, 0.2),
+              boxShadow: "none",
+              transform: "none",
+            },
+            "&:active": {
+              backgroundColor: warningWash(theme, 0.28),
+              boxShadow: "none",
+              transform: "scale(0.97)",
+            },
+            ...theme.applyStyles("dark", {
+              backgroundColor: warningWash(theme, 0.18),
+              "&:hover": {
+                backgroundColor: warningWash(theme, 0.26),
+                boxShadow: "none",
+                transform: "none",
+              },
+              "&:active": {
+                backgroundColor: warningWash(theme, 0.34),
+                boxShadow: "none",
+                transform: "scale(0.97)",
+              },
+            }),
+          }),
         },
         {
           props: { variant: "flat" },

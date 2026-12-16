@@ -295,6 +295,45 @@ describe("theme mode configuration", () => {
       theme.vars.palette.error.main,
     );
   });
+
+  it("renders the caution confirmation as a flat dashed amber frame", () => {
+    const warningVariant = theme.components?.MuiButton?.variants?.find(
+      (v) =>
+        typeof v.props === "object" &&
+        v.props !== null &&
+        "variant" in v.props &&
+        v.props.variant === "contained" &&
+        "color" in v.props &&
+        v.props.color === "warning",
+    );
+    if (typeof warningVariant?.style !== "function") {
+      throw new Error("warning contained variant must resolve to a style");
+    }
+
+    const styles = warningVariant.style({ theme }) as Record<string, unknown>;
+    const [darkKey] = Object.keys(theme.applyStyles("dark", { color: "red" }));
+    const darkStyles = styles[darkKey] as Record<string, unknown>;
+    const { mainChannel } = theme.vars.palette.warning as {
+      mainChannel: string;
+    };
+
+    expect(styles.border).toBe(
+      `1.5px dashed ${theme.vars.palette.warning.main}`,
+    );
+    expect(styles.backgroundColor).toBe(`rgb(${mainChannel} / 0.12)`);
+    expect(styles.backgroundColor).not.toBe(theme.vars.palette.primary.main);
+    expect(styles.boxShadow).toBe("none");
+    expect(styles["&:hover"]).toMatchObject({
+      boxShadow: "none",
+      transform: "none",
+    });
+    expect(styles["&:active"]).toMatchObject({ boxShadow: "none" });
+    expect(darkStyles.backgroundColor).toBe(`rgb(${mainChannel} / 0.18)`);
+    expect(darkStyles["&:hover"]).toMatchObject({
+      boxShadow: "none",
+      transform: "none",
+    });
+  });
 });
 
 describe("document scroll ownership", () => {
