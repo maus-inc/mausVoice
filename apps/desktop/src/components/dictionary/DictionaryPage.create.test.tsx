@@ -835,3 +835,66 @@ it("refreshes the list after a committed replacement loses its response", async 
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   }
 });
+
+it("does not treat an empty refresh as proof when an unconfirmed batch commits later", async () => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  mocks.create.mockReset();
+  mocks.createBatch.mockReset();
+  mocks.list.mockReset();
+  mocks.storage.mockReset();
+  mocks.error.mockReset();
+  const written: Term[] = [];
+  let pending: Term[] = [];
+  mocks.list.mockImplementation(async () => [...written]);
+  mocks.createBatch.mockImplementation(async (terms: Term[]) => {
+    pending = terms;
+    throw new Error("transport rejected before outcome");
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <DictionaryPage />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")!
+        .click(),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "first\nsecond");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => add.click());
+    expect(mocks.list.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(getAppState().dictionary.termIds).toEqual([]);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(
+      /may have been added/i,
+    );
+    expect(field.readOnly).toBe(true);
+    written.push(...pending);
+    await act(async () => loadDictionary());
+    expect(getAppState().dictionary.termIds).toHaveLength(2);
+    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    expect(mocks.createBatch).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  }
+});
