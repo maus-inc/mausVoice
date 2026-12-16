@@ -386,6 +386,39 @@ describe("unsupported local feedback review findings", () => {
     );
   });
 
+  it("does not claim the original was kept when cleanup emptied an unsaved import", () => {
+    // Cleanup removed every word and the store rejected the row, so nothing
+    // holds the text. The empty-cleanup sentence would promise a copy that
+    // does not exist.
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "empty",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: false },
+      )?.message,
+    ).toBe(
+      "Local styling removed the whole transcript, and the store rejected the import, so no copy was kept.",
+    );
+  });
+
+  it("keeps the empty-cleanup sentence when a session row holds the text", () => {
+    expect(
+      getPostProcessFeedback(
+        {
+          postProcessUnsupportedLocal: true,
+          postProcessUnsupportedLocalReason: "empty",
+        },
+        "audio-import",
+        { canRecoverFromHistory: false, hasSessionRow: true },
+      )?.message,
+    ).toBe(
+      "Local styling removed the whole transcript, so the original text was kept.",
+    );
+  });
+
   it("keeps the short sentence when the import has a session row", () => {
     expect(
       getPostProcessFeedback(

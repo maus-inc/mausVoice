@@ -151,6 +151,13 @@ const STYLING_FAILED_IMPORT_UNSAVED_MESSAGE = defineMessage({
 const UNSUPPORTED_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage: "{reason} The transcript could not be saved in History.",
 });
+// The empty-cleanup sentence promises the original text was kept, which is
+// false when the store rejected the import: cleanup removed every word and
+// neither History nor the session holds a copy.
+const UNSUPPORTED_IMPORT_EMPTY_UNSAVED_MESSAGE = defineMessage({
+  defaultMessage:
+    "Local styling removed the whole transcript, and the store rejected the import, so no copy was kept.",
+});
 const UNUSABLE_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
     "The online styling reply was unusable, and the transcript could not be saved in History.",
@@ -366,14 +373,17 @@ export const getPostProcessFeedback = (
     );
     // An import the store rejected left no copy of the transcript anywhere, so
     // "left unchanged" alone would imply the text is still reachable.
-    const message =
+    const importHasNoCopy =
       context === "audio-import" &&
       options.canRecoverFromHistory === false &&
-      options.hasSessionRow === false
-        ? getIntl().formatMessage(UNSUPPORTED_IMPORT_UNSAVED_MESSAGE, {
+      options.hasSessionRow === false;
+    const unsavedImportMessage =
+      metadata.postProcessUnsupportedLocalReason === "empty"
+        ? getIntl().formatMessage(UNSUPPORTED_IMPORT_EMPTY_UNSAVED_MESSAGE)
+        : getIntl().formatMessage(UNSUPPORTED_IMPORT_UNSAVED_MESSAGE, {
             reason: unsupported,
-          })
-        : unsupported;
+          });
+    const message = importHasNoCopy ? unsavedImportMessage : unsupported;
     return {
       kind: "unsupported-local",
       severity: "info",

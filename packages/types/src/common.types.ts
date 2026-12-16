@@ -29,8 +29,9 @@ export type TranscriptionMode = "local" | "api";
  *
  * "local" runs the on-device writing engine for every dictation and never
  * calls a provider. "api" uses the provider, with short prose dictations
- * optionally routed to the local transforms. "none" leaves the transcript as
- * the transcriber returned it.
+ * optionally routed to the local transforms. "none" turns off provider
+ * post-processing, and a style with built-in rules still applies them without
+ * the saved profile overrides, so the transcript is not guaranteed verbatim.
  */
 export type PostProcessingMode = "none" | "api" | "local";
 

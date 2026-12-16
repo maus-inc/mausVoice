@@ -857,7 +857,14 @@ const LocalWritingCard = ({
       icon={<Link {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Contractions" />}
       description={
-        <FormattedMessage defaultMessage="Match register expands contractions in Formal and contracts them in Casual." />
+        // The option name is formatted rather than spelled out, so every
+        // locale's description names the label that locale actually shows.
+        <FormattedMessage
+          defaultMessage="{option} expands contractions in Formal and contracts them in Casual."
+          values={{
+            option: intl.formatMessage({ defaultMessage: "Match register" }),
+          }}
+        />
       }
       control={
         <SettingSelect
