@@ -1,6 +1,7 @@
 # CodeAnt locale secret exclusions
 
 Date: 2026-12-16
+Status: accepted
 
 ## Decision
 

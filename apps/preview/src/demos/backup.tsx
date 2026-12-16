@@ -37,8 +37,8 @@ import {
   BackupStepRail,
 } from "@desktop/components/settings/BackupFlow";
 import { BackupSummary } from "@desktop/components/settings/BackupSummary";
+import { dialogPaperSx } from "@desktop/styles/dialog-paper";
 import { ConfirmationField } from "@desktop/components/settings/ConfirmationField";
-import { hairline, premiumSurface } from "@desktop/styles/shadows";
 import { DemoSection } from "../components/demo-ui";
 
 const COUNTS: BackupCountsView = {
@@ -114,19 +114,12 @@ const STATES: { id: FlowState; label: string }[] = [
   { id: "clear", label: "Clear local data" },
 ];
 
-const dialogPaperSx = (theme: Theme) => ({
+const previewPaperSx = (theme: Theme) => ({
+  ...dialogPaperSx(theme),
   width: "100%",
   maxWidth: 600,
   mx: "auto",
-  backgroundColor: theme.vars.palette.level1,
-  borderRadius: "18px",
-  border: hairline.light(),
-  boxShadow: premiumSurface.light.hover,
   overflow: "hidden",
-  ...theme.applyStyles("dark", {
-    border: hairline.dark(),
-    boxShadow: premiumSurface.dark.hover,
-  }),
 });
 
 const PasswordFixture = ({
@@ -174,7 +167,7 @@ const Frame = ({
   actions: ReactNode;
   footer?: ReactNode;
 }) => (
-  <Paper elevation={0} sx={dialogPaperSx}>
+  <Paper elevation={0} sx={previewPaperSx}>
     <DialogTitleWithClose
       onClose={() => undefined}
       sx={{ pb: steps ? 1 : undefined }}

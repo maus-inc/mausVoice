@@ -830,7 +830,6 @@ fn build_manifest(
     recording_records: Vec<RecordingRecord>,
     missing: Vec<MissingRecording>,
     credential_issues: Vec<PortableCredentialIssue>,
-    total: u64,
 ) -> BackupResult<Vec<u8>> {
     let manifest = BackupManifest {
         format: BACKUP_FORMAT.to_string(),
@@ -864,7 +863,8 @@ fn build_manifest(
             "This profile has more files than the backup manifest can describe.".to_string(),
         ));
     }
-    if total.saturating_add(manifest_json.len() as u64) > MAX_UNCOMPRESSED_BYTES {
+    let written_total = written.values().map(|(size, _)| *size).sum::<u64>();
+    if written_total.saturating_add(manifest_json.len() as u64) > MAX_UNCOMPRESSED_BYTES {
         return Err(BackupError::Unsupported(
             "This profile is larger than the backup format supports. Leave out downloaded models and try again."
                 .to_string(),
@@ -1018,7 +1018,6 @@ fn write_archive(
         recording_records,
         missing,
         credentials.unrecoverable.clone(),
-        total,
     )?;
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)

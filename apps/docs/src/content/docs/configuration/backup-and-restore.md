@@ -61,9 +61,9 @@ The dialog shows progress and then reports the file path, size, and item counts.
 ## Restore a backup
 
 1. Choose the `.mvbackup` file and enter its password.
-2. Select **Check backup**. mausVoice decrypts the archive and shows what it contains, the creation date, the source platform, and any compatibility warnings. If you picked the wrong file, select **Change file** to return to the file step; the password you entered stays in place.
+2. Select **Open backup**. mausVoice decrypts the archive and shows what it contains, the creation date, the source platform, and any compatibility warnings. If you picked the wrong file, select **Back** to return to the file step; the password you entered stays in place.
 3. Type `restore` to confirm.
-4. Select **Restore this backup**.
+4. Select **Restore backup**.
 
 mausVoice records the file size, modification time, and SHA-256 when it checks the backup. Restore refuses the file if any of those changed after the check, so replace the archive with the one you inspected instead of editing it in place.
 

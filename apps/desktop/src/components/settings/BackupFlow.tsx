@@ -257,7 +257,7 @@ export const BackupCoverageList = ({ items }: { items: ReactNode[] }) => (
       <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
         <Box
           aria-hidden
-          sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
+          sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
         >
           <Check size={16} strokeWidth={1.9} />
         </Box>

@@ -282,14 +282,16 @@ const acknowledgeRolledBackRestore = async (
   }
 };
 
-const reloadAfterRecovery = (): void => {
-  if (readRecoveryReloadAttempts() > 0) {
-    showRestartRequired();
-    return;
-  }
-  if (!recordRecoveryReloadAttempt()) {
-    showRestartRequired();
-    return;
+const reloadAfterRecovery = (recovered = false): void => {
+  if (!recovered) {
+    if (readRecoveryReloadAttempts() > 0) {
+      showRestartRequired();
+      return;
+    }
+    if (!recordRecoveryReloadAttempt()) {
+      showRestartRequired();
+      return;
+    }
   }
   window.location.reload();
 };
@@ -309,7 +311,14 @@ const runStartupRecovery = async (): Promise<void> => {
   const { reload, reconciled } = finishBrowserState(outcome);
   await acknowledgeRolledBackRestore(outcome, reconciled);
   if (reload) {
-    reloadAfterRecovery();
+    // A restored browser snapshot must reload even after an earlier attempt,
+    // or the live store keeps the pre-recovery settings.
+    if (outcome !== "completed" && reconciled) {
+      clearRecoveryReloadAttempts();
+      reloadAfterRecovery(true);
+    } else {
+      reloadAfterRecovery();
+    }
     return;
   }
   clearRecoveryReloadAttempts();

@@ -29,6 +29,7 @@ import {
   switchThumb,
   switchTrack,
 } from "./styles/shadows";
+import { dialogPaperSx } from "./styles/dialog-paper";
 import {
   cssEase,
   easeInOutCubic,
@@ -452,17 +453,7 @@ export const theme = createTheme({
 
     MuiDialog: {
       styleOverrides: {
-        paper: ({ theme }) => ({
-          backgroundColor: theme.vars.palette.level1,
-          backgroundImage: "none",
-          borderRadius: 18,
-          boxShadow: premiumSurface.light.hover,
-          border: hairline.light(),
-          ...theme.applyStyles("dark", {
-            boxShadow: premiumSurface.dark.hover,
-            border: hairline.dark(),
-          }),
-        }),
+        paper: ({ theme }) => dialogPaperSx(theme),
       },
     },
 

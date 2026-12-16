@@ -21,10 +21,11 @@ use super::{
 /// not flood the event channel.
 pub(crate) const PROGRESS_STEP_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Write with a pinned work factor so every build produces the same cost, and
-/// accept a higher ceiling so a backup from a faster build still opens.
+/// Write with a pinned work factor so every build produces the same cost. Reads
+/// allow one step above it, which caps the scrypt buffer at 512 MiB instead of
+/// the 4 GiB that factor 22 would allocate before the password is checked.
 const SCRYPT_WORK_FACTOR: u8 = 18;
-const SCRYPT_MAX_WORK_FACTOR: u8 = 22;
+const SCRYPT_MAX_WORK_FACTOR: u8 = 19;
 
 const MAX_CENTRAL_NAME_BYTES: u64 = 4096;
 const MAX_CENTRAL_METADATA_BYTES: u64 = 64 * 1024 * 1024;

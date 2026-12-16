@@ -201,6 +201,20 @@ describe("backup restore startup recovery", () => {
     expect(mocks.acknowledgeRestoreRollback).not.toHaveBeenCalled();
   });
 
+  it("reloads after a successful recovery even when an earlier attempt reloaded", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    mocks.recoverPendingRestore.mockResolvedValue("rolled-back");
+    sessionStorage.setItem("__mausvoice-restore-recovery-reload", "1");
+
+    await recoverPendingRestoreAtStartup();
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(
+      sessionStorage.getItem("__mausvoice-restore-recovery-reload"),
+    ).toBeNull();
+  });
+
   it("does not reload when the reload counter cannot be saved", async () => {
     const reload = vi.fn();
     vi.stubGlobal("window", { location: { reload } });

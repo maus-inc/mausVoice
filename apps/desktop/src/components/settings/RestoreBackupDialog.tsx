@@ -402,7 +402,7 @@ const RestoreReview = ({
       <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <Box
           aria-hidden
-          sx={{ color: "warning.main", flexShrink: 0, mt: "2px" }}
+          sx={{ color: "warning.main", flexShrink: 0, mt: 0.25 }}
         >
           <TriangleAlert size={16} strokeWidth={1.9} />
         </Box>

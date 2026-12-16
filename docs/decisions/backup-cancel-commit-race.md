@@ -9,7 +9,7 @@ The restore flow checked for cancellation, then moved the operation phase from r
 
 ## Decision
 
-`BackupOperationState` keeps the phase and the cancel decision in one compare-and-swap. `cancel` moves running to cancelling, and only then sets the flag. `begin_commit` moves running to committing, and returns `Cancelled` when it loses to a cancel. `check_cancelled` reads both the flag and the cancelling phase. A commit that wins makes later cancel calls return false, so the dialog disables cancellation at the same boundary.
+`BackupOperationState` keeps the phase and the cancel decision in one compare-and-swap. `cancel` moves running to cancelling and returns true. `begin_commit` moves running to committing, and returns `Cancelled` when it loses to a cancel. `check_cancelled` returns `Cancelled` while the phase is cancelling. A commit that wins makes later cancel calls return false, so the dialog disables cancellation at the same boundary.
 
 ## Consequences
 

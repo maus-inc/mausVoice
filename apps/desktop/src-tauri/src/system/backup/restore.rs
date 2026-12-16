@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -131,28 +132,44 @@ async fn copy_archive_with_limit(
     source_path: &Path,
     target_path: &Path,
     limit: u64,
-) -> BackupResult<()> {
-    let source = tokio::fs::File::open(source_path)
+) -> BackupResult<String> {
+    let mut source = tokio::fs::File::open(source_path)
         .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
     let mut target = tokio::fs::File::create(target_path)
         .await
         .map_err(|error| io_context("Could not copy the selected backup", error))?;
-    let mut limited = source.take(limit + 1);
-    let copied = tokio::io::copy(&mut limited, &mut target)
-        .await
-        .map_err(|error| io_context("Could not copy the selected backup", error))?;
-    if copied > limit {
-        drop(target);
-        let _ = tokio::fs::remove_file(target_path).await;
-        return Err(BackupError::Unsupported(
-            "The selected backup is larger than this version of mausVoice supports.".to_string(),
-        ));
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let read = source
+            .read(&mut buffer)
+            .await
+            .map_err(|error| io_context("Could not copy the selected backup", error))?;
+        if read == 0 {
+            break;
+        }
+        copied = copied.saturating_add(read as u64);
+        if copied > limit {
+            drop(target);
+            let _ = tokio::fs::remove_file(target_path).await;
+            return Err(BackupError::Unsupported(
+                "The selected backup is larger than this version of mausVoice supports."
+                    .to_string(),
+            ));
+        }
+        hasher.update(&buffer[..read]);
+        target
+            .write_all(&buffer[..read])
+            .await
+            .map_err(|error| io_context("Could not copy the selected backup", error))?;
     }
     target
         .sync_all()
         .await
-        .map_err(|error| io_context("Could not flush the copied backup", error))
+        .map_err(|error| io_context("Could not flush the copied backup", error))?;
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn validate_archive_file(is_file: bool, len: u64) -> BackupResult<()> {
@@ -205,7 +222,6 @@ fn decrypt_and_extract(
     staging: &StagingDir,
     archive: &Path,
     password: &str,
-    expected_sha256: Option<&str>,
     state: &'static BackupOperationState,
     operation: &str,
 ) -> BackupResult<(
@@ -214,17 +230,8 @@ fn decrypt_and_extract(
     Option<String>,
     Option<String>,
 )> {
-    let (zip_path, manifest, archive_sha256) =
+    let (zip_path, manifest, _) =
         decrypt_archive(app, staging, archive, password, state, operation)?;
-    if let Some(expected) = expected_sha256 {
-        if !archive_sha256.eq_ignore_ascii_case(expected) {
-            let _ = std::fs::remove_file(&zip_path);
-            return Err(BackupError::InvalidInput(
-                "The selected backup changed after it was inspected. Inspect it again before restoring."
-                    .to_string(),
-            ));
-        }
-    }
     if !manifest.included.database {
         return Err(BackupError::Unsupported(
             "This backup does not contain a database.".to_string(),
@@ -394,13 +401,22 @@ pub async fn restore_backup(
     let operation = operation_id(state);
     let staging = StagingDir::create(&app, "backup-restore")?;
     let archive_snapshot = staging.path().join("source.mvbackup");
-    copy_archive_with_limit(Path::new(&archive), &archive_snapshot, MAX_ARCHIVE_BYTES).await?;
+    let archive_sha256 =
+        copy_archive_with_limit(Path::new(&archive), &archive_snapshot, MAX_ARCHIVE_BYTES).await?;
+    if let Some(expected) = expected_archive_sha256.as_deref() {
+        if !archive_sha256.eq_ignore_ascii_case(expected) {
+            let _ = tokio::fs::remove_file(&archive_snapshot).await;
+            return Err(BackupError::InvalidInput(
+                "The selected backup changed after it was inspected. Inspect it again before restoring."
+                    .to_string(),
+            ));
+        }
+    }
     let (manifest, credentials, frontend_state, application_storage) = decrypt_and_extract(
         &app,
         &staging,
         &archive_snapshot,
         &password,
-        expected_archive_sha256.as_deref(),
         state,
         &operation,
     )?;
@@ -494,9 +510,10 @@ pub async fn restore_backup(
                 return Err(error);
             }
             if !recovery_dir.join("profile.sqlite").is_file() {
-                // Keep writes blocked and leave completion pending: a marker
+                // Keep writes blocked and mark the restore failed: a marker
                 // with no recovery snapshot means the live profile may be
                 // partly replaced, and only a later recovery can reopen it.
+                let _ = write_restore_marker(&app, &recovery_dir, RESTORE_PHASE_FAILED);
                 gate.hold_for_frontend();
                 return Err(BackupError::Io(format!(
                     "{error} Automatic rollback also failed because the recovery snapshot is missing. Restart mausVoice to run recovery."
@@ -510,6 +527,7 @@ pub async fn restore_backup(
                     "{error} Your previous profile was restored."
                 )))
             } else {
+                let _ = write_restore_marker(&app, &recovery_dir, RESTORE_PHASE_FAILED);
                 gate.hold_for_frontend();
                 Err(BackupError::Io(format!(
                     "{error} Automatic rollback also failed. A recovery copy of the previous profile is in {}.",
@@ -532,7 +550,7 @@ pub async fn abort_restore(app: &AppHandle, database: &OptionKeyDatabase) -> Bac
         }
         return Ok(());
     };
-    if marker.phase != RESTORE_PHASE_PREPARED {
+    if marker.phase != RESTORE_PHASE_PREPARED && marker.phase != RESTORE_PHASE_FAILED {
         return Err(BackupError::Unsupported(
             "The restore already reached its commit point.".to_string(),
         ));
@@ -583,7 +601,7 @@ pub async fn recover_pending_restore(
             complete_restore(app).await?;
             Ok("completed".to_string())
         }
-        RESTORE_PHASE_PREPARED => {
+        RESTORE_PHASE_PREPARED | RESTORE_PHASE_FAILED => {
             abort_restore(app, database).await?;
             Ok("rolled-back".to_string())
         }
@@ -602,6 +620,12 @@ pub fn mark_restore_applied(app: &AppHandle) -> BackupResult<()> {
     if marker.phase == RESTORE_PHASE_APPLIED {
         return Ok(());
     }
+    if marker.phase == RESTORE_PHASE_FAILED {
+        return Err(BackupError::Unsupported(
+            "The restore did not complete. Restart mausVoice to recover the previous profile."
+                .to_string(),
+        ));
+    }
     if marker.phase != RESTORE_PHASE_PREPARED {
         return Err(BackupError::Unsupported(
             "The restore marker has an unknown phase.".to_string(),
@@ -616,6 +640,12 @@ pub async fn complete_restore(app: &AppHandle) -> BackupResult<()> {
         BackupError::Io("No restored profile is waiting to be completed.".to_string())
     })?;
     let recovery = recovery_dir_from_marker(app, &marker)?;
+    if marker.phase == RESTORE_PHASE_FAILED {
+        return Err(BackupError::Unsupported(
+            "The restore did not complete. Restart mausVoice to recover the previous profile."
+                .to_string(),
+        ));
+    }
     if marker.phase == RESTORE_PHASE_PREPARED {
         write_restore_marker(app, &recovery, RESTORE_PHASE_APPLIED)?;
     } else if marker.phase != RESTORE_PHASE_APPLIED {
@@ -645,6 +675,7 @@ const RESTORE_MARKER_FILE: &str = "backup-restore-marker.json";
 const RESTORE_ROLLED_BACK_FILE: &str = "backup-restore-rolled-back";
 const RESTORE_PHASE_PREPARED: &str = "prepared";
 const RESTORE_PHASE_APPLIED: &str = "applied";
+const RESTORE_PHASE_FAILED: &str = "failed";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RestoreMarker {
@@ -743,9 +774,9 @@ fn remove_restore_marker(app: &AppHandle) -> BackupResult<()> {
 }
 
 /// Finish an interrupted profile replacement before the database is opened.
-/// A `prepared` marker means the native restore did not reach its commit point,
-/// so the recovery snapshot is put back. An `applied` marker means the new
-/// profile is complete, so only the recovery copy is removed.
+/// A `prepared` or `failed` marker means the native restore did not reach its
+/// commit point, so the recovery snapshot is put back. An `applied` marker
+/// means the new profile is complete, so only the recovery copy is removed.
 fn load_restore_marker(app: &AppHandle) -> BackupResult<Option<RestoreMarker>> {
     let marker_path = restore_marker_path(app)?;
     let raw = match std::fs::read_to_string(&marker_path) {
@@ -798,7 +829,7 @@ pub fn recover_interrupted_restore(app: &AppHandle) -> BackupResult<()> {
         }
         return Ok(());
     }
-    if marker.phase != RESTORE_PHASE_PREPARED {
+    if marker.phase != RESTORE_PHASE_PREPARED && marker.phase != RESTORE_PHASE_FAILED {
         return Err(BackupError::Unsupported(
             "The restore marker has an unknown phase.".to_string(),
         ));
@@ -1160,6 +1191,7 @@ where
             ))
         })?;
     let mut orphaned = 0i64;
+    let mut relinks: Vec<(String, String)> = Vec::new();
     let mut seen_ids: HashSet<&str> = HashSet::new();
     let mut seen_files: HashSet<&str> = HashSet::new();
     for recording in &manifest.recordings {
@@ -1213,26 +1245,51 @@ where
                         "The archive lists the same recording twice.".to_string(),
                     ));
                 }
-                let id = id.clone();
-                let destination = destination_root.join(name).to_string_lossy().to_string();
-                let updated =
-                    sqlx::query("UPDATE transcriptions SET audio_path = ?1 WHERE id = ?2")
-                        .bind(destination)
-                        .bind(&id)
-                        .execute(&pool)
-                        .await
-                        .map_err(|error| {
-                            BackupError::Io(format!(
-                                "Could not relink a restored recording: {error}"
-                            ))
-                        })?;
-                if updated.rows_affected() == 0 {
-                    orphaned += 1;
-                }
+                relinks.push((
+                    id.clone(),
+                    destination_root.join(name).to_string_lossy().to_string(),
+                ));
             }
             None => orphaned += 1,
         }
     }
+    orphaned += relink_recordings(&pool, &relinks, state).await?;
+    Ok(orphaned)
+}
+
+async fn relink_recordings(
+    pool: &SqlitePool,
+    relinks: &[(String, String)],
+    state: &BackupOperationState,
+) -> BackupResult<i64> {
+    if relinks.is_empty() {
+        return Ok(0);
+    }
+    let mut transaction = pool.begin().await.map_err(|error| {
+        BackupError::Io(format!(
+            "Could not start relinking restored recordings: {error}"
+        ))
+    })?;
+    let mut orphaned = 0i64;
+    for (id, destination) in relinks {
+        state.check_cancelled()?;
+        let updated = sqlx::query("UPDATE transcriptions SET audio_path = ?1 WHERE id = ?2")
+            .bind(destination)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| {
+                BackupError::Io(format!("Could not relink a restored recording: {error}"))
+            })?;
+        if updated.rows_affected() == 0 {
+            orphaned += 1;
+        }
+    }
+    transaction.commit().await.map_err(|error| {
+        BackupError::Io(format!(
+            "Could not commit restored recording links: {error}"
+        ))
+    })?;
     Ok(orphaned)
 }
 
@@ -1617,10 +1674,12 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 mod tests {
     use super::{
         copy_archive_with_limit, ensure_archive_outside_replaced_folders,
-        record_restore_rolled_back_at, recover_prepared_restore, rollback_dir,
+        record_restore_rolled_back_at, recover_prepared_restore, relink_recordings, rollback_dir,
         take_restore_rolled_back_at, validate_archive_file, verify_recovery_snapshot,
     };
-    use crate::system::backup::{BackupError, IncludedCategories, MAX_ARCHIVE_BYTES};
+    use crate::system::backup::{
+        BackupError, BackupOperationState, IncludedCategories, MAX_ARCHIVE_BYTES,
+    };
 
     #[tokio::test]
     async fn the_archive_copy_stops_at_the_limit() {
@@ -1636,8 +1695,9 @@ mod tests {
 
         let source = dir.path().join("small.mvbackup");
         std::fs::write(&source, b"abcde").unwrap();
-        copy_archive_with_limit(&source, &target, 5).await.unwrap();
+        let hash = copy_archive_with_limit(&source, &target, 5).await.unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"abcde");
+        assert_eq!(hash, crate::system::backup::sha256_hex(b"abcde"));
     }
 
     #[test]
@@ -1795,6 +1855,70 @@ mod tests {
 
         assert!(!rollback_dir(&recovery, &current, &marker));
         assert!(marker.exists());
+    }
+
+    #[tokio::test]
+    async fn relinking_recordings_commits_links_and_counts_orphans() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, audio_path TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO transcriptions (id, audio_path) VALUES ('a', NULL), ('b', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let state = BackupOperationState::default();
+
+        let orphaned = relink_recordings(
+            &pool,
+            &[
+                ("a".to_string(), "/audio/a.wav".to_string()),
+                ("missing".to_string(), "/audio/m.wav".to_string()),
+            ],
+            &state,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(orphaned, 1);
+        let path: Option<String> =
+            sqlx::query_scalar("SELECT audio_path FROM transcriptions WHERE id = 'a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(path.as_deref(), Some("/audio/a.wav"));
+    }
+
+    #[tokio::test]
+    async fn relinking_recordings_stops_before_writing_when_cancelled() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, audio_path TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO transcriptions (id, audio_path) VALUES ('a', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let state = BackupOperationState::default();
+        let _guard = state.begin("restore").unwrap();
+        assert!(state.cancel());
+
+        let result = relink_recordings(
+            &pool,
+            &[("a".to_string(), "/audio/a.wav".to_string())],
+            &state,
+        )
+        .await;
+
+        assert!(matches!(result, Err(BackupError::Cancelled)));
+        let path: Option<String> =
+            sqlx::query_scalar("SELECT audio_path FROM transcriptions WHERE id = 'a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(path, None);
     }
 
     #[cfg(unix)]
