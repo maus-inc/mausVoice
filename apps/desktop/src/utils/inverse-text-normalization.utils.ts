@@ -39,7 +39,7 @@ const ATEXT_SOURCE = String.raw`\p{L}\p{N}\p{M}!#$%&'*+/=?^_` + "`" + `{|}~-`;
  * spoken-form pass both read addresses, so both build their alphabet here
  * rather than drifting apart on the next address that carries a sign.
  */
-export const EMAIL_LOCAL_CHARS_SOURCE = `.${ATEXT_SOURCE}`;
+const EMAIL_LOCAL_CHARS_SOURCE = `.${ATEXT_SOURCE}`;
 
 export const EMAIL_LOCAL_CHAR = new RegExp(
   `[${EMAIL_LOCAL_CHARS_SOURCE}]`,
