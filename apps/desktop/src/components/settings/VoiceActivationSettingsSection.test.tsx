@@ -129,24 +129,34 @@ describe("VoiceActivationSettingsSection", () => {
     container.remove();
   });
 
-  it("opens with a setup checklist instead of a bare switch", () => {
+  it("stacks the phrases, then the switch, then the recordings", () => {
     openDialog();
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain("Set up voice activation");
-    expect(dialog?.textContent).toContain("Choose a start phrase");
-    expect(dialog?.textContent).toContain("Choose a stop phrase");
-    expect(dialog?.textContent).toContain("Turn on voice activation");
-    expect(dialog?.textContent).toContain("2 of 3");
+    const text = dialog?.textContent ?? "";
+    const start = text.indexOf("Start phrase");
+    const stop = text.indexOf("Stop phrase");
+    const enable = text.indexOf("Hands-free voice activation");
+    const recordings = text.indexOf("Keep recordings on this device");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(stop).toBeGreaterThan(start);
+    expect(enable).toBeGreaterThan(stop);
+    expect(recordings).toBeGreaterThan(enable);
   });
 
-  it("disables the behavior tab until the feature is on", () => {
+  it("hides the behavior settings until the feature is on", () => {
     openDialog();
-    const tabs = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    expect(
+      document.querySelector('[role="dialog"]')?.textContent,
+    ).not.toContain("Sensitivity");
+  });
+
+  it("shows the behavior settings once the feature is on", () => {
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Sensitivity",
     );
-    const behavior = tabs.find((tab) => tab.textContent === "Behavior");
-    expect((behavior as HTMLButtonElement | undefined)?.disabled).toBe(true);
   });
 
   it("expands the phrase editor in place instead of opening another dialog", () => {
@@ -207,9 +217,9 @@ describe("VoiceActivationSettingsSection", () => {
     );
     expect(toggle).not.toBeNull();
     expect(toggle?.disabled).toBe(true);
-    expect(dialog?.textContent).toContain(
-      "Set both phrases before turning this on.",
-    );
+    // The reason sits in the phrases card directly above the switch, so the
+    // disabled control never needs a tooltip to explain itself.
+    expect(dialog?.textContent).toContain("Use at least two characters.");
   });
 
   it("keeps the turn-on switch enabled for a valid saved pair", () => {
@@ -287,11 +297,6 @@ describe("VoiceActivationSettingsSection", () => {
       new Error("preference write failed"),
     );
     openDialog();
-    const recordingsTab = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="tab"]'),
-    ).find((tab) => tab.textContent === "Recordings");
-    expect(recordingsTab).not.toBeUndefined();
-    act(() => recordingsTab?.click());
     const retain = document.querySelector<HTMLInputElement>(
       '#setting-voice_activation_retain_samples input[type="checkbox"]',
     );
@@ -350,9 +355,9 @@ describe("VoiceActivationSettingsSection", () => {
     expect(text).not.toContain("could not be turned off");
   });
 
-  // The Behavior-tab setters are the same fire-and-forget pattern as the
-  // recordings toggle, reached through a different tab and control, so each
-  // must attach a catch too.
+  // The behavior setters are the same fire-and-forget pattern as the
+  // recordings toggle, reached through a different control, so each must
+  // attach a catch too.
   const expectBehaviorToggleToCatch = async (
     setter: { mockReturnValueOnce: (value: Promise<void>) => unknown },
     settingKey: string,
@@ -368,13 +373,6 @@ describe("VoiceActivationSettingsSection", () => {
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
-    });
-    const behaviorTab = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="tab"]'),
-    ).find((tab) => tab.textContent === "Behavior");
-    expect(behaviorTab).not.toBeUndefined();
-    await act(async () => {
-      behaviorTab?.click();
     });
     const toggle = document.querySelector<HTMLInputElement>(
       `#setting-${settingKey} input[type="checkbox"]`,
@@ -402,14 +400,8 @@ describe("VoiceActivationSettingsSection", () => {
     );
   });
 
-  const openRecordingsTab = () => {
-    openDialog();
-    const tab = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="tab"]'),
-    ).find((node) => node.textContent === "Recordings");
-    expect(tab).not.toBeUndefined();
-    act(() => tab?.click());
-  };
+  // The recordings section is stacked in the dialog rather than behind a tab.
+  const openRecordingsTab = () => openDialog();
 
   const lastSnackbar = () =>
     vi.mocked(showSnackbar).mock.calls.at(-1) as

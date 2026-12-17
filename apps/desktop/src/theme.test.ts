@@ -296,7 +296,7 @@ describe("theme mode configuration", () => {
     );
   });
 
-  it("renders the caution confirmation as a flat dashed amber frame", () => {
+  it("leaves the caution confirmation on the ordinary contained face", () => {
     const warningVariant = theme.components?.MuiButton?.variants?.find(
       (v) =>
         typeof v.props === "object" &&
@@ -306,32 +306,30 @@ describe("theme mode configuration", () => {
         "color" in v.props &&
         v.props.color === "warning",
     );
-    if (typeof warningVariant?.style !== "function") {
-      throw new Error("warning contained variant must resolve to a style");
+    expect(warningVariant).toBeUndefined();
+  });
+
+  it("draws a caution as a broken outline over no fill", () => {
+    const warningAlert = theme.components?.MuiAlert?.variants?.find(
+      (v) =>
+        typeof v.props === "object" &&
+        v.props !== null &&
+        "severity" in v.props &&
+        v.props.severity === "warning",
+    );
+    if (typeof warningAlert?.style !== "function") {
+      throw new Error("warning alert variant must resolve to a style");
     }
 
-    const styles = warningVariant.style({ theme }) as Record<string, unknown>;
-    const [darkKey] = Object.keys(theme.applyStyles("dark", { color: "red" }));
-    const darkStyles = styles[darkKey] as Record<string, unknown>;
-    const { mainChannel } = theme.vars.palette.warning as {
-      mainChannel: string;
-    };
-
-    expect(styles.border).toBe(
-      `1.5px dashed ${theme.vars.palette.warning.main}`,
-    );
-    expect(styles.backgroundColor).toBe(`rgb(${mainChannel} / 0.12)`);
-    expect(styles.backgroundColor).not.toBe(theme.vars.palette.primary.main);
-    expect(styles.boxShadow).toBe("none");
-    expect(styles["&:hover"]).toMatchObject({
+    const styles = warningAlert.style({ theme }) as Record<string, unknown>;
+    expect(styles["&.MuiAlert-root"]).toMatchObject({
+      border: `1px dashed ${theme.vars.palette.warning.main}`,
+      backgroundColor: "transparent",
       boxShadow: "none",
-      transform: "none",
+      color: theme.vars.palette.text.primary,
     });
-    expect(styles["&:active"]).toMatchObject({ boxShadow: "none" });
-    expect(darkStyles.backgroundColor).toBe(`rgb(${mainChannel} / 0.18)`);
-    expect(darkStyles["&:hover"]).toMatchObject({
-      boxShadow: "none",
-      transform: "none",
+    expect(styles["& .MuiAlert-icon"]).toMatchObject({
+      color: theme.vars.palette.warning.main,
     });
   });
 });

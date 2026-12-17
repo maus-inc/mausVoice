@@ -88,12 +88,6 @@ const elevatedButtonStyle = (
   }),
 });
 
-/** A translucent amber wash read from the warning channel, so the fill tracks both schemes. */
-const warningWash = (
-  theme: { vars?: { palette?: { warning?: { mainChannel?: string } } } },
-  alpha: number,
-) => `rgb(${theme.vars?.palette?.warning?.mainChannel} / ${alpha})`;
-
 const uiFont = '"Satoshi", system-ui, -apple-system, sans-serif';
 /** TAN-PARADISO only via CSS var(--font-display) on logo + welcome/name. */
 
@@ -772,44 +766,6 @@ export const theme = createTheme({
               },
             ),
         },
-        // The caution confirmation is a question, not the primary CTA. The
-        // `contained` override paints every contained button ink or chalk with
-        // the raised shadow, so a warning CTA read as the ordinary action at
-        // the moment it asks the person to accept a risk. A dashed amber frame
-        // over a translucent amber wash keeps it flat and marks the caution
-        // without borrowing the CTA's weight.
-        {
-          props: { variant: "contained", color: "warning" },
-          style: ({ theme }) => ({
-            color: theme.vars.palette.text.primary,
-            backgroundColor: warningWash(theme, 0.12),
-            border: `1.5px dashed ${theme.vars.palette.warning.main}`,
-            boxShadow: "none",
-            "&:hover": {
-              backgroundColor: warningWash(theme, 0.2),
-              boxShadow: "none",
-              transform: "none",
-            },
-            "&:active": {
-              backgroundColor: warningWash(theme, 0.28),
-              boxShadow: "none",
-              transform: "scale(0.97)",
-            },
-            ...theme.applyStyles("dark", {
-              backgroundColor: warningWash(theme, 0.18),
-              "&:hover": {
-                backgroundColor: warningWash(theme, 0.26),
-                boxShadow: "none",
-                transform: "none",
-              },
-              "&:active": {
-                backgroundColor: warningWash(theme, 0.34),
-                boxShadow: "none",
-                transform: "scale(0.97)",
-              },
-            }),
-          }),
-        },
         {
           props: { variant: "flat" },
           style: ({ theme }) => ({
@@ -871,6 +827,37 @@ export const theme = createTheme({
               boxShadow: premiumSurface.dark.rest,
               border: hairline.dark(0.04),
             }),
+          }),
+        },
+      ],
+    },
+
+    MuiAlert: {
+      // An alert is an in-flow note inside a card, not a floating layer. The
+      // Paper `flat` variant would give it the machined lift and a hairline on
+      // every side, which reads as a pop-up sitting on the card. A caution is
+      // drawn instead as a broken amber outline over no fill, so the card shows
+      // through and the note reads as annotation rather than as a panel.
+      variants: [
+        {
+          props: { severity: "warning", variant: "standard" },
+          // The `MuiAlert-root` qualifier is load-bearing: the Paper `flat`
+          // variant paints its dark shadow and hairline inside an
+          // `applyStyles("dark")` block, which is emitted after this variant and
+          // wins on equal specificity. One extra class keeps the alert flat in
+          // both schemes.
+          style: ({ theme }) => ({
+            "&.MuiAlert-root": {
+              backgroundColor: "transparent",
+              border: `1px dashed ${theme.vars.palette.warning.main}`,
+              borderRadius: theme.shape.borderRadius,
+              boxShadow: "none",
+              color: theme.vars.palette.text.primary,
+            },
+            "& .MuiAlert-icon": { color: theme.vars.palette.warning.main },
+            "& .MuiAlert-action .MuiButton-root": {
+              color: theme.vars.palette.warning.main,
+            },
           }),
         },
       ],

@@ -54,7 +54,7 @@ Turn voice activation off to test or record, because the worker owns the microph
 
 ## Manage your recordings
 
-Saved samples appear under **Recordings**. Each row shows what the model heard, when it was recorded, and its length. Use the play button to replay a clip, the refresh button to record a replacement, and the trash button to delete it. **Delete all** removes every clip after a confirmation.
+Saved samples appear in the recordings section of the dialog. Each row shows what the model heard, when it was recorded, and its length. Use the play button to replay a clip, the refresh button to record a replacement, and the trash button to delete it. **Delete all** removes every clip after a confirmation.
 
 When **Keep recordings on this device** is off, new samples are not saved. Clips saved before the phrase changed are marked **Recorded for a different phrase**, so you can replace them.
 
