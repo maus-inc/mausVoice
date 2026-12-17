@@ -228,7 +228,7 @@ export const AI_POST_PROCESSING_STATES: {
 export const LocalStyleDemo = () => (
   <DemoSection
     title="LocalStyleProfilesSettings"
-    hint="The on-device style editor. Above 820px of its own width the live preview pins to the right; below it the preview leads the stack, so a reader meets the result before the controls. The wide state is wider than this column, so it scrolls sideways to reach the pinned layout."
+    hint="The on-device style editor. Above 820px of its own width the live preview pins to the right; below it the controls lead the stack and the preview follows, so a reader meets the knobs before the result. The wide state is wider than this column, so it scrolls sideways to reach the pinned layout."
   >
     <Matrix>
       <State

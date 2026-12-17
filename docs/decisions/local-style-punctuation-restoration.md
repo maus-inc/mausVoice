@@ -16,11 +16,12 @@ right: the transforms were built to read sentences and never received any.
 
 `apps/desktop/src/utils/local-style/punctuation.utils.ts` restores the boundaries
 before the correction rules and the tone transforms run. It splits at a curated
-set of cues ("then", "so", "but", "let me know", a pronoun that opens a long
-clause) only when a clause can open after the cue and enough words precede it,
-takes the conjunction with the clause it introduces, adds the comma a greeting or
-a leading adverb needs, and marks a question only when it is inverted or opens
-with a wh-word and an auxiliary. List formats pass `listMode`, which drops the
+set of cues ("then", "so", "let me know", a pronoun that opens a long clause)
+only when a clause can open after the cue and enough words precede it, takes the
+conjunction with the clause it introduces, gives "but", "yet" and "which" a
+comma rather than a break, adds the comma a greeting or a leading adverb needs,
+and marks a question only when it is inverted or opens with a wh-word and an
+auxiliary. List formats pass `listMode`, which drops the
 sequence word and splits on "and" before an imperative.
 
 ## Why not a grammar model
