@@ -14,6 +14,16 @@ static LOCAL_DATA_CLEAR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_CLEAR_READY: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_RESTORE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOCAL_DATA_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
+// Serializes the last gate check and device open against the generation bump
+// that closes the gate for a restore. A start admitted before the gate closes
+// must either finish opening before the bump, so the restore sees it, or see
+// the new generation and refuse.
+static RECORDING_START_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
+
+pub(crate) struct RecordingStartGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
 
 pub(crate) type LocalDataWriteGuard = MutexGuard<'static, ()>;
 pub(crate) type LocalDataRemoteSendGuard = MutexGuard<'static, ()>;
@@ -51,6 +61,26 @@ pub(crate) fn is_write_generation_current(generation: u64) -> bool {
     LOCAL_DATA_WRITE_GENERATION.load(Ordering::Acquire) == generation
         && !LOCAL_DATA_CLEAR_IN_PROGRESS.load(Ordering::Acquire)
         && LOCAL_DATA_WRITE_GENERATION.load(Ordering::Acquire) == generation
+}
+
+/// Hold the recording-start slot across the final gate check and the device
+/// open. The guard must be dropped only after `recorder.start` returns, so a
+/// restore either waits for that open or invalidates the generation first.
+pub(crate) fn begin_recording_start(generation: u64) -> Result<RecordingStartGuard, Error> {
+    let guard = RECORDING_START_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !is_write_generation_current(generation) {
+        return Err(gate_error());
+    }
+    Ok(RecordingStartGuard { _guard: guard })
+}
+
+fn bump_generation_for_restore() {
+    let _guard = RECORDING_START_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    LOCAL_DATA_WRITE_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
 fn is_remote_operation_current(generation: u64) -> bool {
@@ -294,9 +324,11 @@ pub(crate) async fn begin_local_data_restore() -> Result<LocalDataRestoreGuard, 
     }
     let remote_send_guard = LOCAL_DATA_REMOTE_SEND_LOCK.lock().await;
     LOCAL_DATA_CLEAR_IN_PROGRESS.store(true, Ordering::Release);
-    LOCAL_DATA_WRITE_GENERATION.fetch_add(1, Ordering::AcqRel);
-    LOCAL_DATA_CLEAR_READY.store(false, Ordering::Release);
     drop(remote_send_guard);
+    tokio::task::spawn_blocking(bump_generation_for_restore)
+        .await
+        .map_err(|_| gate_error())?;
+    LOCAL_DATA_CLEAR_READY.store(false, Ordering::Release);
     wait_for_remote_operations_to_finish().await;
     Ok(guard)
 }
@@ -449,14 +481,49 @@ pub(crate) static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new((
 mod tests {
     use super::{
         begin_local_data_clear, begin_local_data_remote_operation, begin_local_data_restore,
-        complete_local_data_clear, complete_local_data_clear_with, complete_local_data_restore,
-        current_write_generation, is_write_generation_current, lock_local_data_write,
-        lock_startup_database_migration, with_local_data_write, LOCAL_DATA_CLEAR_ACTIVE, TEST_LOCK,
+        begin_recording_start, bump_generation_for_restore, complete_local_data_clear,
+        complete_local_data_clear_with, complete_local_data_restore, current_write_generation,
+        is_write_generation_current, lock_local_data_write, lock_startup_database_migration,
+        with_local_data_write, LOCAL_DATA_CLEAR_ACTIVE, TEST_LOCK,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn recording_start_is_refused_after_a_restore_closes_the_gate() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+        drop(begin_recording_start(generation).expect("an open gate admits a start"));
+
+        let restore = begin_local_data_restore()
+            .await
+            .expect("restore starts while writes are open");
+        assert!(begin_recording_start(generation).is_err());
+        restore.finish();
+        assert!(current_write_generation().is_some());
+    }
+
+    #[tokio::test]
+    async fn restore_generation_bump_waits_for_an_in_flight_start() {
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("gate starts open");
+        let start = begin_recording_start(generation).expect("an open gate admits a start");
+        let (bumped_tx, bumped_rx) = std::sync::mpsc::channel();
+
+        let worker = std::thread::spawn(move || {
+            bump_generation_for_restore();
+            let _ = bumped_tx.send(());
+        });
+
+        assert!(bumped_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(start);
+        bumped_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the restore bump proceeds after the start guard drops");
+        worker.join().unwrap();
+    }
 
     #[tokio::test]
     async fn restore_guard_reopens_writes_after_a_rolled_back_restore() {

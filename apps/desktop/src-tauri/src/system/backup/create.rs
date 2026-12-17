@@ -808,16 +808,27 @@ fn write_entries(
             ));
         }
         written.insert(entry.entry_path.clone(), (size, hash.clone()));
-        if let Some(id) = &entry.recording_id {
-            recording_records.push(RecordingRecord {
-                transcription_id: Some(id.clone()),
-                entry: entry.entry_path.clone(),
-                size,
-                sha256: hash,
-            });
+        if let Some(record) = recording_record_for(entry, size, hash) {
+            recording_records.push(record);
         }
     }
     Ok((written, recording_records))
+}
+
+fn recording_record_for(
+    entry: &PlannedEntry,
+    size: u64,
+    sha256: String,
+) -> Option<RecordingRecord> {
+    entry
+        .entry_path
+        .starts_with(RECORDINGS_PREFIX)
+        .then(|| RecordingRecord {
+            transcription_id: entry.recording_id.clone(),
+            entry: entry.entry_path.clone(),
+            size,
+            sha256,
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1058,24 +1069,19 @@ fn stage_for_entry(entry_path: &str) -> &'static str {
     }
 }
 
-fn collect_recordings(
-    app: &AppHandle,
+fn plan_recordings(
+    files: &[OsString],
     audio_rows: &[(String, String)],
-) -> BackupResult<(Vec<PlannedEntry>, Vec<MissingRecording>)> {
-    let managed = audio_store::open_managed_audio_dir(app)
-        .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
-    let files = audio_store::list_regular_files(&managed)
-        .map_err(|error| io_context("Could not list the managed recordings", error))?;
-    let present: HashSet<String> = files
+) -> (Vec<PlannedEntry>, Vec<MissingRecording>) {
+    let present: HashSet<&str> = files.iter().filter_map(|name| name.to_str()).collect();
+    let id_by_name: HashMap<String, String> = audio_rows
         .iter()
-        .filter_map(|name| name.to_str().map(str::to_string))
+        .map(|(id, _)| (audio_store::audio_file_name_for(id), id.clone()))
         .collect();
-
-    let mut entries = Vec::new();
     let mut missing = Vec::new();
     for (id, audio_path) in audio_rows {
         let name = audio_store::audio_file_name_for(id);
-        if !present.contains(&name) || !super::is_safe_component(&name) {
+        if !present.contains(name.as_str()) || !super::is_safe_component(&name) {
             missing.push(MissingRecording {
                 transcription_id: id.clone(),
                 expected_file: Some(
@@ -1086,16 +1092,44 @@ fn collect_recordings(
                         .to_string(),
                 ),
             });
-            continue;
         }
-        audio_store::open_managed_file_for_read(&managed, std::ffi::OsStr::new(&name))
-            .map_err(|error| io_context("Could not read a managed recording", error))?;
-        entries.push(PlannedEntry {
-            entry_path: format!("{RECORDINGS_PREFIX}{name}"),
-            source: EntrySource::ManagedAudio(std::ffi::OsString::from(name)),
-            compress: false,
-            recording_id: Some(id.clone()),
-        });
+    }
+    let entries = files
+        .iter()
+        .filter_map(|name| {
+            let name = name.to_str()?;
+            let supported = Path::new(name)
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"));
+            if !supported || !super::is_safe_component(name) {
+                return None;
+            }
+            Some(PlannedEntry {
+                entry_path: format!("{RECORDINGS_PREFIX}{name}"),
+                source: EntrySource::ManagedAudio(OsString::from(name)),
+                compress: false,
+                recording_id: id_by_name.get(name).cloned(),
+            })
+        })
+        .collect();
+    (entries, missing)
+}
+
+fn collect_recordings(
+    app: &AppHandle,
+    audio_rows: &[(String, String)],
+) -> BackupResult<(Vec<PlannedEntry>, Vec<MissingRecording>)> {
+    let managed = audio_store::open_managed_audio_dir(app)
+        .map_err(|error| io_context("Could not open the managed recordings folder", error))?;
+    let files = audio_store::list_regular_files(&managed)
+        .map_err(|error| io_context("Could not list the managed recordings", error))?;
+    let (entries, missing) = plan_recordings(&files, audio_rows);
+    for entry in &entries {
+        if let EntrySource::ManagedAudio(name) = &entry.source {
+            audio_store::open_managed_file_for_read(&managed, name)
+                .map_err(|error| io_context("Could not read a managed recording", error))?;
+        }
     }
     Ok((entries, missing))
 }
@@ -1236,9 +1270,12 @@ fn temporary_destination(destination: &Path) -> BackupResult<PathBuf> {
 mod tests {
     use super::{
         display_asset_name, folded_entry_key, normalize_destination, normalized_asset_path,
-        temporary_destination, validate_portable_entry_names, EntrySource, PlannedEntry,
+        plan_recordings, recording_record_for, temporary_destination,
+        validate_portable_entry_names, EntrySource, PlannedEntry, RECORDINGS_PREFIX,
     };
+    use crate::system::audio_store::audio_file_name_for;
     use crate::system::backup::{replace_file, BackupError};
+    use std::ffi::OsString;
 
     #[test]
     fn temporary_name_does_not_reuse_the_destination_basename() {
@@ -1309,6 +1346,83 @@ mod tests {
             display_asset_name(std::path::Path::new("notes\n2025.png")),
             "notes?2025.png"
         );
+    }
+
+    #[test]
+    fn unreferenced_recordings_are_preserved_without_a_transcription_id() {
+        let kept = audio_file_name_for("kept-id");
+        let files = vec![OsString::from(&kept), OsString::from("orphan.wav")];
+        let rows = vec![("kept-id".to_string(), "/tmp/kept.wav".to_string())];
+
+        let (entries, missing) = plan_recordings(&files, &rows);
+
+        assert!(missing.is_empty());
+        assert_eq!(entries.len(), 2);
+        let kept_entry = entries
+            .iter()
+            .find(|entry| entry.entry_path == format!("{RECORDINGS_PREFIX}{kept}"))
+            .expect("the referenced recording is planned");
+        assert_eq!(kept_entry.recording_id.as_deref(), Some("kept-id"));
+        let orphan = entries
+            .iter()
+            .find(|entry| entry.entry_path == format!("{RECORDINGS_PREFIX}orphan.wav"))
+            .expect("the unreferenced recording is planned");
+        assert_eq!(orphan.recording_id, None);
+    }
+
+    #[test]
+    fn unsupported_files_in_the_recordings_folder_are_not_planned() {
+        let files = vec![OsString::from("orphan.wav"), OsString::from("notes.txt")];
+
+        let (entries, _) = plan_recordings(&files, &[]);
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].entry_path,
+            format!("{RECORDINGS_PREFIX}orphan.wav")
+        );
+    }
+
+    #[test]
+    fn orphan_recording_entries_are_listed_in_the_manifest() {
+        let entry = PlannedEntry {
+            entry_path: format!("{RECORDINGS_PREFIX}orphan.wav"),
+            source: EntrySource::ManagedAudio(OsString::from("orphan.wav")),
+            compress: false,
+            recording_id: None,
+        };
+
+        let record = recording_record_for(&entry, 12, "abc".to_string())
+            .expect("a recording entry becomes a manifest record");
+
+        assert_eq!(record.transcription_id, None);
+        assert_eq!(record.entry, entry.entry_path);
+        assert_eq!(record.size, 12);
+        assert_eq!(record.sha256, "abc");
+    }
+
+    #[test]
+    fn non_recording_entries_are_not_listed_as_recordings() {
+        let entry = PlannedEntry {
+            entry_path: "assets/logo.png".to_string(),
+            source: EntrySource::Bytes(Vec::new()),
+            compress: true,
+            recording_id: None,
+        };
+
+        assert!(recording_record_for(&entry, 1, "abc".to_string()).is_none());
+    }
+
+    #[test]
+    fn missing_referenced_recordings_are_still_reported() {
+        let rows = vec![("missing-id".to_string(), "/tmp/missing.wav".to_string())];
+
+        let (entries, missing) = plan_recordings(&[], &rows);
+
+        assert!(entries.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].transcription_id, "missing-id");
+        assert_eq!(missing[0].expected_file.as_deref(), Some("missing.wav"));
     }
 
     #[cfg(unix)]

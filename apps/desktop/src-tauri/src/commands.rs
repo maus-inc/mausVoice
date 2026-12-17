@@ -4110,11 +4110,12 @@ type RecordingOwnerState = Arc<crate::platform::recording_ownership::RecordingOw
 /// Refuse a recording that would begin after a local-data clear has closed the
 /// write gate. The ownership layer additionally refuses claims while a reset is
 /// in progress; this is the fast, user-visible half of the same guarantee.
-fn ensure_recording_allowed() -> Result<(), String> {
-    if crate::db::local_data_write_gate::current_write_generation().is_none() {
-        return Err("Local data is being cleared".to_string());
-    }
-    Ok(())
+/// The returned generation must be checked again immediately before the
+/// microphone opens, because a restore can close the gate while a start waits
+/// for a worker thread.
+fn ensure_recording_allowed() -> Result<u64, String> {
+    crate::db::local_data_write_gate::current_write_generation()
+        .ok_or_else(|| "Local data is being cleared".to_string())
 }
 
 fn recording_window_key(window: &tauri::Window) -> usize {
@@ -4513,7 +4514,7 @@ pub async fn start_recording(
     generation: u64,
     args: Option<StartRecordingArgs>,
 ) -> Result<StartRecordingResponse, String> {
-    ensure_recording_allowed()?;
+    let write_generation = ensure_recording_allowed()?;
     let options = args.unwrap_or_default();
     let chunk_dispatch = audio_dispatcher(&AUDIO_CHUNK_DISPATCH, "audio-chunk-events", 16)?;
     let level_dispatch = audio_dispatcher(&AUDIO_LEVEL_DISPATCH, "audio-level-events", 1)?;
@@ -4584,6 +4585,9 @@ pub async fn start_recording(
                 },
             },
             || {
+                let _start_guard =
+                    crate::db::local_data_write_gate::begin_recording_start(write_generation)
+                        .map_err(|_| "Local data is being restored".to_string())?;
                 worker_recorder.set_preferred_input_device(options.preferred_microphone);
                 worker_recorder
                     .start(Some(level_emitter), Some(chunk_emitter))

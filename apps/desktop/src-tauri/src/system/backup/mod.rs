@@ -807,12 +807,19 @@ pub(crate) fn work_subdir_path(app_data: &Path, name: &str) -> PathBuf {
 
 pub(crate) fn ensure_work_subdir(app_data: &Path, name: &str) -> BackupResult<PathBuf> {
     let root = app_data.join(BACKUP_WORK_DIR);
+    let root_existed = root.exists();
     std::fs::create_dir_all(&root)
         .map_err(|error| io_context("Could not create the backup work folder", error))?;
     restrict_to_owner(&root)?;
+    if !root_existed {
+        sync_parent_dir(&root)?;
+    }
     let path = root.join(name);
-    std::fs::create_dir_all(&path)
-        .map_err(|error| io_context("Could not create the backup work folder", error))?;
+    match std::fs::create_dir(&path) {
+        Ok(()) => sync_parent_dir(&path)?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(io_context("Could not create the backup work folder", error)),
+    }
     restrict_to_owner(&path)?;
     Ok(path)
 }
@@ -940,10 +947,22 @@ pub fn validate_entry_path(path: &str) -> BackupResult<Vec<&str>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        copy_to_new_file, frontend_payload_problem, is_safe_component, portable_credential_problem,
-        publish_file, remove_entries, validate_entry_path, validate_password, work_subdir_path,
-        FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
+        copy_to_new_file, ensure_work_subdir, frontend_payload_problem, is_safe_component,
+        portable_credential_problem, publish_file, remove_entries, validate_entry_path,
+        validate_password, work_subdir_path, FRONTEND_STATE_ENTRY, FRONTEND_STORAGE_ENTRY,
+        MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS,
     };
+
+    #[test]
+    fn ensure_work_subdir_is_idempotent_for_an_existing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let first = ensure_work_subdir(dir.path(), "recovery").unwrap();
+        let second = ensure_work_subdir(dir.path(), "recovery").unwrap();
+
+        assert_eq!(first, second);
+        assert!(first.is_dir());
+    }
 
     #[test]
     fn the_no_link_fallback_refuses_an_existing_destination() {
