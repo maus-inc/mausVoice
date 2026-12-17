@@ -344,6 +344,33 @@ fn validate_recording_manifest(manifest: &BackupManifest) -> BackupResult<()> {
     Ok(())
 }
 
+fn ensure_archive_matches_inspection(
+    metadata: &std::fs::Metadata,
+    expected_size: Option<u64>,
+    expected_modified_ms: Option<u64>,
+) -> BackupResult<()> {
+    if expected_size.is_none() && expected_modified_ms.is_none() {
+        return Ok(());
+    }
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let modified_mismatch = match (expected_modified_ms, modified_ms) {
+        (Some(expected), actual) if expected != 0 && actual != 0 => expected != actual,
+        _ => false,
+    };
+    if expected_size.is_some_and(|size| size != metadata.len()) || modified_mismatch {
+        return Err(BackupError::InvalidInput(
+            "The selected backup changed after it was inspected. Inspect it again before restoring."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn restore_backup(
     app: AppHandle,
@@ -370,24 +397,11 @@ pub async fn restore_backup(
         .await
         .map_err(|error| io_context("Could not open the selected backup", error))?;
     validate_archive_file(metadata.is_file(), metadata.len())?;
-    if expected_archive_size.is_some() || expected_archive_modified_ms.is_some() {
-        let modified_ms = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or(0);
-        let modified_mismatch = match (expected_archive_modified_ms, modified_ms) {
-            (Some(expected), actual) if expected != 0 && actual != 0 => expected != actual,
-            _ => false,
-        };
-        if expected_archive_size.is_some_and(|size| size != metadata.len()) || modified_mismatch {
-            return Err(BackupError::InvalidInput(
-                "The selected backup changed after it was inspected. Inspect it again before restoring."
-                    .to_string(),
-            ));
-        }
-    }
+    ensure_archive_matches_inspection(
+        &metadata,
+        expected_archive_size,
+        expected_archive_modified_ms,
+    )?;
     if password.is_empty() {
         return Err(BackupError::InvalidInput(
             "Enter the password for this backup.".to_string(),
@@ -1687,9 +1701,10 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        copy_archive_with_limit, ensure_archive_outside_replaced_folders,
-        record_restore_rolled_back_at, recover_prepared_restore, relink_recordings, rollback_dir,
-        take_restore_rolled_back_at, validate_archive_file, verify_recovery_snapshot,
+        copy_archive_with_limit, ensure_archive_matches_inspection,
+        ensure_archive_outside_replaced_folders, record_restore_rolled_back_at,
+        recover_prepared_restore, relink_recordings, rollback_dir, take_restore_rolled_back_at,
+        validate_archive_file, verify_recovery_snapshot,
     };
     use crate::system::backup::{
         BackupError, BackupOperationState, IncludedCategories, MAX_ARCHIVE_BYTES,
@@ -1732,6 +1747,31 @@ mod tests {
             Err(BackupError::Cancelled)
         ));
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn an_inspected_archive_must_keep_its_size_and_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("profile.mvbackup");
+        std::fs::write(&archive, b"abc").unwrap();
+        let metadata = std::fs::metadata(&archive).unwrap();
+
+        assert!(ensure_archive_matches_inspection(&metadata, Some(3), None).is_ok());
+        assert!(ensure_archive_matches_inspection(&metadata, None, Some(0)).is_ok());
+        assert!(matches!(
+            ensure_archive_matches_inspection(&metadata, Some(4), None),
+            Err(BackupError::InvalidInput(_))
+        ));
+        let modified_ms = metadata
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert!(matches!(
+            ensure_archive_matches_inspection(&metadata, None, Some(modified_ms + 1)),
+            Err(BackupError::InvalidInput(_))
+        ));
     }
 
     #[test]
