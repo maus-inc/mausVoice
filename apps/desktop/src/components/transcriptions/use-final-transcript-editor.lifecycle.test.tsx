@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider, useIntl } from "react-intl";
 import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { UnconfirmedTranscriptSaveError } from "../../utils/transcript-save-error";
 import {
   useFinalTranscriptEditor,
   type FinalTranscriptEditor,
@@ -244,6 +245,64 @@ it("keeps a reopened draft and identifies an earlier failed save", async () => {
     act(() => editor.clearSaveFeedback());
     expect(editor.saveFeedback).toBeNull();
     expect(editor.finalDraft).toBe("new draft");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("does not lock a newly opened editor when an earlier transcript write is unconfirmed", async () => {
+  let reject!: (reason: Error) => void;
+  mocks.save.mockReset().mockImplementation(
+    () =>
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+  );
+  let editor!: FinalTranscriptEditor;
+  const Probe = ({ open }: { open: boolean }) => {
+    editor = useFinalTranscriptEditor({
+      transcriptionId: "tx",
+      open,
+      finalTranscriptText: "original",
+      intl: useIntl(),
+    });
+    return null;
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (open: boolean) =>
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en" },
+          createElement(Probe, { open }),
+        ),
+      ),
+    );
+  try {
+    render(true);
+    act(() => editor.startEditingFinal());
+    act(() => editor.setFinalDraft("earlier"));
+    act(() => {
+      void editor.handleSaveFinal();
+    });
+    render(false);
+    render(true);
+    act(() => editor.startEditingFinal());
+    act(() => editor.setFinalDraft("newer"));
+    await act(async () =>
+      reject(new UnconfirmedTranscriptSaveError(new Error("response lost"))),
+    );
+    expect(editor.isSaveUnconfirmed).toBe(false);
+    expect(editor.finalDraft).toBe("newer");
+    expect(editor.saveFeedback).toMatchObject({
+      mode: "error",
+      earlier: true,
+      message: expect.stringContaining("may still be saved"),
+    });
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -13,6 +13,7 @@
   "a_more_powerful_mausvoice": "Ein leistungsstärkeres mausVoice",
   "a_previous_clear_was_interrupted_retry_to_finish_deleting_lo": "Ein vorheriger Löschvorgang wurde unterbrochen. Versuche es erneut, um das Löschen der lokalen Daten abzuschließen.",
   "a_previous_voquill_import_attempt_was_interrupted_before_fin": "Ein früherer Voquill-Importversuch wurde vor dem Abschluss unterbrochen.",
+  "a_transcript_may_still_be_saved_saving_it_again_may_overwrit": "Ein Transkript könnte noch gespeichert werden. Erneutes Speichern könnte Änderungen überschreiben.",
   "about_the_v1_path_setting": "Über die Einstellung für den /v1-Pfad",
   "accept": "Akzeptieren",
   "access_granted": "Zugriff gewährt",
@@ -1425,5 +1426,6 @@
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "Deine Aufnahme wird in Teilen an {provider} gesendet, während du Pausen machst, und der Rest, sobald du stoppst. Bereits gesendetes Audio kann nicht zurückgerufen werden.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Deine gespeicherten Aufnahmen und dein Verlauf wurden entfernt, aber mausVoice konnte nicht auf den Speicher dieses Computers zugreifen, daher können einige Einstellungen erhalten bleiben. Prüfe, ob die App Daten speichern darf, und versuche es erneut.",
   "your_style_shortcuts_changed_in_another_window_review_them_a": "Deine Style-Kürzel wurden in einem anderen Fenster geändert. Prüfe sie und speichere erneut.",
+  "your_transcript_may_still_be_saved_copy_your_text_before_clo": "Ihr Transkript könnte noch gespeichert werden. Kopieren Sie den Text vor dem Schließen; erneutes Speichern könnte Änderungen überschreiben.",
   "your_voquill_profile_was_imported_into_mausvoice": "Dein Voquill-Profil wurde in mausVoice importiert."
 }

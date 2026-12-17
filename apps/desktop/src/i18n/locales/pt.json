@@ -13,6 +13,7 @@
   "a_more_powerful_mausvoice": "Um mausVoice mais potente",
   "a_previous_clear_was_interrupted_retry_to_finish_deleting_lo": "Uma limpeza anterior foi interrompida. Tente novamente para concluir a eliminação dos dados locais.",
   "a_previous_voquill_import_attempt_was_interrupted_before_fin": "Uma tentativa anterior de importação do Voquill foi interrompida antes de terminar.",
+  "a_transcript_may_still_be_saved_saving_it_again_may_overwrit": "Uma transcrição ainda pode ser guardada. Guardá-la novamente pode substituir alterações.",
   "about_the_v1_path_setting": "Sobre a definição do caminho /v1",
   "accept": "Aceitar",
   "access_granted": "Acesso concedido",
@@ -1425,5 +1426,6 @@
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "A sua gravação é enviada para {provider} por partes durante as pausas, e o resto depois de parar. O áudio já enviado não pode ser recuperado.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "As tuas gravações e o teu histórico guardados foram removidos, mas o mausVoice não conseguiu aceder ao armazenamento deste computador, por isso algumas preferências podem permanecer. Verifica se a aplicação pode guardar dados e tenta novamente.",
   "your_style_shortcuts_changed_in_another_window_review_them_a": "Os teus atalhos de estilo mudaram noutra janela. Revê-os e guarda novamente.",
+  "your_transcript_may_still_be_saved_copy_your_text_before_clo": "A transcrição ainda pode ser guardada. Copie o texto antes de fechar; guardar novamente pode substituir alterações.",
   "your_voquill_profile_was_imported_into_mausvoice": "O seu perfil do Voquill foi importado para o mausVoice."
 }

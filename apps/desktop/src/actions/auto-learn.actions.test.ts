@@ -141,6 +141,27 @@ describe("saveCorrectedTranscript persistence gate", () => {
     );
   });
 
+  it("marks a lost response as unconfirmed even when the transcript already committed", async () => {
+    seed();
+    const persisted: Transcription[] = [];
+    const lost = new Error("response lost after commit");
+    updateTranscription.mockImplementation(async (row: Transcription) => {
+      persisted.push(row);
+      throw lost;
+    });
+    const error = await rejectionOf(
+      saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: "my corrected transcript",
+      }),
+    );
+    expect(error.name).toBe("UnconfirmedTranscriptSaveError");
+    expect(error.cause).toBe(lost);
+    expect(persisted[0]?.transcript).toBe("my corrected transcript");
+    expect(getAppState().transcriptionById["tx"]?.transcript).toBe("hello");
+    expect(createGlossaryTerms).not.toHaveBeenCalled();
+  });
+
   it("restores the previous text when the write fails", async () => {
     seed();
     updateTranscription.mockRejectedValueOnce(new Error("write failed"));
@@ -150,7 +171,7 @@ describe("saveCorrectedTranscript persistence gate", () => {
         transcriptionId: "tx",
         correctedText: "my wife's name is Soniya",
       }),
-    ).rejects.toThrow("write failed");
+    ).rejects.toThrow("The transcript update could not be confirmed.");
 
     expect(getAppState().transcriptionById["tx"]?.transcript).toBe("hello");
   });

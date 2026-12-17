@@ -56,10 +56,12 @@ const TranscriptSaveFeedback = ({
   feedback,
   onDismiss,
   dismissLabel,
+  canDismiss,
 }: {
   feedback: FinalTranscriptEditor["saveFeedback"];
   onDismiss: () => void;
   dismissLabel: string;
+  canDismiss: boolean;
 }) =>
   feedback && (
     <Box sx={{ px: 3, pb: 1, flexShrink: 0 }}>
@@ -67,7 +69,7 @@ const TranscriptSaveFeedback = ({
         severity={feedback.mode}
         role={feedback.mode === "error" ? "alert" : "status"}
         tabIndex={0}
-        onClose={onDismiss}
+        onClose={canDismiss ? onDismiss : undefined}
         closeText={dismissLabel}
         variant="outlined"
         sx={{
@@ -168,6 +170,7 @@ export const TranscriptionDetailsDialog = () => {
     finalDraft,
     setFinalDraft,
     isSavingFinal,
+    isSaveUnconfirmed,
     saveFeedback,
     clearSaveFeedback,
     finalDraftRef,
@@ -210,6 +213,7 @@ export const TranscriptionDetailsDialog = () => {
         <FormattedMessage defaultMessage="Transcription Details" />
       </DialogTitle>
       <TranscriptSaveFeedback
+        canDismiss={!isSaveUnconfirmed}
         feedback={saveFeedback}
         dismissLabel={intl.formatMessage({
           defaultMessage: "Dismiss notification",
@@ -265,7 +269,10 @@ export const TranscriptionDetailsDialog = () => {
                     <TextField
                       inputRef={finalDraftRef}
                       slotProps={{
-                        htmlInput: { "aria-labelledby": finalLabelId },
+                        htmlInput: {
+                          "aria-labelledby": finalLabelId,
+                          readOnly: isSaveUnconfirmed,
+                        },
                       }}
                       fullWidth
                       multiline
@@ -311,7 +318,9 @@ export const TranscriptionDetailsDialog = () => {
                           void handleSaveFinal();
                         }}
                         disabled={
-                          isSavingFinal || finalDraft.trim().length === 0
+                          isSavingFinal ||
+                          isSaveUnconfirmed ||
+                          finalDraft.trim().length === 0
                         }
                       >
                         <FormattedMessage defaultMessage="Save" />

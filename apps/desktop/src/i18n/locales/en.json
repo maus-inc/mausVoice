@@ -13,6 +13,7 @@
   "a_more_powerful_mausvoice": "A more powerful mausVoice",
   "a_previous_clear_was_interrupted_retry_to_finish_deleting_lo": "A previous clear was interrupted. Retry to finish deleting local data.",
   "a_previous_voquill_import_attempt_was_interrupted_before_fin": "A previous Voquill import attempt was interrupted before finishing.",
+  "a_transcript_may_still_be_saved_saving_it_again_may_overwrit": "A transcript may still be saved. Saving it again may overwrite changes.",
   "about_the_v1_path_setting": "About the /v1 path setting",
   "accept": "Accept",
   "access_granted": "Access granted",
@@ -1425,5 +1426,6 @@
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "Your recording is sent to {provider} in pieces as you pause, and the rest once you stop. Audio already sent cannot be recalled.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Your saved recordings and history were removed, but mausVoice could not reach this computer’s storage, so some preferences may remain. Check that the app is allowed to store data, then try again.",
   "your_style_shortcuts_changed_in_another_window_review_them_a": "Your style shortcuts changed in another window. Review them and save again.",
+  "your_transcript_may_still_be_saved_copy_your_text_before_clo": "Your transcript may still be saved. Copy your text before closing; saving again may overwrite changes.",
   "your_voquill_profile_was_imported_into_mausvoice": "Your Voquill profile was imported into mausVoice."
 }

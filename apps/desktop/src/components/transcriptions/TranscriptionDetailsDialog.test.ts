@@ -37,6 +37,7 @@ vi.mock("react-intl", async (importOriginal) => {
 });
 
 import { TranscriptionDetailsDialog } from "./TranscriptionDetailsDialog";
+import { UnconfirmedTranscriptSaveError } from "../../utils/transcript-save-error";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -206,6 +207,42 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
           ),
       ),
     ).toBe(true);
+  });
+
+  it("retains a selectable draft and prevents retry after an unconfirmed transcript write", async () => {
+    saveMocks.save
+      .mockReset()
+      .mockRejectedValue(
+        new UnconfirmedTranscriptSaveError(new Error("response lost")),
+      );
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "my correction");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    expect(field.value).toBe("my correction");
+    expect(field.readOnly).toBe(true);
+    expect(field.disabled).toBe(false);
+    expect(button("Save").disabled).toBe(true);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Your transcript may still be saved.",
+    );
+    expect(document.querySelector('[role="alert"] button')).toBeNull();
+    act(() => button("Save").click());
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
   });
 
   it("does not move focus when a save starts from another control", async () => {

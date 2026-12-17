@@ -1,3 +1,4 @@
+import { UnconfirmedTranscriptSaveError } from "../utils/transcript-save-error";
 import { getRec } from "@maus-inc/utilities";
 import { getIntl } from "../i18n/intl";
 import { getTranscriptionRepo } from "../repos";
@@ -97,13 +98,19 @@ export const saveCorrectedTranscript = async ({
     }, lease);
 
     let persistenceAllowed: boolean;
+    let dispatched = false;
     try {
       // Use one privacy decision for both writes. Reading it after an await could
       // let the transcript and glossary disagree if the mode changed in between.
       persistenceAllowed = isPersistenceAllowed();
-      const persisted = persistenceAllowed
-        ? await getTranscriptionRepo().updateTranscription(updated, lease)
-        : updated;
+      let persisted = updated;
+      if (persistenceAllowed) {
+        dispatched = true;
+        persisted = await getTranscriptionRepo().updateTranscription(
+          updated,
+          lease,
+        );
+      }
       produceAppState((draft) => {
         draft.transcriptionById[transcriptionId] = persisted;
       }, lease);
@@ -114,6 +121,7 @@ export const saveCorrectedTranscript = async ({
         draft.transcriptionById[transcriptionId] = previous;
       }, lease);
       getLogger().error(`Could not confirm corrected transcript: ${error}`);
+      if (dispatched) throw new UnconfirmedTranscriptSaveError(error);
       throw error;
     }
 

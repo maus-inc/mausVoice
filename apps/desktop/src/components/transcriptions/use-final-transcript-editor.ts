@@ -8,6 +8,7 @@ import {
 import type { IntlShape } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { saveCorrectedTranscript } from "../../actions/auto-learn.actions";
+import { UnconfirmedTranscriptSaveError } from "../../utils/transcript-save-error";
 
 type DictionaryOutcome = {
   learnedTerms: string[];
@@ -70,6 +71,7 @@ export type FinalTranscriptEditor = {
   finalDraft: string;
   setFinalDraft: (value: string) => void;
   isSavingFinal: boolean;
+  isSaveUnconfirmed: boolean;
   saveFeedback: {
     message: string;
     mode: "success" | "error";
@@ -105,6 +107,8 @@ export const useFinalTranscriptEditor = ({
   const [isEditingFinal, setIsEditingFinal] = useState(false);
   const [finalDraft, setFinalDraft] = useState("");
   const [isSavingFinal, setIsSavingFinal] = useState(false);
+  const [isSaveUnconfirmed, setIsSaveUnconfirmed] = useState(false);
+  const saveUnconfirmedRef = useRef(false);
   const [saveFeedback, setSaveFeedback] =
     useState<FinalTranscriptEditor["saveFeedback"]>(null);
   const finalDraftRef = useRef<HTMLTextAreaElement | null>(null);
@@ -116,6 +120,8 @@ export const useFinalTranscriptEditor = ({
     editorSession.current += 1;
     isOpen.current = open;
     setSaveFeedback(null);
+    setIsSaveUnconfirmed(false);
+    saveUnconfirmedRef.current = false;
   }, [open, transcriptionId]);
 
   useEffect(() => {
@@ -138,7 +144,11 @@ export const useFinalTranscriptEditor = ({
   };
 
   const handleSaveFinal = async () => {
-    if (!transcriptionId || saveInFlight.current) {
+    if (
+      !transcriptionId ||
+      saveInFlight.current ||
+      saveUnconfirmedRef.current
+    ) {
       return;
     }
 
@@ -166,6 +176,30 @@ export const useFinalTranscriptEditor = ({
         showSnackbar(message, { mode });
       }
     };
+    const reportFailure = (error: unknown) => {
+      if (!(error instanceof UnconfirmedTranscriptSaveError)) {
+        report(String(error), "error");
+        return;
+      }
+      const isCurrentEditor =
+        isOpen.current && editorSession.current === session;
+      if (isCurrentEditor) {
+        saveUnconfirmedRef.current = true;
+        setIsSaveUnconfirmed(true);
+      }
+      report(
+        isCurrentEditor
+          ? intl.formatMessage({
+              defaultMessage:
+                "Your transcript may still be saved. Copy your text before closing; saving again may overwrite changes.",
+            })
+          : intl.formatMessage({
+              defaultMessage:
+                "A transcript may still be saved. Saving it again may overwrite changes.",
+            }),
+        "error",
+      );
+    };
     try {
       const outcome = await saveCorrectedTranscript({
         transcriptionId,
@@ -177,7 +211,7 @@ export const useFinalTranscriptEditor = ({
       const { message, mode } = describeDictionaryOutcome(intl, outcome);
       report(message, mode);
     } catch (error) {
-      report(String(error), "error");
+      reportFailure(error);
     } finally {
       saveInFlight.current = false;
       setIsSavingFinal(false);
@@ -189,6 +223,7 @@ export const useFinalTranscriptEditor = ({
     finalDraft,
     setFinalDraft,
     isSavingFinal,
+    isSaveUnconfirmed,
     saveFeedback,
     clearSaveFeedback: () => setSaveFeedback(null),
     finalDraftRef,
