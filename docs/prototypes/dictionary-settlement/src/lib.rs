@@ -647,6 +647,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_write_and_settle_agree_on_one_terminal_state() {
+        let f = fixture().await;
+        for index in 0..32 {
+            let operation = format!("op-{index}");
+            let rows = vec![
+                (format!("{index}-a"), "alpha".into()),
+                (format!("{index}-b"), "beta".into()),
+            ];
+            let (written, settled) = if index % 2 == 0 {
+                tokio::join!(
+                    write(&f.pool, &operation, &rows),
+                    settle(&f.pool, &operation, &rows)
+                )
+            } else {
+                let (settled, written) = tokio::join!(
+                    settle(&f.pool, &operation, &rows),
+                    write(&f.pool, &operation, &rows)
+                );
+                (written, settled)
+            };
+            let written = written.unwrap();
+            assert_eq!(written, settled.unwrap());
+            let present: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM experiment_terms WHERE id IN (?1, ?2)")
+                    .bind(&rows[0].0)
+                    .bind(&rows[1].0)
+                    .fetch_one(&f.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(present, if written == Outcome::Committed { 2 } else { 0 });
+            assert_eq!(settle(&f.pool, &operation, &rows).await.unwrap(), written);
+        }
+        assert_eq!(count(&f.pool, "experiment_operations").await, 32);
+    }
+
+    #[tokio::test]
     async fn simultaneous_identical_writes_leave_one_batch_and_receipt() {
         let f = fixture().await;
         let a = f.pool.clone();
