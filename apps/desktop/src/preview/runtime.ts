@@ -849,11 +849,24 @@ class PreviewRuntime {
       case "term_create":
         return this.createTermBatch({ ...args, terms: [args.term] })[0];
       case "term_update": {
+        if (args.generation !== this.writeGeneration)
+          throw new Error("Local data is being cleared");
         const term = clone(asRecord(args.term));
-        this.database.terms.set(String(term.id), term);
-        return clone(term);
+        const current = this.database.terms.get(String(term.id));
+        if (!current || current.isDeleted === true)
+          throw new Error("Term not found");
+        const updated = {
+          ...current,
+          sourceValue: term.sourceValue,
+          destinationValue: term.destinationValue,
+          isReplacement: term.isReplacement,
+        };
+        this.database.terms.set(String(term.id), updated);
+        return clone({ ...term, isDeleted: false });
       }
       case "term_delete": {
+        if (args.generation !== this.writeGeneration)
+          throw new Error("Local data is being cleared");
         const term = this.database.terms.get(String(args.id));
         if (term) term.isDeleted = true;
         return undefined;

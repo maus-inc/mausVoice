@@ -88,6 +88,56 @@ describe("LocalTermRepo batch", () => {
     });
   });
 
+  it("captures the native generation before an update", async () => {
+    const local = {
+      ...terms[0],
+      createdAt: Date.parse(terms[0].createdAt),
+      createdByUserId: "",
+      isDeleted: false,
+    };
+    invokeMock.mockResolvedValueOnce(41).mockResolvedValueOnce(local);
+    await expect(new LocalTermRepo().updateTerm(terms[0])).resolves.toEqual(
+      terms[0],
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      1,
+      "get_local_data_write_generation",
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "term_update", {
+      term: local,
+      generation: 41,
+    });
+  });
+
+  it("captures the native generation before a delete", async () => {
+    invokeMock.mockResolvedValueOnce(42).mockResolvedValueOnce(undefined);
+    await expect(
+      new LocalTermRepo().deleteTerm("one"),
+    ).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      1,
+      "get_local_data_write_generation",
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "term_delete", {
+      id: "one",
+      generation: 42,
+    });
+  });
+
+  it.each(["update", "delete"] as const)(
+    "does not dispatch %s when generation capture fails",
+    async (operation) => {
+      invokeMock.mockRejectedValueOnce(new Error("generation unavailable"));
+      const repo = new LocalTermRepo();
+      const result =
+        operation === "update"
+          ? repo.updateTerm(terms[0])
+          : repo.deleteTerm("one");
+      await expect(result).rejects.toThrow("generation unavailable");
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("blocks a batch during clear", async () => {
     const release = await beginLocalDataClear();
     try {

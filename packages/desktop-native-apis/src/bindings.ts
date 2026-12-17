@@ -1136,9 +1136,9 @@ async termCreateBatch(terms: Term[], generation: number) : Promise<Result<Term[]
     else return { status: "error", error: e  as any };
 }
 },
-async termDelete(id: string) : Promise<Result<null, string>> {
+async termDelete(id: string, generation: number) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_delete", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("term_delete", { id, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1152,9 +1152,9 @@ async termList() : Promise<Result<Term[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async termUpdate(term: Term) : Promise<Result<Term, string>> {
+async termUpdate(term: Term, generation: number) : Promise<Result<Term, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_update", { term }) };
+    return { status: "ok", data: await TAURI_INVOKE("term_update", { term, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

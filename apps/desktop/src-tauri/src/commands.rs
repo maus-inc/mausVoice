@@ -3152,10 +3152,10 @@ pub async fn term_create_batch(
 #[specta::specta]
 pub async fn term_update(
     term: crate::domain::Term,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::update_term(database.pool(), &term)
+    crate::db::term_write_commands::update_term(database.pool(), &term, generation)
         .await
         .map_err(|err| err.to_string())
 }
@@ -3174,10 +3174,10 @@ pub async fn term_list(
 #[specta::specta]
 pub async fn term_delete(
     id: String,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<(), String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::delete_term(database.pool(), &id)
+    crate::db::term_write_commands::delete_term(database.pool(), &id, generation)
         .await
         .map_err(|err| err.to_string())
 }

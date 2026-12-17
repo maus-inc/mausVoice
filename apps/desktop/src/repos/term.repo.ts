@@ -84,17 +84,23 @@ export class LocalTermRepo extends BaseTermRepo {
 
   updateTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term> {
     return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
       const updated = await invoke<LocalTerm>("term_update", {
         term: toLocalTerm(term),
+        generation,
       });
       return fromLocalTerm(updated);
     }, lease);
   }
 
   deleteTerm(termId: string, lease?: LocalDataWriteLease): Promise<void> {
-    return withLocalDataWrite(
-      () => invoke<void>("term_delete", { id: termId }),
-      lease,
-    );
+    return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
+      return invoke<void>("term_delete", { id: termId, generation });
+    }, lease);
   }
 }

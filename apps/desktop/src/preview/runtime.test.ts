@@ -601,7 +601,7 @@ describe("browser preview transport", () => {
       }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual(before);
-    await invokePreviewCommand("term_delete", { id: first.id });
+    await invokePreviewCommand("term_delete", { id: first.id, generation });
     const afterDelete = await invokePreviewCommand("term_list");
     await expect(
       invokePreviewCommand("term_create_batch", {
@@ -646,6 +646,28 @@ describe("browser preview transport", () => {
       generation: fresh,
     });
     expect(await invokePreviewCommand("term_list")).toEqual([term]);
+    await expect(
+      invokePreviewCommand("term_update", {
+        term: { ...term, sourceValue: "stale" },
+        generation,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_delete", { id: term.id, generation }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([term]);
+    const updated = { ...term, sourceValue: "updated" };
+    await expect(
+      invokePreviewCommand("term_update", { term: updated, generation: fresh }),
+    ).resolves.toEqual(updated);
+    await invokePreviewCommand("term_delete", {
+      id: term.id,
+      generation: fresh,
+    });
+    await expect(
+      invokePreviewCommand("term_update", { term: updated, generation: fresh }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([]);
   });
 
   it("persists supported dictionary mutations until the scenario is reset", async () => {
