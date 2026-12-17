@@ -274,3 +274,7 @@ The receiver native qualifications and all outstanding gates above still apply.
 ## Add term mitigation after the original blocker assessment
 
 A local change retains the draft and warns instead of silently closing after an unconfirmed write. It stops later batch items and blocks blind resubmission in the same dialog session. It does **not** provide atomic inserts, durable draft recovery or authoritative reconciliation of an ambiguous commit. Duplicate lines, concurrent edits/deletes, page loss and indefinite pending work remain material risks; the merge blocker remains open. The exact simulated tests and browser limitations are recorded in `overlay-interaction-evidence.md` and `437-overlay-audit-queue.md`.
+
+### Local verification at `6a33e60`
+
+After the pending-selection guard and the standalone settlement-race test, a forced serial Turbo run completed 22/22 uncached tasks, including desktop 504 test files / 5,867 tests passed and 2 files / 54 tests skipped. Repository formatting, 54 locked-skill checks, the Fallow new-only audit (with inherited warnings), and 801 `scripts/ci` tests also passed. The standalone plaintext SQLite experiment passed 16 parent tests and Clippy under the reconstructed offline toolchain; child-only tests are invoked by their parents. These results apply to that local code head, not a hosted PR head, packaged Tauri IPC, SQLCipher, assistive technology, or power-loss testing. They do not resolve the privacy, recovery, clear/fencing, receipt-retention, or uncertain-write blockers above. No merge-readiness conclusion follows.
