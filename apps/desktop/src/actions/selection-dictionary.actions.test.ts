@@ -46,6 +46,69 @@ describe("selection dictionary hotkey", () => {
     expect(mocks.notice).toHaveBeenCalledWith('Added "Quokka" to dictionary');
   });
 
+  it("coalesces simultaneous hotkeys for the same normalized selection", async () => {
+    let finish!: (result: {
+      created: { id: string }[];
+      failed: number;
+    }) => void;
+    const pending = new Promise<{ created: { id: string }[]; failed: number }>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    mocks.create.mockReturnValue(pending);
+    mocks.invoke
+      .mockResolvedValueOnce(" Quokka ")
+      .mockResolvedValueOnce("qUoKkA");
+    const first = addSelectedTextToDictionary(intl);
+    const second = addSelectedTextToDictionary(intl);
+    await vi.waitFor(() => expect(mocks.create).toHaveBeenCalled());
+    // Let both selected-text reads resume before resolving the write.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const callsWhilePending = mocks.create.mock.calls.length;
+    finish({ created: [{ id: "a" }], failed: 0 });
+    await Promise.all([first, second]);
+    expect(callsWhilePending).toBe(1);
+  });
+
+  it("does not serialize different selections behind one pending write", async () => {
+    let finish!: (value: { created: { id: string }[]; failed: number }) => void;
+    const pending = new Promise<{ created: { id: string }[]; failed: number }>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    mocks.create
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ created: [{ id: "b" }], failed: 0 });
+    mocks.invoke
+      .mockResolvedValueOnce("Quokka")
+      .mockResolvedValueOnce("Platypus");
+    const first = addSelectedTextToDictionary(intl);
+    const second = addSelectedTextToDictionary(intl);
+    await second;
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.notice).toHaveBeenCalledWith('Added "Platypus" to dictionary');
+    finish({ created: [{ id: "a" }], failed: 0 });
+    await first;
+  });
+
+  it("releases its in-flight guard when a write rejects", async () => {
+    mocks.create
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce({ created: [{ id: "a" }], failed: 0 });
+    await addSelectedTextToDictionary(intl);
+    // This deliberately characterizes the limitation, not a safe retry: the
+    // state-only duplicate check cannot establish whether the first write won.
+    await addSelectedTextToDictionary(intl);
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.notice).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("may have been added"),
+      expect.anything(),
+    );
+  });
+
   it("warns without inviting a retry when the write response is unconfirmed", async () => {
     mocks.create.mockResolvedValue({ created: [], failed: 1 });
     await addSelectedTextToDictionary(intl);

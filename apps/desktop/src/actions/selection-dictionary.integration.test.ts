@@ -53,3 +53,25 @@ it("warns when a committed selection loses its response, without claiming failur
     { toastType: "error", duration: 8000 },
   );
 });
+
+it("does not start a second repository insert while the same selection is pending", async () => {
+  let complete!: (term: Term) => void;
+  let written!: Term;
+  const pending = new Promise<Term>((resolve) => {
+    complete = resolve;
+  });
+  mocks.create.mockImplementation((term: Term) => {
+    written ??= term;
+    return pending;
+  });
+  const first = addSelectedTextToDictionary(intl);
+  const second = addSelectedTextToDictionary(intl);
+  await vi.waitFor(() => expect(mocks.create).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const count = mocks.create.mock.calls.length;
+  complete(written);
+  await Promise.all([first, second]);
+  expect(count).toBe(1);
+  expect(getAppState().dictionary.termIds).toHaveLength(1);
+  expect(mocks.notice).toHaveBeenCalledOnce();
+});
