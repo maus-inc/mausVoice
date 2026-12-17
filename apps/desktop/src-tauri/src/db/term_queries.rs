@@ -1,4 +1,4 @@
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use crate::domain::Term;
 
@@ -28,22 +28,32 @@ pub async fn insert_terms_atomically(
 ) -> Result<Vec<Term>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     for term in terms {
-        sqlx::query(
-            "INSERT INTO terms (id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .bind(&term.id)
-        .bind(term.created_at)
-        .bind(&term.created_by_user_id)
-        .bind(&term.source_value)
-        .bind(&term.destination_value)
-        .bind(term.is_replacement as i64)
-        .bind(term.is_deleted as i64)
-        .execute(&mut *transaction)
-        .await?;
+        insert_term_in_transaction(&mut transaction, term).await?;
     }
     transaction.commit().await?;
     Ok(terms.to_vec())
+}
+
+// Kept separate so both the batch and its process-termination test use the
+// same INSERT, while only the batch owns the transaction's commit boundary.
+async fn insert_term_in_transaction(
+    transaction: &mut Transaction<'_, Sqlite>,
+    term: &Term,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO terms (id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind(&term.id)
+    .bind(term.created_at)
+    .bind(&term.created_by_user_id)
+    .bind(&term.source_value)
+    .bind(&term.destination_value)
+    .bind(term.is_replacement as i64)
+    .bind(term.is_deleted as i64)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 pub async fn fetch_terms(pool: SqlitePool) -> Result<Vec<Term>, sqlx::Error> {
@@ -255,15 +265,14 @@ mod tests {
         reopened.close().await;
     }
 
-    // Run only in the child launched by `committed_batch_survives_writer_process_kill`.
-    // The parent kills this process after the actual batch helper returns but
-    // before it can report the outcome through any application transport.
+    // Run only in the child launched by the process-termination tests.
     #[tokio::test]
     #[ignore]
-    async fn child_commits_batch_before_termination() {
+    async fn child_batch_before_termination() {
         use std::io::Write;
         let path = std::env::var_os("MAUS_TEST_TERM_BATCH_DB")
             .expect("parent must provide an isolated test database");
+        let mode = std::env::var("MAUS_TEST_TERM_BATCH_MODE").unwrap();
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(path)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
@@ -271,17 +280,41 @@ mod tests {
             .connect_with(options)
             .await
             .unwrap();
-        insert_terms_atomically(pool.clone(), &[term("child-one"), term("child-two")])
-            .await
-            .unwrap();
-        println!("TERM_BATCH_COMMITTED_READY");
-        std::io::stdout().flush().unwrap();
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if mode == "uncommitted" {
+            // Same INSERT helper as the batch, held in an open transaction. The
+            // child is killed after one row but before the transaction commits.
+            let mut transaction = pool.begin().await.unwrap();
+            insert_term_in_transaction(&mut transaction, &term("child-one"))
+                .await
+                .unwrap();
+            println!("TERM_BATCH_CHILD_READY");
+            std::io::stdout().flush().unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            transaction.rollback().await.unwrap();
+        } else if mode == "committed" {
+            insert_terms_atomically(pool.clone(), &[term("child-one"), term("child-two")])
+                .await
+                .unwrap();
+            println!("TERM_BATCH_CHILD_READY");
+            std::io::stdout().flush().unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        } else {
+            panic!("unknown test mode");
+        }
         pool.close().await;
     }
 
     #[tokio::test]
     async fn committed_batch_survives_writer_process_kill() {
+        run_killed_writer("committed", &["child-one", "child-two"]).await;
+    }
+
+    #[tokio::test]
+    async fn uncommitted_batch_is_rolled_back_after_writer_process_kill() {
+        run_killed_writer("uncommitted", &[]).await;
+    }
+
+    async fn run_killed_writer(mode: &str, expected: &[&str]) {
         use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
@@ -323,11 +356,12 @@ mod tests {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "db::term_queries::tests::child_commits_batch_before_termination",
+                "db::term_queries::tests::child_batch_before_termination",
                 "--ignored",
                 "--nocapture",
             ])
             .env("MAUS_TEST_TERM_BATCH_DB", dir.0.join("terms.db"))
+            .env("MAUS_TEST_TERM_BATCH_MODE", mode)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -339,7 +373,7 @@ mod tests {
                 .lines()
                 .map_while(std::result::Result::ok)
             {
-                if line.contains("TERM_BATCH_COMMITTED_READY") {
+                if line.contains("TERM_BATCH_CHILD_READY") {
                     let _ = sender.send(());
                     break;
                 }
@@ -349,7 +383,7 @@ mod tests {
         let killed = child.kill();
         let status = child.wait().unwrap();
         reader.join().unwrap();
-        assert!(ready, "child did not finish the batch");
+        assert!(ready, "child did not reach the chosen transaction point");
         killed.unwrap();
         assert!(!status.success());
 
@@ -361,7 +395,7 @@ mod tests {
         let rows = fetch_terms(reopened.clone()).await.unwrap();
         let mut ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
         ids.sort_unstable();
-        assert_eq!(ids, vec!["child-one", "child-two"]);
+        assert_eq!(ids, expected);
         reopened.close().await;
     }
 
