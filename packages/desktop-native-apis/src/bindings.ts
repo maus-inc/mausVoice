@@ -715,6 +715,86 @@ async remoteSenderPairWithReceiver(args: RemoteSenderPairArgs) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async linkHostStart() : Promise<Result<LinkHostStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_start") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostStop() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_stop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostStatus() : Promise<Result<LinkHostStatus | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkPublishDictationState(commandId: string, state: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_publish_dictation_state", { commandId, state }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostStartPairing(pin: string | null) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_start_pairing", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostCancelPairing() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_cancel_pairing") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostApprovePairing(deviceId: string, approved: boolean) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_approve_pairing", { deviceId, approved }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostListDevices() : Promise<Result<LinkDevice[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_list_devices") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostRenameDevice(deviceId: string, name: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_rename_device", { deviceId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkHostRevokeDevice(deviceId: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_host_revoke_device", { deviceId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async requestAccessibilityPermission() : Promise<Result<PermissionStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("request_accessibility_permission") };
@@ -1540,6 +1620,9 @@ wroteFile: boolean;
  * it picks up the bridge. Always true when `wrote_file` is true.
  */
 restartRequired: boolean }
+export type LinkCapability = "dictation.control" | "dictation.deliver" | "settings.read" | "settings.write" | "history.read" | "history.write" | "chat.manage" | "usage.write" | "dictionary.manage" | "styles.manage" | "agent.control" | "devices.manage" | "sync"
+export type LinkDevice = { deviceId: string; name: string; platform: string; credentialId: string; scopes: LinkCapability[]; pairedAt: string; lastSeenAt: string | null; revokedAt: string | null }
+export type LinkHostStatus = { running: boolean; port: number; addresses: string[]; fingerprintSha256: string; deviceId: string; deviceName: string; pairingPin: string | null; pairingExpiresAt: string | null; connectedDevices: string[]; pairedDevices: LinkDevice[] }
 export type MenuIconVariant = "default" | "update"
 export type MonitorAtCursor = { x: number; y: number; width: number; height: number; visibleX: number; visibleY: number; visibleWidth: number; visibleHeight: number; scaleFactor: number; cursorX: number; cursorY: number }
 export type NativeSetupResult = "success" | "require-restart" | 

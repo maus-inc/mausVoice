@@ -123,6 +123,9 @@ const licenceUrl = `${githubBase}/blob/main/LICENCE`;
 
 const PLATFORM_ORDER = ["macOS", "Windows", "Linux"];
 const groups = groupDownloads(downloads);
+const androidApk = downloads.find(
+  (entry) => entry.platform === "Android" && entry.kind === "apk",
+);
 
 const firstOfKind = (list, kind) => list.find((entry) => entry.kind === kind);
 
@@ -244,6 +247,11 @@ const body = [
         return `| ${platform} | ${archLabel(arch)} | ${packages} |`;
       });
   }),
+  ...(androidApk
+    ? [
+        `| Android | ${archLabel(androidApk.arch)} | ${markdownLink(androidApk.basename, assetUrl(androidApk.basename))} |`,
+      ]
+    : []),
   "",
   ...(PLATFORM_ORDER.some((platform) => !groups.has(platform))
     ? [
@@ -260,6 +268,7 @@ const body = [
   '- **macOS.** The DMG is universal, so it runs natively on Apple Silicon and Intel. Right-click the `.dmg`, choose **Open**, then confirm. The first launch bypasses the "unidentified developer" warning.',
   "- **Windows.** Pick the installer that matches your processor. Settings → System → About shows **ARM-based** or **x64**. SmartScreen may warn about an unknown publisher. Click **More info → Run anyway**.",
   "- **Linux.** The `.deb` installs with `sudo dpkg -i <file>.deb` and `sudo apt-get install -f`. The `.rpm` installs with `sudo dnf install <file>.rpm` or `sudo zypper install <file>.rpm`. The AppImage runs after `chmod +x <file>.AppImage`.",
+  "- **Android.** Allow installs from your file manager, open the APK, then follow the in-app permission steps. The Android app keeps your existing keyboard and does not ask to become the default input method.",
   "",
   "> An ARM64 package only runs on ARM64 systems, and an x64 package only on x64 systems. Check `uname -m` on Linux (`x86_64` or `aarch64`) before choosing.",
   "",

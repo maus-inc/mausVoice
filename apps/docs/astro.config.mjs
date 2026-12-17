@@ -18,6 +18,7 @@ const sidebar = [
   ["Using mausVoice", "using-mausvoice"],
   ["Visual guides", "guides"],
   ["Configuration", "configuration"],
+  ["Android companion", "mobile"],
   ["Providers", "providers"],
   ["Privacy & security", "privacy-security"],
   ["Troubleshooting", "troubleshooting"],

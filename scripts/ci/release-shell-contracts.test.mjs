@@ -2165,6 +2165,11 @@ describe("release workflow shell contracts", () => {
       /publish:[\s\S]*?environment:\s*release/,
       "publish job must require 'environment: release'",
     );
+    assert.match(
+      release,
+      /build-android:[\s\S]*?environment:\s*release/,
+      "Android build job must require 'environment: release'",
+    );
   });
 
   it("enforces ref guard rejecting refs other than refs/heads/main", () => {
@@ -2317,8 +2322,10 @@ describe("trusted policy ref", () => {
     );
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(
-      (scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) || [])
-        .length,
+      (
+        scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) ||
+        []
+      ).length,
       4,
       "the checkout and all four policy readers must share one resolved ref",
     );

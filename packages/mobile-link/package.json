@@ -1,0 +1,44 @@
+{
+  "name": "@maus-inc/mobile-link",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Versioned mausVoice Link v2 protocol contracts, canonical codec and sync merge rules",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "test": "vitest run",
+    "gen:vectors": "node --experimental-transform-types scripts/gen-vectors.mjs",
+    "check-types": "tsc --noEmit",
+    "lint": "prettier --check src && oxlint src"
+  },
+  "files": [
+    "dist",
+    "protocol"
+  ],
+  "devDependencies": {
+    "@maus-inc/typescript-config": "workspace:*",
+    "oxlint": "^1.78.0",
+    "typescript": "5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "default": "./dist/index.js"
+      }
+    }
+  }
+}

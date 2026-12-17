@@ -14,13 +14,23 @@ const ARCH_LABELS = new Map([
   ["universal", "Universal (Apple Silicon + Intel)"],
   ["i686", "32-bit x86"],
   ["armv7", "ARMv7"],
+  ["any", "All devices"],
 ]);
 
 const ARCH_ORDER = ["universal", "x86_64", "aarch64", "i686", "armv7"];
 
 // Within one architecture, list the manual installers before the portable
 // bundle, so a reader sees the native package first.
-const KIND_ORDER = ["dmg", "installer", "msi", "deb", "rpm", "appimage", "app"];
+const KIND_ORDER = [
+  "dmg",
+  "installer",
+  "msi",
+  "deb",
+  "rpm",
+  "appimage",
+  "app",
+  "apk",
+];
 
 export const archRank = (arch) => {
   const index = ARCH_ORDER.indexOf(arch);
@@ -125,6 +135,13 @@ export function classify(fileName) {
     return { platform: "Linux", kind: "deb", label: "Linux DEB (.deb)", arch };
   if (lower.endsWith(".rpm"))
     return { platform: "Linux", kind: "rpm", label: "Linux RPM (.rpm)", arch };
+  if (lower.endsWith(".apk"))
+    return {
+      platform: "Android",
+      kind: "apk",
+      label: "Android APK (.apk)",
+      arch: "any",
+    };
   return null;
 }
 

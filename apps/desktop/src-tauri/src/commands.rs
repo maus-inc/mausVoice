@@ -292,7 +292,7 @@ impl Drop for TypingSession {
 
 /// User-data tables wiped by `clear_local_data`. Extend this list when
 /// adding a table that stores user content — a missed table is a privacy leak.
-const USER_DATA_TABLES_TO_CLEAR: [&str; 15] = [
+const USER_DATA_TABLES_TO_CLEAR: [&str; 23] = [
     "daily_word_activity_events",
     "daily_word_activity",
     "chat_messages",
@@ -314,6 +314,21 @@ const USER_DATA_TABLES_TO_CLEAR: [&str; 15] = [
     // dialog promises to delete preferences, so leaving it behind would put the
     // pill back where the user had it before the wipe.
     "pill_position",
+    // The phone link stores paired devices, credentials, synced content,
+    // delivery receipts and local host settings. The clear dialog promises to
+    // delete paired devices and preferences, so all of it goes.
+    "link_devices",
+    "link_host_identity",
+    "link_sync_records",
+    "link_delivery_receipts",
+    "link_settings",
+    // Projections of phone content. They hold provider endpoints and desktop
+    // app names, so a wipe must remove them with the rest of the link data.
+    "link_provider_profiles",
+    "link_targets",
+    // One-row guard set while a Link projection writes. A wipe must clear a
+    // stale flag or desktop capture stays suppressed after the reset.
+    "link_sync_suppress",
 ];
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
@@ -2714,6 +2729,181 @@ pub async fn remote_sender_deliver_final_text(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn link_host_start(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<crate::system::link::LinkHostStatus, String> {
+    let mut guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        return Ok(handle.status.read().await.clone());
+    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Failed to resolve app data directory: {error}"))?
+        .join("link");
+    let config = crate::system::link::HostConfig::new(data_dir);
+    let store = crate::system::link::LinkStore::new(database.pool());
+    if let Err(error) = store.backfill_all().await {
+        log::warn!("Could not export existing data for Link sync: {error}");
+    }
+    if let Err(error) = store.backfill_terms().await {
+        log::warn!("Could not export existing terms for Link sync: {error}");
+    }
+    let handle = crate::system::link::start(
+        config,
+        store,
+        crate::system::link::EventSink::App(app.clone()),
+        crate::system::link::TextSink::App(app.clone()),
+        crate::system::link::DictationSink::App(app),
+    )
+    .await?;
+    let status = handle.status.read().await.clone();
+    *guard = Some(handle);
+    Ok(status)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_stop(state: State<'_, crate::state::LinkHostState>) -> Result<(), String> {
+    let handle = state.inner.lock().await.take();
+    if let Some(handle) = handle {
+        handle.stop().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_status(
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<Option<crate::system::link::LinkHostStatus>, String> {
+    let guard = state.inner.lock().await;
+    match guard.as_ref() {
+        Some(handle) => Ok(Some(handle.status.read().await.clone())),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_publish_dictation_state(
+    command_id: String,
+    state: String,
+    link_state: State<'_, crate::state::LinkHostState>,
+) -> Result<(), String> {
+    let state = match state.as_str() {
+        "pending" => "pending",
+        "recording" => "recording",
+        "transcribing" => "transcribing",
+        "post_processing" => "post_processing",
+        "inserting" => "inserting",
+        "done" => "done",
+        "cancelled" => "cancelled",
+        "error" => "error",
+        other => return Err(format!("Unknown desktop dictation state: {other}")),
+    };
+    let guard = link_state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "The Link host is not running".to_string())?;
+    handle.publish_dictation_state(&command_id, state).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_start_pairing(
+    pin: Option<String>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<String, String> {
+    let guard = state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "Start the Link host before pairing".to_string())?;
+    if let Some(pin) = pin.as_deref() {
+        if pin.len() != 6 || !pin.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("The pairing PIN must be six digits".to_string());
+        }
+    }
+    Ok(handle.start_pairing(pin).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_cancel_pairing(
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<(), String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        handle.cancel_pairing().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_approve_pairing(
+    device_id: String,
+    approved: bool,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "The Link host is not running".to_string())?;
+    Ok(handle.approve_pairing(&device_id, approved).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_list_devices(
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<Vec<crate::system::link::LinkDevice>, String> {
+    crate::system::link::LinkStore::new(database.pool())
+        .list_devices()
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_rename_device(
+    device_id: String,
+    name: String,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        let renamed = handle.store.rename_device(&device_id, &name).await?;
+        if renamed {
+            handle.refresh_devices().await?;
+        }
+        return Ok(renamed);
+    }
+    crate::system::link::LinkStore::new(database.pool())
+        .rename_device(&device_id, &name)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_revoke_device(
+    device_id: String,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        return handle.revoke(&device_id).await;
+    }
+    crate::system::link::LinkStore::new(database.pool())
+        .revoke_device(&device_id)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn remote_sender_pair_with_receiver(
     args: RemoteSenderPairArgs,
     database: State<'_, crate::state::OptionKeyDatabase>,
@@ -3121,9 +3311,11 @@ pub async fn term_create(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::insert_term(database.pool(), &term)
+    let saved = crate::db::term_queries::insert_term(database.pool(), &term)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    capture_term_for_link(database.pool(), &saved, false).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -3133,9 +3325,19 @@ pub async fn term_update(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::update_term(database.pool(), &term)
+    let previous = crate::db::term_queries::fetch_term(database.pool(), &term.id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    let saved = crate::db::term_queries::update_term(database.pool(), &term)
+        .await
+        .map_err(|err| err.to_string())?;
+    if let Some(previous) = previous {
+        if previous.is_replacement != saved.is_replacement {
+            capture_term_for_link(database.pool(), &previous, true).await;
+        }
+    }
+    capture_term_for_link(database.pool(), &saved, false).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -3155,9 +3357,25 @@ pub async fn term_delete(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<(), String> {
     let _write_guard = acquire_local_data_write_guard().await?;
+    let existing = crate::db::term_queries::fetch_term(database.pool(), &id)
+        .await
+        .map_err(|err| err.to_string())?;
     crate::db::term_queries::delete_term(database.pool(), &id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    if let Some(term) = existing {
+        capture_term_for_link(database.pool(), &term, true).await;
+    }
+    Ok(())
+}
+
+async fn capture_term_for_link(pool: sqlx::SqlitePool, term: &crate::domain::Term, deleted: bool) {
+    if let Err(error) = crate::system::link::LinkStore::new(pool)
+        .capture_term_change(term, deleted)
+        .await
+    {
+        log::warn!("Could not record the term for Link sync: {error}");
+    }
 }
 
 #[tauri::command]

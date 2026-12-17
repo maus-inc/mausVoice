@@ -16,7 +16,8 @@
     "gen:bindings": "pnpm --filter @maus-inc/desktop-native-apis gen:bindings",
     "fallow:audit": "fallow audit --gate new-only --skip architecture",
     "fallow:health": "fallow --format json --quiet",
-    "test:fallow": "node --test scripts/ci/fallow.test.mjs"
+    "test:fallow": "node --test scripts/ci/fallow.test.mjs",
+    "android:visual": "node scripts/android/visual-harness.mjs"
   },
   "devDependencies": {
     "fallow": "3.38.1",

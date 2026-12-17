@@ -74,6 +74,8 @@ on:
       - "scripts/ci/package-exports.test.mjs"
       - "scripts/ci/validate-release-inputs.test.mjs"
       - "scripts/ci/validate-release-inputs.mjs"
+      - "scripts/ci/validate-android-signing.test.mjs"
+      - "scripts/ci/validate-android-signing.mjs"
       - "scripts/ci/render-cask.test.mjs"
       - "scripts/ci/render-cask.mjs"
       - "scripts/ci/publish-cask.test.mjs"
@@ -168,6 +170,8 @@ on:
       - "scripts/ci/package-exports.test.mjs"
       - "scripts/ci/validate-release-inputs.test.mjs"
       - "scripts/ci/validate-release-inputs.mjs"
+      - "scripts/ci/validate-android-signing.test.mjs"
+      - "scripts/ci/validate-android-signing.mjs"
       - "scripts/ci/render-cask.test.mjs"
       - "scripts/ci/render-cask.mjs"
       - "scripts/ci/publish-cask.test.mjs"
@@ -481,6 +485,7 @@ jobs:
         # that installs pnpm.
         run: |
           node --test scripts/ci/validate-release-inputs.test.mjs
+          node --test scripts/ci/validate-android-signing.test.mjs
           node --test scripts/ci/render-cask.test.mjs
           node --test scripts/ci/publish-cask.test.mjs
           node --test scripts/ci/release-cask-workflow.test.mjs

@@ -63,7 +63,7 @@ describe("release signing isolation", () => {
 
   it("publishes only after verifying the artifacts are unchanged", () => {
     const publish = job("publish");
-    assert.match(publish, /needs: \[validate, build, sign\]/);
+    assert.match(publish, /needs: \[validate, build, build-android, sign\]/);
     assert.match(publish, /Verify artifacts are unchanged since signing/);
     assert.match(publish, /mausvoice-signatures/);
   });
