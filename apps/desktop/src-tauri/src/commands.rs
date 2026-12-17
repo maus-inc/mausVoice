@@ -13272,7 +13272,7 @@ pub async fn voice_activation_start(
             &args.model,
             &args.language,
         )?;
-        let _lease = capture_lease();
+        let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
         // Whether this attempt opened the stream, so a later failure does not close
         // a hold that "Keep microphone ready" already owned.
         let was_ready = warm.is_ready();
@@ -13360,7 +13360,7 @@ pub async fn voice_activation_stop(
     // cross the boundary.
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<crate::voice_activation::service::VoiceActivationState>();
-        let _lease = capture_lease();
+        let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
         // Bump first so an in-flight start fails its replace_if_current check.
         service.bump_generation();
         warm.set_audio_tap(None);
@@ -13428,20 +13428,6 @@ pub struct VoiceActivationTestResult {
 /// clip mid-capture.
 static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Acquire the capture lease even after a panic poisoned it. The mutex guards
-/// access to the microphone, not data, so a previous panic must not disable
-/// stop and clip capture permanently. Recovery also clears the poison flag so
-/// later holders do not inherit it.
-fn capture_lease() -> std::sync::MutexGuard<'static, ()> {
-    match CAPTURE_LEASE.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => {
-            CAPTURE_LEASE.clear_poison();
-            poisoned.into_inner()
-        }
-    }
-}
-
 /// A clip tap keeps only audio captured with no recording subscribed. A
 /// recording that starts during the clip owns the microphone, so its blocks are
 /// dropped and the clip cannot retain dictation audio.
@@ -13463,7 +13449,7 @@ fn capture_clip(
     warm: &dyn crate::platform::WarmCapture,
     duration: Duration,
 ) -> Result<Vec<f32>, String> {
-    let _lease = capture_lease();
+    let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
     // Refuse a clip that races a local-data clear. The clear closes the warm
     // stream and bumps the generation; a clip that slipped past that drain must
     // not reopen the microphone mid-wipe.

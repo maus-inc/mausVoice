@@ -14,6 +14,21 @@
 //! The engine adapter and the Tauri commands live beside these and only call
 //! into them.
 
+/// Locks a mutex even after a panic poisoned it.
+///
+/// These mutexes guard access to the microphone and to lifecycle state shared
+/// with the audio callback, not user data, so a panic in one holder must not
+/// make every later status, start, stop or clip call panic too.
+pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            mutex.clear_poison();
+            poisoned.into_inner()
+        }
+    }
+}
+
 pub mod boundary;
 pub mod client;
 pub mod phrase;

@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use crate::platform::AudioTap;
 use crate::voice_activation::boundary::{keep_before, KEEP_ALL};
 use crate::voice_activation::client::{VoiceActivationClient, VoiceActivationSegment};
+use crate::voice_activation::lock_or_recover;
 use crate::voice_activation::phrase::{
     normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens, Sensitivity,
 };
@@ -178,7 +179,7 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     pub fn state(&self) -> VaState {
-        *self.state.lock().unwrap()
+        *lock_or_recover(&self.state)
     }
 
     /// Ask the worker to release a wake the renderer rejected. It returns to
@@ -203,8 +204,8 @@ impl WorkerHandle {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        self.retired.lock().unwrap().take().unwrap_or_else(|| {
-            let state = *self.state.lock().unwrap();
+        lock_or_recover(&self.retired).take().unwrap_or_else(|| {
+            let state = *lock_or_recover(&self.state);
             RetiredWorker {
                 state,
                 owns_take: state.owns_take(),
@@ -815,7 +816,7 @@ impl Worker {
         // Capture the ownership before `Disable` resets the machine, so a
         // disable during a take reports the take it owned and the caller still
         // closes it.
-        *self.retired.lock().unwrap() = Some(self.machine.snapshot());
+        *lock_or_recover(&self.retired) = Some(self.machine.snapshot());
         self.publish(VaEvent::Disable);
     }
 }

@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::voice_activation::lock_or_recover;
 use crate::voice_activation::state::RetiredWorker;
 use crate::voice_activation::worker::WorkerHandle;
 
@@ -33,7 +34,7 @@ impl VoiceActivationState {
         generation: u64,
         install_tap: F,
     ) -> ReplaceOutcome {
-        let mut guard = self.worker.lock().unwrap();
+        let mut guard = lock_or_recover(&self.worker);
         if self.generation.load(Ordering::SeqCst) != generation {
             drop(guard);
             worker.stop();
@@ -65,12 +66,12 @@ impl VoiceActivationState {
     /// decide whether a take still needs closing after the join. `None` means no
     /// worker was running.
     pub fn stop(&self) -> Option<RetiredWorker> {
-        let worker = self.worker.lock().unwrap().take();
+        let worker = lock_or_recover(&self.worker).take();
         worker.map(|worker| worker.stop())
     }
 
     pub fn decline(&self) -> bool {
-        let guard = self.worker.lock().unwrap();
+        let guard = lock_or_recover(&self.worker);
         match guard.as_ref() {
             Some(worker) => {
                 worker.decline();
@@ -81,7 +82,7 @@ impl VoiceActivationState {
     }
 
     pub fn status(&self) -> String {
-        self.worker.lock().unwrap().as_ref().map_or_else(
+        lock_or_recover(&self.worker).as_ref().map_or_else(
             || "Disabled".to_owned(),
             |worker| format!("{:?}", worker.state()),
         )
