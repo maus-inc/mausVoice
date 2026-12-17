@@ -3284,6 +3284,9 @@ pub async fn api_key_create(
     api_key: ApiKeyCreateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        api_key.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let ApiKeyCreateRequest {
         id,
@@ -3294,6 +3297,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     } = api_key;
 
     let protected = protect_api_key(&key);
@@ -3315,12 +3319,13 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     };
 
-    crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
+    let created = crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
         .await
-        .map(api_key_to_view)
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(api_key_to_view(created))
 }
 
 #[tauri::command]
@@ -3343,7 +3348,8 @@ pub async fn api_key_delete(
     let _write_guard = acquire_local_data_write_guard().await?;
     crate::db::api_key_queries::delete_api_key(database.pool(), &id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -3352,6 +3358,9 @@ pub async fn api_key_update(
     request: crate::domain::ApiKeyUpdateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    crate::domain::validate_custom_streaming_config_size(
+        request.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {
@@ -3618,6 +3627,10 @@ pub async fn clear_local_data(
     let native_clear_guard = crate::db::local_data_write_gate::begin_local_data_clear()
         .await
         .map_err(|err| err.to_string())?;
+    // Revoke session-only external destinations and close every native WebSocket
+    // before the local-data wipe proceeds. The connection plugin rejects any
+    // subsequent send on a connection whose authorization was cleared.
+    tauri_plugin_websocket::clear_session_authorizations(&app).await;
     // Read the database pool only after acquiring the write gate so an active
     // Voquill migration retry cannot swap out and close the captured pool
     // before the clear query executes. If a prior failed migration retry left

@@ -1,7 +1,10 @@
 import type { RefObject } from "react";
 import { getLogger } from "../../utils/log.utils";
 import { startLiveProviderSession } from "../../sessions/provider-startup.utils";
-import type { TranscriptionSession } from "../../types/transcription-session.types";
+import type {
+  RecordingSessionOptions,
+  TranscriptionSession,
+} from "../../types/transcription-session.types";
 import type { TranscriptionSessionKind } from "../../sessions";
 
 export type PendingProviderStartup = {
@@ -13,6 +16,7 @@ export type LiveProviderStartContext = {
   operationId: number;
   session: TranscriptionSession;
   sampleRate: number;
+  recordingOptions?: RecordingSessionOptions;
   controller: AbortController;
   isCurrentStart: () => boolean;
   cleanupStartedSession: () => void;
@@ -35,6 +39,7 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
     operationId,
     session,
     sampleRate,
+    recordingOptions,
     controller,
     isCurrentStart,
     cleanupStartedSession,
@@ -49,7 +54,12 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
 
   return (async () => {
     try {
-      await startLiveProviderSession({ session, sampleRate, controller });
+      await startLiveProviderSession({
+        session,
+        sampleRate,
+        controller,
+        options: recordingOptions,
+      });
       if (!isCurrentStart()) {
         cleanupStartedSession();
         return;

@@ -76,6 +76,51 @@ describe("gladiaTranscribeAudio", () => {
     expect(mocks.uploadFile).not.toHaveBeenCalled();
   });
 
+  it("does not create a transcription job when cancelled during upload", async () => {
+    const { gladiaTranscribeAudio, mocks } = await importWithSdkMock();
+    let finishUpload!: (value: unknown) => void;
+    mocks.uploadFile.mockReturnValue(
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      }),
+    );
+    const controller = new AbortController();
+    const request = gladiaTranscribeAudio({
+      apiKey: "key",
+      blob: new ArrayBuffer(16),
+      language: "auto",
+      signal: controller.signal,
+    });
+
+    await vi.waitFor(() => expect(mocks.uploadFile).toHaveBeenCalledOnce());
+    controller.abort(new Error("Take cancelled"));
+    finishUpload({ audio_url: "https://api.gladia.io/audio/test" });
+
+    await expect(request).rejects.toThrow("Take cancelled");
+    expect(mocks.createUntyped).not.toHaveBeenCalled();
+    expect(mocks.pollJob).not.toHaveBeenCalled();
+  });
+
+  it("deletes a created job instead of polling after cancellation", async () => {
+    const { gladiaTranscribeAudio, mocks } = await importWithSdkMock();
+    const controller = new AbortController();
+    mocks.createUntyped.mockImplementation(async () => {
+      controller.abort(new Error("Take cancelled"));
+      return { id: "job-1" };
+    });
+
+    await expect(
+      gladiaTranscribeAudio({
+        apiKey: "key",
+        blob: new ArrayBuffer(16),
+        language: "auto",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("Take cancelled");
+    expect(mocks.pollJob).not.toHaveBeenCalled();
+    expect(mocks.deleteJob).toHaveBeenCalledWith("job-1");
+  });
+
   it("uploads, creates, polls, maps customization, and deletes", async () => {
     const { gladiaTranscribeAudio, mocks } = await importWithSdkMock();
 

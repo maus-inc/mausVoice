@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@maus-inc/voice-ai", () => ({
+vi.mock("@maus-inc/voice-ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@maus-inc/voice-ai")>()),
   convertFloat32ToPCM16: (samples: Float32Array) =>
     new Int16Array(samples.length).buffer,
   createGladiaStreamingSession: (options: {
@@ -29,6 +30,10 @@ vi.mock("@maus-inc/voice-ai", () => ({
     model === "solaria-1" ? model : "solaria-1",
 }));
 
+vi.mock("../actions/transcribe.actions", () => ({
+  transcribeAudio: vi.fn(),
+}));
+
 vi.mock("../store", () => ({
   getAppState: () => ({}),
 }));
@@ -40,6 +45,7 @@ vi.mock("../utils/user.utils", () => ({
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => ({
     error: vi.fn(),
+    info: vi.fn(),
     verbose: vi.fn(),
     warning: mocks.warning,
   }),
@@ -50,6 +56,7 @@ vi.mock("../utils/prompt.utils", () => ({
 }));
 
 import { GladiaTranscriptionSession } from "./gladia-transcription-session";
+import { transcribeAudio } from "../actions/transcribe.actions";
 
 beforeEach(() => {
   mocks.sessionOptions = null;
@@ -58,6 +65,7 @@ beforeEach(() => {
   mocks.cleanup.mockClear();
   mocks.warning.mockClear();
   mocks.getWarnings.mockClear();
+  vi.mocked(transcribeAudio).mockReset();
   mocks.createSession.mockReset().mockReturnValue({
     sendAudio: mocks.sendAudio,
     finalize: mocks.finalize,
@@ -90,6 +98,42 @@ describe("GladiaTranscriptionSession", () => {
 
     mocks.sessionOptions?.onFinalSegment?.("committed");
     expect(onSegment).toHaveBeenCalledWith("committed");
+  });
+
+  it("finalizes a startup batch fallback from the captured waveform", async () => {
+    mocks.createSession.mockImplementationOnce(() => {
+      throw new Error("Connect startup failed");
+    });
+    vi.mocked(transcribeAudio).mockResolvedValue({
+      rawTranscript: "recovered from stop audio",
+      metadata: {},
+      warnings: [],
+    } as never);
+    const session = new GladiaTranscriptionSession("key", "solaria-1");
+    const options = {
+      transcriptionPrefsSnapshot: {
+        mode: "api" as const,
+        provider: "gladia" as const,
+        apiKeyId: "gladia-key",
+        apiKeyValue: "key",
+        transcriptionModel: "solaria-1",
+        warnings: [],
+      },
+    };
+    await session.onRecordingStart(16_000, undefined, options);
+
+    expect(session.usesCapturedAudioForFinalize).toBe(true);
+    const audio = {
+      samples: new Float32Array(16_000).fill(0.2),
+      sampleRate: 16_000,
+    };
+    await expect(session.finalize(audio, options)).resolves.toMatchObject({
+      rawTranscript: "recovered from stop audio",
+    });
+    expect(transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ samples: audio.samples, sampleRate: 16_000 }),
+    );
+    expect(session.usesCapturedAudioForFinalize).toBe(false);
   });
 
   it("returns the provider result and exposes a pause-safe 179-minute cap", async () => {
@@ -152,6 +196,87 @@ describe("GladiaTranscriptionSession", () => {
     expect(mocks.sendAudio).toHaveBeenCalledOnce();
     expect(mocks.finalize).toHaveBeenCalledOnce();
     expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to Gladia batch transcription when Connect setup fails", async () => {
+    mocks.createSession.mockImplementationOnce(() => {
+      throw new Error("connect setup failed");
+    });
+    vi.mocked(transcribeAudio).mockResolvedValueOnce({
+      rawTranscript: "Recovered with batch.",
+      sanitizedTranscript: "Recovered with batch.",
+      warnings: [],
+      metadata: {},
+    });
+    const session = new GladiaTranscriptionSession("key", "solaria-1");
+    const options = {
+      dictationLanguage: "fr-FR",
+      transcriptionPrefsSnapshot: {
+        mode: "api" as const,
+        provider: "gladia" as const,
+        apiKeyId: "gladia-key",
+        apiKeyValue: "key",
+        transcriptionModel: "solaria-1",
+        warnings: [],
+      },
+    };
+    await session.onRecordingStart(16_000, undefined, options);
+
+    expect(session.supportsStreaming()).toBe(false);
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25), 0);
+    const result = await session.finalize(
+      { samples: new Float32Array(1_600).fill(0.25), sampleRate: 16_000 },
+      options,
+    );
+
+    expect(transcribeAudio).toHaveBeenCalled();
+    expect(result.rawTranscript).toBe("Recovered with batch.");
+    expect(result.warnings).toContain(
+      "Gladia Connect streaming could not start, so this recording used its batch transcription route.",
+    );
+    expect(transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ dictationLanguage: "fr-FR" }),
+    );
+  });
+
+  it("recovers an empty unconfirmed Connect result with the captured Gladia batch route", async () => {
+    mocks.finalize.mockResolvedValueOnce("");
+    vi.mocked(transcribeAudio).mockResolvedValueOnce({
+      rawTranscript: "Recovered complete transcript.",
+      sanitizedTranscript: "Recovered complete transcript.",
+      warnings: [],
+      metadata: {},
+    });
+    const prefs = {
+      mode: "api" as const,
+      provider: "gladia" as const,
+      apiKeyId: "take-gladia-key",
+      apiKeyValue: "gladia-take-secret",
+      transcriptionModel: "solaria-1",
+      warnings: [],
+    };
+    const session = new GladiaTranscriptionSession(
+      "gladia-take-secret",
+      "solaria-1",
+    );
+    const options = { transcriptionPrefsSnapshot: prefs };
+    const startup = session.onRecordingStart(16_000, undefined, options);
+    await vi.waitFor(() => expect(mocks.sessionOptions).not.toBeNull());
+    mocks.sessionOptions?.onReady?.();
+    await startup;
+
+    const result = await session.finalize({
+      samples: new Float32Array(1_600).fill(0.2),
+      sampleRate: 16_000,
+    });
+
+    expect(result.rawTranscript).toBe("Recovered complete transcript.");
+    expect(result.warnings).toContain(
+      "Gladia Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
+    );
+    expect(transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ transcriptionPrefsSnapshot: prefs }),
+    );
   });
 
   it("unblocks startup and contains SDK cleanup errors", async () => {

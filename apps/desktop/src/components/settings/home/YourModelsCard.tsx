@@ -114,6 +114,35 @@ const attentionSummaryOf = (
   };
 };
 
+const inactiveApiSummary = (copy: SummaryCopy): ModelSummary => ({
+  model: copy.notConfigured,
+  location: null,
+  tone: "inactive",
+});
+
+const configuredApiSummary = (
+  key: SettingsApiKey,
+  context: ApiKeyListContext,
+  copy: SummaryCopy,
+): ModelSummary => {
+  const name = getProviderDisplayName(key.provider, context);
+  if (!name) return inactiveApiSummary(copy);
+  return {
+    model: name,
+    location: locationWord(
+      getProviderLocation(
+        key.provider,
+        context === "transcription"
+          ? (key.customStreamingConfig?.endpointUrl ?? key.baseUrl)
+          : key.baseUrl,
+      ),
+      copy,
+    ),
+    tone: "active",
+    provider: hasProviderLogo(key.provider) ? key.provider : undefined,
+  };
+};
+
 const apiSummaryOf = (
   key: SettingsApiKey | null,
   context: ApiKeyListContext,
@@ -124,27 +153,12 @@ const apiSummaryOf = (
     return attentionSummaryOf(key, context, copy.reenterKey);
   }
   // Aligns Overview with `AiModelsSettingsPage`: invalid key formats and
-  // missing required fields (e.g. blank Azure region or custom endpoint) report
-  // "Needs attention" instead of collapsing into "Not configured".
+  // missing required fields report "Needs attention" rather than "Not configured".
   if (key && apiKeyNeedsAttention(key)) {
     return attentionSummaryOf(key, context, copy.needsAttention);
   }
-  if (!key || !dispatches) {
-    return { model: copy.notConfigured, location: null, tone: "inactive" };
-  }
-  const name = getProviderDisplayName(key.provider, context);
-  if (!name) {
-    return { model: copy.notConfigured, location: null, tone: "inactive" };
-  }
-  return {
-    model: name,
-    location: locationWord(
-      getProviderLocation(key.provider, key.baseUrl),
-      copy,
-    ),
-    tone: "active",
-    provider: hasProviderLogo(key.provider) ? key.provider : undefined,
-  };
+  if (!key || !dispatches) return inactiveApiSummary(copy);
+  return configuredApiSummary(key, context, copy);
 };
 
 type LocalTranscriptionStatus = {

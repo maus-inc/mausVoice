@@ -21,10 +21,19 @@ import {
   OpenAICompatibleModelProviderRepo,
   OpenAIModelProviderRepo,
   OpenRouterModelProviderRepo,
+  SonioxModelProviderRepo,
   XaiModelProviderRepo,
 } from "./model-provider.repo";
 
 describe("provider model discovery", () => {
+  it("exposes Soniox realtime transcription without generative models", async () => {
+    const repo = new SonioxModelProviderRepo();
+    expect(repo.supportsGenerativeTextModels).toBe(false);
+    expect(repo.supportsTranscriptionModels).toBe(true);
+    await expect(repo.getGenerativeTextModels()).resolves.toEqual([]);
+    await expect(repo.getTranscriptionModels()).resolves.toEqual(["stt-rt-v6"]);
+  });
+
   beforeEach(() => {
     invokeMock.mockReset();
     loggerVerboseMock.mockReset();
@@ -146,7 +155,11 @@ describe("provider model discovery", () => {
     ).resolves.toEqual(["gemini-3.8-flash"]);
     await expect(
       repo.getTranscriptionModels({ apiKey: "gemini-key" }),
-    ).resolves.toEqual(["gemini-3.5-transcribe", "gemini-3.8-flash"]);
+    ).resolves.toEqual([
+      "gemini-3.5-transcribe",
+      "gemini-3.5-transcribe-live",
+      "gemini-3.8-flash",
+    ]);
   });
 
   it("follows Gemini model catalog page tokens", async () => {
@@ -247,7 +260,7 @@ describe("provider model discovery", () => {
     ).resolves.toEqual(["gpt-5.7-luna"]);
     await expect(
       repo.getTranscriptionModels({ apiKey: "openai-key" }),
-    ).resolves.toEqual(["whisper-1"]);
+    ).resolves.toEqual(["gpt-live-transcribe", "whisper-1"]);
   });
 
   it("loads OpenRouter's STT-only catalog for its transcription picker", async () => {

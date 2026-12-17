@@ -17,8 +17,8 @@ pub mod transcription;
 pub mod user;
 
 pub use api_key::{
-    ApiKey, ApiKeyCreateRequest, ApiKeyCredentialIssue, ApiKeyCredentialStatus,
-    ApiKeyUpdateRequest, ApiKeyView,
+    validate_custom_streaming_config_size, ApiKey, ApiKeyCreateRequest, ApiKeyCredentialIssue,
+    ApiKeyCredentialStatus, ApiKeyUpdateRequest, ApiKeyView,
 };
 pub use app_target::{AppTarget, EVT_REGISTER_CURRENT_APP};
 pub use chat_message::ChatMessage;

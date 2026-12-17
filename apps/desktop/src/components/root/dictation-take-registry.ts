@@ -19,6 +19,8 @@
 export type CancellableDictationTake = {
   /** Set by the registry; the take's finalize path checks it before delivering. */
   cancelled: boolean;
+  /** Close any streaming callback lease as soon as this take is cancelled. */
+  onCancel?: () => void;
   /** Aborts the provider request or the local inference behind the finalize. */
   session: { cancel?: () => void };
   /** This take's place in the delivery order. */
@@ -124,6 +126,11 @@ export const createDictationTakeRegistry = <
       // work it did not touch.
       if (take.cancelled) continue;
       take.cancelled = true;
+      try {
+        take.onCancel?.();
+      } catch (error) {
+        reportCancelError(onCancelError, error);
+      }
       try {
         take.session.cancel?.();
       } catch (error) {

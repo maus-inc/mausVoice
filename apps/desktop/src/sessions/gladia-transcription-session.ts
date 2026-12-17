@@ -5,7 +5,9 @@ import {
   normalizeGladiaModel,
 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
+import { supportsBatchTranscription } from "../repos/transcription-capabilities";
 import type {
+  RecordingSessionOptions,
   StopRecordingResponse,
   TranscriptionSession,
   TranscriptionSessionResult,
@@ -26,13 +28,30 @@ import {
   finalizeStreamingSession,
   sessionMissingResult,
 } from "../utils/streaming-session.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
+import {
+  batchRecoveryFailedWarning,
+  batchRecoveryTimedOutWarning,
+  realtimeBatchRecoveryAttemptWarning,
+  streamingStartupBatchFallbackWarning,
+} from "./finalization-contract";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
 
 const GLADIA_SAFE_LIVE_LIMIT_MS = 179 * 60 * 1000;
 const STARTUP_BUFFER_SECONDS = 30;
 const FINAL_READY_WAIT_MS = 10_000;
 const MAX_SESSION_WARNINGS = 50;
+const shouldSkipLiveStartup = (
+  expectedGeneration: number,
+  currentGeneration: number,
+  hasBatchFallback: boolean,
+): boolean => expectedGeneration !== currentGeneration || hasBatchFallback;
+
+const throwIfStartupAborted = (signal: AbortSignal | undefined): void => {
+  if (signal?.aborted) throw getStartupAbortReason(signal);
+};
 const SESSION_WARNING_LIMIT_MESSAGE =
   "Additional Gladia audio-session warnings were omitted.";
 
@@ -51,6 +70,9 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private streamReady = false;
   private readyPromise: Promise<void> | null = null;
   private readyResolve: (() => void) | null = null;
+  private batchFallback: BatchTranscriptionSession | null = null;
+  private recoverySession: BatchTranscriptionSession | null = null;
+  private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
 
   constructor(apiKey: string, model: string | null) {
     this.apiKey = apiKey;
@@ -73,7 +95,59 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return this.batchFallback === null;
+  }
+
+  get usesCapturedAudioForFinalize(): boolean {
+    return this.batchFallback !== null;
+  }
+
+  private async startBatchFallback(
+    expectedGeneration: number,
+    sampleRate: number,
+    signal: AbortSignal | undefined,
+    options: RecordingSessionOptions | undefined,
+  ): Promise<void> {
+    if (signal?.aborted) throw getStartupAbortReason(signal);
+    const prefs = options?.transcriptionPrefsSnapshot;
+    if (!prefs || !supportsBatchTranscription(prefs.provider)) {
+      throw new Error("Gladia has no matching batch transcription fallback.");
+    }
+
+    const partialSession = this.session;
+    const pump = this.pump;
+    const resampler = this.resampler;
+    this.session = null;
+    this.pump = null;
+    this.resampler = null;
+    this.streamReady = false;
+    this.readyResolve?.();
+    this.readyResolve = null;
+    this.readyPromise = null;
+    try {
+      partialSession?.cleanup();
+    } catch (error) {
+      getLogger().warning(`Gladia startup cleanup failed: ${error}`);
+    }
+    pump?.resetBuffers();
+    resampler?.reset();
+
+    const fallback = new BatchTranscriptionSession();
+    await fallback.onRecordingStart(sampleRate, signal, options);
+    if (
+      expectedGeneration !== this.generation ||
+      this.finalized ||
+      signal?.aborted
+    ) {
+      fallback.cleanup();
+      throwIfStartupAborted(signal);
+      return;
+    }
+    this.batchFallback = fallback;
+    this.addWarning(streamingStartupBatchFallbackWarning("Gladia Connect"));
+    getLogger().warning(
+      "[Gladia] Connect setup failed; using Gladia batch transcription",
+    );
   }
 
   getMaximumRecordingDurationMs(): number {
@@ -84,15 +158,9 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.interimCallback = callback;
   }
 
-  async onRecordingStart(
+  private setupStreamingAudio(
     inputSampleRate: number,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const generation = ++this.generation;
-    this.streamReady = false;
-    this.readyPromise = new Promise<void>((resolve) => {
-      this.readyResolve = resolve;
-    });
+  ): ReturnType<typeof getGladiaSampleRate> {
     const outputSampleRate = getGladiaSampleRate(inputSampleRate);
     this.resampler = createStreamingResampler(
       inputSampleRate,
@@ -120,11 +188,84 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
         );
       },
     });
+    return outputSampleRate;
+  }
+
+  private async waitForStreamReadiness(
+    readiness: Promise<void>,
+  ): Promise<boolean> {
+    let readinessTimeout: ReturnType<typeof setTimeout> | null = null;
+    const isReady = await Promise.race([
+      readiness.then(() => true),
+      new Promise<boolean>((resolve) => {
+        readinessTimeout = setTimeout(
+          () => resolve(false),
+          FINAL_READY_WAIT_MS,
+        );
+      }),
+    ]);
+    if (readinessTimeout) clearTimeout(readinessTimeout);
+    return isReady;
+  }
+
+  private async finishLiveStartup(
+    generation: number,
+    inputSampleRate: number,
+    signal: AbortSignal | undefined,
+    options: RecordingSessionOptions | undefined,
+  ): Promise<void> {
+    if (
+      shouldSkipLiveStartup(
+        generation,
+        this.generation,
+        Boolean(this.batchFallback),
+      )
+    ) {
+      return;
+    }
+    throwIfStartupAborted(signal);
+    if (!this.session || !this.readyPromise) {
+      await this.startBatchFallback(
+        generation,
+        inputSampleRate,
+        signal,
+        options,
+      );
+      return;
+    }
+    const isReady = await this.waitForStreamReadiness(this.readyPromise);
+    if (generation !== this.generation) return;
+    throwIfStartupAborted(signal);
+    if (!isReady) {
+      await this.startBatchFallback(
+        generation,
+        inputSampleRate,
+        signal,
+        options,
+      );
+    }
+  }
+
+  async onRecordingStart(
+    inputSampleRate: number,
+    signal?: AbortSignal,
+    options?: RecordingSessionOptions,
+  ): Promise<void> {
+    const generation = ++this.generation;
+    this.finalized = false;
+    this.transcriptionPrefsSnapshot = options?.transcriptionPrefsSnapshot;
+    this.streamReady = false;
+    this.readyPromise = new Promise<void>((resolve) => {
+      this.readyResolve = resolve;
+    });
+    const outputSampleRate = this.setupStreamingAudio(inputSampleRate);
 
     this.startupPromise = (async () => {
       try {
         const state = getAppState();
-        const language = await loadMyEffectiveDictationLanguage(state);
+        const language =
+          options?.dictationLanguage ??
+          (await loadMyEffectiveDictationLanguage(state));
         if (generation !== this.generation) {
           return;
         }
@@ -159,24 +300,26 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
         });
         this.pump?.flushPendingSamples();
       } catch (error) {
+        if (signal?.aborted) throw getStartupAbortReason(signal);
         const message = error instanceof Error ? error.message : String(error);
-        getLogger().error("Gladia streaming session could not start", error);
-        this.addWarning(`Gladia streaming session could not start: ${message}`);
-        throw error;
+        getLogger().warning(`Gladia Connect setup failed: ${message}`);
+        await this.startBatchFallback(
+          generation,
+          inputSampleRate,
+          signal,
+          options,
+        );
       }
     })();
     await this.startupPromise;
-    if (generation !== this.generation) return;
-    if (signal?.aborted) throw getStartupAbortReason(signal);
-    if (!this.session) {
-      throw new Error("Gladia streaming session was not created");
-    }
-    await this.readyPromise;
-    if (generation !== this.generation) return;
-    if (signal?.aborted) throw getStartupAbortReason(signal);
+    await this.finishLiveStartup(generation, inputSampleRate, signal, options);
   }
 
-  writeAudioChunk(input: Float32Array): void {
+  writeAudioChunk(input: Float32Array, offset = 0): void {
+    if (this.batchFallback) {
+      this.batchFallback.writeAudioChunk(input, offset);
+      return;
+    }
     if (this.finalized || !this.resampler) return;
     try {
       const output = this.resampler?.process(input) ?? input;
@@ -194,48 +337,87 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   }
 
   async finalize(
-    _audio: StopRecordingResponse,
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
   ): Promise<TranscriptionSessionResult> {
     await this.startupPromise?.catch(() => undefined);
     this.finalized = true;
+    if (this.batchFallback) return this.finalizeBatchFallback(audio, options);
 
     const activeSession = this.session;
-    if (!activeSession) {
-      const missing = sessionMissingResult("Gladia");
-      const result = {
-        ...missing,
-        metadata: {
-          ...missing.metadata,
-          modelSize: normalizeGladiaModel(this.model),
-        },
-        warnings: Array.from(new Set([...this.warnings, ...missing.warnings])),
-      };
+    if (!activeSession) return this.finalizeMissingSession();
+
+    try {
+      return await this.finalizeLiveSession(activeSession, audio, options);
+    } finally {
       this.cleanup();
-      return result;
     }
+  }
 
-    if (!this.streamReady && this.readyPromise) {
-      let timeout: ReturnType<typeof setTimeout> | null = null;
-      const becameReady = await Promise.race([
-        this.readyPromise.then(() => true),
-        new Promise<false>((resolve) => {
-          timeout = setTimeout(() => resolve(false), FINAL_READY_WAIT_MS);
-        }),
-      ]);
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-      if (!becameReady) {
-        this.addWarning(
-          "Gladia did not become ready before finalization; handing bounded audio to the SDK startup queue.",
-        );
-      }
-      // The SDK buffers audio while starting or reconnecting. Once the bounded
-      // readiness wait completes, allow the local queue to hand off exactly
-      // once even when the prior ready promise resolved before an interruption.
-      this.streamReady = true;
+  private async finalizeBatchFallback(
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
+  ): Promise<TranscriptionSessionResult> {
+    const fallback = this.batchFallback;
+    if (!fallback) return this.finalizeMissingSession();
+    const result = await fallback.finalize(audio, options);
+    this.cleanup();
+    return {
+      ...result,
+      metadata: {
+        ...result.metadata,
+        modelSize: normalizeGladiaModel(this.model),
+      },
+      warnings: [...this.warnings, ...result.warnings],
+    };
+  }
+
+  private finalizeMissingSession(): TranscriptionSessionResult {
+    const missing = sessionMissingResult("Gladia");
+    const result = {
+      ...missing,
+      metadata: {
+        ...missing.metadata,
+        modelSize: normalizeGladiaModel(this.model),
+      },
+      warnings: Array.from(new Set([...this.warnings, ...missing.warnings])),
+    };
+    this.cleanup();
+    return result;
+  }
+
+  private async finalizeLiveSession(
+    session: GladiaStreamingSession,
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
+  ): Promise<TranscriptionSessionResult> {
+    await this.waitForReadyBeforeFinalize();
+    this.flushFinalAudio();
+    const streamed = await this.finalizeStream(session);
+    return this.recoverEmptyStream(streamed, audio, options);
+  }
+
+  private async waitForReadyBeforeFinalize(): Promise<void> {
+    if (this.streamReady || !this.readyPromise) return;
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const becameReady = await Promise.race([
+      this.readyPromise.then(() => true),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => resolve(false), FINAL_READY_WAIT_MS);
+      }),
+    ]);
+    if (timeout) clearTimeout(timeout);
+    if (!becameReady) {
+      this.addWarning(
+        "Gladia did not become ready before finalization; handing bounded audio to the SDK startup queue.",
+      );
     }
+    // The SDK buffers audio while starting or reconnecting. Once the bounded
+    // readiness wait completes, allow the local queue to hand off exactly once.
+    this.streamReady = true;
+  }
 
+  private flushFinalAudio(): void {
     const finalResampled = this.resampler?.flush();
     if (finalResampled && finalResampled.length > 0) {
       try {
@@ -249,20 +431,126 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       }
     }
     this.pump?.flushPendingSamples(true, true);
+  }
 
+  private finalizeStream(
+    session: GladiaStreamingSession,
+  ): Promise<TranscriptionSessionResult> {
+    return finalizeStreamingSession({
+      session,
+      providerLabel: "Gladia",
+      modelSize: normalizeGladiaModel(this.model),
+      log: console.log,
+      getWarnings: () => [...this.warnings, ...session.getWarnings()],
+    });
+  }
+
+  private async recoverEmptyStream(
+    streamed: TranscriptionSessionResult,
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
+  ): Promise<TranscriptionSessionResult> {
+    if (!this.shouldRecoverEmptyStream(streamed, audio, options))
+      return streamed;
+    const fallbackOptions = {
+      ...options,
+      transcriptionPrefsSnapshot:
+        options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot,
+    };
+    const fallback = new BatchTranscriptionSession();
+    const recoveryGeneration = this.generation;
+    this.recoverySession = fallback;
     try {
-      return await finalizeStreamingSession({
-        session: activeSession,
-        providerLabel: "Gladia",
-        // The Voice AI adapter normalizes the wire request, so History must
-        // identify the actual model rather than a stale persisted value.
-        modelSize: normalizeGladiaModel(this.model),
-        log: console.log,
-        getWarnings: () => [...this.warnings, ...activeSession.getWarnings()],
+      await fallback.onRecordingStart(
+        audio.sampleRate!,
+        undefined,
+        fallbackOptions,
+      );
+      if (this.generation !== recoveryGeneration) return streamed;
+      let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+      const recovered = await Promise.race([
+        fallback.finalize(audio, fallbackOptions),
+        new Promise<null>((resolve) => {
+          recoveryTimer = setTimeout(
+            () => resolve(null),
+            FINALIZATION_BOUNDS.outerMs - 15_000,
+          );
+        }),
+      ]).finally(() => {
+        if (recoveryTimer) clearTimeout(recoveryTimer);
       });
+      if (this.generation !== recoveryGeneration) return streamed;
+      if (!recovered) {
+        fallback.cleanup();
+        return {
+          ...streamed,
+          warnings: [
+            realtimeBatchRecoveryAttemptWarning("Gladia"),
+            ...streamed.warnings,
+            batchRecoveryTimedOutWarning("Gladia"),
+          ],
+        };
+      }
+      if (recovered.rawTranscript?.trim()) {
+        this.interimCallback?.(recovered.rawTranscript);
+      }
+      return this.combineRecoveryResult(streamed, recovered);
+    } catch (error) {
+      if (this.generation !== recoveryGeneration) return streamed;
+      getLogger().warning("Gladia batch recovery failed", error);
+      return {
+        ...streamed,
+        warnings: [
+          realtimeBatchRecoveryAttemptWarning("Gladia"),
+          ...streamed.warnings,
+          batchRecoveryFailedWarning("Gladia"),
+        ],
+      };
     } finally {
-      this.cleanup();
+      fallback.cleanup();
+      if (this.recoverySession === fallback) this.recoverySession = null;
     }
+  }
+
+  private shouldRecoverEmptyStream(
+    streamed: TranscriptionSessionResult,
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
+  ): boolean {
+    const prefs =
+      options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot;
+    return (
+      !streamed.rawTranscript?.trim() &&
+      Boolean(audio.sampleRate) &&
+      Boolean(audio.samples?.length) &&
+      Boolean(prefs) &&
+      supportsBatchTranscription(prefs!.provider)
+    );
+  }
+
+  private combineRecoveryResult(
+    streamed: TranscriptionSessionResult,
+    recovered: TranscriptionSessionResult,
+  ): TranscriptionSessionResult {
+    const notice = realtimeBatchRecoveryAttemptWarning("Gladia");
+    if (recovered.rawTranscript?.trim()) {
+      return {
+        ...recovered,
+        metadata: {
+          ...recovered.metadata,
+          modelSize: normalizeGladiaModel(this.model),
+        },
+        warnings: [notice, ...recovered.warnings],
+      };
+    }
+    return {
+      ...streamed,
+      warnings: [notice, ...streamed.warnings, ...recovered.warnings],
+    };
+  }
+
+  cancel(): void {
+    this.cleanup();
   }
 
   cleanup(): void {
@@ -270,10 +558,14 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.finalized = true;
 
     const activeSession = this.session;
+    const batchFallback = this.batchFallback;
+    const recoverySession = this.recoverySession;
     const pump = this.pump;
     const resampler = this.resampler;
     const resolveReady = this.readyResolve;
     this.session = null;
+    this.batchFallback = null;
+    this.recoverySession = null;
     this.pump = null;
     this.resampler = null;
     this.readyResolve = null;
@@ -281,6 +573,16 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.streamReady = false;
     resolveReady?.();
 
+    try {
+      recoverySession?.cleanup();
+    } catch (error) {
+      getLogger().warning(`Gladia recovery cleanup failed: ${error}`);
+    }
+    try {
+      batchFallback?.cleanup();
+    } catch (error) {
+      getLogger().warning(`Gladia batch-fallback cleanup failed: ${error}`);
+    }
     try {
       activeSession?.cleanup();
     } catch (error) {

@@ -210,7 +210,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "speaches",
       "xai",
       "grok",
+      "soniox",
       "groq",
+      "speechmatics",
+      "custom websocket",
+      "custom-websocket",
       // Transcription-capable providers that had no alias, so their key row
       // was reachable only if the person knew the row was called "AI
       // transcription". "OpenAI compatible" covers both the words and the

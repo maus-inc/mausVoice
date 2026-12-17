@@ -896,6 +896,24 @@ describe("createCurrentSegmentGuard", () => {
     guard("stale");
     expect(handleInterimSegment).not.toHaveBeenCalled();
   });
+
+  it("keeps detached take callbacks alive until its delivery lease closes", () => {
+    const handleInterimSegment = vi.fn();
+    let deliveryOpen = true;
+    const guard = createCurrentSegmentGuard(
+      2,
+      () => 5,
+      handleInterimSegment,
+      () => deliveryOpen,
+    );
+
+    guard("final segment");
+    deliveryOpen = false;
+    guard("after delivery closed");
+
+    expect(handleInterimSegment).toHaveBeenCalledTimes(1);
+    expect(handleInterimSegment).toHaveBeenCalledWith("final segment");
+  });
 });
 
 describe("releaseRecordingResources", () => {

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { SECURE_FETCH_ALLOWED_HOSTS } from "../utils/secure-fetch-allowed-hosts.utils";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // `here` is <repo>/apps/desktop/src/__tests__, so the desktop app root is two
@@ -36,23 +37,24 @@ const capabilityHosts = new Set(
     .filter((url) => url.startsWith("https://")),
 );
 
+const isIgnoredSourceDirectory = (entry: string): boolean =>
+  entry === "node_modules" ||
+  entry === "dist" ||
+  entry === ".git" ||
+  entry === "__tests__";
+
+const isSourceImplementationFile = (entry: string): boolean =>
+  (entry.endsWith(".ts") || entry.endsWith(".tsx")) &&
+  !entry.includes(".test.");
+
 function collectFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) {
-      if (
-        entry === "node_modules" ||
-        entry === "dist" ||
-        entry === ".git" ||
-        entry === "__tests__"
-      )
-        continue;
+      if (isIgnoredSourceDirectory(entry)) continue;
       collectFiles(full, acc);
-    } else if (
-      (entry.endsWith(".ts") || entry.endsWith(".tsx")) &&
-      !entry.includes(".test.")
-    ) {
+    } else if (isSourceImplementationFile(entry)) {
       acc.push(full);
     }
   }
@@ -106,25 +108,28 @@ const approvedHttpsHosts = new Set([
   "streaming.assemblyai.com",
   "api.x.ai",
   "api.aldea.ai",
+  "api.soniox.com",
+  "mp.speechmatics.com",
+  "eu1.asr.api.speechmatics.com",
   "*.stt.speech.microsoft.com",
   "*.ingest.sentry.io",
   "github.com",
   "objects.githubusercontent.com",
 ]);
 
+const hasApprovedScopeComponents = (url: URL): boolean =>
+  url.protocol === "https:" &&
+  approvedHttpsHosts.has(url.hostname) &&
+  url.username === "" &&
+  url.password === "" &&
+  url.port === "" &&
+  (url.pathname === "/" || url.pathname === "/**") &&
+  url.search === "" &&
+  url.hash === "";
+
 const isApprovedHttpScope = (scope: string): boolean => {
   try {
-    const url = new URL(scope);
-    return (
-      url.protocol === "https:" &&
-      approvedHttpsHosts.has(url.hostname) &&
-      url.username === "" &&
-      url.password === "" &&
-      url.port === "" &&
-      (url.pathname === "/" || url.pathname === "/**") &&
-      url.search === "" &&
-      url.hash === ""
-    );
+    return hasApprovedScopeComponents(new URL(scope));
   } catch {
     return false;
   }
@@ -148,6 +153,10 @@ describe("http:default capability contract", () => {
     expect(allowUrls.filter((scope) => !isApprovedHttpScope(scope))).toEqual(
       [],
     );
+  });
+
+  it("keeps temporary-token destination preflight aligned with the reviewed capability hosts", () => {
+    expect(new Set(SECURE_FETCH_ALLOWED_HOSTS)).toEqual(approvedHttpsHosts);
   });
 
   it.each([
@@ -204,6 +213,8 @@ describe("http:default capability contract", () => {
       "https://openrouter.ai",
       "https://generativelanguage.googleapis.com",
       "https://streaming.assemblyai.com",
+      "https://mp.speechmatics.com",
+      "https://eu1.asr.api.speechmatics.com",
       "https://accounts.google.com",
       "https://identitytoolkit.googleapis.com",
       "https://securetoken.googleapis.com",
