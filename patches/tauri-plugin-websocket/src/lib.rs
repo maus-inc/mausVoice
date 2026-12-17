@@ -71,11 +71,21 @@ impl Serialize for Error {
 #[derive(Clone)]
 struct ActiveConnection {
     origin: String,
-    writer: Arc<Mutex<WebSocketWriter>>,
+    // Taking the writer under this shared lock permanently disables a
+    // connection, including sends that already cloned this entry and are
+    // waiting to acquire the writer lock.
+    writer: Arc<Mutex<Option<WebSocketWriter>>>,
 }
 
 #[derive(Default)]
 struct ConnectionManager(Mutex<HashMap<Id, ActiveConnection>>);
+
+async fn discard_connection(manager: &ConnectionManager, id: Id) {
+    let connection = manager.0.lock().await.remove(&id);
+    if let Some(connection) = connection {
+        drop(connection.writer.lock().await.take());
+    }
+}
 
 fn is_loopback_host(host: &str) -> bool {
     matches!(
@@ -226,11 +236,14 @@ pub async fn clear_session_authorizations<R: Runtime>(app: &AppHandle<R>) {
 
     futures_util::future::join_all(revoked.into_iter().map(|connection| async move {
         let mut writer = connection.writer.lock().await;
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            writer.send(Message::Close(None)),
-        )
-        .await;
+        if let Some(writer) = writer.as_mut() {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                writer.send(Message::Close(None)),
+            )
+            .await;
+        }
+        drop(writer.take());
     }))
     .await;
 }
@@ -389,7 +402,7 @@ async fn connect<R: Runtime>(
             id,
             ActiveConnection {
                 origin,
-                writer: Arc::new(Mutex::new(write)),
+                writer: Arc::new(Mutex::new(Some(write))),
             },
         );
     }
@@ -403,12 +416,7 @@ async fn connect<R: Runtime>(
                 let on_message_ = reader_channel.clone();
                 async move {
                     if let Message::Close(_) = &message {
-                        window_
-                            .state::<ConnectionManager>()
-                            .0
-                            .lock()
-                            .await
-                            .remove(&id);
+                        discard_connection(&window_.state::<ConnectionManager>(), id).await;
                     }
                     let response = match message {
                         Message::Text(t) => {
@@ -440,12 +448,7 @@ async fn connect<R: Runtime>(
         if let Err(error) = result {
             let _ = on_message.send(serde_json::to_value(Error::from(error)).unwrap());
         }
-        window
-            .state::<ConnectionManager>()
-            .0
-            .lock()
-            .await
-            .remove(&id);
+        discard_connection(&window.state::<ConnectionManager>(), id).await;
     });
 
     Ok(id)
@@ -477,24 +480,33 @@ async fn send(
         .cloned()
         .ok_or(Error::ConnectionNotFound(id))?;
     if !allowed_hosts.permits_origin(&connection.origin) {
-        manager.0.lock().await.remove(&id);
+        discard_connection(&manager, id).await;
         return Err(Error::DestinationNotAllowed);
     }
-    let sent = {
-        let mut writer = connection.writer.lock().await;
-        tokio::time::timeout(std::time::Duration::from_secs(10), writer.send(message)).await
+    let mut writer_guard = connection.writer.lock().await;
+    let Some(writer) = writer_guard.as_mut() else {
+        return Err(Error::ConnectionNotFound(id));
     };
-    match sent {
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        writer.send(message),
+    )
+    .await
+    {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
-            manager.0.lock().await.remove(&id);
+            drop(writer_guard.take());
+            drop(writer_guard);
+            discard_connection(&manager, id).await;
             Err(Error::from(error))
         }
         Err(_) => {
-            // A timed-out SinkExt::send may have written only part of a frame.
-            // Drop the writer so later commands cannot mistake that connection
-            // for a healthy transport or remain queued behind it.
-            manager.0.lock().await.remove(&id);
+            // Invalidate and drop the writer before releasing its lock. Sends
+            // that already cloned this connection will then see `None` instead
+            // of writing to a possibly partially framed stream.
+            drop(writer_guard.take());
+            drop(writer_guard);
+            discard_connection(&manager, id).await;
             Err(Error::SendTimeout)
         }
     }

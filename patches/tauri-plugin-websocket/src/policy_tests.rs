@@ -1,4 +1,6 @@
 use super::{AllowedHosts, ConnectionConfig, Max};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 fn origin(value: &str) -> String {
     url::Url::parse(value)
@@ -96,4 +98,20 @@ fn websocket_size_limits_accept_the_documented_none_string() {
 
     assert!(matches!(config.max_message_size, Some(Max::None)));
     assert!(matches!(config.max_frame_size, Some(Max::None)));
+}
+
+#[test]
+fn a_queued_send_cannot_reuse_a_discarded_writer() {
+    let writer = Arc::new(Mutex::new(Some(())));
+    let mut active_writer = writer.blocking_lock();
+    let queued_writer = Arc::clone(&writer);
+    let queued_send = std::thread::spawn(move || {
+        let writer = queued_writer.blocking_lock();
+        writer.is_some()
+    });
+
+    drop(active_writer.take());
+    drop(active_writer);
+
+    assert!(!queued_send.join().unwrap());
 }
