@@ -137,6 +137,13 @@ against the intended semantics and real caller before modifying the component.
 
 ## Add term save boundary: investigation queue
 
+**Historical investigation at the queue snapshot, not the current implementation:**
+subsequent work added an atomic batch, generation fencing and an uncertain-save
+warning. It did not add durable reconciliation or draft recovery. See the later
+[merge-blocker assessment](437-merge-blockers-and-next-cycle.md) and
+[interaction evidence](overlay-interaction-evidence.md) before relying on the
+implementation details below.
+
 The partial-save result in the interaction evidence is not resolved by the
 post-create callback fix. The current page issues independent inserts with a new
 UUID for each entry; the native `term_create` handler calls `insert_term` once,
