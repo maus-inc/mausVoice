@@ -325,12 +325,23 @@ pub(crate) async fn begin_local_data_restore() -> Result<LocalDataRestoreGuard, 
     let remote_send_guard = LOCAL_DATA_REMOTE_SEND_LOCK.lock().await;
     LOCAL_DATA_CLEAR_IN_PROGRESS.store(true, Ordering::Release);
     drop(remote_send_guard);
-    tokio::task::spawn_blocking(bump_generation_for_restore)
+    if tokio::task::spawn_blocking(bump_generation_for_restore)
         .await
-        .map_err(|_| gate_error())?;
+        .is_err()
+    {
+        return Err(restore_start_failed());
+    }
     LOCAL_DATA_CLEAR_READY.store(false, Ordering::Release);
     wait_for_remote_operations_to_finish().await;
     Ok(guard)
+}
+
+/// The generation bump runs on a blocking worker because it waits for an
+/// in-flight microphone open. A panic there must not leave the gate latched
+/// against every later restore, so reopen admission and report the failure.
+fn restore_start_failed() -> Error {
+    LOCAL_DATA_CLEAR_IN_PROGRESS.store(false, Ordering::Release);
+    Error::Protocol("The restore gate could not be prepared".to_string())
 }
 
 impl LocalDataRestoreGuard {
@@ -484,7 +495,8 @@ mod tests {
         begin_recording_start, bump_generation_for_restore, complete_local_data_clear,
         complete_local_data_clear_with, complete_local_data_restore, current_write_generation,
         is_write_generation_current, lock_local_data_write, lock_startup_database_migration,
-        with_local_data_write, LOCAL_DATA_CLEAR_ACTIVE, TEST_LOCK,
+        restore_start_failed, with_local_data_write, LOCAL_DATA_CLEAR_ACTIVE,
+        LOCAL_DATA_CLEAR_IN_PROGRESS, TEST_LOCK,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -523,6 +535,18 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("the restore bump proceeds after the start guard drops");
         worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_restore_start_reopens_admission_for_a_retry() {
+        let _test_guard = TEST_LOCK.lock().await;
+        LOCAL_DATA_CLEAR_IN_PROGRESS.store(true, Ordering::Release);
+
+        let error = restore_start_failed();
+
+        assert!(matches!(error, sqlx::Error::Protocol(_)));
+        assert!(!LOCAL_DATA_CLEAR_IN_PROGRESS.load(Ordering::Acquire));
+        assert!(current_write_generation().is_some());
     }
 
     #[tokio::test]

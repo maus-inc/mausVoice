@@ -807,19 +807,20 @@ pub(crate) fn work_subdir_path(app_data: &Path, name: &str) -> PathBuf {
 
 pub(crate) fn ensure_work_subdir(app_data: &Path, name: &str) -> BackupResult<PathBuf> {
     let root = app_data.join(BACKUP_WORK_DIR);
-    let root_existed = root.exists();
     std::fs::create_dir_all(&root)
         .map_err(|error| io_context("Could not create the backup work folder", error))?;
     restrict_to_owner(&root)?;
-    if !root_existed {
-        sync_parent_dir(&root)?;
-    }
+    sync_parent_dir(&root)?;
     let path = root.join(name);
     match std::fs::create_dir(&path) {
-        Ok(()) => sync_parent_dir(&path)?,
+        Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(io_context("Could not create the backup work folder", error)),
     }
+    // An earlier call may have created the folder and failed to sync its
+    // parent, so retry the sync for an existing folder too. Startup must never
+    // find a durable marker whose recovery folder entry was never flushed.
+    sync_parent_dir(&path)?;
     restrict_to_owner(&path)?;
     Ok(path)
 }
