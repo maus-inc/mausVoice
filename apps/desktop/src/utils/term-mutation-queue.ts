@@ -6,6 +6,9 @@ import type { Term } from "@maus-inc/types";
 import { getTermRepo } from "../repos";
 import { trackDictionaryMutation } from "./dictionary-mutations";
 
+// "saved" means the latest *confirmed* response in this lane. A rejected
+// native call may nevertheless commit, even after a later operation starts;
+// rollback to this value is not authoritative reconciliation.
 type Lane = { saved: Term | null; tail: Promise<void> };
 const lanes = new Map<string, Lane>();
 
