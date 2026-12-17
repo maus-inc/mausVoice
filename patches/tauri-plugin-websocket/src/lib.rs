@@ -484,15 +484,17 @@ async fn send(
         return Err(Error::DestinationNotAllowed);
     }
     let mut writer_guard = connection.writer.lock().await;
-    let Some(writer) = writer_guard.as_mut() else {
-        return Err(Error::ConnectionNotFound(id));
+    let sent = {
+        let Some(writer) = writer_guard.as_mut() else {
+            return Err(Error::ConnectionNotFound(id));
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            writer.send(message),
+        )
+        .await
     };
-    match tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        writer.send(message),
-    )
-    .await
-    {
+    match sent {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
             drop(writer_guard.take());
