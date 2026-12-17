@@ -250,12 +250,16 @@ it("keeps a reopened draft and identifies an earlier failed save", async () => {
   }
 });
 
-it.each([{ learnedTerms: [] }, { learnedTerms: ["confirmed"] }])(
+it.each([
+  { learnedTerms: [], failedTerms: 1 },
+  { learnedTerms: ["confirmed"], failedTerms: 1 },
+  { learnedTerms: [], failedTerms: null },
+])(
   "reports uncertain auto-learn outcomes without asserting failure (%j)",
-  async ({ learnedTerms }) => {
+  async ({ learnedTerms, failedTerms }) => {
     mocks.save.mockReset().mockResolvedValue({
       learnedTerms,
-      failedTerms: 1,
+      failedTerms,
       dictionarySuppressed: false,
     });
     let editor!: FinalTranscriptEditor;

@@ -207,6 +207,26 @@ describe("saveCorrectedTranscript glossary gate", () => {
     expect(result.dictionarySuppressed).toBe(false);
   });
 
+  it("keeps a confirmed transcript when the subsequent dictionary operation rejects", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    createGlossaryTerms.mockRejectedValue(
+      new Error("dictionary response lost"),
+    );
+    const result = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: learnable,
+    });
+    expect(updateTranscription).toHaveBeenCalledTimes(1);
+    expect(createGlossaryTerms).toHaveBeenCalledTimes(1);
+    expect(getAppState().transcriptionById["tx"]?.transcript).toBe(learnable);
+    expect(result).toMatchObject({
+      learnedTerms: [],
+      failedTerms: null,
+      dictionarySuppressed: false,
+    });
+  });
+
   it("does not claim a suppression when auto-learn was never wanted", async () => {
     // The flag describes a refused write, not a disabled feature. Reporting it
     // for an auto-learn-off user would put an Incognito explanation on a

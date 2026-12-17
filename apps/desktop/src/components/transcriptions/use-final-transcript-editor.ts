@@ -11,7 +11,7 @@ import { saveCorrectedTranscript } from "../../actions/auto-learn.actions";
 
 type DictionaryOutcome = {
   learnedTerms: string[];
-  failedTerms: number;
+  failedTerms: number | null;
   dictionarySuppressed: boolean;
 };
 
@@ -19,7 +19,7 @@ const describeDictionaryOutcome = (
   intl: IntlShape,
   { learnedTerms, failedTerms, dictionarySuppressed }: DictionaryOutcome,
 ): { message: string; mode: "success" | "error" } => {
-  if (failedTerms > 0) {
+  if (failedTerms === null || failedTerms > 0) {
     return {
       message: intl.formatMessage({
         defaultMessage:

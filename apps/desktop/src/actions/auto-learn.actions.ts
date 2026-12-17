@@ -16,8 +16,8 @@ import { createGlossaryTerms } from "./dictionary.actions";
 export type SaveCorrectedTranscriptResult = {
   /** Glossary terms that were auto-learned from the correction. */
   learnedTerms: string[];
-  /** Glossary-term inserts whose outcome could not be confirmed. */
-  failedTerms: number;
+  /** Unconfirmed inserts, or null when a dictionary operation aborted without a count. */
+  failedTerms: number | null;
   /**
    * Auto-learn was wanted but the glossary write was refused, so the caller can
    * say why the dictionary stayed empty. Without this the caller can only see an
@@ -96,23 +96,31 @@ export const saveCorrectedTranscript = async ({
       draft.transcriptionById[transcriptionId] = updated;
     }, lease);
 
-    let learnedTerms: string[] = [];
-    let failedTerms = 0;
-    let dictionarySuppressed = false;
+    let persistenceAllowed: boolean;
     try {
       // Use one privacy decision for both writes. Reading it after an await could
       // let the transcript and glossary disagree if the mode changed in between.
-      const persistenceAllowed = isPersistenceAllowed();
-
-      // Under incognito mode or an ephemeral session the correction stays in
-      // memory only, so the history row is not written back to disk.
+      persistenceAllowed = isPersistenceAllowed();
       const persisted = persistenceAllowed
         ? await getTranscriptionRepo().updateTranscription(updated, lease)
         : updated;
       produceAppState((draft) => {
         draft.transcriptionById[transcriptionId] = persisted;
       }, lease);
+    } catch (error) {
+      // A rejected transcript IPC can itself have committed; this rollback is
+      // only a local display fallback and does not prove the persisted outcome.
+      produceAppState((draft) => {
+        draft.transcriptionById[transcriptionId] = previous;
+      }, lease);
+      getLogger().error(`Could not confirm corrected transcript: ${error}`);
+      throw error;
+    }
 
+    let learnedTerms: string[] = [];
+    let failedTerms: number | null = 0;
+    let dictionarySuppressed = false;
+    try {
       const autoLearnEnabled =
         getMyUserPreferences(getAppState())?.autoLearnDictionaryEnabled ?? true;
       // Learned proper nouns contain text from the correction itself, so the
@@ -129,11 +137,12 @@ export const saveCorrectedTranscript = async ({
         dictionarySuppressed = true;
       }
     } catch (error) {
-      produceAppState((draft) => {
-        draft.transcriptionById[transcriptionId] = previous;
-      }, lease);
-      getLogger().error(`Failed to save corrected transcript: ${error}`);
-      throw error;
+      // The transcript was already confirmed. Never roll it back in memory or
+      // describe the entire save as failed because a later dictionary step
+      // threw. It may have written terms before rejecting, so its count is
+      // unknown and the user must be warned rather than invited to retry.
+      failedTerms = null;
+      getLogger().error(`Could not confirm transcript auto-learn: ${error}`);
     }
 
     return { learnedTerms, failedTerms, dictionarySuppressed };
