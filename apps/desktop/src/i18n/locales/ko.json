@@ -248,6 +248,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Paste 검토를 열지 못했습니다. 아무것도 삽입되지 않았습니다. 다시 시도하려면 Paste를 다시 실행하세요.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "검토 창을 열 수 없습니다. 텍스트가 기록에 저장되었습니다.",
   "could_not_reach_the_release_history": "릴리스 기록에 연결할 수 없습니다.",
+  "could_not_read_the_selection": "선택한 텍스트를 읽을 수 없습니다.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "수신기 또는 저장된 포트를 복원할 수 없습니다. 설정을 확인하고 다시 시도하세요.",
   "could_not_resume_dictation": "받아쓰기를 다시 시작할 수 없습니다",
   "could_not_retry_the_voquill_import": "Voquill 가져오기를 다시 시도할 수 없습니다.",

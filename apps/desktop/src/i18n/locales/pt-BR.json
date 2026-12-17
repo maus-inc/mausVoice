@@ -248,6 +248,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Não foi possível abrir a revisão do Paste. Nada foi inserido. Execute o Paste novamente para tentar outra vez.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "Não foi possível abrir a janela de revisão. Sua transcrição foi salva no histórico.",
   "could_not_reach_the_release_history": "Não foi possível acessar o histórico de versões.",
+  "could_not_read_the_selection": "Não foi possível ler a seleção.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "Não foi possível restaurar o receptor ou sua porta salva. Verifique as configurações e tente novamente.",
   "could_not_resume_dictation": "Não foi possível retomar a ditado",
   "could_not_retry_the_voquill_import": "Não foi possível tentar novamente a importação do Voquill.",

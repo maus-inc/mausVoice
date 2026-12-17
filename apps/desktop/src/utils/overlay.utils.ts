@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { runToast, showToast } from "../actions/toast.actions";
+import type { ToastType } from "../types/toast.types";
 
-export const sendPillFlashMessage = (message: string): void => {
+export const sendPillFlashMessage = (
+  message: string,
+  options?: { duration?: number; toastType?: ToastType },
+): void => {
   // Share the toast queue so a flash cannot race an actionable toast and appear
   // in the wrong order on the native pill.
-  runToast(showToast({ message }));
+  runToast(showToast({ message, ...options }));
 };
 
 export const sendPillFireworks = (message: string): void => {

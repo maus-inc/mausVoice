@@ -248,6 +248,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Could not open the Paste review. Nothing was inserted. Run Paste again to retry.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "Could not open the review window. Your transcript was saved to history.",
   "could_not_reach_the_release_history": "Could not reach the release history.",
+  "could_not_read_the_selection": "Could not read the selection.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "Could not restore the receiver or its saved port. Check its settings and try again.",
   "could_not_resume_dictation": "Could not resume dictation",
   "could_not_retry_the_voquill_import": "Could not retry the Voquill import.",

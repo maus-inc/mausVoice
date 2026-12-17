@@ -248,6 +248,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "无法打开 Paste 审核，未插入任何内容。请重新运行 Paste 再试一次。",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "无法打开审阅窗口。你的转录文本已保存到历史记录。",
   "could_not_reach_the_release_history": "无法访问版本历史。",
+  "could_not_read_the_selection": "无法读取选中的文本。",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "无法恢复接收器或其保存的端口。请检查设置后重试。",
   "could_not_resume_dictation": "无法恢复听写",
   "could_not_retry_the_voquill_import": "无法重试 Voquill 导入。",

@@ -248,6 +248,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "Die Paste-Prüfung konnte nicht geöffnet werden. Es wurde nichts eingefügt. Führe Paste erneut aus, um es noch einmal zu versuchen.",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "Das Überprüfungsfenster konnte nicht geöffnet werden. Dein Transkript wurde im Verlauf gespeichert.",
   "could_not_reach_the_release_history": "Der Veröffentlichungsverlauf konnte nicht erreicht werden.",
+  "could_not_read_the_selection": "Die Auswahl konnte nicht gelesen werden.",
   "could_not_restore_the_receiver_or_its_saved_port_check_its_s": "Der Empfänger oder sein gespeicherter Port konnte nicht wiederhergestellt werden. Überprüfe die Einstellungen und versuche es erneut.",
   "could_not_resume_dictation": "Diktat konnte nicht fortgesetzt werden",
   "could_not_retry_the_voquill_import": "Der Voquill-Import konnte nicht wiederholt werden.",
