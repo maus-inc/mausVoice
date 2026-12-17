@@ -20,6 +20,7 @@ import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems"
 import {
   backupErrorMessage,
   isBackupCancellation,
+  isNativeRollbackFailure,
 } from "./backup-dialog.utils";
 
 export type RestoreBackupOutcome = {
@@ -225,7 +226,7 @@ const handleBrowserRollbackFailure = async (
 
 const handleUnappliedFailure = (error: unknown): RestoreBackupOutcome => {
   const message = backupErrorMessage(error);
-  if (message.toLowerCase().includes("automatic rollback also failed")) {
+  if (isNativeRollbackFailure(message)) {
     getLogger().error("Failed to restore a backup", error);
     // The native profile is in an unknown state and the next launch must
     // finish recovery. Leave the listener stopped until that restart.

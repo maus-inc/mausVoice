@@ -97,8 +97,15 @@ export const backupErrorMessage = (error: unknown): string => {
   return localizeLocalDataGateMessage(message) ?? message;
 };
 
-export const isBackupCancellation = (message: string): boolean =>
-  message.toLowerCase().includes("cancelled");
+export const isNativeRollbackFailure = (message: string): boolean =>
+  message.toLowerCase().includes("automatic rollback also failed");
+
+export const isBackupCancellation = (message: string): boolean => {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("cancelled") && !isNativeRollbackFailure(normalized)
+  );
+};
 
 export const cancelBackupOperation = async (): Promise<boolean> => {
   try {

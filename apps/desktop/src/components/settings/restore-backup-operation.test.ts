@@ -206,6 +206,23 @@ describe("restoreBackupProfile", () => {
     expect(mocks.reload).toHaveBeenCalledOnce();
   });
 
+  it("keeps the gate closed when a cancelled restore cannot roll back natively", async () => {
+    mocks.repo.restore.mockRejectedValue(
+      new Error(
+        "The backup was cancelled. Automatic rollback also failed. A recovery copy of the previous profile is in /tmp/recovery.",
+      ),
+    );
+
+    const outcome = await restoreBackupProfile("/tmp/backup.mvbackup", "pw");
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.keepGateClosed).toBe(true);
+    expect(outcome.message).toContain("Automatic rollback also failed");
+    expect(release).not.toHaveBeenCalled();
+    expect(mocks.reload).not.toHaveBeenCalled();
+    expect(mocks.storeFailureNotice).not.toHaveBeenCalled();
+  });
+
   it("rolls the native profile back and reloads when browser state fails", async () => {
     mocks.repo.restore.mockResolvedValue(restored);
     mocks.apply.mockImplementation(() => {
