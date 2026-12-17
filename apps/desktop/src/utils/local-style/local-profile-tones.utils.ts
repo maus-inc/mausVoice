@@ -6,7 +6,7 @@ import {
   LOCAL_PROFILE_TONE_PREFIX,
   localProfileToneId,
   parseLocalProfileToneId,
-} from "./local-style.ids";
+} from "./local-style.types";
 
 /**
  * A local profile is a real entry in the style picker, so Manual and Based on

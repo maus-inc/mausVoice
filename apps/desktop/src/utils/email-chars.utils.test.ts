@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { EMAIL_LOCAL_CHAR, EMAIL_LOCAL_START_CHAR } from "./email-chars.utils";
+import {
+  EMAIL_LOCAL_CHAR,
+  EMAIL_LOCAL_START_CHAR,
+} from "./inverse-text-normalization.utils";
 
 const ATEXT_SPECIALS = [..."!#$%&'*+/=?^_`{|}~-"];
 

@@ -16,7 +16,7 @@ import { pointAt, pointBefore } from "../../utils/code-point.utils";
 import {
   EMAIL_LOCAL_CHAR,
   EMAIL_LOCAL_START_CHAR,
-} from "../../utils/email-chars.utils";
+} from "../../utils/inverse-text-normalization.utils";
 
 export type ProtectedSpanKind =
   | "url"

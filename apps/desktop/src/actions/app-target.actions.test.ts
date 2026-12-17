@@ -2,7 +2,7 @@ import type { AppTarget } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../store";
-import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import { localProfileToneId } from "../utils/local-style/local-style.types";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import {
   beginLocalDataClear,

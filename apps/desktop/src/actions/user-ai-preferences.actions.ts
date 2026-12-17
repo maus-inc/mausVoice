@@ -17,7 +17,7 @@ import {
   settleLocalProfileCreations,
   settleLocalProfileDeletions,
 } from "../utils/local-style/local-profile-tones.utils";
-import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import { localProfileToneId } from "../utils/local-style/local-style.types";
 import {
   normalizeLocalStyleProfilesConfig,
   readLocalStyleProfilesConfig,

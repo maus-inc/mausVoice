@@ -8,7 +8,13 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import { Children, type ChangeEvent, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  type ChangeEvent,
+  type ReactNode,
+  useContext,
+} from "react";
 import { Link as RouterLink } from "react-router-dom";
 import type { SystemStyleObject } from "@mui/system";
 import { openExternalUrl } from "../../utils/open-url.utils";
@@ -264,6 +270,21 @@ const SettingRowControlColumn = ({
   </Box>
 );
 
+const SettingIdScopeContext = createContext("");
+
+/**
+ * Scopes the row, label and description ids to one mounted editor. Two panels
+ * on one page render the same setting keys, and shared ids would point a label
+ * at the first panel's row.
+ */
+export const SettingIdScopeProvider = SettingIdScopeContext.Provider;
+
+const useSettingAnchorId = (settingKey: string): string => {
+  const scope = useContext(SettingIdScopeContext);
+  const anchor = settingAnchorId(settingKey);
+  return scope ? `${scope}-${anchor}` : anchor;
+};
+
 export type SettingRowProps = {
   /** Registry key: the row's anchor id and search identity. */
   settingKey: string;
@@ -311,7 +332,7 @@ export const SettingRow = ({
   titleHeadingLevel,
 }: SettingRowProps) => {
   const highlight = useSettingHighlight(settingKey);
-  const anchorId = settingAnchorId(settingKey);
+  const anchorId = useSettingAnchorId(settingKey);
   const titleId = `${anchorId}-label`;
   const descriptionId = description ? `${anchorId}-description` : undefined;
   const interactive = Boolean(onClick || externalUrl);
@@ -364,6 +385,7 @@ export const SettingRow = ({
     return (
       <InteractiveSettingRow
         anchorId={anchorId}
+        settingKey={settingKey}
         disabled={disabled}
         highlight={highlight}
         onClick={handleClick}
@@ -376,6 +398,7 @@ export const SettingRow = ({
   return (
     <StaticSettingRow
       anchorId={anchorId}
+      settingKey={settingKey}
       highlight={highlight}
       wrapsWideControl={Boolean(control)}
     >
@@ -386,12 +409,14 @@ export const SettingRow = ({
 
 type SettingRowShellProps = {
   anchorId: string;
+  settingKey: string;
   highlight: boolean;
   children: ReactNode;
 };
 
 const InteractiveSettingRow = ({
   anchorId,
+  settingKey,
   disabled,
   highlight,
   onClick,
@@ -402,6 +427,7 @@ const InteractiveSettingRow = ({
 }) => (
   <Box
     id={anchorId}
+    data-setting-key={settingKey}
     component="button"
     type="button"
     onClick={onClick}
@@ -414,12 +440,14 @@ const InteractiveSettingRow = ({
 
 const StaticSettingRow = ({
   anchorId,
+  settingKey,
   highlight,
   wrapsWideControl,
   children,
 }: SettingRowShellProps & { wrapsWideControl: boolean }) => (
   <Box
     id={anchorId}
+    data-setting-key={settingKey}
     sx={[
       rowSx,
       // Wide controls must not squeeze their explanation into a narrow column.
@@ -484,13 +512,14 @@ export const SettingToggleRow = ({
   disabled,
 }: SettingToggleRowProps) => {
   const highlight = useSettingHighlight(settingKey);
-  const anchorId = settingAnchorId(settingKey);
+  const anchorId = useSettingAnchorId(settingKey);
   const titleId = `${anchorId}-label`;
   const descriptionId = description ? `${anchorId}-description` : undefined;
 
   return (
     <Box
       id={anchorId}
+      data-setting-key={settingKey}
       component="label"
       sx={[
         rowSx,

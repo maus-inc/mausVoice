@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Tone, UserPreferences } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../store";
-import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import { localProfileToneId } from "../utils/local-style/local-style.types";
 import {
   applyLocalProfileTones,
   sweepDanglingLocalAssignments,

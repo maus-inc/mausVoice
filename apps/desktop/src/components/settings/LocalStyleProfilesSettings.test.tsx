@@ -252,7 +252,7 @@ describe("LocalStyleProfilesSettings", () => {
 
     const input = must(
       container.querySelector<HTMLInputElement>(
-        "#setting-local-style-fillers input",
+        '[data-setting-key="local-style-fillers"] input',
       ),
       "filler words switch",
     );
@@ -399,7 +399,7 @@ describe("LocalStyleProfilesSettings", () => {
 
     const input = must(
       container.querySelector<HTMLInputElement>(
-        "#setting-local-style-fillers input",
+        '[data-setting-key="local-style-fillers"] input',
       ),
       "filler words switch",
     );
@@ -871,12 +871,13 @@ describe("LocalStyleProfilesSettings", () => {
     // Every section keeps its panel mounted so each tab names the panel it
     // controls. Only the selected panel is visible, so the person still reads
     // and tabs through one section at a time.
-    const hidden = (id: string): boolean =>
-      must(container.querySelector<HTMLElement>(`#${id}`), id).closest(
-        "[hidden]",
-      ) !== null;
-    expect(hidden("setting-local-style-fillers")).toBe(false);
-    expect(hidden("setting-local-style-spelling")).toBe(true);
+    const hidden = (key: string): boolean =>
+      must(
+        container.querySelector<HTMLElement>(`[data-setting-key="${key}"]`),
+        key,
+      ).closest("[hidden]") !== null;
+    expect(hidden("local-style-fillers")).toBe(false);
+    expect(hidden("local-style-spelling")).toBe(true);
 
     const tab = must(
       Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
@@ -886,8 +887,8 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => tab.click());
 
-    expect(hidden("setting-local-style-fillers")).toBe(true);
-    expect(hidden("setting-local-style-spelling")).toBe(false);
+    expect(hidden("local-style-fillers")).toBe(true);
+    expect(hidden("local-style-spelling")).toBe(false);
   });
 
   it("marks the section that holds a change from the defaults", () => {
@@ -963,7 +964,9 @@ describe("LocalStyleProfilesSettings", () => {
     // drifted from the select in every locale, so both names are read from the
     // same descriptors the options render.
     const row = must(
-      container.querySelector<HTMLElement>("#setting-local-style-strictness"),
+      container.querySelector<HTMLElement>(
+        '[data-setting-key="local-style-strictness"]',
+      ),
       "strictness row",
     );
     const text = row.textContent ?? "";
@@ -992,7 +995,9 @@ describe("LocalStyleProfilesSettings", () => {
     act(() => writing.click());
 
     const row = must(
-      container.querySelector<HTMLElement>("#setting-local-style-contractions"),
+      container.querySelector<HTMLElement>(
+        '[data-setting-key="local-style-contractions"]',
+      ),
       "contractions row",
     );
     const text = row.textContent ?? "";
@@ -1334,7 +1339,9 @@ describe("LocalStyleProfilesSettings", () => {
 
     const sample = must(container.querySelector("textarea"), "sample field");
     const controls = must(
-      container.querySelector<HTMLElement>("#setting-local-style-profile"),
+      container.querySelector<HTMLElement>(
+        '[data-setting-key="local-style-profile"]',
+      ),
       "profile row",
     );
     // The knobs come before the result. Preview-first put the first control
@@ -1533,7 +1540,7 @@ describe("LocalStyleProfilesSettings", () => {
     act(() => grammarTab.click());
 
     expect(
-      container.querySelector("#setting-local-style-output"),
+      container.querySelector('[data-setting-key="local-style-output"]'),
     ).not.toBeNull();
     expect(container.textContent).toContain("Prose");
   });

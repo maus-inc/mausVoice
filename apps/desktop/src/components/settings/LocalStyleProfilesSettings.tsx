@@ -63,7 +63,7 @@ import {
 import { getAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
-import { uniqueProfileLabels } from "../../utils/local-style/profile-labels.utils";
+import { uniqueProfileLabels } from "../../utils/local-style/profiles.utils";
 import {
   diffPreviewText,
   type PreviewDiff,
@@ -100,6 +100,7 @@ import {
 import {
   SettingCard,
   SettingGroup,
+  SettingIdScopeProvider,
   SettingRow,
   SettingToggleRow,
 } from "./SettingRow";
@@ -1730,6 +1731,7 @@ const profileFlags = (
 });
 
 export const LocalStyleProfilesSettings = () => {
+  const idScope = useId();
   const {
     intl,
     config,
@@ -1787,69 +1789,71 @@ export const LocalStyleProfilesSettings = () => {
   };
 
   return (
-    <Box
-      sx={{
-        width: "100%",
-        containerType: "inline-size",
-        containerName: "local-style-panel",
-      }}
-    >
+    <SettingIdScopeProvider value={idScope}>
       <Box
         sx={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr)",
-          gap: 3,
-          alignItems: "start",
-          "@container local-style-panel (min-width: 820px)": {
-            gridTemplateColumns: "minmax(0, 1fr) 300px",
-          },
+          width: "100%",
+          containerType: "inline-size",
+          containerName: "local-style-panel",
         }}
       >
-        <Stack spacing={2} sx={{ minWidth: 0 }}>
-          <LocalProfileCard
-            intl={intl}
-            profileOptions={profileOptions}
-            selectedToneId={selectedToneId}
-            customDefinition={customDefinition}
-            toneById={toneById}
-            selectedName={selectedName}
-            hasOverrides={hasOverrides}
-            atProfileLimit={atProfileLimit}
-            onSelectTone={setSelectedToneId}
-            onRename={renameProfile}
-            onSelectBase={setBaseTone}
-            onCreate={createProfile}
-            onReset={resetProfile}
-            onRequestDelete={() => setDeleteConfirmOpen(true)}
-          />
-          <LocalSectionTabs
-            intl={intl}
-            section={section}
-            customized={customized}
-            onChange={setSection}
-            onResetSection={resetSection}
-            panels={sectionContent}
-          />
-        </Stack>
-        <Stack spacing={2} sx={{ minWidth: 0 }}>
-          <LocalPreviewCard profile={profile} />
-          <LocalPrivacyCard />
-        </Stack>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr)",
+            gap: 3,
+            alignItems: "start",
+            "@container local-style-panel (min-width: 820px)": {
+              gridTemplateColumns: "minmax(0, 1fr) 300px",
+            },
+          }}
+        >
+          <Stack spacing={2} sx={{ minWidth: 0 }}>
+            <LocalProfileCard
+              intl={intl}
+              profileOptions={profileOptions}
+              selectedToneId={selectedToneId}
+              customDefinition={customDefinition}
+              toneById={toneById}
+              selectedName={selectedName}
+              hasOverrides={hasOverrides}
+              atProfileLimit={atProfileLimit}
+              onSelectTone={setSelectedToneId}
+              onRename={renameProfile}
+              onSelectBase={setBaseTone}
+              onCreate={createProfile}
+              onReset={resetProfile}
+              onRequestDelete={() => setDeleteConfirmOpen(true)}
+            />
+            <LocalSectionTabs
+              intl={intl}
+              section={section}
+              customized={customized}
+              onChange={setSection}
+              onResetSection={resetSection}
+              panels={sectionContent}
+            />
+          </Stack>
+          <Stack spacing={2} sx={{ minWidth: 0 }}>
+            <LocalPreviewCard profile={profile} />
+            <LocalPrivacyCard />
+          </Stack>
+        </Box>
+        <ConfirmDialog
+          isOpen={deleteConfirmOpen}
+          destructive
+          title={<FormattedMessage defaultMessage="Delete profile" />}
+          content={
+            <FormattedMessage defaultMessage="Deleting this profile removes it from this computer. This cannot be undone." />
+          }
+          confirmLabel={<FormattedMessage defaultMessage="Delete" />}
+          onCancel={() => setDeleteConfirmOpen(false)}
+          onConfirm={() => {
+            setDeleteConfirmOpen(false);
+            deleteProfile();
+          }}
+        />
       </Box>
-      <ConfirmDialog
-        isOpen={deleteConfirmOpen}
-        destructive
-        title={<FormattedMessage defaultMessage="Delete profile" />}
-        content={
-          <FormattedMessage defaultMessage="Deleting this profile removes it from this computer. This cannot be undone." />
-        }
-        confirmLabel={<FormattedMessage defaultMessage="Delete" />}
-        onCancel={() => setDeleteConfirmOpen(false)}
-        onConfirm={() => {
-          setDeleteConfirmOpen(false);
-          deleteProfile();
-        }}
-      />
-    </Box>
+    </SettingIdScopeProvider>
   );
 };

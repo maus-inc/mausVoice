@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { uniqueProfileLabels } from "./profile-labels.utils";
+import { uniqueProfileLabels } from "./profiles.utils";
 
 const suffix = (name: string, attempt: number): string =>
   attempt === 1 ? `${name} (custom)` : `${name} ${attempt} (custom)`;
