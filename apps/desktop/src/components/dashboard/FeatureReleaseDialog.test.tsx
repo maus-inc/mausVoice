@@ -105,3 +105,36 @@ describe("FeatureReleaseDialog", () => {
     }
   });
 });
+
+it("makes the long introduction keyboard-scrollable without changing the page actions", () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(FeatureReleaseDialog),
+        ),
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const region = dialog.querySelector<HTMLElement>('[role="region"]');
+    expect(region?.tabIndex).toBe(0);
+    expect(region?.getAttribute("aria-label")).toBe(
+      "A more powerful mausVoice",
+    );
+    expect(region?.textContent).toContain("Turn on Review before insert");
+    const next = Array.from(dialog.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Next",
+    );
+    expect(next).toBeDefined();
+    act(() => next!.click());
+    expect(dialog.querySelector('[role="region"]')).toBe(region);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});

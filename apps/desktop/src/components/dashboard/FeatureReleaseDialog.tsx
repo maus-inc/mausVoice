@@ -33,6 +33,7 @@ import {
 import { getEffectivePlan } from "../../utils/member.utils";
 import { getIsOnboarded, getMyUser } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { AIAgentModeConfiguration } from "../settings/AIAgentModeConfiguration";
 import { HotkeySetting } from "../settings/HotkeySetting";
 
@@ -379,6 +380,15 @@ export const FeatureReleaseDialog = () => {
       open={open}
       fullWidth
       maxWidth="sm"
+      sx={{
+        "@media (max-width: 480px), (max-height: 420px)": {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
       slotProps={{
         paper: {
           "aria-label": intl.formatMessage({
@@ -387,7 +397,25 @@ export const FeatureReleaseDialog = () => {
         },
       }}
     >
-      <DialogContent sx={{ px: 2, py: 1 }}>{getPageContent()}</DialogContent>
+      <DialogContent
+        role="region"
+        aria-label={intl.formatMessage({
+          defaultMessage: "A more powerful mausVoice",
+        })}
+        tabIndex={0}
+        sx={{
+          px: 2,
+          py: 1,
+          minHeight: 0,
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
+        {getPageContent()}
+      </DialogContent>
       <DialogActions sx={{ justifyContent: "space-between", px: 2, pb: 2 }}>
         {canBack ? (
           <Button onClick={handleBack}>
