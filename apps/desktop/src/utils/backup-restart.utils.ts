@@ -1,22 +1,26 @@
 const RESTART_REQUIRED_KEY = "mausvoice.restoreRestartRequired";
 
-let restartRequiredInMemory = false;
+type RestartLatch = "none" | "stored" | "memory";
+
+let restartLatch: RestartLatch = "none";
 
 export const readRestartRequired = (): boolean => {
-  if (restartRequiredInMemory) return true;
+  if (restartLatch === "memory") return true;
   try {
-    return sessionStorage.getItem(RESTART_REQUIRED_KEY) === "1";
+    const stored = sessionStorage.getItem(RESTART_REQUIRED_KEY) === "1";
+    restartLatch = stored ? "stored" : "none";
+    return stored;
   } catch {
-    return false;
+    return restartLatch === "stored";
   }
 };
 
 export const latchRestartRequired = (): void => {
   try {
     sessionStorage.setItem(RESTART_REQUIRED_KEY, "1");
-    restartRequiredInMemory = false;
+    restartLatch = "stored";
   } catch {
-    // The in-memory latch keeps this document blocked when storage is unavailable.
-    restartRequiredInMemory = true;
+    // A refused write leaves the latch in memory for this document.
+    restartLatch = "memory";
   }
 };

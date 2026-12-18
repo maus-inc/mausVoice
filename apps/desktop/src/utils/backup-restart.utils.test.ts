@@ -31,4 +31,22 @@ describe("backup restart latch", () => {
 
     expect(readRestartRequired()).toBe(true);
   });
+
+  it("keeps the latch when storage stops responding after a write", async () => {
+    const { latchRestartRequired, readRestartRequired } = await load();
+    latchRestartRequired();
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    expect(readRestartRequired()).toBe(true);
+  });
+
+  it("releases the latch when the stored marker is cleared", async () => {
+    const { latchRestartRequired, readRestartRequired } = await load();
+    latchRestartRequired();
+    sessionStorage.clear();
+
+    expect(readRestartRequired()).toBe(false);
+  });
 });
