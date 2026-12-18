@@ -339,6 +339,7 @@
   "currently_set_to_duration_which_is_not_one_of_these_the_clos": "目前設為 {duration}，不屬於這些選項；將選取最接近的一項。選擇其中一項會取代它。",
   "currently_unavailable": "目前不可用",
   "cursor_monitor": "游標所在的螢幕",
+  "custom_style": "Custom style",
   "customize_your_keyboard_shortcuts_keyboard_shortcuts_can_be": "自訂您的鍵盤快捷鍵。鍵盤快捷鍵可在任何應用程式中觸發。",
   "customized": "已自訂",
   "cut": "剪下",

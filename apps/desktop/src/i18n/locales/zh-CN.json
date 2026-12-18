@@ -339,6 +339,7 @@
   "currently_set_to_duration_which_is_not_one_of_these_the_clos": "当前设置为 {duration}，不属于这些选项；将选中最近的一项。选择某项会替换它。",
   "currently_unavailable": "当前不可用",
   "cursor_monitor": "光标所在的显示器",
+  "custom_style": "Custom style",
   "customize_your_keyboard_shortcuts_keyboard_shortcuts_can_be": "自定义您的键盘快捷键。键盘快捷键可在任何应用程序中触发。",
   "customized": "已自定义",
   "cut": "剪切",
