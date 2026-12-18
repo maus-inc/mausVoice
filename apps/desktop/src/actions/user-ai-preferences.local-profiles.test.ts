@@ -89,6 +89,17 @@ beforeEach(() => {
   mocks.listTones.mockReset().mockResolvedValue([]);
 });
 
+it("refuses to save when the stored profile list was incomplete", async () => {
+  const state = structuredClone(getAppState());
+  state.settings.localStyleProfilesReadable = false;
+  setAppState(state, true);
+
+  await expect(
+    setLocalStyleProfiles({ builtIn: {}, custom: [] }),
+  ).rejects.toThrow("could not be read completely");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
 it("clears the selected style when its local profile is deleted", async () => {
   const failureLog = vi.spyOn(console, "error").mockImplementation(() => {});
 

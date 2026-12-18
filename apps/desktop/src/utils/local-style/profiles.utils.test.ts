@@ -3,6 +3,7 @@ import {
   parseLocalStyleProfilesConfig,
   readLocalStyleProfilesConfig,
 } from "./profiles.utils";
+import { LOCAL_PROFILE_LIMIT } from "./local-style.types";
 
 const stored = (overrides: unknown, baseToneId = "default") =>
   JSON.stringify({
@@ -62,5 +63,36 @@ describe("readLocalStyleProfilesConfig", () => {
 
   it("treats malformed JSON as unreadable", () => {
     expect(readLocalStyleProfilesConfig("{not json").readable).toBe(false);
+  });
+
+  it("reads a list beyond the cap as unreadable but keeps the first profiles", () => {
+    const custom = Array.from(
+      { length: LOCAL_PROFILE_LIMIT + 5 },
+      (_, index) => ({
+        id: `p${index}`,
+        name: `Profile ${index}`,
+        baseToneId: "default",
+        overrides: {},
+      }),
+    );
+    const result = readLocalStyleProfilesConfig(
+      JSON.stringify({ builtIn: {}, custom }),
+    );
+    expect(result.readable).toBe(false);
+    expect(result.config.custom).toHaveLength(LOCAL_PROFILE_LIMIT);
+  });
+
+  it("reads a list with a rejected entry as unreadable but keeps the valid profiles", () => {
+    const result = readLocalStyleProfilesConfig(
+      JSON.stringify({
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: null, baseToneId: "default", overrides: {} },
+        ],
+      }),
+    );
+    expect(result.readable).toBe(false);
+    expect(result.config.custom.map((profile) => profile.id)).toEqual(["p1"]);
   });
 });

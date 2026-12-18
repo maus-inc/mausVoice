@@ -664,7 +664,7 @@ describe("LocalStyleProfilesSettings", () => {
     expect(names?.[0]).toBe(`${"n".repeat(118)} 2`);
     expect(names?.[0]?.length).toBe(120);
     expect(
-      normalizeLocalStyleProfilesConfig(lastStoredProfiles)?.custom,
+      normalizeLocalStyleProfilesConfig(lastStoredProfiles).config.custom,
     ).toHaveLength(2);
   });
 

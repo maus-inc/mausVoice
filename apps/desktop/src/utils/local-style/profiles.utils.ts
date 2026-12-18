@@ -314,10 +314,8 @@ export const readLocalStyleProfilesConfig = (
     const parsed: unknown = JSON.parse(value);
     if (!hasStoredConfigShape(parsed))
       return { config: emptyLocalStyleProfilesConfig(), readable: false };
-    return {
-      config: normalizeLocalStyleProfilesConfig(parsed),
-      readable: true,
-    };
+    const { config, complete } = normalizeLocalStyleProfilesConfig(parsed);
+    return { config, readable: complete };
   } catch {
     return { config: emptyLocalStyleProfilesConfig(), readable: false };
   }
@@ -335,7 +333,7 @@ export const parseLocalStyleProfilesConfig = (
  */
 export const normalizeLocalStyleProfilesConfig = (
   value: unknown,
-): LocalStyleProfilesConfig => {
+): { config: LocalStyleProfilesConfig; complete: boolean } => {
   const record =
     typeof value === "object" && value !== null
       ? (value as Record<string, unknown>)
@@ -347,16 +345,32 @@ export const normalizeLocalStyleProfilesConfig = (
   const stored = Array.isArray(record.custom) ? record.custom : [];
   const seen = new Set<string>();
   const custom: LocalStyleProfileDefinition[] = [];
+  // A dropped entry makes the list incomplete. The sweep and the writer must
+  // not read the absent profiles as deleted, or a reload clears their app
+  // assignments and the next save erases them from storage.
+  let complete = stored.length <= LOCAL_PROFILE_SCAN_LIMIT;
   for (const raw of stored.slice(0, LOCAL_PROFILE_SCAN_LIMIT)) {
-    if (custom.length >= LOCAL_PROFILE_LIMIT) break;
+    if (custom.length >= LOCAL_PROFILE_LIMIT) {
+      complete = false;
+      break;
+    }
     const definition = localStyleProfileDefinitionSchema.safeParse(raw);
-    if (!definition.success) continue;
-    if (seen.has(definition.data.id)) continue;
-    if (!hasBuiltInLocalProfile(definition.data.baseToneId)) continue;
+    if (!definition.success) {
+      complete = false;
+      continue;
+    }
+    if (seen.has(definition.data.id)) {
+      complete = false;
+      continue;
+    }
+    if (!hasBuiltInLocalProfile(definition.data.baseToneId)) {
+      complete = false;
+      continue;
+    }
     seen.add(definition.data.id);
     custom.push(definition.data);
   }
-  return { builtIn, custom };
+  return { config: { builtIn, custom }, complete };
 };
 
 /**

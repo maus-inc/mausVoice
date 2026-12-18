@@ -63,7 +63,6 @@ import {
 import { getAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
-import { uniqueProfileLabels } from "../../utils/local-style/profiles.utils";
 import {
   diffPreviewText,
   type PreviewDiff,
@@ -90,6 +89,7 @@ import {
   parseLocalProfileToneId,
   resolveLocalStyleProfile,
   resolveLocalStyleProfileForTone,
+  uniqueProfileLabels,
 } from "../../utils/local-style/profiles.utils";
 import { createId } from "../../utils/id.utils";
 import { POLISHED_TONE_ID } from "../../utils/tone.utils";

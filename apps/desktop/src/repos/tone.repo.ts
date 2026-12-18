@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LocalDataWriteLease } from "../utils/local-data-write-gate";
 import { getLogger } from "../utils/log.utils";
 import { getDefaultSystemTones } from "../utils/tone.utils";
+import { LOCAL_PROFILE_TONE_PREFIX } from "../utils/local-style/local-style.types";
 import { BaseRepo, withLocalDataWrite } from "./base.repo";
 
 type LocalTone = {
@@ -44,7 +45,17 @@ const getSystemToneById = (id: string): Tone | undefined =>
 
 const mergeSystemTones = (userTones: Tone[]): Tone[] => {
   const systemTones = getDefaultSystemTones();
-  const combined = [...systemTones, ...userTones];
+  // The local: prefix is reserved for synthesized local profile tones. A user
+  // tone that claims it would shadow the profile and route a take the person
+  // styled on device to a provider.
+  const allowed = userTones.filter((tone) => {
+    if (!tone.id.startsWith(LOCAL_PROFILE_TONE_PREFIX)) return true;
+    getLogger().warning(
+      `Ignoring user style ${tone.id}: the ${LOCAL_PROFILE_TONE_PREFIX} prefix is reserved for local profiles`,
+    );
+    return false;
+  });
+  const combined = [...systemTones, ...allowed];
   return combined.sort((left, right) => left.sortOrder - right.sortOrder);
 };
 
@@ -91,6 +102,9 @@ export abstract class BaseToneRepo extends BaseRepo {
   async upsertTone(tone: Tone, lease?: LocalDataWriteLease): Promise<Tone> {
     if (tone.isSystem) {
       throw new Error("System tones cannot be modified.");
+    }
+    if (tone.id.startsWith(LOCAL_PROFILE_TONE_PREFIX)) {
+      throw new Error("The local: prefix is reserved for local profiles.");
     }
     return this.upsertToneInternal(tone, lease);
   }

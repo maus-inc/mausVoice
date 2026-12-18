@@ -163,10 +163,17 @@ const clearRemovedToneIds = (
 export const setLocalStyleProfiles = (
   update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
+  if (!getAppState().settings.localStyleProfilesReadable) {
+    return Promise.reject(
+      new Error(
+        "The stored local profiles could not be read completely, so this change was not saved.",
+      ),
+    );
+  }
   const applyUpdate = (current: LocalStyleProfilesConfig) =>
     normalizeLocalStyleProfilesConfig(
       typeof update === "function" ? update(current) : update,
-    );
+    ).config;
 
   // The settings slice moves now, so the controls answer the click, and the
   // tone ids this edit removed are read from what the person was looking at.

@@ -1217,7 +1217,7 @@ describe("local style profiles", () => {
   });
 
   it("drops unknown built-in overrides and invalid custom bases", () => {
-    const normalized = normalizeLocalStyleProfilesConfig({
+    const { config: normalized } = normalizeLocalStyleProfilesConfig({
       builtIn: { unknown: { concision: "strong" }, [POLISHED_TONE_ID]: {} },
       custom: [
         { id: "ok", name: "Ok", baseToneId: POLISHED_TONE_ID, overrides: {} },
@@ -1232,7 +1232,7 @@ describe("local style profiles", () => {
   });
 
   it("drops profile ids that are unsafe as tone ids", () => {
-    const normalized = normalizeLocalStyleProfilesConfig({
+    const { config: normalized } = normalizeLocalStyleProfilesConfig({
       custom: [
         {
           id: "local:break",
@@ -1264,7 +1264,7 @@ describe("local style profiles", () => {
   });
 
   it("keeps built-in overrides when the custom list is not an array", () => {
-    const normalized = normalizeLocalStyleProfilesConfig({
+    const { config: normalized } = normalizeLocalStyleProfilesConfig({
       builtIn: { [POLISHED_TONE_ID]: { concision: "strong" } },
       custom: "not a list",
     });
@@ -1275,7 +1275,7 @@ describe("local style profiles", () => {
   });
 
   it("caps the number of stored profiles", () => {
-    const normalized = normalizeLocalStyleProfilesConfig({
+    const { config: normalized } = normalizeLocalStyleProfilesConfig({
       custom: Array.from({ length: LOCAL_PROFILE_LIMIT + 5 }, (_, index) => ({
         id: `p${index}`,
         name: `Profile ${index}`,
