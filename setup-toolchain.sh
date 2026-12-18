@@ -371,6 +371,17 @@ fi
 if [ -x "$SV/runtime-libs/bin/WebKitWebDriver" ]; then
   export MAUSVOICE_WEBKIT_WEBDRIVER="$SV/runtime-libs/bin/WebKitWebDriver"
 fi
+# The gnu target links through the MinGW-w64 cross toolchain that travels beside
+# its standard library. The wrapper passes -B at the relocated sysroot, so rustc
+# finds the import libraries and libgcc without any RUSTFLAGS.
+MINGW_ROOT="$SV/rust/targets/x86_64-pc-windows-gnu/mingw"
+if [ -x "$MINGW_ROOT/bin/x86_64-w64-mingw32-gcc" ]; then
+  case ":$PATH:" in
+    *":$MINGW_ROOT/bin:"*) ;;
+    *) export PATH="$MINGW_ROOT/bin:$PATH" ;;
+  esac
+  export MAUSVOICE_MINGW_ROOT="$MINGW_ROOT"
+fi
 
 # Readiness is `cargo` actually answering, not the last command having run.
 # Checked separately so a toolchain that unpacked but cannot execute is reported
@@ -404,7 +415,7 @@ _check "ui-capture playwright-core" "[ -d \"$SV/ui/node_modules/playwright-core\
 _check "webdriver drivers" "[ -x \"$SV/drivers/tauri-driver/tauri-driver\" ]" "drivers not fetched"
 _check "webkit2gtk driver" "[ -x \"$SV/runtime-libs/bin/WebKitWebDriver\" ] || [ -x /tmp/sysroot/usr/bin/WebKitWebDriver ]" "G11 wrapper missing; the driver cannot start without G28"
 _check "windows installer (makensis)" "[ -x \"$SV/runtime-libs/bin/makensis\" ]" "G37 not in payload"
-_check "windows-gnu cross build" "[ -d \"$PREFIX/lib/rustlib/x86_64-pc-windows-gnu/lib\" ]" "G30 standard library not installed"
+_check "windows-gnu cross build" "[ -d \"$PREFIX/lib/rustlib/x86_64-pc-windows-gnu/lib\" ] && [ -x \"$MINGW_ROOT/bin/x86_64-w64-mingw32-gcc\" ]" "G30 standard library or MinGW-w64 linker missing"
 _check "transcription models" "[ -d \"$SV/models/whisper\" ]" "models not fetched"
 _check "parakeet and canary models" "[ -f \"$SV/models/onnx/parakeet/encoder-model.int8.onnx\" ]" "G36 not in payload"
 _check "vulkan device" "[ -f \"$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json\" ]" "G33 lavapipe ICD missing"
