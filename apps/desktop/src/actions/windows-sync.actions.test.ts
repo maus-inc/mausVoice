@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  pushPillBoundaryDeformationToNative,
   pushPillLoadingIndicatorToNative,
   pushPillPlacementToNative,
   restartKeyboardListenerOnResume,
@@ -138,6 +139,29 @@ describe("pushPillLoadingIndicatorToNative", () => {
     invokeMock.mockRejectedValueOnce(new Error("pill not reachable"));
     await expect(pushPillLoadingIndicatorToNative("circular")).rejects.toThrow(
       "pill not reachable",
+    );
+  });
+});
+
+describe("pushPillBoundaryDeformationToNative", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(() => Promise.resolve());
+  });
+
+  it.each([true, false])("pushes enabled=%s in one invoke", async (enabled) => {
+    await pushPillBoundaryDeformationToNative(enabled);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "set_pill_boundary_deformation",
+      { enabled },
+    );
+  });
+
+  it("propagates a native rejection so the caller can log it", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("native pill is unavailable"));
+    await expect(pushPillBoundaryDeformationToNative(true)).rejects.toThrow(
+      "native pill is unavailable",
     );
   });
 });

@@ -315,6 +315,38 @@ describe("pillLoadingIndicator preference", () => {
   });
 });
 
+describe("pillBoundaryDeformation preference", () => {
+  it("defaults to on when the local row omits the field", () => {
+    const { pillBoundaryDeformation: _omitted, ...row } = toLocalPreferences(
+      createDefaultPreferences(),
+    );
+    const loaded = fromLocalPreferences(
+      row as Parameters<typeof fromLocalPreferences>[0],
+    );
+    expect(loaded.pillBoundaryDeformation).toBe(true);
+  });
+
+  it("keeps an explicit off across a round-trip rather than defaulting it on", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillBoundaryDeformation: false,
+    });
+    expect(loaded.pillBoundaryDeformation).toBe(false);
+    expect(toLocalPreferences(loaded).pillBoundaryDeformation).toBe(false);
+  });
+
+  it("keeps an explicit on across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillBoundaryDeformation: true,
+    });
+    expect(loaded.pillBoundaryDeformation).toBe(true);
+    expect(toLocalPreferences(loaded).pillBoundaryDeformation).toBe(true);
+  });
+});
+
 describe("updateChannel preference", () => {
   it("defaults to stable when the local row omits the field", () => {
     const loaded = fromLocalPreferences({
