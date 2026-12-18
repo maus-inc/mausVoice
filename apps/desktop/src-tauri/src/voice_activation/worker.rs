@@ -1444,7 +1444,7 @@ fn reduce_event(
     event: VaEvent,
 ) -> Vec<Effect> {
     let effects = machine.reduce(event, Instant::now());
-    *state.lock().unwrap() = machine.state();
+    *lock_or_recover(state) = machine.state();
     effects
 }
 
