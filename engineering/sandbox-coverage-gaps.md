@@ -129,10 +129,16 @@ rules over TypeScript with its own `node_modules`, and it is proven to report:
 `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` both fire on a
 probe file, and `apps/desktop/src/main.tsx` reports 0 findings.
 
-What stays open is the service half. `GET https://sonarcloud.io/api/authentication/validate`
-with the `SONARQUBE_TOKEN` this session provided returned `{"valid":false}` over HTTP 200,
-and `/api/qualityprofiles/search?project=maus-inc_voquill` returned HTTP 401, so that token
-is not a SonarCloud token for organization `maus-inc`, or it belongs to another instance.
+What stays open is the service half, and it is out of reach by decision. `GET
+https://sonarcloud.io/api/authentication/validate` with the `SONARQUBE_TOKEN` a session
+provides returned `{"valid":false}` over HTTP 200, and `/api/qualityprofiles/search` returned
+HTTP 401. A scoped token cannot be issued to a sandbox, so the analysis stays on the pull
+request annotation and this register keeps it that way.
+
+The project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 and configured
+in `sonar-project.properties` and `.sonarcloud.properties`. Both files must carry the same
+key, or the GitHub App analysis lands on no project.
+
 Report `G35` for a rule that only the service catches, such as a dataflow or duplication
 finding, and name the rule. Read the annotation on the pull request after the first push.
 No credential belongs in this branch, so the service half cannot be closed by vendoring.

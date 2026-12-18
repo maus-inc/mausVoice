@@ -6,7 +6,7 @@ Use this page as the lookup index whenever a required tool, browser, scanner, dr
 
 On a host that reaches upstream package mirrors, crate registries, and release hosts directly, install tooling the normal way and ignore the vendored payload. Probe the host before assuming either case.
 
-The fifth delivery is tip `fd8a9716`, a single orphan commit with zero parents, 30,472 blobs, and 30,472 `MANIFEST.sha256` rows. It adds G28 to G38, which carry programs a gate executes rather than build inputs: the Debian runtime closure, a static `tauri-driver`, the `x86_64-pc-windows-gnu` toolchain, `playwright-core`, an offline pnpm store, the Parakeet TDT, Parakeet CTC and Canary weights, NSIS with `appimagetool` and `linuxdeploy`, the SonarJS rule set, `lefthook`, lavapipe and PulseAudio. Confirm the tip with `git ls-remote origin refs/heads/vendor/sandbox-toolchain` before trusting a copied SHA.
+The fifth delivery is tip `44244a49`, a single orphan commit with zero parents, 30,472 blobs, and 30,472 `MANIFEST.sha256` rows. It adds G28 to G38, which carry programs a gate executes rather than build inputs: the Debian runtime closure, a static `tauri-driver`, the `x86_64-pc-windows-gnu` toolchain, `playwright-core`, an offline pnpm store, the Parakeet TDT, Parakeet CTC and Canary weights, NSIS with `appimagetool` and `linuxdeploy`, the SonarJS rule set, `lefthook`, lavapipe and PulseAudio. Confirm the tip with `git ls-remote origin refs/heads/vendor/sandbox-toolchain` before trusting a copied SHA.
 
 ## Authoritative files on the branch
 

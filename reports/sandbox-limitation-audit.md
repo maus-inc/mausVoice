@@ -359,9 +359,9 @@ is the run itself.
 
 ## Delivery record
 
-The fifth delivery is tip `fd8a9716` on `vendor/sandbox-toolchain`, one orphan
+The fifth delivery is tip `44244a49` on `vendor/sandbox-toolchain`, one orphan
 commit with zero parents, 30,472 blobs, 30,472 `MANIFEST.sha256` rows, and 6.6 GB
-packed. Its tree is `776804c3`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
+packed. Its tree is `11cb3fec`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
 reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
 reported 30,472 OK and no failure. Every line below is a command that ran in this
 sandbox.
@@ -375,7 +375,7 @@ sandbox.
 | G32 audio | closed for capture paths | `bin/virtual-mic start` brought up the bundled PulseAudio and a 16 kHz pipe source; a 1 s 440 Hz tone fed with `virtual-mic feed` came back as 16,000 samples at RMS 8,485 with 879 zero crossings. Hardware behaviour stays open |
 | G33 Vulkan | closed | lavapipe enumerated from the bundle's relative-path ICD manifest |
 | G34 offline pnpm | closed | `pnpm install --frozen-lockfile --offline --store-dir /tmp/pnpm-store` finished in 2.6 s, 1.6 GB of `node_modules` and 1,403 packages under `.pnpm`, and `pnpm run format:check` then passed |
-| G35 Sonar parity | partial | `sonar/run.mjs` with `eslint-plugin-sonarjs` reported `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` on a probe file and 0 findings on `apps/desktop/src/main.tsx`. The service half is blocked: `/api/authentication/validate` returned `{"valid":false}` for the session token and `/api/qualityprofiles/search` returned HTTP 401 |
+| G35 Sonar parity | partial | `sonar/run.mjs` with `eslint-plugin-sonarjs` reported `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` on a probe file and 0 findings on `apps/desktop/src/main.tsx`. The service half is blocked: `/api/authentication/validate` returned `{"valid":false}` for the session token and `/api/qualityprofiles/search` returned HTTP 401. A scoped token cannot be issued to a sandbox, so the service half is out of reach by decision. Project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 |
 | G36 model weights | closed for every model a test loads | Parakeet TDT, Parakeet CTC and Canary 1B ship at the pinned revisions. CTC is `model_int8.onnx_data.part-00..06`, reassembled to 610,974,468 bytes with SHA-256 `13620792…53d9`. Only `ggml-small` and above are absent, and no test loads them |
 | G37 installer | closed for NSIS and AppImage | `makensis` produced a 91,617-byte Windows installer `.exe` from a two-line script. `bin/appimagetool` produced a 948,728-byte AppImage from a two-file AppDir, the AppImage ran and printed `appdir-ok`, `bin/linuxdeploy --version` printed `1-alpha`, and `bin/mksquashfs -version` printed `4.5.1` on the bundle loader; the GTK deploy plugin and signing stay open |
 | G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate; `system/tools/bin/lefthook` 2.2.2 reports `All good` on `lefthook validate` against this repository; accent recognition still needs recorded audio |
