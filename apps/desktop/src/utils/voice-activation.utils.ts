@@ -221,11 +221,13 @@ const isCjk = (character: string): boolean => {
 /** The code point that ends just before `index`, pairing a surrogate pair. */
 const codePointBefore = (text: string, index: number): number | undefined => {
   if (index <= 0) return undefined;
-  const low = text.charCodeAt(index - 1);
-  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+  const last = text.codePointAt(index - 1);
+  // A lone low surrogate reads back as its own unit, so this pairs a real
+  // surrogate pair and leaves every other character unchanged.
+  if (last !== undefined && last >= 0xdc00 && last <= 0xdfff && index >= 2) {
     return text.codePointAt(index - 2);
   }
-  return text.codePointAt(index - 1);
+  return last;
 };
 
 const isWordEdge = (code: number | undefined): boolean =>
