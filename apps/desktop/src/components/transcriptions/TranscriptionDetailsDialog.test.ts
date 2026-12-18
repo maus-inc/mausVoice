@@ -237,6 +237,10 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
     expect(field.readOnly).toBe(true);
     expect(field.disabled).toBe(false);
     expect(button("Save").disabled).toBe(true);
+    expect(button("Cancel").disabled).toBe(true);
+    act(() => button("Cancel").click());
+    expect(field.value).toBe("my correction");
+    expect(field.isConnected).toBe(true);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Your transcript may still be saved.",
     );

@@ -109,19 +109,37 @@ export const useFinalTranscriptEditor = ({
   const [isSavingFinal, setIsSavingFinal] = useState(false);
   const [isSaveUnconfirmed, setIsSaveUnconfirmed] = useState(false);
   const saveUnconfirmedRef = useRef(false);
+  // A rejected dispatched write can still arrive after this dialog closes.
+  // Retain only IDs, not transcript text, for this mounted editor's lifetime.
+  const unconfirmedIds = useRef(new Set<string>());
   const [saveFeedback, setSaveFeedback] =
     useState<FinalTranscriptEditor["saveFeedback"]>(null);
   const finalDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const saveInFlight = useRef(false);
   const editorSession = useRef(0);
   const isOpen = useRef(open);
+  const currentTranscriptionId = useRef(transcriptionId);
 
   useLayoutEffect(() => {
     editorSession.current += 1;
     isOpen.current = open;
-    setSaveFeedback(null);
-    setIsSaveUnconfirmed(false);
-    saveUnconfirmedRef.current = false;
+    currentTranscriptionId.current = transcriptionId;
+    const unconfirmed =
+      !!transcriptionId && unconfirmedIds.current.has(transcriptionId);
+    saveUnconfirmedRef.current = unconfirmed;
+    setIsSaveUnconfirmed(unconfirmed);
+    setSaveFeedback(
+      open && unconfirmed
+        ? {
+            message: intl.formatMessage({
+              defaultMessage:
+                "A transcript may still be saved. Saving it again may overwrite changes.",
+            }),
+            mode: "error",
+            earlier: true,
+          }
+        : null,
+    );
   }, [open, transcriptionId]);
 
   useEffect(() => {
@@ -134,11 +152,13 @@ export const useFinalTranscriptEditor = ({
   }, [open, transcriptionId]);
 
   const startEditingFinal = () => {
+    if (saveUnconfirmedRef.current) return;
     setFinalDraft(finalTranscriptText);
     setIsEditingFinal(true);
   };
 
   const cancelEditingFinal = () => {
+    if (saveUnconfirmedRef.current) return;
     setIsEditingFinal(false);
     setFinalDraft("");
   };
@@ -181,9 +201,12 @@ export const useFinalTranscriptEditor = ({
         report(String(error), "error");
         return;
       }
+      unconfirmedIds.current.add(transcriptionId);
+      const isCurrentTranscript =
+        isOpen.current && currentTranscriptionId.current === transcriptionId;
       const isCurrentEditor =
-        isOpen.current && editorSession.current === session;
-      if (isCurrentEditor) {
+        isCurrentTranscript && editorSession.current === session;
+      if (isCurrentTranscript) {
         saveUnconfirmedRef.current = true;
         setIsSaveUnconfirmed(true);
       }

@@ -251,7 +251,7 @@ it("keeps a reopened draft and identifies an earlier failed save", async () => {
   }
 });
 
-it("does not lock a newly opened editor when an earlier transcript write is unconfirmed", async () => {
+it("blocks saving a newer draft for the same transcript when an earlier write is unconfirmed", async () => {
   let reject!: (reason: Error) => void;
   mocks.save.mockReset().mockImplementation(
     () =>
@@ -296,8 +296,13 @@ it("does not lock a newly opened editor when an earlier transcript write is unco
     await act(async () =>
       reject(new UnconfirmedTranscriptSaveError(new Error("response lost"))),
     );
-    expect(editor.isSaveUnconfirmed).toBe(false);
+    expect(editor.isSaveUnconfirmed).toBe(true);
     expect(editor.finalDraft).toBe("newer");
+    act(() => editor.cancelEditingFinal());
+    expect(editor.isEditingFinal).toBe(true);
+    expect(editor.finalDraft).toBe("newer");
+    await act(async () => editor.handleSaveFinal());
+    expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(editor.saveFeedback).toMatchObject({
       mode: "error",
       earlier: true,
@@ -350,6 +355,77 @@ it.each([
         earlier: false,
       });
       expect(editor.isEditingFinal).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);
+
+it.each(["before close", "while closed", "after switching"])(
+  "remembers an unconfirmed transcript within the mounted editor when rejection occurs %s",
+  async (when) => {
+    let reject!: (reason: Error) => void;
+    mocks.save.mockReset().mockImplementation(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    let editor!: FinalTranscriptEditor;
+    const Probe = ({ open, id }: { open: boolean; id: string }) => {
+      editor = useFinalTranscriptEditor({
+        transcriptionId: id,
+        open,
+        finalTranscriptText: "original",
+        intl: useIntl(),
+      });
+      return null;
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = (open: boolean, id: string) =>
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en" },
+            createElement(Probe, { open, id }),
+          ),
+        ),
+      );
+    try {
+      render(true, "first");
+      act(() => editor.startEditingFinal());
+      act(() => editor.setFinalDraft("first draft"));
+      act(() => {
+        void editor.handleSaveFinal();
+      });
+      if (when !== "before close") render(false, "first");
+      if (when === "after switching") render(true, "second");
+      await act(async () =>
+        reject(new UnconfirmedTranscriptSaveError(new Error("lost"))),
+      );
+      if (when === "before close") render(false, "first");
+      if (when === "after switching") {
+        expect(editor.isSaveUnconfirmed).toBe(false);
+        act(() => editor.startEditingFinal());
+        act(() => editor.setFinalDraft("second draft"));
+        expect(editor.isEditingFinal).toBe(true);
+        expect(editor.finalDraft).toBe("second draft");
+      }
+      render(true, "first");
+      expect(editor.isSaveUnconfirmed).toBe(true);
+      expect(editor.saveFeedback?.message).toContain("may still be saved");
+      act(() => editor.startEditingFinal());
+      expect(editor.isEditingFinal).toBe(false);
+      await act(async () => editor.handleSaveFinal());
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      render(true, "second");
+      expect(editor.isSaveUnconfirmed).toBe(false);
+      act(() => editor.startEditingFinal());
+      expect(editor.isEditingFinal).toBe(true);
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -292,7 +292,7 @@ export const TranscriptionDetailsDialog = () => {
                         variant="text"
                         startIcon={<CloseRoundedIcon />}
                         onClick={cancelEditingFinal}
-                        disabled={isSavingFinal}
+                        disabled={isSavingFinal || isSaveUnconfirmed}
                       >
                         <FormattedMessage defaultMessage="Cancel" />
                       </Button>
@@ -345,6 +345,7 @@ export const TranscriptionDetailsDialog = () => {
                         size="small"
                         startIcon={<EditRoundedIcon />}
                         onClick={startEditingFinal}
+                        disabled={isSaveUnconfirmed}
                         sx={{ mt: 0.5 }}
                       >
                         <FormattedMessage defaultMessage="Edit" />
