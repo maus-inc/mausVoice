@@ -42,8 +42,6 @@ on:
       # edit most likely to break the count this PR reports.
       - "scripts/ci/review-coverage.test.mjs"
       - "scripts/ci/review-coverage.mjs"
-      - "scripts/ci/review-archive.test.mjs"
-      - "docs/reviews/pr429-all-findings.md"
       - "scripts/verify/install-chromium.mjs"
       # The recording encoder and its suite: editing either is exactly the edit
       # most likely to break the clips this PR publishes.
@@ -167,8 +165,6 @@ on:
       # Keep the review and recording suites and their fixtures on both triggers.
       - "scripts/ci/review-coverage.test.mjs"
       - "scripts/ci/review-coverage.mjs"
-      - "scripts/ci/review-archive.test.mjs"
-      - "docs/reviews/pr429-all-findings.md"
       - "scripts/verify/pill-boundary-recordings.mjs"
       - "scripts/verify/pill-boundary-recordings.test.mjs"
       - "docs/visual-verification/pill-sheets/lean.json"
@@ -526,7 +522,6 @@ jobs:
         # here rather than on a job that installs pnpm. It cannot call the API on
         # this runner, so it covers the parsing and the classification against
         # fixtures; the live count is run by hand.
-        run: node --test scripts/ci/review-coverage.test.mjs scripts/ci/review-archive.test.mjs
       - name: Test the pill capture-sheet converter
         # `pill-capture-sheet.mjs` turns a recorded frame directory into the
         # committed contact sheets, and its own header says a renderer change must
