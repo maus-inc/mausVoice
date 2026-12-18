@@ -40,10 +40,11 @@ Run compile, clippy, and test gates locally, and leave installer bundling and si
 
 ### G28 (closed). Sysroot runtime closure
 
-Closed. `runtime-libs/` carries the Debian 12 closure the dev sysroot lacks: glibc 2.36
-with `ld-linux-x86-64.so.2`, `libgcc_s`, `libz`, `libunistring`, `libidn2`, `libpsl`,
-`libpulse` with `libpulsecommon-16.1`, `libsystemd` through `libelogind0`, and the rest of
-the 153-object walk. `setup-toolchain.sh` copies it into `/tmp/sysroot` so linking
+Closed. `runtime-libs/` carries the Debian 12 closure the dev sysroot lacks, including
+glibc 2.36 with its own `ld-linux-x86-64.so.2`, `libgcc_s`, `libz`, `libstdc++`,
+`libunistring`, `libidn2`, `libpsl`, `libpulse` with `libpulsecommon-16.1`, and
+`libsystemd` through `libelogind0`. Four programs from that closure start here:
+`makensis`, `WebKitWebDriver`, `vulkaninfo` and `pulseaudio`. `setup-toolchain.sh` copies it into `/tmp/sysroot` so linking
 resolves, and sets `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER` to
 `runtime-libs/bin/run-with-runtime` so test binaries start on the bundled loader.
 `runtime-libs/RUNTIME.txt` has the package list and the loader rules.
@@ -61,8 +62,11 @@ and `objdump -T | grep -c GLIBC` reporting `0`.
 
 Closed. `rust/targets/x86_64-pc-windows-gnu/rust-std-1.88.0.tar.xz` is present and
 `setup-toolchain.sh` installs all three cross-target standard libraries. A local
-`cargo build --target x86_64-pc-windows-gnu` links a real `.exe` through the mingw-w64
-toolchain in `system/tools`. `rust-windows-gated` on `windows-2022` still runs, because
+`cargo test --no-run --target x86_64-pc-windows-gnu` links a real `.exe` through the
+relocated MinGW-w64 cross toolchain at `rust/targets/x86_64-pc-windows-gnu/mingw`, whose
+`bin/x86_64-w64-mingw32-gcc` wrapper passes `-B` at the moved sysroot. No `RUSTFLAGS` are
+needed. The `include/` tree ships without the 1,579 case-mismatched symlinks Debian's
+package carries, which do not resolve on a case-sensitive filesystem. `rust-windows-gated` on `windows-2022` still runs, because
 only it compiles against the MSVC toolchain.
 
 ### G31 (closed). `playwright-core` for `ui-capture`
@@ -98,7 +102,7 @@ hardware adapter or a specific Vulkan extension set is still unverifiable locall
 
 ### G34 (closed). No offline `pnpm` or `node_modules`
 
-Closed. `node/store.tar.xz` is a populated pnpm v10 store, and `FETCH.md` Step 8b unpacks
+Closed. `node/store.tar.xz` is a populated pnpm v10 store, and `FETCH.md` Step 7o unpacks
 it and runs `pnpm install --frozen-lockfile --offline --store-dir` against it. Verified on
 a clean copy of the tree with no `node_modules`: the install finished in 11.3 seconds and
 `pnpm exec prettier --version` answered `3.9.6`.
@@ -126,9 +130,9 @@ every user; that is fixed and recorded in `models/MODELS.txt`.
 
 ### G37 (closed). Installer bundles and signing
 
-The NSIS half is closed. `runtime-libs/usr/bin/makensis` 3.08 with its `share/nsis` data
-directory produces a Windows installer `.exe` on Linux, verified at 91,604 bytes for a
-two-line script. `appimagetool` and `linuxdeploy` are still absent, so no AppImage can be
+The NSIS half is closed. `runtime-libs/bin/makensis` runs `usr/bin/makensis` 3.08 with
+`NSISDIR` set to the bundle's `share/nsis`, and produces a Windows installer `.exe` on
+Linux, verified at 91,617 bytes for a two-line script. `appimagetool` and `linuxdeploy` are still absent, so no AppImage can be
 produced locally, and the signing half stays with `G14`.
 
 Report `G14` for an AppImage or a signed bundle.

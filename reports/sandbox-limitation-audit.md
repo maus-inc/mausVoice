@@ -357,16 +357,30 @@ is the run itself.
 - Disk, memory and CPU ceilings. The existing `CARGO_BUILD_JOBS=1` and
   `CARGO_PROFILE_*_DEBUG=0` notes are the right mitigation.
 
-## Order of work
+## Delivery record
 
-1. G29 and G28. They are small, and together they unblock the largest class and the
-   bindings generator.
-2. The `setup-toolchain.sh` capability matrix. It costs one script and stops the
-   rediscovery that produced most of this report.
-3. G31 and G30. Small artifacts, and each closes a class of 23 and 31 PRs.
-4. G34. Largest artifact and the largest verification win.
-5. G32, G33, G37, G38.
-6. G35, then G36 if the size is acceptable.
+The fifth delivery is tip `b9f433ae` on `vendor/sandbox-toolchain`, one orphan
+commit with zero parents, 25,590 blobs, 25,584 `MANIFEST.sha256` rows, and 6.7 GB
+unpacked. Every line below is a command that ran in this sandbox.
+
+| Group | Outcome | Evidence |
+| --- | --- | --- |
+| G28 sysroot runtime closure | closed | `runtime-libs/bin/run-with-runtime /bin/true` exits 0, `bin/makensis -VERSION` prints `v3.08-3+deb12u1`, `bin/WebKitWebDriver --help` prints its banner, `vulkaninfo --summary` names GPU0 lavapipe `1.3.230` with vendorID `0x10005`, `pactl list short sinks` shows the null sink at `s16le 2ch 44100Hz` |
+| G29 static `tauri-driver` | closed | `tauri-driver --help` runs from a musl build, `cef14cca…`; `tauri-driver --native-driver runtime-libs/bin/WebKitWebDriver --port 4444` answers HTTP on 4444 |
+| G30 `x86_64-pc-windows-gnu` | closed | `cargo test --no-run --target x86_64-pc-windows-gnu` linked `target/x86_64-pc-windows-gnu/debug/deps/*.exe` with no `RUSTFLAGS`, using the relocated MinGW-w64 toolchain |
+| G31 `playwright-core` | closed | `chromium.launch({executablePath: system/tools/bin/chromium})` started the vendored browser and read page text back |
+| G32 audio | partial | the null sink runs and `pactl` reports it IDLE; no artifact supplies a real microphone with acoustic input |
+| G33 Vulkan | closed | lavapipe enumerated from the bundle's relative-path ICD manifest |
+| G34 offline pnpm | closed | `pnpm install --frozen-lockfile --offline --store-dir /tmp/pnpm-store` finished in 2.6 s, 1.6 GB of `node_modules` and 1,403 packages under `.pnpm`, and `pnpm run format:check` then passed |
+| G35 Sonar parity | recipe | needs `SONAR_TOKEN`, so the annotation on the pull request is the evidence and the payload carries the command only |
+| G36 model weights | partial | Parakeet TDT and Canary 1B ship at the pinned revisions, so only Parakeet CTC and `ggml-small` and above remain |
+| G37 installer | closed for NSIS | `makensis` produced a 91,617-byte Windows installer `.exe` from a two-line script; `appimagetool`, `linuxdeploy` and signing stay open |
+| G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate; `lefthook` needs a git checkout and accent recognition needs recorded audio |
+
+Two things this delivery could not do. `x86_64-pc-windows-msvc` linking still
+needs the Windows SDK, so `rust-windows-gated` on `windows-2022` stays the proof
+for MSVC. A WebDriver session against the real app still needs a debug build and
+a display, so the driver chain is proven and the session is not.
 
 ## Appendix: per-PR classification
 
