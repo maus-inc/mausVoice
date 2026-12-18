@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { BackupValidationError } from "../../utils/backup-storage.utils";
 
 vi.mock("../../store", () => ({ produceAppState: vi.fn() }));
-vi.mock("../../repos", () => ({ getBackupRepo: () => ({}) }));
 vi.mock("../../i18n/intl", () => ({
   getIntl: () => ({
     formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>

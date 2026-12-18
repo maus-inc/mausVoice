@@ -91,6 +91,7 @@ const useLocalDataClearState = () => {
   const errorRef = useRef<HTMLDivElement | null>(null);
   const clearStartedRef = useRef(false);
   const releaseClearRef = useRef<(() => void) | null>(null);
+  const clearMarkerWasPreexistingRef = useRef(false);
 
   useEffect(() => {
     if (errorMessage) errorRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -117,6 +118,7 @@ const useLocalDataClearState = () => {
     errorRef,
     clearStartedRef,
     releaseClearRef,
+    clearMarkerWasPreexistingRef,
   };
 };
 
@@ -292,6 +294,7 @@ export const ClearLocalDataDialog = () => {
     errorRef,
     clearStartedRef,
     releaseClearRef,
+    clearMarkerWasPreexistingRef,
   } = useLocalDataClearState();
 
   const close = () => {
@@ -320,16 +323,21 @@ export const ClearLocalDataDialog = () => {
   const releaseRefusedClear = () => {
     releaseClearRef.current?.();
     releaseClearRef.current = null;
-    removeLocalDataClearPendingMarker();
-    clearStartedRef.current = false;
-    setClearStarted(false);
+    if (clearMarkerWasPreexistingRef.current) {
+      setRecoveryRequired(true);
+    } else {
+      removeLocalDataClearPendingMarker();
+      clearStartedRef.current = false;
+      setClearStarted(false);
+    }
+    clearMarkerWasPreexistingRef.current = false;
   };
 
   const reportClearFailure = (error: unknown, stoppingSubsystems: boolean) => {
     const message = error instanceof Error ? error.message : String(error);
     if (/Local data is (?:already )?being cleared/i.test(message)) {
-      // The native gate refused the clear before deleting anything, so the
-      // browser latch this attempt wrote must not outlive it.
+      // A refusal can belong to another clear, so only release a latch this
+      // attempt created.
       try {
         releaseRefusedClear();
       } catch (releaseError) {
@@ -357,6 +365,7 @@ export const ClearLocalDataDialog = () => {
     let stoppingSubsystems = false;
     try {
       if (!releaseClearRef.current) {
+        clearMarkerWasPreexistingRef.current = hasPendingLocalDataClear();
         releaseClearRef.current = await beginLocalDataClear();
         disableAnalyticsPersistenceForLocalDataClear();
         clearStartedRef.current = true;

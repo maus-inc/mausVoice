@@ -1,6 +1,6 @@
 import { IconButton, InputAdornment, TextField } from "@mui/material";
 import { Eye, EyeOff } from "lucide-react";
-import { useEffect, useState, type Ref } from "react";
+import type { Ref } from "react";
 import { useIntl } from "react-intl";
 import { clampBackupPassword } from "./backup-dialog.utils";
 
@@ -14,6 +14,8 @@ export type BackupPasswordFieldProps = {
   error?: boolean;
   required?: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  visible: boolean;
+  onVisibleChange: (visible: boolean) => void;
 };
 
 /**
@@ -30,15 +32,12 @@ export const BackupPasswordField = ({
   error,
   required = true,
   inputRef,
+  visible,
+  onVisibleChange,
 }: BackupPasswordFieldProps) => {
   const intl = useIntl();
-  const [visible, setVisible] = useState(false);
   const label =
     labelProp ?? intl.formatMessage({ defaultMessage: "Backup password" });
-
-  useEffect(() => {
-    if (value.length === 0) setVisible(false);
-  }, [value]);
 
   return (
     <TextField
@@ -48,7 +47,11 @@ export const BackupPasswordField = ({
       label={label}
       type={visible ? "text" : "password"}
       value={value}
-      onChange={(event) => onChange(clampBackupPassword(event.target.value))}
+      onChange={(event) => {
+        const next = clampBackupPassword(event.target.value);
+        if (next.length === 0 && visible) onVisibleChange(false);
+        onChange(next);
+      }}
       disabled={disabled}
       required={required}
       autoComplete={autoComplete}
@@ -64,7 +67,7 @@ export const BackupPasswordField = ({
               <IconButton
                 size="small"
                 edge="end"
-                onClick={() => setVisible((current) => !current)}
+                onClick={() => onVisibleChange(!visible)}
                 aria-label={
                   visible
                     ? intl.formatMessage({ defaultMessage: "Hide password" })

@@ -10,15 +10,14 @@ import { FolderOpen, LockKeyhole } from "lucide-react";
 import {
   type MutableRefObject,
   type RefObject,
+  useCallback,
   useEffect,
   useRef,
-  useState,
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import type { BackupCreateResult } from "@maus-inc/desktop-native-apis";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../store";
-import { getBackupRepo } from "../../repos";
+import type { PickedBackupDestination } from "../../repos/backup.repo";
 import {
   readApplicationStorage,
   readPersistedLocalState,
@@ -45,57 +44,43 @@ import { useBackupProgress } from "./useBackupProgress";
 import type { BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
 import {
+  cancelBackupOperation,
+  createBackupArchive,
+  pickBackupDestination,
+  resetCreateBackupDialog,
+  updateCreateBackupDialog,
+} from "../../actions/backup.actions";
+import {
   BACKUP_MIN_PASSWORD_LENGTH,
   backupErrorMessage,
-  cancelBackupOperation,
   closeBackupDialog,
   isBackupCancellation,
 } from "./backup-dialog.utils";
 
-type CreateBackupForm = {
-  destination: string | null;
-  replaceExisting: boolean;
-  includeModels: boolean;
-  password: string;
-  confirmation: string;
-};
-
-type CreateBackupStep = "destination" | "password";
-
-const INITIAL_CREATE_FORM: CreateBackupForm = {
-  destination: null,
-  replaceExisting: false,
-  includeModels: true,
-  password: "",
-  confirmation: "",
-};
-
 type PickDestinationDeps = {
   pickingRef: MutableRefObject<boolean>;
-  setPicking: (picking: boolean) => void;
-  onChosen: (chosen: { path: string; replaceExisting: boolean }) => void;
+  onPicked: (chosen: PickedBackupDestination) => void;
   onError: (message: string) => void;
   pickerErrorMessage: () => string;
 };
 
-const pickBackupDestination = async ({
+const chooseBackupDestination = async ({
   pickingRef,
-  setPicking,
-  onChosen,
+  onPicked,
   onError,
   pickerErrorMessage,
 }: PickDestinationDeps) => {
   if (pickingRef.current) return;
   pickingRef.current = true;
-  setPicking(true);
+  updateCreateBackupDialog({ pickingDestination: true });
   try {
-    const chosen = await getBackupRepo().pickDestination();
-    if (chosen) onChosen(chosen);
+    const chosen = await pickBackupDestination();
+    if (chosen) onPicked(chosen);
   } catch (error) {
     onError(error instanceof Error ? error.message : pickerErrorMessage());
   } finally {
     pickingRef.current = false;
-    setPicking(false);
+    updateCreateBackupDialog({ pickingDestination: false });
   }
 };
 
@@ -106,12 +91,6 @@ type CreateBackupDeps = {
   replaceExisting: boolean;
   canCreate: boolean;
   busyRef: MutableRefObject<boolean>;
-  setBusy: (busy: boolean) => void;
-  setErrorMessage: (message: string | null) => void;
-  setCancelled: (cancelled: boolean) => void;
-  setResult: (result: BackupCreateResult | null) => void;
-  setProgress: (progress: BackupProgressState | null) => void;
-  clearPassword: () => void;
 };
 
 const createBackup = async ({
@@ -121,22 +100,18 @@ const createBackup = async ({
   replaceExisting,
   canCreate,
   busyRef,
-  setBusy,
-  setErrorMessage,
-  setCancelled,
-  setResult,
-  setProgress,
-  clearPassword,
 }: CreateBackupDeps) => {
   if (!canCreate || busyRef.current || destination === null) return;
   busyRef.current = true;
-  setBusy(true);
-  setErrorMessage(null);
-  setCancelled(false);
-  setResult(null);
-  setProgress({ stage: "preparing", processedBytes: 0, totalBytes: 0 });
+  updateCreateBackupDialog({
+    busy: true,
+    errorMessage: null,
+    cancelled: false,
+    result: null,
+    progress: { stage: "preparing", processedBytes: 0, totalBytes: 0 },
+  });
   try {
-    const created = await getBackupRepo().create({
+    const created = await createBackupArchive({
       destination,
       password,
       includeModels,
@@ -144,80 +119,84 @@ const createBackup = async ({
       frontendState: readPersistedLocalState(),
       applicationStorage: readApplicationStorage(),
     });
-    setResult(created);
-    clearPassword();
-    setProgress(null);
+    updateCreateBackupDialog({
+      result: created,
+      password: "",
+      confirmation: "",
+      passwordVisible: false,
+      confirmationVisible: false,
+      progress: null,
+    });
   } catch (error) {
     const message = backupErrorMessage(error);
     if (isBackupCancellation(message)) {
-      setCancelled(true);
+      updateCreateBackupDialog({ cancelled: true, progress: null });
     } else {
       getLogger().error("Failed to create a backup", error);
-      setErrorMessage(message);
+      updateCreateBackupDialog({ errorMessage: message, progress: null });
     }
-    setProgress(null);
   } finally {
     busyRef.current = false;
-    setBusy(false);
+    updateCreateBackupDialog({ busy: false, progress: null });
   }
 };
 
 type CancelBackupDeps = {
   busyRef: MutableRefObject<boolean>;
-  setErrorMessage: (message: string | null) => void;
-  cancelOperation: () => Promise<boolean>;
   stillRunningMessage: () => string;
 };
 
 const cancelBackup = async ({
   busyRef,
-  setErrorMessage,
-  cancelOperation,
   stillRunningMessage,
 }: CancelBackupDeps) => {
-  const cancelled = await cancelOperation();
-  if (!cancelled && busyRef.current) {
-    setErrorMessage(stillRunningMessage());
+  const outcome = await cancelBackupOperation();
+  if (outcome !== "cancelled" && busyRef.current) {
+    updateCreateBackupDialog({ errorMessage: stillRunningMessage() });
   }
 };
 
 const useCreateBackupDialog = (open: boolean) => {
   const intl = useIntl();
-  const [form, setForm] = useState<CreateBackupForm>(INITIAL_CREATE_FORM);
+  const dialog = useAppStore((state) => state.settings.backupDialogs.create);
   const {
+    step,
     destination,
     replaceExisting,
     includeModels,
     password,
     confirmation,
-  } = form;
-  const updateForm = (patch: Partial<CreateBackupForm>) =>
-    setForm((current) => ({ ...current, ...patch }));
-  const [step, setStep] = useState<CreateBackupStep>("destination");
-  const [busy, setBusy] = useState(false);
-  const [pickingDestination, setPickingDestination] = useState(false);
-  const [progress, setProgress] = useState<BackupProgressState | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [result, setResult] = useState<BackupCreateResult | null>(null);
-  const [cancelled, setCancelled] = useState(false);
+    busy,
+    pickingDestination,
+    progress,
+    errorMessage,
+    result,
+    cancelled,
+    revealFailed,
+    revealing,
+    passwordVisible,
+    confirmationVisible,
+  } = dialog;
   const busyRef = useRef(false);
   const pickingDestinationRef = useRef(false);
+  const setProgress = useCallback(
+    (next: BackupProgressState) => updateCreateBackupDialog({ progress: next }),
+    [],
+  );
 
   useEffect(() => {
-    setPickingDestination(false);
     pickingDestinationRef.current = false;
+    busyRef.current = false;
     if (!open) {
-      setForm((current) => ({ ...current, password: "", confirmation: "" }));
+      updateCreateBackupDialog({
+        password: "",
+        confirmation: "",
+        passwordVisible: false,
+        confirmationVisible: false,
+      });
       return;
     }
-    setForm({ ...INITIAL_CREATE_FORM });
-    setStep("destination");
-    setBusy(false);
-    setProgress(null);
-    setErrorMessage(null);
-    setResult(null);
-    setCancelled(false);
-    busyRef.current = false;
+    resetCreateBackupDialog();
   }, [open]);
 
   useBackupProgress(open, busyRef, setProgress);
@@ -228,30 +207,23 @@ const useCreateBackupDialog = (open: boolean) => {
 
   const reset = () => {
     if (busyRef.current) return;
-    setForm({ ...INITIAL_CREATE_FORM });
-    setStep("destination");
-    setResult(null);
-    setErrorMessage(null);
-    setCancelled(false);
-    setProgress(null);
-    setPickingDestination(false);
+    resetCreateBackupDialog();
     pickingDestinationRef.current = false;
   };
 
   const chooseDestination = () =>
-    pickBackupDestination({
+    chooseBackupDestination({
       pickingRef: pickingDestinationRef,
-      setPicking: setPickingDestination,
-      onChosen: (chosen) => {
-        updateForm({
+      onPicked: (chosen) => {
+        updateCreateBackupDialog({
           destination: chosen.path,
           replaceExisting: chosen.replaceExisting,
+          errorMessage: null,
+          result: null,
+          cancelled: false,
         });
-        setErrorMessage(null);
-        setResult(null);
-        setCancelled(false);
       },
-      onError: setErrorMessage,
+      onError: (message) => updateCreateBackupDialog({ errorMessage: message }),
       pickerErrorMessage: () =>
         intl.formatMessage({
           defaultMessage: "Could not open the file picker.",
@@ -267,8 +239,6 @@ const useCreateBackupDialog = (open: boolean) => {
   const cancel = () =>
     cancelBackup({
       busyRef,
-      setErrorMessage,
-      cancelOperation: cancelBackupOperation,
       stillRunningMessage: () =>
         intl.formatMessage({
           defaultMessage:
@@ -284,13 +254,18 @@ const useCreateBackupDialog = (open: boolean) => {
       replaceExisting,
       canCreate,
       busyRef,
-      setBusy,
-      setErrorMessage,
-      setCancelled,
-      setResult,
-      setProgress,
-      clearPassword: () => updateForm({ password: "", confirmation: "" }),
     });
+
+  const revealResult = () => {
+    if (!result || revealing) return;
+    updateCreateBackupDialog({ revealFailed: false, revealing: true });
+    void revealItemInDir(result.path)
+      .catch((error) => {
+        getLogger().error("Failed to reveal the backup", error);
+        updateCreateBackupDialog({ revealFailed: true });
+      })
+      .finally(() => updateCreateBackupDialog({ revealing: false }));
+  };
 
   return {
     open,
@@ -305,56 +280,49 @@ const useCreateBackupDialog = (open: boolean) => {
     errorMessage,
     result,
     cancelled,
+    revealFailed,
+    revealing,
+    passwordVisible,
+    confirmationVisible,
     canContinue,
     canCreate,
-    setIncludeModels: (includeModels: boolean) => updateForm({ includeModels }),
-    setPassword: (password: string) => updateForm({ password }),
-    setConfirmation: (confirmation: string) => updateForm({ confirmation }),
+    setIncludeModels: (next: boolean) =>
+      updateCreateBackupDialog({ includeModels: next }),
+    setPassword: (next: string) => updateCreateBackupDialog({ password: next }),
+    setConfirmation: (next: string) =>
+      updateCreateBackupDialog({ confirmation: next }),
+    setPasswordVisible: (next: boolean) =>
+      updateCreateBackupDialog({ passwordVisible: next }),
+    setConfirmationVisible: (next: boolean) =>
+      updateCreateBackupDialog({ confirmationVisible: next }),
     goToPassword: () => {
       if (destination === null) return;
-      setStep("password");
-      setErrorMessage(null);
+      updateCreateBackupDialog({ step: "password", errorMessage: null });
     },
     goToDestination: () => {
-      setStep("destination");
-      setErrorMessage(null);
+      updateCreateBackupDialog({ step: "destination", errorMessage: null });
     },
     close,
     reset,
     chooseDestination,
     create,
     cancel,
+    revealResult,
   };
 };
 
 type CreateBackupController = ReturnType<typeof useCreateBackupDialog>;
 
 const CreateBackupResultView = ({
-  result,
+  controller,
   headingRef,
 }: {
-  result: BackupCreateResult;
+  controller: CreateBackupController;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) => {
-  const intl = useIntl();
-  const [revealFailed, setRevealFailed] = useState(false);
-  const [revealing, setRevealing] = useState(false);
+  const result = controller.result;
+  if (!result) return null;
   const warnings = [...result.warnings];
-  if (
-    result.counts.missingRecordings > 0 &&
-    !warnings.some((warning) => /recording/i.test(warning))
-  ) {
-    warnings.push(
-      intl.formatMessage(
-        {
-          defaultMessage:
-            "{count, plural, one {# recording was already missing when this backup was made.} other {# recordings were already missing when this backup was made.}}",
-        },
-        { count: result.counts.missingRecordings },
-      ),
-    );
-  }
-
   return (
     <Stack spacing={2.5}>
       <BackupNotice
@@ -378,24 +346,14 @@ const CreateBackupResultView = ({
           variant="text"
           size="small"
           startIcon={<FolderOpen size={18} strokeWidth={1.9} />}
-          disabled={revealing}
-          aria-busy={revealing || undefined}
-          onClick={() => {
-            if (revealing) return;
-            setRevealFailed(false);
-            setRevealing(true);
-            void revealItemInDir(result.path)
-              .catch((error) => {
-                getLogger().error("Failed to reveal the backup", error);
-                setRevealFailed(true);
-              })
-              .finally(() => setRevealing(false));
-          }}
+          disabled={controller.revealing}
+          aria-busy={controller.revealing || undefined}
+          onClick={controller.revealResult}
           sx={{ mt: 0.5, px: 0.5 }}
         >
           <FormattedMessage defaultMessage="Show in folder" />
         </Button>
-        {revealFailed ? (
+        {controller.revealFailed ? (
           <Typography
             variant="body2"
             role="alert"
@@ -409,9 +367,6 @@ const CreateBackupResultView = ({
         counts={result.counts}
         included={result.included}
         sizeBytes={result.sizeBytes}
-        showMissingRecordings={
-          !warnings.some((warning) => /recording/i.test(warning))
-        }
       />
       {!result.included.frontend ? (
         <BackupNotice
@@ -547,6 +502,8 @@ const CreateBackupPasswordStep = ({
         <BackupPasswordField
           value={password}
           onChange={controller.setPassword}
+          visible={controller.passwordVisible}
+          onVisibleChange={controller.setPasswordVisible}
           disabled={busy}
           autoComplete="new-password"
           helperText={intl.formatMessage(
@@ -557,6 +514,8 @@ const CreateBackupPasswordStep = ({
         <BackupPasswordField
           value={confirmation}
           onChange={controller.setConfirmation}
+          visible={controller.confirmationVisible}
+          onVisibleChange={controller.setConfirmationVisible}
           disabled={busy}
           autoComplete="new-password"
           label={intl.formatMessage({ defaultMessage: "Confirm password" })}
@@ -635,7 +594,7 @@ const CreateBackupBody = ({
     return (
       <DialogContent dividers>
         <CreateBackupResultView
-          result={controller.result}
+          controller={controller}
           headingRef={resultHeadingRef}
         />
       </DialogContent>

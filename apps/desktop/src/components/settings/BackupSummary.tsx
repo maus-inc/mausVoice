@@ -84,13 +84,11 @@ export const BackupSummary = ({
   included,
   sizeBytes,
   header,
-  showMissingRecordings = true,
 }: {
   counts: BackupCountsView;
   included: BackupIncludedView;
   sizeBytes?: number;
   header?: ReactNode;
-  showMissingRecordings?: boolean;
 }) => {
   const groups: SummaryGroup[] = [
     {
@@ -220,7 +218,7 @@ export const BackupSummary = ({
           <SummaryGroup key={group.key} title={group.title} rows={group.rows} />
         ))}
       </Box>
-      {showMissingRecordings && counts.missingRecordings > 0 ? (
+      {counts.missingRecordings > 0 ? (
         <Stack
           role="status"
           direction="row"

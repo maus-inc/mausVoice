@@ -7,11 +7,10 @@ import {
   Typography,
 } from "@mui/material";
 import { LockKeyhole, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { BackupPreview } from "@maus-inc/desktop-native-apis";
 import { useAppStore } from "../../store";
-import { getBackupRepo } from "../../repos";
 import { getLogger } from "../../utils/log.utils";
 import { BackupPasswordField } from "./BackupPasswordField";
 import { BackupFileField, BackupInlineNote } from "./BackupDialogFields";
@@ -29,9 +28,16 @@ import type { BackupProgressState } from "./BackupProgress";
 import { BackupSummary } from "./BackupSummary";
 import { ConfirmationField } from "./ConfirmationField";
 import {
+  cancelBackupOperation,
+  inspectBackupArchive,
+  pickBackupArchive,
+  resetRestoreBackupDialog,
+  updateRestoreBackupDialog,
+} from "../../actions/backup.actions";
+import { latchRestartRequired } from "../../utils/backup-restart.utils";
+import {
   BACKUP_MIN_PASSWORD_LENGTH,
   backupErrorMessage,
-  cancelBackupOperation,
   closeBackupDialog,
   isBackupCancellation,
 } from "./backup-dialog.utils";
@@ -41,23 +47,6 @@ import {
 } from "./restore-backup-operation";
 
 const CONFIRMATION_PHRASE = "restore";
-const RESTART_REQUIRED_KEY = "mausvoice.restoreRestartRequired";
-
-const readRestartRequired = (): boolean => {
-  try {
-    return sessionStorage.getItem(RESTART_REQUIRED_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
-const latchRestartRequired = (): void => {
-  try {
-    sessionStorage.setItem(RESTART_REQUIRED_KEY, "1");
-  } catch {
-    // The dialog still blocks this document when storage is unavailable.
-  }
-};
 
 const canRestoreBackup = (
   preview: BackupPreview | null,
@@ -140,35 +129,40 @@ const restoreOutcomeView = (
 
 const useRestoreBackupDialog = (open: boolean) => {
   const intl = useIntl();
-  const [archive, setArchive] = useState<string | null>(null);
-  const [password, setPassword] = useState("");
-  const [preview, setPreview] = useState<BackupPreview | null>(null);
-  const [inspecting, setInspecting] = useState(false);
-  const [restoring, setRestoring] = useState(false);
-  const [progress, setProgress] = useState<BackupProgressState | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState("");
-  const [cancelled, setCancelled] = useState(false);
-  const [restartRequired, setRestartRequired] = useState(readRestartRequired);
+  const dialog = useAppStore((state) => state.settings.backupDialogs.restore);
+  const {
+    archive,
+    password,
+    preview,
+    inspecting,
+    restoring,
+    progress,
+    errorMessage,
+    confirmation,
+    cancelled,
+    restartRequired,
+    passwordVisible,
+  } = dialog;
   const busyRef = useRef(false);
   const cancelRequestedRef = useRef(false);
+  const setProgress = useCallback(
+    (next: BackupProgressState) =>
+      updateRestoreBackupDialog({ progress: next }),
+    [],
+  );
 
   useEffect(() => {
+    busyRef.current = false;
+    cancelRequestedRef.current = false;
     if (!open) {
-      setPassword("");
-      setConfirmation("");
+      updateRestoreBackupDialog({
+        password: "",
+        confirmation: "",
+        passwordVisible: false,
+      });
       return;
     }
-    setArchive(null);
-    setPassword("");
-    setPreview(null);
-    setInspecting(false);
-    setRestoring(false);
-    setProgress(null);
-    setErrorMessage(null);
-    setConfirmation("");
-    setCancelled(false);
-    busyRef.current = false;
+    resetRestoreBackupDialog();
   }, [open]);
 
   useBackupProgress(open, busyRef, setProgress);
@@ -179,47 +173,52 @@ const useRestoreBackupDialog = (open: boolean) => {
 
   const chooseArchive = async () => {
     try {
-      const chosen = await getBackupRepo().pickArchive();
+      const chosen = await pickBackupArchive();
       if (chosen) {
-        setArchive(chosen);
-        setPreview(null);
-        setConfirmation("");
-        setErrorMessage(null);
-        setCancelled(false);
+        updateRestoreBackupDialog({
+          archive: chosen,
+          preview: null,
+          confirmation: "",
+          errorMessage: null,
+          cancelled: false,
+        });
       }
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : intl.formatMessage({
-              defaultMessage: "Could not open the file picker.",
-            }),
-      );
+      updateRestoreBackupDialog({
+        errorMessage:
+          error instanceof Error
+            ? error.message
+            : intl.formatMessage({
+                defaultMessage: "Could not open the file picker.",
+              }),
+      });
     }
   };
 
   const inspect = async () => {
     if (!archive || password.length === 0 || busyRef.current) return;
     busyRef.current = true;
-    setInspecting(true);
-    setErrorMessage(null);
-    setPreview(null);
-    setCancelled(false);
-    setProgress({ stage: "decrypting", processedBytes: 0, totalBytes: 0 });
+    updateRestoreBackupDialog({
+      inspecting: true,
+      errorMessage: null,
+      preview: null,
+      cancelled: false,
+      progress: { stage: "decrypting", processedBytes: 0, totalBytes: 0 },
+    });
     try {
-      setPreview(await getBackupRepo().inspect(archive, password));
+      const inspected = await inspectBackupArchive(archive, password);
+      updateRestoreBackupDialog({ preview: inspected });
     } catch (error) {
       const message = backupErrorMessage(error);
       if (isBackupCancellation(message)) {
-        setCancelled(true);
+        updateRestoreBackupDialog({ cancelled: true });
       } else {
         getLogger().error("Failed to inspect a backup", error);
-        setErrorMessage(message);
+        updateRestoreBackupDialog({ errorMessage: message });
       }
     } finally {
       busyRef.current = false;
-      setInspecting(false);
-      setProgress(null);
+      updateRestoreBackupDialog({ inspecting: false, progress: null });
     }
   };
 
@@ -236,15 +235,25 @@ const useRestoreBackupDialog = (open: boolean) => {
     const view = restoreOutcomeView(outcome, intl);
     if (view.latchRestart) {
       latchRestartRequired();
-      setRestartRequired(true);
     }
-    if (view.cancelled) setCancelled(true);
-    if (view.errorMessage) setErrorMessage(view.errorMessage);
+    updateRestoreBackupDialog({
+      ...(view.latchRestart ? { restartRequired: true } : {}),
+      ...(view.cancelled ? { cancelled: true } : {}),
+      ...(view.errorMessage ? { errorMessage: view.errorMessage } : {}),
+    });
   };
 
   const cancel = async () => {
     cancelRequestedRef.current = true;
-    await cancelBackupOperation();
+    const outcome = await cancelBackupOperation();
+    if (outcome === "failed") {
+      updateRestoreBackupDialog({
+        errorMessage: intl.formatMessage({
+          defaultMessage:
+            "mausVoice could not cancel opening the backup. It is still checking the file.",
+        }),
+      });
+    }
   };
 
   const restore = async () => {
@@ -258,10 +267,12 @@ const useRestoreBackupDialog = (open: boolean) => {
     }
     cancelRequestedRef.current = false;
     busyRef.current = true;
-    setRestoring(true);
-    setErrorMessage(null);
-    setCancelled(false);
-    setProgress({ stage: "restoring", processedBytes: 0, totalBytes: 0 });
+    updateRestoreBackupDialog({
+      restoring: true,
+      errorMessage: null,
+      cancelled: false,
+      progress: { stage: "restoring", processedBytes: 0, totalBytes: 0 },
+    });
     try {
       applyOutcome(
         await restoreBackupProfile(
@@ -277,11 +288,10 @@ const useRestoreBackupDialog = (open: boolean) => {
       );
     } catch (error) {
       getLogger().error("Failed to restore a backup", error);
-      setErrorMessage(backupErrorMessage(error));
+      updateRestoreBackupDialog({ errorMessage: backupErrorMessage(error) });
     } finally {
       busyRef.current = false;
-      setRestoring(false);
-      setProgress(null);
+      updateRestoreBackupDialog({ restoring: false, progress: null });
     }
   };
 
@@ -298,19 +308,27 @@ const useRestoreBackupDialog = (open: boolean) => {
     cancelled,
     canRestore,
     restartRequired,
+    passwordVisible,
     setPassword: (value: string) => {
-      setPassword(value);
-      setPreview(null);
-      setConfirmation("");
-      setErrorMessage(null);
-      setCancelled(false);
+      updateRestoreBackupDialog({
+        password: value,
+        preview: null,
+        confirmation: "",
+        errorMessage: null,
+        cancelled: false,
+      });
     },
-    setConfirmation,
+    setConfirmation: (value: string) =>
+      updateRestoreBackupDialog({ confirmation: value }),
+    setPasswordVisible: (value: boolean) =>
+      updateRestoreBackupDialog({ passwordVisible: value }),
     clearPreview: () => {
-      setPreview(null);
-      setConfirmation("");
-      setErrorMessage(null);
-      setCancelled(false);
+      updateRestoreBackupDialog({
+        preview: null,
+        confirmation: "",
+        errorMessage: null,
+        cancelled: false,
+      });
     },
     chooseArchive,
     inspect,
@@ -446,6 +464,8 @@ const RestoreOpenStep = ({
       <BackupPasswordField
         value={controller.password}
         onChange={controller.setPassword}
+        visible={controller.passwordVisible}
+        onVisibleChange={controller.setPasswordVisible}
         disabled={controller.restoring || controller.inspecting}
         autoComplete="current-password"
         helperText={intl.formatMessage(

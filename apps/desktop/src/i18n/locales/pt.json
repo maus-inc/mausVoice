@@ -727,6 +727,7 @@
   "manual": "Manual",
   "mausvoice_cannot_reach_this_computer_s_storage_so_the_backup": "O mausVoice não consegue aceder ao armazenamento deste computador, por isso o backup não foi restaurado.",
   "mausvoice_cannot_recover_this_password_without_it_the_backup": "O mausVoice não consegue recuperar esta palavra-passe. Sem ela, a cópia de segurança não pode ser aberta.",
+  "mausvoice_could_not_cancel_opening_the_backup_it_is_still_ch": "O mausVoice não conseguiu cancelar a abertura da cópia de segurança. Ainda está a verificar o ficheiro.",
   "mausvoice_could_not_confirm_that_clearing_local_data_finishe": "O mausVoice não conseguiu confirmar que a limpeza dos dados locais terminou, por isso o backup não foi restaurado. Reinicia o mausVoice e tenta novamente.",
   "mausvoice_could_not_finish_an_interrupted_restore_restart_ma": "O mausVoice não conseguiu concluir uma restauração interrompida. Reinicie o mausVoice para reabrir a gravação de dados locais.",
   "mausvoice_could_not_open_the_folder_open_it_yourself_to_find": "O mausVoice não conseguiu abrir a pasta. Abra-a você mesmo para encontrar o ficheiro.",

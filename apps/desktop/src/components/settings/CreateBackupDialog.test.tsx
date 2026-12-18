@@ -160,7 +160,7 @@ describe("CreateBackupDialog", () => {
       expect(input.hasAttribute("maxlength")).toBe(false);
       expect(input.required).toBe(true);
     }
-    await setInput(passwords[0], "😀".repeat(1025));
+    await setInput(passwords[0], "\u{10400}".repeat(1025));
     expect(Array.from(passwords[0].value)).toHaveLength(1024);
   });
 
@@ -337,5 +337,66 @@ describe("CreateBackupDialog", () => {
       document.querySelector<HTMLInputElement>("input[readonly]")?.value,
     ).toBe("");
     await act(async () => {});
+  });
+
+  it("keeps each password reveal independent and masks an emptied field", async () => {
+    mockDestination();
+    openDialog();
+    render();
+    await goToPasswordStep();
+
+    const [first, second] = [
+      ...document.querySelectorAll<HTMLInputElement>("input"),
+    ];
+    expect(first.type).toBe("password");
+    const showPassword = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show password"]',
+    );
+    await act(async () => showPassword?.click());
+    expect(first.type).toBe("text");
+    expect(second.type).toBe("password");
+
+    await setInput(first, "correct horse");
+    await setInput(first, "");
+    await vi.waitFor(() => {
+      expect(first.type).toBe("password");
+    });
+  });
+
+  it("shows missing recordings even when another warning names a recording", async () => {
+    const resultWithMissing = {
+      ...createdResult,
+      counts: { ...createdResult.counts, missingRecordings: 1 },
+      warnings: ["Skipped recording-preferences.json."],
+    };
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: false,
+        });
+      }
+      if (command === "backup_create") {
+        return Promise.resolve(resultWithMissing);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await goToPasswordStep();
+    const passwords = passwordInputs();
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
+    await act(async () => button("Create backup")?.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Backup ready");
+    });
+    expect(document.body.textContent).toContain(
+      "1 recording was already missing when this backup was made.",
+    );
+    expect(document.body.textContent).toContain(
+      "Skipped recording-preferences.json.",
+    );
   });
 });

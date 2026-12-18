@@ -362,7 +362,7 @@ describe("RestoreBackupDialog", () => {
     );
   });
 
-  it("does not report a rejected cancel request", async () => {
+  it("reports a rejected cancel request while inspection continues", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {
         return Promise.resolve("/tmp/profile.mvbackup");
@@ -394,9 +394,10 @@ describe("RestoreBackupDialog", () => {
     await act(async () => button("Stop")?.click());
     await act(async () => undefined);
 
-    expect(document.body.textContent).not.toContain(
-      "mausVoice could not cancel the restore. It is still running.",
+    expect(document.body.textContent).toContain(
+      "mausVoice could not cancel opening the backup. It is still checking the file.",
     );
+    expect(button("Stop")).toBeTruthy();
   });
 
   it("releases the browser gate when the restore fails cleanly", async () => {

@@ -10,6 +10,7 @@ import {
 import { Children, type ReactNode, type Ref } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { BackupPreview } from "@maus-inc/desktop-native-apis";
+import { RADIUS_CIRCLE } from "../../styles/radii";
 import { formatBytes } from "../../utils/format-bytes.utils";
 import { BackupProgress, type BackupProgressState } from "./BackupProgress";
 
@@ -38,7 +39,7 @@ const BackupStepMark = ({
     sx={{
       width: 18,
       height: 18,
-      borderRadius: "50%",
+      borderRadius: RADIUS_CIRCLE,
       display: "grid",
       placeItems: "center",
       flexShrink: 0,

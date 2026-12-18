@@ -134,10 +134,13 @@ const PasswordFixture = ({
   helperText?: string;
 }) => {
   const [current, setCurrent] = useState(value);
+  const [visible, setVisible] = useState(false);
   return (
     <BackupPasswordField
       value={current}
       onChange={setCurrent}
+      visible={visible}
+      onVisibleChange={setVisible}
       autoComplete={autoComplete}
       label={label}
       helperText={helperText}
@@ -365,7 +368,6 @@ const CreateResult = () => (
       counts={RESULT.counts}
       included={RESULT.included}
       sizeBytes={RESULT.sizeBytes}
-      showMissingRecordings={false}
     />
     <BackupNotice tone="warning" title="Some items need attention">
       <BackupNoticeList items={RESULT.warnings} />
@@ -517,7 +519,7 @@ export const BackupFlowDemo = () => {
   return (
     <DemoSection
       title="Backup and restore"
-      hint="One frame, one vocabulary. These states reuse the real dialog chrome and the real shared components; the data is fixture."
+      hint="One frame, one vocabulary. These states reuse the real shared components; the dialog shell and data are fixtures."
     >
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", mb: 3 }}>
         {STATES.map((option) => (

@@ -4,7 +4,7 @@ import { hairline, premiumSurface } from "./shadows";
 export const dialogPaperSx = (theme: Theme) => ({
   backgroundColor: theme.vars.palette.level1,
   backgroundImage: "none",
-  borderRadius: 18,
+  borderRadius: theme.shape.borderRadius,
   boxShadow: premiumSurface.light.hover,
   border: hairline.light(),
   ...theme.applyStyles("dark", {

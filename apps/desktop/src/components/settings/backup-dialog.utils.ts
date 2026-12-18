@@ -1,11 +1,9 @@
 import { produceAppState } from "../../store";
-import { getBackupRepo } from "../../repos";
 import { getIntl } from "../../i18n/intl";
 import {
   BackupStorageReadError,
   BackupValidationError,
 } from "../../utils/backup-storage.utils";
-import { getLogger } from "../../utils/log.utils";
 
 export const BACKUP_MIN_PASSWORD_LENGTH = 8;
 const BACKUP_MAX_PASSWORD_LENGTH = 1024;
@@ -105,13 +103,4 @@ export const isBackupCancellation = (message: string): boolean => {
   return (
     normalized.includes("cancelled") && !isNativeRollbackFailure(normalized)
   );
-};
-
-export const cancelBackupOperation = async (): Promise<boolean> => {
-  try {
-    return await getBackupRepo().cancel();
-  } catch (error) {
-    getLogger().error("Failed to cancel the backup operation", error);
-    return false;
-  }
 };

@@ -494,6 +494,34 @@ describe("ClearLocalDataDialog", () => {
     expect(document.querySelector("input")).not.toBeNull();
   });
 
+  it("keeps a marker another clear wrote when the native gate refuses", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    window.localStorage.setItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data is already being cleared.",
+      );
+    });
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
+  });
+
   it("keeps the dialog open and reports the failure when the wipe fails", async () => {
     mocks.invoke.mockImplementation((command: string) =>
       command === "clear_local_data"

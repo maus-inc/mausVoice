@@ -1251,9 +1251,9 @@ strip logic in \`RollingNumber.tsx\`. The Home snapshot and settle timing live i
   ],
   [
     "backup-flow",
-    `# Create backup · Restore · Clear local data (\`backup-flow\`)
+    `# Create backup · restore · clear local data (\`backup-flow\`)
 
-- Status: **recreated**. The real dialog shell, step rail, notices, summary, archive card and operation stage, with fixture data.
+- Status: **recreated**. The step rail, notices, summary, archive card and operation stage are the real shared components; the dialog shell is a local Frame with Paper, and the data is fixture.
 - Source of truth: \`${D}/components/settings/CreateBackupDialog.tsx\`, \`${D}/components/settings/RestoreBackupDialog.tsx\`, \`${D}/components/settings/ClearLocalDataDialog.tsx\`, \`${D}/components/settings/BackupDialogShell.tsx\`, \`${D}/components/settings/BackupFlow.tsx\`, \`${D}/components/settings/BackupSummary.tsx\`, \`${D}/components/settings/BackupDialogFields.tsx\`.
 - Used in: \`${D}/components/settings/pages/PrivacyDataSettingsPage.tsx\` opens the create, restore and clear flows.
 
@@ -1261,7 +1261,7 @@ strip logic in \`RollingNumber.tsx\`. The Home snapshot and settle timing live i
 One frame and one vocabulary for the three destructive or portable data actions. The person sees the same chrome, the same step rail and the same inventory before creating an archive and before replacing a profile with it.
 
 ## Visual tokens
-- Dialog: MUI \`Dialog fullWidth maxWidth="sm"\` (600px), theme paper radius 18px, \`DialogTitle\` with close button.
+- Dialog: MUI \`Dialog fullWidth maxWidth="sm"\` (600px), theme paper radius 14px, \`DialogTitle\` with close button.
 - Step rail: 18px circles, \`labelSmall\` 12px, completed step shows a 12px check at 1.9 stroke, active step is ink, upcoming step is secondary.
 - Body: \`BackupFlowHeader\` title \`titleMedium\` 17px, description \`body2\` 13.5px secondary; stack spacing 24px.
 - Group label: \`labelSmall\` 12px, 600, secondary. It names a decision without competing with the step heading.

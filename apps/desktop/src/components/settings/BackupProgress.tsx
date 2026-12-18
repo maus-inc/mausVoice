@@ -2,12 +2,10 @@ import { Box, LinearProgress, Stack, Typography } from "@mui/material";
 import { Check } from "lucide-react";
 import type { ReactElement } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { RADIUS_CIRCLE } from "../../styles/radii";
+import type { BackupProgressState } from "../../types/backup.types";
 
-export type BackupProgressState = {
-  stage: string;
-  processedBytes: number;
-  totalBytes: number;
-};
+export type { BackupProgressState } from "../../types/backup.types";
 
 const STAGE_LABELS: Record<string, ReactElement> = {
   preparing: <FormattedMessage defaultMessage="Gathering your data" />,
@@ -77,7 +75,7 @@ const PhaseMark = ({ status }: { status: "done" | "current" | "pending" }) => {
         sx={{
           width: 16,
           height: 16,
-          borderRadius: "50%",
+          borderRadius: RADIUS_CIRCLE,
           display: "grid",
           placeItems: "center",
           bgcolor: "text.primary",
@@ -95,7 +93,7 @@ const PhaseMark = ({ status }: { status: "done" | "current" | "pending" }) => {
       sx={{
         width: 16,
         height: 16,
-        borderRadius: "50%",
+        borderRadius: RADIUS_CIRCLE,
         display: "grid",
         placeItems: "center",
         border: 1,
@@ -107,7 +105,7 @@ const PhaseMark = ({ status }: { status: "done" | "current" | "pending" }) => {
         sx={{
           width: 5,
           height: 5,
-          borderRadius: "50%",
+          borderRadius: RADIUS_CIRCLE,
           bgcolor: status === "current" ? "text.primary" : "divider",
         }}
       />

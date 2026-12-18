@@ -15,7 +15,6 @@ type BackupDialogShellProps = {
   children: ReactNode;
 };
 
-/** The shared frame every backup flow uses so their chrome stays identical. */
 export const BackupDialogShell = ({
   open,
   onClose,
