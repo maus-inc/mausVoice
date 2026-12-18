@@ -476,6 +476,20 @@ describe("local style engine", () => {
     );
   });
 
+  it("keeps a weigh cue with its quantity at a chunk cut", () => {
+    // The cut lands between the cue and the number run. If the cue stays in the
+    // first chunk, the second reads the pounds as money.
+    const input = `${"x".repeat(14991)} weighs five pounds`;
+    const overrides = { grammar: { punctuation: false } } as const;
+    expect(run(input, overrides).endsWith("weighs five pounds")).toBe(true);
+  });
+
+  it("still reads a pound as money after a chunk cut", () => {
+    const input = `${"x".repeat(14991)} costs five pounds`;
+    const overrides = { grammar: { punctuation: false } } as const;
+    expect(run(input, overrides).endsWith("costs £5")).toBe(true);
+  });
+
   it("keeps a demonstrative that is the object of the verb before it", () => {
     // "this" is the object of "do" and "are" agrees with "people", so the verb
     // is already right. A demonstrative that opens a clause is the subject.

@@ -149,6 +149,7 @@ const {
   importAudioFile,
   importAudioFile: runImportAudioFile,
   isUnstyledPostProcess,
+  resolveRetranscribedBaseline,
   resolveRetranscribedText,
   resumeAllInterruptedPostProcessEditRetries,
   resumeInterruptedPostProcessEditRetries,
@@ -2759,5 +2760,52 @@ describe("the unstyled retranscription guard", () => {
   it("takes the new transcript when the row held only blanks", () => {
     const previous = { ...sampleTranscription("row-3"), transcript: "   " };
     expect(resolveRetranscribedText(previous, "raw asr", true)).toBe("raw asr");
+  });
+
+  it("keeps the baseline when a retry retains the manual correction", () => {
+    const previous = {
+      ...sampleTranscription("row-9"),
+      transcript: "Hello.",
+      sanitizedTranscript: "hello",
+      postProcessMode: "none" as const,
+    };
+    expect(resolveRetranscribedBaseline(previous, "Hello.", true)).toBe(
+      "hello",
+    );
+  });
+
+  it("keeps a manual correction across repeated unstyled retries", () => {
+    const previous = {
+      ...sampleTranscription("row-10"),
+      transcript: "Hello.",
+      sanitizedTranscript: "hello",
+      postProcessMode: "none" as const,
+    };
+    const afterFirst = {
+      ...previous,
+      transcript: resolveRetranscribedText(previous, "Hello.", true),
+      sanitizedTranscript: resolveRetranscribedBaseline(
+        previous,
+        "Hello.",
+        true,
+      ),
+    };
+    expect(afterFirst.transcript).toBe("Hello.");
+    expect(afterFirst.sanitizedTranscript).toBe("hello");
+    expect(resolveRetranscribedText(afterFirst, "Hello there.", true)).toBe(
+      "Hello.",
+    );
+  });
+
+  it("takes the new baseline when the row takes the new text", () => {
+    const previous = {
+      ...sampleTranscription("row-11"),
+      transcript: "unstyled text",
+      sanitizedTranscript: "unstyled text",
+      postProcessMode: "none" as const,
+    };
+    expect(resolveRetranscribedBaseline(previous, "corrected text", true)).toBe(
+      "corrected text",
+    );
   });
 });

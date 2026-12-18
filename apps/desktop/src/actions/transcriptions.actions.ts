@@ -512,19 +512,40 @@ const rowHoldsUnstyledText = (transcription: Transcription): boolean =>
  * text there discarded a successful correction, for example when the old take
  * was in the wrong language and only the styling was unavailable this time.
  */
-export const resolveRetranscribedText = (
+const retainsPreviousTranscript = (
   transcription: Transcription,
-  finalTranscript: string,
   unstyled: boolean,
-): string =>
+): boolean =>
   // An unusable reply keeps meaningful styled text; a row whose previous
   // transcript is empty or whitespace-only has none, so it takes the new raw
   // ASR instead of preserving blanks.
   unstyled &&
   transcription.transcript.trim().length > 0 &&
-  !rowHoldsUnstyledText(transcription)
+  !rowHoldsUnstyledText(transcription);
+
+export const resolveRetranscribedText = (
+  transcription: Transcription,
+  finalTranscript: string,
+  unstyled: boolean,
+): string =>
+  retainsPreviousTranscript(transcription, unstyled)
     ? transcription.transcript
     : finalTranscript;
+
+/**
+ * The baseline a retained transcript keeps. Replacing it with the new ASR
+ * would make the row look unedited, and the next unstyled retry would
+ * overwrite the person's correction.
+ */
+export const resolveRetranscribedBaseline = (
+  transcription: Transcription,
+  sanitizedTranscript: string,
+  unstyled: boolean,
+): string =>
+  retainsPreviousTranscript(transcription, unstyled) &&
+  transcription.sanitizedTranscript
+    ? transcription.sanitizedTranscript
+    : sanitizedTranscript;
 
 /** The message and reason pair an unstyled run reports, null on a styled one. */
 const unstyledFeedback = (
@@ -586,7 +607,11 @@ const updateStoredTranscription = async (
       finalTranscript,
       unstyled,
     ),
-    sanitizedTranscript,
+    sanitizedTranscript: resolveRetranscribedBaseline(
+      transcription,
+      sanitizedTranscript,
+      unstyled,
+    ),
     ...orNullMetadataFields(metadata),
     ...postProcessOutcomeFields(metadata, transcription, unstyled),
     // The raw ASR from this run is the only record of what was actually said,

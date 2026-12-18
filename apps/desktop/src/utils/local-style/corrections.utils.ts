@@ -2116,14 +2116,37 @@ const questionOpenAfter = (
  * The chunker walks the list and stops at the first span that starts past the
  * cut, so the runs join the protected spans in start order.
  */
+/** A weigh cue before the number that makes the pounds after it a weight. */
+const WEIGH_CUE_BEFORE = /(?:^|\s)(?:weigh|weighs|weighed|weighing)\s+$/i;
+
+/** A follower after the unit that makes the pounds before it a weight. */
+const WEIGHT_FOLLOWER_AFTER = /^\s+(?:of\s+\S+|weights?)\b/i;
+
+/**
+ * Widen a number run to include the cue that decides whether its pounds are a
+ * weight. A cut between the cue and the run leaves the run in a chunk with no
+ * cue, where it reads as money.
+ */
+const withWeightCue = (
+  text: string,
+  run: { start: number; end: number },
+): { start: number; end: number } => {
+  const before = text.slice(0, run.start).match(WEIGH_CUE_BEFORE);
+  const after = text.slice(run.end).match(WEIGHT_FOLLOWER_AFTER);
+  return {
+    start: before ? run.start - before[0].length : run.start,
+    end: after ? run.end + after[0].length : run.end,
+  };
+};
+
 const chunkSpans = (
   text: string,
   dictionaryTerms: readonly string[],
 ): ReadonlyArray<{ start: number; end: number }> => {
   const spans = findProtectedSpans(text, dictionaryTerms);
-  const runs = spokenNumberRuns(text).filter(
-    (run) => !overlapsProtectedSpan(run.start, run.end, spans),
-  );
+  const runs = spokenNumberRuns(text)
+    .filter((run) => !overlapsProtectedSpan(run.start, run.end, spans))
+    .map((run) => withWeightCue(text, run));
   if (runs.length === 0) return spans;
   return [...spans, ...runs].sort((left, right) => left.start - right.start);
 };
