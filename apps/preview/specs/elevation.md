@@ -10,10 +10,10 @@ Machined-keycap treatment: 2px inner top emboss + multi-stop soft drop. Borders 
 
 ## Visual tokens
 
-- `premiumSurface.{light,dark}.{rest,hover,active,selected}` — same stop geometry both schemes, mode-tuned alphas (light tinted with warm ink, dark neutral black). Light rest: inset white .42/.14 + drops ink .1/.12/.1; hover .58/.2 + .12/.16/.13; active inner ink .07 + white .18 + contact; selected .18/.06 + .2/.26. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
+- `premiumSurface.{light,dark}.{rest,hover,active,selected}` has matching stop structure with mode-tuned geometry and alphas (light neutral ink, dark black). Light rest: inset white .28/.08 + drops ink .06/.06/.035; hover .4/.12 + .08/.09/.06; active inner ink .06 + white .18 + contact; selected .18/.06 + .12/.14. Dark rest: inset white .08/.03 + drops black .35/.35/.28; hover .12/.05 + .4/.42/.35; active inner black .45 + white .04 + contact; selected .14/.05 + .4/.45.
 - `accentSurface`: same emboss, accent-tinted drop `rgba(accent, .35)` 0 6px 16px.
-- `titleBarShadow`: inset bottom rim + one soft drop (light `white .3 / ink .14`; dark `white .04 / black .35`).
-- `hairline`: `1px solid ink(α)` / `highlight(α)`, default α .06 (call sites use .04–.08).
+- `titleBarShadow`: one inset bottom rim, with no drop (light `white .5`; dark `white .07`).
+- `hairline`: `1px solid ink(α)` / `highlight(α)`, default α .06 (call sites vary by surface and state).
 
 ## Motion
 

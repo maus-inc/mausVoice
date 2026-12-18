@@ -54,7 +54,7 @@ describe("switch theme", () => {
       const track = container.querySelector<HTMLElement>(".MuiSwitch-track");
       if (!base || !track) throw new Error("Switch was not rendered");
       expect(getComputedStyle(base).color).toBe("rgb(255, 255, 255)");
-      expect(getComputedStyle(track).backgroundColor).toBe("rgb(26, 23, 18)");
+      expect(getComputedStyle(track).backgroundColor).toBe("rgb(28, 29, 32)");
       document.documentElement.dataset.muiColorScheme = "dark";
       expect(getComputedStyle(base).color).toBe("rgb(26, 23, 18)");
       expect(getComputedStyle(track).backgroundColor).toBe(
