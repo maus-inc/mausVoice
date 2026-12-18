@@ -747,6 +747,59 @@ const PracticeCaption = ({
   );
 };
 
+type PhraseOutcome = {
+  detected: boolean;
+  heard: string;
+};
+
+const countDetectedSamples = (
+  samples: VoiceActivationSample[],
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+): number =>
+  samples.filter(
+    (sample) =>
+      sample.kind === kind &&
+      sampleMatchesPhrase(sample, phrase) &&
+      sample.detected === true,
+  ).length;
+
+const usePhraseTest = (value: string) => {
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<PhraseOutcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [recordedCount, setRecordedCount] = useState(0);
+
+  const phraseRef = useRef(value);
+  // A result belongs to the phrase it was measured against, so clear it when
+  // the phrase changes instead of showing a stale verdict.
+  useEffect(() => {
+    phraseRef.current = value;
+    setOutcome(null);
+    setError(null);
+    setRecordedCount(0);
+  }, [value]);
+
+  const run = async () => {
+    const requested = value;
+    setRunning(true);
+    setError(null);
+    setOutcome(null);
+    try {
+      const result = await testVoiceActivationPhrase(requested);
+      if (phraseRef.current !== requested) return;
+      setOutcome({ detected: result.detected, heard: result.heard });
+    } catch (cause) {
+      if (phraseRef.current !== requested) return;
+      setError(errorText(cause));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return { running, outcome, error, recordedCount, setRecordedCount, run };
+};
+
 /**
  * Tests a phrase and opens the recording flow that configures it by voice.
  * The test clip is transient; the recording flow saves its samples when
@@ -765,48 +818,11 @@ const PhrasePractice = ({
   invalid,
 }: PhrasePracticeProps) => {
   const intl = useIntl();
-  const [running, setRunning] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
-  const [outcome, setOutcome] = useState<{
-    detected: boolean;
-    heard: string;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [transientCount, setTransientCount] = useState(0);
+  const { running, outcome, error, recordedCount, setRecordedCount, run } =
+    usePhraseTest(value);
 
-  const phraseRef = useRef(value);
-  // A result belongs to the phrase it was measured against, so clear it when
-  // the phrase changes instead of showing a stale verdict.
-  useEffect(() => {
-    phraseRef.current = value;
-    setOutcome(null);
-    setError(null);
-    setTransientCount(0);
-  }, [value]);
-
-  const detectedCount = samples.filter(
-    (sample) =>
-      sample.kind === kind &&
-      sampleMatchesPhrase(sample, value) &&
-      sample.detected === true,
-  ).length;
-
-  const run = async () => {
-    const requested = value;
-    setRunning(true);
-    setError(null);
-    setOutcome(null);
-    try {
-      const result = await testVoiceActivationPhrase(requested);
-      if (phraseRef.current !== requested) return;
-      setOutcome({ detected: result.detected, heard: result.heard });
-    } catch (cause) {
-      if (phraseRef.current !== requested) return;
-      setError(errorText(cause));
-    } finally {
-      setRunning(false);
-    }
-  };
+  const detectedCount = countDetectedSamples(samples, kind, value);
 
   const testDisabled = isPracticeDisabled(enabled, running, value);
   // The record flow starts from an empty phrase on purpose: it derives the
@@ -862,7 +878,7 @@ const PhrasePractice = ({
       ) : null}
       <PracticeCaption
         confirmed={confirmed}
-        count={Math.max(detectedCount, transientCount)}
+        count={Math.max(detectedCount, recordedCount)}
         recording={recorderOpen}
       />
       <PhraseRecorder
@@ -871,7 +887,7 @@ const PhrasePractice = ({
         draftPhrase={value}
         onClose={() => setRecorderOpen(false)}
         onUse={onPhrase}
-        onRecordedCount={setTransientCount}
+        onRecordedCount={setRecordedCount}
       />
     </Stack>
   );
