@@ -1378,14 +1378,19 @@ impl CandidateQuery {
     }
 }
 
-fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
+/// The root-pointer position, or `None` when the server cannot answer.
+///
+/// `XQueryPointer` returns false when the pointer is on another X screen. Its
+/// out-parameters are then unset, and reading them as `(0, 0)` would name the
+/// origin as a real pointer position.
+fn query_root_pointer(xdisplay: *mut XDisplay) -> Option<(c_int, c_int)> {
     unsafe {
         let root = XDefaultRootWindow(xdisplay);
         let (mut root_x, mut root_y) = (0, 0);
         let (mut child, mut root_window) = (0 as XWindow, 0 as XWindow);
         let (mut window_x, mut window_y) = (0, 0);
         let mut mask = 0_u32;
-        XQueryPointer(
+        let on_screen = XQueryPointer(
             xdisplay,
             root,
             &mut root_window,
@@ -1396,7 +1401,7 @@ fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
             &mut window_y,
             &mut mask,
         );
-        (root_x, root_y)
+        (on_screen != 0).then_some((root_x, root_y))
     }
 }
 
@@ -1441,7 +1446,7 @@ fn live_toplevel_origin(window: &gtk::Window) -> Option<(c_int, c_int)> {
 }
 
 /// Current root-pointer position in physical pixels.
-fn root_pointer(window: &gtk::Window) -> (c_int, c_int) {
+fn root_pointer(window: &gtk::Window) -> Option<(c_int, c_int)> {
     query_root_pointer(xdisplay_for_window(window))
 }
 
@@ -1566,7 +1571,9 @@ pub(crate) fn persist_drop_position(
         state.drag_save_due.set(due);
         return None;
     }
-    let (root_x, root_y) = root_pointer(window);
+    // No pointer reading means no drop point. Persisting the origin here would
+    // save the pill at the screen corner, so the save waits for a real reading.
+    let (root_x, root_y) = root_pointer(window)?;
     let (drop_x, drop_y) = pill_pos_on_monitor(
         root_x as f64,
         root_y as f64,
@@ -1772,7 +1779,11 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     }
     let display = window.display();
     let scale = x11_root_scale(window);
-    let (cx, cy) = root_pointer(window);
+    // Without a pointer reading the frame is skipped, not placed at the origin.
+    // The next tick asks again, so a transient failure costs one frame.
+    let Some((cx, cy)) = root_pointer(window) else {
+        return;
+    };
     let (anchor_x, anchor_y) = state
         .drag_motion
         .borrow()
@@ -2085,17 +2096,19 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
         XFlush(xdisplay);
     }
 
-    let cursor_pos = move || -> (c_int, c_int) {
+    // `None` when the server cannot answer, so the caller takes its fallback
+    // instead of treating an unset (0, 0) as a cursor position.
+    let cursor_pos = move || -> Option<(c_int, c_int)> {
         unsafe {
             let root = XDefaultRootWindow(xdisplay);
             let (mut rx, mut ry) = (0 as c_int, 0 as c_int);
             let (mut dw1, mut dw2) = (0 as XWindow, 0 as XWindow);
             let (mut dx, mut dy) = (0 as c_int, 0 as c_int);
             let mut dm: c_uint = 0;
-            XQueryPointer(
+            let on_screen = XQueryPointer(
                 xdisplay, root, &mut dw1, &mut dw2, &mut rx, &mut ry, &mut dx, &mut dy, &mut dm,
             );
-            (rx, ry)
+            (on_screen != 0).then_some((rx, ry))
         }
     };
 
@@ -2103,26 +2116,28 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
     // realize; the map handler repeats the request after manager placement.
     let restored = restored_position(&display, window, &state);
 
-    let (cx, cy) = cursor_pos();
-    let init_pos = pill_pos_on_monitor(
-        cx as f64,
-        cy as f64,
-        state.dragging.get(),
-        &display,
-        window,
-        &state,
-    )
-    // Transient hot-plug states can leave the cursor on a monitor whose handle
-    // is momentarily missing from the list, so no probe matches. Falling back
-    // to (0, 0) would throw the pill into the top-left corner of the root
-    // window; park it bottom-centre on the primary monitor instead — the same
-    // anchor the idle placement logic uses for first paint.
-    .or_else(|| {
-        primary_monitor_bottom_centre(&display, x11_root_scale(window)).and_then(|(bx, by)| {
-            pill_pos_on_monitor(bx, by, state.dragging.get(), &display, window, &state)
+    let init_pos = cursor_pos()
+        .and_then(|(cx, cy)| {
+            pill_pos_on_monitor(
+                cx as f64,
+                cy as f64,
+                state.dragging.get(),
+                &display,
+                window,
+                &state,
+            )
         })
-    })
-    .unwrap_or((0, 0));
+        // Transient hot-plug states can leave the cursor on a monitor whose handle
+        // is momentarily missing from the list, so no probe matches. Falling back
+        // to (0, 0) would throw the pill into the top-left corner of the root
+        // window; park it bottom-centre on the primary monitor instead — the same
+        // anchor the idle placement logic uses for first paint.
+        .or_else(|| {
+            primary_monitor_bottom_centre(&display, x11_root_scale(window)).and_then(|(bx, by)| {
+                pill_pos_on_monitor(bx, by, state.dragging.get(), &display, window, &state)
+            })
+        })
+        .unwrap_or((0, 0));
     let target = restored.map_or(init_pos, |(origin, _, _)| origin);
     unsafe {
         XMoveWindow(xdisplay, xwindow, target.0, target.1);
@@ -2235,8 +2250,12 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
                 state_tick.saved_y.get() + center_y,
             )
         } else if reset_to_cursor {
-            let (ax, ay) = cursor_pos();
-            (ax as f64, ay as f64)
+            // No reading keeps the anchor where it was. Guessing the origin here
+            // is what the 100 ms reset would otherwise do.
+            match cursor_pos() {
+                Some((ax, ay)) => (ax as f64, ay as f64),
+                None => return ControlFlow::Continue,
+            }
         } else {
             let prev = state_tick.x11_drag_applied.get();
             (prev.0 as f64 + center_x, prev.1 as f64 + center_y)
@@ -3026,6 +3045,53 @@ mod client_identity_tests {
         assert!(
             body.contains("has_wm_state(display, xdisplay, window, marker, budget)"),
             "the fallback must work without a stacking list"
+        );
+    }
+
+    #[test]
+    fn a_failed_root_pointer_query_is_never_read_as_the_origin() {
+        // `XQueryPointer` returns false on another X screen and leaves its
+        // out-parameters unset. Every caller must treat that as "no reading",
+        // not as (0, 0), or a failed query persists or places the pill at the
+        // screen corner.
+        let source = include_str!("x11.rs");
+        let helper = source
+            .split("fn query_root_pointer(")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        let compact: String = helper.split_whitespace().collect();
+        assert!(
+            compact.contains("(on_screen!=0).then_some("),
+            "the helper must report the query's success, not the unset values"
+        );
+        assert!(
+            !compact.contains("(root_x,root_y)}"),
+            "the helper must not return the unset out-parameters unconditionally"
+        );
+        let production = source.split("mod press_scale_tests {").next().unwrap();
+        let read_sites = production.matches("root_pointer(window)").count();
+        assert_eq!(read_sites, 2, "two callers read the root pointer");
+        assert!(
+            production.contains("root_pointer(window)?;"),
+            "the drop path must propagate a failed reading"
+        );
+        assert!(
+            production.contains("let Some((cx, cy)) = root_pointer(window) else"),
+            "the drag tick must skip the frame on a failed reading"
+        );
+        let cursor = source
+            .split("let cursor_pos = move ||")
+            .nth(1)
+            .unwrap()
+            .split("};")
+            .next()
+            .unwrap();
+        assert!(
+            cursor.contains("then_some((rx,ry))") || cursor.contains("then_some((rx, ry))"),
+            "the setup cursor probe must return None on failure"
         );
     }
 
