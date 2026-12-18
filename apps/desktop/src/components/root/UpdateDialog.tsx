@@ -15,7 +15,8 @@ import {
 } from "@mui/material";
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
@@ -241,6 +242,7 @@ const UpdateDialogActions = ({
 
 export const UpdateDialog = () => {
   const intl = useIntl();
+  const titleId = useId();
   const dialogOpen = useAppStore((state) => state.updater.dialogOpen);
   const status = useAppStore((state) => state.updater.status);
   const availableVersion = useAppStore(
@@ -349,12 +351,35 @@ export const UpdateDialog = () => {
         }}
         fullWidth
         maxWidth="sm"
-        sx={{ zIndex: 9999 }}
+        aria-labelledby={titleId}
+        sx={{
+          zIndex: 9999,
+          "@media (max-width: 480px), (max-height: 420px)": {
+            "& .MuiDialog-paper": {
+              margin: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+          },
+        }}
       >
-        <DialogTitle>
+        <DialogTitle id={titleId}>
           <FormattedMessage defaultMessage="Update available" />
         </DialogTitle>
-        <DialogContent>
+        <DialogContent
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={0}
+          sx={{
+            minHeight: 0,
+            "@media (max-height: 420px)": { pb: 1.5 },
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          }}
+        >
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack spacing={0.5}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
