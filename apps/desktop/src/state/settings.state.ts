@@ -22,6 +22,10 @@ import {
   type TranscriptionMode,
 } from "../types/ai.types";
 import { ActionStatus } from "../types/state.types";
+import {
+  INITIAL_BACKUP_DIALOGS_STATE,
+  type BackupDialogsState,
+} from "./backup.state";
 
 export type SettingsApiKeyProvider = ApiKeyProvider;
 
@@ -71,6 +75,9 @@ export type SettingsState = {
   audioDialogOpen: boolean;
   shortcutsDialogOpen: boolean;
   clearLocalDataDialogOpen: boolean;
+  createBackupDialogOpen: boolean;
+  restoreBackupDialogOpen: boolean;
+  backupDialogs: BackupDialogsState;
   profileDialogOpen: boolean;
   aiTranscriptionDialogOpen: boolean;
   aiPostProcessingDialogOpen: boolean;
@@ -167,6 +174,9 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   audioDialogOpen: false,
   shortcutsDialogOpen: false,
   clearLocalDataDialogOpen: false,
+  createBackupDialogOpen: false,
+  restoreBackupDialogOpen: false,
+  backupDialogs: INITIAL_BACKUP_DIALOGS_STATE,
   profileDialogOpen: false,
   aiTranscriptionDialogOpen: false,
   aiPostProcessingDialogOpen: false,

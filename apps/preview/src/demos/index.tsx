@@ -35,6 +35,7 @@ import {
   SwitchDemo,
   TextFieldDemo,
 } from "./forms";
+import { BackupFlowDemo } from "./backup";
 import { ButtonDemo, FabDemo, IconButtonDemo } from "./buttons";
 import { HomeHeatmapDemo, RollingNumberDemo } from "./guides";
 import { Keycap3dDemo } from "./keycap";
@@ -51,6 +52,7 @@ import {
 } from "./pill";
 
 export const DEMOS: Record<string, ComponentType> = {
+  "backup-flow": BackupFlowDemo,
   "home-heatmap": HomeHeatmapDemo,
   "rolling-number": RollingNumberDemo,
   color: ColorDemo,

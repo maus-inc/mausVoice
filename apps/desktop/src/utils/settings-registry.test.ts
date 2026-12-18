@@ -358,6 +358,7 @@ describe("settings registry", () => {
       "what_leaves_your_device",
       "history_and_storage",
       "dictionary_learning",
+      "backup_and_restore",
       "devices",
     ]);
     expect(

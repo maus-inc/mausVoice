@@ -89,6 +89,7 @@ import {
   BaseRemoteReceiverRepo,
   LocalRemoteReceiverRepo,
 } from "./remote-receiver.repo";
+import { BaseBackupRepo, LocalBackupRepo } from "./backup.repo";
 import { BaseStorageRepo, LocalStorageRepo } from "./storage.repo";
 import { BaseTermRepo, LocalTermRepo } from "./term.repo";
 import { BaseToneRepo, LocalToneRepo } from "./tone.repo";
@@ -115,7 +116,6 @@ import {
   LocalTranscriptionRepo,
 } from "./transcription.repo";
 import { BaseUserRepo, LocalUserRepo } from "./user.repo";
-export { BaseModelProviderRepo } from "./model-provider.repo";
 
 // The mausVoice Cloud backend (hosted AI, membership, billing) and the
 // enterprise self-hosted gateway were both deprecated and removed in 0.1.6.
@@ -175,6 +175,10 @@ export const getToneRepo = (): BaseToneRepo => {
 
 export const getStorageRepo = (): BaseStorageRepo => {
   return new LocalStorageRepo();
+};
+
+export const getBackupRepo = (): BaseBackupRepo => {
+  return new LocalBackupRepo();
 };
 
 export const getConversationRepo = (): BaseConversationRepo => {
