@@ -63,12 +63,20 @@ toolchain_installed() {
 if ! toolchain_installed; then
   echo "== fetching the vendored payload ==" >&2
   mkdir -p "$SV"
-  ( cd "$REPO" \
-    && git fetch --depth=1 origin vendor/sandbox-toolchain >/dev/null 2>&1 \
-    && git archive FETCH_HEAD rust system native | tar -x -C "$SV" ) || {
+  # Fetched into a bare repository under /tmp, not into the checkout. A
+  # `git fetch` inside the checkout writes a multi-gigabyte packfile into
+  # `.git/objects/pack`, which counts against the workspace snapshot cap and
+  # can fail the session. The bare copy is thrown away with /tmp.
+  rm -rf /tmp/vend-repo
+  ( git init -q --bare /tmp/vend-repo \
+    && git -C /tmp/vend-repo fetch --depth=1 \
+         "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
+    && git -C /tmp/vend-repo archive FETCH_HEAD \
+         rust system native drivers models | tar -x -C "$SV" ) || {
     _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
     return 1 2>/dev/null || exit 1
   }
+  rm -rf /tmp/vend-repo
 
   echo "== installing rust 1.88.0 ==" >&2
   mkdir -p "$PREFIX"
@@ -118,6 +126,26 @@ if ! toolchain_installed; then
   rm -f /tmp/cargo-vendor.tar.xz
   : > /tmp/cargo-vendor/.unpack-complete
 fi
+
+# Outside the install guard on purpose. The guard reports ready from markers the
+# install writes, and a run interrupted after extraction but before the join
+# leaves `.part-NN` behind with the markers in place, so a retry would skip the
+# step and every launcher would keep pointing at a file that does not exist. The
+# loop is idempotent: it skips a group whose joined file is already there.
+for dir in "$SV/system/tools" "$SV/models"; do
+  [ -d "$dir" ] || continue
+  find "$dir" -name '*.part-00' -type f | while read -r first; do
+    base=${first%.part-00}
+    if [ ! -f "$base" ]; then
+      cat "$base".part-* > "$base.joined" || exit 1
+      chmod --reference="$first" "$base.joined" || exit 1
+      mv "$base.joined" "$base" || exit 1
+    fi
+  done || {
+    _fail "could not join the split files under $dir"
+    return 1 2>/dev/null || exit 1
+  }
+done
 
 # Cargo's config lives in a sandbox-private CARGO_HOME, not $HOME/.cargo.
 # Writing $HOME/.cargo/config.toml would replace a developer's own file -- and the
@@ -207,7 +235,21 @@ if [ ! -f /tmp/ort/.unpack-complete ]; then
 fi
 
 export PATH="$PREFIX/bin:$SV/system/tools/bin:$PATH"
-export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The sysroot's library directory sits on the loader path because the host has
+# no libpulse. That is only safe while the sysroot carries no libc of its own.
+# Once it does, every host tool loads the older glibc and dies with
+# "version `GLIBC_2.38' not found". A runtime library the host lacks belongs in
+# `$SV/runtime-libs`, which is why that directory is searched first.
+if [ -e /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]; then
+  SYSROOT_LIBS=""
+else
+  SYSROOT_LIBS="/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu:"
+fi
+# The sysroot keeps libpulsecommon one directory below the one the loader
+# searches, so a test binary that links libpulse dies with
+# "libpulsecommon-16.1.so: cannot open shared object file".
+export LD_LIBRARY_PATH="$PREFIX/lib:$SV/runtime-libs:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+unset SYSROOT_LIBS
 export CARGO_TARGET_DIR=/tmp/target
 export CARGO_NET_OFFLINE=true
 export PKG_CONFIG="$SV/system/tools/bin/pkg-config"
@@ -227,6 +269,45 @@ export MAUSVOICE_ORT_DYLIB_PATH="$(find /tmp/ort -name libonnxruntime.so | head 
 }
 export SHERPA_ONNX_ARCHIVE_DIR="$SV/native/sherpa-onnx"
 
+# `test:secret-scan` trusts three absolute paths and ignores PATH, so a scanner
+# in the payload is invisible to it. Install it where the script looks, and use
+# the script's digest-verified override when /usr is read-only.
+if [ -x "$SV/system/tools/bin/gitleaks" ]; then
+  if [ -w /usr/local/bin ] && cp "$SV/system/tools/bin/gitleaks" /usr/local/bin/gitleaks 2>/dev/null; then
+    chmod 0755 /usr/local/bin/gitleaks
+  else
+    export MAUSVOICE_GITLEAKS_BIN="$SV/system/tools/bin/gitleaks"
+  fi
+fi
+
+# Xvfb runs /usr/bin/xkbcomp by absolute path, so the sysroot copy is invisible
+# to it and every GTK test dies with "Failed to activate virtual core keyboard".
+# Copy the two things it needs into place when /usr is writable.
+if [ ! -x /usr/bin/xkbcomp ] || [ ! -d /usr/share/X11/xkb ]; then
+  if [ -w /usr/bin ] && [ -w /usr/share ]; then
+    cp /tmp/sysroot/usr/bin/xkbcomp /usr/bin/xkbcomp 2>/dev/null || true
+    mkdir -p /usr/share/X11 2>/dev/null || true
+    cp -r /tmp/sysroot/usr/share/X11/xkb /usr/share/X11/ 2>/dev/null || true
+  fi
+fi
+mkdir -p /tmp/.X11-unix 2>/dev/null || true
+chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+
+# `xvfb-run` lives in the sysroot, and it resolves Xvfb and xauth from PATH.
+# A wrapper keeps that resolution inside the sysroot without putting the whole
+# sysroot on PATH, which would shadow the host compiler and python.
+if [ -x /tmp/sysroot/usr/bin/xvfb-run ] && [ ! -x "$PREFIX/bin/xvfb-run" ]; then
+  cat > "$PREFIX/bin/xvfb-run" <<'XVFB_WRAPPER'
+#!/bin/sh
+PATH=/tmp/sysroot/usr/bin:$PATH exec /tmp/sysroot/usr/bin/xvfb-run "$@"
+XVFB_WRAPPER
+  chmod 0755 "$PREFIX/bin/xvfb-run"
+fi
+
+if [ -d "$SV/ui/node_modules/playwright-core" ]; then
+  export NODE_PATH="$SV/ui/node_modules${NODE_PATH:+:$NODE_PATH}"
+fi
+
 # Readiness is `cargo` actually answering, not the last command having run.
 # Checked separately so a toolchain that unpacked but cannot execute is reported
 # instead of announced as ready.
@@ -234,5 +315,31 @@ if ! cargo --version >/dev/null 2>&1; then
   _fail "cargo is not runnable after setup; PATH is $PATH"
   return 1 2>/dev/null || exit 1
 fi
+
+# Printed so an agent knows which gates it can run before it writes a PR body
+# saying one was not run. Each row names the gate, the answer, and what is
+# missing when the answer is no.
+_report() {
+  printf '  %-34s %-3s %s\n' "$1" "$2" "$3" >&2
+}
+_check() {
+  if sh -c "$2" >/dev/null 2>&1; then _report "$1" yes ""; else _report "$1" no "$3"; fi
+}
+echo "== sandbox capability matrix ==" >&2
+_report "rust" yes "$(cargo --version)"
+_check "clippy" "cargo clippy --version" "toolchain incomplete"
+_check "offline crate tree" "[ -d /tmp/cargo-vendor ]" "cargo-vendor not unpacked"
+_check "debian sysroot" "[ -d /tmp/sysroot/usr/include ]" "sysroot not unpacked"
+_check "gitleaks live scan" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -n \"${MAUSVOICE_GITLEAKS_BIN:-}\" ]" "no scanner at a path the gate trusts; live phase will skip"
+_check "xvfb (GTK tests, pill harness)" "command -v xvfb-run && [ -x /usr/bin/xkbcomp ]" "xkbcomp missing; copy /tmp/sysroot/usr/bin/xkbcomp to /usr/bin"
+_check "headless chromium" "[ -x \"$SV/system/tools/lib/chromium/chromium\" ]" "chromium parts not joined"
+_check "ui-capture media tools" "command -v ffmpeg && command -v gifsicle" "ffmpeg or gifsicle missing"
+_check "ui-capture playwright-core" "[ -d \"$SV/ui/node_modules/playwright-core\" ]" "G31 not in payload; npm install playwright-core under /tmp"
+_check "webdriver drivers" "[ -x \"$SV/drivers/tauri-driver/tauri-driver\" ]" "drivers not fetched"
+_check "webkit2gtk driver" "[ -x /tmp/sysroot/usr/bin/WebKitWebDriver ] || [ -x /tmp/sysroot/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebDriver ]" "sysroot lacks WebKitWebDriver"
+_check "transcription models" "[ -d \"$SV/models/whisper\" ]" "models not fetched"
+_check "vulkan device" "ls /tmp/sysroot/usr/share/vulkan/icd.d/*.json" "no ICD; G33 adds lavapipe"
+_check "pnpm store (offline install)" "[ -d \"$SV/node/store\" ]" "G34 not in payload; pnpm install needs the registry"
+unset -f _report _check
 
 echo "toolchain ready: $(cargo --version)" >&2
