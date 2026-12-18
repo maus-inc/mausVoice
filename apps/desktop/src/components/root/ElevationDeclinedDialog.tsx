@@ -7,6 +7,8 @@ import {
   Typography,
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
+import { useId } from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   launchNormallyAfterElevationDecline,
   quitAfterElevationDecline,
@@ -22,6 +24,8 @@ import { useAppStore } from "../../store";
  * pre-init elevation helper surface, before the dashboard router loads.
  */
 export const ElevationDeclinedDialog = () => {
+  const titleId = useId();
+  const descriptionId = useId();
   const open = useAppStore(
     (state) => state.settings.elevationDeclinedDialogOpen,
   );
@@ -35,12 +39,42 @@ export const ElevationDeclinedDialog = () => {
   };
 
   return (
-    <Dialog open={open} onClose={handleLaunchNormally} maxWidth="xs" fullWidth>
-      <DialogTitle>
+    <Dialog
+      open={open}
+      onClose={handleLaunchNormally}
+      maxWidth="xs"
+      fullWidth
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      sx={{
+        "@media (max-width: 480px), (max-height: 420px)": {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
+    >
+      <DialogTitle id={titleId}>
         <FormattedMessage defaultMessage="Administrator permission declined" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+        sx={{
+          minHeight: 0,
+          "@media (max-height: 420px)": { pb: 1.5 },
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
         <Typography
+          id={descriptionId}
           variant="body2"
           sx={{
             color: "text.secondary",
