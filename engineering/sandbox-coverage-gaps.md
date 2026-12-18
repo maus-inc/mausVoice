@@ -34,7 +34,7 @@ accepted environment limit, not as `G11`.
 
 ### G14. Release bundlers and platform installer packaging
 
-`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry `appimagetool`, `linuxdeploy`, WiX, or signing and notarization keys. Since `G37` it does carry `makensis` 3.08 with its data directory, so the NSIS half of a Windows installer can be produced locally.
+`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry WiX, the GTK deploy plugin, or signing and notarization keys. Since `G37` it carries `makensis` 3.08 with its data directory, so the NSIS half of a Windows installer builds locally, and it carries `appimagetool` with `linuxdeploy` and `mksquashfs`, so a plain AppDir AppImage builds locally.
 
 Run compile, clippy, and test gates locally, and leave installer bundling and signing to `.github/workflows/build-desktop.yml` and `.github/workflows/release.yml`. Report `G14` when a task requires an actual release bundle check.
 
@@ -118,11 +118,19 @@ the sandbox. Report `G35` for a rule that only Sonar catches, and name the rule.
 Sonar annotation on the pull request after the first push. No artifact can close this,
 because the analysis needs a token the sandbox must not hold.
 
-### G36 (partial). Unvendored Parakeet CTC and larger Whisper bundles
+### G36 (closed for every test that loads a model). Unvendored larger Whisper bundles
 
-The Parakeet TDT and Canary 1B bundles are now vendored, so `G36` no longer covers them.
-What remains is the Parakeet CTC bundle and `ggml-small` and above. Report `G36` for those
-loaders only.
+Parakeet TDT, Parakeet CTC and Canary 1B are all vendored now, so every model the sidecar
+tests load is present under `models/onnx/`. Only `ggml-small` and above are unvendored, and
+no test loads them: `sidecar_integration.rs` uses `tiny` and `base`. Report `G36` only for a
+task that needs a larger Whisper model, and fetch it from the pinned revision in
+`packages/rust_transcription/src/models.rs`.
+
+Parakeet CTC is split at `model_int8.onnx_data.part-00..06`, 610,974,468 bytes assembled,
+SHA-256 `13620792…53d9`. The sidecar looks for the bundle at `<models_dir>/<slug>/`, and
+`FETCH.md` step 7n copies each payload directory onto its slug (`parakeet-tdt-0.6b`,
+`parakeet-ctc-0.6b`, `canary-1b`). An earlier revision of that step copied them to the
+payload's own directory names, which the sidecar never reads.
 
 The vendored digests are the measured values at the pinned revisions. `models.rs` pinned
 two Hugging Face revisions that no longer exist, which made both downloads return 404 for
@@ -130,12 +138,20 @@ every user; that is fixed and recorded in `models/MODELS.txt`.
 
 ### G37 (closed). Installer bundles and signing
 
-The NSIS half is closed. `runtime-libs/bin/makensis` runs `usr/bin/makensis` 3.08 with
-`NSISDIR` set to the bundle's `share/nsis`, and produces a Windows installer `.exe` on
-Linux, verified at 91,617 bytes for a two-line script. `appimagetool` and `linuxdeploy` are still absent, so no AppImage can be
-produced locally, and the signing half stays with `G14`.
+Both packaging tools are vendored. `runtime-libs/bin/makensis` runs `usr/bin/makensis` 3.08
+with `NSISDIR` set to the bundle's `share/nsis`, and produces a Windows installer `.exe` on
+Linux, verified at 91,617 bytes for a two-line script.
 
-Report `G14` for an AppImage or a signed bundle.
+`runtime-libs/bin/appimagetool` and `runtime-libs/bin/linuxdeploy` run the AppImages at git
+`11d54c9` and `07333c6` with `APPIMAGE_EXTRACT_AND_RUN=1`, because a sandbox has no FUSE,
+and with `mksquashfs` and `file` on `PATH`. Verified here: `bin/appimagetool` built a
+948,728-byte AppImage from a two-file AppDir and the result ran and printed its payload;
+`bin/linuxdeploy --version` printed `1-alpha`. `mksquashfs` needs `liblzo2.so.2`, which the
+bundle now carries, and `bin/mksquashfs` runs it on the bundle loader so the bundled libc
+never reaches host tools.
+
+What stays open is the GTK deploy plugin for a full Tauri AppImage and every signature,
+which is `G14`.
 
 ### G38 (partial). Stageshow films, `lefthook` and accented speech
 
