@@ -695,4 +695,203 @@ mod tests {
         assert_eq!(count(&f.pool, "experiment_terms").await, 2);
         assert_eq!(count(&f.pool, "experiment_operations").await, 1);
     }
+
+    #[tokio::test]
+    async fn deleting_receipts_allows_a_previously_sealed_write_to_commit() {
+        let f = fixture().await;
+        let rows = terms();
+        assert_eq!(
+            settle(&f.pool, "old-op", &rows).await.unwrap(),
+            Outcome::Sealed
+        );
+        // Model an unsafe clear that deletes both terms and the seal ledger.
+        let mut tx = f.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("DELETE FROM experiment_terms")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM experiment_operations")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // This is a counterexample, NOT a desired product behavior: a delayed
+        // request now has no tombstone and inserts data after the clear.
+        assert_eq!(
+            write(&f.pool, "old-op", &rows).await.unwrap(),
+            Outcome::Committed
+        );
+        assert_eq!(count(&f.pool, "experiment_terms").await, 2);
+    }
+
+    async fn install_epoch(pool: &SqlitePool) {
+        sqlx::query("CREATE TABLE experiment_epoch (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), generation INTEGER NOT NULL)")
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO experiment_epoch VALUES (1, 0)")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    // Only a model of a stable, single SQLite file: it does not model database
+    // replacement, encrypted keys, cross-process lifecycle or identity issuance.
+    async fn clear_with_epoch(pool: &SqlitePool) -> Result<()> {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE experiment_epoch SET generation = generation + 1 WHERE singleton = 1")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM experiment_terms")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM experiment_operations")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn write_with_epoch(
+        pool: &SqlitePool,
+        generation: i64,
+        op: &str,
+        rows: &[(String, String)],
+    ) -> Result<Option<Outcome>> {
+        let body = payload(rows);
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let current: i64 =
+            sqlx::query_scalar("SELECT generation FROM experiment_epoch WHERE singleton = 1")
+                .fetch_one(&mut *tx)
+                .await?;
+        if current != generation {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        if let Some(outcome) = existing(&mut tx, op, &body).await? {
+            tx.commit().await?;
+            return Ok(Some(outcome));
+        }
+        insert_terms_and_receipt(&mut tx, op, rows, &body).await?;
+        tx.commit().await?;
+        Ok(Some(Outcome::Committed))
+    }
+
+    #[tokio::test]
+    async fn model_epoch_serializes_clear_against_old_writes() {
+        let f = fixture().await;
+        install_epoch(&f.pool).await;
+        for generation in 0..32 {
+            let op = format!("old-{generation}");
+            let rows = vec![(format!("row-{generation}"), "synthetic".into())];
+            let (write_result, clear_result) = if generation % 2 == 0 {
+                tokio::join!(
+                    write_with_epoch(&f.pool, generation, &op, &rows),
+                    clear_with_epoch(&f.pool)
+                )
+            } else {
+                let (clear_result, write_result) = tokio::join!(
+                    clear_with_epoch(&f.pool),
+                    write_with_epoch(&f.pool, generation, &op, &rows)
+                );
+                (write_result, clear_result)
+            };
+            clear_result.unwrap();
+            assert!(matches!(
+                write_result.unwrap(),
+                Some(Outcome::Committed) | None
+            ));
+            assert_eq!(count(&f.pool, "experiment_terms").await, 0);
+            assert_eq!(
+                write_with_epoch(&f.pool, generation, &op, &rows)
+                    .await
+                    .unwrap(),
+                None
+            );
+            assert_eq!(count(&f.pool, "experiment_operations").await, 0);
+        }
+        assert_eq!(
+            write_with_epoch(&f.pool, 32, "new", &terms())
+                .await
+                .unwrap(),
+            Some(Outcome::Committed)
+        );
+    }
+
+    #[tokio::test]
+    async fn resetting_the_epoch_reaccepts_a_delayed_old_request() {
+        let f = fixture().await;
+        install_epoch(&f.pool).await;
+        clear_with_epoch(&f.pool).await.unwrap();
+        assert_eq!(
+            write_with_epoch(&f.pool, 0, "old", &terms()).await.unwrap(),
+            None
+        );
+        // Simulate identity metadata being recreated with an old initial value.
+        sqlx::query("UPDATE experiment_epoch SET generation = 0 WHERE singleton = 1")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            write_with_epoch(&f.pool, 0, "old", &terms()).await.unwrap(),
+            Some(Outcome::Committed)
+        );
+        assert_eq!(count(&f.pool, "experiment_terms").await, 2);
+    }
+
+    #[tokio::test]
+    async fn model_epoch_covers_both_orderings_and_a_clean_reopen() {
+        let f = fixture().await;
+        install_epoch(&f.pool).await;
+        let rows = terms();
+        // Writer wins: clear removes the committed rows and receipt.
+        assert_eq!(
+            write_with_epoch(&f.pool, 0, "before", &rows).await.unwrap(),
+            Some(Outcome::Committed)
+        );
+        clear_with_epoch(&f.pool).await.unwrap();
+        assert_eq!(count(&f.pool, "experiment_terms").await, 0);
+        // Clear wins: the old generation is rejected before any insertion.
+        assert_eq!(
+            write_with_epoch(&f.pool, 0, "after", &rows).await.unwrap(),
+            None
+        );
+        f.pool.close().await;
+        let reopened = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(f.options.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            write_with_epoch(&reopened, 0, "after-reopen", &rows)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(count(&reopened, "experiment_terms").await, 0);
+        assert_eq!(
+            write_with_epoch(&reopened, 1, "fresh", &rows)
+                .await
+                .unwrap(),
+            Some(Outcome::Committed)
+        );
+        reopened.close().await;
+    }
+
+    #[tokio::test]
+    async fn unguarded_settle_can_recreate_a_tombstone_after_clear() {
+        let f = fixture().await;
+        install_epoch(&f.pool).await;
+        clear_with_epoch(&f.pool).await.unwrap();
+        // The original settle function has no epoch argument: this deliberately
+        // demonstrates a remaining hole, not a supported clear protocol.
+        assert_eq!(
+            settle(&f.pool, "old", &terms()).await.unwrap(),
+            Outcome::Sealed
+        );
+        assert_eq!(count(&f.pool, "experiment_operations").await, 1);
+        assert_eq!(
+            write_with_epoch(&f.pool, 1, "old", &terms()).await.unwrap(),
+            Some(Outcome::Sealed)
+        );
+        assert_eq!(count(&f.pool, "experiment_terms").await, 0);
+    }
 }
