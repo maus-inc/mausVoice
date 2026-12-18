@@ -61,7 +61,7 @@ issue_enrichment:
     auto_apply_labels: true
 knowledge_base:
   opt_out: false
-  automatic_linking_mode: enabled
+  automatic_linking_mode: auto
   issues:
     scope: local
   code_guidelines:
