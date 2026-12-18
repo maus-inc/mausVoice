@@ -10,16 +10,18 @@ On a host with unrestricted egress or native platform tooling, none of these gap
 
 These gaps are vendorable or wiring-dependent items that remain open for restricted Linux x86-64 sandboxes.
 
-### G10 (partial). Unvendored transcription model bundles
+### G10 (closed for every bundle a test loads). Unvendored larger Whisper weights
 
-`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, the SenseVoice ONNX bundle, and since the fifth delivery the Parakeet TDT and Canary 1B bundles under `models/`. Point `RUST_TRANSCRIPTION_MODELS_DIR` at a `/tmp` copy of those directories to run the corresponding `#[ignore]` integration tests in `packages/rust_transcription/tests/sidecar_integration.rs`.
+`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, the
+SenseVoice ONNX bundle, and since the fifth delivery the Parakeet TDT, Parakeet CTC and
+Canary 1B bundles under `models/onnx/`. Copy them onto the slugs the sidecar reads
+(`FETCH.md` step 7b defines `copy_bundle`, step 7n uses it) and point
+`RUST_TRANSCRIPTION_MODELS_DIR` at that `/tmp` tree to run the `#[ignore]` tests in
+`packages/rust_transcription/tests/sidecar_integration.rs` without network access.
 
-The larger bundles remain unvendored because of archive size:
-
-- Parakeet CTC ONNX bundle
-- Larger Whisper GGML weights (`small`, `medium`, `large`)
-
-Those tests fetch from `huggingface.co`, which a restricted sandbox cannot reach. When a change touches those model loaders, run the non-ignored tests plus the vendored whisper, SenseVoice, Parakeet TDT and Canary tests locally, and report `G10` for the unvendored bundles.
+Only Whisper `small`, `medium` and `large` remain unvendored, and no test loads them. Their
+digests are pinned in `packages/rust_transcription/src/models.rs`. Report `G10` only for a
+task that needs one of those three.
 
 ### G11 (closed). `tauri-driver` does not start on glibc 2.36
 
