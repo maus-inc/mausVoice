@@ -32,6 +32,7 @@ import {
 } from "../../utils/local-storage.utils";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
+import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "../../utils/local-data-write-gate";
 import { ClearLocalDataDialog } from "./ClearLocalDataDialog";
 
 ensureUiHarness();
@@ -459,6 +460,66 @@ describe("ClearLocalDataDialog", () => {
           .scrollIntoView;
       }
     }
+  });
+
+  it("releases the browser latch when the native gate refuses a clear", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    });
+    await vi.waitFor(() => {
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBeNull();
+    });
+    // The refusal deleted nothing, so the dialog stays and the page does not reload.
+    expect(reload).not.toHaveBeenCalled();
+    expect(document.querySelector("input")).not.toBeNull();
+  });
+
+  it("keeps a marker another clear wrote when the native gate refuses", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    window.localStorage.setItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data is already being cleared.",
+      );
+    });
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
   });
 
   it("keeps the dialog open and reports the failure when the wipe fails", async () => {

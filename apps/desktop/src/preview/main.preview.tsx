@@ -2,7 +2,6 @@ import "../styles/fonts.css";
 import { CssBaseline } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import React, { useMemo } from "react";
-import ReactDOM from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { getIntlConfig } from "../i18n";
 import { THEME_PROVIDER_CONFIG, theme } from "../theme";
@@ -11,6 +10,7 @@ import {
   installGlobalErrorOverlay,
   paintFatalError,
 } from "../utils/global-error-overlay.utils";
+import { getOrCreateReactRoot } from "../utils/react-root.utils";
 import { PreviewApp } from "./PreviewApp";
 import { applyPreviewScenario, previewScenarioFromLocation } from "./runtime";
 
@@ -19,10 +19,7 @@ applyDomMutationGuards();
 applyPreviewScenario(previewScenarioFromLocation(window.location));
 
 const rootElement = document.getElementById("root") as HTMLElement;
-const existingRoot = (rootElement as unknown as { _reactRoot?: ReactDOM.Root })
-  ._reactRoot;
-const root = existingRoot ?? ReactDOM.createRoot(rootElement);
-(rootElement as unknown as { _reactRoot?: ReactDOM.Root })._reactRoot = root;
+const root = getOrCreateReactRoot(rootElement);
 
 const PreviewProviders = ({ children }: { children: React.ReactNode }) => {
   const intlConfig = useMemo(() => getIntlConfig(), []);
