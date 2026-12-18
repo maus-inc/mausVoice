@@ -74,12 +74,9 @@ export const elasticSliderAccent = (theme: {
 }): string => theme.vars?.palette?.chrome ?? theme.palette.chrome;
 
 /**
- * The thumb face: the dialog's own surface, which is the brightest tier in
- * light and the *darkest* in dark.
- *
- * The thumb used to be a literal `#FFFFFF` in both schemes. On the cream
- * paper that reads as a knob; on the onyx paper it read as a hole punched
- * through the drag handle, the one pure-white disc in the whole dialog.
+ * The thumb face follows the dialog's own surface in each scheme. A literal
+ * white fill is suitable for the current light surface but reads as a hole in
+ * the dark handle, so it must not replace the scheme-dependent token.
  */
 export const elasticSliderThumbFill = (theme: {
   vars?: { palette?: { level1?: string } };
@@ -290,8 +287,7 @@ const elasticSliderPaint = (theme: Theme) => ({
   bubble: theme.vars?.palette.text.primary ?? theme.palette.text.primary,
   bubbleText:
     theme.vars?.palette.background.paper ?? theme.palette.background.paper,
-  // Shadow colours live in `styles/shadows.ts`; light tints with warm ink and
-  // dark with neutral black, so the thumb's edge does not read cool on cream.
+  // Shadow colours live in `styles/shadows.ts` and follow each scheme's ink.
   //
   // Both are emitted, each under its own scheme, rather than picking one from
   // `theme.palette.mode`. This theme declares its colours through CSS

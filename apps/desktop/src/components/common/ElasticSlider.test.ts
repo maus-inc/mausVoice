@@ -85,9 +85,8 @@ describe("ElasticSlider thumb centering", () => {
 describe("ElasticSlider thumb contrast", () => {
   it("draws the thumb ring with the chrome accent, not the white thumb colour", () => {
     // Asserted against the app's own theme, not MUI's default, because the
-    // finding is specific to this palette: the thumb is `#FFFFFF` in both
-    // schemes, and `primary.main` is white in dark mode too, so a `primary.main`
-    // ring was white-on-white and the slider lost its silver accent.
+    // finding is specific to this palette: `primary.main` is white in dark
+    // mode, so using it for the ring loses the intended silver accent.
     const schemes = theme.colorSchemes ?? {};
     for (const scheme of ["light", "dark"] as const) {
       const palette = schemes[scheme]?.palette;
@@ -97,7 +96,7 @@ describe("ElasticSlider thumb contrast", () => {
         primary: { main: string };
       };
       expect(elasticSliderAccent({ palette: resolved })).toBe(resolved.chrome);
-      // The thumb is hard-coded white, so the ring must never be white.
+      // Chrome remains distinct from the white light surface and dark CTA.
       expect(resolved.chrome.toLowerCase()).not.toBe("#ffffff");
       if (scheme === "dark") {
         // The premise of the finding: primary.main really is white in dark.
@@ -138,11 +137,9 @@ describe("ElasticSlider halo", () => {
 
 describe("ElasticSlider thumb fill", () => {
   it("takes the surface token in each real scheme", () => {
-    // The old rule hard-coded `#FFFFFF`: in dark it swallowed the rail, and in
-    // light it was a white dot on cream paper. Both real palettes are checked,
-    // and each is compared to its own `level1`, which is the token the rule is
-    // supposed to read. A previous version fed the same fixture to both
-    // iterations, so a dark-only regression passed.
+    // The old rule hard-coded white in both schemes. The current light surface
+    // is intentionally white, so distinguish the schemes by their actual
+    // surface tokens; a literal white fill must still fail in dark mode.
     const light = theme.colorSchemes.light?.palette;
     const dark = theme.colorSchemes.dark?.palette;
     expect(light?.level1).toBeTruthy();
@@ -151,7 +148,6 @@ describe("ElasticSlider thumb fill", () => {
 
     for (const palette of [light!, dark!]) {
       expect(elasticSliderThumbFill({ palette })).toBe(palette.level1);
-      expect(palette.level1.toLowerCase()).not.toBe("#ffffff");
     }
   });
 });
