@@ -359,11 +359,11 @@ is the run itself.
 
 ## Delivery record
 
-The fifth delivery is tip `f37d421f` on `vendor/sandbox-toolchain`, one orphan
-commit with zero parents, 25,613 blobs, 25,594 `MANIFEST.sha256` rows, and 6.5 GB
-packed. Its tree is `c4369fdb`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
+The fifth delivery is tip `391e2f7d` on `vendor/sandbox-toolchain`, one orphan
+commit with zero parents, 30,490 blobs, 30,471 `MANIFEST.sha256` rows, and 6.6 GB
+packed. Its tree is `2722a3ce`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
 reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
-reported 25,594 OK and no failure. Every line below is a command that ran in this
+reported 30,471 OK and no failure. Every line below is a command that ran in this
 sandbox.
 
 | Group | Outcome | Evidence |
@@ -375,10 +375,10 @@ sandbox.
 | G32 audio | partial | the null sink runs and `pactl` reports it IDLE; no artifact supplies a real microphone with acoustic input |
 | G33 Vulkan | closed | lavapipe enumerated from the bundle's relative-path ICD manifest |
 | G34 offline pnpm | closed | `pnpm install --frozen-lockfile --offline --store-dir /tmp/pnpm-store` finished in 2.6 s, 1.6 GB of `node_modules` and 1,403 packages under `.pnpm`, and `pnpm run format:check` then passed |
-| G35 Sonar parity | recipe | needs `SONAR_TOKEN`, so the annotation on the pull request is the evidence and the payload carries the command only |
+| G35 Sonar parity | partial | `sonar/run.mjs` with `eslint-plugin-sonarjs` reported `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` on a probe file and 0 findings on `apps/desktop/src/main.tsx`. The service half is blocked: `/api/authentication/validate` returned `{"valid":false}` for the session token and `/api/qualityprofiles/search` returned HTTP 401 |
 | G36 model weights | closed for every model a test loads | Parakeet TDT, Parakeet CTC and Canary 1B ship at the pinned revisions. CTC is `model_int8.onnx_data.part-00..06`, reassembled to 610,974,468 bytes with SHA-256 `13620792…53d9`. Only `ggml-small` and above are absent, and no test loads them |
 | G37 installer | closed for NSIS and AppImage | `makensis` produced a 91,617-byte Windows installer `.exe` from a two-line script. `bin/appimagetool` produced a 948,728-byte AppImage from a two-file AppDir, the AppImage ran and printed `appdir-ok`, `bin/linuxdeploy --version` printed `1-alpha`, and `bin/mksquashfs -version` printed `4.5.1` on the bundle loader; the GTK deploy plugin and signing stay open |
-| G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate; `lefthook` needs a git checkout and accent recognition needs recorded audio |
+| G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate; `system/tools/bin/lefthook` 2.2.2 reports `All good` on `lefthook validate` against this repository; accent recognition still needs recorded audio |
 
 Two things this delivery could not do. `x86_64-pc-windows-msvc` linking still
 needs the Windows SDK, so `rust-windows-gated` on `windows-2022` stays the proof

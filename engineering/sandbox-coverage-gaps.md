@@ -111,12 +111,20 @@ The store is pinned to the lockfile of the delivery date. After a dependency cha
 `--offline` fails on the new package and names it. Refill the store and push a new
 archive, or report `G34` for that diff alone.
 
-### G35. Local Sonar rule parity
+### G35 (partial). Local Sonar rule parity
 
-`eslint-plugin-sonarjs` is not installed and the SonarCloud result cannot be read from
-the sandbox. Report `G35` for a rule that only Sonar catches, and name the rule. Read the
-Sonar annotation on the pull request after the first push. No artifact can close this,
-because the analysis needs a token the sandbox must not hold.
+The rule family is now vendored. `sonar/run.mjs` runs `eslint-plugin-sonarjs` recommended
+rules over TypeScript with its own `node_modules`, and it is proven to report:
+`sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` both fire on a
+probe file, and `apps/desktop/src/main.tsx` reports 0 findings.
+
+What stays open is the service half. `GET https://sonarcloud.io/api/authentication/validate`
+with the `SONARQUBE_TOKEN` this session provided returned `{"valid":false}` over HTTP 200,
+and `/api/qualityprofiles/search?project=maus-inc_voquill` returned HTTP 401, so that token
+is not a SonarCloud token for organization `maus-inc`, or it belongs to another instance.
+Report `G35` for a rule that only the service catches, such as a dataflow or duplication
+finding, and name the rule. Read the annotation on the pull request after the first push.
+No credential belongs in this branch, so the service half cannot be closed by vendoring.
 
 ### G36 (closed for every test that loads a model). Unvendored larger Whisper bundles
 
@@ -156,11 +164,14 @@ which is `G14`.
 ### G38 (partial). Stageshow films, `lefthook` and accented speech
 
 `stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` no longer blocks, so a
-film gate can run once the store is unpacked. `lefthook` is a git hook and the sandbox has
-no use for it. The payload carries no non-US-accented English audio, so accent recognition
-is unmeasured locally.
+film gate can run once the store is unpacked. `lefthook` 2.2.2 is vendored at
+`system/tools/bin/lefthook`, `lefthook validate` reports `All good` against this
+repository's `lefthook.yml`, and `lefthook run pre-commit` runs the hook jobs without
+`lefthook install`. The payload carries no non-US-accented English audio, so accent
+recognition is unmeasured locally.
 
-Report `G38` for an accented-speech claim. Do not report it for a film gate.
+Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
+run.
 
 ## Accepted environment limits
 
