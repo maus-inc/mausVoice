@@ -243,6 +243,29 @@ describe("usePushPillLoadingIndicator", () => {
     }
   });
 
+  it("pushes the saved style when the overlay becomes available after mount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mocks.push.mockRejectedValueOnce(new Error("native pill unavailable"));
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      expect(mocks.push.mock.calls.map(([style]) => style)).toEqual([
+        "text-only",
+      ]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(mocks.push.mock.calls.map(([style]) => style)).toEqual([
+        "text-only",
+        "text-only",
+      ]);
+      expect(mocks.warning).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("logs once and keeps going when a native push fails", async () => {
     mocks.push
       .mockRejectedValueOnce(new Error("native pill unavailable"))

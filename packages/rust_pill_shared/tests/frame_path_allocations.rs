@@ -398,3 +398,229 @@ fn resolving_a_contour_ring_adds_no_allocations_over_the_rounded_ring() {
         "contour ring allocated {contour} times vs {rounded} for the rounded ring"
     );
 }
+
+#[test]
+fn warmed_ring_frames_reuse_geometry_buffers() {
+    use std::cell::RefCell;
+
+    use rust_pill_shared::{
+        paint_ring_frame, paint_ring_frame_on_body, DragTick, FlashTick, HoldTail, PillRect,
+        RingGesture, RingHost, RingPaint, RingPaintInput, RingPainter, RingSegment, RingState,
+    };
+
+    struct Host {
+        ring: RingState,
+        points: RefCell<Vec<(f64, f64, f64)>>,
+        pulsing: Cell<f64>,
+    }
+
+    impl RingHost for Host {
+        fn ring(&self) -> &RingState {
+            &self.ring
+        }
+        fn ring_gesture(&self) -> RingGesture {
+            RingGesture::default()
+        }
+        fn reduced_motion(&self) -> bool {
+            false
+        }
+        fn drag_tick(&self) -> DragTick<'_> {
+            unreachable!("painting does not tick the drag")
+        }
+        fn hold_tail(&self) -> HoldTail<'_> {
+            unreachable!("painting does not tick the hold")
+        }
+        fn flash_tick(&self, _: bool) -> FlashTick<'_> {
+            unreachable!("painting does not tick the flash")
+        }
+        fn inflate(&self) -> f64 {
+            0.0
+        }
+        fn ring_points(&self) -> &RefCell<Vec<(f64, f64, f64)>> {
+            &self.points
+        }
+        fn ring_paint(
+            &self,
+            pill: PillRect,
+            radius: f64,
+            hold_delay: f64,
+            hold_duration: f64,
+            body: Option<&rust_pill_shared::boundary::BodyPlan>,
+        ) -> Option<RingPaint> {
+            let mut plan = RingPaint::resolve(&RingPaintInput {
+                ring: &self.ring,
+                static_outline: false,
+                dragging: false,
+                long_press_active: false,
+                long_press_elapsed: 0.0,
+                inflate: 0.0,
+                wave_phase: 0.0,
+                pill_x: pill.x,
+                pill_y: pill.y,
+                pill_w: pill.w,
+                pill_h: pill.h,
+                pill_radius: radius,
+                hold_delay,
+                hold_duration,
+                body,
+            })?;
+            plan.pulsing = self.pulsing.get();
+            Some(plan)
+        }
+    }
+
+    #[derive(Default)]
+    struct Painter {
+        strokes: usize,
+        lines: usize,
+        panic_on_stroke: bool,
+    }
+    impl RingPainter for Painter {
+        fn set_round_caps(&mut self) {}
+        fn begin_stroke(&mut self, _: [f64; 4], _: f64) {
+            assert!(!self.panic_on_stroke, "simulated painter failure");
+        }
+        fn move_to(&mut self, _: f64, _: f64) {}
+        fn line_to(&mut self, _: f64, _: f64) {
+            self.lines += 1;
+        }
+        fn stroke(&mut self) {
+            self.strokes += 1;
+        }
+        fn fill_circle(&mut self, _: f64, _: f64, _: f64, _: [f64; 4]) {}
+        fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, segments: I) {
+            self.lines += segments.count();
+        }
+    }
+
+    let host = Host {
+        ring: RingState::new(),
+        points: RefCell::new(Vec::new()),
+        pulsing: Cell::new(0.0),
+    };
+    host.ring.start_locate(RingGesture::default());
+    for _ in 0..10 {
+        host.ring.tick(RingGesture::default(), FRAME_DT);
+    }
+    let transform = PillTransform {
+        lean_x: 0.4,
+        ..pill_transform(
+            (1.0, 1.0),
+            WindowContact {
+                depth_x: 0.7,
+                toward_x: 1,
+                ..WindowContact::NONE
+            }
+            .influence(),
+        )
+    };
+    let body = body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.0, false).unwrap();
+    let rect = PillRect::new(40.0, 40.0, 120.0, 32.0);
+    let mut painter = Painter::default();
+    for attached in [false, true] {
+        let draw = |painter: &mut Painter| {
+            if attached {
+                paint_ring_frame_on_body(painter, &host, rect, &body, (1.0, 1.0, 1.0))
+            } else {
+                paint_ring_frame(painter, &host, rect, (1.0, 1.0, 1.0))
+            }
+        };
+        assert!(draw(&mut painter));
+        host.pulsing.set(0.0);
+        let strokes = painter.strokes;
+        let baseline = allocations_during(|| {
+            for _ in 0..20 {
+                std::hint::black_box(draw(&mut painter));
+            }
+        });
+        let baseline_strokes = painter.strokes - strokes;
+        assert_eq!(
+            baseline, 0,
+            "warmed ring frames allocated, attached={attached}"
+        );
+        for (phase, halo_count) in [(0.1, 1), (0.5, 2), (1.0, 2)] {
+            host.pulsing.set(phase);
+            let strokes = painter.strokes;
+            let pulsing = allocations_during(|| {
+                for _ in 0..20 {
+                    std::hint::black_box(draw(&mut painter));
+                }
+            });
+            assert_eq!(
+                painter.strokes - strokes,
+                baseline_strokes + 20 * halo_count,
+                "wrong number of halos at {phase}"
+            );
+            assert!(painter.lines > 0, "the painter must receive geometry");
+            assert_eq!(
+                pulsing, baseline,
+                "halos allocated, attached={attached}, phase={phase}"
+            );
+        }
+        host.pulsing.set(0.0);
+    }
+    let alternating = allocations_during(|| {
+        for _ in 0..20 {
+            assert!(paint_ring_frame(&mut painter, &host, rect, (1.0, 1.0, 1.0)));
+            assert!(paint_ring_frame_on_body(
+                &mut painter,
+                &host,
+                rect,
+                &body,
+                (1.0, 1.0, 1.0)
+            ));
+        }
+    });
+    assert_eq!(alternating, 0, "alternating ring paths allocated");
+
+    let large = PillRect::new(40.0, 40.0, 240.0, 64.0);
+    let small = PillRect::new(40.0, 40.0, 48.0, 6.0);
+    assert!(paint_ring_frame(
+        &mut painter,
+        &host,
+        large,
+        (1.0, 1.0, 1.0)
+    ));
+    let resized = allocations_during(|| {
+        for _ in 0..20 {
+            assert!(paint_ring_frame(
+                &mut painter,
+                &host,
+                small,
+                (1.0, 1.0, 1.0)
+            ));
+            assert!(paint_ring_frame(
+                &mut painter,
+                &host,
+                large,
+                (1.0, 1.0, 1.0)
+            ));
+            assert!(paint_ring_frame_on_body(
+                &mut painter,
+                &host,
+                rect,
+                &body,
+                (1.0, 1.0, 1.0)
+            ));
+        }
+    });
+    assert_eq!(resized, 0, "resized ring paths allocated after growth");
+
+    painter.panic_on_stroke = true;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        paint_ring_frame(&mut painter, &host, rect, (1.0, 1.0, 1.0));
+    }));
+    assert!(failed.is_err());
+    painter.panic_on_stroke = false;
+    assert!(paint_ring_frame_on_body(
+        &mut painter,
+        &host,
+        rect,
+        &body,
+        (1.0, 1.0, 1.0)
+    ));
+    let recovered = allocations_during(|| {
+        assert!(paint_ring_frame(&mut painter, &host, rect, (1.0, 1.0, 1.0)));
+    });
+    assert_eq!(recovered, 0, "ring buffers did not recover after a panic");
+}

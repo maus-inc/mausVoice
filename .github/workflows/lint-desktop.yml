@@ -107,9 +107,9 @@ jobs:
           fi
           sudo apt-get install -y \
             build-essential pkg-config cmake \
-            libgtk-3-dev "$WEBKIT_PKG" \
+            libgtk-3-dev libx11-dev "$WEBKIT_PKG" \
             libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev \
-            libgtk-layer-shell-dev imagemagick xvfb xauth python3-xlib
+            libgtk-layer-shell-dev imagemagick xvfb xauth python3-xlib jwm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build dependencies
@@ -156,12 +156,33 @@ jobs:
         # GTK widget fixtures need a display even on a headless runner.
         run: |
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" gtk-native-pill-tests xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
-      - name: Exercise GTK review keys on a virtual X display
+      - name: Exercise GTK input and window boundaries on a virtual X display
         if: matrix.os == 'ubuntu-22.04'
         working-directory: packages/rust_gtk_pill
         run: |
+          cc -std=c11 -Wall -Wextra -Werror -fsyntax-only tests/x11_abi.c
           cargo build --locked --bin mausvoice-gtk-pill
           xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
+          xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm /usr/bin/jwm
+          xvfb-run -a /usr/bin/python3 tests/window_poll_cadence.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --pressure-pixels
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm /usr/bin/jwm
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm /usr/bin/jwm --tray
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm --tray
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --drop-edge left
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm /usr/bin/jwm --drop-edge right
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm --tray --drop-edge bottom
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm --tray --tray-top --drop-edge top
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm --tray --tray-left --drop-edge left
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm /usr/bin/jwm --tray --tray-right --drop-edge right --pressure-pixels
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --pressure-pixels
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --pressure-pixels --reduced-motion
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --jwm /usr/bin/jwm --tray --tray-left --drop-edge left
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh --jwm /usr/bin/jwm --tray --tray-right --drop-edge right --pressure-pixels
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh --jwm /usr/bin/jwm --tray --tray-right --drop-edge right --pressure-pixels --reduced-motion
       - name: Test shared pill geometry
         if: matrix.os == 'ubuntu-22.04'
         run: cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml

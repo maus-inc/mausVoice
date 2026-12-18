@@ -65,6 +65,28 @@ describe("pushing the boundary deformation preference to the pill", () => {
     expect(mocks.push).toHaveBeenCalledWith(false);
   });
 
+  it("pushes the saved value when the overlay becomes available after mount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mocks.prefs = { pillBoundaryDeformation: false };
+      mocks.push.mockRejectedValueOnce(new Error("native pill unavailable"));
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([false]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(mocks.push.mock.calls.map(([value]) => value)).toEqual([
+        false,
+        false,
+      ]);
+      expect(mocks.warning).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("treats a preference that predates the setting as on", async () => {
     // A stored row written before the column existed, or a payload from an older
     // desktop, must not silently hide the feature.

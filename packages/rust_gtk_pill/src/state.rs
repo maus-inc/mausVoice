@@ -158,6 +158,8 @@ pub(crate) struct PillState {
     pub(crate) click_regions_staging: RefCell<Vec<ClickRegion>>,
     /// Compositor routing regions from the last successful frame.
     pub(crate) presented_input_shape: RefCell<Option<crate::input::PresentedInputShape>>,
+    pub(crate) applied_input_shape: RefCell<Option<gtk::cairo::Region>>,
+    pub(crate) empty_input_shape: gtk::cairo::Region,
 
     // Entry text (for typing mode)
     pub(crate) entry_text: RefCell<String>,

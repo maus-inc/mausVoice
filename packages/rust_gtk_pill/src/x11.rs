@@ -1656,7 +1656,7 @@ pub(crate) fn write_window_position(
         return;
     }
     let owed = state.x11_drop_owed.borrow_mut().take();
-    let (rect, live_monitor) = crate::pill::pill_geometry(window, state);
+    let (_, live_monitor) = crate::pill::pill_geometry(window, state);
     // A refusal that could not name a monitor retained the origin without one, so
     // the record needs a display the window stands on now. When neither exists
     // there is no pair to report yet: put the record back and keep the retry
@@ -1718,6 +1718,9 @@ pub(crate) fn write_window_position(
                 area.height,
             ));
     }
+    // pill_geometry reads saved_x/y. Build the outbound rect only after the
+    // drop has been committed, or the first report writes the previous origin.
+    let (rect, _) = crate::pill::pill_geometry(window, state);
     ipc::send(&OutMessage::PositionChanged {
         report: rust_pill_shared::restore::PositionReport::new(
             true,
@@ -2096,8 +2099,8 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
         }
     };
 
-    // A stored position wins over the pointer's monitor. It is resolved here,
-    // during realize, so the pill is never painted at the default corner first.
+    // A stored position wins over the pointer's monitor. Request it during
+    // realize; the map handler repeats the request after manager placement.
     let restored = restored_position(&display, window, &state);
 
     let (cx, cy) = cursor_pos();
@@ -3382,6 +3385,445 @@ mod cover_verdict_tests {
                 "a destroyed frame must not terminate the process"
             );
         }
+    }
+
+    /// Exercise class and EWMH type classification through the real root walk.
+    #[test]
+    fn x11_window_classes_and_desktop_types_survive_the_root_walk() {
+        const CHILD: &str = "MAUS_X11_WINDOW_TYPES_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            if std::env::var_os("DISPLAY").is_none() {
+                eprintln!("skipped X11 window-type integration: DISPLAY is not set");
+                return;
+            }
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "x11::cover_verdict_tests::x11_window_classes_and_desktop_types_survive_the_root_walk",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("GDK_BACKEND", "x11")
+                .status()
+                .expect("start isolated X11 window-type fixture");
+            assert!(result.success(), "isolated X11 window-type fixture failed");
+            return;
+        }
+
+        #[link(name = "X11")]
+        extern "C" {
+            fn XCreateSimpleWindow(
+                display: *mut XDisplay,
+                parent: XWindow,
+                x: c_int,
+                y: c_int,
+                width: c_uint,
+                height: c_uint,
+                border_width: c_uint,
+                border: c_ulong,
+                background: c_ulong,
+            ) -> XWindow;
+            fn XCreateWindow(
+                display: *mut XDisplay,
+                parent: XWindow,
+                x: c_int,
+                y: c_int,
+                width: c_uint,
+                height: c_uint,
+                border_width: c_uint,
+                depth: c_int,
+                class: c_uint,
+                visual: *mut c_void,
+                value_mask: c_ulong,
+                attributes: *mut c_void,
+            ) -> XWindow;
+            fn XMapWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XUnmapWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XDestroyWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XSync(display: *mut XDisplay, discard: c_int) -> c_int;
+            fn XDefaultScreen(display: *mut XDisplay) -> c_int;
+            fn XGetSelectionOwner(display: *mut XDisplay, selection: XAtom) -> XWindow;
+        }
+
+        gtk::init().expect("X11 window-type fixture needs the supplied display");
+        let own = gtk::Window::new(gtk::WindowType::Toplevel);
+        own.realize();
+        let display = gdk_display_for_window(&own);
+        unsafe {
+            let xdisplay = gdk_x11_display_get_xdisplay(display);
+            assert!(!xdisplay.is_null(), "fixture must run on X11");
+            // The fixture controls root stacking directly; a window manager may
+            // reparent or restack these clients, so leave that to the managed test.
+            let selection = std::ffi::CString::new(format!("WM_S{}", XDefaultScreen(xdisplay)))
+                .expect("valid selection name");
+            let wm_atom = XInternAtom(xdisplay, selection.as_ptr(), 0);
+            if XGetSelectionOwner(xdisplay, wm_atom) != 0 {
+                eprintln!("skipped X11 window-type integration: a window manager owns the display");
+                own.close();
+                return;
+            }
+            let root = XDefaultRootWindow(xdisplay);
+            let lower = XCreateSimpleWindow(xdisplay, root, 800, 650, 300, 200, 0, 0, 0);
+            // InputOnly has real, viewable geometry but cannot draw a boundary.
+            // A separate drawable in front is the positive type/stacking control.
+            let input = XCreateWindow(
+                xdisplay,
+                root,
+                850,
+                700,
+                140,
+                100,
+                0,
+                0,
+                INPUT_ONLY as c_uint,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(lower, 0);
+            assert_ne!(input, 0);
+            XMapWindow(xdisplay, lower);
+            XMapWindow(xdisplay, input);
+            XSync(xdisplay, 0);
+            #[repr(C)]
+            struct GuardedAttributes {
+                before: [u8; 16],
+                attributes: XWindowAttributes,
+                after: [u8; 16],
+            }
+            let mut guarded = GuardedAttributes {
+                before: [0xa5; 16],
+                attributes: XWindowAttributes::default(),
+                after: [0x5a; 16],
+            };
+            assert_ne!(
+                XGetWindowAttributes(xdisplay, input, &mut guarded.attributes),
+                0
+            );
+            assert_eq!(guarded.before, [0xa5; 16], "Xlib wrote before attributes");
+            assert_eq!(guarded.after, [0x5a; 16], "Xlib wrote beyond attributes");
+            assert_eq!(guarded.attributes.class, INPUT_ONLY);
+            assert_eq!(guarded.attributes.map_state, IS_VIEWABLE);
+            let pill = rust_pill_shared::edge::MonitorRect::without_id(900.0, 730.0, 20.0, 10.0);
+            let probe = (pill.x, pill.y, pill.width, pill.height);
+            let lower_rect =
+                rust_pill_shared::edge::MonitorRect::without_id(800.0, 650.0, 300.0, 200.0);
+            let front_rect =
+                rust_pill_shared::edge::MonitorRect::without_id(850.0, 700.0, 140.0, 100.0);
+            let query = || application_window_at(&own, probe, pill);
+            assert_eq!(
+                query(),
+                Some(WindowCover::of(lower_rect)),
+                "InputOnly must not obscure the drawable application"
+            );
+
+            let front = XCreateSimpleWindow(xdisplay, root, 850, 700, 140, 100, 0, 0, 0);
+            assert_ne!(front, 0);
+            XMapWindow(xdisplay, front);
+            XSync(xdisplay, 0);
+            assert_eq!(
+                query(),
+                Some(WindowCover::of(front_rect)),
+                "front drawable must win stacking"
+            );
+            let property = XInternAtom(xdisplay, c"_NET_WM_WINDOW_TYPE".as_ptr(), 0);
+            let desktop = XInternAtom(xdisplay, c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr(), 0);
+            assert_ne!(property, 0);
+            assert_ne!(desktop, 0);
+            XChangeProperty(
+                xdisplay,
+                front,
+                property,
+                4,
+                32,
+                0,
+                (&desktop as *const XAtom).cast(),
+                1,
+            );
+            XSync(xdisplay, 0);
+            assert_eq!(
+                query(),
+                Some(WindowCover::shell(front_rect)),
+                "a desktop is reported as shell, not as an application"
+            );
+            XUnmapWindow(xdisplay, front);
+            XSync(xdisplay, 0);
+            assert_eq!(
+                query(),
+                Some(WindowCover::of(lower_rect)),
+                "unmapping the shell exposes the lower application"
+            );
+            XDestroyWindow(xdisplay, front);
+            XDestroyWindow(xdisplay, input);
+            XDestroyWindow(xdisplay, lower);
+            XSync(xdisplay, 0);
+        }
+        own.close();
+    }
+
+    /// Run separately with a reparenting EWMH window manager on the test display.
+    #[test]
+    #[ignore = "requires a reparenting X11 window manager"]
+    fn managed_titlebars_follow_stacking_and_window_lifecycle() {
+        #[link(name = "X11")]
+        extern "C" {
+            fn XCreateSimpleWindow(
+                display: *mut XDisplay,
+                parent: XWindow,
+                x: c_int,
+                y: c_int,
+                width: c_uint,
+                height: c_uint,
+                border_width: c_uint,
+                border: c_ulong,
+                background: c_ulong,
+            ) -> XWindow;
+            fn XCreateWindow(
+                display: *mut XDisplay,
+                parent: XWindow,
+                x: c_int,
+                y: c_int,
+                width: c_uint,
+                height: c_uint,
+                border_width: c_uint,
+                depth: c_int,
+                class: c_uint,
+                visual: *mut c_void,
+                value_mask: c_ulong,
+                attributes: *mut c_void,
+            ) -> XWindow;
+            fn XMapWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XUnmapWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XRaiseWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XIconifyWindow(display: *mut XDisplay, window: XWindow, screen: c_int) -> c_int;
+            fn XDefaultScreen(display: *mut XDisplay) -> c_int;
+            fn XDestroyWindow(display: *mut XDisplay, window: XWindow) -> c_int;
+            fn XSync(display: *mut XDisplay, discard: c_int) -> c_int;
+        }
+
+        fn wait_for<T>(label: &str, mut sample: impl FnMut() -> Option<T>) -> T {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(value) = sample() {
+                    return value;
+                }
+                assert!(std::time::Instant::now() < deadline, "timed out: {label}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        gtk::init().expect("managed X11 fixture needs a display");
+        let own = gtk::Window::new(gtk::WindowType::Toplevel);
+        own.realize();
+        let display = gdk_display_for_window(&own);
+        unsafe {
+            let xdisplay = gdk_x11_display_get_xdisplay(display);
+            assert!(!xdisplay.is_null());
+            let root = XDefaultRootWindow(xdisplay);
+            let client = |width| {
+                let id = XCreateSimpleWindow(xdisplay, root, 300, 300, width, 240, 0, 0, 0);
+                assert_ne!(id, 0);
+                XMapWindow(xdisplay, id);
+                XSync(xdisplay, 0);
+                id
+            };
+            let frame = |id| {
+                let parent =
+                    root_child_for(root, id, |child| query_parent(display, xdisplay, child))?;
+                if parent == id {
+                    return None;
+                }
+                let mut attributes = XWindowAttributes::default();
+                let mut guard = ErrorGuard::new(display);
+                let ok = XGetWindowAttributes(xdisplay, parent, &mut attributes);
+                if guard.finish() != 0 || ok == 0 || attributes.map_state != IS_VIEWABLE {
+                    return None;
+                }
+                let (x, y) = window_rect(display, xdisplay, parent, root)?;
+                let (_, client_y) = window_rect(display, xdisplay, id, root)?;
+                if client_y - y < 14 {
+                    return None;
+                }
+                Some((x, y, attributes.width, attributes.height))
+            };
+            let place = |id, x| {
+                wait_for("manager reparents the client", || frame(id));
+                XMoveWindow(xdisplay, id, x, 300);
+                XRaiseWindow(xdisplay, id);
+                XSync(xdisplay, 0);
+                wait_for("manager applies the requested position", || {
+                    frame(id).filter(|&(fx, fy, _, _)| fx == x && fy == 300)
+                })
+            };
+            let lower = client(400);
+            let lower_frame = place(lower, 300);
+            let upper = client(260);
+            let upper_frame = place(upper, 330);
+            let pill = rust_pill_shared::edge::MonitorRect::without_id(420.0, 308.0, 20.0, 5.0);
+            let probe = (pill.x, pill.y, pill.width, pill.height);
+            let expected = |rect: (i32, i32, i32, i32)| {
+                rust_pill_shared::boundary::WindowCover::of(
+                    rust_pill_shared::edge::MonitorRect::without_id(
+                        rect.0 as f64,
+                        rect.1 as f64,
+                        rect.2 as f64,
+                        rect.3 as f64,
+                    ),
+                )
+            };
+            let expect_cover = |label, expected_cover| {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                loop {
+                    let actual = application_window_at(&own, probe, pill);
+                    if actual == expected_cover {
+                        break;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "{label}: expected {expected_cover:?}, got {actual:?}"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            expect_cover("front titlebar wins", Some(expected(upper_frame)));
+            // The probe is intentionally wider than an individual candidate's
+            // reach. The upper frame is 14px away, outside its 12px reach, while
+            // the lower titlebar intersects the pill. Moving it 4px nearer makes
+            // that same upper frame a real candidate again.
+            let reach_pill = rust_pill_shared::edge::MonitorRect::without_id(
+                upper_frame.0 as f64 - 134.0,
+                308.0,
+                120.0,
+                5.0,
+            );
+            let reach_probe = rust_pill_shared::boundary::window_probe(reach_pill);
+            let as_rect = |frame: (i32, i32, i32, i32)| {
+                rust_pill_shared::edge::MonitorRect::without_id(
+                    frame.0 as f64,
+                    frame.1 as f64,
+                    frame.2 as f64,
+                    frame.3 as f64,
+                )
+            };
+            assert!(rect_meets(upper_frame, reach_probe));
+            assert!(!rust_pill_shared::boundary::reaches_pill(
+                reach_pill,
+                as_rect(upper_frame)
+            ));
+            assert!(rust_pill_shared::boundary::reaches_pill(
+                reach_pill,
+                as_rect(lower_frame)
+            ));
+            wait_for("out-of-reach front frame exposes lower titlebar", || {
+                (application_window_at(&own, reach_probe, reach_pill)
+                    == Some(expected(lower_frame)))
+                .then_some(())
+            });
+            let nearer_frame = place(upper, 326);
+            assert!(rust_pill_shared::boundary::reaches_pill(
+                reach_pill,
+                as_rect(nearer_frame)
+            ));
+            wait_for("in-reach front frame wins", || {
+                (application_window_at(&own, reach_probe, reach_pill)
+                    == Some(expected(nearer_frame)))
+                .then_some(())
+            });
+            assert_eq!(place(upper, 330), upper_frame);
+            let input = XCreateWindow(
+                xdisplay,
+                root,
+                330,
+                300,
+                260,
+                240,
+                0,
+                0,
+                INPUT_ONLY as c_uint,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(input, 0);
+            XMapWindow(xdisplay, input);
+            XSync(xdisplay, 0);
+            wait_for("manager maps the root InputOnly window", || {
+                let mut attributes = XWindowAttributes::default();
+                let ok = XGetWindowAttributes(xdisplay, input, &mut attributes);
+                (ok != 0
+                    && attributes.class == INPUT_ONLY
+                    && attributes.map_state == IS_VIEWABLE
+                    && query_parent(display, xdisplay, input) == Some(root))
+                .then_some(())
+            });
+            expect_cover(
+                "InputOnly must not hide the managed titlebar",
+                Some(expected(upper_frame)),
+            );
+            assert_ne!(XIconifyWindow(xdisplay, upper, XDefaultScreen(xdisplay)), 0);
+            XSync(xdisplay, 0);
+            expect_cover(
+                "minimized window exposes lower titlebar",
+                Some(expected(lower_frame)),
+            );
+            XMapWindow(xdisplay, upper);
+            XRaiseWindow(xdisplay, upper);
+            XSync(xdisplay, 0);
+            expect_cover(
+                "restored window returns to front",
+                Some(expected(upper_frame)),
+            );
+            XDestroyWindow(xdisplay, upper);
+            XSync(xdisplay, 0);
+            expect_cover(
+                "closed window exposes lower titlebar",
+                Some(expected(lower_frame)),
+            );
+            XDestroyWindow(xdisplay, lower);
+            XSync(xdisplay, 0);
+            expect_cover("closed clients leave no application boundary", None);
+            let desktop = XCreateSimpleWindow(xdisplay, root, 330, 300, 260, 240, 0, 0, 0);
+            assert_ne!(desktop, 0);
+            let type_property = XInternAtom(xdisplay, c"_NET_WM_WINDOW_TYPE".as_ptr(), 0);
+            let desktop_type = XInternAtom(xdisplay, c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr(), 0);
+            assert_ne!(type_property, 0);
+            assert_ne!(desktop_type, 0);
+            XChangeProperty(
+                xdisplay,
+                desktop,
+                type_property,
+                4,
+                32,
+                0,
+                (&desktop_type as *const XAtom).cast(),
+                1,
+            );
+            XMapWindow(xdisplay, desktop);
+            XSync(xdisplay, 0);
+            wait_for("manager maps the desktop window", || {
+                let mut attributes = XWindowAttributes::default();
+                let ok = XGetWindowAttributes(xdisplay, desktop, &mut attributes);
+                (ok != 0 && attributes.map_state == IS_VIEWABLE).then_some(())
+            });
+            XMoveWindow(xdisplay, desktop, 330, 300);
+            XSync(xdisplay, 0);
+            wait_for("manager positions the desktop window", || {
+                (window_rect(display, xdisplay, desktop, root) == Some((330, 300))).then_some(())
+            });
+            let desktop_rect =
+                rust_pill_shared::edge::MonitorRect::without_id(330.0, 300.0, 260.0, 240.0);
+            expect_cover(
+                "desktop remains a shell under JWM",
+                Some(WindowCover::shell(desktop_rect)),
+            );
+            XUnmapWindow(xdisplay, desktop);
+            XSync(xdisplay, 0);
+            expect_cover("unmapped desktop leaves no boundary", None);
+            XDestroyWindow(xdisplay, desktop);
+            XDestroyWindow(xdisplay, input);
+            XSync(xdisplay, 0);
+        }
+        own.close();
     }
 
     #[test]

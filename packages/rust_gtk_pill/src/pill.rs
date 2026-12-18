@@ -433,7 +433,14 @@ fn on_request_position(state_tick: &Rc<PillState>, win_tick: &gtk::Window) {
     // stored work area belongs to that record, so pairing it with the stored origin
     // is consistent but describes the wrong display for the composer.
     let stored_on_live_display = match (&saved_rect, &live_monitor) {
-        (Some(rect), Some(area)) => rect_centre_inside(rect, area),
+        (Some(rect), Some(area)) => {
+            // The X11 toplevel is a large transparent canvas that may extend
+            // off-screen while the visible pill remains on the monitor. Use
+            // the pill's offset from the saved origin, not the canvas centre.
+            let offset = x11_pill_center(state_tick, x11::x11_root_scale(win_tick))
+                .map(|center| center.offset);
+            saved_pill_centre_inside(rect, area, offset)
+        }
         // No stored origin to place, or no live monitor to contradict it.
         _ => true,
     };
@@ -490,13 +497,14 @@ fn saved_work_area_rect(state: &PillState) -> Option<Rect> {
     }
 }
 
-/// Whether a rectangle's centre falls inside a work area.
-///
-/// The lower edges are exclusive, matching the containment rule the placement
-/// math uses, so a pill sitting on a shared seam is not counted on both displays.
-fn rect_centre_inside(rect: &Rect, area: &Rect) -> bool {
-    let centre_x = rect.x + rect.width / 2.0;
-    let centre_y = rect.y + rect.height / 2.0;
+/// Whether the saved pill centre falls inside a work area. X11 supplies the
+/// visible pill's offset inside its transparent canvas; other backends can use
+/// the rectangle centre. Lower edges are exclusive, so a seam belongs to only
+/// one display.
+fn saved_pill_centre_inside(rect: &Rect, area: &Rect, offset: Option<(f64, f64)>) -> bool {
+    let (offset_x, offset_y) = offset.unwrap_or((rect.width / 2.0, rect.height / 2.0));
+    let centre_x = rect.x + offset_x;
+    let centre_y = rect.y + offset_y;
     centre_x >= area.x
         && centre_x < area.x + area.width
         && centre_y >= area.y
@@ -1417,6 +1425,8 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         click_regions_staging: RefCell::new(Vec::new()),
         presented_content_offset: Cell::new((0.0, 0.0)),
         presented_input_shape: RefCell::new(None),
+        applied_input_shape: RefCell::new(None),
+        empty_input_shape: gtk::cairo::Region::create(),
         entry_text: RefCell::default(),
         pause_t: Cell::new(0.0),
         pause_velocity: Cell::new(0.0),
@@ -1732,16 +1742,33 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
     let quit_flag = Rc::new(Cell::new(false));
     let receiver = Rc::new(RefCell::new(receiver));
 
-    if backend == Backend::X11 {
-        let state_realize = state.clone();
-        window.connect_realize(move |window| {
-            // A realized window starts with no cursor, so the cached state has to
-            // forget what the last one was showing.
+    let state_realize = state.clone();
+    window.connect_realize(move |window| {
+        // A new native surface does not inherit the previous surface's cache.
+        state_realize.applied_input_shape.borrow_mut().take();
+        if backend == Backend::X11 {
             input::forget_drag_cursor();
             x11::setup_x11_window(window, state_realize.clone());
             seed_layout_baseline(window, &state_realize);
-        });
-    }
+        }
+    });
+    let state_map = state.clone();
+    window.connect_map_event(move |window, _| {
+        // A compositor may recreate its surface on map even when GTK keeps the
+        // same window object. Force the current region to be submitted again.
+        state_map.applied_input_shape.borrow_mut().take();
+        if let Some(gdk_window) = window.window() {
+            input::update_input_region(&gdk_window, &state_map);
+        }
+        if backend == Backend::X11 {
+            // A window manager may replace the pre-map position during placement.
+            let (x, y) = state_map.x11_drag_applied.get();
+            if x != UNAPPLIED_ORIGIN {
+                x11::move_toplevel(window, x, y);
+            }
+        }
+        glib::Propagation::Proceed
+    });
 
     let state_alloc = state.clone();
     window.connect_size_allocate(move |_, alloc| {
@@ -3489,6 +3516,51 @@ mod geometry_tests {
     }
 
     #[test]
+    fn saved_display_check_uses_visible_pill_centre_instead_of_canvas_centre() {
+        let area = Rect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let canvas = Rect {
+            x: -2000.0,
+            y: -620.0,
+            width: 1200.0,
+            height: 792.0,
+        };
+        // The transparent canvas centre is above the monitor, but the
+        // visible pill centre is on it. Offsets are physical at X11 scale 2.
+        assert!(!saved_pill_centre_inside(&canvas, &area, None));
+        assert!(saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 700.0))
+        ));
+        // The top/left boundaries belong to this area; right/bottom do not.
+        assert!(saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((80.0, 620.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((2000.0, 700.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 1700.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 619.0))
+        ));
+    }
+
+    #[test]
     fn wayland_regrab_keeps_the_draw_offset_and_applies_the_last_sample() {
         use rust_pill_shared::drag::{DragController, DragFrame};
         for offset in [(0.0, 0.0), (120.0, -35.0), (-55.0, 70.0)] {
@@ -3702,17 +3774,8 @@ mod painted_deformation_tests {
 
     /// The bounding box of everything the pill painted, in surface pixels.
     ///
-    /// This is the only assertion in the crate that checks the *painted* result
-    /// rather than the model that feeds it. The composed transform has two ways to
-    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
-    /// forgets to push it, and a renderer that pushes it twice. Both leave the
-    /// model's own numbers correct.
-    ///
-    /// This is the only assertion in the crate that checks the *painted* result
-    /// rather than the model that feeds it. The composed transform has two ways to
-    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
-    /// forgets to push it, and a renderer that pushes it twice. Both leave the
-    /// model's own numbers correct.
+    /// Raster measurements can catch renderer mistakes that model-only tests
+    /// cannot, such as omitting a transform or applying it twice.
     fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
@@ -3793,8 +3856,7 @@ mod painted_deformation_tests {
         top - bottom
     }
 
-    /// Whether a pixel carries enough coverage to count as painted. Low enough to
-    /// include a 1-in-255 anti-aliased edge, high enough to exclude nothing at all.
+    /// Ignore alpha values at or below four when measuring the painted outline.
     const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
 
     /// Total alpha painted anywhere on the surface.
@@ -4401,8 +4463,8 @@ mod painted_deformation_tests {
     ///
     /// The timeline is the interaction the design describes, in real time: the pill
     /// meets a window edge, reaches full contact, is held against it, and the window
-    /// then leaves. `PILL_CAPTURE_DIR` selects the directory; unset, as in CI, the
-    /// test does nothing.
+    /// then leaves. `PILL_CAPTURE_DIR` optionally selects a frame-output directory;
+    /// the timeline assertions also run when it is unset.
     #[test]
     fn record_the_deformation() {
         with_gtk(record_the_deformation_on_owner);
@@ -4486,23 +4548,45 @@ mod painted_deformation_tests {
             .set_target(rust_pill_shared::boundary::WindowContact::NONE);
         hold(&state, 34);
 
-        // What the recording has to show, asserted from the same frames it writes.
-        // The widths are enough: a window's left edge squeezes the pill on x and
-        // bulges it on y, so a timeline that never moves is a recorder that recorded
-        // nothing, and the two ends are the resting shape to the pixel.
-        let widths: Vec<f64> = painted.iter().map(|(_, _, w, _)| *w).collect();
-        let narrowest = widths.iter().cloned().fold(f64::MAX, f64::min);
-        let widest = widths.iter().cloned().fold(f64::MIN, f64::max);
+        // Verify each stage of the actual captured timeline. A single width
+        // range and matching endpoints would also pass a recording that skipped
+        // the second edge or teleported between its resting and pressed shapes.
+        let rest = painted[7];
+        let side = painted[39];
+        let corner = painted[61];
+        let settled = painted[95];
         assert!(
-            widest - narrowest > 2.0,
-            "the recording must show a shape change, got {narrowest}..{widest}"
+            side.2 < rest.2 - 2.0 && side.3 > rest.3,
+            "the window side must squeeze and lengthen the pill: rest {rest:?}, side {side:?}"
         );
-        let rest = painted.first().copied().expect("a first frame");
-        let settled = painted.last().copied().expect("a last frame");
+        assert!(
+            corner.3 < side.3 - 2.0,
+            "the second window edge must change the side-pressed shape: side {side:?}, corner {corner:?}"
+        );
         assert!(
             (rest.2 - settled.2).abs() <= 1.0 && (rest.3 - settled.3).abs() <= 1.0,
             "the recording must end at the resting size, started {rest:?} ended {settled:?}"
         );
+        let mut side_widths: Vec<_> = painted[8..40].iter().map(|frame| frame.2 as i32).collect();
+        side_widths.sort_unstable();
+        side_widths.dedup();
+        assert!(
+            side_widths.len() >= 4,
+            "window contact must pass through intermediate painted widths: {side_widths:?}"
+        );
+        for (index, pair) in painted.windows(2).enumerate() {
+            let corners =
+                |(x, y, width, height): (f64, f64, f64, f64)| [x, y, x + width, y + height];
+            let before = corners(pair[0]);
+            let after = corners(pair[1]);
+            assert!(
+                before.iter().zip(after).all(|(a, b)| (a - b).abs() <= 4.0),
+                "painted bounds jumped between frames {index} and {}: {:?} -> {:?}",
+                index + 1,
+                pair[0],
+                pair[1]
+            );
+        }
     }
 
     // Contact for the synthetic lean recorder. The window is fixed in root
@@ -5154,6 +5238,70 @@ mod painted_deformation_tests {
     }
 
     #[test]
+    fn boundary_preference_wire_messages_repaint_the_existing_contact() {
+        with_gtk(|| {
+            use rust_pill_shared::boundary::WindowContact;
+            use std::sync::mpsc;
+
+            let state = recording_state();
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            let entry = gtk::Entry::new();
+            let quit = Rc::new(Cell::new(false));
+            let (sender, receiver) = mpsc::channel();
+            let receiver = RefCell::new(receiver);
+            let resting = paint(&state).pixels;
+            settle(&state, WindowContact::on_axes(1.0, 0.0));
+            let pressed = paint(&state).pixels;
+            assert_ne!(pressed, resting, "fixture must paint a visible contact");
+            assert!(!state.boundary.borrow().needs_paint());
+
+            let dispatch = |json: &str| {
+                let message: InMessage = serde_json::from_str(json).expect("wire message");
+                sender.send(message).expect("open fixture channel");
+                drain_messages(&receiver, &state, &window, &entry, &quit);
+            };
+            dispatch(r#"{"type":"boundary_deformation","enabled":false}"#);
+            assert!(!state.boundary.borrow().enabled());
+            assert!(
+                state.boundary.borrow().needs_paint(),
+                "turning off must request a new paint"
+            );
+            assert_eq!(paint(&state).pixels, resting, "off must erase the contact");
+            assert!(!state.boundary.borrow().needs_paint());
+
+            dispatch(r#"{"type":"boundary_deformation","enabled":true}"#);
+            assert!(state.boundary.borrow().enabled());
+            assert!(
+                state.boundary.borrow().needs_paint(),
+                "turning on must request a new paint"
+            );
+            assert_eq!(
+                paint(&state).pixels,
+                pressed,
+                "on must restore the existing contact"
+            );
+            assert!(!state.boundary.borrow().needs_paint());
+
+            // A burst drained in one frame must use its last value, without
+            // repainting an intermediate state that was never presented.
+            for json in [
+                r#"{"type":"boundary_deformation","enabled":false}"#,
+                r#"{"type":"boundary_deformation","enabled":true}"#,
+            ] {
+                sender
+                    .send(serde_json::from_str(json).expect("wire message"))
+                    .expect("open fixture channel");
+            }
+            drain_messages(&receiver, &state, &window, &entry, &quit);
+            assert!(state.boundary.borrow().enabled());
+            assert!(!state.boundary.borrow().needs_paint());
+            assert_eq!(paint(&state).pixels, pressed);
+            assert!(!quit.get());
+            window.close();
+        });
+    }
+
+    #[test]
     fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle() {
         with_gtk(
             boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner,
@@ -5652,22 +5800,23 @@ mod painted_deformation_tests {
     }
 
     fn record_the_screen_edge_press_on_owner() {
-        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
-            return;
-        };
-        clear_capture_frames(std::path::Path::new(&dir), "edge").expect("clear edge capture");
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "edge").expect("clear edge capture");
+        }
         use rust_pill_shared::boundary::{
             compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
         };
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
         let mut frame = 0;
+        let mut painted = Vec::new();
         let mut hold = |state: &Rc<PillState>, frames: usize| {
             for _ in 0..frames {
                 state
                     .boundary
                     .borrow_mut()
                     .advance(200.0, FRAME_SECONDS, false);
+                painted.push(painted_silhouette(state));
                 dump(state, &format!("edge{frame:03}"));
                 frame += 1;
             }
@@ -5689,6 +5838,45 @@ mod painted_deformation_tests {
         // And released, back to rest.
         state.boundary.borrow_mut().set_target(WindowContact::NONE);
         hold(&state, 30);
+
+        // This must run without PILL_CAPTURE_DIR too: CI verifies the same
+        // painted timeline even when it does not write the optional recording.
+        let rest = painted[5];
+        let floor = painted[31];
+        let corner = painted[51];
+        let released = painted[81];
+        assert!(
+            floor.2 > rest.2 + 2.0 && floor.3 < rest.3,
+            "floor pressure must widen and shorten the pill: rest {rest:?}, floor {floor:?}"
+        );
+        assert!(
+            corner.2 < floor.2 - 2.0,
+            "the side wall must change the floor-pressed shape: floor {floor:?}, corner {corner:?}"
+        );
+        assert!(
+            (released.2 - rest.2).abs() <= 1.0 && (released.3 - rest.3).abs() <= 1.0,
+            "the released shape must return to rest: rest {rest:?}, released {released:?}"
+        );
+        let mut floor_widths: Vec<_> = painted[6..32].iter().map(|frame| frame.2 as i32).collect();
+        floor_widths.sort_unstable();
+        floor_widths.dedup();
+        assert!(
+            floor_widths.len() >= 4,
+            "floor pressure must pass through intermediate painted widths: {floor_widths:?}"
+        );
+        for (index, pair) in painted.windows(2).enumerate() {
+            let corners =
+                |(x, y, width, height): (f64, f64, f64, f64)| [x, y, x + width, y + height];
+            let before = corners(pair[0]);
+            let after = corners(pair[1]);
+            assert!(
+                before.iter().zip(after).all(|(a, b)| (a - b).abs() <= 4.0),
+                "painted bounds jumped between frames {index} and {}: {:?} -> {:?}",
+                index + 1,
+                pair[0],
+                pair[1]
+            );
+        }
     }
 
     /// A press on one axis only must still deform.

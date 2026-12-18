@@ -287,6 +287,20 @@ impl Contour {
     /// the output buffer; invalid inputs clear it rather than leaving stale ink.
     pub(crate) fn write_outset_path(&self, outset: f64, angle: f64, path: &mut Vec<(f64, f64)>) {
         path.clear();
+        self.visit_outset_path(outset, angle, |point| {
+            if path.is_empty() {
+                path.reserve(CONTOUR_SAMPLES + 2);
+            }
+            path.push(point);
+        });
+    }
+
+    pub(crate) fn visit_outset_path(
+        &self,
+        outset: f64,
+        angle: f64,
+        mut visit: impl FnMut((f64, f64)),
+    ) {
         if !outset.is_finite() || outset < 0.0 || !angle.is_finite() || self.points().len() < 3 {
             return;
         }
@@ -299,12 +313,11 @@ impl Contour {
         let a = points[index];
         let b = points[(index + 1) % count];
         let first = (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction);
-        path.reserve(count + 2);
-        path.push(first);
+        visit(first);
         for step in 1..=count {
-            path.push(points[(index + step) % count]);
+            visit(points[(index + step) % count]);
         }
-        path.push(first);
+        visit(first);
     }
 
     fn offset_inward(&self, inset: f64) -> Self {

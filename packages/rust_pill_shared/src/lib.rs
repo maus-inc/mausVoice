@@ -53,40 +53,85 @@ pub fn rounded_rectangle_perimeter(
     radius: f64,
     arc_steps: RoundedRectArcSteps,
 ) -> Vec<(f64, f64)> {
-    // A zero or negative radius collapses to a plain rectangle; cap the
-    // radius at half the shortest side so the arcs never overlap.
-    let r = radius.max(0.0).min(w.min(h) * 0.5);
+    let (radius, steps) = rounded_perimeter_parameters(w, h, radius, arc_steps);
+    let mut path = Vec::with_capacity(steps * 4 + 5);
+    visit_rounded_perimeter(x, y, w, h, radius, steps, |point| path.push(point));
+    path
+}
+
+fn rounded_perimeter_parameters(
+    w: f64,
+    h: f64,
+    radius: f64,
+    arc_steps: RoundedRectArcSteps,
+) -> (f64, usize) {
+    let radius = radius.max(0.0).min(w.min(h) * 0.5);
     let steps = match arc_steps {
-        RoundedRectArcSteps::Auto => ((r * 0.75).ceil() as usize).clamp(6, 24),
+        RoundedRectArcSteps::Auto => ((radius * 0.75).ceil() as usize).clamp(6, 24),
         RoundedRectArcSteps::Exact(n) => n.max(1),
     };
+    (radius, steps)
+}
 
-    let mut path: Vec<(f64, f64)> = Vec::with_capacity(steps * 4 + 5);
-
-    let corner = |cx: f64, cy: f64, from: f64, path: &mut Vec<(f64, f64)>| {
+fn visit_rounded_perimeter(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    steps: usize,
+    mut visit: impl FnMut((f64, f64)),
+) {
+    fn corner(
+        cx: f64,
+        cy: f64,
+        from: f64,
+        radius: f64,
+        steps: usize,
+        visit: &mut impl FnMut((f64, f64)),
+    ) {
         for i in 1..=steps {
             let angle = from + (i as f64 / steps as f64) * FRAC_PI_2;
-            path.push((cx + angle.cos() * r, cy + angle.sin() * r));
+            visit((cx + angle.cos() * radius, cy + angle.sin() * radius));
         }
-    };
-
-    // Top edge, left -> right (start point doubles as the progress origin).
-    // Always emit both endpoints; consumers already tolerate zero-length segments.
-    path.push((x + r, y));
-    path.push((x + w - r, y));
-    // Top-right corner (-90deg -> 0deg), then the right edge.
-    corner(x + w - r, y + r, -FRAC_PI_2, &mut path);
-    path.push((x + w, y + h - r));
-    // Bottom-right corner (0deg -> 90deg), then the bottom edge, right -> left.
-    corner(x + w - r, y + h - r, 0.0, &mut path);
-    path.push((x + r, y + h));
-    // Bottom-left corner (90deg -> 180deg), then the left edge.
-    corner(x + r, y + h - r, FRAC_PI_2, &mut path);
-    path.push((x, y + r));
-    // Top-left corner (180deg -> 270deg) - closes back at the start point.
-    corner(x + r, y + r, std::f64::consts::PI, &mut path);
-
-    path
+    }
+    visit((x + radius, y));
+    visit((x + w - radius, y));
+    corner(
+        x + w - radius,
+        y + radius,
+        -FRAC_PI_2,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x + w, y + h - radius));
+    corner(
+        x + w - radius,
+        y + h - radius,
+        0.0,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x + radius, y + h));
+    corner(
+        x + radius,
+        y + h - radius,
+        FRAC_PI_2,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x, y + radius));
+    corner(
+        x + radius,
+        y + radius,
+        std::f64::consts::PI,
+        radius,
+        steps,
+        &mut visit,
+    );
 }
 
 /// Cumulative linear distances along a polygon produced by
@@ -97,14 +142,20 @@ pub fn rounded_rectangle_perimeter(
 /// and `total_len` is the total perimeter length.
 pub fn path_distances(path: &[(f64, f64)]) -> (Vec<f64>, f64) {
     let mut distances = Vec::with_capacity(path.len());
+    let total = write_path_distances(path, &mut distances);
+    (distances, total)
+}
+
+fn write_path_distances(path: &[(f64, f64)], distances: &mut Vec<f64>) -> f64 {
+    distances.clear();
+    distances.reserve(path.len());
     distances.push(0.0);
     for i in 1..path.len() {
         let dx = path[i].0 - path[i - 1].0;
         let dy = path[i].1 - path[i - 1].1;
         distances.push(distances[i - 1] + (dx * dx + dy * dy).sqrt());
     }
-    let total = distances.last().copied().unwrap_or(0.0);
-    (distances, total)
+    distances.last().copied().unwrap_or(0.0)
 }
 
 /// Whether a pill-body click may emit interaction feedback and dispatch its
@@ -1230,19 +1281,23 @@ impl RingPaint {
         let oh = input.pill_h + inset * 2.0;
         let r = (input.pill_radius + inset).min(oh / 2.0);
 
-        // Construct the chosen path directly, rather than allocating a rounded
-        // path and replacing it with a larger contour path on every frame.
+        let RingBuffers {
+            mut path,
+            mut distances,
+        } = std::mem::take(&mut *input.ring.paint_buffers.borrow_mut());
         let attachment = input.body.and_then(|body| RingAttachment::new(body, inset));
-        let path = if let Some(attached) = attachment {
-            let mut path = Vec::with_capacity(contour::CONTOUR_SAMPLES + 2);
+        if let Some(attached) = attachment {
             attached
                 .outline
                 .write_outset_path(attached.outset, attached.angle, &mut path);
-            path
         } else {
-            rounded_rectangle_perimeter(ox, oy, ow, oh, r, RoundedRectArcSteps::Auto)
-        };
-        let (distances, total_len) = path_distances(&path);
+            path.clear();
+            let (radius, steps) =
+                rounded_perimeter_parameters(ow, oh, r, RoundedRectArcSteps::Auto);
+            path.reserve(steps * 4 + 5);
+            visit_rounded_perimeter(ox, oy, ow, oh, radius, steps, |point| path.push(point));
+        }
+        let total_len = write_path_distances(&path, &mut distances);
         let head_len = total_len * progress.clamp(0.0, 1.0);
 
         Some(Self {
@@ -1278,39 +1333,59 @@ impl RingPaint {
         self.pulse_halo_attached(delay, None)
     }
 
-    fn pulse_halo_attached(
-        &self,
-        delay: f64,
-        attachment: Option<&RingAttachment<'_>>,
-    ) -> Option<RingHalo> {
+    fn pulse_parameters(&self, delay: f64) -> Option<(f64, f64, f64)> {
         let tt = ((self.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         if tt <= 0.0 {
             return None;
         }
         let eased = ease_out_cubic(tt);
-        let spread = RING_PULSE_SPREAD * eased;
-        let path = if let Some(attached) = attachment {
-            let mut path = Vec::with_capacity(contour::CONTOUR_SAMPLES + 2);
+        let echo = if delay > 0.0 { 0.5 } else { 1.0 };
+        Some((
+            RING_PULSE_SPREAD * eased,
+            2.2 + (0.5 - 2.2) * eased,
+            RING_PULSE_ALPHA * (1.0 - eased).powf(1.8) * echo,
+        ))
+    }
+
+    fn visit_halo_path(
+        &self,
+        spread: f64,
+        attachment: Option<&RingAttachment<'_>>,
+        visit: impl FnMut((f64, f64)),
+    ) {
+        if let Some(attached) = attachment {
             attached
                 .outline
-                .write_outset_path(attached.outset + spread, attached.angle, &mut path);
-            path
+                .visit_outset_path(attached.outset + spread, attached.angle, visit);
         } else {
-            rounded_rectangle_perimeter(
-                self.ox - spread,
-                self.oy - spread,
+            let (x, y) = (self.ox - spread, self.oy - spread);
+            let (w, h) = (self.ow + spread * 2.0, self.oh + spread * 2.0);
+            let (radius, steps) =
+                rounded_perimeter_parameters(w, h, self.r + spread, RoundedRectArcSteps::Auto);
+            visit_rounded_perimeter(x, y, w, h, radius, steps, visit);
+        }
+    }
+
+    fn pulse_halo_attached(
+        &self,
+        delay: f64,
+        attachment: Option<&RingAttachment<'_>>,
+    ) -> Option<RingHalo> {
+        let (spread, width, alpha) = self.pulse_parameters(delay)?;
+        let capacity = if attachment.is_some() {
+            contour::CONTOUR_SAMPLES + 2
+        } else {
+            let (_, steps) = rounded_perimeter_parameters(
                 self.ow + spread * 2.0,
                 self.oh + spread * 2.0,
                 self.r + spread,
                 RoundedRectArcSteps::Auto,
-            )
+            );
+            steps * 4 + 5
         };
-        let echo = if delay > 0.0 { 0.5 } else { 1.0 };
-        Some(RingHalo {
-            path,
-            width: 2.2 + (0.5 - 2.2) * eased,
-            alpha: RING_PULSE_ALPHA * (1.0 - eased).powf(1.8) * echo,
-        })
+        let mut path = Vec::with_capacity(capacity);
+        self.visit_halo_path(spread, attachment, |point| path.push(point));
+        Some(RingHalo { path, width, alpha })
     }
 }
 
@@ -1378,8 +1453,20 @@ fn paint_ring_attached<P: RingPainter>(
 
     if plan.pulsing > 0.0 {
         for delay in [0.0, RING_PULSE_ECHO_DELAY] {
-            if let Some(halo) = plan.pulse_halo_attached(delay, attachment) {
-                paint_outline(painter, &halo.path, outline, halo.alpha, halo.width);
+            if let Some((spread, width, alpha)) = plan.pulse_parameters(delay) {
+                let mut started = false;
+                plan.visit_halo_path(spread, attachment, |(x, y)| {
+                    if !started {
+                        painter.begin_stroke([outline.0, outline.1, outline.2, alpha], width);
+                        painter.move_to(x, y);
+                        started = true;
+                    } else {
+                        painter.line_to(x, y);
+                    }
+                });
+                if started {
+                    painter.stroke();
+                }
             }
         }
     }
@@ -1509,6 +1596,7 @@ pub fn paint_ring_frame<P: RingPainter, H: RingHost + ?Sized>(
     };
     let mut points = host.ring_points().borrow_mut();
     paint_ring(painter, &plan, &mut points, outline);
+    host.ring().recycle_paint_buffers(plan);
     true
 }
 
@@ -1535,6 +1623,7 @@ pub fn paint_ring_frame_on_body<P: RingPainter, H: RingHost + ?Sized>(
     let attachment = RingAttachment::new(body, pill.x - plan.ox);
     let mut points = host.ring_points().borrow_mut();
     paint_ring_attached(painter, &plan, &mut points, outline, attachment.as_ref());
+    host.ring().recycle_paint_buffers(plan);
     true
 }
 
@@ -2247,6 +2336,12 @@ pub struct RingFrame {
     pub cleared: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct RingBuffers {
+    path: Vec<(f64, f64)>,
+    distances: Vec<f64>,
+}
+
 /// The long-press ring and the locate replay, as one shared record.
 ///
 /// Each pill crate used to hold these eight `Cell`s itself and drive them from
@@ -2268,6 +2363,7 @@ pub struct RingState {
     /// animate, and a locate is the one indication whose whole content is the
     /// outline, so it still shows, just without motion.
     locate_still: Cell<bool>,
+    paint_buffers: RefCell<RingBuffers>,
 }
 
 impl Default for RingState {
@@ -2283,6 +2379,7 @@ impl Default for RingState {
             locate_active: Cell::new(false),
             locate_elapsed: Cell::new(0.0),
             locate_still: Cell::new(false),
+            paint_buffers: RefCell::new(RingBuffers::default()),
         }
     }
 }
@@ -2290,6 +2387,28 @@ impl Default for RingState {
 impl RingState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn recycle_paint_buffers(&self, plan: RingPaint) {
+        let RingPaint {
+            mut path,
+            mut distances,
+            ..
+        } = plan;
+        path.clear();
+        distances.clear();
+        // Custom hosts can return arbitrary plans. Do not retain an unbounded
+        // allocation on the pill state when the native path has a fixed limit.
+        const MAX_CACHED_POINTS: usize = (contour::CONTOUR_SAMPLES + 2) * 2;
+        let mut buffers = self.paint_buffers.borrow_mut();
+        if path.capacity() <= MAX_CACHED_POINTS && path.capacity() > buffers.path.capacity() {
+            buffers.path = path;
+        }
+        if distances.capacity() <= MAX_CACHED_POINTS
+            && distances.capacity() > buffers.distances.capacity()
+        {
+            buffers.distances = distances;
+        }
     }
 
     pub fn alpha(&self) -> f64 {
@@ -5975,6 +6094,246 @@ mod tests {
             assert_eq!(stroke.len(), crate::contour::CONTOUR_SAMPLES + 2);
             assert_eq!(stroke[1], body.outline.outset(offset).points()[index]);
             assert_eq!(stroke.first(), stroke.last());
+        }
+    }
+
+    #[test]
+    fn ring_buffer_reuse_keeps_owned_plans_independent_and_bounds_retention() {
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let input = paint_input(&ring, true);
+        let first = RingPaint::resolve(&input).unwrap();
+        let first_path = first.path.clone();
+        let first_distances = first.distances.clone();
+        let second = RingPaint::resolve(&input).unwrap();
+        ring.recycle_paint_buffers(second);
+
+        let cloned_ring = ring.clone();
+        let mut changed = input;
+        changed.pill_w *= 2.0;
+        let third = RingPaint::resolve(&changed).unwrap();
+        assert_ne!(third.path, first_path);
+        assert_eq!(first.path, first_path);
+        assert_eq!(first.distances, first_distances);
+        let cloned_input = paint_input(&cloned_ring, true);
+        let cloned_plan = RingPaint::resolve(&cloned_input).unwrap();
+        assert_eq!(cloned_plan.path, first_path);
+        assert_eq!(cloned_plan.distances, first_distances);
+        ring.recycle_paint_buffers(third);
+        let cached_capacity = ring.paint_buffers.borrow().path.capacity();
+        ring.alpha.set(0.0);
+        assert!(RingPaint::resolve(&input).is_none());
+        assert_eq!(ring.paint_buffers.borrow().path.capacity(), cached_capacity);
+        ring.alpha.set(1.0);
+
+        let mut oversized = RingPaint::resolve(&input).unwrap();
+        oversized.path = Vec::with_capacity((contour::CONTOUR_SAMPLES + 2) * 3);
+        oversized.distances = Vec::with_capacity((contour::CONTOUR_SAMPLES + 2) * 3);
+        ring.recycle_paint_buffers(oversized);
+        let buffers = ring.paint_buffers.borrow();
+        assert!(buffers.path.capacity() <= (contour::CONTOUR_SAMPLES + 2) * 2);
+        assert!(buffers.distances.capacity() <= (contour::CONTOUR_SAMPLES + 2) * 2);
+    }
+
+    #[test]
+    fn recycled_ring_geometry_matches_a_cold_state_across_frame_changes() {
+        use crate::boundary::{body_plan_for, pill_transform, PillTransform, WindowContact};
+
+        let ring = RingState::new();
+        let mut seed = 0x42dd_7021_5d5e_5eed_u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / ((1_u64 << 53) as f64)
+        };
+        let mut held: Option<(RingPaint, RingPaint)> = None;
+        for frame in 0..256 {
+            ring.alpha.set(if frame % 13 == 0 {
+                0.0
+            } else {
+                0.2 + random() * 0.8
+            });
+            ring.release_progress.set(random());
+            ring.release_elapsed.set(random());
+            ring.arm_t.set(random());
+            let mut input = paint_input(&ring, frame % 5 == 0);
+            input.pill_x = random() * 400.0 - 200.0;
+            input.pill_y = random() * 400.0 - 200.0;
+            input.pill_w = 6.0 + random() * 300.0;
+            input.pill_h = 3.0 + random() * 80.0;
+            input.pill_radius = random() * input.pill_h;
+            input.dragging = frame % 7 == 0;
+            input.long_press_active = frame % 3 == 0;
+            input.long_press_elapsed = random() * 3.0;
+            input.wave_phase = random() * 30.0;
+            let influence = WindowContact {
+                depth_x: random(),
+                depth_y: random(),
+                toward_x: if frame % 4 == 0 { 1 } else { -1 },
+                toward_y: if frame % 8 < 4 { 1 } else { -1 },
+            }
+            .influence();
+            let transform = PillTransform {
+                lean_x: random() * 2.0 - 1.0,
+                lean_y: random() * 2.0 - 1.0,
+                ..pill_transform((1.0, 1.0), influence)
+            };
+            let body = body_plan_for(
+                transform,
+                (input.pill_x, input.pill_y, input.pill_w, input.pill_h),
+                1.0,
+                0.0,
+                false,
+            )
+            .unwrap();
+            input.body = (frame % 2 == 0).then_some(&body);
+
+            let cold = ring.clone();
+            cold.paint_buffers.replace(RingBuffers::default());
+            let mut reference_input = input;
+            reference_input.ring = &cold;
+            let expected = RingPaint::resolve(&reference_input);
+            let actual = RingPaint::resolve(&input);
+            match (actual, expected) {
+                (None, None) => {}
+                (Some(actual), Some(expected)) => {
+                    assert_eq!(actual.path, expected.path, "path at frame {frame}");
+                    assert_eq!(
+                        actual.distances, expected.distances,
+                        "distances at frame {frame}"
+                    );
+                    assert_eq!(
+                        [
+                            actual.alpha,
+                            actual.pulsing,
+                            actual.progress,
+                            actual.ox,
+                            actual.oy,
+                            actual.ow,
+                            actual.oh,
+                            actual.r,
+                            actual.total_len,
+                            actual.head_len,
+                            actual.wave_phase,
+                            actual.arm_t,
+                        ],
+                        [
+                            expected.alpha,
+                            expected.pulsing,
+                            expected.progress,
+                            expected.ox,
+                            expected.oy,
+                            expected.ow,
+                            expected.oh,
+                            expected.r,
+                            expected.total_len,
+                            expected.head_len,
+                            expected.wave_phase,
+                            expected.arm_t,
+                        ],
+                        "plan scalars at frame {frame}"
+                    );
+                    if frame == 7 {
+                        held = Some((actual, expected));
+                    } else {
+                        ring.recycle_paint_buffers(actual);
+                    }
+                }
+                _ => panic!("visibility differed at frame {frame}"),
+            }
+        }
+        let (held, original) = held.expect("frame seven is visible");
+        assert_eq!(held.path, original.path);
+        assert_eq!(held.distances, original.distances);
+    }
+
+    #[test]
+    fn streamed_halos_match_the_public_path_and_stroke_attributes() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+
+        #[derive(Debug, PartialEq)]
+        struct Stroke {
+            rgba: [f64; 4],
+            width: f64,
+            moves: usize,
+            finished: bool,
+            points: Vec<(f64, f64)>,
+        }
+        #[derive(Default)]
+        struct Capture(Vec<Stroke>);
+        impl RingPainter for Capture {
+            fn set_round_caps(&mut self) {}
+            fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
+                self.0.push(Stroke {
+                    rgba,
+                    width,
+                    moves: 0,
+                    finished: false,
+                    points: Vec::new(),
+                });
+            }
+            fn move_to(&mut self, x: f64, y: f64) {
+                let stroke = self.0.last_mut().unwrap();
+                stroke.moves += 1;
+                stroke.points.push((x, y));
+            }
+            fn line_to(&mut self, x: f64, y: f64) {
+                self.0.last_mut().unwrap().points.push((x, y));
+            }
+            fn stroke(&mut self) {
+                self.0.last_mut().unwrap().finished = true;
+            }
+            fn fill_circle(&mut self, _: f64, _: f64, _: f64, _: [f64; 4]) {}
+            fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, _: I) {}
+        }
+
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let influence = WindowContact {
+            depth_x: 0.8,
+            toward_x: 1,
+            ..WindowContact::NONE
+        }
+        .influence();
+        let body = body_plan_for(
+            pill_transform((1.0, 1.0), influence).with_lean(0.4, 0.0),
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        for attached in [false, true] {
+            let mut input = paint_input(&ring, true);
+            input.body = attached.then_some(&body);
+            let mut plan = RingPaint::resolve(&input).unwrap();
+            plan.alpha = 0.0;
+            let attachment =
+                attached.then(|| RingAttachment::new(&body, input.pill_x - plan.ox).unwrap());
+            for phase in [0.0, 0.1, RING_PULSE_ECHO_DELAY, 0.2, 0.5, 1.0] {
+                plan.pulsing = phase;
+                let expected: Vec<_> = [0.0, RING_PULSE_ECHO_DELAY]
+                    .into_iter()
+                    .filter_map(|delay| plan.pulse_halo_attached(delay, attachment.as_ref()))
+                    .map(|halo| Stroke {
+                        rgba: [0.2, 0.4, 0.8, halo.alpha],
+                        width: halo.width,
+                        moves: 1,
+                        finished: true,
+                        points: halo.path,
+                    })
+                    .collect();
+                let mut actual = Capture::default();
+                paint_ring_attached(
+                    &mut actual,
+                    &plan,
+                    &mut Vec::new(),
+                    (0.2, 0.4, 0.8),
+                    attachment.as_ref(),
+                );
+                assert_eq!(actual.0, expected, "attached={attached}, phase={phase}");
+            }
         }
     }
 

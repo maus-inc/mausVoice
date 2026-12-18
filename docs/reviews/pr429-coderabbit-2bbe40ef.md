@@ -95,10 +95,10 @@ synthetic numbering. The overflow assessments follow separately.
 | `7636419855-5` — selector staging comment | Addressed locally: `stage_selector_click_regions` and `refresh_selector_regions` describe staging and accepted-frame input. |
 | `7636419855-6` — resize and target-loss comment | Addressed locally: the `surface` field documents that only a successful rebuild retires loss. |
 | `7636419855-7` — overlapping Windows body and input row | Fixed locally in source: body-press eligibility now selects the topmost hit region, matching click dispatch. A unit test for both stacking orders is cross-compiled, and the source contract failed before the fix; 241 contracts and Windows MSVC all-target Clippy pass. Native panel-close interaction remains unverified. |
-| `7636419855-8` — failed preference delivery | Fixed locally in source: the Windows/Linux and macOS notifiers return unavailable and send errors through the command to the existing frontend warning. Rapid boolean changes now share the bounded, coalescing native-push queue with the loading indicator; a late timed-out old value triggers repair. The ordering regression failed before the change, 15 hook tests pass, and a source contract rejected swallowing a pipe error. Desktop typecheck and lint pass; after freeing disposable build artifacts, the offline Linux desktop Rust library check also passed (6m 43s). Delivery is not a paint acknowledgement and a failed send is logged rather than automatically retried without a later change. |
+| `7636419855-8` — failed preference delivery | Addressed locally in part: Windows/Linux and macOS notifiers return unavailable and send errors to the frontend. The bounded coalescing queue retries rejected or timed-out sends, and late stale results trigger repair. A success reply to a write issued before that stale result cannot cancel the repair; deferred-promise tests model side effects and replies in different orders. A source contract rejected swallowing a pipe error. A timeout cannot cancel a native call, two never-settling calls block further sends, retries are finite, and delivery is not an application or paint acknowledgement. |
 | `7636419855-9` — redundant picture comments | Removed locally while retaining provenance, shared scale and clip rationale. |
 | `7636419855-10`, `-11` — localized labels | Traditional Chinese names the pill and Korean describes deformation rather than movement; native language review is not independently established. |
-| `7636419855-12` — screen-edge polling | The bot's claim that the entire pressure composition is on the window poll is not borne out by the current adapter paths. The documentation now distinguishes the independent composition from platform geometry calls and Windows parked-topology enumeration; actual scheduling and cost remain unmeasured. |
+| `7636419855-12` — screen-edge polling | The entire pressure composition is not on the window poll in the current adapter paths. A real GTK child under Xvfb was measured with X RECORD at approximately 1.85 idle, 8.97 held-drag and 2.22 recovered root QueryTree requests per second; unthrottled and always-slow mutants failed. These are single-setup request rates, not whole-app CPU or Windows/macOS scheduling measurements. |
 | `7636419855-13` — cancel ring | The refusal description limits the visible cancel ring to GTK. |
 | `7636419855-14` — sandbox paths | Troubleshooting now uses a configured vendor-directory log and repository-relative binary example. |
 | `7636419855-15`, `-16`, `-17` — source contract false positives | The contracts now require the crossing accessor body, the Windows conjunction, and executable GTK movement calls after stripping comments and strings. Each corresponding production mutation failed its intended guard; the combined contracts and GIF tests passed 256. These source checks do not replace native input tests. |
@@ -283,15 +283,14 @@ trusted policy still reports all 11, and no allowlist was changed.
 
 The native-preference queue previously bounded how long it waited but not how
 many timed-out calls remained in flight. It now keeps at most two unresolved
-calls, coalesces further choices, and resumes when a slot actually settles; a
-late stale completion still triggers repair. Deferred-promise tests cover two
-stalls, successive choices, late success and rejection, and a synchronous send
-failure; removing the cap made the boundedness test fail. The queue and hook
-suite passed 18 tests, and workspace type/lint checks passed 12 tasks (10
-cached). This is a deliberate availability tradeoff: if both native calls never
-settle, the newest choice remains queued until one does. A timeout does not
-cancel either call, acknowledge a paint, or promise automatic recovery from a
-permanent channel failure.
+calls and coalesces further choices. A timed-out choice now receives a bounded
+retry using the spare slot; if both calls stall, later work waits for a slot to
+settle. A stale completion starts a new repair epoch, so the later success reply
+to an older desired write cannot incorrectly retire the repair. Deferred-promise
+tests model different orders of side effects and replies, stalled slots, failed
+repairs and cancellation; targeted timeout and epoch mutants fail. These are
+transport models, not observed Tauri reordering. A timeout does not cancel either
+call, acknowledge a paint, or promise recovery from a permanent channel failure.
 
 A fresh workspace test at `15455293` completed four package tasks, but its
 uncached desktop task was stopped before completion; it is not a full passing
@@ -359,11 +358,12 @@ the body's rectangle or by resolving a window-manager client:
   synthetic Xvfb tree exercises titlebar selection, absent/malformed hints and
   a destroyed window; forcing client-only selection fails that test. This is a
   **partial** fix: no hint, a non-reparenting compositor or a decoration outside
-  the observed frame retains client-only bounds. Hints do not prove visibility,
-  and a real reparenting window manager remains untested.
+  the observed frame retains client-only bounds. Hints do not prove visibility.
+  A later Xvfb/JWM test exercises reparented titlebars across stacking, minimization,
+  restoration and destruction; it does not cover other window managers.
 
 The contour changes are local and remain open to native visual and performance review.
-X11 decoration handling is partial and has no real window-manager verification. The prior
+X11 decoration handling remains partial despite the JWM test. The prior
 disposition of the body-box mapping and frame-to-client identity search should
 not be read as resolving these distinct problems.
 

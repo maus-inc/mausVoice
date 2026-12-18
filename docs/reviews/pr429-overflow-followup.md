@@ -49,14 +49,14 @@ These rows are limited to the specific findings below; other entries in review
 | `6205851900-1` | `a_screen_edge_dents_the_end_that_faces_it` checks the painted left and right ends against screen edges; window contact keeps its separate sign convention. |
 | `6205851900-2` | `a_side_change_passes_through_neutral` checks that a fully engaged dent decays before the opposite side takes over. |
 | `6205851900-3` | Both depth functions start penetration at `approach_at_touch`; tests cover exact touch and small penetration. |
-| `6205851900-4` | `reaches_pill` checks candidate-specific reach before the walk stops; `a_window_outside_its_own_reach_does_not_end_the_walk` exercises the reported gap. Native window-manager behavior remains unverified. |
+| `6205851900-4` | `reaches_pill` checks candidate-specific reach before the walk stops. A JWM/Xvfb root walk now skips a front reparented frame inside the broad probe but outside its own reach, finds the lower titlebar, and selects the front frame when it moves within reach. Bypassing both reach guards fails the test; other window managers remain unverified. |
 | `6205851900-5` | `BodyPlan::content` and `content_within` now describe an axis budget, not containment; the platform interior passes clip to the contour. |
 | `6205851900-6` | `60011a89` leaves an unstepped contact target pending when `dt` is zero, negative or non-finite. The new test failed before the fix and passes after a positive step and eventual settlement. |
 | `6205851900-7` | The earlier spring-clearing fix was superseded by `29224d44`, which removes the held positional spring altogether. `opening_an_edge_to_a_seam_restores_the_direct_map` checks all four sides after a long hold. Native seam crossings remain unverified. |
 | `6205851900-8` | `29224d44` removed the held spring and its per-axis integration. The current `track_held` tracks the position map directly; final-head Sonar complexity remains to be checked. |
 | `6205851900-9` | GTK uses the unscaled root-pixel gap; `the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale` checks rest and full pressure at scales 1, 2 and 3. |
 | `6205851900-10` | `held_edge_request` returns a finite request only for an active drag; `a_screen_edge_request_belongs_only_to_its_held_drag` covers release and invalid points. |
-| `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked; real X11 window-manager behavior is still unverified. |
+| `6205851900-11` | Frame geometry is checked before client resolution. `81b5c2ef` interns `WM_STATE` once per poll and shares a 128-request budget for marker and descendant-tree reads. Exhaustion ends the poll without guessing a lower window. Pure and source-wiring tests were mutation-checked. A later Xvfb/JWM test exercises reparented titlebars and lifecycle, not budget exhaustion under a real desktop workload. |
 | `6205851900-12` | The macOS `StyleInfo` handler marks the frame stale when either name or count changes. Source and cross-target checks do not prove an AppKit repaint. |
 | `6205851900-13` | Windows records both endpoints in screen coordinates and retains the release client point for hit dispatch. A further review found that a failed conversion fell back to client coordinates, potentially mixing spaces; it now records an unknown endpoint and the shared predicate refuses an unmeasurable body click while preserving control clicks. The shared regression failed before the fix, and mutations to each Windows conversion fallback failed the source-wiring contract. Windows was cross-compiled, not run natively. |
 | `6205851900-14` | Windows reads and clears `press_began_on_body` on button-up independently of `pointer_down`, and resets it on the next press. This was source-inspected, not exercised in a Windows event loop. |
@@ -88,17 +88,37 @@ that native evidence has been obtained:
   dispatch; a control click does. Snapshot-order and live-flag mutants failed.
   Separate tests drive reset and forget with a held drag and owed save, checking
   cancellation and a late release; cancellation and owed-save mutants failed.
-  These directly call the handlers with a simulated button mask under Xvfb: real
-  queued GDK events, timer delivery and window-manager interleaving remain unverified.
+  These directly call the handlers with a simulated button mask under Xvfb. A later
+  XTEST case holds the real GTK child stationary until its X input shape inflates,
+  then releases and observes no click, both without a WM and under JWM. A mutation
+  that makes release forget the dragging flag emits the unwanted click. This does
+  not force the missed-release timer to win the race against the queued GDK event
+  or establish behavior under other window managers.
 - `4849486189`: the body registration and press hit test share the undipped layout
   rectangle, in accordance with issue #428. `4c84c409` paints a press dip under
   Xvfb, invokes the real press/release handlers at a point outside the dipped paint
   but inside the original footprint, and observes one real body-click IPC message
   in an isolated process. Registering the painted body instead made it fail with
-  zero messages. This does not prove real GDK delivery or compositor input shaping.
-- `4889761358`: the bounded client traversal and its fixture are present. GTK
-  tests and build passed under Xvfb, but an actual reparenting window manager has
-  not been tested, so this does not satisfy the requested WM evidence.
+  zero messages. Later 1x, 2x and 3x Xvfb/XTEST cases use real GDK button delivery
+  at the exact undipped bottom edge, wait for a press-triggered server-surface
+  repaint, and observe the click with and without JWM. At each scale, mutating
+  either body registration or the input hit box to use the dipped rectangle loses
+  that click. This exercises X11 input shaping, not presentation by a real desktop
+  compositor or other platforms.
+- `4889761358`: the bounded client traversal and its fixture are present. A later
+  Xvfb run with JWM exercises reparented, decorated windows through the native
+  query, including stacking, minimization, restoration and destruction. The GTK
+  child also responds to an actual foreign-window move under JWM. An XTEST hold
+  now keeps the pill stationary while a separate window moves into and out of
+  contact; surface pixels change and recover without a click, both without a WM
+  and under JWM. The held pill also crosses both sides of a stationary window:
+  its origin follows pointer displacement while its surface changes and recovers.
+  While held stationary, unmapping or JWM-iconifying the foreign client, restoring
+  it and destroying it also changes and restores the server surface without moving
+  the pill or producing a release click. Suppressing discovery fails the movement
+  probes, and retaining stale contact fails isolated disappearance and destruction
+  probes in both configurations. This is evidence for that one window manager,
+  not all desktop environments or compositors.
 
 ## Review `6214892814`: typing panel
 
@@ -281,8 +301,8 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6171938910-19` | Rejected: issue #428 requires the interaction rectangle to stay independent of paint deformation; the undipped layout hit rectangle is deliberate. Cursor behavior across eligibility changes remains separately unresolved. |
 | `6171938910-20` | The decision explains both the seam and body-following outline transforms; the latter means the old claim that overlays do not follow a window dent is no longer current. |
 | `6171938910-21` | `containment_survives_a_negative_origin_and_an_overflowing_extent` uses a positive origin and an extent beyond `c_int::MAX`, with inside and outside assertions. |
-| `6171938910-22` | `XWindowAttributes` declares the full struct through `screen`, and the ABI test checks offsets and total size. Its heading now says complete layout; Xlib still needs runtime ABI coverage on supported systems. |
-| `6171938910-23` | `cover_verdict` passes `attributes.class` to `is_boundary_window`; `an_input_only_window_is_not_a_window_edge` contrasts the same geometry as input-only and drawing. Real X11 window-manager traversal remains unverified. |
+| `6171938910-22` | `XWindowAttributes` declares the full struct through `screen`. Rust offsets and size are checked against an independently compiled C11 Xlib-header probe on the 64-bit CI host; a real Xvfb/Xlib attributes read also preserves guard bytes and returns the expected class and map state. Wrong-offset and forced-overrun controls fail. Other architectures and Xlib implementations remain unverified. |
+| `6171938910-23` | `cover_verdict` passes `attributes.class` to `is_boundary_window`. Xvfb root walks verify a mapped InputOnly window does not hide a drawable application without a WM or a reparented titlebar under JWM; removing the class check fails both. Other window managers remain untested. |
 | `6171938910-24` | The requested deformed hit rectangle conflicts with issue #428. Windows draw comments describe its layout interaction rectangle separately from painted geometry. |
 | `6171938910-25` | Windows `draw_pill` restores the content clip before stroking the outline and contact ring. This is source inspection and cross-compilation, not native visual verification. |
 | `6171938910-26` | The undipped layout strip is deliberate under issue #428 rather than a hit-test bug; no claim of native cursor parity is made. |
@@ -312,7 +332,7 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6188088335-16` | macOS release uses `release_is_a_click` with the screen-space press and release points; shared tests cover out-of-slop non-clicks and adapter contracts check dispatch. Native fast-gesture capture remains unavailable. |
 | `6188088335-17` | macOS `note_travel` runs on each spatial-feedback frame rather than only a window poll; shared tests check the velocity and invalid-sample handling. No native frame timing was measured. |
 | `6188088335-18` | macOS stores and compares screen-space press and pointer positions rather than a moving window-relative origin. This is source/contract evidence, not a live display-reconfiguration test. |
-| `6188088335-19` | X11 `is_boundary_window` rejects `INPUT_ONLY`; the test contrasts an input-only and a drawable window with matching geometry. Real X11 traversal remains unverified. |
+| `6188088335-19` | X11 `is_boundary_window` rejects `INPUT_ONLY`. Real Xvfb root walks check a mapped InputOnly window above a drawable application without a WM and above a reparented client under JWM; removing the class check fails both. |
 | `6188088335-20` | Windows checks `is_cloaked` before accepting a candidate and treats an unavailable DWM query as non-cloaked. Source and cross-target checks do not establish native enumeration behavior. |
 | `6188088335-21` | Windows `end_drag` uses `cursor_at_released` so a selector can regain its action hand; its unit fixture and source wiring cover the rule, not a native pointer session. |
 | `6188088335-22` | The module doc now describes fixed-array contour storage and the allocation tests. |
@@ -342,10 +362,10 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6197241304-14` | `mouse_entered` resolves view coordinates and calls `set_drag_cursor`, as does movement. AppKit event delivery has not been run here. |
 | `6197241304-15` | The work-area lookup uses the Cocoa-space centre, while the window probe remains top-down. Multi-display native execution is still needed. |
 | `6197241304-16` | macOS marks the final blue-flash frame stale when clearing the active flag. This was source-inspected and cross-compiled, not observed in AppKit. |
-| `6197241304-17` | X11 rejects input-only windows using the client class; the shared-geometry fixture compares a drawable candidate. Live window-manager selection remains unverified. |
+| `6197241304-17` | X11 rejects input-only windows using the client class. No-WM and JWM Xvfb root walks check mapped InputOnly, foreground drawables and desktop type; the JWM case also exercises reparented-window lifecycle. Class and desktop-type mutants fail under both setups. This does not establish behavior under other managers. |
 | `6197241304-18` | `81b5c2ef` applies cheap rejections before type reads and imposes a poll-wide resolution budget. Eight relevant mutations failed; no live X11 latency measurement is claimed. |
 | `6197241304-19` | The GTK test build skips `set_var` under `cfg!(test)` and registers via `FcConfigAppFontAddFile`; the worker retains single-thread GTK ownership. No Xvfb/fontconfig runtime was available. |
-| `6197241304-20` | Held X11 placement records its mask and work area together and reuses that pair for pressure. Source and synthetic tests do not establish real multi-monitor timing. |
+| `6197241304-20` | Held X11 placement records its mask and work area together and reuses that pair for pressure. Xvfb/XTEST exercises physical-coordinate drag, release report and restart at integral 1x, 2x and 3x; JWM cases include reserved side docks. It checks reported geometry and work area after release and restart. Mutants forcing 1x root scale at 3x, replacing work area with full geometry at 1x and 3x, or corrupting a persisted report's width or monitor fail. This is single-monitor evidence, not fractional/mixed-DPI or real multi-monitor timing, painted contact, Tauri persistence or compositor presentation. |
 | `6197241304-21` | GTK marks both style metadata changes and the final blue-flash frame stale; `cf268b86` additionally covers count-only metadata changes with an owner-thread regression. |
 | `6197241304-22` | macOS now registers the undipped layout interaction rectangle, not the smaller content rectangle. This intentionally differs from the suggested painted-body rectangle to meet issue #428. |
 | `6197241304-23` | Windows propagates incomplete frame and `EndDraw` outcomes and acknowledges only accepted uploads. Source contracts, failure-model tests and cross-target compilation are not native Direct2D fault injection. |
@@ -353,3 +373,15 @@ passed; native fling scheduling and paint behavior have not been exercised.
 | `6197241304-25` | Windows clears the edge sample on end and consumes it only while dragging; `5f8a28e8` also preserves a live zero sample. |
 | `6197241304-26` | The allocation fixture constructs a pressed transform from `WindowContact::influence()` and asserts the resulting body differs from rest before measuring. |
 | `6197241304-27` | The callback and tests now share `rect_meets_probe`; the picker uses an overlap probe, for which touching counts, rather than the old half-open point-containment rule. |
+
+For `6197241304-20`, a later real-child Xvfb/XTEST probe compares the GTK
+server-surface pixels in the same window-local crop while the held pill moves
+from an interior pose to right-edge pressure and back. Repeated samples bound
+unrelated animation noise; the return pose must recover. It runs at 1x, 2x and
+3x, including a JWM right tray. Removing screen pressure or measuring it against
+full monitor geometry instead of the reserved work area made the probe fail at
+1x and 3x. With GTK animations disabled through a private settings file, the
+same probe observes contact ink while the sampled alpha silhouette stays stable;
+mutants that ignore the setting or suppress screen contact fail. The crop includes
+the body and hold outline: this is not an exact painted-contact gap, perceived
+motion quality, compositor presentation or multi-monitor behavior.

@@ -754,12 +754,33 @@ pub(crate) fn capture_presented_input_shape(state: &PillState) {
     *state.presented_input_shape.borrow_mut() = Some(shape);
 }
 
+fn update_cached_input_region(
+    cached: &RefCell<Option<cairo::Region>>,
+    region: &cairo::Region,
+    apply: impl FnOnce(&cairo::Region),
+) {
+    if cached.borrow().as_ref() == Some(region) && region.status().is_ok() {
+        return;
+    }
+    apply(region);
+    // Cairo regions are mutable through shared references. Keep an independent
+    // snapshot so a later mutation cannot make a changed region look unchanged.
+    let snapshot = region.status().is_ok().then(|| region.copy());
+    *cached.borrow_mut() = snapshot.filter(|copy| copy.status().is_ok());
+}
+
+fn apply_input_region(gdk_window: &gdk::Window, state: &PillState, region: &cairo::Region) {
+    update_cached_input_region(&state.applied_input_shape, region, |shape| {
+        gdk_window.input_shape_combine_region(shape, 0, 0);
+    });
+}
+
 pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillState) {
     if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
-        gdk_window.input_shape_combine_region(&shape.expanded, 0, 0);
+        apply_input_region(gdk_window, state, &shape.expanded);
     } else {
         // Before the first paint, do not intercept clicks for an unseen frame.
-        gdk_window.input_shape_combine_region(&cairo::Region::create(), 0, 0);
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
     }
 }
 
@@ -840,8 +861,7 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
         ),
         state.ring.locate_active(),
     ) {
-        let empty = cairo::Region::create();
-        gdk_window.input_shape_combine_region(&empty, 0, 0);
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
         return;
     }
     if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
@@ -850,9 +870,9 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
         } else {
             &shape.idle
         };
-        gdk_window.input_shape_combine_region(region, 0, 0);
+        apply_input_region(gdk_window, state, region);
     } else {
-        gdk_window.input_shape_combine_region(&cairo::Region::create(), 0, 0);
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
     }
 }
 
@@ -993,6 +1013,44 @@ mod entry_submit_tests {
 mod input_region_tests {
     use super::*;
     use crate::draw::tooltip_origin;
+
+    #[test]
+    fn input_region_cache_skips_only_unchanged_submissions() {
+        let cached = RefCell::new(None);
+        let submissions = Cell::new(0);
+        let submit = |region: &cairo::Region| {
+            update_cached_input_region(&cached, region, |_| submissions.set(submissions.get() + 1));
+        };
+        let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(4, 5, 20, 10));
+        let equivalent = cairo::Region::create_rectangle(&cairo::RectangleInt::new(4, 5, 20, 10));
+        submit(&region);
+        submit(&equivalent);
+        assert_eq!(submissions.get(), 1);
+
+        region
+            .union_rectangle(&cairo::RectangleInt::new(30, 5, 4, 10))
+            .unwrap();
+        submit(&region);
+        assert_eq!(
+            submissions.get(),
+            2,
+            "in-place changes must reach the compositor"
+        );
+
+        let empty = cairo::Region::create();
+        submit(&empty);
+        submit(&empty);
+        assert_eq!(submissions.get(), 3, "empty regions must also be cached");
+        cached.borrow_mut().take();
+        submit(&empty);
+        assert_eq!(submissions.get(), 4, "a new surface needs the region again");
+        submit(&equivalent);
+        assert_eq!(
+            submissions.get(),
+            5,
+            "leaving click-through must restore the region"
+        );
+    }
 
     #[test]
     fn selector_action_targets_follow_the_live_input_shape_between_paints() {
