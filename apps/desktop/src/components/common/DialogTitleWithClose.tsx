@@ -1,5 +1,11 @@
 import { X } from "lucide-react";
-import { Box, DialogTitle, IconButton } from "@mui/material";
+import {
+  Box,
+  DialogTitle,
+  IconButton,
+  type SxProps,
+  type Theme,
+} from "@mui/material";
 import type { ReactNode } from "react";
 import { useId } from "react";
 import { useIntl } from "react-intl";
@@ -7,6 +13,8 @@ import { useIntl } from "react-intl";
 type DialogTitleWithCloseProps = {
   onClose: () => void;
   children: ReactNode;
+  closeDisabled?: boolean;
+  sx?: SxProps<Theme>;
   /**
    * ID for the title element, to be handed to the enclosing `Dialog`'s
    * `aria-labelledby`.
@@ -25,6 +33,8 @@ export const DialogTitleWithClose = ({
   onClose,
   children,
   titleId,
+  closeDisabled,
+  sx,
 }: DialogTitleWithCloseProps) => {
   const intl = useIntl();
   const generatedId = useId();
@@ -32,7 +42,10 @@ export const DialogTitleWithClose = ({
   return (
     <DialogTitle
       id={`${labelId}-container`}
-      sx={{ display: "flex", alignItems: "center", gap: 1 }}
+      sx={[
+        { display: "flex", alignItems: "center", gap: 1 },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
     >
       <Box
         component="span"
@@ -49,6 +62,7 @@ export const DialogTitleWithClose = ({
       <IconButton
         onClick={onClose}
         size="small"
+        disabled={closeDisabled}
         sx={{ ml: "auto" }}
         aria-label={intl.formatMessage({ defaultMessage: "Close" })}
       >

@@ -256,8 +256,7 @@ const phraseDetected = (text: string, phrase: string): boolean => {
   if (![...phrase].some(isCjk)) return false;
   const compactPhrase = phrase.replace(/\s+/g, "");
   return (
-    compactPhrase.length > 0 &&
-    text.replace(/\s+/g, "").includes(compactPhrase)
+    compactPhrase.length > 0 && text.replace(/\s+/g, "").includes(compactPhrase)
   );
 };
 
@@ -277,7 +276,9 @@ const phrasePattern = (phrase: string): string | null => {
   const encoded = words.map((word) =>
     [...word]
       .map((character, index) =>
-        index === 0 ? escapeRegExp(character) : separator + escapeRegExp(character),
+        index === 0
+          ? escapeRegExp(character)
+          : separator + escapeRegExp(character),
       )
       .join(""),
   );

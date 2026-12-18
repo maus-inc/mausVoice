@@ -55,6 +55,7 @@ export const hasPendingLocalDataClear = (): boolean =>
 
 let activeWrites = 0;
 let activeClears = 0;
+let activeRestores = 0;
 let clearRequestGeneration = 0;
 let clearRequested = readPendingLocalDataClearMarker() !== false;
 let writesDrained: Promise<void> | null = null;
@@ -92,6 +93,17 @@ export const subscribeToLocalDataClearRequested = (
   };
 };
 
+const isPreviewWindow = (): boolean => {
+  try {
+    return (
+      import.meta.env.MODE === "preview" &&
+      getCurrentWindow().label === "preview"
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const isMainLocalDataWindow = (): boolean => {
   try {
     return getCurrentWindow().label === "main";
@@ -101,17 +113,9 @@ export const isMainLocalDataWindow = (): boolean => {
 };
 
 const isLocalDataWriteWindow = (): boolean => {
-  try {
-    const label = getCurrentWindow().label;
-    // The browser preview uses an in-memory repository. Allow its UI to exercise
-    // ordinary repository writes, but keep destructive clear operations main-only.
-    return (
-      label === "main" ||
-      (import.meta.env.MODE === "preview" && label === "preview")
-    );
-  } catch {
-    return false;
-  }
+  // The browser preview uses an in-memory repository. Allow its UI to exercise
+  // ordinary repository writes, but keep destructive clear operations main-only.
+  return isMainLocalDataWindow() || isPreviewWindow();
 };
 
 const blockedWriteError = (): Error =>
@@ -255,17 +259,36 @@ export const withRequiredLocalDataWriteSync = <T>(
     throw blockedWriteError();
   });
 
-export const beginLocalDataClear = async (): Promise<Release> => {
-  if (!isMainLocalDataWindow()) {
-    throw new Error("Only the main window can clear local data.");
+const assertCanBeginExclusiveOperation = (
+  markClearPending: boolean,
+  action: "clear" | "restore",
+  storage: Storage | null,
+): Storage => {
+  const canRun =
+    isMainLocalDataWindow() || (action === "restore" && isPreviewWindow());
+  if (!canRun) {
+    throw new Error(`Only the main window can ${action} local data.`);
   }
-
-  const storage = getBrowserStorage();
   if (!storage) {
+    const pastTense = action === "clear" ? "cleared" : "restored";
     throw new Error(
-      "Browser storage is unavailable, so local data cannot be cleared safely.",
+      `Browser storage is unavailable, so local data cannot be ${pastTense} safely.`,
     );
   }
+  if (!markClearPending) {
+    const pendingClear = readPendingLocalDataClearMarker();
+    if (pendingClear !== false) {
+      throw new Error(
+        pendingClear === true
+          ? "Finish the pending local-data clear before restoring a backup."
+          : "Unable to confirm that no local-data clear is pending, so the backup was not restored.",
+      );
+    }
+  }
+  return storage;
+};
+
+const writeClearLatch = (storage: Storage): void => {
   try {
     // Keep a durable latch so a WebView reload after a partial clear cannot
     // silently reopen browser-side writes before the user retries the clear.
@@ -275,12 +298,33 @@ export const beginLocalDataClear = async (): Promise<Release> => {
   } catch (error) {
     throw new Error(
       "Unable to protect the local-data clear from interruption.",
-      { cause: error },
+      {
+        cause: error,
+      },
     );
   }
+};
+
+const beginExclusiveLocalDataOperation = async (
+  markClearPending: boolean,
+  action: "clear" | "restore",
+): Promise<Release> => {
+  const storage = assertCanBeginExclusiveOperation(
+    markClearPending,
+    action,
+    getBrowserStorage(),
+  );
+  if (markClearPending && activeRestores > 0) {
+    throw new Error("Finish the restore before clearing local data.");
+  }
+  if (!markClearPending && activeRestores > 0) {
+    throw new Error("Finish the current restore before starting another.");
+  }
+  if (markClearPending) writeClearLatch(storage);
 
   clearRequested = true;
   activeClears += 1;
+  if (!markClearPending) activeRestores += 1;
   clearRequestGeneration += 1;
   const stopping = Promise.all(
     Array.from(
@@ -302,6 +346,7 @@ export const beginLocalDataClear = async (): Promise<Release> => {
     if (!active) return;
     active = false;
     activeClears -= 1;
+    if (!markClearPending) activeRestores -= 1;
     if (activeClears === 0 && readPendingLocalDataClearMarker() === false) {
       clearRequested = false;
       writesDrained = null;
@@ -309,3 +354,16 @@ export const beginLocalDataClear = async (): Promise<Release> => {
     }
   };
 };
+
+export const beginLocalDataClear = (): Promise<Release> =>
+  beginExclusiveLocalDataOperation(true, "clear");
+
+/**
+ * Close browser-side writes for a profile restore. It shares the clear gate's
+ * generation and listener fan-out, so a window that is mid-write cannot write
+ * its stale slice back over the restored profile. Unlike a clear it writes no
+ * durable latch: a restore that never completes is recovered on the next
+ * launch from the native restore marker.
+ */
+export const beginLocalDataRestore = (): Promise<Release> =>
+  beginExclusiveLocalDataOperation(false, "restore");
