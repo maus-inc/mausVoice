@@ -1,4 +1,4 @@
-# https://docs.coderabbit.ai/getting-started/yaml-configuration
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: en-US
 reviews:
   profile: chill
@@ -14,6 +14,9 @@ reviews:
     base_branches:
       - ^main$
       - ^arena/0\.1\.6-consolidation$
+  auto_approvals:
+    enabled: true
+    allow_author_approval: true
   path_filters:
     - "!**/Cargo.lock"
     - "!pnpm-lock.yaml"
@@ -48,7 +51,20 @@ reviews:
     include_all_authors: true
 chat:
   auto_reply: true
+issue_enrichment:
+  auto_enrich:
+    enabled: true
+  planning:
+    auto_planning:
+      labels:
+        - "enrich"
+  labeling:
+    auto_apply_labels: true
 knowledge_base:
+  opt_out: false
+  automatic_linking_mode: enabled
+  issues:
+    scope: local
   code_guidelines:
     enabled: true
     filePatterns:
@@ -57,4 +73,4 @@ knowledge_base:
       - "COMMIT.md"
       - "CODING_STANDARDS.md"
       - "REVIEW.md"
-      - "FULL-REVIEW.md"
+      - "FULL-REVIEW.md"   
