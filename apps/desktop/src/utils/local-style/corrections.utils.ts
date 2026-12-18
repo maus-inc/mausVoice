@@ -2131,8 +2131,8 @@ const withWeightCue = (
   text: string,
   run: { start: number; end: number },
 ): { start: number; end: number } => {
-  const before = text.slice(0, run.start).match(WEIGH_CUE_BEFORE);
-  const after = text.slice(run.end).match(WEIGHT_FOLLOWER_AFTER);
+  const before = WEIGH_CUE_BEFORE.exec(text.slice(0, run.start));
+  const after = WEIGHT_FOLLOWER_AFTER.exec(text.slice(run.end));
   return {
     start: before ? run.start - before[0].length : run.start,
     end: after ? run.end + after[0].length : run.end,
