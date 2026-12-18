@@ -79,7 +79,7 @@ repository does not depend on it and the payload does not carry it, so a capture
 registry. Report `G31` when a UI change needs a recording, and inspect `apps/preview`
 instead.
 
-### G32. No audio device
+### G32. No audio device and no null sink
 
 The sandbox has no sound server and no capture device, so `cpal` enumerates nothing.
 Report `G32` for a change whose behaviour depends on a real input device. The fault-path
@@ -113,7 +113,7 @@ Extends `G10` with the bundles still missing: Parakeet CTC, Parakeet TDT, Canary
 bundle can be produced locally. See `G14` for the signing half, which no artifact can
 close. Report `G37` when a change needs a produced bundle.
 
-### G38. Stageshow films and accented speech
+### G38. Stageshow films, `lefthook` and accented speech
 
 `stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` blocks. The payload
 also carries no non-US-accented English audio, so accent recognition is unmeasured
