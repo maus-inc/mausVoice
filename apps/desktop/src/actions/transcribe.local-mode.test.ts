@@ -488,6 +488,32 @@ describe("local-only post-processing", () => {
     expect(result.metadata.postProcessMode).toBe("api");
   });
 
+  it("sends a take that captured a cloud style when a local profile now holds the id", async () => {
+    // The capture says cloud, and a local profile has since taken the id. The
+    // captured kind wins, so the take still goes to the provider.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        promptTemplate: "",
+        localProfileId: "p1",
+      });
+    });
+    generateTextMock.mockResolvedValue({
+      text: JSON.stringify({ result: "Styled by the provider." }),
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "local:p1",
+      toneIsLocal: false,
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+    expect(result.metadata.postProcessMode).toBe("api");
+  });
+
   it("sends a cloud style that holds a local id to the provider", async () => {
     // A cloud tone id is an unrestricted string, so one can start with the
     // local prefix. It has a prompt, and the person picked it in API mode, so

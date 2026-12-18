@@ -1341,12 +1341,10 @@ const isLocalStyledTake = (
 ): boolean => {
   if (toneIsLocal === true) return true;
   if (state.settings.aiPostProcessing.mode === "local") return true;
+  if (toneIsLocal === false) return false;
   if (isLocalStyleTone(tone)) return true;
   return (
-    toneIsLocal === undefined &&
-    tone === null &&
-    toneId !== null &&
-    parseLocalProfileToneId(toneId) !== null
+    tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null
   );
 };
 

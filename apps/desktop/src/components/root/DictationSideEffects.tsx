@@ -1425,6 +1425,7 @@ export const postProcessFinalizedTranscript = async (
 type StopContext = {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
+  appTargetTone: ToneSnapshot;
 };
 
 /**
@@ -2187,7 +2188,14 @@ export const DictationSideEffects = () => {
         getLogger().verbose(`Failed to get current app target: ${error}`);
         return null;
       }),
-    ]).then(([a11yInfo, appTarget]) => ({ a11yInfo, appTarget }));
+    ]).then(([a11yInfo, appTarget]) => ({
+      a11yInfo,
+      appTarget,
+      // Captured with the stop, not read from the registry at finalize: a
+      // profile deleted while the take transcribes must not turn this take's
+      // local app style into a cloud one.
+      appTargetTone: toneSnapshot(getAppState(), appTarget?.toneId ?? null),
+    }));
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {
       try {
@@ -2545,7 +2553,7 @@ export const DictationSideEffects = () => {
       // place in the insertion order behind it, because every later take's
       // insert waits on this one's slot. The words are transcribed either way;
       // post-processing simply runs without the accessibility text.
-      const { a11yInfo, appTarget } = await withTimeout(
+      const { a11yInfo, appTarget, appTargetTone } = await withTimeout(
         context,
         STOP_CONTEXT_TIMEOUT_MS,
         "stop context",
@@ -2553,7 +2561,11 @@ export const DictationSideEffects = () => {
         getLogger().warning(
           `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
         );
-        return { a11yInfo: null, appTarget: null };
+        return {
+          a11yInfo: null,
+          appTarget: null,
+          appTargetTone: { id: null, kind: "missing" as const },
+        };
       });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
@@ -2590,7 +2602,7 @@ export const DictationSideEffects = () => {
         toneAtStart: take.tones.start,
         toneAtStop: take.tones.stop,
         liveTone: toneSnapshot(liveState, take.liveSelectedToneId),
-        appTargetTone: toneSnapshot(liveState, appTarget?.toneId ?? null),
+        appTargetTone,
       });
       const toneId = finalizeTone.id;
       const toneIsLocal =
