@@ -134,7 +134,7 @@ const CORRECTION_CASES: CorpusCase[] = [
   },
   {
     input: "send a heart emoji",
-    expected: "Send a ❤️.",
+    expected: "Send a \u2764\uFE0F.",
   },
   {
     input: "we need twenty three units",

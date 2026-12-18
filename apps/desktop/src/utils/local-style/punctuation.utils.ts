@@ -692,7 +692,7 @@ export const opensQuestionText = (text: string): boolean => {
  * The words between the conjunction and the cue are all that survives in the
  * separator, and a separator that is not whitespace is replaced with one space.
  * So the conjunction is absorbed only when the gap holds whitespace alone. A
- * dictated emoji or symbol there is content, and "build and 👍 then we checked"
+ * dictated emoji or symbol there is content, and "build and \u{1F44D} then we checked"
  * must keep it.
  */
 const absorbConjunction = (
