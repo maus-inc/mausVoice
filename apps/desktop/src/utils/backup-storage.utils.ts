@@ -33,6 +33,7 @@ const isExcluded = (key: string): boolean =>
 export type BackupValidationCode =
   | "store-invalid-json"
   | "store-not-object"
+  | "store-unexpected-key"
   | "settings-invalid-json"
   | "settings-not-object"
   | "settings-non-text"
@@ -96,6 +97,23 @@ const parsePersistedState = (raw: string): void => {
     throw new BackupValidationError("store-invalid-json");
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new BackupValidationError("store-not-object");
+  }
+  const state = (parsed as { state?: unknown }).state;
+  if (state === undefined) return;
+  if (state === null || typeof state !== "object" || Array.isArray(state)) {
+    throw new BackupValidationError("store-not-object");
+  }
+  for (const key of Object.keys(state)) {
+    if (key !== "local") {
+      throw new BackupValidationError("store-unexpected-key");
+    }
+  }
+  const local = (state as { local?: unknown }).local;
+  if (
+    local !== undefined &&
+    (local === null || typeof local !== "object" || Array.isArray(local))
+  ) {
     throw new BackupValidationError("store-not-object");
   }
 };

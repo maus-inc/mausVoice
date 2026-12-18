@@ -312,6 +312,39 @@ describe("CreateBackupDialog", () => {
     });
   });
 
+  it("does not report a cancel when the backend says nothing is running", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_destination") {
+        return Promise.resolve({
+          path: "/tmp/profile.mvbackup",
+          replaceExisting: false,
+        });
+      }
+      if (command === "backup_create") {
+        return new Promise(() => undefined);
+      }
+      if (command === "backup_cancel") {
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+    await goToPasswordStep();
+    const passwords = passwordInputs();
+    await setInput(passwords[0], "correct horse");
+    await setInput(passwords[1], "correct horse");
+    await act(async () => button("Create backup")?.click());
+    await vi.waitFor(() => {
+      expect(button("Stop backup")).toBeTruthy();
+    });
+    await act(async () => button("Stop backup")?.click());
+
+    expect(document.body.textContent).not.toContain(
+      "mausVoice could not stop the backup. It is still running.",
+    );
+  });
+
   it("shows the saved path and clears the password after a successful create", async () => {
     mockDestination();
     openDialog();

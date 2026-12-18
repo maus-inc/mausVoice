@@ -151,7 +151,7 @@ const cancelBackup = async ({
   stillRunningMessage,
 }: CancelBackupDeps) => {
   const outcome = await cancelBackupOperation();
-  if (outcome !== "cancelled" && busyRef.current) {
+  if (outcome === "failed" && busyRef.current) {
     updateCreateBackupDialog({ errorMessage: stillRunningMessage() });
   }
 };
@@ -187,15 +187,6 @@ const useCreateBackupDialog = (open: boolean) => {
   useEffect(() => {
     pickingDestinationRef.current = false;
     busyRef.current = false;
-    if (!open) {
-      updateCreateBackupDialog({
-        password: "",
-        confirmation: "",
-        passwordVisible: false,
-        confirmationVisible: false,
-      });
-      return;
-    }
     resetCreateBackupDialog();
   }, [open]);
 

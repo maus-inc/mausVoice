@@ -30,12 +30,17 @@ describe("backup browser storage", () => {
   });
 
   it("reads the persisted store separately from the rest of the app state", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"theme":"dark"}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"theme":"dark"}}}',
+    );
     localStorage.setItem("mui-mode", "dark");
     localStorage.setItem("maus-settings-last-page", "privacy-data");
     localStorage.setItem("tool_always_allow:shell", "1");
 
-    expect(readPersistedLocalState()).toBe('{"state":{"theme":"dark"}}');
+    expect(readPersistedLocalState()).toBe(
+      '{"state":{"local":{"theme":"dark"}}}',
+    );
     const storage = readApplicationStorage();
     expect(storage).not.toBeNull();
     const parsed: unknown = JSON.parse(storage ?? "{}");
@@ -58,7 +63,7 @@ describe("backup browser storage", () => {
 
   it("applies the restored store and named preferences", () => {
     applyRestoredBrowserState({
-      localState: '{"state":{"onboarded":true}}',
+      localState: '{"state":{"local":{"onboarded":true}}}',
       applicationStorage: JSON.stringify({
         "mui-mode": "light",
         "maus-settings-last-page": "system",
@@ -66,7 +71,7 @@ describe("backup browser storage", () => {
     });
 
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
-      '{"state":{"onboarded":true}}',
+      '{"state":{"local":{"onboarded":true}}}',
     );
     expect(localStorage.getItem("mui-mode")).toBe("light");
     expect(localStorage.getItem("maus-settings-last-page")).toBe("system");
@@ -78,7 +83,7 @@ describe("backup browser storage", () => {
     localStorage.setItem("mp_session", "analytics");
 
     applyRestoredBrowserState({
-      localState: '{"state":{"onboarded":true}}',
+      localState: '{"state":{"local":{"onboarded":true}}}',
       applicationStorage: JSON.stringify({ "mui-mode": "light" }),
     });
 
@@ -88,29 +93,35 @@ describe("backup browser storage", () => {
   });
 
   it("puts the previous state back when the native commit is rolled back", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"old":true}}}',
+    );
     localStorage.setItem("mui-mode", "dark");
 
     const rollback = applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: JSON.stringify({ "mui-mode": "light" }),
     });
 
     rollback();
 
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
-      '{"state":{"old":true}}',
+      '{"state":{"local":{"old":true}}}',
     );
     expect(localStorage.getItem("mui-mode")).toBe("dark");
     expect(localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY)).toBeNull();
   });
 
   it("keeps a durable previous-state snapshot until the restore commits", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"old":true}}}',
+    );
     localStorage.setItem("mui-mode", "dark");
 
     applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: JSON.stringify({ "mui-mode": "light" }),
     });
 
@@ -119,16 +130,19 @@ describe("backup browser storage", () => {
     ).not.toBeNull();
     expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
-      '{"state":{"old":true}}',
+      '{"state":{"local":{"old":true}}}',
     );
     expect(localStorage.getItem("mui-mode")).toBe("dark");
     expect(localStorage.getItem(BROWSER_STATE_RECOVERY_STORAGE_KEY)).toBeNull();
   });
 
   it("marks a failed rollback for recovery on the next launch", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"old":true}}}',
+    );
     applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: null,
     });
 
@@ -137,14 +151,17 @@ describe("backup browser storage", () => {
     expect(hasPendingBrowserStateRecovery()).toBe(true);
     expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
-      '{"state":{"old":true}}',
+      '{"state":{"local":{"old":true}}}',
     );
   });
 
   it("records the commit point without discarding the previous state", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"old":true}}}',
+    );
     applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: null,
     });
 
@@ -156,7 +173,7 @@ describe("backup browser storage", () => {
     ).not.toBeNull();
     expect(restoreBrowserStateFromRecoverySnapshot()).toBe(true);
     expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBe(
-      '{"state":{"old":true}}',
+      '{"state":{"local":{"old":true}}}',
     );
   });
 
@@ -165,7 +182,7 @@ describe("backup browser storage", () => {
     localStorage.setItem(LEGACY_LOCAL_STATE_STORAGE_KEY, '{"legacy":true}');
 
     const rollback = applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: null,
     });
 
@@ -182,7 +199,7 @@ describe("backup browser storage", () => {
 
   it("drops the recovery snapshot once the restored profile commits", () => {
     applyRestoredBrowserState({
-      localState: '{"state":{"new":true}}',
+      localState: '{"state":{"local":{"new":true}}}',
       applicationStorage: null,
     });
     clearBrowserStateRecoverySnapshot();
@@ -190,7 +207,10 @@ describe("backup browser storage", () => {
   });
 
   it("reports when the previous browser state cannot be put back", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"old":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"old":true}}}',
+    );
     const storage = localStorage;
     let writes = 0;
     vi.stubGlobal("localStorage", {
@@ -213,7 +233,7 @@ describe("backup browser storage", () => {
 
     try {
       applyRestoredBrowserState({
-        localState: '{"state":{"new":true}}',
+        localState: '{"state":{"local":{"new":true}}}',
         applicationStorage: null,
       });
       expect.unreachable("the apply should fail");
@@ -269,7 +289,10 @@ describe("backup browser storage", () => {
   });
 
   it("removes the previous store when the backup has none", () => {
-    localStorage.setItem(LOCAL_STATE_STORAGE_KEY, '{"state":{"stale":true}}');
+    localStorage.setItem(
+      LOCAL_STATE_STORAGE_KEY,
+      '{"state":{"local":{"stale":true}}}',
+    );
 
     applyRestoredBrowserState({ localState: null, applicationStorage: null });
 
@@ -303,6 +326,16 @@ describe("backup browser storage", () => {
         applicationStorage: JSON.stringify({ "mui-mode": 1 }),
       }),
     ).toThrow();
+  });
+
+  it("refuses a store payload with a non-local slice before writing anything", () => {
+    expect(() =>
+      applyRestoredBrowserState({
+        localState: '{"state":{"local":{},"settings":null}}',
+        applicationStorage: null,
+      }),
+    ).toThrow();
+    expect(localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBeNull();
   });
 
   it("refuses an invalid store payload before writing anything", () => {

@@ -61,6 +61,7 @@ export const backupErrorMessage = (error: unknown): string => {
     switch (error.code) {
       case "store-invalid-json":
       case "store-not-object":
+      case "store-unexpected-key":
         return getIntl().formatMessage({
           defaultMessage:
             "mausVoice could not read the restored preferences. Restore the backup again.",

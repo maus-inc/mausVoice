@@ -154,14 +154,6 @@ const useRestoreBackupDialog = (open: boolean) => {
   useEffect(() => {
     busyRef.current = false;
     cancelRequestedRef.current = false;
-    if (!open) {
-      updateRestoreBackupDialog({
-        password: "",
-        confirmation: "",
-        passwordVisible: false,
-      });
-      return;
-    }
     resetRestoreBackupDialog();
   }, [open]);
 
