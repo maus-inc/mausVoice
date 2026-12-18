@@ -56,7 +56,7 @@ const HTML_TO_RDEV: Record<string, string> = {
   NumpadEqual: "KpEqual",
 };
 
-const htmlCodeToRdevLabel = (code: string): string => {
+export const htmlCodeToRdevLabel = (code: string): string => {
   return HTML_TO_RDEV[code] ?? code;
 };
 
@@ -65,7 +65,9 @@ export const KeyPressSideEffects = () => {
 
   useEffect(() => {
     const emitKeysHeld = () => {
-      const keys = Array.from(pressedRef.current).sort();
+      const keys = Array.from(pressedRef.current).sort((a, b) =>
+        a.localeCompare(b),
+      );
       const existing = getAppState().keysHeld;
       if (!isEqual(existing, keys)) {
         produceAppState((draft) => {

@@ -3,9 +3,11 @@ use std::cell::Cell;
 use std::ffi::c_void;
 
 use cocoa::base::{id, nil};
-use cocoa::foundation::{NSPoint, NSRect, NSSize, NSString};
+use cocoa::foundation::{NSPoint, NSRect, NSSize};
 #[allow(unused_imports)]
 use objc::runtime::Object;
+
+use crate::nsstring::with_ns_string;
 
 extern "C" {
     fn NSRectFillUsingOperation(rect: NSRect, op: usize);
@@ -50,11 +52,22 @@ extern "C" {
     fn CGContextMoveToPoint(c: CGContextRef, x: f64, y: f64);
     fn CGContextAddLineToPoint(c: CGContextRef, x: f64, y: f64);
     fn CGContextAddArc(
-        c: CGContextRef, x: f64, y: f64, radius: f64,
-        start_angle: f64, end_angle: f64, clockwise: i32,
+        c: CGContextRef,
+        x: f64,
+        y: f64,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        clockwise: i32,
     );
     fn CGContextAddCurveToPoint(
-        c: CGContextRef, cp1x: f64, cp1y: f64, cp2x: f64, cp2y: f64, x: f64, y: f64,
+        c: CGContextRef,
+        cp1x: f64,
+        cp1y: f64,
+        cp2x: f64,
+        cp2y: f64,
+        x: f64,
+        y: f64,
     );
     fn CGContextAddRect(c: CGContextRef, rect: CGRect);
     fn CGContextClosePath(c: CGContextRef);
@@ -69,13 +82,27 @@ extern "C" {
     fn CGColorSpaceCreateDeviceRGB() -> CGColorSpaceRef;
     fn CGColorSpaceRelease(space: CGColorSpaceRef);
     fn CGGradientCreateWithColorComponents(
-        space: CGColorSpaceRef, components: *const f64,
-        locations: *const f64, count: usize,
+        space: CGColorSpaceRef,
+        components: *const f64,
+        locations: *const f64,
+        count: usize,
     ) -> CGGradientRef;
     fn CGGradientRelease(gradient: CGGradientRef);
     fn CGContextDrawLinearGradient(
-        c: CGContextRef, gradient: CGGradientRef,
-        start_point: CGPoint, end_point: CGPoint, options: u32,
+        c: CGContextRef,
+        gradient: CGGradientRef,
+        start_point: CGPoint,
+        end_point: CGPoint,
+        options: u32,
+    );
+    fn CGContextDrawRadialGradient(
+        c: CGContextRef,
+        gradient: CGGradientRef,
+        start_center: CGPoint,
+        start_radius: f64,
+        end_center: CGPoint,
+        end_radius: f64,
+        options: u32,
     );
 }
 
@@ -118,11 +145,15 @@ impl Ctx {
     }
 
     pub fn save(&self) {
-        unsafe { CGContextSaveGState(self.cg); }
+        unsafe {
+            CGContextSaveGState(self.cg);
+        }
     }
 
     pub fn restore(&self) {
-        unsafe { CGContextRestoreGState(self.cg); }
+        unsafe {
+            CGContextRestoreGState(self.cg);
+        }
     }
 
     pub fn set_source_rgba(&self, r: f64, g: f64, b: f64, a: f64) {
@@ -137,78 +168,118 @@ impl Ctx {
     }
 
     pub fn fill(&self) {
-        unsafe { CGContextFillPath(self.cg); }
+        unsafe {
+            CGContextFillPath(self.cg);
+        }
     }
 
     pub fn stroke(&self) {
-        unsafe { CGContextStrokePath(self.cg); }
+        unsafe {
+            CGContextStrokePath(self.cg);
+        }
     }
 
     pub fn clip(&self) {
-        unsafe { CGContextClip(self.cg); }
+        unsafe {
+            CGContextClip(self.cg);
+        }
     }
 
     pub fn move_to(&self, x: f64, y: f64) {
         self.pos_x.set(x);
         self.pos_y.set(y);
-        unsafe { CGContextMoveToPoint(self.cg, x, y); }
+        unsafe {
+            CGContextMoveToPoint(self.cg, x, y);
+        }
     }
 
     pub fn line_to(&self, x: f64, y: f64) {
-        unsafe { CGContextAddLineToPoint(self.cg, x, y); }
+        unsafe {
+            CGContextAddLineToPoint(self.cg, x, y);
+        }
     }
 
     pub fn curve_to(&self, cp1x: f64, cp1y: f64, cp2x: f64, cp2y: f64, x: f64, y: f64) {
-        unsafe { CGContextAddCurveToPoint(self.cg, cp1x, cp1y, cp2x, cp2y, x, y); }
+        unsafe {
+            CGContextAddCurveToPoint(self.cg, cp1x, cp1y, cp2x, cp2y, x, y);
+        }
     }
 
     pub fn arc(&self, cx: f64, cy: f64, r: f64, start: f64, end: f64) {
-        unsafe { CGContextAddArc(self.cg, cx, cy, r, start, end, 0); }
+        unsafe {
+            CGContextAddArc(self.cg, cx, cy, r, start, end, 0);
+        }
     }
 
     pub fn new_sub_path(&self) {
-        unsafe { CGContextBeginPath(self.cg); }
+        unsafe {
+            CGContextBeginPath(self.cg);
+        }
     }
 
     pub fn close_path(&self) {
-        unsafe { CGContextClosePath(self.cg); }
+        unsafe {
+            CGContextClosePath(self.cg);
+        }
     }
 
     pub fn rectangle(&self, x: f64, y: f64, w: f64, h: f64) {
         unsafe {
-            CGContextAddRect(self.cg, CGRect {
-                origin: CGPoint { x, y },
-                size: CGSize { width: w, height: h },
-            });
+            CGContextAddRect(
+                self.cg,
+                CGRect {
+                    origin: CGPoint { x, y },
+                    size: CGSize {
+                        width: w,
+                        height: h,
+                    },
+                },
+            );
         }
     }
 
     pub fn set_line_width(&self, w: f64) {
-        unsafe { CGContextSetLineWidth(self.cg, w); }
+        unsafe {
+            CGContextSetLineWidth(self.cg, w);
+        }
     }
 
     pub fn set_line_cap_round(&self) {
-        unsafe { CGContextSetLineCap(self.cg, K_CG_LINE_CAP_ROUND); }
+        unsafe {
+            CGContextSetLineCap(self.cg, K_CG_LINE_CAP_ROUND);
+        }
     }
 
     pub fn set_line_join_round(&self) {
-        unsafe { CGContextSetLineJoin(self.cg, K_CG_LINE_JOIN_ROUND); }
+        unsafe {
+            CGContextSetLineJoin(self.cg, K_CG_LINE_JOIN_ROUND);
+        }
     }
 
     pub fn scale(&self, sx: f64, sy: f64) {
-        unsafe { CGContextScaleCTM(self.cg, sx, sy); }
+        unsafe {
+            CGContextScaleCTM(self.cg, sx, sy);
+        }
     }
 
     pub fn translate(&self, tx: f64, ty: f64) {
-        unsafe { CGContextTranslateCTM(self.cg, tx, ty); }
+        unsafe {
+            CGContextTranslateCTM(self.cg, tx, ty);
+        }
     }
 
     pub fn paint_clear(&self, w: f64, h: f64) {
         unsafe {
-            CGContextClearRect(self.cg, CGRect {
-                origin: CGPoint { x: 0.0, y: 0.0 },
-                size: CGSize { width: w, height: h },
-            });
+            CGContextClearRect(
+                self.cg,
+                CGRect {
+                    origin: CGPoint { x: 0.0, y: 0.0 },
+                    size: CGSize {
+                        width: w,
+                        height: h,
+                    },
+                },
+            );
         }
     }
 
@@ -219,7 +290,11 @@ impl Ctx {
         let _ = italic;
         self.font_bold.set(bold);
         self.font_italic.set(italic);
-        self.font_name.set(if bold { "Satoshi-Bold" } else { "Satoshi-Medium" });
+        self.font_name.set(if bold {
+            "Satoshi-Bold"
+        } else {
+            "Satoshi-Medium"
+        });
     }
 
     pub fn set_font_size(&self, size: f64) {
@@ -239,15 +314,19 @@ impl Ctx {
                 blue:self.b.get()
                 alpha:self.a.get()
             ];
-            let font_key: id = NSString::alloc(nil).init_str("NSFont");
-            let color_key: id = NSString::alloc(nil).init_str("NSColor");
-            let keys: [id; 2] = [font_key, color_key];
-            let values: [id; 2] = [font, color];
-            msg_send![class!(NSDictionary),
-                dictionaryWithObjects:values.as_ptr()
-                forKeys:keys.as_ptr()
-                count:2usize
-            ]
+            with_ns_string("NSFont", |font_key| -> id {
+                with_ns_string("NSColor", |color_key| -> id {
+                    let keys: [id; 2] = [font_key, color_key];
+                    let values: [id; 2] = [font, color];
+                    // The dictionary keeps its own reference to each key, so
+                    // the two temporaries are released on the way out.
+                    msg_send![class!(NSDictionary),
+                        dictionaryWithObjects:values.as_ptr()
+                        forKeys:keys.as_ptr()
+                        count:2usize
+                    ]
+                })
+            })
         }
     }
 
@@ -255,29 +334,32 @@ impl Ctx {
         unsafe {
             let font = self.get_ns_font();
             let ascent: f64 = msg_send![font, ascender];
-            let font_key: id = NSString::alloc(nil).init_str("NSFont");
-            let attrs: id = msg_send![class!(NSDictionary),
-                dictionaryWithObject:font forKey:font_key];
-            let ns_text: id = NSString::alloc(nil).init_str(text);
-            let size: NSSize = msg_send![ns_text, sizeWithAttributes:attrs];
-            TextExtents {
-                width: size.width,
-                height: size.height,
-                x_bearing: 0.0,
-                y_bearing: -ascent,
-            }
+            with_ns_string("NSFont", |font_key| {
+                let attrs: id = msg_send![class!(NSDictionary),
+                    dictionaryWithObject:font forKey:font_key];
+                with_ns_string(text, |ns_text| {
+                    let size: NSSize = msg_send![ns_text, sizeWithAttributes:attrs];
+                    TextExtents {
+                        width: size.width,
+                        height: size.height,
+                        x_bearing: 0.0,
+                        y_bearing: -ascent,
+                    }
+                })
+            })
         }
     }
 
     pub fn show_text(&self, text: &str) {
         unsafe {
             let attrs = self.make_text_attrs();
-            let ns_text: id = NSString::alloc(nil).init_str(text);
             let font = self.get_ns_font();
             let ascent: f64 = msg_send![font, ascender];
             let top_y = self.pos_y.get() - ascent;
             let point = NSPoint::new(self.pos_x.get(), top_y);
-            let _: () = msg_send![ns_text, drawAtPoint:point withAttributes:attrs];
+            with_ns_string(text, |ns_text| {
+                let _: () = msg_send![ns_text, drawAtPoint:point withAttributes:attrs];
+            });
         }
     }
 
@@ -285,12 +367,15 @@ impl Ctx {
 
     pub fn draw_symbol(&self, name: &str, cx: f64, cy: f64, size: f64) {
         unsafe {
-            let sym_name = NSString::alloc(nil).init_str(name);
-            let image: id = msg_send![class!(NSImage),
-                imageWithSystemSymbolName:sym_name
-                accessibilityDescription:nil
-            ];
-            if image == nil { return; }
+            let image: id = with_ns_string(name, |sym_name| -> id {
+                msg_send![class!(NSImage),
+                    imageWithSystemSymbolName:sym_name
+                    accessibilityDescription:nil
+                ]
+            });
+            if image == nil {
+                return;
+            }
 
             let config: id = msg_send![class!(NSImageSymbolConfiguration),
                 configurationWithPointSize:size
@@ -340,27 +425,37 @@ impl Ctx {
 
     // ── Gradients ─────────────────────────────────────────────────
 
+    /// Builds a CoreGraphics gradient from `(location, r, g, b, a)` stops.
+    /// Caller releases the gradient and the returned colour space.
+    unsafe fn make_gradient(
+        stops: &[(f64, f64, f64, f64, f64)],
+    ) -> (CGGradientRef, CGColorSpaceRef) {
+        let color_space = CGColorSpaceCreateDeviceRGB();
+        let mut components = Vec::with_capacity(stops.len() * 4);
+        let mut locations = Vec::with_capacity(stops.len());
+        for &(loc, r, g, b, a) in stops {
+            locations.push(loc);
+            components.extend_from_slice(&[r, g, b, a]);
+        }
+        let gradient = CGGradientCreateWithColorComponents(
+            color_space,
+            components.as_ptr(),
+            locations.as_ptr(),
+            stops.len(),
+        );
+        (gradient, color_space)
+    }
+
     pub fn draw_gradient_raw(
-        &self, x1: f64, y1: f64, x2: f64, y2: f64,
+        &self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
         stops: &[(f64, f64, f64, f64, f64)],
     ) {
         unsafe {
-            let color_space = CGColorSpaceCreateDeviceRGB();
-            let mut components = Vec::with_capacity(stops.len() * 4);
-            let mut locations = Vec::with_capacity(stops.len());
-            for &(loc, r, g, b, a) in stops {
-                locations.push(loc);
-                components.push(r);
-                components.push(g);
-                components.push(b);
-                components.push(a);
-            }
-            let gradient = CGGradientCreateWithColorComponents(
-                color_space,
-                components.as_ptr(),
-                locations.as_ptr(),
-                stops.len(),
-            );
+            let (gradient, color_space) = Self::make_gradient(stops);
             CGContextDrawLinearGradient(
                 self.cg,
                 gradient,
@@ -373,11 +468,58 @@ impl Ctx {
         }
     }
 
+    /// Paints the loading stage-text scrim: a black radial gradient, flat
+    /// at the centre and fading out to the ellipse radii.
+    pub fn draw_loading_scrim(&self, scrim: &rust_pill_shared::LoadingStageScrim) {
+        let (cx, cy, radius_x, radius_y) = (
+            scrim.center_x,
+            scrim.center_y,
+            scrim.radius_x,
+            scrim.radius_y,
+        );
+        if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
+            return;
+        }
+        let stops: Vec<(f64, f64, f64, f64, f64)> = scrim
+            .stops()
+            .iter()
+            .map(|(off, a)| (*off, 0.0, 0.0, 0.0, *a))
+            .collect();
+        let stops = &stops[..];
+        self.save();
+        self.translate(cx, cy);
+        self.scale(radius_x, radius_y);
+        self.new_sub_path();
+        self.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
+        self.clip();
+        unsafe {
+            let (gradient, color_space) = Self::make_gradient(stops);
+            CGContextDrawRadialGradient(
+                self.cg,
+                gradient,
+                CGPoint { x: 0.0, y: 0.0 },
+                0.0,
+                CGPoint { x: 0.0, y: 0.0 },
+                1.0,
+                0,
+            );
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(color_space);
+        }
+        self.restore();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw_linear_gradient_in_rect(
         &self,
-        clip_x: f64, clip_y: f64, clip_w: f64, clip_h: f64,
-        x1: f64, y1: f64, x2: f64, y2: f64,
+        clip_x: f64,
+        clip_y: f64,
+        clip_w: f64,
+        clip_h: f64,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
         stops: &[(f64, f64, f64, f64, f64)],
     ) {
         self.save();

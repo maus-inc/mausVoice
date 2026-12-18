@@ -1,14 +1,11 @@
-import {
-  CheckCircleRounded,
-  InfoOutlined,
-  RadioButtonUncheckedRounded,
-} from "@mui/icons-material";
+import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
 import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
+import { cssTransition } from "../../styles/motion";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -30,16 +27,20 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
         px: 0.5,
         borderRadius: 1,
         "&:hover": { bgcolor: "var(--app-palette-level1)" },
-        transition: "background-color 0.15s",
+        transition: cssTransition("background-color"),
       }}
     >
       {item.done ? (
-        <CheckCircleRounded
-          sx={{ color: "var(--app-palette-blue)", fontSize: 22 }}
+        <CircleCheck
+          size={22}
+          strokeWidth={1.9}
+          color="var(--app-palette-chrome)"
         />
       ) : (
-        <RadioButtonUncheckedRounded
-          sx={{ color: "text.disabled", fontSize: 22 }}
+        <Circle
+          size={22}
+          strokeWidth={1.9}
+          color="var(--app-palette-text-disabled)"
         />
       )}
       <Typography
@@ -54,9 +55,15 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
       {item.extra}
       <Box sx={{ flex: 1 }} />
       <Tooltip title={item.info} arrow>
-        <InfoOutlined
-          sx={{ fontSize: 16, color: "text.disabled", cursor: "help" }}
-        />
+        <Box
+          sx={{
+            display: "inline-flex",
+            color: "text.disabled",
+            cursor: "help",
+          }}
+        >
+          <Info size={16} strokeWidth={1.9} />
+        </Box>
       </Tooltip>
     </Stack>
   );
@@ -85,7 +92,7 @@ function AppIconBoxes({ iconPaths }: { iconPaths: (string | null)[] }) {
             alignItems: "center",
             justifyContent: "center",
             bgcolor: "level2",
-            border: path ? "1.5px solid var(--app-palette-blue)" : "none",
+            border: path ? "1.5px solid var(--app-palette-chrome)" : "none",
           }}
         >
           {path && <StorageImage path={path} size={36} />}
@@ -206,11 +213,22 @@ export function GettingStartedList() {
           </Typography>
           <Typography
             variant="caption"
+            component="button"
+            type="button"
             onClick={() => setDismissed(true)}
             sx={{
               color: "text.secondary",
               cursor: "pointer",
+              background: "none",
+              border: 0,
+              p: 0,
+              borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+                outlineOffset: 2,
+              },
             }}
           >
             <FormattedMessage defaultMessage="Skip" />
@@ -220,6 +238,7 @@ export function GettingStartedList() {
           variant="body2"
           sx={{
             color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
           <FormattedMessage
@@ -237,7 +256,7 @@ export function GettingStartedList() {
           bgcolor: "var(--app-palette-level2)",
           mb: 1,
           "& .MuiLinearProgress-bar": {
-            bgcolor: "var(--app-palette-blue)",
+            bgcolor: "var(--app-palette-chrome)",
             borderRadius: 3,
           },
         }}

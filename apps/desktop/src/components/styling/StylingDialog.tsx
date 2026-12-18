@@ -11,7 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { produceAppState, useAppStore } from "../../store";
 
@@ -22,6 +22,7 @@ const closeStylingDialog = () => {
 };
 
 export const StylingDialog = () => {
+  const intl = useIntl();
   const viewingToneId = useAppStore((state) => state.tones.viewingToneId);
   const tone = useAppStore((state) =>
     viewingToneId ? getRec(state.toneById, viewingToneId) : null,
@@ -70,7 +71,13 @@ export const StylingDialog = () => {
                 disableInteractive
                 title={<FormattedMessage defaultMessage="Edit style" />}
               >
-                <IconButton size="small" onClick={handleEdit}>
+                <IconButton
+                  size="small"
+                  aria-label={intl.formatMessage({
+                    defaultMessage: "Edit style",
+                  })}
+                  onClick={handleEdit}
+                >
                   <Edit fontSize="small" />
                 </IconButton>
               </Tooltip>

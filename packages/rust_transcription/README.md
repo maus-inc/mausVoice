@@ -1,8 +1,15 @@
 # rust_transcription
 
 Rust sidecar service for local speech transcription in mausVoice. It runs
-whisper.cpp GGML models (Whisper Tiny through Large v3) and ONNX Runtime models
-(NVIDIA Parakeet CTC/TDT 0.6B and Canary 1B).
+whisper.cpp GGML models (Whisper Tiny through Large v3), ONNX Runtime models
+(NVIDIA Parakeet CTC/TDT 0.6B and Canary 1B), and SenseVoice via sherpa-onnx.
+
+The desktop app starts this process on an ephemeral loopback port. Standalone
+defaults are `127.0.0.1:7771` (CPU) and `:7772` (GPU). Session "streaming" is
+chunked Float32 upload plus in-memory buffering; inference runs at **finalize**,
+not per chunk. Idle sessions expire after ~10 minutes.
+
+See [Rust transcription sidecar](https://maus-inc.github.io/mausVoice/docs/development/transcription-sidecar/).
 
 It exposes one REST interface for both CPU and GPU binaries:
 
@@ -21,6 +28,7 @@ Supported models:
 
 - Whisper (whisper.cpp / GGML): `tiny`, `base`, `small`, `medium`, `large`, `turbo`
 - NVIDIA ONNX: `parakeet-ctc-0.6b`, `parakeet-tdt-0.6b`, `canary-1b`
+- sherpa-onnx: `sense-voice` (aliases `sensevoice`, `sense_voice`)
 
 ## Build
 
@@ -31,6 +39,20 @@ cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --b
 cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --bin rust-transcription-gpu --features gpu,gpu-metal   # macOS
 cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --bin rust-transcription-gpu --features gpu,gpu-vulkan  # Linux/Windows
 ```
+
+### CPU baseline for shipped builds
+
+CI and release builds pass `packages/rust_transcription/cmake/{linux,macos,windows}-ci-toolchain.cmake`
+to CMake. Those files pin ggml to an AVX baseline. `GGML_NATIVE=OFF` alone is not portable: ggml
+then enables AVX2, BMI2, FMA and F16C, MSVC compiles ggml with `/arch:AVX2`, and this static build
+has no runtime dispatch between instruction-set variants. A binary built that way dies with an
+illegal instruction on every CPU older than Intel Haswell or AMD Excavator, which covers machines
+sold from 2011 through 2013. `src/cpu_requirements.rs` checks for AVX before the sidecar binds its
+socket, so a CPU below the baseline produces one explicit startup error instead of a process that
+disappears mid-request. A host without AVX can still run a sidecar that was compiled for it, which is
+what a local build on that host produces, because local builds leave ggml on the native defaults.
+That pairing needs `RUST_TRANSCRIPTION_ALLOW_UNSUPPORTED_CPU=1`, since the startup check cannot tell
+the two builds apart. Hosts with AVX need nothing set.
 
 ## Run
 

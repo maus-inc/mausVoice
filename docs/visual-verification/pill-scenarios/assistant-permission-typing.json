@@ -1,0 +1,155 @@
+{
+  "name": "pill-assistant-permission-typing",
+  "description": "A tool permission prompt, its resolution, and the panel switching from voice to typed input.",
+  "screen": {
+    "width": 640,
+    "height": 420
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Answer in progress, permission requested",
+      "label": "01-permission",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "window_size",
+          "size": "assistant_expanded"
+        },
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": false,
+          "conversation_id": "conv_perm",
+          "user_prompt": "Set a reminder to review the release notes at 4pm",
+          "messages": [
+            {
+              "id": "m1",
+              "content": "I can add that to your calendar.",
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": null,
+          "permissions": [
+            {
+              "id": "perm_1",
+              "tool_name": "calendar_write",
+              "description": "Add event to calendar",
+              "reason": "Schedule the release notes reminder"
+            }
+          ]
+        }
+      ],
+      "holdMs": 2400
+    },
+    {
+      "caption": "Permission granted, tool result lands",
+      "label": "02-granted",
+      "send": [
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": false,
+          "conversation_id": "conv_perm",
+          "user_prompt": "Set a reminder to review the release notes at 4pm",
+          "messages": [
+            {
+              "id": "m1",
+              "content": "I can add that to your calendar.",
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            },
+            {
+              "id": "m2",
+              "content": null,
+              "is_error": false,
+              "is_tool_result": true,
+              "tool_name": "calendar_write",
+              "tool_description": "Add event to calendar",
+              "reason": "Schedule the release notes reminder"
+            },
+            {
+              "id": "m3",
+              "content": "Added **Review release notes** for today at 4:00pm.",
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": null,
+          "permissions": []
+        }
+      ],
+      "holdMs": 1500
+    },
+    {
+      "caption": "Switched to typed input",
+      "label": "03-typing",
+      "send": [
+        {
+          "type": "window_size",
+          "size": "assistant_typing"
+        },
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "type",
+          "compact": false,
+          "conversation_id": "conv_perm",
+          "user_prompt": "Set a reminder to review the release notes at 4pm",
+          "messages": [
+            {
+              "id": "m3",
+              "content": "Added **Review release notes** for today at 4:00pm.",
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": null,
+          "permissions": []
+        }
+      ],
+      "holdMs": 2200
+    },
+    {
+      "caption": "Panel dismissed back to the dictation pill",
+      "label": "04-dismissed",
+      "send": [
+        {
+          "type": "window_size",
+          "size": "dictation"
+        },
+        {
+          "type": "assistant_state",
+          "active": false,
+          "input_mode": "voice",
+          "compact": true,
+          "conversation_id": null,
+          "user_prompt": null,
+          "messages": [],
+          "streaming": null,
+          "permissions": []
+        }
+      ],
+      "holdMs": 1100
+    }
+  ]
+}

@@ -1,6 +1,9 @@
-import { Box, CircularProgress } from "@mui/material";
+import { Box } from "@mui/material";
+import { useIntl } from "react-intl";
+import { DotMatrixLoader } from "../common/DotMatrixLoader";
 
 export const LoadingApp = () => {
+  const intl = useIntl();
   return (
     <Box
       sx={{
@@ -11,7 +14,11 @@ export const LoadingApp = () => {
         alignItems: "center",
       }}
     >
-      <CircularProgress />
+      <DotMatrixLoader
+        size={32}
+        dotSize={4}
+        aria-label={intl.formatMessage({ defaultMessage: "Loading mausVoice" })}
+      />
     </Box>
   );
 };

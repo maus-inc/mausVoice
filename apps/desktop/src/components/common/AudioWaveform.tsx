@@ -1,7 +1,8 @@
-import { Box } from "@mui/material";
+import { Box, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import type { CSSProperties } from "react";
 import { useEffect, useRef } from "react";
+import { reducedMotionQuery } from "../../styles/motion";
 
 const TAU = Math.PI * 2;
 const LEVEL_SMOOTHING = 0.18;
@@ -32,6 +33,12 @@ type AnimationState = {
   currentLevel: number;
   targetLevel: number;
 };
+
+const computeWavePhaseAdvance = (
+  level: number,
+  prefersReducedMotion: boolean,
+): number =>
+  prefersReducedMotion ? 0 : WAVE_BASE_PHASE_STEP + WAVE_PHASE_GAIN * level;
 
 const createWavePath = (
   width: number,
@@ -80,6 +87,7 @@ export const AudioWaveform = ({
   baselineOffset = 0,
 }: AudioWaveformProps) => {
   const theme = useTheme();
+  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
   const resolvedColor = strokeColor ?? theme.vars?.palette.primary.main;
   const waveRefs = useRef<(SVGPathElement | null)[]>([]);
   const animationFrameRef = useRef<number | null>(null);
@@ -88,10 +96,11 @@ export const AudioWaveform = ({
     currentLevel: 0,
     targetLevel: 0,
   });
-  const phaseStateRef = useRef({ active, processing });
+  const phaseStateRef = useRef({ active, processing, prefersReducedMotion });
 
   phaseStateRef.current.active = active;
   phaseStateRef.current.processing = processing;
+  phaseStateRef.current.prefersReducedMotion = prefersReducedMotion;
   waveRefs.current.length = WAVE_CONFIG.length;
 
   useEffect(() => {
@@ -187,7 +196,10 @@ export const AudioWaveform = ({
         phaseState.processing && !phaseState.active ? PROCESSING_BASE_LEVEL : 0;
       const level = Math.max(baseLevel, state.currentLevel);
 
-      const advance = WAVE_BASE_PHASE_STEP + WAVE_PHASE_GAIN * level;
+      const advance = computeWavePhaseAdvance(
+        level,
+        phaseState.prefersReducedMotion,
+      );
       state.phase = (state.phase + advance) % TAU;
 
       const baseline = height / 2 + baselineOffset;

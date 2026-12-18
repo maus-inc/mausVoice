@@ -1,80 +1,142 @@
-import AddRoundedIcon from "@mui/icons-material/AddRounded";
-import { Button } from "@mui/material";
+import { Plus } from "lucide-react";
+import { Box, Button, Stack } from "@mui/material";
 import { Term } from "@maus-inc/types";
 import dayjs from "dayjs";
 import { useCallback, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadDictionary } from "../../actions/dictionary.actions";
 import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
-import { getTermRepo } from "../../repos";
-import { produceAppState, useAppStore } from "../../store";
+import type { DictionaryState } from "../../state/dictionary.state";
+import { getAppState, produceAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
+import { withLocalDataWrite } from "../../utils/local-data-write-gate";
+import { createDictionaryTerm } from "../../utils/term-mutation-queue";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AddTermDialog } from "./AddTermDialog";
 import { DictionaryRow } from "./DictionaryRow";
 
-export default function DictionaryPage() {
-  const termIds = useAppStore((state) => state.dictionary.termIds);
-  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+const DICTIONARY_SKELETON_WIDTHS = [
+  ["42%", "36%"],
+  ["34%", "48%"],
+  ["46%", "30%"],
+] as const;
 
-  useAsyncEffect(async () => {
+const DictionaryListSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Box
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="dictionary-list-skeleton"
+    >
+      {DICTIONARY_SKELETON_WIDTHS.map(([sourceWidth, destWidth]) => (
+        <Stack
+          key={`${sourceWidth}-${destWidth}`}
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "center", py: 1.5 }}
+        >
+          <Box sx={{ ...barSx, width: sourceWidth, height: 18 }} />
+          <Box sx={{ ...barSx, width: destWidth, height: 18 }} />
+        </Stack>
+      ))}
+    </Box>
+  );
+};
+
+const isInitialDictionaryLoading = (
+  count: number,
+  status: DictionaryState["status"],
+): boolean => count === 0 && (status === "idle" || status === "loading");
+
+const retryDictionaryLoad = async () => {
+  try {
     await loadDictionary();
-  }, []);
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
 
-  const addTerm = useCallback(
-    async (
-      sourceValue: string,
-      destinationValue: string,
-      replacement: boolean,
-    ) => {
-      const newTerm: Term = {
-        id: createId(),
-        createdAt: dayjs().toISOString(),
-        sourceValue,
-        destinationValue,
-        isReplacement: replacement,
-      };
+// Module scope so the nested save callbacks stay shallow enough to read; the
+// term itself carries no component state.
+const addTerm = async (
+  sourceValue: string,
+  destinationValue: string,
+  replacement: boolean,
+): Promise<void> => {
+  const newTerm: Term = {
+    id: createId(),
+    createdAt: dayjs().toISOString(),
+    sourceValue,
+    destinationValue,
+    isReplacement: replacement,
+  };
 
+  try {
+    await withLocalDataWrite(async (lease) => {
       produceAppState((draft) => {
         draft.termById[newTerm.id] = newTerm;
         draft.dictionary.termIds = [newTerm.id, ...draft.dictionary.termIds];
-      });
+      }, lease);
 
-      try {
-        const created = await getTermRepo().createTerm(newTerm);
-        produceAppState((draft) => {
-          draft.termById[created.id] = created;
-        });
-        setLocalStorageValue("mausvoice:checklist-dictionary", true);
-      } catch (error) {
-        produceAppState((draft) => {
-          delete draft.termById[newTerm.id];
-          draft.dictionary.termIds = draft.dictionary.termIds.filter(
-            (termId) => termId !== newTerm.id,
-          );
-        });
-        showErrorSnackbar(error);
-      }
-    },
-    [],
-  );
+      await createDictionaryTerm(
+        newTerm,
+        (created) => {
+          if (getAppState().termById[newTerm.id] === newTerm) {
+            produceAppState((draft) => {
+              draft.termById[created.id] = created;
+            }, lease);
+          }
+          setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+        },
+        (error) => {
+          produceAppState((draft) => {
+            delete draft.termById[newTerm.id];
+            draft.dictionary.termIds = draft.dictionary.termIds.filter(
+              (termId) => termId !== newTerm.id,
+            );
+          }, lease);
+          showErrorSnackbar(error);
+        },
+        lease,
+      );
+    });
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
 
-  const handleAddGlossaryTerms = useCallback(
-    async (terms: string[]) => {
-      for (const term of terms) {
-        await addTerm(term, "", false);
-      }
-    },
-    [addTerm],
-  );
+export default function DictionaryPage() {
+  const intl = useIntl();
+  const termIds = useAppStore((state) => state.dictionary.termIds);
+  const dictionaryStatus = useAppStore((state) => state.dictionary.status);
+  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+
+  useAsyncEffect(async () => {
+    await retryDictionaryLoad();
+  }, []);
+
+  const handleAddGlossaryTerms = useCallback(async (terms: string[]) => {
+    for (const term of terms) {
+      await addTerm(term, "", false);
+    }
+  }, []);
 
   const handleAddReplacement = useCallback(
     async (source: string, destination: string) => {
       await addTerm(source, destination, true);
     },
-    [addTerm],
+    [],
+  );
+
+  const isInitialLoading = isInitialDictionaryLoading(
+    termIds.length,
+    dictionaryStatus,
   );
 
   return (
@@ -82,16 +144,33 @@ export default function DictionaryPage() {
       <ScrollListPage
         title={<FormattedMessage defaultMessage="Dictionary" />}
         subtitle={
-          <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. If you see certain words being missed frequently, you can define a replacement rule here to fix the spelling automatically." />
+          <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. Add glossary terms to bias recognition toward the names and words you use, or define a replacement rule to fix the spelling automatically." />
         }
         action={
           <Button
+            data-dictionary-add
             variant="text"
-            startIcon={<AddRoundedIcon />}
+            startIcon={<Plus size={16} strokeWidth={2} />}
             onClick={() => setIsAddDialogOpen(true)}
           >
             <FormattedMessage defaultMessage="Add" />
           </Button>
+        }
+        loading={isInitialLoading}
+        loadingState={
+          <DictionaryListSkeleton
+            label={intl.formatMessage({ defaultMessage: "Loading dictionary" })}
+          />
+        }
+        emptyState={
+          dictionaryStatus === "error" ? (
+            <ListLoadErrorState
+              title={
+                <FormattedMessage defaultMessage="Couldn't load your dictionary." />
+              }
+              onRetry={() => void retryDictionaryLoad()}
+            />
+          ) : undefined
         }
         items={termIds}
         computeItemKey={(id) => id}

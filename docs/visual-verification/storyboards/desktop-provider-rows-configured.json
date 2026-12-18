@@ -1,0 +1,64 @@
+{
+  "name": "desktop-provider-rows-configured",
+  "description": "The two AI and models rows on a machine that has provider keys saved, rendered through the settings verification harness (the real SettingsLayout and the real page, with seeded keys). It shows the transcription row naming its own provider and key, the post-processing row naming a different one, and the transcription row opening the dialog that lists every provider instead of one provider's key form.",
+  "url": "http://127.0.0.1:1420/dashboard/settings/ai-models?previewPopup=hidden",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1200,
+  "tailMs": 700,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "rows-configured"
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "subtitle",
+      "text": "Each row names its own provider and saved key"
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "screenshot",
+      "label": "rows-configured"
+    },
+    {
+      "action": "subtitle",
+      "text": "The transcription row opens the provider list"
+    },
+    {
+      "action": "move",
+      "selector": "#setting-ai_transcription",
+      "ms": 500
+    },
+    {
+      "action": "click",
+      "selector": "#setting-ai_transcription",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1300
+    },
+    {
+      "action": "screenshot",
+      "label": "transcription-dialog"
+    },
+    {
+      "action": "subtitle",
+      "text": "Every provider is there, not one key form"
+    },
+    {
+      "action": "wait",
+      "ms": 1100
+    }
+  ]
+}

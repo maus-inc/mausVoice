@@ -1,0 +1,168 @@
+{
+  "name": "pill-assistant-conversation",
+  "description": "Assistant panel from compact to a full answer: a voice turn, reasoning, a tool call and its response.",
+  "screen": {
+    "width": 640,
+    "height": 420
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Compact panel, nothing asked yet",
+      "label": "01-compact",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "window_size",
+          "size": "assistant_compact"
+        },
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": true,
+          "conversation_id": "conv_demo",
+          "user_prompt": null,
+          "messages": [],
+          "streaming": null,
+          "permissions": []
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Voice turn, panel still compact",
+      "label": "02-voice-turn",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "levelsMs": 1500
+    },
+    {
+      "caption": "Transcribing the question",
+      "label": "03-transcribing",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 1100
+    },
+    {
+      "caption": "Expanded, reasoning before answering",
+      "label": "04-reasoning",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "idle"
+        },
+        {
+          "type": "window_size",
+          "size": "assistant_expanded"
+        },
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": false,
+          "conversation_id": "conv_demo",
+          "user_prompt": "Compare layer-shell against a plain X11 overlay window",
+          "messages": [
+            {
+              "id": "m1",
+              "content": null,
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": {
+            "message_id": "m1",
+            "tool_calls": [],
+            "reasoning": "The answer depends on whether the compositor reserves space for the surface.",
+            "is_streaming": true
+          },
+          "permissions": []
+        }
+      ],
+      "holdMs": 1600
+    },
+    {
+      "caption": "Calling a tool mid-answer",
+      "label": "05-tool-call",
+      "send": [
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": false,
+          "conversation_id": "conv_demo",
+          "user_prompt": "Compare layer-shell against a plain X11 overlay window",
+          "messages": [
+            {
+              "id": "m1",
+              "content": null,
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": {
+            "message_id": "m1",
+            "tool_calls": [
+              {
+                "id": "tc1",
+                "name": "read_docs",
+                "done": false
+              }
+            ],
+            "reasoning": "The answer depends on whether the compositor reserves space for the surface.",
+            "is_streaming": true
+          },
+          "permissions": []
+        }
+      ],
+      "holdMs": 1200
+    },
+    {
+      "caption": "Streamed answer with inline code",
+      "label": "06-answer",
+      "send": [
+        {
+          "type": "assistant_state",
+          "active": true,
+          "input_mode": "voice",
+          "compact": false,
+          "conversation_id": "conv_demo",
+          "user_prompt": "Compare layer-shell against a plain X11 overlay window",
+          "messages": [
+            {
+              "id": "m1",
+              "content": "Layer-shell asks the compositor for a panel role: space is reserved, the surface stays above normal windows and focus stealing is off the table.\n\nA plain X11 overlay instead sets `override_redirect`, claims `_NET_WM_WINDOW_TYPE_UTILITY` and repositions itself on every frame.",
+              "is_error": false,
+              "is_tool_result": false,
+              "tool_name": null,
+              "tool_description": null,
+              "reason": null
+            }
+          ],
+          "streaming": null,
+          "permissions": []
+        }
+      ],
+      "holdMs": 2200
+    }
+  ]
+}

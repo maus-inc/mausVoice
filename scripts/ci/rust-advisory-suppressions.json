@@ -1,0 +1,26 @@
+{
+  "description": "Reviewed exceptions to the Rust advisory scan in scripts/ci/check-rust-advisories.mjs. Each entry names the advisory, the package, the exact version it covers, why it does not reach shipped code, and the date it expires. An upgrade that leaves the entry matching nothing fails the scan, an expired entry fails it too, and an entry without a version fails it, so a suppression cannot outlive the crate it was written for. Empty is the correct state: a dependency that can be upgraded should be, and this file is for the case where it cannot.",
+  "suppressions": [
+    {
+      "id": "RUSTSEC-2026-0620",
+      "package": "curve25519-dalek",
+      "version": "4.1.3",
+      "reason": "The shipped desktop build uses the stable Rust 1.88.0 toolchain, so the nightly-only AVX-512 backend cannot be selected at runtime. The Cargo feature list alone does not prove that. Revisit if the build moves to nightly, the toolchain pin changes, or age accepts curve25519-dalek 5.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "RUSTSEC-2026-0374",
+      "package": "basic-toml",
+      "version": "0.1.10",
+      "reason": "Unmaintained build-time crate reached through i18n-config in age's i18n-embed-fl proc macro. It is not linked into the shipped binary, and age 0.13 still depends on i18n-embed-fl 0.10.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "RUSTSEC-2026-0173",
+      "package": "proc-macro-error2",
+      "version": "2.0.1",
+      "reason": "Unmaintained build-time crate reached through i18n-embed-fl in age. It expands macros at compile time and is not linked into the shipped binary.",
+      "expires": "2027-03-31"
+    }
+  ]
+}

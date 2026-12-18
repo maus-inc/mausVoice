@@ -1,4 +1,4 @@
-import { Check, MoreVert } from "@mui/icons-material";
+import { Check, EllipsisVertical } from "lucide-react";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import { useCallback } from "react";
@@ -9,7 +9,7 @@ import {
 } from "../../actions/app-target.actions";
 import { useAppStore } from "../../store";
 import { isMacOS } from "../../utils/env.utils";
-import { getGenerativePrefs } from "../../utils/user.utils";
+import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { ListTile } from "../common/ListTile";
 import {
   MenuPopoverBuilder,
@@ -17,7 +17,6 @@ import {
 } from "../common/MenuPopover";
 import { StorageImage } from "../common/StorageImage";
 import { ToneSelect } from "../tones/ToneSelect";
-import { PostProcessingDisabledTooltip } from "./PostProcessingDisabledTooltip";
 
 export type AppStylingRowProps = {
   id: string;
@@ -26,9 +25,7 @@ export type AppStylingRowProps = {
 export const AppStylingRow = ({ id }: AppStylingRowProps) => {
   const intl = useIntl();
   const target = useAppStore((state) => getRec(state.appTargetById, id));
-  const isPostProcessingDisabled = useAppStore(
-    (state) => getGenerativePrefs(state).mode === "none",
-  );
+  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   const handleToneChange = useCallback(
     (toneId: string | null) => {
@@ -61,6 +58,7 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
 
   const pasteKeybindMenuItems: MenuPopoverItem[] = [
     {
+      id: "paste-keybind-help",
       kind: "genericItem",
       builder: () => (
         <Box sx={{ px: 2, py: 1.5, maxWidth: 280 }}>
@@ -78,29 +76,41 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         </Box>
       ),
     },
-    { kind: "divider" },
+    { id: "paste-keybind-options", kind: "divider" },
     {
+      id: "shift+insert",
       kind: "listItem",
       title: <FormattedMessage defaultMessage="Default (Shift+Insert)" />,
-      trailing: pasteKeybindValue === "shift+insert" ? <Check /> : undefined,
+      trailing:
+        pasteKeybindValue === "shift+insert" ? (
+          <Check size={16} strokeWidth={1.9} />
+        ) : undefined,
       onClick: ({ close }) => {
         handlePasteKeybindChange("shift+insert");
         close();
       },
     },
     {
+      id: "ctrl+v",
       kind: "listItem",
       title: <FormattedMessage defaultMessage="Ctrl+V" />,
-      trailing: pasteKeybindValue === "ctrl+v" ? <Check /> : undefined,
+      trailing:
+        pasteKeybindValue === "ctrl+v" ? (
+          <Check size={16} strokeWidth={1.9} />
+        ) : undefined,
       onClick: ({ close }) => {
         handlePasteKeybindChange("ctrl+v");
         close();
       },
     },
     {
+      id: "ctrl+shift+v",
       kind: "listItem",
       title: <FormattedMessage defaultMessage="Terminal (Ctrl+Shift+V)" />,
-      trailing: pasteKeybindValue === "ctrl+shift+v" ? <Check /> : undefined,
+      trailing:
+        pasteKeybindValue === "ctrl+shift+v" ? (
+          <Check size={16} strokeWidth={1.9} />
+        ) : undefined,
       onClick: ({ close }) => {
         handlePasteKeybindChange("ctrl+shift+v");
         close();
@@ -141,26 +151,35 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         alignItems: "center",
       }}
     >
-      <PostProcessingDisabledTooltip disabled={isPostProcessingDisabled}>
-        <ToneSelect
-          value={toneValue}
-          onToneChange={handleToneChange}
-          addToneTargetId={target?.id ?? null}
-          disabled={!target || isPostProcessingDisabled}
-          formControlSx={{ minWidth: 140 }}
-        />
-      </PostProcessingDisabledTooltip>
+      <ToneSelect
+        value={toneValue}
+        onToneChange={handleToneChange}
+        addToneTargetId={target?.id ?? null}
+        disabled={!target}
+        postProcessingOff={postProcessingOff}
+        formControlSx={{ minWidth: 140 }}
+      />
       {!isMacOS() && (
         <MenuPopoverBuilder items={pasteKeybindMenuItems}>
-          {({ ref, open }) => (
+          {({ ref, open, isOpen }) => (
             <IconButton
               ref={ref}
+              aria-label={intl.formatMessage(
+                { defaultMessage: "More options for {title}" },
+                {
+                  title:
+                    target?.name?.trim() ||
+                    intl.formatMessage({ defaultMessage: "Paste Keybind" }),
+                },
+              )}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
               onClick={open}
               disabled={!target}
               size="small"
               sx={{ width: 32, height: 32, p: 0 }}
             >
-              <MoreVert fontSize="small" />
+              <EllipsisVertical size={16} strokeWidth={1.9} />
             </IconButton>
           )}
         </MenuPopoverBuilder>

@@ -1,6 +1,7 @@
 {
   "name": "@maus-inc/voice-ai",
   "version": "0.3.25",
+  "type": "module",
   "description": "Shared Groq voice transcription helpers",
   "repository": {
     "type": "git",
@@ -9,6 +10,14 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
@@ -21,20 +30,30 @@
   ],
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
-    "@google/genai": "^1.52.0",
+    "@gladiaio/sdk": "1.1.0",
     "@maus-inc/types": "workspace:*",
     "@maus-inc/utilities": "workspace:*",
+    "eventemitter3": "5.0.4",
     "groq-sdk": "^0.37.0",
     "microsoft-cognitiveservices-speech-sdk": "^1.51.0",
     "openai": "^4.104.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@maus-inc/typescript-config": "workspace:*",
+    "@types/ws": "^8.18.1",
     "typescript": "5.9.3",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.2"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "default": "./dist/index.js"
+      }
+    }
   }
 }

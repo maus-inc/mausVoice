@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AppTarget, Nullable } from "@maus-inc/types";
+import { AppTarget, Nullable, StylingMode } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppTargetRepo, getStorageRepo } from "../repos";
 import { AppTargetUpsertParams } from "../repos/app-target.repo";
 import { getAppState, produceAppState } from "../store";
+import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
 import { normalizeAppTargetId } from "../utils/apptarget.utils";
+import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
 import { getLogger } from "../utils/log.utils";
 import { buildAppIconPath, decodeBase64Icon } from "../utils/storage.utils";
@@ -14,56 +16,261 @@ import {
   getManuallySelectedToneId,
 } from "../utils/tone.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
+import {
+  type LocalDataWriteLease,
+  beginLocalDataWrite,
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
+  withLocalDataWrite,
+} from "../utils/local-data-write-gate";
 import { showErrorSnackbar } from "./app.actions";
 import { setSelectedToneId } from "./user.actions";
 
-export const loadAppTargets = async (): Promise<void> => {
-  const targets = await getAppTargetRepo().listAppTargets();
+// Reads and whole-row mutations share a queue so a late refresh cannot restore
+// a snapshot taken before a save. This is scoped to this renderer only.
+const appTargetWrites = createMutationQueue();
+const targetsNeedingReconciliation = new Set<string>();
 
-  produceAppState((draft) => {
-    registerAppTargets(draft, targets);
+export const loadAppTargets = (): Promise<void> => {
+  const generation = getLocalDataClearGeneration();
+  const isClearStillSame = () =>
+    !isLocalDataClearRequested() &&
+    generation === getLocalDataClearGeneration();
+
+  return appTargetWrites.enqueue(async () => {
+    if (!isClearStillSame()) return;
+    if (getAppState().tones.appTargetsStatus !== "success") {
+      produceAppState((draft) => {
+        draft.tones.appTargetsStatus = "loading";
+      });
+    }
+    try {
+      const targets = await getAppTargetRepo().listAppTargets();
+      if (!isClearStillSame()) return;
+      produceAppState((draft) => {
+        registerAppTargets(draft, targets);
+        for (const id of targetsNeedingReconciliation) {
+          if (!targets.some((target) => target.id === id))
+            delete draft.appTargetById[id];
+        }
+        draft.tones.appTargetsStatus = "success";
+      });
+      targetsNeedingReconciliation.clear();
+    } catch (error) {
+      if (
+        isClearStillSame() &&
+        getAppState().tones.appTargetsStatus !== "success"
+      ) {
+        produceAppState((draft) => {
+          draft.tones.appTargetsStatus = "error";
+        });
+      }
+      throw error;
+    }
   });
 };
 
-export const upsertAppTarget = async (
-  params: AppTargetUpsertParams,
-): Promise<AppTarget> => {
-  const target = await getAppTargetRepo().upsertAppTarget(params);
+// Hold the local-data lease while waiting in the queue as well as while writing.
+// Read the target inside the queue so changes to different fields compose.
+const enqueueAppTargetWrite = <T>(
+  task: (lease: LocalDataWriteLease) => Promise<T>,
+  lease?: LocalDataWriteLease,
+): Promise<T> =>
+  withLocalDataWrite(
+    (writeLease) => appTargetWrites.enqueue(() => task(writeLease)),
+    lease,
+  );
 
+const reconcileAppTarget = async (id: string, lease: LocalDataWriteLease) => {
+  if (!targetsNeedingReconciliation.has(id)) return;
+  const targets = await getAppTargetRepo().listAppTargets();
+  const target = targets.find((item) => item.id === id);
   produceAppState((draft) => {
-    registerAppTargets(draft, [target]);
-  });
+    if (target) registerAppTargets(draft, [target]);
+    else delete draft.appTargetById[id];
+  }, lease);
+  targetsNeedingReconciliation.delete(id);
+};
 
-  return target;
+const persistAppTarget = async (
+  params: AppTargetUpsertParams,
+  lease: LocalDataWriteLease,
+): Promise<AppTarget> => {
+  try {
+    const target = await getAppTargetRepo().upsertAppTarget(params, lease);
+    produceAppState((draft) => {
+      registerAppTargets(draft, [target]);
+    }, lease);
+    return target;
+  } catch (error) {
+    // A failed IPC response does not prove the whole-row upsert did not commit.
+    // The next mutation must re-read or fail rather than overwrite unknown data.
+    targetsNeedingReconciliation.add(params.id);
+    try {
+      await reconcileAppTarget(params.id, lease);
+    } catch (recoveryError) {
+      getLogger().error(
+        `Failed to reload app target after save: ${recoveryError}`,
+      );
+    }
+    throw error;
+  }
+};
+
+type AppTargetChanges = Partial<
+  Pick<
+    AppTargetUpsertParams,
+    "toneId" | "pasteKeybind" | "insertionMethod" | "typingSpeedMs"
+  >
+>;
+
+type AppTargetWriteOptions = {
+  /** Skip the write when the row already holds this value. */
+  skipWhenUnchanged?: keyof AppTargetChanges;
+  /**
+   * Asked inside the queued write, after the reconcile and before the persist.
+   *
+   * A deferred write belongs to the take that asked for it. If that take is
+   * cancelled while the write waits its turn, the row it would store is the
+   * choice of a recording nobody wants, and the app may already hold the choice
+   * of the recording that started after it.
+   */
+  isCancelled?: () => boolean;
+};
+
+/**
+ * Whether the row already holds the value this write would store.
+ *
+ * Compared at the write, not at the request: see `skipWhenUnchanged`.
+ */
+const alreadyHolds = (
+  existing: AppTarget,
+  changes: AppTargetChanges,
+  field: keyof AppTargetChanges,
+): boolean => (existing[field] ?? null) === (changes[field] ?? null);
+
+/**
+ * The row as the upsert takes it, with this change applied.
+ *
+ * The binding defaults are why this is destructuring rather than six `?? null`
+ * expressions: the command wants null for an absent value, and a default says
+ * that once, where the fields are named, instead of leaving six copies of the
+ * same fallback in the row write's path.
+ */
+const toUpsertRow = (
+  {
+    id,
+    name,
+    toneId = null,
+    iconPath = null,
+    pasteKeybind = null,
+    insertionMethod = null,
+    typingSpeedMs = null,
+  }: AppTarget,
+  changes: AppTargetChanges,
+): AppTargetUpsertParams => ({
+  id,
+  name,
+  toneId,
+  iconPath,
+  pasteKeybind,
+  insertionMethod,
+  typingSpeedMs,
+  ...changes,
+});
+
+/**
+ * Apply one change to an app target row, inside the write queue.
+ *
+ * Named rather than inlined so the queue call site says only what it does --
+ * enqueue this write -- and this function says what the write is: reconcile
+ * against the store, refuse an unregistered app, skip a value the row already
+ * holds, otherwise persist the row with the change applied.
+ */
+const writeAppTargetRow = async (
+  id: string,
+  changes: AppTargetChanges,
+  { skipWhenUnchanged, isCancelled }: AppTargetWriteOptions,
+  lease: LocalDataWriteLease,
+): Promise<boolean> => {
+  await reconcileAppTarget(id, lease);
+  if (isCancelled?.()) return false;
+  const existing = getRec(getAppState().appTargetById, id);
+  if (!existing) {
+    showErrorSnackbar(
+      getIntl().formatMessage({
+        defaultMessage: "This app is not registered.",
+      }),
+    );
+    return false;
+  }
+  if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
+    return false;
+  }
+  await persistAppTarget(toUpsertRow(existing, changes), lease);
+  return true;
+};
+
+/**
+ * Queue one change to an app target row.
+ *
+ * `skipWhenUnchanged` is answered in `writeAppTargetRow`, against the row as it
+ * stands when the queued write runs, not against whatever the caller read when
+ * it asked. Two takes can save the same app's style out of order: the later one
+ * compares against the row the earlier one has just written, not against the
+ * snapshot it took at its own stop, which is why this cannot live at the call
+ * site. The same reason applies to `isCancelled`.
+ */
+const updateAppTarget = (
+  id: string,
+  changes: AppTargetChanges,
+  options: AppTargetWriteOptions = {},
+): Promise<boolean> =>
+  enqueueAppTargetWrite((lease) =>
+    writeAppTargetRow(id, changes, options, lease),
+  );
+
+const showAppTargetSaveError = () => {
+  showErrorSnackbar(
+    getIntl().formatMessage({
+      defaultMessage: "Could not save app settings. Please try again.",
+    }),
+  );
 };
 
 export const setAppTargetTone = async (
   id: string,
   toneId: string | null,
-): Promise<void> => {
-  const existing = getAppState().appTargetById[id];
-  if (!existing) {
-    showErrorSnackbar("App target is not registered.");
-    return;
-  }
-
+): Promise<boolean> => {
   try {
-    await upsertAppTarget({
-      id,
-      name: existing.name,
-      toneId,
-      iconPath: existing.iconPath ?? null,
-      pasteKeybind: existing.pasteKeybind ?? null,
-      insertionMethod: existing.insertionMethod ?? null,
-      typingSpeedMs: existing.typingSpeedMs ?? null,
-    });
+    return await updateAppTarget(id, { toneId });
   } catch (error) {
     console.error("Failed to update app target tone", error);
-    showErrorSnackbar(
-      error instanceof Error
-        ? error.message
-        : "Failed to update app target tone.",
+    showAppTargetSaveError();
+    return false;
+  }
+};
+
+/**
+ * Write a tone only if the row does not already hold it.
+ *
+ * The check is made inside the queued write, against the row as it stands then.
+ */
+const setAppTargetToneIfChanged = async (
+  id: string,
+  toneId: string | null,
+  isCancelled?: () => boolean,
+): Promise<boolean> => {
+  try {
+    return await updateAppTarget(
+      id,
+      { toneId },
+      { skipWhenUnchanged: "toneId", isCancelled },
     );
+  } catch (error) {
+    console.error("Failed to update app target tone", error);
+    showAppTargetSaveError();
+    return false;
   }
 };
 
@@ -71,29 +278,11 @@ export const setAppTargetPasteKeybind = async (
   id: string,
   pasteKeybind: string | null,
 ): Promise<void> => {
-  const existing = getAppState().appTargetById[id];
-  if (!existing) {
-    showErrorSnackbar("App target is not registered.");
-    return;
-  }
-
   try {
-    await upsertAppTarget({
-      id,
-      name: existing.name,
-      toneId: existing.toneId ?? null,
-      iconPath: existing.iconPath ?? null,
-      pasteKeybind,
-      insertionMethod: existing.insertionMethod ?? null,
-      typingSpeedMs: existing.typingSpeedMs ?? null,
-    });
+    await updateAppTarget(id, { pasteKeybind });
   } catch (error) {
     console.error("Failed to update app target paste keybind", error);
-    showErrorSnackbar(
-      error instanceof Error
-        ? error.message
-        : "Failed to update app target paste keybind.",
-    );
+    showAppTargetSaveError();
   }
 };
 
@@ -101,65 +290,113 @@ export const setAppTargetInsertionMethod = async (
   id: string,
   insertionMethod: string | null,
 ): Promise<void> => {
-  const existing = getAppState().appTargetById[id];
-  if (!existing) {
-    showErrorSnackbar("App target is not registered.");
-    return;
-  }
-
   try {
-    await upsertAppTarget({
-      id,
-      name: existing.name,
-      toneId: existing.toneId ?? null,
-      iconPath: existing.iconPath ?? null,
-      pasteKeybind: existing.pasteKeybind ?? null,
-      insertionMethod,
-      typingSpeedMs: existing.typingSpeedMs ?? null,
-    });
+    await updateAppTarget(id, { insertionMethod });
   } catch (error) {
     console.error("Failed to update app target insertion method", error);
-    showErrorSnackbar(
-      error instanceof Error
-        ? error.message
-        : "Failed to update app target insertion method.",
-    );
+    showAppTargetSaveError();
   }
 };
 
 export const setAppTargetTypingSpeed = async (
   id: string,
   typingSpeedMs: number | null,
-): Promise<void> => {
-  const existing = getAppState().appTargetById[id];
-  if (!existing) {
-    showErrorSnackbar("App target is not registered.");
-    return;
-  }
-
+): Promise<boolean> => {
   try {
-    await upsertAppTarget({
-      id,
-      name: existing.name,
-      toneId: existing.toneId ?? null,
-      iconPath: existing.iconPath ?? null,
-      pasteKeybind: existing.pasteKeybind ?? null,
-      insertionMethod: existing.insertionMethod ?? null,
-      typingSpeedMs,
-    });
+    return await updateAppTarget(id, { typingSpeedMs });
   } catch (error) {
     console.error("Failed to update app target typing speed", error);
-    showErrorSnackbar(
-      error instanceof Error
-        ? error.message
-        : "Failed to update app target typing speed.",
-    );
+    showAppTargetSaveError();
+    return false;
   }
 };
 
 type CurrentAppInfoResponse = {
   appName: string;
   iconBase64: string;
+};
+
+const uploadAppIcon = async (
+  appInfo: CurrentAppInfoResponse,
+  appTargetId: string,
+  lease: Parameters<Parameters<typeof enqueueAppTargetWrite>[0]>[0],
+): Promise<string | undefined> => {
+  if (!appInfo.iconBase64) return undefined;
+  const targetPath = buildAppIconPath(getAppState(), appTargetId);
+  try {
+    await getLogger().stopwatch("upload_app_icon", async () => {
+      await getStorageRepo().uploadData(
+        { path: targetPath, data: decodeBase64Icon(appInfo.iconBase64 ?? "") },
+        lease,
+      );
+    });
+    return targetPath;
+  } catch (uploadError) {
+    console.error("Failed to upload app icon", uploadError);
+    return undefined;
+  }
+};
+
+const persistRegisteredAppTarget = async (
+  appTargetId: string,
+  appName: string,
+  iconPath: string | undefined,
+  lease: Parameters<Parameters<typeof enqueueAppTargetWrite>[0]>[0],
+): Promise<void> => {
+  await getLogger().stopwatch("upsert_app_target", () =>
+    enqueueAppTargetWrite(async (writeLease) => {
+      await reconcileAppTarget(appTargetId, writeLease);
+      // An edit or another registration may have completed during the icon
+      // upload. Preserve the latest fields, including explicit nulls.
+      const latest = getRec(getAppState().appTargetById, appTargetId);
+      const defaultPasteKeybind =
+        getMyUserPreferences(getAppState())?.pasteKeybind ?? null;
+      await persistAppTarget(
+        {
+          id: appTargetId,
+          name: appName,
+          toneId: latest?.toneId ?? null,
+          iconPath: iconPath ?? latest?.iconPath ?? null,
+          pasteKeybind: latest
+            ? (latest.pasteKeybind ?? null)
+            : defaultPasteKeybind,
+          insertionMethod: latest?.insertionMethod ?? null,
+          typingSpeedMs: latest?.typingSpeedMs ?? null,
+        },
+        writeLease,
+      );
+    }, lease),
+  );
+};
+
+const registerAppTargetIfNeeded = async (
+  appInfo: CurrentAppInfoResponse,
+  appTargetId: string,
+  appName: string,
+): Promise<void> => {
+  const existingApp = getRec(getAppState().appTargetById, appTargetId);
+  if (existingApp?.iconPath) return;
+  const releaseWrite = beginLocalDataWrite();
+  if (!releaseWrite) return;
+  try {
+    const iconPath = await uploadAppIcon(
+      appInfo,
+      appTargetId,
+      releaseWrite.lease,
+    );
+    try {
+      await persistRegisteredAppTarget(
+        appTargetId,
+        appName,
+        iconPath,
+        releaseWrite.lease,
+      );
+    } catch (error) {
+      console.error("Failed to upsert app target", error);
+    }
+  } finally {
+    releaseWrite();
+  }
 };
 
 export const tryRegisterCurrentAppTarget = async (): Promise<
@@ -171,7 +408,6 @@ export const tryRegisterCurrentAppTarget = async (): Promise<
 
   const appName = appInfo.appName?.trim() ?? "";
   const appTargetId = normalizeAppTargetId(appName);
-  const existingApp = getRec(getAppState().appTargetById, appTargetId);
 
   // Surface the current foreground app on the tray menu so the user knows what
   // "Register current app" will act on before they click it.
@@ -181,42 +417,7 @@ export const tryRegisterCurrentAppTarget = async (): Promise<
     },
   );
 
-  const shouldRegisterAppTarget = !existingApp || !existingApp.iconPath;
-  if (shouldRegisterAppTarget) {
-    let iconPath: string | undefined;
-    if (appInfo.iconBase64) {
-      const targetPath = buildAppIconPath(getAppState(), appTargetId);
-      try {
-        await getLogger().stopwatch("upload_app_icon", async () => {
-          await getStorageRepo().uploadData({
-            path: targetPath,
-            data: decodeBase64Icon(appInfo.iconBase64),
-          });
-        });
-        iconPath = targetPath;
-      } catch (uploadError) {
-        console.error("Failed to upload app icon", uploadError);
-      }
-    }
-
-    try {
-      const defaultPasteKeybind =
-        getMyUserPreferences(getAppState())?.pasteKeybind ?? null;
-      await getLogger().stopwatch("upsert_app_target", async () => {
-        await upsertAppTarget({
-          id: appTargetId,
-          name: appName,
-          toneId: existingApp?.toneId ?? null,
-          iconPath: iconPath ?? existingApp?.iconPath ?? null,
-          pasteKeybind: existingApp?.pasteKeybind ?? defaultPasteKeybind,
-          insertionMethod: existingApp?.insertionMethod ?? null,
-          typingSpeedMs: existingApp?.typingSpeedMs ?? null,
-        });
-      });
-    } catch (error) {
-      console.error("Failed to upsert app target", error);
-    }
-  }
+  await registerAppTargetIfNeeded(appInfo, appTargetId, appName);
 
   return getRec(getAppState().appTargetById, appTargetId) ?? null;
 };
@@ -227,7 +428,7 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   try {
     const appInfo = await invoke<{ appName: string }>("get_current_app_info");
     const appTargetId = normalizeAppTargetId(appInfo.appName?.trim() ?? "");
-    const appTarget = getAppState().appTargetById[appTargetId];
+    const appTarget = getRec(getAppState().appTargetById, appTargetId);
     if (appTarget?.toneId) {
       const activeIds = getActiveManualToneIds(getAppState());
       if (activeIds.includes(appTarget.toneId)) {
@@ -239,13 +440,51 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   }
 };
 
-export const saveManualStyleForApp = (appTarget: AppTarget): void => {
-  if (getEffectiveStylingMode(getAppState()) !== "manual") return;
-
-  const manualToneId = getManuallySelectedToneId(getAppState());
-  if (manualToneId !== (appTarget.toneId ?? null)) {
-    setAppTargetTone(appTarget.id, manualToneId).catch((error) =>
-      getLogger().verbose(`Failed to save app style: ${error}`),
-    );
+/**
+ * Persist the live manual selection as the per-app tone at finalize.
+ *
+ * Source-of-truth contract:
+ * - `getManuallySelectedToneId` reads the LIVE `user.selectedToneId`, which
+ *   `applyWritingStyleSelection` updates on every switch channel. A switch
+ *   made mid-dictation therefore reaches the live selection before stop
+ *   fires, and `saveManualStyleForApp` writes that new tone to the app
+ *   target — the start-time tone is the post-processing input for the
+ *   ACTIVE utterance, not the saved default.
+ * - Never read from any start-time snapshot here. Doing so would silently
+ *   revert the user's mid-recording switch.
+ * - A caller whose write is deferred past the stop passes the selection it
+ *   captured at stop. Reading the live selection later would give this take's
+ *   app the tone the user picked for the recording that started after it.
+ *
+ * Returns the persistence promise (already error-logged, never rejects)
+ * so callers can await it; fire-and-forget callers are unaffected.
+ */
+export const saveManualStyleForApp = async (
+  appTarget: AppTarget,
+  /** The manual selection at stop; the live one when the call is not deferred. */
+  manualToneId: string | null = getManuallySelectedToneId(getAppState()),
+  /**
+   * The styling mode the utterance stopped in; the live one when the call is
+   * not deferred. A take passes its own, so a switch made while it finalizes
+   * cannot decide whether its style is saved.
+   */
+  stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
+  /**
+   * Live cancellation of the take this save belongs to, if the save is deferred
+   * behind its finalize. A cancelled take must not write its selection over the
+   * one the next recording has already saved for the same app.
+   */
+  isCancelled?: () => boolean,
+): Promise<void> => {
+  if (stylingMode !== "manual") {
+    return;
   }
+
+  await setAppTargetToneIfChanged(
+    appTarget.id,
+    manualToneId,
+    isCancelled,
+  ).catch((error) => {
+    getLogger().verbose(`Failed to save app style: ${error}`);
+  });
 };

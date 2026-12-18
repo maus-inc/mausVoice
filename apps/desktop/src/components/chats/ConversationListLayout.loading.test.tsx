@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Conversation } from "@maus-inc/types";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { getAppState, setAppState } from "../../store";
+
+const mocks = vi.hoisted(() => ({
+  listConversations: vi.fn<() => Promise<Conversation[]>>(),
+  error: vi.fn(),
+}));
+
+vi.mock("../../repos", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../repos")>();
+  return {
+    ...actual,
+    getConversationRepo: () => ({
+      ...actual.getConversationRepo(),
+      listConversations: mocks.listConversations,
+    }),
+  };
+});
+
+vi.mock("../../utils/log.utils", () => ({
+  getLogger: () => ({
+    verbose: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: mocks.error,
+  }),
+}));
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
+
+import { ChatsSideEffects } from "./ChatsSideEffects";
+import { ConversationListLayout } from "./ConversationListLayout";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and revisit states", () => {
+  let container: HTMLDivElement;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    mocks.listConversations.mockReset();
+    mocks.error.mockReset();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  const mountSidebar = async () => {
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(
+          "div",
+          null,
+          createElement(ChatsSideEffects),
+          createElement(ConversationListLayout, {
+            selectedId: null,
+            onSelect: () => undefined,
+            onNewChat: () => undefined,
+            onDelete: () => undefined,
+          }),
+        ),
+      );
+    });
+  };
+
+  it("renders the skeleton during initial hydration and preserves settled empty state on revisit", async () => {
+    const firstLoad = deferred<Conversation[]>();
+    mocks.listConversations.mockReturnValueOnce(firstLoad.promise);
+
+    await mountSidebar();
+
+    expect(
+      container.querySelector('[data-testid="conversation-list-skeleton"]'),
+    ).not.toBeNull();
+    expect(container.textContent).not.toContain("No conversations");
+
+    await act(async () => {
+      firstLoad.resolve([]);
+      await firstLoad.promise;
+    });
+
+    expect(
+      container.querySelector('[data-testid="conversation-list-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain("No conversations");
+    expect(getAppState().chat.status).toBe("success");
+
+    // Unmount and remount: settled empty state must remain visible without
+    // flashing the initial skeleton again.
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+    expect(getAppState().chat.status).toBe("success");
+
+    const revisitLoad = deferred<Conversation[]>();
+    mocks.listConversations.mockReturnValueOnce(revisitLoad.promise);
+
+    await mountSidebar();
+
+    expect(
+      container.querySelector('[data-testid="conversation-list-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain("No conversations");
+
+    await act(async () => {
+      revisitLoad.resolve([]);
+      await revisitLoad.promise;
+    });
+  });
+
+  it("renders error copy with a retry button when listConversations fails", async () => {
+    mocks.listConversations.mockRejectedValueOnce(new Error("db locked"));
+
+    await mountSidebar();
+
+    expect(
+      container.querySelector('[data-testid="conversation-list-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain(
+      "Couldn't load your conversations.",
+    );
+    expect(container.textContent).not.toContain("No conversations");
+
+    const retryLoad = deferred<Conversation[]>();
+    mocks.listConversations.mockReturnValueOnce(retryLoad.promise);
+
+    const retryButton = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Try again",
+    );
+    expect(retryButton).toBeDefined();
+
+    await act(async () => {
+      retryButton?.click();
+    });
+
+    expect(
+      container.querySelector('[data-testid="conversation-list-skeleton"]'),
+    ).not.toBeNull();
+
+    await act(async () => {
+      retryLoad.resolve([]);
+      await retryLoad.promise;
+    });
+
+    expect(container.textContent).toContain("No conversations");
+  });
+});

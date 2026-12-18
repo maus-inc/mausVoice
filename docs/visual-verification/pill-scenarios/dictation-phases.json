@@ -1,0 +1,71 @@
+{
+  "name": "pill-dictation-phases",
+  "description": "Dictation pill across its three phases: idle, recording with the style tooltip, and transcribing.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Idle pill, waiting for a shortcut",
+      "label": "01-idle",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Recording, Professional style selected",
+      "label": "02-recording",
+      "send": [
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Professional"
+        },
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "levelsMs": 2400
+    },
+    {
+      "caption": "Transcribing the take",
+      "label": "03-loading",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 1400
+    },
+    {
+      "caption": "Idle again, Casual style selected",
+      "label": "04-idle-casual",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "idle"
+        },
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Casual"
+        }
+      ],
+      "holdMs": 1200
+    }
+  ]
+}
