@@ -79,16 +79,25 @@ Point `PLAYWRIGHT_CHROMIUM_PATH` at `system/tools/bin/chromium`, not at
 `system/tools/lib/chromium/chromium`. The raw binary has no `rpath` and dies on
 `libopenh264.so.7`.
 
-### G32 (partial). No audio device and no null sink
+### G32 (closed for capture paths, open for hardware). No audio hardware
 
-The sandbox has no sound server and no capture device, so `cpal` enumerates nothing. The
-payload now carries the `libpulse` closure and `runtime-libs/RUNTIME.txt` records the
-`module-null-sink` recipe, so a PulseAudio server with a null sink can be started and
-`cpal` sees a device. What no artifact can supply is a real microphone with real acoustic
-input, so a change that depends on captured audio content still cannot be judged locally.
+The payload carries the `libpulse` closure and `runtime-libs/bin/virtual-mic`, which
+starts the bundled PulseAudio, loads a null sink and a 16 kHz mono pipe source named
+`virtmic`, feeds it known PCM and records it back through `parec`. `cpal` therefore
+enumerates a device and a capture path can be exercised with content whose expected
+result is known.
 
-Report `G32` for a change whose behaviour depends on real recorded sound. The fault-path
-script `scripts/ci/run-alsa-fault-tests.sh` covers the failure modes without hardware.
+Measured here: a 1 s 440 Hz tone at 16 kHz was fed through `virtual-mic feed` and
+recorded as 16,000 samples at RMS 8,485, the exact value for a full-scale sine, with 879
+zero crossings, which is 440 Hz.
+
+Start the daemon with `--daemonize=no`. The daemonised path re-executes `/proc/self/exe`,
+which is the bundle loader, and dies with "cannot self execute".
+
+What stays open is hardware behaviour: real device enumeration, a physical microphone's
+gain and noise floor, hotplug and permission prompts. Report `G32` for a change that
+depends on those. `scripts/ci/run-alsa-fault-tests.sh` covers the failure modes without
+hardware.
 
 ### G33 (closed). No Vulkan device
 

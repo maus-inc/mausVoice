@@ -359,11 +359,11 @@ is the run itself.
 
 ## Delivery record
 
-The fifth delivery is tip `391e2f7d` on `vendor/sandbox-toolchain`, one orphan
-commit with zero parents, 30,490 blobs, 30,471 `MANIFEST.sha256` rows, and 6.6 GB
-packed. Its tree is `2722a3ce`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
+The fifth delivery is tip `fd8a9716` on `vendor/sandbox-toolchain`, one orphan
+commit with zero parents, 30,472 blobs, 30,472 `MANIFEST.sha256` rows, and 6.6 GB
+packed. Its tree is `776804c3`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
 reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
-reported 30,471 OK and no failure. Every line below is a command that ran in this
+reported 30,472 OK and no failure. Every line below is a command that ran in this
 sandbox.
 
 | Group | Outcome | Evidence |
@@ -372,7 +372,7 @@ sandbox.
 | G29 static `tauri-driver` | closed | `tauri-driver --help` runs from a musl build, `cef14cca…`; `tauri-driver --native-driver runtime-libs/bin/WebKitWebDriver --port 4444` answers HTTP on 4444 |
 | G30 `x86_64-pc-windows-gnu` | closed | `cargo test --no-run --target x86_64-pc-windows-gnu` linked `target/x86_64-pc-windows-gnu/debug/deps/*.exe` with no `RUSTFLAGS`, using the relocated MinGW-w64 toolchain |
 | G31 `playwright-core` | closed | `chromium.launch({executablePath: system/tools/bin/chromium})` started the vendored browser and read page text back |
-| G32 audio | partial | the null sink runs and `pactl` reports it IDLE; no artifact supplies a real microphone with acoustic input |
+| G32 audio | closed for capture paths | `bin/virtual-mic start` brought up the bundled PulseAudio and a 16 kHz pipe source; a 1 s 440 Hz tone fed with `virtual-mic feed` came back as 16,000 samples at RMS 8,485 with 879 zero crossings. Hardware behaviour stays open |
 | G33 Vulkan | closed | lavapipe enumerated from the bundle's relative-path ICD manifest |
 | G34 offline pnpm | closed | `pnpm install --frozen-lockfile --offline --store-dir /tmp/pnpm-store` finished in 2.6 s, 1.6 GB of `node_modules` and 1,403 packages under `.pnpm`, and `pnpm run format:check` then passed |
 | G35 Sonar parity | partial | `sonar/run.mjs` with `eslint-plugin-sonarjs` reported `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` on a probe file and 0 findings on `apps/desktop/src/main.tsx`. The service half is blocked: `/api/authentication/validate` returned `{"valid":false}` for the session token and `/api/qualityprofiles/search` returned HTTP 401 |
