@@ -468,6 +468,20 @@ describe("local style engine", () => {
     expect(run("buy milk buy milk")).toBe("Buy milk.");
   });
 
+  it("keeps well when it names a noun", () => {
+    expect(run("Well water is safe.")).toBe("Well water is safe.");
+  });
+
+  it("keeps a substantive you know what I mean", () => {
+    expect(run("Only you know what I mean.")).toBe(
+      "Only you know what I mean.",
+    );
+  });
+
+  it("removes a comma-marked aside", () => {
+    expect(run("Send it, you know what I mean.")).toBe("Send it.");
+  });
+
   it("keeps a repeated run of spoken number words", () => {
     // A code said twice is a value the speaker meant, not a stutter, and the
     // cardinal rules do not rejoin a pair the collapse removed.

@@ -47,8 +47,9 @@ const isApplicable = (text: string, edit: LocalEdit): boolean => {
 };
 
 /**
- * Resolve overlaps by priority, then confidence, then position, and apply the
- * survivors from the end so an earlier edit cannot shift a later one.
+ * Resolve overlaps by priority, then confidence, then position. Edit offsets
+ * refer to the original text and stay valid because the result is assembled
+ * from slices of that text, never by mutating it.
  *
  * Priority outranks position on purpose. A spelling rule that starts earlier
  * in the sentence must not beat a self-correction that removes the abandoned

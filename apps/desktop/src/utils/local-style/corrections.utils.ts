@@ -205,12 +205,22 @@ const FILLER_RULES: ReadonlyArray<{
     extendStart: eatSeparatorsBefore,
     // "Do you know what I mean?" asks about the phrase itself. Removing it left
     // "Do?" with the question mark as the only survivor.
-    replacement: (match) =>
-      /\b(?:do|does|did|can|could|would|will|should|shall|is|are|was|were|have|has|had)$/iu.test(
-        match.input.slice(0, match.index).trimEnd(),
+    replacement: (match) => {
+      const rawBefore = match.input.slice(0, match.index);
+      const before = rawBefore.trimEnd();
+      // "Only you know what I mean." states a fact. The phrase is an aside
+      // only when a separator marks it, it opens the text, or it sits on its
+      // own line.
+      const startsLine = /(?:^|\n)\s*$/u.test(rawBefore);
+      if (before.length > 0 && !/[,;:]$/u.test(before) && !startsLine) {
+        return null;
+      }
+      return /\b(?:do|does|did|can|could|would|will|should|shall|is|are|was|were|have|has|had)$/iu.test(
+        before,
       )
         ? null
-        : fillerGap(match),
+        : fillerGap(match);
+    },
   },
   {
     ruleId: "filler.you-know-leading",
@@ -238,6 +248,12 @@ const FILLER_RULES: ReadonlyArray<{
     ruleId: "filler.so-well-leading",
     pattern: SO_WELL_LEADING_RE,
     leadingOnly: true,
+    // "Well water is safe" names the water, so an unpunctuated "well" is
+    // kept. A comma marks the filler, as in "Well, we should go".
+    replacement: (match) =>
+      /^well\b/iu.test(match[0]) && !/^well\s*,/iu.test(match[0])
+        ? null
+        : fillerGap(match),
   },
 ];
 

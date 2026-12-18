@@ -77,6 +77,17 @@ const tokensMatch = (
   (left.keys[i] !== "" && left.keys[i] === right.keys[j]);
 
 /** The longest common subsequence table, filled from the end backwards. */
+/** A word match is worth more than a whitespace match, so it wins a tie. */
+const matchWeight = (
+  left: ComparedTokens,
+  right: ComparedTokens,
+  i: number,
+  j: number,
+): number => {
+  if (!tokensMatch(left, right, i, j)) return 0;
+  return left.tokens[i].trim() === "" ? 1 : 2;
+};
+
 const lcsTable = (left: ComparedTokens, right: ComparedTokens): number[][] => {
   const rows = left.tokens.length;
   const columns = right.tokens.length;
@@ -85,9 +96,11 @@ const lcsTable = (left: ComparedTokens, right: ComparedTokens): number[][] => {
   );
   for (let i = rows - 1; i >= 0; i -= 1) {
     for (let j = columns - 1; j >= 0; j -= 1) {
-      lcs[i][j] = tokensMatch(left, right, i, j)
-        ? lcs[i + 1][j + 1] + 1
-        : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      const weight = matchWeight(left, right, i, j);
+      lcs[i][j] =
+        weight > 0
+          ? lcs[i + 1][j + 1] + weight
+          : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
   return lcs;

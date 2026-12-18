@@ -15,7 +15,7 @@ import { pointAt } from "../../utils/code-point.utils";
 
 type Token = { start: number; end: number; lower: string };
 
-const TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}'’]*/gu;
+const TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}'’]*/gu;
 
 const tokenize = (text: string): Token[] =>
   [...text.matchAll(TOKEN_RE)].map((match) => ({

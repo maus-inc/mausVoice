@@ -165,6 +165,7 @@ type ProcessAudioParams = {
   samples: number[] | Float32Array;
   sampleRate: number;
   toneId?: string | null;
+  toneIsLocal?: boolean;
   languageCode?: string | null;
   postProcessEditFailureCount?: number | null;
 };
@@ -198,6 +199,7 @@ const processAudio = async ({
   samples,
   sampleRate,
   toneId,
+  toneIsLocal,
   languageCode,
   postProcessEditFailureCount,
 }: ProcessAudioParams) => {
@@ -223,6 +225,7 @@ const processAudio = async ({
   const postProcessResult = await postProcessTranscript({
     rawTranscript: sanitizedTranscript,
     toneId: toneId ?? null,
+    toneIsLocal,
     dictationLanguage,
     postProcessEditFailureCount,
   });
@@ -975,6 +978,9 @@ const performRetranscribe = async (
     samples: audioData.samples,
     sampleRate: audioData.sampleRate,
     toneId,
+    // A take captured with a local style keeps its on-device route even when
+    // the profile was deleted and a cloud tone now holds the same id.
+    toneIsLocal: transcription.postProcessMode === "local",
     languageCode,
     postProcessEditFailureCount:
       transcription.postProcessEditFailureCount ?? null,

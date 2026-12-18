@@ -33,6 +33,26 @@ describe("diffPreviewText", () => {
     ]);
   });
 
+  it("keeps a moved word unmarked over a matching space", () => {
+    const diff = diffPreviewText("milk now", "buy milk");
+    const milk = diff!.segments.filter(
+      (segment) => segment.text.trim() === "milk",
+    );
+    expect(milk.length).toBeGreaterThan(0);
+    expect(milk.every((segment) => segment.kind === "same")).toBe(true);
+    expect(
+      diff!.segments.some(
+        (segment) => segment.kind === "added" && segment.text.trim() === "buy",
+      ),
+    ).toBe(true);
+    expect(
+      diff!.segments.some(
+        (segment) =>
+          segment.kind === "removed" && segment.text.trim() === "now",
+      ),
+    ).toBe(true);
+  });
+
   it("marks a removed word and keeps the result reconstructible", () => {
     const diff = diffPreviewText(
       "um so i think we should go",

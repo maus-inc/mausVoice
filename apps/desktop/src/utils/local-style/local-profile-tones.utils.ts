@@ -18,7 +18,10 @@ const localProfileToTone = (
   index: number,
 ): Tone => ({
   id: localProfileToneId(definition.id),
-  name: definition.name,
+  name:
+    definition.name.trim().length > 0
+      ? definition.name.trim()
+      : getIntl().formatMessage({ defaultMessage: "Custom style" }),
   description: getIntl().formatMessage({
     defaultMessage: "On device",
   }),
@@ -65,10 +68,26 @@ export const applyLocalProfileTones = (
   draft: AppState,
   { clearAssignments = true }: { clearAssignments?: boolean } = {},
 ): void => {
+  const pendingCreations = new Set(
+    draft.tones.pendingLocalProfileCreations ?? [],
+  );
   for (const [id, tone] of Object.entries(draft.toneById)) {
-    if (id.startsWith(LOCAL_PROFILE_TONE_PREFIX) && isLocalProfileTone(tone)) {
-      delete draft.toneById[id];
+    if (
+      !id.startsWith(LOCAL_PROFILE_TONE_PREFIX) ||
+      !isLocalProfileTone(tone)
+    ) {
+      continue;
     }
+    // A stored row written before a queued creation lands does not hold that
+    // profile yet, so the tone stays until the save settles. Dropping it here
+    // sent a take selected on that profile down the cloud route.
+    if (
+      tone.localProfileId !== undefined &&
+      pendingCreations.has(tone.localProfileId)
+    ) {
+      continue;
+    }
+    delete draft.toneById[id];
   }
   draft.settings.localStyleProfiles.custom.forEach((definition, index) => {
     const id = localProfileToneId(definition.id);

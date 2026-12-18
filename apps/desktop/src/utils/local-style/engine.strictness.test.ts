@@ -9,7 +9,9 @@ const style = (input: string, strictness: LocalStyleStrictness): string => {
     builtIn: { [LOCAL_STANDARD_TONE_ID]: { strictness } },
     custom: [],
   });
-  if (!result) throw new Error("polished profile missing");
+  if (!result) {
+    throw new Error(`local profile ${LOCAL_STANDARD_TONE_ID} missing`);
+  }
   return result.text;
 };
 

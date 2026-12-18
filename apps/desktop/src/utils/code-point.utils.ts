@@ -17,8 +17,9 @@ export const pointBefore = (
   text: string,
   index: number,
 ): { char: string; start: number } => {
-  const low = text.codePointAt(index - 1) ?? 0;
-  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+  const low = text.charCodeAt(index - 1);
+  const high = index >= 2 ? text.charCodeAt(index - 2) : 0;
+  if (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff) {
     return { char: text.slice(index - 2, index), start: index - 2 };
   }
   return { char: text.charAt(index - 1), start: index - 1 };

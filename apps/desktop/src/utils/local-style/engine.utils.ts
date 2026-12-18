@@ -71,8 +71,8 @@ export type LocalStyleResult = {
 };
 
 const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
-/** A checklist item, in either state. A checked item is an action too. */
-const TASK_ITEM_RE = /^- \[[ xX]\]/u;
+/** A checklist item under any list marker, in either state. */
+const TASK_ITEM_RE = /^(?:[-*•]|\d+\.)\s+\[[ xX]\](?:\s|$)/u;
 const isTaskItem = (line: string): boolean => TASK_ITEM_RE.test(line);
 const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
 

@@ -1343,6 +1343,9 @@ const isLocalStyledTake = (
   if (state.settings.aiPostProcessing.mode === "local") return true;
   if (toneIsLocal === false) return false;
   if (isLocalStyleTone(tone)) return true;
+  // With no capture, a missing tone under a `local:` id is the proof, because
+  // only a deleted profile leaves that shape. A cloud tone holding the id is
+  // still a cloud style, so it keeps the provider route.
   return (
     tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null
   );

@@ -166,7 +166,7 @@ export const setLocalStyleProfiles = (
   if (!getAppState().settings.localStyleProfilesReadable) {
     return Promise.reject(
       new Error(
-        "The stored local profiles could not be read completely, so this change was not saved.",
+        "The stored local profiles could not be read completely because the list was truncated or held an invalid entry, so this change was not saved.",
       ),
     );
   }

@@ -73,6 +73,33 @@ describe("a profile write in flight", () => {
 
     expect(draft.appTargetById["target-1"]?.toneId).toBeNull();
   });
+
+  it("keeps a pending creation's tone while the stored config omits it", () => {
+    // A recovery read that runs before the queued save lands loads an older
+    // payload with no profile for this tone. Dropping it here reroutes a take
+    // selected on the profile to a cloud style.
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    applyLocalProfileTones(draft);
+    expect(draft.toneById["local:notes"]).toBeDefined();
+
+    draft.settings.localStyleProfiles.custom = [];
+    markLocalProfileCreationsPending(draft, ["notes"]);
+    applyLocalProfileTones(draft);
+
+    expect(draft.toneById["local:notes"]?.localProfileId).toBe("notes");
+  });
+
+  it("drops the tone once the creation settles and the profile is still gone", () => {
+    const draft = draftWith({}, [profile("notes", "Notes")]);
+    applyLocalProfileTones(draft);
+
+    draft.settings.localStyleProfiles.custom = [];
+    markLocalProfileCreationsPending(draft, ["notes"]);
+    settleLocalProfileCreations(draft, ["notes"]);
+    applyLocalProfileTones(draft);
+
+    expect(draft.toneById["local:notes"]).toBeUndefined();
+  });
 });
 
 describe("applyLocalProfileTones", () => {

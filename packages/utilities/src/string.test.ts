@@ -112,6 +112,13 @@ describe("dictionaryTermPattern", () => {
     expect(offsets("Acme Clubhouse", "Acme Club")).toEqual([]);
   });
 
+  it("does not match a term before a combining mark", () => {
+    // The mark continues the word, so dictionary casing must not change only
+    // the base letters of a decomposed name.
+    expect(offsets("Cafe\u0301", "Cafe")).toEqual([]);
+    expect(offsets("Cafe", "Cafe")).toEqual([0]);
+  });
+
   it("matches a term whose lower case is longer than the term", () => {
     expect(offsets("visit İstanbul Centre today", "İstanbul Centre")).toEqual([
       6,

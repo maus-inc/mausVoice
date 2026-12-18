@@ -155,6 +155,9 @@ const LocalProfileNameField = ({
       label={<FormattedMessage defaultMessage="Profile name" />}
       slotProps={{ htmlInput: { maxLength: LOCAL_PROFILE_NAME_MAX_LENGTH } }}
       onChange={(event) => setName(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
       onBlur={() => {
         const trimmed = name.trim();
         if (!trimmed) {
@@ -1303,9 +1306,13 @@ const useLocalProfileEditor = () => {
     // A custom profile may carry a built-in name, and a rename that reaches one
     // after a locale change is no different. The suffix keeps two options that
     // edit different profiles apart, in the picker and in the accessible name.
+    const displayName = (name: string): string =>
+      name.trim().length > 0
+        ? name.trim()
+        : intl.formatMessage({ defaultMessage: "Custom style" });
     const customLabels = uniqueProfileLabels(
       builtIn.map((option) => option.label),
-      config.custom.map((definition) => definition.name),
+      config.custom.map((definition) => displayName(definition.name)),
       (name, attempt) =>
         intl.formatMessage(
           { defaultMessage: "{name} (custom)" },
@@ -1314,7 +1321,7 @@ const useLocalProfileEditor = () => {
     );
     const custom = config.custom.map((definition, index) => ({
       value: localProfileToneId(definition.id),
-      label: customLabels[index] ?? definition.name,
+      label: customLabels[index] ?? displayName(definition.name),
     }));
     return [...builtIn, ...custom];
   }, [config.custom, intl, toneById]);

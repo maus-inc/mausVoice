@@ -159,13 +159,26 @@ const singleQuotedSpans = (
     // A quote behind a backslash is escaped and belongs to the passage, and a
     // quote with a letter or digit after it is an apostrophe inside the
     // phrase, as in "don't", so either way the phrase carries on.
-    if (text.charAt(index - 1) === "\\" || LETTER_OR_DIGIT.test(next)) {
+    if (isEscapedQuote(text, index) || LETTER_OR_DIGIT.test(next)) {
       continue;
     }
     if (closesPhrase(next)) spans.push({ start: open, end: index + 1 });
     open = -1;
   }
   return spans;
+};
+
+/** A quote is escaped when an odd run of backslashes precedes it. */
+const isEscapedQuote = (text: string, index: number): boolean => {
+  let backslashes = 0;
+  for (
+    let cursor = index - 1;
+    cursor >= 0 && text.charAt(cursor) === "\\";
+    cursor -= 1
+  ) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
 };
 
 /** Longest first, so a short extension never shadows a longer one. */
@@ -438,7 +451,7 @@ let cachedTermTrie: TermTrie | null = null;
 const termTrieFor = (terms: readonly string[]): TermTrie | null => {
   const usable = terms.filter((term) => term.length >= 2);
   if (usable.length === 0) return null;
-  const key = usable.join("\u0000");
+  const key = JSON.stringify(usable);
   if (cachedTermKey === key && cachedTermTrie) return cachedTermTrie;
   const trie = buildTermTrie(usable);
   cachedTermKey = key;
