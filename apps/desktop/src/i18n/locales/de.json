@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "Das Diktat war länger, als die schnelle Formatierung zulässt. {droppedChars} Zeichen am Ende wurden nicht formatiert. Der vollständige Text ist im Verlauf gespeichert.",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "Diktieren funktioniert eigenständig, aber Stile und Bereinigung brauchen einen Textgenerierungs-Anbieter. Füge einen hinzu, um Überarbeitung, Umschreibungen und den Assistenten freizuschalten.",
   "dictionary": "Wörterbuch",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "Die Wörterbuchänderung wurde nicht bestätigt. Sie wurde möglicherweise bereits übernommen oder erfolgt erst später.",
   "dictionary_entries": "Wörterbucheinträge",
   "dictionary_learning": "Wörterbuch-Lernen",
   "different_applications_use_different_keyboard_shortcuts_for": "Verschiedene Anwendungen verwenden unterschiedliche Tastenkombinationen zum Einfügen. Wählen Sie die Tastenkombination, die am besten für diese App funktioniert.",

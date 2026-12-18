@@ -27,7 +27,7 @@ vi.mock("../../repos", () => ({
   }),
 }));
 vi.mock("../../actions/app.actions", () => ({
-  showErrorSnackbar: mocks.error,
+  showSnackbar: mocks.error,
 }));
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
@@ -373,6 +373,10 @@ it("characterizes a committed edit whose response is lost", async () => {
     edit(source, "committed edit");
     await act(async () => source.blur());
     await vi.waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Dictionary change not confirmed. It may already have happened or may happen later.",
+      { mode: "error", duration: 12_000 },
+    );
     // A rejected response is not proof of rollback. This characterization
     // captures the current mismatch; it is not safe recovery or a retry test.
     expect(persisted.sourceValue).toBe("committed edit");
@@ -397,6 +401,10 @@ it("characterizes a committed deletion whose response is lost", async () => {
         .click(),
     );
     await vi.waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Dictionary change not confirmed. It may already have happened or may happen later.",
+      { mode: "error", duration: 12_000 },
+    );
     // The restored optimistic row is not evidence the database retained it.
     expect(persisted).toBeNull();
     expect(getAppState().dictionary.termIds).toEqual(["a"]);

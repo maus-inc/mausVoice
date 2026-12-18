@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "El dictado fue más largo de lo que permite el formato rápido. {droppedChars} caracteres al final quedaron sin formato. El texto completo está guardado en el historial.",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "El dictado funciona por sí solo, pero los estilos y la limpieza necesitan un proveedor de generación de texto. Añade uno para desbloquear el pulido, las reescrituras y el asistente.",
   "dictionary": "Diccionario",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "No se confirmó el cambio en el diccionario. Puede que ya se haya aplicado o que se aplique más tarde.",
   "dictionary_entries": "Entradas del diccionario",
   "dictionary_learning": "Aprendizaje del diccionario",
   "different_applications_use_different_keyboard_shortcuts_for": "Diferentes aplicaciones usan diferentes atajos de teclado para pegar. Selecciona el atajo que funcione mejor para esta app.",

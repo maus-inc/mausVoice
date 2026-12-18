@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "聽寫內容超過快速排版的長度限制。結尾 {droppedChars} 個字元未經排版。完整文字已儲存在歷程記錄中。",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "聽寫可獨立運作，但風格與清理需要文字生成提供者。新增一個即可解鎖潤飾、改寫與助理功能。",
   "dictionary": "字典",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "無法確認字典變更。變更可能已經生效，也可能稍後生效。",
   "dictionary_entries": "詞典項目",
   "dictionary_learning": "詞典學習",
   "different_applications_use_different_keyboard_shortcuts_for": "不同的應用程式使用不同的鍵盤快捷鍵進行貼上。選擇最適合此應用程式的快捷鍵。",

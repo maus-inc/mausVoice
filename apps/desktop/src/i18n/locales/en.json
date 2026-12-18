@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "Dictation was longer than fast styling allows. {droppedChars} characters at the end were left unstyled. The full text is saved in History.",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "Dictation works on its own, but styles and cleanup need a text-generation provider. Add one to unlock polishing, rewrites, and the assistant.",
   "dictionary": "Dictionary",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "Dictionary change not confirmed. It may already have happened or may happen later.",
   "dictionary_entries": "Dictionary entries",
   "dictionary_learning": "Dictionary learning",
   "different_applications_use_different_keyboard_shortcuts_for": "Different applications use different keyboard shortcuts for pasting. Select the keybind that works best for this app.",

@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "La dictée était plus longue que ce que la mise en forme rapide permet. {droppedChars} caractères à la fin n'ont pas été formatés. Le texte intégral est enregistré dans l'historique.",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "La dictée fonctionne seule, mais les styles et le nettoyage nécessitent un fournisseur de génération de texte. Ajoutez-en un pour débloquer le polissage, les réécritures et l'assistant.",
   "dictionary": "Dictionnaire",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "La modification du dictionnaire n’a pas été confirmée. Elle a peut-être déjà été appliquée ou pourrait l’être plus tard.",
   "dictionary_entries": "Entrées du dictionnaire",
   "dictionary_learning": "Apprentissage du dictionnaire",
   "different_applications_use_different_keyboard_shortcuts_for": "Différentes applications utilisent différents raccourcis clavier pour coller. Sélectionnez le raccourci qui fonctionne le mieux pour cette app.",

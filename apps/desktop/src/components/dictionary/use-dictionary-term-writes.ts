@@ -1,8 +1,10 @@
 import { useCallback } from "react";
 import type { Term } from "@maus-inc/types";
-import { showErrorSnackbar } from "../../actions/app.actions";
+import { useIntl } from "react-intl";
+import { showSnackbar } from "../../actions/app.actions";
 import { getAppState, produceAppState } from "../../store";
 import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
+import { getLogger } from "../../utils/log.utils";
 import {
   deleteDictionaryTerm,
   updateDictionaryTerm,
@@ -32,6 +34,19 @@ export const useDictionaryTermWrites = ({
   destinationValue: string;
   isReplacement: boolean;
 }): DictionaryTermWrites => {
+  const intl = useIntl();
+  const warnUnconfirmed = useCallback(() => {
+    // Native error strings may contain dictionary data. The user-facing
+    // message is deliberately conservative even for pre-dispatch failures.
+    getLogger().error("Could not confirm dictionary change");
+    showSnackbar(
+      intl.formatMessage({
+        defaultMessage:
+          "Dictionary change not confirmed. It may already have happened or may happen later.",
+      }),
+      { mode: "error", duration: 12_000 },
+    );
+  }, [intl]);
   const handleCommit = useCallback(async () => {
     if (
       !term ||
@@ -65,20 +80,20 @@ export const useDictionaryTermWrites = ({
       await updateDictionaryTerm(
         previousTerm,
         updatedTerm,
-        (saved, error) => {
+        (saved) => {
           if (getAppState().termById[id] === updatedTerm) {
             produceAppState((draft) => {
               draft.termById[id] = saved;
             }, write.lease);
           }
-          showErrorSnackbar(error);
+          warnUnconfirmed();
         },
         write.lease,
       );
     } finally {
       write();
     }
-  }, [destinationValue, id, isReplacement, sourceValue, term]);
+  }, [destinationValue, id, isReplacement, sourceValue, term, warnUnconfirmed]);
 
   const handleDelete = useCallback(async () => {
     if (!term) {
@@ -101,21 +116,21 @@ export const useDictionaryTermWrites = ({
 
       await deleteDictionaryTerm(
         previousTerm,
-        (saved, error) => {
+        (saved) => {
           produceAppState((draft) => {
             // Restore only this deletion, without reverting other edits or removals
             // that completed while the request was pending.
             draft.termById[id] ??= saved;
             restoreDictionaryOrder(draft.dictionary.termIds, previousIds, id);
           }, write.lease);
-          showErrorSnackbar(error);
+          warnUnconfirmed();
         },
         write.lease,
       );
     } finally {
       write();
     }
-  }, [id, term]);
+  }, [id, term, warnUnconfirmed]);
 
   return { handleCommit, handleDelete };
 };

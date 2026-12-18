@@ -359,6 +359,7 @@
   "dictation_was_longer_than_fast_styling_allows_droppedchars_c": "听写内容超出了快速排版的长度限制。末尾 {droppedChars} 个字符未经过排版。完整文本已保存在历史记录中。",
   "dictation_works_on_its_own_but_styles_and_cleanup_need_a_tex": "听写可独立使用，但风格和文本整理需要文本生成服务商。添加一个即可解锁润色、改写和助手功能。",
   "dictionary": "字典",
+  "dictionary_change_not_confirmed_it_may_already_have_happened": "无法确认词典更改。更改可能已经生效，也可能稍后生效。",
   "dictionary_entries": "词典条目",
   "dictionary_learning": "词典学习",
   "different_applications_use_different_keyboard_shortcuts_for": "不同的应用程序使用不同的键盘快捷键进行粘贴。选择最适合此应用程序的快捷键。",
