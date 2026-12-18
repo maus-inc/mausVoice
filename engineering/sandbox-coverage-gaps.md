@@ -12,112 +12,135 @@ These gaps are vendorable or wiring-dependent items that remain open for restric
 
 ### G10 (partial). Unvendored transcription model bundles
 
-`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, and the SenseVoice ONNX bundle under `models/`. Point `RUST_TRANSCRIPTION_MODELS_DIR` at a `/tmp` copy of those directories to run the corresponding `#[ignore]` integration tests in `packages/rust_transcription/tests/sidecar_integration.rs`.
+`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, the SenseVoice ONNX bundle, and since the fifth delivery the Parakeet TDT and Canary 1B bundles under `models/`. Point `RUST_TRANSCRIPTION_MODELS_DIR` at a `/tmp` copy of those directories to run the corresponding `#[ignore]` integration tests in `packages/rust_transcription/tests/sidecar_integration.rs`.
 
 The larger bundles remain unvendored because of archive size:
 
-- Parakeet CTC and Parakeet TDT ONNX bundles
-- Canary 1B ONNX bundle
+- Parakeet CTC ONNX bundle
 - Larger Whisper GGML weights (`small`, `medium`, `large`)
 
-Those tests fetch from `huggingface.co`, which a restricted sandbox cannot reach. When a change touches those model loaders, run the non-ignored tests plus the vendored whisper and SenseVoice tests locally, and report `G10` for the unvendored bundles.
+Those tests fetch from `huggingface.co`, which a restricted sandbox cannot reach. When a change touches those model loaders, run the non-ignored tests plus the vendored whisper, SenseVoice, Parakeet TDT and Canary tests locally, and report `G10` for the unvendored bundles.
 
-### G11 (partial). `tauri-driver` does not start on glibc 2.36
+### G11 (closed). `tauri-driver` does not start on glibc 2.36
 
-`drivers/tauri-driver/tauri-driver` requires `GLIBC_2.39` and a restricted sandbox host
-provides `GLIBC_2.36`, so the binary cannot start. Measured on 2026-12-18 with
-`objdump -T`, which reports `pidfd_spawnp` and `pidfd_getpid` at `GLIBC_2.39`.
+Closed by `G29`. The payload now carries a static musl `tauri-driver` 2.0.6 with zero
+`GLIBC_` references, and `setup-toolchain.sh` exports `TAURI_DRIVER_BIN` and
+`MAUSVOICE_WEBKIT_WEBDRIVER`. `drivers/DRIVERS.txt` records the build. The driver chain
+answers `/status` with `{"value":{"ready":true,"message":"No sessions"}}`.
 
-Relinking against the vendored Debian 12 sysroot does not lower the floor. The
-requirement comes from the prebuilt Rust standard library, not from the link step, and a
-rebuild with `-C link-arg=--sysroot` produced the same floor.
-
-`WebKitWebDriver` and `chromedriver` are present and are not the blocker. Report `G11`
-for the WebDriver suite and say the driver binary cannot start. The fix is `G29`.
+What still cannot run is a full WebDriver session against the desktop app, because that
+needs a debug build of the Tauri binary and a display server. Report that half as an
+accepted environment limit, not as `G11`.
 
 ### G14. Release bundlers and platform installer packaging
 
-`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry `appimagetool`, `linuxdeploy`, NSIS, WiX, or signing and notarization keys.
+`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry `appimagetool`, `linuxdeploy`, WiX, or signing and notarization keys. Since `G37` it does carry `makensis` 3.08 with its data directory, so the NSIS half of a Windows installer can be produced locally.
 
 Run compile, clippy, and test gates locally, and leave installer bundling and signing to `.github/workflows/build-desktop.yml` and `.github/workflows/release.yml`. Report `G14` when a task requires an actual release bundle check.
 
-### G28. Sysroot runtime closure
+### G28 (closed). Sysroot runtime closure
 
-The Debian sysroot is link-time only. It carries no `libc.so.6`, no `ld-linux`, no
-`libgcc_s.so.1` and no `libz.so.1`, and its own `libpsl.so.5` records `NEEDED
-libunistring.so.2` and `NEEDED libidn2.so.0`, which it does not ship. A transitive walk
-from `WebKitWebDriver` and `libwebkit2gtk-4.1.so.0` resolves 153 objects and leaves 12
-`NEEDED` entries unresolved.
+Closed. `runtime-libs/` carries the Debian 12 closure the dev sysroot lacks: glibc 2.36
+with `ld-linux-x86-64.so.2`, `libgcc_s`, `libz`, `libunistring`, `libidn2`, `libpsl`,
+`libpulse` with `libpulsecommon-16.1`, `libsystemd` through `libelogind0`, and the rest of
+the 153-object walk. `setup-toolchain.sh` copies it into `/tmp/sysroot` so linking
+resolves, and sets `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER` to
+`runtime-libs/bin/run-with-runtime` so test binaries start on the bundled loader.
+`runtime-libs/RUNTIME.txt` has the package list and the loader rules.
 
-Expect `pnpm gen:bindings` and the desktop Rust test binary to fail to start on a host
-that lacks those libraries. Report `G28` when a gate fails at load time with
-`libunistring.so.2` or `libpulsecommon-16.1.so`.
+Do not put `runtime-libs` on `LD_LIBRARY_PATH`. The host loader with a bundled
+`libc.so.6` is a mismatched pair and aborts.
 
-`libpulsecommon-16.1.so` is present but sits in `usr/lib/x86_64-linux-gnu/pulseaudio/`,
-which the loader does not search. `setup-toolchain.sh` adds that directory.
+### G29 (closed). Static `tauri-driver`
 
-### G29. Static `tauri-driver`
+Closed. `drivers/tauri-driver/tauri-driver` is 2.0.6 built for
+`x86_64-unknown-linux-musl`, statically linked, with `ldd` reporting `statically linked`
+and `objdump -T | grep -c GLIBC` reporting `0`.
 
-The payload carries no `rust-std` for `x86_64-unknown-linux-musl`, which is what a static
-`tauri-driver` needs. A musl build of 2.0.6 has zero `GLIBC_` references and starts on any
-host. Report `G29` alongside `G11` until the target lands.
+### G30 (closed). `x86_64-pc-windows-gnu` standard library
 
-### G30. `x86_64-pc-windows-gnu` standard library
+Closed. `rust/targets/x86_64-pc-windows-gnu/rust-std-1.88.0.tar.xz` is present and
+`setup-toolchain.sh` installs all three cross-target standard libraries. A local
+`cargo build --target x86_64-pc-windows-gnu` links a real `.exe` through the mingw-w64
+toolchain in `system/tools`. `rust-windows-gated` on `windows-2022` still runs, because
+only it compiles against the MSVC toolchain.
 
-The payload installs `rust-std` for `x86_64-pc-windows-msvc` and
-`aarch64-apple-darwin`. The `windows-gnu` target is absent, so a local
-`cargo check --target x86_64-pc-windows-gnu` cannot compile `#[cfg(windows)]` code even
-though `x86_64-w64-mingw32-gcc` is present. Report `G30` when a change touches
-Windows-gated Rust and say that `rust-windows-gated` on `windows-2022` is the only
-compiler that saw it.
+### G31 (closed). `playwright-core` for `ui-capture`
 
-### G31. `playwright-core` for `ui-capture`
+Closed. `ui/node_modules/playwright-core` is the npm tarball 1.66.1 unpacked, and
+`setup-toolchain.sh` exports `NODE_PATH` and `PLAYWRIGHT_CHROMIUM_PATH` pointing at the
+vendored Chromium launcher. A launch against the vendored browser was verified.
 
-`scripts/verify/ui-harness.mjs` and the `ui-capture` skill need `playwright-core`. The
-repository does not depend on it and the payload does not carry it, so a capture needs
-`npm install --prefix /tmp/ui-capture-deps playwright-core` and that needs the npm
-registry. Report `G31` when a UI change needs a recording, and inspect `apps/preview`
-instead.
+Point `PLAYWRIGHT_CHROMIUM_PATH` at `system/tools/bin/chromium`, not at
+`system/tools/lib/chromium/chromium`. The raw binary has no `rpath` and dies on
+`libopenh264.so.7`.
 
-### G32. No audio device and no null sink
+### G32 (partial). No audio device and no null sink
 
-The sandbox has no sound server and no capture device, so `cpal` enumerates nothing.
-Report `G32` for a change whose behaviour depends on a real input device. The fault-path
+The sandbox has no sound server and no capture device, so `cpal` enumerates nothing. The
+payload now carries the `libpulse` closure and `runtime-libs/RUNTIME.txt` records the
+`module-null-sink` recipe, so a PulseAudio server with a null sink can be started and
+`cpal` sees a device. What no artifact can supply is a real microphone with real acoustic
+input, so a change that depends on captured audio content still cannot be judged locally.
+
+Report `G32` for a change whose behaviour depends on real recorded sound. The fault-path
 script `scripts/ci/run-alsa-fault-tests.sh` covers the failure modes without hardware.
 
-### G33. No Vulkan device
+### G33 (closed). No Vulkan device
 
-The sysroot carries the Vulkan loader and no ICD, so `vkEnumeratePhysicalDevices`
-returns zero devices. Report `G33` when a change selects a GPU execution provider.
+Closed. `runtime-libs` carries `libvulkan_lvp.so` from `mesa-vulkan-drivers` and
+`libvulkan.so.1`, with an ICD manifest at
+`runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` that names its library by a
+relative path. `setup-toolchain.sh` exports `VK_ICD_FILENAMES`.
 
-### G34. No offline `pnpm` or `node_modules`
+Lavapipe is a CPU implementation and reports itself as `llvmpipe`. A change that asserts a
+hardware adapter or a specific Vulkan extension set is still unverifiable locally.
 
-The payload carries no `pnpm` and no package store, so the root TypeScript gates need the
-npm registry. Report `G34` when a diff cannot be type-checked, linted or tested locally
-because the workspace never installed. Do not report `G34` for a Rust-only diff.
+### G34 (closed). No offline `pnpm` or `node_modules`
+
+Closed. `node/store.tar.xz` is a populated pnpm v10 store, and `FETCH.md` Step 8b unpacks
+it and runs `pnpm install --frozen-lockfile --offline --store-dir` against it. Verified on
+a clean copy of the tree with no `node_modules`: the install finished in 11.3 seconds and
+`pnpm exec prettier --version` answered `3.9.6`.
+
+The store is pinned to the lockfile of the delivery date. After a dependency change,
+`--offline` fails on the new package and names it. Refill the store and push a new
+archive, or report `G34` for that diff alone.
 
 ### G35. Local Sonar rule parity
 
 `eslint-plugin-sonarjs` is not installed and the SonarCloud result cannot be read from
 the sandbox. Report `G35` for a rule that only Sonar catches, and name the rule. Read the
-Sonar annotation on the pull request after the first push.
+Sonar annotation on the pull request after the first push. No artifact can close this,
+because the analysis needs a token the sandbox must not hold.
 
-### G36. Unvendored Parakeet, Canary and larger Whisper bundles
+### G36 (partial). Unvendored Parakeet CTC and larger Whisper bundles
 
-Extends `G10` with the bundles still missing: Parakeet CTC, Parakeet TDT, Canary 1B, and
-`ggml-small` and above. Report `G36` for those loaders.
+The Parakeet TDT and Canary 1B bundles are now vendored, so `G36` no longer covers them.
+What remains is the Parakeet CTC bundle and `ggml-small` and above. Report `G36` for those
+loaders only.
 
-### G37. Installer bundles and signing
+The vendored digests are the measured values at the pinned revisions. `models.rs` pinned
+two Hugging Face revisions that no longer exist, which made both downloads return 404 for
+every user; that is fixed and recorded in `models/MODELS.txt`.
 
-`appimagetool` and NSIS are not in the payload, so no Linux AppImage or Windows installer
-bundle can be produced locally. See `G14` for the signing half, which no artifact can
-close. Report `G37` when a change needs a produced bundle.
+### G37 (closed). Installer bundles and signing
 
-### G38. Stageshow films, `lefthook` and accented speech
+The NSIS half is closed. `runtime-libs/usr/bin/makensis` 3.08 with its `share/nsis` data
+directory produces a Windows installer `.exe` on Linux, verified at 91,604 bytes for a
+two-line script. `appimagetool` and `linuxdeploy` are still absent, so no AppImage can be
+produced locally, and the signing half stays with `G14`.
 
-`stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` blocks. The payload
-also carries no non-US-accented English audio, so accent recognition is unmeasured
-locally. Report `G38` for a film gate or an accented-speech claim.
+Report `G14` for an AppImage or a signed bundle.
+
+### G38 (partial). Stageshow films, `lefthook` and accented speech
+
+`stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` no longer blocks, so a
+film gate can run once the store is unpacked. `lefthook` is a git hook and the sandbox has
+no use for it. The payload carries no non-US-accented English audio, so accent recognition
+is unmeasured locally.
+
+Report `G38` for an accented-speech claim. Do not report it for a film gate.
 
 ## Accepted environment limits
 

@@ -72,7 +72,7 @@ if ! toolchain_installed; then
     && git -C /tmp/vend-repo fetch --depth=1 \
          "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
     && git -C /tmp/vend-repo archive FETCH_HEAD \
-         rust system native drivers models | tar -x -C "$SV" ) || {
+         rust system native drivers models runtime-libs ui node | tar -x -C "$SV" ) || {
     _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
     return 1 2>/dev/null || exit 1
   }
@@ -94,7 +94,7 @@ if ! toolchain_installed; then
   done
 
   echo "== cross-target standard libraries ==" >&2
-  for t in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+  for t in x86_64-pc-windows-msvc aarch64-apple-darwin x86_64-pc-windows-gnu; do
     d=$(mktemp -d)
     tar xJf "$SV/rust/targets/$t/rust-std-1.88.0.tar.xz" -C "$d" || {
       _fail "could not unpack the $t standard library"
@@ -132,7 +132,7 @@ fi
 # leaves `.part-NN` behind with the markers in place, so a retry would skip the
 # step and every launcher would keep pointing at a file that does not exist. The
 # loop is idempotent: it skips a group whose joined file is already there.
-for dir in "$SV/system/tools" "$SV/models"; do
+for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
   [ -d "$dir" ] || continue
   find "$dir" -name '*.part-00' -type f | while read -r first; do
     base=${first%.part-00}
@@ -146,6 +146,24 @@ for dir in "$SV/system/tools" "$SV/models"; do
     return 1 2>/dev/null || exit 1
   }
 done
+
+# The pnpm store is a 320 MB archive rather than 40,000 loose files, because a
+# loose tree that size costs a clone minutes and defeats the pack. Extracted only
+# when absent, so a retry after a partial extraction redoes it.
+if [ -f "$SV/node/store.tar.xz" ] && [ ! -d "$SV/node/store/v10" ]; then
+  echo "== unpacking the pnpm store ==" >&2
+  rm -rf "$SV/node/store.staging"
+  mkdir -p "$SV/node/store.staging"
+  tar xJf "$SV/node/store.tar.xz" -C "$SV/node/store.staging" || {
+    _fail "could not unpack the pnpm store archive"
+    return 1 2>/dev/null || exit 1
+  }
+  rm -rf "$SV/node/store"
+  mv "$SV/node/store.staging" "$SV/node/store" || {
+    _fail "could not publish the pnpm store"
+    return 1 2>/dev/null || exit 1
+  }
+fi
 
 # Cargo's config lives in a sandbox-private CARGO_HOME, not $HOME/.cargo.
 # Writing $HOME/.cargo/config.toml would replace a developer's own file -- and the
@@ -213,6 +231,20 @@ if [ ! -f /tmp/sysroot/.unpack-complete ]; then
   : > /tmp/sysroot/.unpack-complete
 fi
 
+# The dev sysroot carries no runnable libc, so a binary linked against it dies on
+# the first load. `runtime-libs` is the missing closure. Copying it into the
+# sysroot is what lets the linker resolve `libc.so.6`, `libz.so.1` and
+# `libgcc_s.so.1` through `--sysroot`; running those binaries still goes through
+# `runtime-libs/bin/run-with-runtime`, because the host loader and the bundled
+# libc are a mismatched pair. Copied rather than linked so a later payload
+# refresh cannot leave the sysroot pointing at a tree that moved.
+if [ -d "$SV/runtime-libs" ]; then
+  for d in lib usr/lib; do
+    [ -d "$SV/runtime-libs/$d" ] || continue
+    cp -an "$SV/runtime-libs/$d/." "/tmp/sysroot/$d/" 2>/dev/null || true
+  done
+fi
+
 # The ONNX Runtime library, unpacked from the payload archive. Its `build.rs`
 # would download this from a GitHub Release the sandbox cannot reach, and it wants
 # a path to the library file rather than to the archive, so the `.tgz` is opened
@@ -238,8 +270,10 @@ export PATH="$PREFIX/bin:$SV/system/tools/bin:$PATH"
 # The sysroot's library directory sits on the loader path because the host has
 # no libpulse. That is only safe while the sysroot carries no libc of its own.
 # Once it does, every host tool loads the older glibc and dies with
-# "version `GLIBC_2.38' not found". A runtime library the host lacks belongs in
-# `$SV/runtime-libs`, which is why that directory is searched first.
+# "version `GLIBC_2.38' not found". `runtime-libs` is therefore never put on the
+# global loader path: it holds the bundled libc, and a host loader that loads it
+# aborts. Its own launcher starts the bundled loader with both trees instead, and
+# `CARGO_TARGET_*_RUNNER` routes every test binary through that launcher.
 if [ -e /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]; then
   SYSROOT_LIBS=""
 else
@@ -248,7 +282,7 @@ fi
 # The sysroot keeps libpulsecommon one directory below the one the loader
 # searches, so a test binary that links libpulse dies with
 # "libpulsecommon-16.1.so: cannot open shared object file".
-export LD_LIBRARY_PATH="$PREFIX/lib:$SV/runtime-libs:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 unset SYSROOT_LIBS
 export CARGO_TARGET_DIR=/tmp/target
 export CARGO_NET_OFFLINE=true
@@ -307,6 +341,36 @@ fi
 if [ -d "$SV/ui/node_modules/playwright-core" ]; then
   export NODE_PATH="$SV/ui/node_modules${NODE_PATH:+:$NODE_PATH}"
 fi
+# The vendored Chromium has no rpath, so the launcher is the only form that
+# resolves its codec closure. Playwright takes an executable path and does not
+# run a wrapper for you, so point it at the wrapper rather than the binary.
+export PLAYWRIGHT_CHROMIUM_PATH="$SV/system/tools/bin/chromium"
+export CHROMIUM_BIN="$SV/system/tools/bin/chromium"
+# Playwright resolves a browser under its own cache first. The vendored one is
+# not registered there, so the path above is the only source of truth.
+unset PLAYWRIGHT_BROWSERS_PATH
+# Test binaries linked against the sysroot need the bundled loader and libc, and
+# the host loader cannot load that libc. The runner is the launcher that pairs
+# them, so `cargo test` works without any caller-side variable.
+if [ -x "$SV/runtime-libs/bin/run-with-runtime" ]; then
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$SV/runtime-libs/bin/run-with-runtime"
+  export MAUSVOICE_RUNTIME_LIBS="$SV/runtime-libs"
+fi
+# lavapipe is a CPU Vulkan device, so the WebView compositor and any wgpu probe
+# get an adapter without a GPU. Relative `library_path` in the manifest, so the
+# payload can live anywhere.
+if [ -f "$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json" ]; then
+  export VK_ICD_FILENAMES="$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+fi
+# `tauri-driver` ships static, so it runs on any glibc, and it needs the sysroot
+# WebKitWebDriver as its native driver. Both are named here so the WebDriver
+# suite does not have to discover them.
+if [ -x "$SV/drivers/tauri-driver/tauri-driver" ]; then
+  export TAURI_DRIVER_BIN="$SV/drivers/tauri-driver/tauri-driver"
+fi
+if [ -x "$SV/runtime-libs/bin/WebKitWebDriver" ]; then
+  export MAUSVOICE_WEBKIT_WEBDRIVER="$SV/runtime-libs/bin/WebKitWebDriver"
+fi
 
 # Readiness is `cargo` actually answering, not the last command having run.
 # Checked separately so a toolchain that unpacked but cannot execute is reported
@@ -330,15 +394,20 @@ _report "rust" yes "$(cargo --version)"
 _check "clippy" "cargo clippy --version" "toolchain incomplete"
 _check "offline crate tree" "[ -d /tmp/cargo-vendor ]" "cargo-vendor not unpacked"
 _check "debian sysroot" "[ -d /tmp/sysroot/usr/include ]" "sysroot not unpacked"
+_check "sysroot runtime (libc, libz)" "[ -f /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]" "G28 runtime-libs not copied into the sysroot"
+_check "cargo test runner" "[ -n \"${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-}\" ]" "G28 launcher missing; test binaries linked against the sysroot will not start"
 _check "gitleaks live scan" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -n \"${MAUSVOICE_GITLEAKS_BIN:-}\" ]" "no scanner at a path the gate trusts; live phase will skip"
 _check "xvfb (GTK tests, pill harness)" "command -v xvfb-run && [ -x /usr/bin/xkbcomp ]" "xkbcomp missing; copy /tmp/sysroot/usr/bin/xkbcomp to /usr/bin"
 _check "headless chromium" "[ -x \"$SV/system/tools/lib/chromium/chromium\" ]" "chromium parts not joined"
 _check "ui-capture media tools" "command -v ffmpeg && command -v gifsicle" "ffmpeg or gifsicle missing"
 _check "ui-capture playwright-core" "[ -d \"$SV/ui/node_modules/playwright-core\" ]" "G31 not in payload; npm install playwright-core under /tmp"
 _check "webdriver drivers" "[ -x \"$SV/drivers/tauri-driver/tauri-driver\" ]" "drivers not fetched"
-_check "webkit2gtk driver" "[ -x /tmp/sysroot/usr/bin/WebKitWebDriver ] || [ -x /tmp/sysroot/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebDriver ]" "sysroot lacks WebKitWebDriver"
+_check "webkit2gtk driver" "[ -x \"$SV/runtime-libs/bin/WebKitWebDriver\" ] || [ -x /tmp/sysroot/usr/bin/WebKitWebDriver ]" "G11 wrapper missing; the driver cannot start without G28"
+_check "windows installer (makensis)" "[ -x \"$SV/runtime-libs/bin/makensis\" ]" "G37 not in payload"
+_check "windows-gnu cross build" "[ -d \"$PREFIX/lib/rustlib/x86_64-pc-windows-gnu/lib\" ]" "G30 standard library not installed"
 _check "transcription models" "[ -d \"$SV/models/whisper\" ]" "models not fetched"
-_check "vulkan device" "ls /tmp/sysroot/usr/share/vulkan/icd.d/*.json" "no ICD; G33 adds lavapipe"
+_check "parakeet and canary models" "[ -f \"$SV/models/onnx/parakeet/encoder-model.int8.onnx\" ]" "G36 not in payload"
+_check "vulkan device" "[ -f \"$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json\" ]" "G33 lavapipe ICD missing"
 _check "pnpm store (offline install)" "[ -d \"$SV/node/store\" ]" "G34 not in payload; pnpm install needs the registry"
 unset -f _report _check
 
