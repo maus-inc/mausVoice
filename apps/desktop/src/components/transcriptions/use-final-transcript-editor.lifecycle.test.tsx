@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider, useIntl } from "react-intl";
 import { expect, it, vi } from "vitest";
@@ -432,3 +432,109 @@ it.each(["before close", "while closed", "after switching"])(
     }
   },
 );
+
+it.each(["success", "unconfirmed"] as const)(
+  "reports an outstanding %s globally if the editor unmounts",
+  async (result) => {
+    let resolve!: (value: {
+      learnedTerms: string[];
+      failedTerms: number;
+      dictionarySuppressed: boolean;
+    }) => void;
+    let reject!: (reason: Error) => void;
+    mocks.save.mockReset().mockImplementation(
+      () =>
+        new Promise((done, fail) => {
+          resolve = done;
+          reject = fail;
+        }),
+    );
+    mocks.notify.mockReset();
+    let editor!: FinalTranscriptEditor;
+    const Probe = () => {
+      editor = useFinalTranscriptEditor({
+        transcriptionId: "first",
+        open: true,
+        finalTranscriptText: "original",
+        intl: useIntl(),
+      });
+      return null;
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          createElement(IntlProvider, { locale: "en" }, createElement(Probe)),
+        ),
+      );
+      act(() => editor.startEditingFinal());
+      act(() => editor.setFinalDraft("correction"));
+      act(() => {
+        void editor.handleSaveFinal();
+      });
+      act(() => root.unmount());
+      await act(async () => {
+        if (result === "success")
+          resolve({
+            learnedTerms: [],
+            failedTerms: 0,
+            dictionarySuppressed: false,
+          });
+        else reject(new UnconfirmedTranscriptSaveError(new Error("lost")));
+      });
+      if (result === "success")
+        expect(mocks.notify).toHaveBeenCalledWith("Transcript updated", {
+          mode: "success",
+        });
+      else
+        expect(mocks.notify).toHaveBeenCalledWith(
+          "A transcript may still be saved. Saving it again may overwrite changes.",
+        );
+    } finally {
+      host.remove();
+    }
+  },
+);
+
+it("keeps an open StrictMode editor as the recipient of its own save result", async () => {
+  mocks.save.mockReset().mockResolvedValue({
+    learnedTerms: [],
+    failedTerms: 0,
+    dictionarySuppressed: false,
+  });
+  mocks.notify.mockReset();
+  let editor!: FinalTranscriptEditor;
+  const Probe = () => {
+    editor = useFinalTranscriptEditor({
+      transcriptionId: "tx",
+      open: true,
+      finalTranscriptText: "original",
+      intl: useIntl(),
+    });
+    return null;
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(IntlProvider, { locale: "en" }, createElement(Probe)),
+        ),
+      ),
+    );
+    act(() => editor.startEditingFinal());
+    act(() => editor.setFinalDraft("correction"));
+    await act(async () => editor.handleSaveFinal());
+    expect(editor.saveFeedback?.message).toBe("Transcript updated");
+    expect(mocks.notify).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

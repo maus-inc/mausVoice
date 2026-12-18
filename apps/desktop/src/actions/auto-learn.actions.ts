@@ -120,7 +120,9 @@ export const saveCorrectedTranscript = async ({
       produceAppState((draft) => {
         draft.transcriptionById[transcriptionId] = previous;
       }, lease);
-      getLogger().error(`Could not confirm corrected transcript: ${error}`);
+      // Native/transport errors can contain the transcript itself. The generic
+      // event is useful without copying private content into persistent logs.
+      getLogger().error("Could not confirm corrected transcript.");
       if (dispatched) throw new UnconfirmedTranscriptSaveError(error);
       throw error;
     }
@@ -144,13 +146,14 @@ export const saveCorrectedTranscript = async ({
       } else if (autoLearnEnabled) {
         dictionarySuppressed = true;
       }
-    } catch (error) {
+    } catch {
       // The transcript was already confirmed. Never roll it back in memory or
       // describe the entire save as failed because a later dictionary step
       // threw. It may have written terms before rejecting, so its count is
       // unknown and the user must be warned rather than invited to retry.
       failedTerms = null;
-      getLogger().error(`Could not confirm transcript auto-learn: ${error}`);
+      // Errors from glossary writes may contain learned words.
+      getLogger().error("Could not confirm transcript auto-learn.");
     }
 
     return { learnedTerms, failedTerms, dictionarySuppressed };

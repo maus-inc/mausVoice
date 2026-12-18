@@ -318,3 +318,43 @@ describe("saveCorrectedTranscript error copy", () => {
     expect(updateTranscription).not.toHaveBeenCalled();
   });
 });
+
+describe("transcript save failure logging", () => {
+  it("does not log transcript text supplied by a rejected persistence error", async () => {
+    seed();
+    updateTranscription.mockRejectedValueOnce(
+      new Error("private dictated correction"),
+    );
+    await rejectionOf(
+      saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: "private dictated correction",
+      }),
+    );
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm corrected transcript.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private dictated correction",
+    );
+  });
+
+  it("does not log dictionary terms supplied by an auto-learn error", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    createGlossaryTerms.mockRejectedValueOnce(
+      new Error("private learned Soniya"),
+    );
+    const outcome = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: "my wife's name is Soniya",
+    });
+    expect(outcome.failedTerms).toBeNull();
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm transcript auto-learn.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private learned Soniya",
+    );
+  });
+});

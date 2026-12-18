@@ -140,6 +140,12 @@ export const useFinalTranscriptEditor = ({
           }
         : null,
     );
+    return () => {
+      // An asynchronous save can settle after this hook is unmounted, not
+      // only after the dialog's `open` flag changes.
+      isOpen.current = false;
+      editorSession.current += 1;
+    };
   }, [open, transcriptionId]);
 
   useEffect(() => {
