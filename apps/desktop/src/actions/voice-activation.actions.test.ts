@@ -192,6 +192,26 @@ describe("restoreVoiceActivation", () => {
     expect(next.voiceActivationEnabled).toBe(false);
   });
 
+  it("does not claim a stopped microphone when the confirming stop fails", async () => {
+    // The write failed, and a restart armed a worker the confirming stop could
+    // not close. The flag says "stopped, not saved", so it must be absent.
+    setPrefs({ ...enabledPrefs });
+    vi.mocked(updateUserPreferences).mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    mocks.invoke
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("worker wedged"));
+
+    const failure = await setVoiceActivationEnabled(false).catch(
+      (cause: unknown) => cause,
+    );
+
+    expect(failure).not.toMatchObject({
+      [VOICE_ACTIVATION_STOPPED_FLAG]: true,
+    });
+  });
+
   it("releases the sidecar lease when a disable lands during restore", async () => {
     // restoreVoiceActivation does not stop the worker on failure, so a disable
     // that lands while the native start is in flight must still release the

@@ -102,6 +102,21 @@ describe("validateVoiceActivationPhrases overlap", () => {
     expect(validateVoiceActivationPhrases("世界", "你好世界")).toBe("overlap");
   });
 
+  it("treats a Latin phrase inside a CJK run as overlap, as timed_spans does", () => {
+    expect(validateVoiceActivationPhrases("你好stop世界", "stop")).toBe(
+      "overlap",
+    );
+    expect(validateVoiceActivationPhrases("stop", "你好stop世界")).toBe(
+      "overlap",
+    );
+  });
+
+  it("allows a mixed phrase that only shares a word prefix, as timed_spans does", () => {
+    expect(
+      validateVoiceActivationPhrases("hey 你好 stop", "hey 你好世界 stop"),
+    ).toBeNull();
+  });
+
   it("allows phrases that share letters but not a whole-word run", () => {
     expect(validateVoiceActivationPhrases("hey maus", "mausoleum")).toBeNull();
     expect(validateVoiceActivationPhrases("hey maus", "they stop")).toBeNull();
@@ -237,6 +252,15 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "", stopped: true });
     expect(
       trimVoiceActivationPhrases("你好stop再说", "你好 stop", "never"),
+    ).toEqual({ text: "再说", stopped: false });
+  });
+
+  it("trims a glued mixed phrase from a spaced transcript", () => {
+    expect(
+      trimVoiceActivationPhrases("这是内容 你好 stop", "never", "你好stop"),
+    ).toEqual({ text: "这是内容", stopped: true });
+    expect(
+      trimVoiceActivationPhrases("你好 stop 再说", "你好stop", "never"),
     ).toEqual({ text: "再说", stopped: false });
   });
 

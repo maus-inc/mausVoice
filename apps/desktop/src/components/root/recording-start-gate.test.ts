@@ -320,6 +320,30 @@ describe("recording shortcut ownership", () => {
     expect(stop).not.toHaveBeenCalled();
   });
 
+  it("tells a start it was cancelled while it awaited the pill reveal", async () => {
+    let operation = 0;
+    const opened: number[] = [];
+    let releaseReveal!: () => void;
+    const reveal = new Promise<void>((resolve) => {
+      releaseReveal = resolve;
+    });
+    const shortcut = bindRecordingActivation(
+      async (claim, isStillWanted) => {
+        await reveal;
+        if (!isStillWanted()) return;
+        opened.push(++operation);
+        claim(operation);
+      },
+      () => operation,
+      () => Promise.resolve(),
+    );
+    const pending = shortcut.start();
+    operation += 1; // an abort invalidates the start while the reveal waits
+    releaseReveal();
+    await pending;
+    expect(opened).toEqual([]);
+  });
+
   it("ignores controls from an unclaimed or superseded shortcut", async () => {
     let operation = 1;
     const stop = vi.fn(() => Promise.resolve());

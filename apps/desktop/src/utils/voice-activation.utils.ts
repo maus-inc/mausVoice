@@ -218,44 +218,47 @@ const isCjk = (character: string): boolean => {
   return code !== undefined && isCjkCode(code);
 };
 
+/** The code point that ends just before `index`, pairing a surrogate pair. */
+const codePointBefore = (text: string, index: number): number | undefined => {
+  if (index <= 0) return undefined;
+  const low = text.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    return text.codePointAt(index - 2);
+  }
+  return text.codePointAt(index - 1);
+};
+
+const isWordEdge = (code: number | undefined): boolean =>
+  code === undefined || code === 0x20 || isCjkCode(code);
+
 /**
- * True when `phrase` appears in `text` as a whole-word run. Mirrors
- * `phrase_detected` in `phrase.rs` so the renderer and the Rust validator agree
- * on overlap: a word matches itself, or a word that starts with it and continues
- * with a CJK character, and a phrase containing CJK also matches inside an
- * unspaced run.
+ * True when `phrase` appears in `text` on a word edge. Mirrors `timed_spans`
+ * and `phrase_detected` in `phrase.rs`: a space or a CJK character bounds the
+ * match, so a Latin substring inside a Latin word is rejected while the same
+ * word inside a CJK run is accepted, and a phrase containing CJK also matches
+ * with whitespace removed, as `cjk_compact_span` does.
  */
 const phraseDetected = (text: string, phrase: string): boolean => {
-  const phraseWords = phrase.split(/\s+/).filter(Boolean);
-  if (phraseWords.length === 0) return false;
-  const textWords = text.split(/\s+/).filter(Boolean);
-  const matches = (phraseWord: string, textWord: string): boolean => {
-    if (textWord === phraseWord) return true;
-    if (textWord.startsWith(phraseWord)) {
-      const next = textWord.codePointAt(phraseWord.length);
-      return next !== undefined && isCjkCode(next);
-    }
-    // CJK has no spaces, so the transcript can glue the phrase onto a preceding
-    // CJK character ("你好stop"). Treat that as a word edge too, matching the
-    // Rust boundary policy.
-    if (textWord.endsWith(phraseWord)) {
-      const prefix = textWord.slice(0, textWord.length - phraseWord.length);
-      const last = [...prefix].at(-1);
-      return last !== undefined && isCjkCode(last.codePointAt(0) ?? 0);
-    }
-    return false;
-  };
-  for (let i = 0; i + phraseWords.length <= textWords.length; i += 1) {
-    if (phraseWords.every((word, j) => matches(word, textWords[i + j]))) {
+  if (!phrase) return false;
+  let from = 0;
+  while (from <= text.length - phrase.length) {
+    const start = text.indexOf(phrase, from);
+    if (start < 0) break;
+    const end = start + phrase.length;
+    if (
+      isWordEdge(codePointBefore(text, start)) &&
+      isWordEdge(text.codePointAt(end))
+    ) {
       return true;
     }
+    from = end;
   }
-  if ([...phrase].some(isCjk)) {
-    const compactPhrase = phraseWords.join("");
-    const compactText = text.replace(/\s+/g, "");
-    return compactPhrase.length > 0 && compactText.includes(compactPhrase);
-  }
-  return false;
+  if (![...phrase].some(isCjk)) return false;
+  const compactPhrase = phrase.replace(/\s+/g, "");
+  return (
+    compactPhrase.length > 0 &&
+    text.replace(/\s+/g, "").includes(compactPhrase)
+  );
 };
 
 const escapeRegExp = (value: string): string =>
@@ -265,26 +268,19 @@ const phrasePattern = (phrase: string): string | null => {
   const normalized = normalizePhrase(phrase);
   if (!normalized) return null;
   const words = normalized.split(" ").filter(Boolean);
-  const encoded = words.map((word) => {
-    const chars = [...word];
-    return chars
-      .map((character, index) => {
-        if (index === 0) return escapeRegExp(character);
-        // Inside a CJK run, allow separators between characters so a spaced or
-        // punctuated transcript is trimmed the same way phraseDetected accepts
-        // it.
-        return isCjk(chars[index - 1]) && isCjk(character)
-          ? CJK_GAP + escapeRegExp(character)
-          : escapeRegExp(character);
-      })
-      .join("");
-  });
-  // A phrase whose words are separated by CJK, such as "内容 停止", must also
-  // match an unspaced transcript. The native matcher accepts any phrase
-  // containing CJK glued together, because it falls back to a whitespace-free
-  // comparison (`cjk_compact_span`), so every boundary of such a phrase allows
-  // zero-width.
+  // The native matcher falls back to a whitespace-free comparison
+  // (`cjk_compact_span`) for any phrase containing CJK, so every character
+  // boundary of such a phrase allows a separator, including a CJK character
+  // beside a Latin one ("你好stop" must trim "你好 stop").
   const glued = [...normalized].some(isCjk);
+  const separator = glued ? CJK_GAP : "";
+  const encoded = words.map((word) =>
+    [...word]
+      .map((character, index) =>
+        index === 0 ? escapeRegExp(character) : separator + escapeRegExp(character),
+      )
+      .join(""),
+  );
   let pattern = encoded[0] ?? "";
   for (let index = 1; index < encoded.length; index += 1) {
     pattern += (glued ? CJK_GAP : WORD_GAP) + encoded[index];

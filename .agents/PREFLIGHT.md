@@ -100,7 +100,11 @@ Whenever any required tool, scanner, browser, media utility, WebDriver driver, m
   gh pr checks <n> | grep "Full-diff coding standards review"   # success on that head
   ```
 
-  When the job already ran against the previous body, re-run it with `gh run rerun <run-id>` after the patch, and do not treat the stale failure as a code defect.
+  When the job already ran against the previous body, patch the body again with a
+  real content change and wait for the run the `edited` event starts. Do not use
+  `gh run rerun <run-id>` for this: a rerun replays the event payload from the
+  original trigger, so it still reads the old body and keeps failing. Do not treat
+  that stale failure as a code defect.
 - [ ] I polled CI and the review bots to green rather than ending the session after one snapshot
 - [ ] No unresolved review thread remains, and I resolved only threads whose fix is on the new head
 - [ ] Sonar reports 0 New issues and empty annotations

@@ -56,6 +56,22 @@ pub fn resample_band_limited(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     output
 }
 
+/// Maps a sample position from one capture rate to another, rounded to the
+/// nearest sample.
+///
+/// A boundary recorded on one stream is a count of that stream's samples. A
+/// reopen at a different rate reads it against the new stream's counters, so
+/// the position has to be expressed in the new rate first, or the trim drops
+/// the wrong span.
+pub fn scale_sample_position(position: u64, from: u32, to: u32) -> u64 {
+    if from == 0 || to == 0 || from == to {
+        return position;
+    }
+    let scaled = u128::from(position) * u128::from(to);
+    let rounded = scaled + u128::from(from) / 2;
+    u64::try_from(rounded / u128::from(from)).unwrap_or(u64::MAX)
+}
+
 /// The normalized sinc of `argument`, with `sinc(0) = 1`.
 fn sinc_at(argument: f32) -> f32 {
     if argument.abs() < f32::EPSILON {
@@ -67,7 +83,7 @@ fn sinc_at(argument: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::resample_band_limited;
+    use super::{resample_band_limited, scale_sample_position};
 
     fn rms(samples: &[f32]) -> f32 {
         if samples.is_empty() {
@@ -143,5 +159,15 @@ mod tests {
             "aliased tone was not attenuated: rms={}",
             rms(interior)
         );
+    }
+    #[test]
+    fn a_sample_position_scales_with_the_capture_rate() {
+        // 1_000 samples at 48 kHz is 20.8 ms, which is sample 333 at 16 kHz.
+        assert_eq!(scale_sample_position(1_000, 48_000, 16_000), 333);
+        // Upsampling a 16 kHz position lands three times further along.
+        assert_eq!(scale_sample_position(333, 16_000, 48_000), 999);
+        // A same-rate or unknown-rate position is unchanged.
+        assert_eq!(scale_sample_position(1_000, 48_000, 48_000), 1_000);
+        assert_eq!(scale_sample_position(1_000, 0, 48_000), 1_000);
     }
 }

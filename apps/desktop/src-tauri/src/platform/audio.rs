@@ -1377,6 +1377,15 @@ mod cpal_impl {
         device_label: Option<String>,
     }
 
+    /// A wake seed carried into a cold reopen.
+    struct ColdWakeSeed {
+        /// The wake boundary, in `source_rate` sample units.
+        origin: u64,
+        samples: Vec<f32>,
+        /// The rate the origin and the caller's wake boundary are expressed in.
+        source_rate: u32,
+    }
+
     /// The label of the stream that produced `generation`, from the active
     /// recording first and the warm stream second. No match means no label, and
     /// the seed is then dropped by a cold reopen rather than carried across
@@ -1919,7 +1928,7 @@ mod cpal_impl {
             &self,
             sample_rate: u32,
             device_label: &str,
-        ) -> Option<(u64, Vec<f32>)> {
+        ) -> Option<ColdWakeSeed> {
             let mut slot = self.wake_seed.lock().ok()?;
             if slot
                 .as_ref()
@@ -1945,7 +1954,19 @@ mod cpal_impl {
                     sample_rate,
                 )
             };
-            Some((seed.origin, samples))
+            // The origin is a position in the stream the seed came from. A
+            // reopen at a different rate reads it against the new stream's
+            // counters, so it has to be expressed in the new rate.
+            let origin = crate::voice_activation::resample::scale_sample_position(
+                seed.origin,
+                seed.sample_rate,
+                sample_rate,
+            );
+            Some(ColdWakeSeed {
+                origin,
+                samples,
+                source_rate: seed.sample_rate,
+            })
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -3903,9 +3924,14 @@ mod cpal_impl {
                 std::sync::mpsc::RecvTimeoutError::Timeout => {
                     format!("recording worker did not answer within {timeout:?}")
                 }
+                // A newer latest-wins request replaces the queued task, which
+                // drops its reply sender. That closes the channel while the
+                // worker is still alive, so a disconnected reply must not
+                // latch the sticky `failed` flag: the caller still gets an
+                // error, and a genuinely dead worker is reported by the next
+                // `call`.
                 std::sync::mpsc::RecvTimeoutError::Disconnected => {
-                    self.failed.store(true, Ordering::SeqCst);
-                    "recording worker is unavailable".to_owned()
+                    "the request was superseded before the worker answered".to_owned()
                 }
             })
         }
@@ -4380,13 +4406,25 @@ mod cpal_impl {
         }
 
         fn finish_capture_teardown(&self, timeout: Duration) -> Result<(), String> {
-            self.worker.call_timeout(
-                move |recorder| {
-                    recorder.clear_wake_seed();
-                    recorder.close_warm();
-                },
-                timeout,
-            )
+            self.worker
+                .call_timeout(
+                    move |recorder| {
+                        recorder.clear_wake_seed();
+                        recorder.close_warm();
+                        // A release can fail and retain the driver. The wipe
+                        // must report that instead of claiming the microphone
+                        // is closed.
+                        recorder.release_pending()
+                    },
+                    timeout,
+                )
+                .and_then(|blocked| {
+                    if blocked {
+                        Err("warm capture stream release is unconfirmed".to_owned())
+                    } else {
+                        Ok(())
+                    }
+                })
         }
 
         fn clear_wake_seed(&self) {
@@ -4868,11 +4906,17 @@ mod cpal_impl {
         // the seed. The wake boundary equals the seed origin, so the trim is a
         // no-op that keeps a matching pair for a seed captured mid-phrase.
         let seed_override = hold.manager.take_cold_wake_seed(sample_rate, label);
-        let keep_from_sample = if seed_override.is_some() {
-            hold.keep_from_sample
-        } else {
-            None
-        };
+        // The wake boundary arrives in the previous stream's sample units, so a
+        // reopen at a different rate has to express it in the new one.
+        let keep_from_sample = seed_override.as_ref().and_then(|seed| {
+            hold.keep_from_sample.map(|boundary| {
+                crate::voice_activation::resample::scale_sample_position(
+                    boundary,
+                    seed.source_rate,
+                    sample_rate,
+                )
+            })
+        });
         let cold_seed = seed_override.is_some();
         let (buffer, seed_samples) = sink.start_recording_trimmed(
             level_emitter,
@@ -4882,7 +4926,7 @@ mod cpal_impl {
             // nobody will read is work on the audio thread for nothing.
             hold.hold_after_stop.then(|| Arc::clone(hold.ring)),
             keep_from_sample,
-            seed_override,
+            seed_override.map(|seed| (seed.origin, seed.samples)),
         );
         log::info!("started on device '{label}'");
         let buffer_origin = sink.recording_origin();
@@ -7186,11 +7230,13 @@ mod cpal_impl {
                 Some("USB Microphone".to_string()),
             );
 
-            let (origin, samples) = manager
+            let seed = manager
                 .take_cold_wake_seed(16_000, "USB Microphone")
                 .expect("a cold reopen carries the seed");
-            assert_eq!(origin, 1_000);
-            assert_eq!(samples.len(), 1);
+            // 1_000 samples at 48 kHz is 20.8 ms, which is sample 333 at 16 kHz.
+            assert_eq!(seed.origin, 333);
+            assert_eq!(seed.samples.len(), 1);
+            assert_eq!(seed.source_rate, 48_000);
             // Taken and cleared, so the next press cannot inherit it.
             assert!(manager
                 .take_cold_wake_seed(16_000, "USB Microphone")
@@ -7208,11 +7254,11 @@ mod cpal_impl {
                 Some("USB Microphone".to_string()),
             );
 
-            let (origin, samples) = manager
+            let seed = manager
                 .take_cold_wake_seed(48_000, "USB Microphone")
                 .expect("a same-rate cold seed is taken");
-            assert_eq!(origin, 2_000);
-            assert_eq!(samples, vec![0.5; 4]);
+            assert_eq!(seed.origin, 2_000);
+            assert_eq!(seed.samples, vec![0.5; 4]);
             assert!(manager
                 .take_cold_wake_seed(48_000, "USB Microphone")
                 .is_none());

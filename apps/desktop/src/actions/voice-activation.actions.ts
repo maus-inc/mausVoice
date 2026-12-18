@@ -267,10 +267,18 @@ export const setVoiceActivationEnabled = async (
         preferences.voiceActivationEnabled = false;
       }, saveError());
     } catch (cause) {
-      throw Object.assign(new Error(saveError()), {
-        [VOICE_ACTIVATION_STOPPED_FLAG]: true,
-        cause,
-      });
+      // A restart queued before the write can arm a worker between the stop
+      // above and this failure. The flag promises a closed microphone, so stop
+      // again and only claim it when this stop confirms.
+      const stopped = await stopVoiceActivation().then(
+        () => true,
+        () => false,
+      );
+      throw Object.assign(
+        new Error(saveError()),
+        stopped ? { [VOICE_ACTIVATION_STOPPED_FLAG]: true } : {},
+        { cause },
+      );
     }
     // A restart queued before the write can arm a worker between the stop above
     // and this commit, and a start that re-reads the preference can do so

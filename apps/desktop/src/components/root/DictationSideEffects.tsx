@@ -2079,7 +2079,7 @@ export const DictationSideEffects = () => {
 
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
-      async (claim) => {
+      async (claim, isStillWanted) => {
         // The visual feedback preference belongs to a voice-activated start.
         // A manual hotkey always reveals the pill, as it did before voice
         // activation existed.
@@ -2088,6 +2088,7 @@ export const DictationSideEffects = () => {
         } else {
           await revealPillForActivityIfHidden();
         }
+        if (!isStillWanted()) return;
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
@@ -2105,8 +2106,9 @@ export const DictationSideEffects = () => {
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(
-      async (claim) => {
+      async (claim, isStillWanted) => {
         await revealPillForActivityIfHidden();
+        if (!isStillWanted()) return;
         await startAgentRecording(claim);
       },
       () => recordingOperationRef.current,
@@ -2119,8 +2121,9 @@ export const DictationSideEffects = () => {
     () =>
       additionalLanguageEntries.map((entry) => {
         const activation = bindRecordingActivation(
-          async (claim) => {
+          async (claim, isStillWanted) => {
             await revealPillForActivityIfHidden();
+            if (!isStillWanted()) return;
             await startRecording(
               { mode: "dictate", language: entry.language },
               claim,

@@ -714,9 +714,15 @@ impl Worker {
             }
             if let Some(stop) = effect.pending_stop {
                 // Bind the stop to the take it was detected for. A later manual
-                // take has no wake origin and must not inherit it.
-                if let Some(origin) = self.take_origin {
-                    self.pending_stop_after_wake = Some((stop, self.timeline.generation, origin));
+                // take has no wake origin and must not inherit it. The first
+                // detected stop wins: a second stop-bearing segment before the
+                // take is confirmed would otherwise move the boundary past
+                // speech the user already ended, and the take would keep it.
+                if self.pending_stop_after_wake.is_none() {
+                    if let Some(origin) = self.take_origin {
+                        self.pending_stop_after_wake =
+                            Some((stop, self.timeline.generation, origin));
+                    }
                 }
             }
         }
