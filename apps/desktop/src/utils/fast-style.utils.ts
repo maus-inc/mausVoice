@@ -561,7 +561,7 @@ export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\t ]*/i;
  * for another pass. Group 1 is the word itself, so a replacement can keep it or
  * leave the whole run alone.
  */
-export const REPEATED_WORD_RE = /\b(\w+)(?:\s+\1\b)+/gi;
+export const REPEATED_WORD_RE = /\b(\w+)(?:[^\S\n]+\1\b)+/gi;
 
 /**
  * Doublings English needs. "we had had enough" is past perfect and "the fact
@@ -1294,6 +1294,31 @@ const toPolished = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+): string => {
+  // `breakIntoParagraphs` re-joins sentences and moves every offset the
+  // caller's spans describe, so the em-dash substitution runs against the raw
+  // text first, outside those spans. The sentence splitter does not treat an
+  // em dash as a terminator, so the result matches replacing afterwards.
+  const protectedDashes = prepared && spans.length > 0;
+  const source = protectedDashes
+    ? mapOutsideRanges(raw, spans, (part) => part.replaceAll("—", "-"))
+    : raw;
+  return toPolishedBody(
+    source,
+    isFinal,
+    startsSentence,
+    prepared,
+    protectedDashes,
+  );
+};
+
+const toPolishedBody = (
+  raw: string,
+  isFinal: boolean,
+  startsSentence: boolean,
+  prepared: boolean,
+  dashDone: boolean,
 ): string => {
   // A dictated paragraph break is the speaker's own structure, so it survives
   // the clean-up that flattens every other run of whitespace. Each block is
@@ -1302,7 +1327,7 @@ const toPolished = (
   if (paragraphs.length > 1) {
     return paragraphs
       .map((paragraph) =>
-        toPolished(paragraph, isFinal, startsSentence, prepared),
+        toPolishedBody(paragraph, isFinal, startsSentence, prepared, dashDone),
       )
       .filter(Boolean)
       .join("\n\n");
@@ -1313,7 +1338,7 @@ const toPolished = (
   if (!text) return text;
   if (!prepared) text = fixCapitalizationAndPunctuation(text, isFinal);
   text = breakIntoParagraphs(text, 3);
-  text = text.replaceAll("—", "-");
+  if (!dashDone) text = text.replaceAll("—", "-");
   return text;
 };
 
@@ -1402,12 +1427,14 @@ const toEmail = (
     isFinal,
     startsSentence,
     prepared = false,
+    spans = [],
   }: {
     liftGreeting: boolean;
     liftClosing: boolean;
     isFinal: boolean;
     startsSentence: boolean;
     prepared?: boolean;
+    spans?: ReadonlyArray<{ start: number; end: number }>;
   },
 ): string => {
   const polished = toPolished(
@@ -1415,6 +1442,7 @@ const toEmail = (
     isFinal,
     startsSentence,
     prepared,
+    spans,
   );
   const sentences = splitIntoSentences(polished);
   if (sentences.length === 0) return polished;
@@ -1527,12 +1555,14 @@ const toFormal = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   const polished = toPolished(
     assertWithinChunkSize(raw),
     isFinal,
     startsSentence,
     prepared,
+    spans,
   );
   if (prepared) return polished;
   const text = collapseWhitespace(
@@ -2101,6 +2131,7 @@ const applyStyleToChunk = (
         position.isLast,
         position.startsSentence,
         prepared,
+        spans,
       );
     case EMAIL_TONE_ID:
       return toEmail(chunk, {
@@ -2109,6 +2140,7 @@ const applyStyleToChunk = (
         isFinal: position.isLast,
         startsSentence: position.startsSentence,
         prepared,
+        spans,
       });
     case CHAT_TONE_ID:
       return toChat(
@@ -2124,6 +2156,7 @@ const applyStyleToChunk = (
         position.isLast,
         position.startsSentence,
         prepared,
+        spans,
       );
     case PROMPT_TONE_ID:
       return toPrompt(

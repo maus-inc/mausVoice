@@ -648,4 +648,17 @@ describe("detached finalize", () => {
       "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",
     );
   });
+
+  it("captures the app target tone when the target lookup resolves", () => {
+    // A profile deleted or reused while the accessibility walk is still
+    // pending must not turn this take's local app style into a cloud one, so
+    // the snapshot is built in the target callback, not in the final join.
+    const body = captureBody();
+    const target = body.indexOf("tryRegisterCurrentAppTarget()");
+    const snapshot = body.indexOf("appTargetTone: toneSnapshot");
+    const join = body.indexOf("]).then(([a11yInfo");
+    expect(target).toBeGreaterThanOrEqual(0);
+    expect(snapshot).toBeGreaterThan(target);
+    expect(join).toBeGreaterThan(snapshot);
+  });
 });

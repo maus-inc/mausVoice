@@ -2184,17 +2184,25 @@ export const DictationSideEffects = () => {
         getLogger().verbose(`Failed to get text field info: ${error}`);
         return null;
       }),
-      tryRegisterCurrentAppTarget().catch((error) => {
-        getLogger().verbose(`Failed to get current app target: ${error}`);
-        return null;
-      }),
-    ]).then(([a11yInfo, appTarget]) => ({
+      tryRegisterCurrentAppTarget()
+        .then((appTarget) => ({
+          appTarget,
+          // Captured when the target lookup resolves, not after the
+          // accessibility walk: a profile deleted or reused while that walk is
+          // pending must not turn this take's local app style into a cloud one.
+          appTargetTone: toneSnapshot(getAppState(), appTarget?.toneId ?? null),
+        }))
+        .catch((error) => {
+          getLogger().verbose(`Failed to get current app target: ${error}`);
+          return {
+            appTarget: null,
+            appTargetTone: toneSnapshot(getAppState(), null),
+          };
+        }),
+    ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
       a11yInfo,
       appTarget,
-      // Captured with the stop, not read from the registry at finalize: a
-      // profile deleted while the take transcribes must not turn this take's
-      // local app style into a cloud one.
-      appTargetTone: toneSnapshot(getAppState(), appTarget?.toneId ?? null),
+      appTargetTone,
     }));
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {

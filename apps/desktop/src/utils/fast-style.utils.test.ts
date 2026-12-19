@@ -5,6 +5,7 @@ import {
   applyFastStyle,
   applyFastStyleFormatting,
   canApplyFastStyle,
+  collapseRepeatedWords,
   collapseWhitespaceOutsideSpansWithRanges,
   countFastStyleSentences,
   findChunkCut,
@@ -2481,5 +2482,29 @@ describe("the fast path's own repeat collapse", () => {
       .filter((word) => word.toLowerCase() === "alpha");
     expect(alphas.length).toBeGreaterThan(1);
     expect(out.endsWith("omega.")).toBe(true);
+  });
+});
+
+describe("a repeated word does not cross a paragraph break", () => {
+  it("keeps both copies when a blank line separates them", () => {
+    // Spoken punctuation turns "new paragraph" into a blank line. Collapsing
+    // the two copies of the word would also delete the break the speaker asked
+    // for.
+    expect(collapseRepeatedWords("alpha\n\nalpha")).toBe("alpha\n\nalpha");
+  });
+
+  it("still collapses a repeat on one line", () => {
+    expect(collapseRepeatedWords("alpha alpha")).toBe("alpha");
+  });
+});
+
+describe("a prepared span keeps its em dash", () => {
+  it("does not rewrite a protected inline code span", () => {
+    const raw = "Use `a—b` in the report";
+    const start = raw.indexOf("`a—b`");
+    const spans = [{ start, end: start + "`a—b`".length }];
+    for (const tone of ["default", "email", "formal"]) {
+      expect(applyFastStyleFormatting(raw, tone, spans)).toContain("`a—b`");
+    }
   });
 });
