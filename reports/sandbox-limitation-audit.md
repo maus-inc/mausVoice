@@ -360,7 +360,7 @@ is the run itself.
 ## Delivery record
 
 The fifth delivery is tip `44244a49` on `vendor/sandbox-toolchain`, one orphan
-commit with zero parents, 30,472 blobs, 30,472 `MANIFEST.sha256` rows, and 6.6 GB
+commit with zero parents, 30,491 blobs, 30,472 `MANIFEST.sha256` rows, and 6.6 GB
 packed. Its tree is `11cb3fec`, and `gh api repos/maus-inc/mausVoice/commits/vendor/sandbox-toolchain`
 reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
 reported 30,472 OK and no failure. Every line below is a command that ran in this
