@@ -55,7 +55,7 @@ Counts are PRs, not mentions. A PR counts once per class.
 
 | Rank | Class | PRs | Verdict |
 | --- | --- | --- | --- |
-| 1 | Desktop WebDriver suite | 47 | Payload complete, three wiring defects, one payload defect |
+| 1 | Desktop WebDriver suite | 47 | Payload complete, three wiring defects now fixed in `webdriver/driver-paths.js`, one payload defect closed by G28 |
 | 2 | SonarCloud and DeepSource result not readable | 42 | Hard egress limit, closeable locally with rule parity |
 | 3 | Live provider credentials (`GROQ_API_KEY`) | 35 | Hard limit, closeable with an injectable base URL |
 | 4 | Native macOS and Windows runtime | 31 | Partial, closeable for `#[cfg(windows)]` compile checks |
