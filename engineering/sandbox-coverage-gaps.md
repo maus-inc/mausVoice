@@ -214,7 +214,7 @@ run.
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.
 
-- **External provider credentials.** `apps/desktop/test/integration/` tests that call live APIs (such as `GROQ_API_KEY`) require real credentials and external network egress.
+- **External provider credentials.** A live key and egress are needed only for model output quality. The transport paths run offline: every Groq entry point in `packages/voice-ai/src/groq.utils.ts` takes an `apiRoot` that points it at a local OpenAI-compatible stub, `groq.api-root.test.ts` proves the four paths against one, and `scripts/prompts.py` picks up `GROQ_BASE_URL` through the Python SDK. Tests that assert what a model actually says still need a real key.
 - **Physical audio devices.** Real microphone capture and playback require OS audio hardware. Use unit mocks and `scripts/ci/run-alsa-fault-tests.sh` for Linux fault-path coverage.
 - **Native macOS and Windows linking and execution.** Cross-target `rust-std` in `vendor/sandbox-toolchain` supports `cargo check --target` for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but linking and executing platform-specific code (`#[cfg(windows)]`, `#[cfg(target_os = "macos")]`, `apps/windows-installer`, `packages/rust_macos_pill`, `packages/rust_windows_pill`) runs on CI runners (`windows-2022` and macOS).
 - **Container runtime.** The sandbox has no Docker daemon, so the `config/` compose stack cannot run inside it.

@@ -309,9 +309,17 @@ branch. The third is proposed, because it changes a shipped provider path.
    matches the pin in the new `scripts/ci/gitleaks-resolver.mjs`, which keeps the S4036
    property for a variable the caller controls. A mismatched digest fails the run rather
    than falling back to a skip, because a skip reads as "no scanner here".
-3. `packages/voice-ai/src/groq.utils.ts`, proposed. The base URL is hardcoded at line
-   529. Thread it through the existing `baseUrl` parameter so the eval suite can point at
-   a local OpenAI-compatible stub. Gate the override so it cannot reach a shipped build.
+3. `packages/voice-ai/src/groq.utils.ts`, done. Every Groq entry point takes an optional
+   `apiRoot`, the value the Groq SDK takes as `baseURL`, and the OpenAI-compatible client
+   appends `/openai/v1` to it, so one value means the same endpoint for both clients. A
+   value that is not an absolute http or https URL is rejected before any request is
+   built. Shipped callers never pass it, so a user-configured endpoint cannot reach a
+   release build through this parameter. `packages/voice-ai/src/groq.api-root.test.ts`
+   runs all four paths against a local stub: streaming chat parses its deltas and usage,
+   non-streaming chat returns the stub answer, transcription posts a multipart upload,
+   and the key test reads the model list. The Python eval harness needs no change,
+   because `scripts/prompts.py` constructs `Groq()` and the Python SDK honours
+   `GROQ_BASE_URL`, which the upstream README documents.
 4. `docs/visual-verification/harness.md` and `engineering/sandbox-coverage-gaps.md`,
    done. The Xvfb overlay, the runtime library path and the loader-path hazard are now
    recorded with the commands that worked.
