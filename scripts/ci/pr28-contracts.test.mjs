@@ -1705,14 +1705,27 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // bare repository under /tmp, so the assertion reads the archive call rather
     // than one exact line. It still has to name every group the setup consumes.
     const archive =
-      /git -C \/tmp\/vend-repo archive FETCH_HEAD[\s\\]+([\w\s]+)/.exec(script);
-    assert.ok(archive, "the payload fetch no longer archives from the bare repo");
-    for (const group of ["rust", "system", "native", "drivers", "models"]) {
-      assert.ok(
-        archive[1].split(/\s+/).includes(group),
-        `the payload fetch omits ${group}/, so its artifacts are never present`,
+      /git -C \/tmp\/vend-repo archive FETCH_HEAD[\s\\]+([\w\s-]+)/.exec(
+        script,
       );
-    }
+    assert.ok(
+      archive,
+      "the payload fetch no longer archives from the bare repo",
+    );
+    assert.deepEqual(
+      archive[1].split(/\s+/).filter(Boolean).sort(),
+      [
+        "drivers",
+        "models",
+        "native",
+        "node",
+        "runtime-libs",
+        "rust",
+        "system",
+        "ui",
+      ],
+      "the payload fetch must name every group the setup consumes and nothing else",
+    );
     assert.match(
       script,
       /export MAUSVOICE_ORT_DYLIB_PATH="\$\(find \/tmp\/ort -name libonnxruntime\.so \| head -1\)"/,

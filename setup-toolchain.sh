@@ -487,7 +487,10 @@ _check "offline crate tree" "[ -d /tmp/cargo-vendor ]" "cargo-vendor not unpacke
 _check "debian sysroot" "[ -d /tmp/sysroot/usr/include ]" "sysroot not unpacked"
 _check "sysroot runtime (libc, libz)" "[ -f /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]" "G28 runtime-libs not copied into the sysroot"
 _check "cargo test runner" "[ -n \"${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-}\" ]" "G28 launcher missing; test binaries linked against the sysroot will not start"
-_check "gitleaks live scan" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -x /opt/homebrew/bin/gitleaks ] || [ -x \"${MAUSVOICE_GITLEAKS_BIN:-/nonexistent}\" ]" "no scanner at a path the gate trusts; live phase will skip"
+# The matrix proves a binary is present and executable at a path the resolver
+# trusts. The digest pin lives in scripts/ci/gitleaks-resolver.mjs and is
+# enforced when the scan runs, so it is not repeated here.
+_check "gitleaks binary (digest pinned at scan time)" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -x /opt/homebrew/bin/gitleaks ] || { case \"\${MAUSVOICE_GITLEAKS_BIN:-}\" in /*) [ -x \"\${MAUSVOICE_GITLEAKS_BIN}\" ] ;; *) false ;; esac; }" "no scanner at a path the gate trusts; live phase will skip"
 _check "xvfb (GTK tests, pill harness)" "command -v xvfb-run && [ -x /usr/bin/xkbcomp ]" "xkbcomp missing; copy /tmp/sysroot/usr/bin/xkbcomp to /usr/bin"
 _check "headless chromium" "[ -x \"$SV/system/tools/lib/chromium/chromium\" ]" "chromium parts not joined"
 _check "ui-capture media tools" "command -v ffmpeg && command -v gifsicle" "ffmpeg or gifsicle missing"
