@@ -136,8 +136,10 @@ probe file, and `apps/desktop/src/main.tsx` reports 0 findings.
 What stays open is the service half, and it is out of reach by decision. `GET
 https://sonarcloud.io/api/authentication/validate` with the `SONARQUBE_TOKEN` a session
 provides returned `{"valid":false}` over HTTP 200, and `/api/qualityprofiles/search` returned
-HTTP 401. A scoped token cannot be issued to a sandbox, so the analysis stays on the pull
-request annotation and this register keeps it that way.
+HTTP 401. Re-validated on 2026-12-19 with the same result, so the token a sandbox receives is
+not a SonarCloud credential. A scoped token cannot be issued to a sandbox, so the analysis
+stays on the pull request annotation and this register keeps it that way. The token is read
+from the environment only, never written to the repository, and no script prints it.
 
 The project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 and configured
 in `sonar-project.properties` and `.sonarcloud.properties`. Both files must carry the same
