@@ -309,7 +309,7 @@ const baseCapabilities = isMac
       {
         maxInstances: 1,
         "tauri:options": {
-          application: resolveTauriBinary(),
+          application: resolveTauriBinary({ projectRoot }),
         },
       },
     ];
