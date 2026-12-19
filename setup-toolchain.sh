@@ -57,7 +57,14 @@ toolchain_installed() {
     # The native payloads, for the same reason as the cargo config: a run that
     # installed the toolchain but not these would report ready and then send the
     # two transcription `build.rs` scripts to a blocked host.
-    [ -d "$SV/native" ]
+    [ -d "$SV/native" ] &&
+    # A marker written by an older delivery satisfies every path above, and the
+    # cargo vendor archive keeps its name across deliveries, so a crate the base
+    # merge added would never arrive. The stamp records the vendor pin that was
+    # unpacked, and a payload whose pin differs refreshes while the fast path
+    # still holds when they match.
+    [ -f /tmp/.payload-vendor-stamp ] &&
+    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ]
 }
 
 if ! toolchain_installed; then
@@ -125,6 +132,7 @@ if ! toolchain_installed; then
   }
   rm -f /tmp/cargo-vendor.tar.xz
   : > /tmp/cargo-vendor/.unpack-complete
+  sha256sum "$SV/rust/Cargo.lock.sha256" | cut -d' ' -f1 > /tmp/.payload-vendor-stamp
 fi
 
 # Outside the install guard on purpose. The guard reports ready from markers the
@@ -282,7 +290,25 @@ fi
 # The sysroot keeps libpulsecommon one directory below the one the loader
 # searches, so a test binary that links libpulse dies with
 # "libpulsecommon-16.1.so: cannot open shared object file".
-export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# A shell that sourced an earlier run still carries the sysroot directories in
+# `LD_LIBRARY_PATH`. Re-appending them once the sysroot grew its own libc is how
+# a host tool ends up on the older loader, so the inherited copies are dropped
+# before the path is rebuilt. Unrelated caller entries survive. The pulseaudio
+# subdirectory is kept because it holds no libc.
+_inherited_libs=$(
+  IFS=:
+  set -f
+  out=""
+  for _dir in ${LD_LIBRARY_PATH:-}; do
+    case "$_dir" in
+      /tmp/sysroot/usr/lib/x86_64-linux-gnu | /tmp/sysroot/lib/x86_64-linux-gnu) continue ;;
+    esac
+    out="${out:+$out:}$_dir"
+  done
+  printf '%s' "$out"
+)
+export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${_inherited_libs:+$_inherited_libs}"
+unset _inherited_libs
 unset SYSROOT_LIBS
 export CARGO_TARGET_DIR=/tmp/target
 export CARGO_NET_OFFLINE=true

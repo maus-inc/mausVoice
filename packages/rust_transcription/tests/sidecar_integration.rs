@@ -130,7 +130,9 @@ struct RunningSidecar {
     child: Child,
     client: Client,
     base_url: String,
-    models_dir: TempDir,
+    models_dir: PathBuf,
+    // Holds the private directory alive only when the harness created one.
+    _models_guard: Option<TempDir>,
 }
 
 impl RunningSidecar {
@@ -158,7 +160,17 @@ impl RunningSidecar {
         binary_path: &str,
         extra_env: &[(&str, &str)],
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let models_dir = tempfile::tempdir()?;
+        // A test run that wants offline coverage points
+        // `RUST_TRANSCRIPTION_TEST_MODELS_DIR` at a tree seeded from
+        // vendor/sandbox-toolchain, and the sidecar reads the vendored bundles.
+        // Without it each sidecar gets a private empty directory and downloads.
+        let (models_dir, models_guard) = match std::env::var("RUST_TRANSCRIPTION_TEST_MODELS_DIR") {
+            Ok(dir) if !dir.trim().is_empty() => (PathBuf::from(dir.trim()), None),
+            _ => {
+                let dir = tempfile::tempdir()?;
+                (dir.path().to_path_buf(), Some(dir))
+            }
+        };
         let mut command = Command::new(binary_path);
         command
             .env("RUST_TRANSCRIPTION_HOST", "127.0.0.1")
@@ -168,7 +180,7 @@ impl RunningSidecar {
             // process can claim the port in the gap — that is what caused the
             // intermittent "Address already in use" failures.
             .env("RUST_TRANSCRIPTION_PORT", "0")
-            .env("RUST_TRANSCRIPTION_MODELS_DIR", models_dir.path())
+            .env("RUST_TRANSCRIPTION_MODELS_DIR", &models_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
 
@@ -187,6 +199,7 @@ impl RunningSidecar {
             client,
             base_url,
             models_dir,
+            _models_guard: models_guard,
         };
 
         sidecar.wait_until_healthy().await?;
@@ -221,7 +234,7 @@ impl RunningSidecar {
     }
 
     fn model_path(&self, filename: &str) -> PathBuf {
-        self.models_dir.path().join(filename)
+        self.models_dir.join(filename)
     }
 }
 

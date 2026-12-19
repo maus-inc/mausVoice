@@ -10,18 +10,22 @@ On a host with unrestricted egress or native platform tooling, none of these gap
 
 These gaps are vendorable or wiring-dependent items that remain open for restricted Linux x86-64 sandboxes.
 
-### G10 (closed for every bundle a test loads). Unvendored larger Whisper weights
+### G10 (closed for the bundles a sidecar test loads). Unvendored larger Whisper weights
 
 `vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, the
 SenseVoice ONNX bundle, and since the fifth delivery the Parakeet TDT, Parakeet CTC and
-Canary 1B bundles under `models/onnx/`. Copy them onto the slugs the sidecar reads
-(`FETCH.md` step 7b defines `copy_bundle`, step 7n uses it) and point
-`RUST_TRANSCRIPTION_MODELS_DIR` at that `/tmp` tree to run the `#[ignore]` tests in
-`packages/rust_transcription/tests/sidecar_integration.rs` without network access.
+Canary 1B bundles under `models/onnx/`. `FETCH.md` step 7b defines `copy_bundle` and step 7n
+uses it to lay the bundles out on the slugs the sidecar reads.
 
-Only Whisper `small`, `medium` and `large` remain unvendored, and no test loads them. Their
-digests are pinned in `packages/rust_transcription/src/models.rs`. Report `G10` only for a
-task that needs one of those three.
+Each sidecar in `packages/rust_transcription/tests/sidecar_integration.rs` gets a private
+`TempDir` for `RUST_TRANSCRIPTION_MODELS_DIR`, so exporting that variable in the parent
+shell changes nothing and the test downloads. The harness reads
+`RUST_TRANSCRIPTION_TEST_MODELS_DIR` instead. Set it to the seeded `/tmp` tree and the
+`#[ignore]` tests read the vendored bundles with no network access.
+
+Only Whisper `small`, `medium`, `large` and `turbo` remain unvendored, and no test loads
+them. Their digests are pinned in `packages/rust_transcription/src/models.rs`. Report `G10`
+only for a task that needs one of those four.
 
 ### G11 (closed). `tauri-driver` does not start on glibc 2.36
 
@@ -181,7 +185,11 @@ which is `G14`.
 ### G38 (partial). Stageshow films, `lefthook` and accented speech
 
 `stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` no longer blocks, so a
-film gate can run once the store is unpacked. `lefthook` 2.2.2 is vendored at
+film gate can run once the store is unpacked. The copied skill resolves `playwright-core`
+from its own directory, and Node's ESM loader ignores `NODE_PATH`, so link the payload copy
+into the copy you film from before running the gate: `mkdir -p <copy>/node_modules` and
+`ln -s <vendor>/ui/node_modules/playwright-core <copy>/node_modules/playwright-core`. Set
+`CHROME_PATH` to `<vendor>/system/tools/bin/chromium` as before. `lefthook` 2.2.2 is vendored at
 `system/tools/bin/lefthook`, `lefthook validate` reports `All good` against this
 repository's `lefthook.yml`, and `lefthook run pre-commit` runs the hook jobs without
 `lefthook install`. The payload carries no non-US-accented English audio, so accent

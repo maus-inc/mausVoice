@@ -366,6 +366,21 @@ reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
 reported 30,472 OK and no failure. Every line below is a command that ran in this
 sandbox.
 
+The sixth delivery is tip `e622dfb7`, an orphan commit with zero parents, tree
+`e14334ca`, 30,494 blobs and 30,475 `MANIFEST.sha256` rows. It exists because the
+`arena/0.1.6-consolidation` merge added 52 crates to the desktop crate (`age`, `fluent`,
+`i18n-embed`, `rust-embed`, `rdev` and their transitive dependencies), and an offline
+`cargo metadata` for `apps/desktop/src-tauri` failed against the fifth delivery's tree.
+The tree now holds 1,166 crate directories, built by running `cargo vendor --locked` in
+each of the seven workspaces and merging by `name-version` from each crate's `Cargo.toml`.
+`rust/Cargo.lock.sha256` records the post-merge lock hashes, so `setup-toolchain.sh`
+refreshes an older install instead of reporting ready over it.
+
+Verification. With `CARGO_NET_OFFLINE=true` and a directory source pointed at the merged
+tree, `cargo metadata --locked --offline` resolves all seven workspaces, and
+`cargo check --offline` builds `packages/rust_pill_shared`. `packages/rust_windows_pill`
+stops inside `windows-future` on Linux, which is the platform, not the tree.
+
 | Group | Outcome | Evidence |
 | --- | --- | --- |
 | G28 sysroot runtime closure | closed | `runtime-libs/bin/run-with-runtime /bin/true` exits 0, `bin/makensis -VERSION` prints `v3.08-3+deb12u1`, `bin/WebKitWebDriver --help` prints its banner, `vulkaninfo --summary` names GPU0 lavapipe `1.3.230` with vendorID `0x10005`, `pactl list short sinks` shows the null sink at `s16le 2ch 44100Hz` |
