@@ -271,13 +271,13 @@ describe("isToneRemovalProved", () => {
     expect(isToneRemovalProved(draft, "local:notes")).toBe(true);
   });
 
-  it("treats an absence the write itself removed as proved", () => {
+  it("does not treat a write removal as proof while the read is incomplete", () => {
+    // A deleted local profile does not prove that a cloud tone with the same
+    // id is gone, so an absent tone stays unproved until the read completes.
     const draft = draftWith({}, []);
     draft.tones.userTonesComplete = false;
 
-    expect(
-      isToneRemovalProved(draft, "local:notes", { absenceProved: true }),
-    ).toBe(true);
+    expect(isToneRemovalProved(draft, "local:notes")).toBe(false);
   });
 });
 

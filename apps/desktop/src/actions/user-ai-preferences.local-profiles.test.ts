@@ -426,6 +426,33 @@ it("keeps the saved default style while a failed delete is in flight", async () 
   expect(getAppState().userPrefs?.activeToneId).toBe(id);
 });
 
+it("drops a synthesized tone when its creation fails", async () => {
+  const created = { ...profile, id: "profile-2", name: "Second style" };
+  const toneId = localProfileToneId(created.id);
+  let failSave: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<UserPreferences>((_resolve, reject) => {
+        failSave = () => reject(new Error("offline"));
+      }),
+  );
+
+  const creating = setLocalStyleProfiles((current) => ({
+    ...current,
+    custom: [...current.custom, created],
+  }));
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
+  // The optimistic tone exists while the write is pending, so the picker can
+  // show the style the person just made.
+  expect(getAppState().toneById[toneId]).toBeDefined();
+
+  failSave();
+  await expect(creating).rejects.toThrow("offline");
+
+  // The profile never stored, so the picker must not offer it.
+  expect(getAppState().toneById[toneId]).toBeUndefined();
+});
+
 it("keeps an assignment until a tone read confirms the style is gone", () => {
   const id = localProfileToneId(profile.id);
   const target = {

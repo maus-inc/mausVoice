@@ -1109,12 +1109,18 @@ const useLocalProfileWrites = ({
   }, [intl]);
 
   const saveProfiles = useCallback(
-    (update: LocalStyleProfilesUpdate, onFailure?: () => void): void => {
-      setLocalStyleProfiles(update).catch((error: unknown) => {
-        getLogger().error("Failed to save local style profiles", error);
-        notifySaveFailed();
-        onFailure?.();
-      });
+    (
+      update: LocalStyleProfilesUpdate,
+      onFailure?: () => void,
+      onSuccess?: () => void,
+    ): void => {
+      setLocalStyleProfiles(update)
+        .then(() => onSuccess?.())
+        .catch((error: unknown) => {
+          getLogger().error("Failed to save local style profiles", error);
+          notifySaveFailed();
+          onFailure?.();
+        });
     },
     [notifySaveFailed],
   );
@@ -1166,6 +1172,7 @@ const useLocalProfileWrites = ({
           current === createdToneId ? POLISHED_TONE_ID : current,
         );
       },
+      () => onProfilePending(null),
     );
     setSelectedToneId(createdToneId);
   }, [intl, onProfilePending, saveProfiles, setSelectedToneId]);
@@ -1337,12 +1344,11 @@ const useLocalProfileEditor = () => {
 
   useEffect(() => {
     if (!customProfileId) return;
-    if (customDefinition) {
-      pendingProfileId.current = null;
-      return;
-    }
-    // Nothing to fall back to while the profile this editor created is still
-    // being written. A deletion never sets the marker, so it resets at once.
+    if (customDefinition) return;
+    // The create clears the marker when its promise settles, so an older save
+    // that briefly drops the optimistic profile cannot reset the selection
+    // before the create commits. A deletion never sets the marker, so it
+    // resets at once.
     if (pendingProfileId.current === customProfileId) return;
     setSelectedToneId(POLISHED_TONE_ID);
   }, [customDefinition, customProfileId]);

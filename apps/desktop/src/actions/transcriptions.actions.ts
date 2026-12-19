@@ -978,9 +978,10 @@ const performRetranscribe = async (
     samples: audioData.samples,
     sampleRate: audioData.sampleRate,
     toneId,
-    // A take captured with a local style keeps its on-device route even when
-    // the profile was deleted and a cloud tone now holds the same id.
-    toneIsLocal: transcription.postProcessMode === "local",
+    // A retranscription applies the tone the person selects now, so a local
+    // style must run on device even when the row was captured in API mode. A
+    // local capture stays local, so a reused cloud id cannot reroute it.
+    toneIsLocal: transcription.postProcessMode === "local" ? true : undefined,
     languageCode,
     postProcessEditFailureCount:
       transcription.postProcessEditFailureCount ?? null,

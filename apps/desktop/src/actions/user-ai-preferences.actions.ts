@@ -244,11 +244,7 @@ export const setLocalStyleProfiles = (
     writeRemovals.clear();
     for (const id of removedLocalToneIds(stored, next)) writeRemovals.add(id);
     for (const id of new Set([...writeRemovals, ...gone])) {
-      if (
-        isToneRemovalProved(getAppState(), id, {
-          absenceProved: writeRemovals.has(id),
-        })
-      ) {
+      if (isToneRemovalProved(getAppState(), id)) {
         goneAtWrite.add(id);
       }
     }
@@ -273,9 +269,7 @@ export const setLocalStyleProfiles = (
       // register a user-defined style under one of these ids after the recheck
       // above and before the clear executes.
       const cleared = await clearDeletedToneAssignments(goneAtWrite, (toneId) =>
-        isToneRemovalProved(getAppState(), toneId, {
-          absenceProved: writeRemovals.has(toneId),
-        }),
+        isToneRemovalProved(getAppState(), toneId),
       );
       if (!cleared) {
         console.error(
@@ -291,6 +285,11 @@ export const setLocalStyleProfiles = (
         settleLocalProfileDeletions(draft, gone);
         settleLocalProfileDeletions(draft, goneAtWrite);
         settleLocalProfileCreations(draft, added);
+        // A create that failed leaves its optimistic tone behind while the
+        // marker holds it. With the marker gone the stored config decides, so
+        // the tone is dropped and the picker cannot offer a style the engine
+        // cannot resolve.
+        applyLocalProfileTones(draft);
       });
     });
 };

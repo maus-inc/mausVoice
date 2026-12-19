@@ -288,9 +288,12 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   // address and the prose after it.
   {
     kind: "url",
-    pattern: /\bhttps?:\/\/(?:[^\s<>"'`]|'(?=[\p{L}\p{N}]))+/giu,
+    pattern: /\bhttps?:\/\/(?:[^\s<>"'`]|'(?=[\p{L}\p{N}&=/?#%]))+/giu,
   },
-  { kind: "url", pattern: /\bwww\.(?:[^\s<>"'`]|'(?=[\p{L}\p{N}]))+/giu },
+  {
+    kind: "url",
+    pattern: /\bwww\.(?:[^\s<>"'`]|'(?=[\p{L}\p{N}&=/?#%]))+/giu,
+  },
   { kind: "email", find: emailSpans },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },

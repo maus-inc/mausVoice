@@ -46,13 +46,12 @@ const isLocalProfileTone = (tone: Tone | undefined): boolean =>
 export const isToneRemovalProved = (
   state: Pick<AppState, "toneById" | "tones">,
   toneId: string,
-  { absenceProved = false }: { absenceProved?: boolean } = {},
 ): boolean => {
   const tone = state.toneById[toneId];
   if (tone !== undefined) return isLocalProfileTone(tone);
-  // A write that removed the profile from the stored config proves the absence
-  // itself. Every other absence is only evidence when the read completed.
-  return absenceProved || state.tones.userTonesComplete !== false;
+  // A deleted profile does not prove that a cloud tone with the same id is
+  // gone, so an absent tone is evidence only after a complete read.
+  return state.tones.userTonesComplete !== false;
 };
 
 /**

@@ -324,6 +324,19 @@ describe("findProtectedSpans", () => {
     ).toContain("https://example.com/it's/recieve");
   });
 
+  it("keeps an apostrophe before a query separator inside the address", () => {
+    // The apostrophe is followed by `&`, not a letter, but it is still part of
+    // the query. Ending the span there left `recieve` open to the spelling
+    // rules.
+    const text = "see https://example.com/?name=team'&recieve=1 for details";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("https://example.com/?name=team'&recieve=1");
+  });
+
   it("protects an address whose local part carries an apostrophe", () => {
     const text = "write to recieve'o@example.com today";
 

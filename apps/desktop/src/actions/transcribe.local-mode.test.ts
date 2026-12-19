@@ -514,6 +514,30 @@ describe("local-only post-processing", () => {
     expect(result.metadata.postProcessMode).toBe("api");
   });
 
+  it("keeps a retranscription on device when the person selects a local style", async () => {
+    // A retranscription has no capture to honor, so the selected tone decides.
+    // The row was captured in API mode, but the local style it now carries
+    // must not send the transcript to the provider.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        promptTemplate: "",
+        localProfileId: "p1",
+      });
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "local:p1",
+      toneIsLocal: undefined,
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.metadata.postProcessMode).toBe("none");
+  });
+
   it("sends a cloud style that holds a local id to the provider", async () => {
     // A cloud tone id is an unrestricted string, so one can start with the
     // local prefix. It has a prompt, and the person picked it in API mode, so
