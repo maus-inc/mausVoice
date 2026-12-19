@@ -1446,6 +1446,7 @@ type DictationTake = CancellableDictationTake & {
   strategy: BaseStrategy;
   audio: StopRecordingResponse;
   context: Promise<StopContext>;
+  appTargetToneRef: { value: ToneSnapshot | null };
   createdAt: string;
   persistAllowedAtCapture: boolean;
   recordingSessionKind: TranscriptionSessionKind;
@@ -2170,6 +2171,7 @@ export const DictationSideEffects = () => {
   const captureStopRecordingInfo = useCallback(async (): Promise<{
     audio: StopRecordingResponse | null;
     context: Promise<StopContext>;
+    appTargetToneRef: { value: ToneSnapshot | null };
     createdAt: string;
     persistAllowedAtCapture: boolean;
   }> => {
@@ -2179,56 +2181,39 @@ export const DictationSideEffects = () => {
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
     // alongside transcription instead of gating the audio handoff.
-    // The target lookup resolves before the accessibility walk, so a stalled
-    // walk must not discard the tone it captured. Dropping it would let a local
-    // app style route through the cloud on the timeout path.
-    const capturedAppTargetTone: { value: ToneSnapshot | null } = {
-      value: null,
-    };
-    const context = withTimeout(
-      Promise.all([
-        invoke<TextFieldInfo>("get_text_field_info").catch((error) => {
-          getLogger().verbose(`Failed to get text field info: ${error}`);
-          return null;
+    // The target lookup resolves before the accessibility walk, so the holder
+    // keeps the tone it captured even when the walk stalls. Finalization reads
+    // the holder, so a lookup that resolves before it runs still supplies its
+    // local tone.
+    const appTargetToneRef: { value: ToneSnapshot | null } = { value: null };
+    const context = Promise.all([
+      invoke<TextFieldInfo>("get_text_field_info").catch((error) => {
+        getLogger().verbose(`Failed to get text field info: ${error}`);
+        return null;
+      }),
+      tryRegisterCurrentAppTarget()
+        .then((appTarget) => {
+          // Captured when the target lookup resolves, not after the
+          // accessibility walk: a profile deleted or reused while that walk is
+          // pending must not turn this take's local app style into a cloud one.
+          const appTargetTone = toneSnapshot(
+            getAppState(),
+            appTarget?.toneId ?? null,
+          );
+          appTargetToneRef.value = appTargetTone;
+          return { appTarget, appTargetTone };
+        })
+        .catch((error) => {
+          getLogger().verbose(`Failed to get current app target: ${error}`);
+          const appTargetTone = toneSnapshot(getAppState(), null);
+          appTargetToneRef.value = appTargetTone;
+          return { appTarget: null, appTargetTone };
         }),
-        tryRegisterCurrentAppTarget()
-          .then((appTarget) => {
-            // Captured when the target lookup resolves, not after the
-            // accessibility walk: a profile deleted or reused while that walk is
-            // pending must not turn this take's local app style into a cloud one.
-            const appTargetTone = toneSnapshot(
-              getAppState(),
-              appTarget?.toneId ?? null,
-            );
-            capturedAppTargetTone.value = appTargetTone;
-            return { appTarget, appTargetTone };
-          })
-          .catch((error) => {
-            getLogger().verbose(`Failed to get current app target: ${error}`);
-            const appTargetTone = toneSnapshot(getAppState(), null);
-            capturedAppTargetTone.value = appTargetTone;
-            return { appTarget: null, appTargetTone };
-          }),
-      ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
-        a11yInfo,
-        appTarget,
-        appTargetTone,
-      })),
-      STOP_CONTEXT_TIMEOUT_MS,
-      "stop context",
-    ).catch((error: unknown): StopContext => {
-      getLogger().warning(
-        `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
-      );
-      return {
-        a11yInfo: null,
-        appTarget: null,
-        appTargetTone: capturedAppTargetTone.value ?? {
-          id: null,
-          kind: "missing" as const,
-        },
-      };
-    });
+    ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
+      a11yInfo,
+      appTarget,
+      appTargetTone,
+    }));
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {
       try {
@@ -2294,6 +2279,7 @@ export const DictationSideEffects = () => {
     return {
       audio: audio?.outAudio ?? null,
       context,
+      appTargetToneRef,
       createdAt: audio?.createdAt ?? dayjs().toISOString(),
       persistAllowedAtCapture,
     };
@@ -2492,6 +2478,7 @@ export const DictationSideEffects = () => {
       const {
         audio,
         context,
+        appTargetToneRef,
         createdAt,
         persistAllowedAtCapture,
         audioIntakeSubscriptionFailed,
@@ -2582,12 +2569,29 @@ export const DictationSideEffects = () => {
           return finalizeFailedResult(error);
         });
 
-      // Bounded inside the capture: a focus lookup that never answers must not
-      // hold this take's place in the insertion order behind it, because every
-      // later take's insert waits on this one's slot. The words are transcribed
-      // either way; post-processing simply runs without the accessibility text,
-      // and the capture keeps the tone the target lookup already resolved.
-      const { a11yInfo, appTarget, appTargetTone } = await context;
+      // Bounded: a focus lookup that never answers must not hold this take's
+      // place in the insertion order behind it, because every later take's
+      // insert waits on this one's slot. The words are transcribed either way;
+      // post-processing simply runs without the accessibility text. The holder
+      // keeps the tone the target lookup already resolved, so a lookup that
+      // finished before this wait still routes a local app style on device.
+      const { a11yInfo, appTarget, appTargetTone } = await withTimeout(
+        context,
+        STOP_CONTEXT_TIMEOUT_MS,
+        "stop context",
+      ).catch((error: unknown): StopContext => {
+        getLogger().warning(
+          `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
+        );
+        return {
+          a11yInfo: null,
+          appTarget: null,
+          appTargetTone: appTargetToneRef.value ?? {
+            id: null,
+            kind: "missing" as const,
+          },
+        };
+      });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
       if (appTarget) {
@@ -2951,6 +2955,7 @@ export const DictationSideEffects = () => {
         status: "captured";
         audio: StopRecordingResponse;
         context: Promise<StopContext>;
+        appTargetToneRef: { value: ToneSnapshot | null };
         createdAt: string;
         persistAllowedAtCapture: boolean;
         session: TranscriptionSession;
@@ -2971,8 +2976,13 @@ export const DictationSideEffects = () => {
     if (!refs) return { status: "failed" };
     const { session, strategy } = refs;
 
-    const { audio, context, createdAt, persistAllowedAtCapture } =
-      await captureStopRecordingInfo();
+    const {
+      audio,
+      context,
+      appTargetToneRef,
+      createdAt,
+      persistAllowedAtCapture,
+    } = await captureStopRecordingInfo();
     if (!audio) {
       getLogger().warning("captureStopForTake: no audio data received");
       return {
@@ -3025,6 +3035,7 @@ export const DictationSideEffects = () => {
       status: "captured",
       audio,
       context,
+      appTargetToneRef,
       createdAt,
       persistAllowedAtCapture,
       session,
@@ -3075,7 +3086,13 @@ export const DictationSideEffects = () => {
 
       const captured = await captureStopForTake();
       if (captured.status === "failed") return captured;
-      const { audio, context, createdAt, persistAllowedAtCapture } = captured;
+      const {
+        audio,
+        context,
+        appTargetToneRef,
+        createdAt,
+        persistAllowedAtCapture,
+      } = captured;
       const { session, strategy } = captured;
 
       // The second window an abort can land in, and the one wait a stop cannot
@@ -3104,6 +3121,7 @@ export const DictationSideEffects = () => {
         strategy,
         audio,
         context,
+        appTargetToneRef,
         createdAt,
         persistAllowedAtCapture,
         recordingSessionKind,

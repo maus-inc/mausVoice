@@ -100,6 +100,16 @@ describe("the prepared path keeps a protected phrase's spacing", () => {
       ).toBe("Use alpha  beta today");
     },
   );
+
+  it("keeps a protected term that carries a period out of the email greeting", () => {
+    // `Hello.` is inside the term, so it is not a greeting boundary. The second
+    // split in the Email path re-detected its own spans and lifted it anyway.
+    const out = applyFastStyleFormatting("Hello. World is ready.", "email", [
+      { start: 0, end: 12 },
+    ]);
+    expect(out).toContain("Hello. World");
+    expect(out).not.toContain("Hello.\n\n");
+  });
 });
 
 describe("applyFastStyle fast local transforms", () => {

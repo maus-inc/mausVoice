@@ -1486,10 +1486,26 @@ const toEmail = (
     prepared,
     spans,
   );
-  // `polished` is already collapsed outside the caller's ranges, so this split
-  // takes the ranges without collapsing the protected spacing again.
-  const sentences = splitIntoSentenceRanges(polished).map(({ start, end }) =>
-    polished.slice(start, end),
+  // `polished` is the normalized text, so the ranges that index `raw` cannot be
+  // reused. Each protected term keeps its text through the polish, so the map
+  // finds it again and the sentence split and the greeting lift respect a term
+  // that carries its own period.
+  let from = 0;
+  const mappedSpans = spans
+    .map((span) => {
+      const text = raw.slice(span.start, span.end);
+      const at = polished.indexOf(text, from);
+      if (at === -1) return null;
+      from = at + text.length;
+      return { start: at, end: at + text.length };
+    })
+    .filter((span): span is { start: number; end: number } => span !== null);
+  const protectedSentences =
+    mappedSpans.length > 0
+      ? [...findProtectedSpans(polished), ...mappedSpans]
+      : undefined;
+  const sentences = splitIntoSentenceRanges(polished, protectedSentences).map(
+    ({ start, end }) => polished.slice(start, end),
   );
   if (sentences.length === 0) return polished;
 

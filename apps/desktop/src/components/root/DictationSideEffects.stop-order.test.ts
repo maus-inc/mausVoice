@@ -320,14 +320,12 @@ describe("detached finalize", () => {
     // tree. Nothing about the transcript needs the answer, and a take that waits
     // on a stalled one holds the slot every later take's insert is queued
     // behind, so the wait is bounded and the take goes on without it.
-    const capture = captureBody();
-    const bounded = capture.indexOf("withTimeout(");
+    const body = finalizeCapturedTakeBody();
+    const bounded = body.indexOf("await withTimeout(");
+    const context = body.indexOf("\n        context,\n", bounded);
     expect(bounded).toBeGreaterThanOrEqual(0);
-    expect(capture.indexOf("STOP_CONTEXT_TIMEOUT_MS", bounded)).toBeGreaterThan(
-      bounded,
-    );
-    expect(capture).toContain("continuing without focus context");
-    expect(finalizeCapturedTakeBody()).toContain("await context;");
+    expect(context).toBeGreaterThan(bounded);
+    expect(body).toContain("continuing without focus context");
   });
 
   it("reads nothing from the recording surface after the handoff", () => {
@@ -665,14 +663,14 @@ describe("detached finalize", () => {
   });
 
   it("keeps the captured tone when the focus context times out", () => {
-    // The accessibility walk can stall after the target lookup resolved, and
-    // the timeout fallback must keep the tone that lookup captured. Dropping
-    // it would route a local app style through the cloud.
-    const body = captureBody();
+    // The accessibility walk can stall after the target lookup resolved, so
+    // the fallback reads the holder at finalization rather than recording a
+    // missing tone. Dropping it would route a local app style through the cloud.
+    const body = finalizeCapturedTakeBody();
     const fallback = body.indexOf("continuing without focus context");
     expect(fallback).toBeGreaterThanOrEqual(0);
-    expect(
-      body.indexOf("capturedAppTargetTone.value ??", fallback),
-    ).toBeGreaterThan(fallback);
+    expect(body.indexOf("appTargetToneRef.value ??", fallback)).toBeGreaterThan(
+      fallback,
+    );
   });
 });
