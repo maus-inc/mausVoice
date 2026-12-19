@@ -462,6 +462,29 @@ describe("ClearLocalDataDialog", () => {
     }
   });
 
+  it("shows the native message when capture teardown did not confirm", async () => {
+    const nativeMessage =
+      "Local data was cleared, but the microphone could not be released (warm capture stream). Quit and reopen the app to release it.";
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(nativeMessage)
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(nativeMessage);
+    });
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
   it("releases the browser latch when the native gate refuses a clear", async () => {
     const reload = vi.fn();
     Object.defineProperty(window, "location", {

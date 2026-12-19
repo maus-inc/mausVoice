@@ -45,6 +45,10 @@ import {
 import { INITIAL_UPDATER_STATE, UpdaterState } from "./updater.state";
 import type { VoiceTypingTipPromptState } from "./voice-typing-tip.state";
 import {
+  INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+  type VoiceActivationRuntimeState,
+} from "./voice-activation.state";
+import {
   INITIAL_VOQUILL_MIGRATION_STATE,
   type VoquillMigrationState,
 } from "./voquill-migration.state";
@@ -149,6 +153,8 @@ export type AppState = {
   settings: SettingsState;
   updater: UpdaterState;
   voquillMigration: VoquillMigrationState;
+  /** Live voice activation worker handles. Not persisted; see the slice. */
+  voiceActivationRuntime: VoiceActivationRuntimeState;
   login: LoginState;
   pillConversationId: Nullable<string>;
   assistantInputMode: AssistantInputMode;
@@ -273,5 +279,6 @@ export const INITIAL_APP_STATE: AppState = {
   settings: INITIAL_SETTINGS_STATE,
   updater: INITIAL_UPDATER_STATE,
   voquillMigration: INITIAL_VOQUILL_MIGRATION_STATE,
+  voiceActivationRuntime: INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
   login: INITIAL_LOGIN_STATE,
 };

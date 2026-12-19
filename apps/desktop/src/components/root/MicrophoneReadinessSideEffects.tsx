@@ -4,6 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { MICROPHONE_READINESS_EVENT } from "@maus-inc/desktop-utils";
 import { prepareMicrophone } from "../../actions/native.actions";
 import { refreshCurrentUser } from "../../actions/user-activity.actions";
+import { restartVoiceActivationIfEnabled } from "../../actions/voice-activation.actions";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { showSnackbar } from "../../actions/app.actions";
 import { getIntl } from "../../i18n/intl";
@@ -158,6 +159,22 @@ function useMicrophoneReadinessSubscription(publishHeld: () => void) {
   }, [publishHeld]);
 }
 
+/**
+ * Whether a preference asks the microphone to be held open.
+ *
+ * Keep-ready is the original reason. Voice activation is a second: it must
+ * capture while armed to hear the wake phrase, and the readiness owner is the
+ * single place that opens and holds the device. Treating either reason as
+ * "hold" keeps one owner instead of a competing capture path.
+ */
+const preferenceWantsHold = (
+  prefs:
+    | { keepMicrophoneReady?: boolean; voiceActivationEnabled?: boolean }
+    | null
+    | undefined,
+): boolean =>
+  prefs?.keepMicrophoneReady === true || prefs?.voiceActivationEnabled === true;
+
 function useMicrophoneFocusRetry(
   hold: (seconds: number, device: string | null) => void,
   readHeld: () => Promise<boolean | null>,
@@ -175,7 +192,7 @@ function useMicrophoneFocusRetry(
     return (
       !held &&
       shouldHoldMicrophoneReady({
-        enabled: state.userPrefs?.keepMicrophoneReady === true,
+        enabled: preferenceWantsHold(state.userPrefs),
         isRecording: state.activeRecordingMode !== null,
         isLocalDataClearing: isLocalDataClearRequested(),
         permissionGranted: isPermissionAuthorized(
@@ -719,7 +736,10 @@ function useMicrophoneInputs() {
     (state) => state.userPrefs?.keepMicrophoneReady ?? null,
   );
   const prefsLoaded = keepReadySetting !== null;
-  const enabled = keepReadySetting === true;
+  const voiceActivationEnabled = useAppStore(
+    (state) => state.userPrefs?.voiceActivationEnabled ?? false,
+  );
+  const enabled = keepReadySetting === true || voiceActivationEnabled === true;
   const prerollSeconds = useAppStore(
     (state) => state.userPrefs?.microphonePrerollSeconds ?? 0.5,
   );
@@ -750,6 +770,7 @@ function useMicrophoneInputs() {
 
   return {
     enabled,
+    voiceActivationEnabled,
     prefsLoaded,
     prerollSeconds,
     lingerMs,
@@ -796,9 +817,54 @@ function useReleaseOnDataClear(
  * `closeMicrophone`, so there is exactly one place that can leave a stream open
  * and one place that can fail to close it.
  */
+function useVoiceActivationDeviceRebind(
+  enabled: boolean,
+  prefsLoaded: boolean,
+  preferredMicrophone: string | null,
+  isRecording: boolean,
+  ownsDevice: boolean,
+) {
+  const deviceRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    // Only the main window restarts the shared worker. A composer window that
+    // changes its device must not stop a take the main window owns.
+    if (!ownsDevice || !prefsLoaded || !enabled) {
+      deviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (deviceRef.current === undefined) {
+      deviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (deviceRef.current === preferredMicrophone) return;
+    if (isRecording) return;
+    deviceRef.current = preferredMicrophone;
+    logOnRejection(
+      restartVoiceActivationIfEnabled(),
+      "voice activation device rebind",
+    );
+  }, [enabled, prefsLoaded, preferredMicrophone, isRecording]);
+}
+
+function usePreferencesFocusRefresh() {
+  useEffect(() => {
+    const reread = () => {
+      logOnRejection(
+        refreshCurrentUser().catch((error: unknown) => {
+          getLogger().verbose(`Could not re-read preferences: ${error}`);
+        }),
+        "preference re-read on focus",
+      );
+    };
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, []);
+}
+
 export const MicrophoneReadinessSideEffects = () => {
   const {
     enabled,
+    voiceActivationEnabled,
     prefsLoaded,
     prerollSeconds,
     lingerMs,
@@ -912,18 +978,7 @@ export const MicrophoneReadinessSideEffects = () => {
   // off in the main window. Re-reading on mount and on focus is the cheapest
   // thing that makes the preference global: the read hits the local database,
   // and the write path is a single row.
-  useEffect(() => {
-    const reread = () => {
-      logOnRejection(
-        refreshCurrentUser().catch((error: unknown) => {
-          getLogger().verbose(`Could not re-read preferences: ${error}`);
-        }),
-        "preference re-read on focus",
-      );
-    };
-    window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, []);
+  usePreferencesFocusRefresh();
 
   // A hold that was released while this window was hidden, or a preference
   // changed elsewhere, is only noticed when this window looks. The main window
@@ -946,6 +1001,18 @@ export const MicrophoneReadinessSideEffects = () => {
   });
 
   useReleaseOnDataClear(ownsDevice, appliedRef, release);
+
+  // Rebind the running voice-activation worker when the held device changes.
+  // The readiness hold reopens the stream on the new device, but the worker
+  // captured the old sample rate at start, so it must restart against the new
+  // stream. Skip while recording and restart once the take ends.
+  useVoiceActivationDeviceRebind(
+    voiceActivationEnabled,
+    prefsLoaded,
+    preferredMicrophone,
+    isRecording,
+    ownsDevice,
+  );
 
   return null;
 };
