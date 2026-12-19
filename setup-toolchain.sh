@@ -42,16 +42,23 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # the next run would skip the step and report readiness over it. Each unpacked
 # tree therefore gets a marker written only after `tar` succeeded, and the marker
 # -- not the directory -- is what the retry check asks for.
-# The tip the remote publishes, or nothing when the host cannot reach it or
-# cannot bound the call. Used only to notice a new delivery, so it is optional:
-# a host without a deadline mechanism (macOS has no `timeout`) skips it and
-# keeps the vendor stamp as its guard rather than risk an unbounded wait. The
-# probe never prompts for credentials.
+# The tip the remote publishes, or nothing when the host cannot reach it. Used
+# only to notice a new delivery. The wait is bounded on every host, because the
+# probe runs on the fast path and a stalled remote must not hold it: `timeout`
+# is GNU coreutils that macOS does not ship, so a watchdog bounds the call
+# instead of a tool the host may lack. The probe never prompts for credentials.
 _payload_tip() {
-  command -v timeout >/dev/null 2>&1 || return 0
   _url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || return 0
+  _out=$(mktemp)
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
-    timeout 10 git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
+    git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain >"$_out" 2>/dev/null &
+  _pid=$!
+  ( sleep 10; kill "$_pid" 2>/dev/null ) >/dev/null 2>&1 &
+  _watch=$!
+  wait "$_pid" 2>/dev/null || true
+  kill "$_watch" 2>/dev/null || true
+  cut -f1 "$_out"
+  rm -f "$_out"
 }
 
 toolchain_installed() {
