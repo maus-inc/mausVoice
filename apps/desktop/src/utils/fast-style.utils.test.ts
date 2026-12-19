@@ -122,6 +122,20 @@ describe("the prepared path keeps a protected phrase's spacing", () => {
     expect(out).toContain("Alpha. Beta is ready.");
     expect(out).not.toContain("Alpha.\n\nBeta");
   });
+
+  it("maps two spans that protect the same term", () => {
+    // The second span must not skip an occurrence the first span's cursor
+    // already consumed.
+    const out = applyFastStyleFormatting(
+      "Alpha. Beta is ready. Alpha. Beta is ready.",
+      "email",
+      [
+        { start: 0, end: 11 },
+        { start: 22, end: 33 },
+      ],
+    );
+    expect(out).toContain("Alpha. Beta is ready. Alpha. Beta is ready.");
+  });
 });
 
 describe("applyFastStyle fast local transforms", () => {

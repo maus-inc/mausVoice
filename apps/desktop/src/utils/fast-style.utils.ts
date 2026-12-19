@@ -1472,25 +1472,30 @@ const mapSpansToText = (
   text: string,
   spans: ReadonlyArray<{ start: number; end: number }>,
 ): Array<{ start: number; end: number }> => {
-  let from = 0;
+  let fromText = 0;
+  let fromRaw = 0;
   return spans
     .map((span) => {
       const term = raw.slice(span.start, span.end);
       if (!term) return null;
+      // Count the same term in `raw` after the previous span and before this
+      // one, so a repeated term maps to its own occurrence without skipping an
+      // occurrence the `fromText` cursor already consumed.
       let occurrence = 0;
       for (
-        let cursor = raw.indexOf(term);
+        let cursor = raw.indexOf(term, fromRaw);
         cursor !== -1 && cursor < span.start;
         cursor = raw.indexOf(term, cursor + 1)
       ) {
         occurrence += 1;
       }
-      let at = text.indexOf(term, from);
+      let at = text.indexOf(term, fromText);
       for (let i = 0; i < occurrence && at !== -1; i += 1) {
         at = text.indexOf(term, at + 1);
       }
       if (at === -1) return null;
-      from = at + term.length;
+      fromText = at + term.length;
+      fromRaw = span.end;
       return { start: at, end: at + term.length };
     })
     .filter((span): span is { start: number; end: number } => span !== null);
