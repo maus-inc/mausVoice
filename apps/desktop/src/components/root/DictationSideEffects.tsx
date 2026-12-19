@@ -2179,31 +2179,56 @@ export const DictationSideEffects = () => {
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
     // alongside transcription instead of gating the audio handoff.
-    const context = Promise.all([
-      invoke<TextFieldInfo>("get_text_field_info").catch((error) => {
-        getLogger().verbose(`Failed to get text field info: ${error}`);
-        return null;
-      }),
-      tryRegisterCurrentAppTarget()
-        .then((appTarget) => ({
-          appTarget,
-          // Captured when the target lookup resolves, not after the
-          // accessibility walk: a profile deleted or reused while that walk is
-          // pending must not turn this take's local app style into a cloud one.
-          appTargetTone: toneSnapshot(getAppState(), appTarget?.toneId ?? null),
-        }))
-        .catch((error) => {
-          getLogger().verbose(`Failed to get current app target: ${error}`);
-          return {
-            appTarget: null,
-            appTargetTone: toneSnapshot(getAppState(), null),
-          };
+    // The target lookup resolves before the accessibility walk, so a stalled
+    // walk must not discard the tone it captured. Dropping it would let a local
+    // app style route through the cloud on the timeout path.
+    const capturedAppTargetTone: { value: ToneSnapshot | null } = {
+      value: null,
+    };
+    const context = withTimeout(
+      Promise.all([
+        invoke<TextFieldInfo>("get_text_field_info").catch((error) => {
+          getLogger().verbose(`Failed to get text field info: ${error}`);
+          return null;
         }),
-    ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
-      a11yInfo,
-      appTarget,
-      appTargetTone,
-    }));
+        tryRegisterCurrentAppTarget()
+          .then((appTarget) => {
+            // Captured when the target lookup resolves, not after the
+            // accessibility walk: a profile deleted or reused while that walk is
+            // pending must not turn this take's local app style into a cloud one.
+            const appTargetTone = toneSnapshot(
+              getAppState(),
+              appTarget?.toneId ?? null,
+            );
+            capturedAppTargetTone.value = appTargetTone;
+            return { appTarget, appTargetTone };
+          })
+          .catch((error) => {
+            getLogger().verbose(`Failed to get current app target: ${error}`);
+            const appTargetTone = toneSnapshot(getAppState(), null);
+            capturedAppTargetTone.value = appTargetTone;
+            return { appTarget: null, appTargetTone };
+          }),
+      ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
+        a11yInfo,
+        appTarget,
+        appTargetTone,
+      })),
+      STOP_CONTEXT_TIMEOUT_MS,
+      "stop context",
+    ).catch((error: unknown): StopContext => {
+      getLogger().warning(
+        `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
+      );
+      return {
+        a11yInfo: null,
+        appTarget: null,
+        appTargetTone: capturedAppTargetTone.value ?? {
+          id: null,
+          kind: "missing" as const,
+        },
+      };
+    });
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {
       try {
@@ -2557,24 +2582,12 @@ export const DictationSideEffects = () => {
           return finalizeFailedResult(error);
         });
 
-      // Bounded: a focus lookup that never answers must not hold this take's
-      // place in the insertion order behind it, because every later take's
-      // insert waits on this one's slot. The words are transcribed either way;
-      // post-processing simply runs without the accessibility text.
-      const { a11yInfo, appTarget, appTargetTone } = await withTimeout(
-        context,
-        STOP_CONTEXT_TIMEOUT_MS,
-        "stop context",
-      ).catch((error: unknown) => {
-        getLogger().warning(
-          `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
-        );
-        return {
-          a11yInfo: null,
-          appTarget: null,
-          appTargetTone: { id: null, kind: "missing" as const },
-        };
-      });
+      // Bounded inside the capture: a focus lookup that never answers must not
+      // hold this take's place in the insertion order behind it, because every
+      // later take's insert waits on this one's slot. The words are transcribed
+      // either way; post-processing simply runs without the accessibility text,
+      // and the capture keeps the tone the target lookup already resolved.
+      const { a11yInfo, appTarget, appTargetTone } = await context;
       trackAppUsed(appTarget?.name ?? "Unknown");
 
       if (appTarget) {

@@ -86,6 +86,22 @@ describe("the prompt style leaves a filler to the fillers setting", () => {
   });
 });
 
+describe("the prepared path keeps a protected phrase's spacing", () => {
+  it.each(["default", "email", "formal"])(
+    "keeps the two spaces inside the range for %s",
+    (tone) => {
+      // The sentence split collapsed every whitespace run, including the one
+      // inside the caller's range, so the phrase lost a space before the ranges
+      // reached the paragraph break.
+      expect(
+        applyFastStyleFormatting("Use alpha  beta today", tone, [
+          { start: 4, end: 15 },
+        ]),
+      ).toBe("Use alpha  beta today");
+    },
+  );
+});
+
 describe("applyFastStyle fast local transforms", () => {
   it("verbatim returns raw exactly (contract)", () => {
     const raw = "um so like I went to the store";

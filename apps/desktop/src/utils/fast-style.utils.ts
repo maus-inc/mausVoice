@@ -1001,15 +1001,23 @@ const splitIntoSentenceRanges = (
     .filter((range): range is SentenceRange => range !== null);
 };
 
-const splitIntoSentences = (text: string): string[] =>
-  splitIntoSentenceRanges(text).map(({ start, end }) =>
-    collapseWhitespaceOutsideSpans(
-      text.slice(start, end),
-      0,
-      findProtectedSpans(text.slice(start, end)),
-      /\s+/gu,
-    ),
-  );
+const splitIntoSentences = (
+  text: string,
+  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
+): string[] =>
+  splitIntoSentenceRanges(text, protectedRanges).map(({ start, end }) => {
+    const slice = text.slice(start, end);
+    const spans =
+      protectedRanges === undefined
+        ? findProtectedSpans(slice)
+        : protectedRanges
+            .map((span) => ({
+              start: Math.max(span.start - start, 0),
+              end: Math.min(span.end - start, slice.length),
+            }))
+            .filter((span) => span.end > span.start);
+    return collapseWhitespaceOutsideSpans(slice, 0, spans, /\s+/gu);
+  });
 
 /**
  * Sentence count under the same definition the transforms split on: a text
@@ -1279,8 +1287,10 @@ const fixCapitalizationAndPunctuation = (
     .join(" ");
 };
 
-const breakIntoParagraphs = (text: string, sentencesPerPara = 3): string => {
-  const sentences = splitIntoSentences(text);
+const groupSentencesIntoParagraphs = (
+  sentences: readonly string[],
+  sentencesPerPara: number,
+): string => {
   if (sentences.length <= sentencesPerPara) return sentences.join(" ");
   const paras: string[] = [];
   for (let i = 0; i < sentences.length; i += sentencesPerPara) {
@@ -1288,6 +1298,16 @@ const breakIntoParagraphs = (text: string, sentencesPerPara = 3): string => {
   }
   return paras.join("\n\n");
 };
+
+const breakIntoParagraphs = (
+  text: string,
+  sentencesPerPara = 3,
+  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
+): string =>
+  groupSentencesIntoParagraphs(
+    splitIntoSentences(text, protectedRanges),
+    sentencesPerPara,
+  );
 
 const toPolished = (
   raw: string,
@@ -1310,6 +1330,7 @@ const toPolished = (
     startsSentence,
     prepared,
     protectedDashes,
+    spans,
   );
 };
 
@@ -1319,15 +1340,30 @@ const toPolishedBody = (
   startsSentence: boolean,
   prepared: boolean,
   dashDone: boolean,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   // A dictated paragraph break is the speaker's own structure, so it survives
   // the clean-up that flattens every other run of whitespace. Each block is
-  // polished on its own and the blocks rejoin with the break intact.
-  const paragraphs = raw.split(/\n{2,}/u);
-  if (paragraphs.length > 1) {
-    return paragraphs
-      .map((paragraph) =>
-        toPolishedBody(paragraph, isFinal, startsSentence, prepared, dashDone),
+  // polished on its own and the blocks rejoin with the break intact. The
+  // caller's spans index `raw`, so each block gets them rebased to its start.
+  const parts: Array<{ text: string; start: number }> = [];
+  let last = 0;
+  for (const match of raw.matchAll(/\n{2,}/gu)) {
+    parts.push({ text: raw.slice(last, match.index), start: last });
+    last = match.index + match[0].length;
+  }
+  parts.push({ text: raw.slice(last), start: last });
+  if (parts.length > 1) {
+    return parts
+      .map(({ text, start }) =>
+        toPolishedBody(
+          text,
+          isFinal,
+          startsSentence,
+          prepared,
+          dashDone,
+          rebaseSpans(spans, start),
+        ),
       )
       .filter(Boolean)
       .join("\n\n");
@@ -1337,7 +1373,13 @@ const toPolishedBody = (
     : cleanDictation(raw, startsSentence);
   if (!text) return text;
   if (!prepared) text = fixCapitalizationAndPunctuation(text, isFinal);
-  text = breakIntoParagraphs(text, 3);
+  // The prepared trim above moves the spans the same way, so rebase them to
+  // `text` before the sentence split collapses whitespace outside them.
+  const localSpans =
+    prepared && spans.length > 0
+      ? rebaseSpans(spans, raw.length - raw.trimStart().length)
+      : [];
+  text = breakIntoParagraphs(text, 3, prepared ? localSpans : undefined);
   if (!dashDone) text = text.replaceAll("—", "-");
   return text;
 };
@@ -1444,15 +1486,21 @@ const toEmail = (
     prepared,
     spans,
   );
-  const sentences = splitIntoSentences(polished);
+  // `polished` is already collapsed outside the caller's ranges, so this split
+  // takes the ranges without collapsing the protected spacing again.
+  const sentences = splitIntoSentenceRanges(polished).map(({ start, end }) =>
+    polished.slice(start, end),
+  );
   if (sentences.length === 0) return polished;
 
   const { greeting, body, closing } = splitEmailSections(sentences, {
     liftGreeting,
     liftClosing,
   });
-  const bodyText =
-    body.length > 0 ? breakIntoParagraphs(body.join(" "), 2) : "";
+  // `body` sentences are already collapsed outside the caller's ranges, so the
+  // grouping must not run a second split that would collapse the protected
+  // spacing inside them.
+  const bodyText = body.length > 0 ? groupSentencesIntoParagraphs(body, 2) : "";
   const joined = joinEmailBlocks([greeting, bodyText, closing]);
 
   return joined || polished;

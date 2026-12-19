@@ -320,12 +320,14 @@ describe("detached finalize", () => {
     // tree. Nothing about the transcript needs the answer, and a take that waits
     // on a stalled one holds the slot every later take's insert is queued
     // behind, so the wait is bounded and the take goes on without it.
-    const body = finalizeCapturedTakeBody();
-    const bounded = body.indexOf("await withTimeout(");
-    const context = body.indexOf("\n        context,\n", bounded);
+    const capture = captureBody();
+    const bounded = capture.indexOf("withTimeout(");
     expect(bounded).toBeGreaterThanOrEqual(0);
-    expect(context).toBeGreaterThan(bounded);
-    expect(body).toContain("continuing without focus context");
+    expect(capture.indexOf("STOP_CONTEXT_TIMEOUT_MS", bounded)).toBeGreaterThan(
+      bounded,
+    );
+    expect(capture).toContain("continuing without focus context");
+    expect(finalizeCapturedTakeBody()).toContain("await context;");
   });
 
   it("reads nothing from the recording surface after the handoff", () => {
@@ -655,10 +657,22 @@ describe("detached finalize", () => {
     // the snapshot is built in the target callback, not in the final join.
     const body = captureBody();
     const target = body.indexOf("tryRegisterCurrentAppTarget()");
-    const snapshot = body.indexOf("appTargetTone: toneSnapshot");
+    const snapshot = body.indexOf("const appTargetTone = toneSnapshot(");
     const join = body.indexOf("]).then(([a11yInfo");
     expect(target).toBeGreaterThanOrEqual(0);
     expect(snapshot).toBeGreaterThan(target);
     expect(join).toBeGreaterThan(snapshot);
+  });
+
+  it("keeps the captured tone when the focus context times out", () => {
+    // The accessibility walk can stall after the target lookup resolved, and
+    // the timeout fallback must keep the tone that lookup captured. Dropping
+    // it would route a local app style through the cloud.
+    const body = captureBody();
+    const fallback = body.indexOf("continuing without focus context");
+    expect(fallback).toBeGreaterThanOrEqual(0);
+    expect(
+      body.indexOf("capturedAppTargetTone.value ??", fallback),
+    ).toBeGreaterThan(fallback);
   });
 });
