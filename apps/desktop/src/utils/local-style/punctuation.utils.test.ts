@@ -439,6 +439,20 @@ describe("restorePunctuation", () => {
     ).toBe("We signed with Acme Club. Then: ship it");
   });
 
+  it("keeps a protected term's comma after an earlier boundary", () => {
+    // The first boundary inserts a mark, so the accumulated output no longer
+    // lines up with the input. The protected-span check must read the term's
+    // own index, or the term's comma is replaced as if it were unprotected.
+    expect(
+      restore(
+        "we signed with Beta, then we signed with Acme, then we shipped",
+        {
+          terms: ["Acme,"],
+        },
+      ),
+    ).toBe("We signed with Beta. Then we signed with Acme, then we shipped");
+  });
+
   it("keeps the term's period when the next clause opens a new sentence", () => {
     expect(
       restore("we signed with Acme Club. however we shipped.", {

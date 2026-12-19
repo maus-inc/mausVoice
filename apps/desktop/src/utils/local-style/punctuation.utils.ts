@@ -1210,11 +1210,15 @@ const assemble = (
     // that period is the whole reason the boundary was read here: stripping it
     // left "Acme Club Then we shipped", with no mark and a capital after it.
     const trailingMark = bare.at(-1) ?? "";
+    // `bare` drops the closing marks its last mark ended and `out` carries the
+    // marks earlier boundaries added, so the trailing mark's position is the cut
+    // minus the stripped closers, not `bare.length` in `out`.
+    const trailingMarkStart = cut - 1 - (out.length - bare.length);
     if (
       mark !== "," &&
       mark !== "" &&
       /[,;:.]/u.test(trailingMark) &&
-      !overlapsProtectedSpan(bare.length - 1, bare.length, spans)
+      !overlapsProtectedSpan(trailingMarkStart, trailingMarkStart + 1, spans)
     ) {
       out = bare.slice(0, -1);
     }
