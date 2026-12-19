@@ -126,13 +126,26 @@ struct DevicesResponse {
     devices: Vec<DeviceDetails>,
 }
 
+fn link_entry(source: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(source, dest)
+    }
+    #[cfg(windows)]
+    {
+        if source.is_dir() {
+            std::os::windows::fs::symlink_dir(source, dest)
+        } else {
+            std::os::windows::fs::symlink_file(source, dest)
+        }
+    }
+}
+
 struct RunningSidecar {
     child: Child,
     client: Client,
     base_url: String,
-    models_dir: PathBuf,
-    // Holds the private directory alive only when the harness created one.
-    _models_guard: Option<TempDir>,
+    models_dir: TempDir,
 }
 
 impl RunningSidecar {
@@ -143,12 +156,36 @@ impl RunningSidecar {
     async fn start_cpu_with_env(
         extra_env: &[(&str, &str)],
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-cpu"), extra_env).await
+        Self::spawn(
+            env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+            extra_env,
+            None,
+        )
+        .await
+    }
+
+    /// For the ONNX end-to-end tests, which need real weights and must not
+    /// download. `RUST_TRANSCRIPTION_TEST_MODELS_DIR` points at a tree seeded
+    /// from vendor/sandbox-toolchain; each sidecar still gets a private
+    /// directory that links to it, so a test that rewrites or deletes a model
+    /// path cannot touch the seeded copy.
+    async fn start_cpu_seeded() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        match std::env::var("RUST_TRANSCRIPTION_TEST_MODELS_DIR") {
+            Ok(dir) if !dir.trim().is_empty() => {
+                Self::spawn(
+                    env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+                    &[],
+                    Some(Path::new(dir.trim())),
+                )
+                .await
+            }
+            _ => Self::start_cpu().await,
+        }
     }
 
     #[cfg(feature = "gpu")]
     async fn start_gpu() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[]).await
+        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[], None).await
     }
 
     // Both CPU and GPU sidecars share the same spawn + health-ready lifecycle;
@@ -159,18 +196,15 @@ impl RunningSidecar {
     async fn spawn(
         binary_path: &str,
         extra_env: &[(&str, &str)],
+        seed: Option<&Path>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        // A test run that wants offline coverage points
-        // `RUST_TRANSCRIPTION_TEST_MODELS_DIR` at a tree seeded from
-        // vendor/sandbox-toolchain, and the sidecar reads the vendored bundles.
-        // Without it each sidecar gets a private empty directory and downloads.
-        let (models_dir, models_guard) = match std::env::var("RUST_TRANSCRIPTION_TEST_MODELS_DIR") {
-            Ok(dir) if !dir.trim().is_empty() => (PathBuf::from(dir.trim()), None),
-            _ => {
-                let dir = tempfile::tempdir()?;
-                (dir.path().to_path_buf(), Some(dir))
+        let models_dir = tempfile::tempdir()?;
+        if let Some(source) = seed {
+            for entry in std::fs::read_dir(source)? {
+                let entry = entry?;
+                link_entry(&entry.path(), &models_dir.path().join(entry.file_name()))?;
             }
-        };
+        }
         let mut command = Command::new(binary_path);
         command
             .env("RUST_TRANSCRIPTION_HOST", "127.0.0.1")
@@ -180,7 +214,7 @@ impl RunningSidecar {
             // process can claim the port in the gap — that is what caused the
             // intermittent "Address already in use" failures.
             .env("RUST_TRANSCRIPTION_PORT", "0")
-            .env("RUST_TRANSCRIPTION_MODELS_DIR", &models_dir)
+            .env("RUST_TRANSCRIPTION_MODELS_DIR", models_dir.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
 
@@ -199,7 +233,6 @@ impl RunningSidecar {
             client,
             base_url,
             models_dir,
-            _models_guard: models_guard,
         };
 
         sidecar.wait_until_healthy().await?;
@@ -234,7 +267,7 @@ impl RunningSidecar {
     }
 
     fn model_path(&self, filename: &str) -> PathBuf {
-        self.models_dir.join(filename)
+        self.models_dir.path().join(filename)
     }
 }
 
@@ -821,7 +854,7 @@ async fn cpu_sidecar_parakeet_ctc_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded().await?;
     run_model_end_to_end(&sidecar, "parakeet-ctc-0.6b").await
 }
 
@@ -835,7 +868,7 @@ async fn cpu_sidecar_parakeet_tdt_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded().await?;
     run_model_end_to_end(&sidecar, "parakeet-tdt-0.6b").await
 }
 
@@ -847,7 +880,7 @@ async fn cpu_sidecar_canary_end_to_end() -> Result<(), Box<dyn std::error::Error
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded().await?;
     run_model_end_to_end(&sidecar, "canary-1b").await
 }
 

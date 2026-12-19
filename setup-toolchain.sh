@@ -42,6 +42,13 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # the next run would skip the step and report readiness over it. Each unpacked
 # tree therefore gets a marker written only after `tar` succeeded, and the marker
 # -- not the directory -- is what the retry check asks for.
+# The tip the remote publishes, or nothing when the host cannot reach it. Used
+# only to notice a new delivery: a host without egress keeps the fast path.
+_payload_tip() {
+  git ls-remote "$(git -C "$REPO" remote get-url origin 2>/dev/null)" \
+    refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
+}
+
 toolchain_installed() {
   [ -x "$PREFIX/bin/cargo" ] &&
     [ -f "$PREFIX/.install-complete" ] &&
@@ -64,7 +71,12 @@ toolchain_installed() {
     # unpacked, and a payload whose pin differs refreshes while the fast path
     # still holds when they match.
     [ -f /tmp/.payload-vendor-stamp ] &&
-    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ]
+    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ] || return 1
+  # A warm /tmp keeps the payload it fetched, and every file in a new delivery
+  # keeps its name, so a stamp written from the local copy can never see a new
+  # one. Comparing the remote tip is what makes a delivery arrive.
+  _tip=$(_payload_tip)
+  [ -z "$_tip" ] || [ "$_tip" = "$(cat /tmp/.payload-tip 2>/dev/null)" ]
 }
 
 if ! toolchain_installed; then
@@ -83,6 +95,7 @@ if ! toolchain_installed; then
     _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
     return 1 2>/dev/null || exit 1
   }
+  git -C /tmp/vend-repo rev-parse FETCH_HEAD > /tmp/.payload-tip
   rm -rf /tmp/vend-repo
 
   echo "== installing rust 1.88.0 ==" >&2
@@ -433,7 +446,7 @@ _check "offline crate tree" "[ -d /tmp/cargo-vendor ]" "cargo-vendor not unpacke
 _check "debian sysroot" "[ -d /tmp/sysroot/usr/include ]" "sysroot not unpacked"
 _check "sysroot runtime (libc, libz)" "[ -f /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]" "G28 runtime-libs not copied into the sysroot"
 _check "cargo test runner" "[ -n \"${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-}\" ]" "G28 launcher missing; test binaries linked against the sysroot will not start"
-_check "gitleaks live scan" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -n \"${MAUSVOICE_GITLEAKS_BIN:-}\" ]" "no scanner at a path the gate trusts; live phase will skip"
+_check "gitleaks live scan" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -x /opt/homebrew/bin/gitleaks ] || [ -x \"${MAUSVOICE_GITLEAKS_BIN:-/nonexistent}\" ]" "no scanner at a path the gate trusts; live phase will skip"
 _check "xvfb (GTK tests, pill harness)" "command -v xvfb-run && [ -x /usr/bin/xkbcomp ]" "xkbcomp missing; copy /tmp/sysroot/usr/bin/xkbcomp to /usr/bin"
 _check "headless chromium" "[ -x \"$SV/system/tools/lib/chromium/chromium\" ]" "chromium parts not joined"
 _check "ui-capture media tools" "command -v ffmpeg && command -v gifsicle" "ffmpeg or gifsicle missing"

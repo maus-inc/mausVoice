@@ -20,8 +20,11 @@ uses it to lay the bundles out on the slugs the sidecar reads.
 Each sidecar in `packages/rust_transcription/tests/sidecar_integration.rs` gets a private
 `TempDir` for `RUST_TRANSCRIPTION_MODELS_DIR`, so exporting that variable in the parent
 shell changes nothing and the test downloads. The harness reads
-`RUST_TRANSCRIPTION_TEST_MODELS_DIR` instead. Set it to the seeded `/tmp` tree and the
-`#[ignore]` tests read the vendored bundles with no network access.
+`RUST_TRANSCRIPTION_TEST_MODELS_DIR` instead, and only the three ONNX end-to-end tests use
+it. Those keep their private directory and link each top-level entry of the seeded tree into
+it, so the tests that write fake weights or delete a model path cannot touch the seeded copy
+and parallel tests cannot race each other. Set the variable to the seeded `/tmp` tree and
+those tests read the vendored bundles with no network access.
 
 Only Whisper `small`, `medium`, `large` and `turbo` remain unvendored, and no test loads
 them. Their digests are pinned in `packages/rust_transcription/src/models.rs`. Report `G10`

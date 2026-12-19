@@ -124,7 +124,7 @@ The refreshed cargo vendor tree builds the desktop crate with no network. Measur
 
 ```bash
 export PATH="$SV/system/tools/bin:/tmp/sysroot/usr/bin:$PATH"
-export LD_LIBRARY_PATH="$SV/system/tools/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu"
+export LD_LIBRARY_PATH="$SV/system/tools/lib"
 export PKG_CONFIG=/tmp/sysroot/usr/bin/pkg-config
 export PKG_CONFIG_SYSROOT_DIR=/tmp/sysroot
 export PKG_CONFIG_PATH=/tmp/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:/tmp/sysroot/usr/share/pkgconfig
@@ -133,6 +133,11 @@ export CFLAGS="--sysroot=/tmp/sysroot" CXXFLAGS="--sysroot=/tmp/sysroot" CPPFLAG
 export CARGO_HOME=<home with cargo-config.toml> CARGO_NET_OFFLINE=true
 export TAURI_CONFIG='{"bundle":{"externalBin":[]}}'
 ```
+
+The sysroot directories stay off that loader path. Once setup copies the runtime closure
+into `/tmp/sysroot` the sysroot carries its own libc, and a host loader that loads it aborts
+with `GLIBC_2.38 not found`. Anything that needs the sysroot runs through
+`runtime-libs/bin/run-with-runtime`, which pairs the bundled loader with both trees.
 
 Four details decide whether it works. `system/tools/bin` must come before the sysroot on
 `PATH`, because the payload's `cmake` is the one whose `libunistring` sits in
