@@ -44,9 +44,18 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # -- not the directory -- is what the retry check asks for.
 # The tip the remote publishes, or nothing when the host cannot reach it. Used
 # only to notice a new delivery: a host without egress keeps the fast path.
+# The probe runs on the fast path, so it must not prompt for credentials and
+# must not outlive a bounded wait. `timeout` is absent on macOS, where the
+# prompt suppression is what keeps the call from stalling on input.
 _payload_tip() {
-  git ls-remote "$(git -C "$REPO" remote get-url origin 2>/dev/null)" \
-    refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
+  _url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || return 0
+  if command -v timeout >/dev/null 2>&1; then
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
+      timeout 10 git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
+  else
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
+      git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
+  fi
 }
 
 toolchain_installed() {
