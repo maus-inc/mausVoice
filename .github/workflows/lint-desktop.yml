@@ -110,17 +110,19 @@ jobs:
             libgtk-3-dev libx11-dev "$WEBKIT_PKG" \
             libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev \
             libgtk-layer-shell-dev imagemagick xvfb xauth python3-xlib \
-            autoconf automake libtool gettext
+            autoconf automake libtool gettext autopoint
       - name: Build pinned JWM for the X11 window-manager scenarios
         if: matrix.os == 'ubuntu-22.04'
         run: |
           # The packaged jwm reserves 49 pixels for the 48-pixel tray test, and the
           # X11 scenarios assume the upstream 2.4.x behaviour. Build the exact upstream
           # master commit whose src/ matches the tree this test was developed against.
+          # The tarball has no Makefile.am files and no generated configure, so run
+          # aclocal, autopoint and autoconf rather than automake.
           set -euo pipefail
           exec > >(tee /tmp/jwm-build.log) 2>&1
           trap 'echo "::error::Pinned JWM build failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/jwm-build.log | tr "\n" " ")"' ERR
-          for tool in aclocal automake autoreconf libtoolize autopoint msgfmt xgettext make pkg-config curl; do
+          for tool in aclocal autopoint autoconf make pkg-config curl; do
             echo "tool $tool: $(command -v "$tool" || echo MISSING)"
           done
           JWM_COMMIT=ba12b4ffc2ff28808b1c7402dedd45b12687e21c
@@ -131,8 +133,15 @@ jobs:
           echo "$JWM_SHA256  $work/jwm.tar.gz" | sha256sum -c -
           tar -xzf "$work/jwm.tar.gz" -C "$work/src" --strip-components=1
           cd "$work/src"
-          ./autogen.sh
-          ./configure --disable-icons --disable-xft --disable-pango --disable-xrender --disable-xinerama --disable-xmu
+          aclocal
+          autopoint --force
+          autoconf
+          for aux in install-sh missing compile config.guess config.sub config.rpath; do
+            found=$(find /usr/share \( -path '*automake*' -o -path '*gettext*' -o -path '*misc*' \) -name "$aux" -not -path '*/doc/*' 2>/dev/null | head -1)
+            test -n "$found" || { echo "::error::no $aux under /usr/share"; exit 1; }
+            cp "$found" .
+          done
+          ./configure --disable-nls --disable-icons --disable-xft --disable-pango --disable-xrender --disable-xinerama --disable-xmu
           make -j2
           echo "JWM_BIN=$work/src/src/jwm" >> "$GITHUB_ENV"
           "$work/src/src/jwm" -v || true
