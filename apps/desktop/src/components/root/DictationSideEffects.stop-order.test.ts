@@ -673,4 +673,12 @@ describe("detached finalize", () => {
       fallback,
     );
   });
+
+  it("captures the manual selection's locality at stop", () => {
+    // Automatic mode seeds the stop snapshot with no id, so this is the only
+    // place the stop-time locality of the selection survives.
+    expect(source).toContain(
+      "liveSelectionTone: toneSnapshot(state, liveSelectedToneId)",
+    );
+  });
 });

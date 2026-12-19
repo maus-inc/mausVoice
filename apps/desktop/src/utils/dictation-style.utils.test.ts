@@ -29,6 +29,7 @@ const finalizeId = (args: FinalizeIds): string | null =>
     toneAtStart: { id: args.toneIdAtStart, kind: "missing" },
     toneAtStop: { id: args.toneIdAtStop, kind: "missing" },
     liveTone: { id: args.liveSelectedToneId, kind: "missing" },
+    liveSelectionTone: { id: args.liveSelectedToneId, kind: "missing" },
     appTargetTone: { id: args.appTargetToneId, kind: "missing" },
   }).id;
 
@@ -288,6 +289,7 @@ describe("getEffectiveToneAtFinalize", () => {
       toneAtStart: snapshot(null, "missing"),
       toneAtStop: snapshot(null, "missing"),
       liveTone: snapshot(null, "missing"),
+      liveSelectionTone: snapshot(null, "missing"),
       appTargetTone: snapshot(null, "missing"),
       ...overrides,
     });
@@ -333,14 +335,15 @@ describe("getEffectiveToneAtFinalize", () => {
     ).toEqual({ id: "formal", kind: "cloud" });
   });
 
-  it("keeps the locality captured at stop in automatic mode", () => {
-    // A profile deleted while the take is in flight leaves an id that a cloud
-    // style can later hold. Automatic mode must use the stop-time locality, not
-    // the registry the id resolves against at finalization.
+  it("keeps the selection locality captured at stop in automatic mode", () => {
+    // Automatic mode seeds the stop snapshot with no id, so the captured
+    // selection is the only place the stop-time locality survives. A profile
+    // deleted while the take is in flight leaves an id that a cloud style can
+    // later hold.
     expect(
       pick({
         stylingMode: "app",
-        toneAtStop: snapshot("local:p6", "local"),
+        liveSelectionTone: snapshot("local:p6", "local"),
         liveTone: snapshot("polished", "cloud"),
       }),
     ).toEqual({ id: "local:p6", kind: "local" });

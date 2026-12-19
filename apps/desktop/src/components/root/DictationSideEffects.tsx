@@ -1282,13 +1282,19 @@ const readTakeShape = (
 const readOpeningTakeState = (
   state: AppState,
   recordingLanguage: string | null,
-) => ({
-  stylingModeAtStop: getEffectiveStylingMode(state),
-  liveSelectedToneId: getManuallySelectedToneId(state),
-  languageCode: recordingLanguage ?? getMyDictationLanguage(state),
-  isAgentMode: state.activeRecordingMode === "agent",
-  reviewBeforeInsert: prefersReviewBeforeInsert(state),
-});
+) => {
+  const liveSelectedToneId = getManuallySelectedToneId(state);
+  return {
+    stylingModeAtStop: getEffectiveStylingMode(state),
+    liveSelectedToneId,
+    // Captured with the id it names, so a profile deleted or reused while the
+    // take finalizes cannot turn a local selection into a cloud one.
+    liveSelectionTone: toneSnapshot(state, liveSelectedToneId),
+    languageCode: recordingLanguage ?? getMyDictationLanguage(state),
+    isAgentMode: state.activeRecordingMode === "agent",
+    reviewBeforeInsert: prefersReviewBeforeInsert(state),
+  };
+};
 
 /**
  * Give the intake this stop captured back to the audio layer.
@@ -1456,6 +1462,7 @@ type DictationTake = CancellableDictationTake & {
   tones: { start: ToneSnapshot; stop: ToneSnapshot };
   /** Manual selection at stop, so a later switch cannot restyle this take. */
   liveSelectedToneId: string | null;
+  liveSelectionTone: ToneSnapshot;
   /** Styling mode at stop, for the same reason as the selection above. */
   stylingModeAtStop: StylingMode;
   /**
@@ -2627,6 +2634,7 @@ export const DictationSideEffects = () => {
         toneAtStart: take.tones.start,
         toneAtStop: take.tones.stop,
         liveTone: toneSnapshot(liveState, take.liveSelectedToneId),
+        liveSelectionTone: take.liveSelectionTone,
         appTargetTone,
       });
       const toneId = finalizeTone.id;
@@ -3062,6 +3070,7 @@ export const DictationSideEffects = () => {
       const {
         stylingModeAtStop,
         liveSelectedToneId,
+        liveSelectionTone,
         languageCode,
         isAgentMode,
         reviewBeforeInsert,
@@ -3129,6 +3138,7 @@ export const DictationSideEffects = () => {
         audioIntakeDiscontinuous,
         tones,
         liveSelectedToneId,
+        liveSelectionTone,
         stylingModeAtStop,
         languageCode,
         pipelineTrace,

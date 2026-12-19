@@ -104,12 +104,13 @@ export const getEffectiveToneAtFinalize = (args: {
   toneAtStart: ToneSnapshot;
   toneAtStop: ToneSnapshot;
   liveTone: ToneSnapshot;
+  liveSelectionTone: ToneSnapshot;
   appTargetTone: ToneSnapshot;
 }): ToneSnapshot => {
   const firstNamed = (...candidates: ToneSnapshot[]): ToneSnapshot =>
     candidates.find((candidate) => candidate.id !== null) ?? NO_TONE;
   return args.stylingMode !== "manual"
-    ? firstNamed(args.appTargetTone, args.toneAtStop, args.liveTone)
+    ? firstNamed(args.appTargetTone, args.liveSelectionTone, args.liveTone)
     : firstNamed(args.toneAtStop, args.liveTone, args.toneAtStart);
 };
 
