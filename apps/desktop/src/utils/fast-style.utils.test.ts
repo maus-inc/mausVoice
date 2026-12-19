@@ -110,6 +110,18 @@ describe("the prepared path keeps a protected phrase's spacing", () => {
     expect(out).toContain("Hello. World");
     expect(out).not.toContain("Hello.\n\n");
   });
+
+  it("maps a repeated protected term to its own occurrence", () => {
+    // The second `Alpha. Beta` is protected. Matching by content alone found
+    // the first, unprotected occurrence and split the protected one.
+    const out = applyFastStyleFormatting(
+      "Use Alpha. Beta now. Alpha. Beta is ready.",
+      "email",
+      [{ start: 21, end: 32 }],
+    );
+    expect(out).toContain("Alpha. Beta is ready.");
+    expect(out).not.toContain("Alpha.\n\nBeta");
+  });
 });
 
 describe("applyFastStyle fast local transforms", () => {

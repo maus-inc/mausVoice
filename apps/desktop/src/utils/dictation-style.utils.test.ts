@@ -333,6 +333,19 @@ describe("getEffectiveToneAtFinalize", () => {
     ).toEqual({ id: "formal", kind: "cloud" });
   });
 
+  it("keeps the locality captured at stop in automatic mode", () => {
+    // A profile deleted while the take is in flight leaves an id that a cloud
+    // style can later hold. Automatic mode must use the stop-time locality, not
+    // the registry the id resolves against at finalization.
+    expect(
+      pick({
+        stylingMode: "app",
+        toneAtStop: snapshot("local:p6", "local"),
+        liveTone: snapshot("polished", "cloud"),
+      }),
+    ).toEqual({ id: "local:p6", kind: "local" });
+  });
+
   it("reports no tone when nothing was captured", () => {
     expect(pick({})).toEqual({ id: null, kind: "missing" });
   });

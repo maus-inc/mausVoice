@@ -1461,6 +1461,41 @@ const joinEmailBlocks = (blocks: string[]): string =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+/**
+ * Map spans that index `raw` onto `text` by the term each one holds. A repeated
+ * term maps to its own occurrence, counted in `raw`, so an earlier unprotected
+ * occurrence does not steal the range. Offsets that index `raw` cannot be
+ * reused after normalization.
+ */
+const mapSpansToText = (
+  raw: string,
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): Array<{ start: number; end: number }> => {
+  let from = 0;
+  return spans
+    .map((span) => {
+      const term = raw.slice(span.start, span.end);
+      if (!term) return null;
+      let occurrence = 0;
+      for (
+        let cursor = raw.indexOf(term);
+        cursor !== -1 && cursor < span.start;
+        cursor = raw.indexOf(term, cursor + 1)
+      ) {
+        occurrence += 1;
+      }
+      let at = text.indexOf(term, from);
+      for (let i = 0; i < occurrence && at !== -1; i += 1) {
+        at = text.indexOf(term, at + 1);
+      }
+      if (at === -1) return null;
+      from = at + term.length;
+      return { start: at, end: at + term.length };
+    })
+    .filter((span): span is { start: number; end: number } => span !== null);
+};
+
 const toEmail = (
   raw: string,
   {
@@ -1490,16 +1525,7 @@ const toEmail = (
   // reused. Each protected term keeps its text through the polish, so the map
   // finds it again and the sentence split and the greeting lift respect a term
   // that carries its own period.
-  let from = 0;
-  const mappedSpans = spans
-    .map((span) => {
-      const text = raw.slice(span.start, span.end);
-      const at = polished.indexOf(text, from);
-      if (at === -1) return null;
-      from = at + text.length;
-      return { start: at, end: at + text.length };
-    })
-    .filter((span): span is { start: number; end: number } => span !== null);
+  const mappedSpans = mapSpansToText(raw, polished, spans);
   const protectedSentences =
     mappedSpans.length > 0
       ? [...findProtectedSpans(polished), ...mappedSpans]
