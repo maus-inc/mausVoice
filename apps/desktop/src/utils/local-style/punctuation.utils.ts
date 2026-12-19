@@ -1209,7 +1209,7 @@ const assemble = (
     // stays. A dictionary term saved as "Acme Club." ends on its period, and
     // that period is the whole reason the boundary was read here: stripping it
     // left "Acme Club Then we shipped", with no mark and a capital after it.
-    const trailingMark = bare.charAt(bare.length - 1);
+    const trailingMark = bare.at(-1) ?? "";
     if (
       mark !== "," &&
       mark !== "" &&

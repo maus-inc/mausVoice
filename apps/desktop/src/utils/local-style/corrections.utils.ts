@@ -167,6 +167,36 @@ const eatSeparatorsBefore = (text: string, start: number): number => {
 const SENTENCE_TERMINATORS = ".!?\u2026\u3002\uFF01\uFF1F";
 
 /**
+ * The last word of `text`, read with a backward scan rather than a regex with
+ * a trailing quantifier before the end anchor, whose backtracking is
+ * super-linear.
+ */
+const lastWordOf = (text: string): string => {
+  let start = text.length;
+  while (start > 0 && /\w/u.test(text.charAt(start - 1))) start -= 1;
+  return text.slice(start);
+};
+
+const AUXILIARY_VERBS: ReadonlySet<string> = new Set([
+  "do",
+  "does",
+  "did",
+  "can",
+  "could",
+  "would",
+  "will",
+  "should",
+  "shall",
+  "is",
+  "are",
+  "was",
+  "were",
+  "have",
+  "has",
+  "had",
+]);
+
+/**
  * How many terminator characters end `text`. A scan rather than a regex with a
  * quantifier before the end anchor, whose backtracking over a long run of marks
  * is super-linear.
@@ -215,9 +245,7 @@ const FILLER_RULES: ReadonlyArray<{
       if (before.length > 0 && !/[,;:]$/u.test(before) && !startsLine) {
         return null;
       }
-      return /\b(?:do|does|did|can|could|would|will|should|shall|is|are|was|were|have|has|had)$/iu.test(
-        before,
-      )
+      return AUXILIARY_VERBS.has(lastWordOf(before).toLowerCase())
         ? null
         : fillerGap(match);
     },
