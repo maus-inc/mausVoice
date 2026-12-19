@@ -160,6 +160,7 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         working-directory: packages/rust_gtk_pill
         run: |
+          set -x
           cc -std=c11 -Wall -Wextra -Werror -fsyntax-only tests/x11_abi.c
           cargo build --locked --bin mausvoice-gtk-pill
           xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
