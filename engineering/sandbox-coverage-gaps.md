@@ -204,8 +204,19 @@ into the copy you film from before running the gate: `mkdir -p <copy>/node_modul
 `CHROME_PATH` to `<vendor>/system/tools/bin/chromium` as before. `lefthook` 2.2.2 is vendored at
 `system/tools/bin/lefthook`, `lefthook validate` reports `All good` against this
 repository's `lefthook.yml`, and `lefthook run pre-commit` runs the hook jobs without
-`lefthook install`. The payload carries no non-US-accented English audio, so accent
-recognition is unmeasured locally.
+`lefthook install`.
+
+Accented English audio is not in the payload, and this sandbox could not fetch a corpus
+to add. The canonical CSTR VCTK host (CC BY 4.0) answered HTTP 403 to both the handle page
+and a HEAD on `DS_10283_3443.zip`, and the Hugging Face copy `CSTR-Edinburgh/vctk` serves
+only `README.md`, `vctk.py` and `.gitattributes`, so it downloads the audio from DataShare
+rather than hosting it. A public branch needs a corpus whose per-file licence allows
+redistribution with attribution. The next delivery takes one VCTK speaker per accent group
+(Scottish, Irish, Indian, Nigerian), keeps each `pXXX_YYY.txt` transcript beside its wav,
+records the CC BY 4.0 attribution and the speaker ids in the payload README and
+`MANIFEST.sha256`, and adds a script that reports word error rate per accent against the
+local model. That script runs by hand, not as a CI gate, because ASR output varies between
+runs.
 
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.

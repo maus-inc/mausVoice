@@ -73,7 +73,7 @@ Counts are PRs, not mentions. A PR counts once per class.
 | 16 | No `pnpm` or `node_modules` | 3 | Closeable with a vendored store |
 | 17 | `brew` and `hdiutil` | 1 | Hard limit, macOS only |
 | 18 | Vulkan and GPU | 1 | Closeable with lavapipe |
-| 19 | Accented speech | 1 | Closeable, small corpus |
+| 19 | Accented speech | 1 | Blocked on a redistributable corpus: DataShare 403, Hugging Face copy has no audio |
 | 20 | `lefthook` | 1 | Trivial artifact |
 
 ## Root causes, traced
