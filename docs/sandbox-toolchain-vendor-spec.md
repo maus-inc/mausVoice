@@ -2020,6 +2020,8 @@ name duplicates crates and cargo rejects the source.
 Then prove the tree before packing it. `cargo metadata --locked --offline` must resolve
 every workspace with `CARGO_NET_OFFLINE=true` and a directory source pointing at the merged
 tree, and one crate should compile offline as an end-to-end check. Pack with `tar cJf`,
-split at 30 MiB because the blobs API rejects a 60 MiB part, update the part rows in
-`MANIFEST.sha256`, and refresh `rust/Cargo.lock.sha256` so `setup-toolchain.sh` refreshes an
-older install instead of reporting ready.
+split at 30 MiB because the blobs API rejects a 60 MiB part, and update the part rows in
+`MANIFEST.sha256`. There is no row for the joined archive. The joined file is not stored on
+the branch, so a row for it would fail `sha256sum -c`, and the verified parts are the
+record. Then refresh `rust/Cargo.lock.sha256` so `setup-toolchain.sh` refreshes an older
+install instead of reporting ready.

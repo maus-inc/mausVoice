@@ -38,9 +38,15 @@ Closed by `G29`. The payload now carries a static musl `tauri-driver` 2.0.6 with
 `MAUSVOICE_WEBKIT_WEBDRIVER`. `drivers/DRIVERS.txt` records the build. The driver chain
 answers `/status` with `{"value":{"ready":true,"message":"No sessions"}}`.
 
-What still cannot run is a full WebDriver session against the desktop app, because that
-needs a debug build of the Tauri binary and a display server. Report that half as an
-accepted environment limit, not as `G11`.
+What still cannot run by default is a full WebDriver session against the desktop app,
+because that needs a debug build of the Tauri binary and a display server. The route exists
+and `engineering/sandbox-vendored-toolchain.md` records it in the Desktop WebDriver row:
+put `drivers/tauri-driver` and `drivers/chromedriver-*` on `PATH`, build the desktop debug
+binary with the vendored 1.88.0 toolchain and the G28 closure, pass
+`runtime-libs/bin/WebKitWebDriver` as `--native-driver`, and run the suite under
+`xvfb-run -a`. Run that procedure before reporting the session blocked. When it fails,
+report it as an accepted environment limit with the failing step and the gap ID, and never
+as `G11`.
 
 ### G14. Release bundlers and platform installer packaging
 

@@ -42,20 +42,16 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # the next run would skip the step and report readiness over it. Each unpacked
 # tree therefore gets a marker written only after `tar` succeeded, and the marker
 # -- not the directory -- is what the retry check asks for.
-# The tip the remote publishes, or nothing when the host cannot reach it. Used
-# only to notice a new delivery: a host without egress keeps the fast path.
-# The probe runs on the fast path, so it must not prompt for credentials and
-# must not outlive a bounded wait. `timeout` is absent on macOS, where the
-# prompt suppression is what keeps the call from stalling on input.
+# The tip the remote publishes, or nothing when the host cannot reach it or
+# cannot bound the call. Used only to notice a new delivery, so it is optional:
+# a host without a deadline mechanism (macOS has no `timeout`) skips it and
+# keeps the vendor stamp as its guard rather than risk an unbounded wait. The
+# probe never prompts for credentials.
 _payload_tip() {
+  command -v timeout >/dev/null 2>&1 || return 0
   _url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || return 0
-  if command -v timeout >/dev/null 2>&1; then
-    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
-      timeout 10 git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
-  else
-    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
-      git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
-  fi
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
+    timeout 10 git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain 2>/dev/null | cut -f1
 }
 
 toolchain_installed() {
@@ -96,14 +92,22 @@ if ! toolchain_installed; then
   # `.git/objects/pack`, which counts against the workspace snapshot cap and
   # can fail the session. The bare copy is thrown away with /tmp.
   rm -rf /tmp/vend-repo
+  # Extracted into a staging tree and published by rename. Unpacking over the
+  # previous delivery leaves every file the new one no longer ships, so a
+  # retired artifact would stay on disk and be picked up by name.
+  rm -rf "$SV.staging"
+  mkdir -p "$SV.staging"
   ( git init -q --bare /tmp/vend-repo \
     && git -C /tmp/vend-repo fetch --depth=1 \
          "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
     && git -C /tmp/vend-repo archive FETCH_HEAD \
-         rust system native drivers models runtime-libs ui node | tar -x -C "$SV" ) || {
+         rust system native drivers models runtime-libs ui node | tar -x -C "$SV.staging" ) || {
+    rm -rf "$SV.staging"
     _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
     return 1 2>/dev/null || exit 1
   }
+  rm -rf "$SV"
+  mv "$SV.staging" "$SV"
   git -C /tmp/vend-repo rev-parse FETCH_HEAD > /tmp/.payload-tip
   rm -rf /tmp/vend-repo
 
@@ -156,6 +160,34 @@ if ! toolchain_installed; then
   : > /tmp/cargo-vendor/.unpack-complete
   sha256sum "$SV/rust/Cargo.lock.sha256" | cut -d' ' -f1 > /tmp/.payload-vendor-stamp
 fi
+
+# Joined files and the extracted pnpm store belong to one delivery. A new one
+# reuses every name, so existence alone would keep the previous artifact and the
+# launchers would run it. The revision marker retires both, and the loops below
+# rebuild them from the files now on disk.
+_payload_revision() {
+  if [ -f /tmp/.payload-tip ]; then
+    cat /tmp/.payload-tip
+  else
+    sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1
+  fi
+}
+
+_retire_stale_derived() {
+  _rev=$(_payload_revision)
+  [ -n "$_rev" ] || return 0
+  [ "$(cat /tmp/.derived-revision 2>/dev/null)" != "$_rev" ] || return 0
+  for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
+    [ -d "$dir" ] || continue
+    find "$dir" -name '*.part-00' -type f | while read -r first; do
+      rm -f "${first%.part-00}"
+    done
+  done
+  rm -rf "$SV/node/store"
+  echo "$_rev" > /tmp/.derived-revision
+}
+
+_retire_stale_derived
 
 # Outside the install guard on purpose. The guard reports ready from markers the
 # install writes, and a run interrupted after extraction but before the join

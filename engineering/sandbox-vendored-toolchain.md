@@ -6,7 +6,7 @@ Use this page as the lookup index whenever a required tool, browser, scanner, dr
 
 On a host that reaches upstream package mirrors, crate registries, and release hosts directly, install tooling the normal way and ignore the vendored payload. Probe the host before assuming either case.
 
-The sixth delivery is tip `e622dfb7`, a single orphan commit with zero parents, 30,494 blobs, and 30,475 `MANIFEST.sha256` rows. It refreshes the cargo vendor tree to 1,166 crate directories, 52 of them the crates the `arena/0.1.6-consolidation` merge added to the desktop crate, and `rust/Cargo.lock.sha256` now records the post-merge lock hashes. It adds G28 to G38, which carry programs a gate executes rather than build inputs: the Debian runtime closure, a static `tauri-driver`, the `x86_64-pc-windows-gnu` toolchain, `playwright-core`, an offline pnpm store, the Parakeet TDT, Parakeet CTC and Canary weights, NSIS with `appimagetool` and `linuxdeploy`, the SonarJS rule set, `lefthook`, lavapipe and PulseAudio. Confirm the tip with `git ls-remote origin refs/heads/vendor/sandbox-toolchain` before trusting a copied SHA.
+The current delivery is tip `8a23cfa3`, a single orphan commit with zero parents, 30,494 blobs, and 30,475 `MANIFEST.sha256` rows. It is the sixth delivery plus one correction: `FETCH.md` now states that the manifest lists each split part under its own name and carries no row for the joined file. The sixth delivery It refreshes the cargo vendor tree to 1,166 crate directories, 52 of them the crates the `arena/0.1.6-consolidation` merge added to the desktop crate, and `rust/Cargo.lock.sha256` now records the post-merge lock hashes. It adds G28 to G38, which carry programs a gate executes rather than build inputs: the Debian runtime closure, a static `tauri-driver`, the `x86_64-pc-windows-gnu` toolchain, `playwright-core`, an offline pnpm store, the Parakeet TDT, Parakeet CTC and Canary weights, NSIS with `appimagetool` and `linuxdeploy`, the SonarJS rule set, `lefthook`, lavapipe and PulseAudio. Confirm the tip with `git ls-remote origin refs/heads/vendor/sandbox-toolchain` before trusting a copied SHA.
 
 ## Authoritative files on the branch
 
@@ -14,7 +14,7 @@ Exact artifact versions, file sizes, SHA-256 digests, package lists, and shell s
 
 1. `FETCH.md` on `vendor/sandbox-toolchain`. Complete setup procedure from download and verification through every optional tool group.
 2. `README.md` on `vendor/sandbox-toolchain`. Directory layout, group index, and measured payload sizes.
-3. `MANIFEST.sha256` on `vendor/sandbox-toolchain`. SHA-256 digest for every file, split part, and reassembled archive.
+3. `MANIFEST.sha256` on `vendor/sandbox-toolchain`. SHA-256 digest for every regular file and every split part. A joined archive has no row of its own, because the joined file is not stored on the branch and its digest follows from the parts that are verified.
 4. `system/PKGS.txt` on `vendor/sandbox-toolchain`. Complete list of Debian packages packed into the sysroot and tools tree.
 
 Other repository documents for specific slices:
@@ -120,7 +120,9 @@ sha256sum -c MANIFEST.sha256
 ## Offline Rust build recipe
 
 The refreshed cargo vendor tree builds the desktop crate with no network. Measured on
-2026-12-19 against tip `e622dfb7`, from a clean `CARGO_TARGET_DIR`:
+2026-12-19 against tip `8a23cfa3`, from a clean `CARGO_TARGET_DIR`. The toolchain, sysroot and
+vendor tree are byte-identical to `e622dfb7`, which differs only in `FETCH.md` and its
+manifest row:
 
 ```bash
 export PATH="$SV/system/tools/bin:/tmp/sysroot/usr/bin:$PATH"

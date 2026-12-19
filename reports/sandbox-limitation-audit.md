@@ -344,8 +344,10 @@ is the run itself.
 
 ## What no artifact can fix
 
-- SonarCloud and DeepSource results, because they need their own hosts. G35 reduces the
-  cost by catching the same rules locally.
+- SonarCloud and DeepSource results, because they need their own hosts. G35 catches a
+  subset of the same rules locally. Rule parity with the SonarCloud profile is unverified,
+  because `/api/qualityprofiles/search` returned HTTP 401 to the session token, so treat the
+  local run as partial coverage until a token can read the profile.
 - Live provider calls. The stub server in wiring fix 3 covers transport, abort, retry and
   malformed responses. It cannot cover a model's actual output quality.
 - macOS and Windows kernels. Cross-target `cargo check` covers compilation. Linking,
@@ -366,8 +368,10 @@ reports `parents=0`. `sha256sum -c MANIFEST.sha256` over the extracted tree
 reported 30,472 OK and no failure. Every line below is a command that ran in this
 sandbox.
 
-The sixth delivery is tip `e622dfb7`, an orphan commit with zero parents, tree
-`e14334ca`, 30,494 blobs and 30,475 `MANIFEST.sha256` rows. It exists because the
+The current delivery is tip `8a23cfa3`, an orphan commit with zero parents, tree
+`f476dda9`, 30,494 blobs and 30,475 `MANIFEST.sha256` rows. It is the sixth delivery
+(tip `e622dfb7`, tree `e14334ca`) plus one correction to `FETCH.md`, which had said the
+manifest lists split archives under their reassembled names. It exists because the
 `arena/0.1.6-consolidation` merge added 52 crates to the desktop crate (`age`, `fluent`,
 `i18n-embed`, `rust-embed`, `rdev` and their transitive dependencies), and an offline
 `cargo metadata` for `apps/desktop/src-tauri` failed against the fifth delivery's tree.
@@ -399,7 +403,7 @@ passes too. The environment recipe is in `engineering/sandbox-vendored-toolchain
 | G35 Sonar parity | partial | `sonar/run.mjs` with `eslint-plugin-sonarjs` reported `sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` on a probe file and 0 findings on `apps/desktop/src/main.tsx`. The service half is blocked: `/api/authentication/validate` returned `{"valid":false}` for the session token and `/api/qualityprofiles/search` returned HTTP 401. A scoped token cannot be issued to a sandbox, so the service half is out of reach by decision. Project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 |
 | G36 model weights | closed for every model a test loads | Parakeet TDT, Parakeet CTC and Canary 1B ship at the pinned revisions. CTC is `model_int8.onnx_data.part-00..06`, reassembled to 610,974,468 bytes with SHA-256 `13620792…53d9`. Only `ggml-small` and above are absent, and no test loads them |
 | G37 installer | closed for NSIS and AppImage | `makensis` produced a 91,617-byte Windows installer `.exe` from a two-line script. `bin/appimagetool` produced a 948,728-byte AppImage from a two-file AppDir, the AppImage ran and printed `appdir-ok`, `bin/linuxdeploy --version` printed `1-alpha`, and `bin/mksquashfs -version` printed `4.5.1` on the bundle loader; the GTK deploy plugin and signing stay open |
-| G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate; `system/tools/bin/lefthook` 2.2.2 reports `All good` on `lefthook validate` against this repository; accent recognition still needs recorded audio |
+| G38 stageshow, hooks, accents | partial | `G34` unblocks the film gate, and a run from a copied skill also needs `playwright-core` in that copy's `node_modules` and `CHROME_PATH` at the vendored Chromium launcher, because Node's ESM loader ignores `NODE_PATH`; `system/tools/bin/lefthook` 2.2.2 reports `All good` on `lefthook validate` against this repository; accent recognition still needs recorded audio |
 
 Two things this delivery could not do. `x86_64-pc-windows-msvc` linking still
 needs the Windows SDK, so `rust-windows-gated` on `windows-2022` stays the proof
