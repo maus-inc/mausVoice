@@ -23,6 +23,14 @@ use crate::voice_activation::{
     ensure_vad_model, local_vad_model, Sensitivity, VoiceActivationSegment, VoiceActivationSession,
 };
 
+/// Two seconds of 16 kHz mono audio as `f32` little-endian bytes.
+///
+/// The activation worker sends 100 ms batches, so anything larger is a bug or an
+/// abuse. The bound is applied to the route's body extractor so an oversized
+/// body is refused before Axum buffers it, and again in the handler so a direct
+/// call cannot decode past it.
+const MAX_VOICE_ACTIVATION_CHUNK_BYTES: usize = 32_000 * std::mem::size_of::<f32>();
+
 pub fn create_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(get_health))
@@ -65,7 +73,8 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/v1/voice-activation/streams/:session_id/chunks",
-            post(append_voice_activation_chunk),
+            post(append_voice_activation_chunk)
+                .layer(DefaultBodyLimit::max(MAX_VOICE_ACTIVATION_CHUNK_BYTES)),
         )
         .route(
             "/v1/voice-activation/streams/:session_id/finalize",
@@ -899,9 +908,10 @@ async fn append_voice_activation_chunk(
             )
         })?;
     // Two seconds at 16 kHz. The worker sends 100 ms batches, so a much larger
-    // chunk is a bug or an abuse and must not be decoded into memory.
-    const MAX_CHUNK_SAMPLES: usize = 32_000;
-    if bytes.len() > MAX_CHUNK_SAMPLES * std::mem::size_of::<f32>() {
+    // chunk is a bug or an abuse and must not be decoded into memory. The route
+    // applies the same bound to its body extractor, so an oversized body is
+    // refused before Axum buffers it rather than after.
+    if bytes.len() > MAX_VOICE_ACTIVATION_CHUNK_BYTES {
         return Err(ApiError::bad_request(
             "voice_activation_chunk_too_large",
             "voice activation chunk exceeds the two second limit",

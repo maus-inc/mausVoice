@@ -17,6 +17,12 @@ vi.mock("../../actions/app.actions", async (importOriginal) => ({
   showSnackbar: vi.fn(),
 }));
 
+// The store is imported after the mock factory is hoisted, so the factory
+// reaches it through a holder the test fills in below.
+const storeBridge = vi.hoisted(() => ({
+  setAppState: null as null | ((updater: (state: never) => unknown) => void),
+}));
+
 vi.mock("../../actions/voice-activation.actions", () => ({
   clearVoiceActivationSamples: vi.fn(async () => {}),
   deleteVoiceActivationSample: vi.fn(async () => {}),
@@ -36,6 +42,16 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   resetVoiceActivationPhrases: vi.fn(async () => {}),
   retagVoiceActivationSamples: vi.fn(async () => {}),
   setVoiceActivationAudibleFeedback: vi.fn(async () => {}),
+  setVoiceActivationDisableFailure: vi.fn((failure: string | null) => {
+    storeBridge.setAppState?.(
+      (state: { voiceActivationRuntime: Record<string, unknown> }) => ({
+        voiceActivationRuntime: {
+          ...state.voiceActivationRuntime,
+          disableFailure: failure,
+        },
+      }),
+    );
+  }),
   setVoiceActivationEnabled: vi.fn(async () => true),
   setVoiceActivationPhrases: vi.fn(async () => {}),
   setVoiceActivationRetainSamples: vi.fn(async () => {}),
@@ -54,6 +70,7 @@ import { showSnackbar } from "../../actions/app.actions";
 import {
   VOICE_ACTIVATION_STOPPED_FLAG,
   clearVoiceActivationSamples,
+  commitVoiceActivationSample,
   deleteVoiceActivationSample,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
@@ -64,6 +81,8 @@ import {
 } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
+
+storeBridge.setAppState = setAppState as never;
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { VoiceActivationSettingsSection } from "./VoiceActivationSettingsSection";
@@ -144,6 +163,45 @@ describe("VoiceActivationSettingsSection", () => {
     expect(stop).toBeGreaterThan(start);
     expect(enable).toBeGreaterThan(stop);
     expect(recordings).toBeGreaterThan(enable);
+  });
+
+  it("disables Cancel while the staged clip is being committed", async () => {
+    let finishCommit!: (accepted: boolean) => void;
+    vi.mocked(commitVoiceActivationSample).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishCommit = resolve;
+        }),
+    );
+    openDialog();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const recordPhrase = Array.from(
+      dialog?.querySelectorAll("button") ?? [],
+    ).find((button) => button.textContent === "Record phrase");
+    expect(recordPhrase).toBeTruthy();
+    await act(async () => recordPhrase?.click());
+
+    const panel = document.querySelector<HTMLElement>('[role="region"]');
+    const recordSample = Array.from(
+      panel?.querySelectorAll("button") ?? [],
+    ).find((button) => button.textContent === "Record sample");
+    expect(recordSample).toBeTruthy();
+    await act(async () => {
+      recordSample?.click();
+      await Promise.resolve();
+    });
+
+    const cancel = Array.from(panel?.querySelectorAll("button") ?? []).find(
+      (button) => button.textContent === "Cancel",
+    );
+    expect(cancel?.disabled).toBe(true);
+
+    await act(async () => {
+      finishCommit(true);
+      await Promise.resolve();
+    });
+    expect(panel?.textContent).toContain("Recorded 1 of 3 samples");
+    expect(cancel?.disabled).toBe(false);
   });
 
   it("hides the behavior settings until the feature is on", () => {
@@ -327,6 +385,34 @@ describe("VoiceActivationSettingsSection", () => {
       toggle?.click();
       await Promise.resolve();
     });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
+  });
+
+  it("keeps the stop warning when the user leaves Settings and returns", async () => {
+    // The saved preference is off while the microphone may still be listening,
+    // so the warning cannot live in the panel's own state and vanish with it.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
+
+    // Leave the screen entirely and come back with a fresh root.
+    act(() => root.unmount());
+    root = createRoot(container);
+    openDialog();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Voice activation could not be turned off",
     );

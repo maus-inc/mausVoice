@@ -46,6 +46,7 @@ vi.mock("../../utils/log.utils", () => ({
 
 import {
   claimVoiceTakeForStop,
+  consumeVoiceTake,
   createPhaseBookkeeper,
   endVoiceTake,
   orderExternalPhaseWrite,
@@ -1604,6 +1605,33 @@ describe("postProcessFinalizedTranscript", () => {
       "store",
       "refresh",
     ]);
+  });
+});
+
+describe("consumeVoiceTake", () => {
+  it("returns the wake values and clears them from the refs", () => {
+    const origin = { current: true };
+    const keepFromSample = { current: 4_800 };
+    const cue = { current: "start" as "start" | "stop" | null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: true,
+      keepFromSample: 4_800,
+      cue: "start",
+    });
+    expect(origin.current).toBe(false);
+    expect(keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+  });
+
+  it("reports a manual take with no wake values", () => {
+    const origin = { current: false };
+    const keepFromSample = { current: null };
+    const cue = { current: null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: false,
+      keepFromSample: undefined,
+      cue: null,
+    });
   });
 });
 

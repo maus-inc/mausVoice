@@ -39,6 +39,13 @@ const AUDIO_SNAPSHOT_RESERVATION_LIMIT_REACHED: &str =
 /// at most one second of the wipe across the two steps.
 const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long a voice activation start waits for the capture worker to accept its
+/// tap. A worker wedged in a driver call would otherwise hold the service lock
+/// for the length of the wedge, and the start would report a running detector
+/// with no audio. The capture worker picks a queued task up on its 25 ms tick, so
+/// this is twenty ticks for a swap that only locks and clones.
+const VOICE_ACTIVATION_TAP_INSTALL_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// The error a wipe reports when a capture teardown step did not confirm.
 ///
 /// The wipe erases the user's data before this is checked, so the message says
@@ -13569,9 +13576,22 @@ pub async fn voice_activation_start(
             }
         };
         // Install the tap under the same lock that replaces the worker, so a stale
-        // start that loses the generation check never overwrites a newer tap.
-        let outcome =
-            service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
+        // start that loses the generation check never overwrites a newer tap. The
+        // install is bounded: a capture worker wedged in a driver call fails the
+        // start instead of holding the lock and leaving a worker with no audio.
+        let outcome = match service.replace_if_current(handle, generation, || {
+            warm.install_audio_tap(tap, VOICE_ACTIVATION_TAP_INSTALL_TIMEOUT)
+        }) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if !was_ready {
+                    warm.warm_close();
+                }
+                return Err(format!(
+                    "voice activation could not attach to the microphone: {error}"
+                ));
+            }
+        };
         if !outcome.accepted {
             // A stop or clear landed while this start was opening the stream. The
             // worker is already stopped and no tap was installed, so nothing owns

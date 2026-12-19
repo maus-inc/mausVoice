@@ -679,8 +679,11 @@ describe("detached finalize", () => {
  */
 describe("voice activation start cue", () => {
   it("consumes the cue before the review guard can reject the start", () => {
+    // The consume and its clearing live in `consumeVoiceTake`, whose own test
+    // proves it clears the cue ref. This check pins the ordering only: the take
+    // is consumed before either rejection guard can return.
     const body = startDictationRecordingBody();
-    const consume = body.indexOf("voiceActivationCueRef.current = null");
+    const consume = body.indexOf("consumeVoiceTake(");
     const reviewGuard = body.indexOf("pendingPillReview");
     expect(consume).toBeGreaterThanOrEqual(0);
     expect(reviewGuard).toBeGreaterThanOrEqual(0);

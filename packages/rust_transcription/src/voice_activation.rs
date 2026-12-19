@@ -45,12 +45,25 @@ const SESSION_IDLE_TTL: Duration = Duration::from_millis(50);
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Upper bound on one detector segment, in seconds. The desktop worker seeds a
-/// wake take from a fixed detection ring sized above this bound, so forcing a
-/// segment closed here guarantees the ring always holds a whole segment and a
-/// long utterance cannot drop its earliest post-phrase audio.
+/// Upper bound on one detector segment, in seconds, while speech is idle. The
+/// desktop worker seeds a wake take from a fixed detection ring sized above this
+/// bound, so forcing a segment closed here guarantees the ring always holds a
+/// whole segment and a long utterance cannot drop its earliest post-phrase
+/// audio.
 const MAX_SEGMENT_SECONDS: u64 = 8;
 const MAX_SEGMENT_SAMPLES: u64 = MAX_SEGMENT_SECONDS * 16_000;
+
+/// Hard bound on one detector segment regardless of speech, in seconds.
+///
+/// sherpa-onnx 1.13.5 does not close a segment at `max_speech_duration`. Once
+/// the buffer passes it the detector only switches to a stricter threshold and a
+/// shorter silence window (`AcceptWaveform` in `voice-activity-detector.cc`), so
+/// a stream the model keeps calling speech grows the native buffer and copies
+/// the whole segment on every append. Flushing at this bound trades one split
+/// phrase for a bounded buffer, which is the right way round: the soft bound
+/// above still flushes as soon as speech pauses.
+const HARD_MAX_SEGMENT_SECONDS: u64 = 30;
+const HARD_MAX_SEGMENT_SAMPLES: u64 = HARD_MAX_SEGMENT_SECONDS * 16_000;
 
 /// sherpa-onnx 1.13.5 counts samples in an i32, so a session that runs long
 /// enough would overflow it and corrupt segment offsets. Rotate to a fresh
@@ -211,11 +224,13 @@ impl VoiceActivationSession {
             .samples_since_flush
             .saturating_add(samples.len() as u64);
         self.last_activity = Instant::now();
-        // Bound a segment by stream time only while no speech is active. A flush
-        // during speech closes the segment at the buffer tail, which splits a
-        // phrase that crosses the cut. The detector's own `max_speech_duration`
-        // already bounds an active segment by speech duration.
-        if self.samples_since_flush >= MAX_SEGMENT_SAMPLES && !self.vad.detected() {
+        // Bound a segment by stream time. The soft bound waits for a speech pause
+        // so a phrase is not split; the hard bound fires even mid-speech, because
+        // the detector's `max_speech_duration` only tightens its thresholds and
+        // never closes an active segment.
+        if self.samples_since_flush >= HARD_MAX_SEGMENT_SAMPLES
+            || (self.samples_since_flush >= MAX_SEGMENT_SAMPLES && !self.vad.detected())
+        {
             self.vad.flush();
             self.samples_since_flush = 0;
         }
@@ -472,8 +487,12 @@ impl VoiceActivationRegistry {
         reservation: SessionReservation,
     ) -> Uuid {
         let session_id = Uuid::new_v4();
-        reservation.commit();
+        // Commit inside the locked section with the insertion and no await
+        // between them. Committing before the lock leaked the slot whenever the
+        // future was cancelled while waiting: the count stayed up and no session
+        // existed for `remove` or the sweeper to decrement.
         let mut store = self.inner.lock().await;
+        reservation.commit();
         store.insert(session_id, Arc::new(StdMutex::new(session)));
         session_id
     }

@@ -600,6 +600,44 @@ describe("voice activation samples", () => {
     );
   });
 
+  it("keeps an unrelated clip when undo arrives at a full library", async () => {
+    vi.useFakeTimers();
+    const ten = Array.from({ length: 10 }, (_, index) =>
+      sampleRecord(`clip-${index}`, index),
+    );
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify(ten),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      update(userPrefs() as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("clip-0");
+    // A recording that finished during the undo window takes the freed slot.
+    (userPrefs() as { voiceActivationSamples: string }).voiceActivationSamples =
+      JSON.stringify([...ten.slice(1), sampleRecord("fresh", 10)]);
+
+    await expect(undoVoiceActivationSampleDeletes(["clip-0"])).resolves.toBe(
+      false,
+    );
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved).toHaveLength(10);
+    expect(saved.map((entry) => entry.id)).not.toContain("clip-0");
+    expect(saved.map((entry) => entry.id)).toContain("fresh");
+
+    // The clip that could not be restored is still deleted, not leaked.
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "clip-0" },
+    );
+  });
+
   it("reports that undo failed once the window has closed", async () => {
     vi.useFakeTimers();
     setPrefs({

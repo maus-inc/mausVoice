@@ -367,6 +367,16 @@ pub trait WarmCapture: Send + Sync {
     /// recognition. `None` removes it and releases the worker.
     fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
 
+    /// Installs the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A start that cannot attach must fail within its deadline rather
+    /// than hold the service lock behind a wedged device operation, so the
+    /// failure comes back as an error the caller reports.
+    fn install_audio_tap(&self, tap: AudioTap, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(Some(tap));
+        Ok(())
+    }
+
     /// Removes the tap, waiting at most `timeout` for the capture worker to
     /// confirm. A wedged device operation must not block a caller that has to
     /// finish anyway, such as a local-data wipe, so the failure comes back as an
@@ -473,6 +483,17 @@ pub trait Recorder: Send + Sync {
         None
     }
     fn is_recording(&self) -> bool;
+    /// Whether a start has been accepted and the recording is running at a
+    /// known rate, as opposed to a device that is still opening.
+    ///
+    /// `is_recording` is deliberately conservative and stays true while the
+    /// device opens, so it cannot confirm that a take exists. The voice worker
+    /// uses this to decide when a wake has become a real recording. Release and
+    /// shutdown decisions keep using `is_recording`, because they must also
+    /// cover a start that never completed.
+    fn is_take_confirmed(&self) -> bool {
+        self.current_sample_rate().is_some()
+    }
     /// The wake boundary this take was started from, or `None` for a manual
     /// take. The voice worker uses it to bind a deferred stop to its take.
     fn wake_origin(&self) -> Option<u64> {

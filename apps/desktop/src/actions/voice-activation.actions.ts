@@ -6,7 +6,10 @@ import type {
   RecordedVoiceSample,
   VoiceActivationTestResult,
 } from "../repos/voice-activation.repo";
-import type { VoiceActivationRuntimeState } from "../state/voice-activation.state";
+import type {
+  DisableFailure,
+  VoiceActivationRuntimeState,
+} from "../state/voice-activation.state";
 import { getAppState, setAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
@@ -26,6 +29,7 @@ import {
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  MAX_VOICE_ACTIVATION_SAMPLES,
   parseVoiceActivationSamples,
   replaceVoiceActivationSampleInList,
   serializeVoiceActivationSamples,
@@ -863,36 +867,58 @@ export const deleteVoiceActivationSample = async (
 export const undoVoiceActivationSampleDeletes = async (
   ids: readonly string[],
 ): Promise<boolean> => {
-  const restored: PendingVoiceSampleDelete[] = [];
+  const pending: PendingVoiceSampleDelete[] = [];
   for (const id of ids) {
-    const pending = cancelVoiceSampleDelete(id);
-    if (pending) restored.push(pending);
+    const entry = cancelVoiceSampleDelete(id);
+    if (entry) pending.push(entry);
   }
-  if (restored.length === 0) return false;
+  if (pending.length === 0) return false;
+  let restored: PendingVoiceSampleDelete[] = [];
+  let rejected: PendingVoiceSampleDelete[] = [];
   try {
     await updateUserPreferences((preferences) => {
       const current = parseVoiceActivationSamples(
         preferences.voiceActivationSamples,
       );
       let next = current;
-      for (const { sample, index } of restored) {
-        if (next.some((entry) => entry.id === sample.id)) continue;
-        const at = Math.min(index, next.length);
-        next = [...next.slice(0, at), sample, ...next.slice(at)];
+      const restoredNow: PendingVoiceSampleDelete[] = [];
+      const rejectedNow: PendingVoiceSampleDelete[] = [];
+      for (const entry of pending) {
+        if (next.some((sample) => sample.id === entry.sample.id)) continue;
+        // A recording that finished during the undo window can have filled the
+        // cap. Evicting an unrelated clip to make room would delete a clip the
+        // user never chose, so this one stays on the deletion path instead.
+        if (next.length >= MAX_VOICE_ACTIVATION_SAMPLES) {
+          rejectedNow.push(entry);
+          continue;
+        }
+        const at = Math.min(entry.index, next.length);
+        next = [...next.slice(0, at), entry.sample, ...next.slice(at)];
+        restoredNow.push(entry);
       }
+      restored = restoredNow;
+      rejected = rejectedNow;
       preferences.voiceActivationSamples =
         serializeVoiceActivationSamples(next);
     }, saveError());
-    return true;
   } catch (error) {
     // The descriptors are back out of the list, so the audio must not outlive
-    // them. Rescheduling keeps the file on the normal delete path.
-    for (const entry of restored) scheduleVoiceSampleDelete(entry);
+    // them. Rescheduling keeps the files on the normal delete path.
+    for (const entry of [...restored, ...rejected]) {
+      scheduleVoiceSampleDelete(entry);
+    }
     getLogger().warning(
       `Failed to restore a removed voice activation sample: ${error}`,
     );
     return false;
   }
+  for (const entry of rejected) scheduleVoiceSampleDelete(entry);
+  if (rejected.length > 0) {
+    getLogger().warning(
+      `Kept ${rejected.length} restored voice activation sample(s) on the deletion path because the library is full`,
+    );
+  }
+  return restored.length > 0;
 };
 
 /**
@@ -991,8 +1017,18 @@ export const stopVoiceActivation = async (): Promise<void> => {
   // leave the worker armed, and releasing first would let the idle sweeper
   // dispose the sidecar it is still posting to.
   await getVoiceActivationRepo().stop();
-  updateRuntimeState({ sidecarUrl: null });
+  updateRuntimeState({ sidecarUrl: null, disableFailure: null });
   releaseActivationLease();
+};
+
+/**
+ * Records a disable that did not confirm, so its warning and retry outlive the
+ * settings panel that produced them. `null` clears it once a stop confirms.
+ */
+export const setVoiceActivationDisableFailure = (
+  failure: DisableFailure | null,
+): void => {
+  updateRuntimeState({ disableFailure: failure });
 };
 
 /**

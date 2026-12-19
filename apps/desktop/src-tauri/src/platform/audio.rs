@@ -688,6 +688,13 @@ mod cpal_impl {
         /// microphone, so neither may be reported as one. An open stream that
         /// delivered and then went silent past the staleness window is not
         /// delivering at all, and only that case is reported as stalled.
+        ///
+        /// A stream that has never delivered a block has no silence to measure,
+        /// so `silence_for` answers `None` for it. Left there it would report
+        /// `Live` for as long as the device stayed open without a callback,
+        /// which is the one shape of dead microphone the worker can never see.
+        /// Once such a stream is older than [`NEVER_DELIVERED_GRACE`] it is not
+        /// slow to start, it is not delivering.
         fn capture_health(&self) -> crate::platform::CaptureHealth {
             if let Ok(fault) = self.faulted.lock() {
                 if let Some(token) = *fault {
@@ -701,10 +708,17 @@ mod cpal_impl {
             // deliberate pause still reports Live. The armed worker has no other
             // check for this: it stays armed on Live, and the staleness window
             // used when a press adopts a warm stream never ran while armed.
-            if self
-                .silence_for()
-                .is_some_and(|silence| silence >= STALE_WARM_SILENCE)
-            {
+            let silence = match self.silence_for() {
+                Some(silence) => Some(silence),
+                None if !self.paused.load(Ordering::Acquire)
+                    && self.delivered_samples.load(Ordering::Acquire) == 0 =>
+                {
+                    let age = self.born.elapsed();
+                    (age >= NEVER_DELIVERED_GRACE).then_some(age)
+                }
+                None => None,
+            };
+            if silence.is_some_and(|silence| silence >= STALE_WARM_SILENCE) {
                 return crate::platform::CaptureHealth::Stalled;
             }
             crate::platform::CaptureHealth::Live
@@ -1367,6 +1381,17 @@ mod cpal_impl {
     /// with a slow host, and short enough that a press during a dead stream
     /// still reopens rather than handing the user a silent recording.
     const STALE_WARM_SILENCE: Duration = Duration::from_millis(750);
+
+    /// How long an open stream may deliver nothing at all before it is presumed
+    /// dead rather than slow to start.
+    ///
+    /// `silence_for` measures from the last block, so it cannot describe a stream
+    /// that never delivered one. A device that opens and then stays silent is
+    /// only distinguishable from a device still starting up by how long it has
+    /// been open. Five seconds covers a Bluetooth headset bringing its profile
+    /// up, and matches the window the activation worker already waits before it
+    /// asks the capture layer what a quiet stream means.
+    const NEVER_DELIVERED_GRACE: Duration = Duration::from_secs(5);
 
     /// How many errors from one stream are written in full before the rest are
     /// only counted. Small on purpose: the first error is the informative one.
@@ -4526,6 +4551,15 @@ mod cpal_impl {
             }
         }
 
+        fn install_audio_tap(
+            &self,
+            tap: crate::platform::AudioTap,
+            timeout: Duration,
+        ) -> Result<(), String> {
+            self.worker
+                .call_timeout(move |recorder| recorder.set_audio_tap(Some(tap)), timeout)
+        }
+
         fn detach_audio_tap(&self, timeout: Duration) -> Result<(), String> {
             self.worker
                 .call_timeout(move |recorder| recorder.set_audio_tap(None), timeout)
@@ -5453,7 +5487,7 @@ mod cpal_impl {
             seal_capture_audio, seed_label_for_generation, seed_only_capture, try_hosts, warm_ring,
             ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, PolicyKind,
             Preroll, RecorderActivity, RecordingError, SinkMode, StreamSink, ThreadBoundWorker,
-            STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
+            NEVER_DELIVERED_GRACE, STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
         use crate::voice_activation::boundary::KEEP_ALL;
@@ -5717,6 +5751,26 @@ mod cpal_impl {
             // The same silence on a paused stream is deliberate and stays live.
             stalled.paused.store(true, Ordering::Release);
             assert_eq!(stalled.capture_health(), CaptureHealth::Live);
+
+            // A stream that has never delivered a block has no silence to
+            // measure, so it stays live while it is still starting up.
+            let mut slow = StreamSink::new(SinkMode::Discard);
+            assert_eq!(slow.capture_health(), CaptureHealth::Live);
+            Arc::get_mut(&mut slow).unwrap().born -= NEVER_DELIVERED_GRACE;
+            Arc::get_mut(&mut slow).unwrap().born += STALE_WARM_SILENCE;
+            assert_eq!(slow.capture_health(), CaptureHealth::Live);
+
+            // Past the startup grace, an open device that never called back is
+            // not slow, it is dead. Without this the worker stays armed forever
+            // on a microphone that opened and never delivered PCM.
+            let mut dead = StreamSink::new(SinkMode::Discard);
+            Arc::get_mut(&mut dead).unwrap().born -= NEVER_DELIVERED_GRACE;
+            Arc::get_mut(&mut dead).unwrap().born -= STALE_WARM_SILENCE;
+            assert_eq!(dead.capture_health(), CaptureHealth::Stalled);
+
+            // A pause is still the user's decision, even before the first block.
+            dead.paused.store(true, Ordering::Release);
+            assert_eq!(dead.capture_health(), CaptureHealth::Live);
         }
 
         #[test]

@@ -48,6 +48,7 @@ import {
   resetVoiceActivationPhrases,
   retagVoiceActivationSamples,
   setVoiceActivationAudibleFeedback,
+  setVoiceActivationDisableFailure,
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
   setVoiceActivationRetainSamples,
@@ -62,6 +63,7 @@ import { getMyUserPreferences } from "../../utils/user.utils";
 import { getLogger } from "../../utils/log.utils";
 import { logOnRejection } from "../../utils/promise.utils";
 import type { AppState } from "../../state/app.state";
+import type { DisableFailure } from "../../state/voice-activation.state";
 import { togglePageSetting } from "./toggle-page-setting";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
@@ -449,6 +451,11 @@ const usePhraseRecorderState = (open: boolean) => {
   // closed is discarded and its sample deleted instead of being saved.
   const generationRef = useRef(0);
   const [busy, setBusy] = useState(false);
+  // True only while the preference write that saves a staged clip is in flight.
+  // Cancel is disabled for that window: once the write starts, the clip is
+  // committed and a cancel could only leave the panel disagreeing with the
+  // library, or evict a saved clip the user meant to keep.
+  const [committing, setCommitting] = useState(false);
   const [recordings, setRecordings] = useState<
     { id: string | null; transcript: string }[]
   >([]);
@@ -480,6 +487,8 @@ const usePhraseRecorderState = (open: boolean) => {
     generationRef,
     busy,
     setBusy,
+    committing,
+    setCommitting,
     recordings,
     setRecordings,
     derived,
@@ -508,6 +517,8 @@ const usePhraseRecording = ({
     generationRef,
     busy,
     setBusy,
+    committing,
+    setCommitting,
     recordings,
     setRecordings,
     derived,
@@ -537,12 +548,19 @@ const usePhraseRecording = ({
         return;
       }
       // Commit is the only step that touches the saved library, and it runs
-      // only for a capture this panel still owns. A cancel that lands during
-      // the preference write keeps the clip rather than leaving a descriptor
-      // pointing at a deleted file.
-      if (!(await commitVoiceActivationSample(staged, kind))) {
-        return;
+      // only for a capture this panel still owns. The panel disables Cancel for
+      // the write, so the commit is a clear point after which this capture
+      // belongs to the library. A close that still lands, an unmount for
+      // instance, must not write the old capture into a new session.
+      setCommitting(true);
+      try {
+        if (!(await commitVoiceActivationSample(staged, kind))) {
+          return;
+        }
+      } finally {
+        setCommitting(false);
       }
+      if (!current()) return;
       const next = [
         ...recordings,
         { id: staged.recorded.id, transcript: staged.recorded.heard },
@@ -581,7 +599,16 @@ const usePhraseRecording = ({
     onClose();
   };
 
-  return { record, use, enough, canUse, busy, recordings, error };
+  return {
+    record,
+    use,
+    enough,
+    canUse,
+    busy,
+    committing,
+    recordings,
+    error,
+  };
 };
 
 /** The sample count reads as an instrument, centred in its own field. */
@@ -615,12 +642,14 @@ const SampleCounter = ({ count }: { count: number }) => (
 
 const RecorderFooter = ({
   busy,
+  cancelDisabled,
   canUse,
   onRecord,
   onClose,
   onUse,
 }: {
   busy: boolean;
+  cancelDisabled: boolean;
   canUse: boolean;
   onRecord: () => void;
   onClose: () => void;
@@ -641,7 +670,12 @@ const RecorderFooter = ({
       )}
     </Button>
     <Box sx={{ flex: 1 }} />
-    <Button size="small" onClick={onClose} sx={{ height: phraseControlHeight }}>
+    <Button
+      size="small"
+      onClick={onClose}
+      disabled={cancelDisabled}
+      sx={{ height: phraseControlHeight }}
+    >
       <FormattedMessage defaultMessage="Cancel" />
     </Button>
     <Button
@@ -672,7 +706,7 @@ const PhraseRecorder = ({
   const intl = useIntl();
   const titleId = useId();
   const state = usePhraseRecorderState(open);
-  const { record, use, enough, canUse } = usePhraseRecording({
+  const { record, use, enough, canUse, committing } = usePhraseRecording({
     kind,
     draftPhrase,
     onUse,
@@ -715,6 +749,7 @@ const PhraseRecorder = ({
         {state.error ? <Alert severity="error">{state.error}</Alert> : null}
         <RecorderFooter
           busy={state.busy}
+          cancelDisabled={committing}
           canUse={canUse}
           onRecord={() => void record()}
           onClose={onClose}
@@ -1668,8 +1703,6 @@ const PhraseFooter = ({
 
 type VoiceActivationSensitivityValue = (typeof SENSITIVITIES)[number];
 
-type DisableFailure = "stop-failed" | "save-failed";
-
 /** A phrase write reports a rolled-back restart as a marked error, so the
  *  dialog can show its message instead of a generic save failure. */
 const isRestartFailure = (cause: unknown): cause is Error =>
@@ -2326,7 +2359,11 @@ export const VoiceActivationSettingsSection = () => {
   const status = useVoiceActivationStatus(enabled);
   const drafts = useVoiceActivationDrafts(startPhrase, stopPhrase);
   const [enableError, setEnableError] = useState(false);
-  const [disableError, setDisableError] = useState<DisableFailure | null>(null);
+  // A failed disable lives in the store, not here: the microphone may still be
+  // listening, so its warning and retry have to survive leaving Settings.
+  const disableError = useAppStore(
+    (state) => state.voiceActivationRuntime.disableFailure,
+  );
   const [enabling, setEnabling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [expandedPhrase, setExpandedPhrase] =
@@ -2359,12 +2396,14 @@ export const VoiceActivationSettingsSection = () => {
     if (busy) return;
     setBusy(true);
     if (next) setEnabling(true);
-    void applyEnableChange(next, setEnableError, setDisableError).finally(
-      () => {
-        setBusy(false);
-        setEnabling(false);
-      },
-    );
+    void applyEnableChange(
+      next,
+      setEnableError,
+      setVoiceActivationDisableFailure,
+    ).finally(() => {
+      setBusy(false);
+      setEnabling(false);
+    });
   };
 
   return (

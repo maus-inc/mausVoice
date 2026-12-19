@@ -6,6 +6,7 @@ use crate::voice_activation::state::RetiredWorker;
 use crate::voice_activation::worker::WorkerHandle;
 
 /// What one start did with the worker it was given.
+#[derive(Debug)]
 pub struct ReplaceOutcome {
     /// Whether this start installed its worker and tap.
     pub accepted: bool,
@@ -28,25 +29,34 @@ impl VoiceActivationState {
     /// the audio tap under the same lock. Installing here, rather than at the
     /// call site, stops a stale start from overwriting a newer worker's tap:
     /// the loser is stopped and never installs.
-    pub fn replace_if_current<F: FnOnce()>(
+    ///
+    /// `install_tap` must return within its own deadline. A capture worker that
+    /// wedges in a driver call would otherwise hold this mutex for as long as the
+    /// wedge lasts, and `status()` and `stop()` behind it would never run. An
+    /// install that fails leaves the previous worker and its tap in place and
+    /// returns the failure, so the caller reports a start that did not happen.
+    pub fn replace_if_current<F: FnOnce() -> Result<(), String>>(
         &self,
         worker: WorkerHandle,
         generation: u64,
         install_tap: F,
-    ) -> ReplaceOutcome {
+    ) -> Result<ReplaceOutcome, String> {
         let previous = {
             let mut guard = lock_or_recover(&self.worker);
             if self.generation.load(Ordering::SeqCst) != generation {
                 drop(guard);
                 worker.stop();
-                return ReplaceOutcome {
+                return Ok(ReplaceOutcome {
                     accepted: false,
                     retired_take: false,
-                };
+                });
             }
-            let previous = guard.replace(worker);
-            install_tap();
-            previous
+            if let Err(error) = install_tap() {
+                drop(guard);
+                worker.stop();
+                return Err(error);
+            }
+            guard.replace(worker)
         };
         // Retirement happens after the lock is released. Stopping the old worker
         // can wait on a device call, and holding the worker mutex across it would
@@ -57,10 +67,10 @@ impl VoiceActivationState {
         let retired_take = previous
             .map(|previous| previous.stop().owns_take)
             .unwrap_or(false);
-        ReplaceOutcome {
+        Ok(ReplaceOutcome {
             accepted: true,
             retired_take,
-        }
+        })
     }
 
     pub fn generation(&self) -> u64 {
@@ -132,11 +142,16 @@ mod tests {
         let generation = state.generation();
         state.bump_generation();
         let mut installed = false;
-        let outcome = state.replace_if_current(
-            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
-            generation,
-            || installed = true,
-        );
+        let outcome = state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+                generation,
+                || {
+                    installed = true;
+                    Ok(())
+                },
+            )
+            .expect("a stale start installs nothing and reports no error");
         assert!(!outcome.accepted, "a stale start must not be accepted");
         assert!(!outcome.retired_take, "a stale start retires nothing");
         assert!(!installed, "a stale start must not install its tap");
@@ -148,11 +163,16 @@ mod tests {
         let state = VoiceActivationState::default();
         let generation = state.generation();
         let mut installed = false;
-        let outcome = state.replace_if_current(
-            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
-            generation,
-            || installed = true,
-        );
+        let outcome = state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+                generation,
+                || {
+                    installed = true;
+                    Ok(())
+                },
+            )
+            .expect("a current start installs its tap");
         assert!(outcome.accepted);
         assert!(!outcome.retired_take);
         assert!(installed);
@@ -164,21 +184,55 @@ mod tests {
         // replacement arms, so the caller has to close it.
         let state = VoiceActivationState::default();
         let generation = state.generation();
-        let first = state.replace_if_current(
-            crate::voice_activation::worker::WorkerHandle::for_test(VaState::Dictating),
-            generation,
-            || {},
-        );
+        let first = state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::for_test(VaState::Dictating),
+                generation,
+                || Ok(()),
+            )
+            .expect("the first start installs its tap");
         assert!(first.accepted);
         assert!(!first.retired_take);
 
-        let outcome = state.replace_if_current(
-            crate::voice_activation::worker::WorkerHandle::idle_for_test(),
-            generation,
-            || {},
-        );
+        let outcome = state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+                generation,
+                || Ok(()),
+            )
+            .expect("the replacement start installs its tap");
         assert!(outcome.accepted);
         assert!(outcome.retired_take);
+    }
+
+    #[test]
+    fn a_failed_tap_install_keeps_the_previous_worker_and_reports_the_failure() {
+        // A capture worker that wedges during the tap install must fail the start
+        // rather than leave the service holding a worker with no audio, and the
+        // previous worker must keep both its slot and its tap.
+        let state = VoiceActivationState::default();
+        let generation = state.generation();
+        state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::for_test(VaState::Armed),
+                generation,
+                || Ok(()),
+            )
+            .expect("the first start installs its tap");
+
+        let failure = state
+            .replace_if_current(
+                crate::voice_activation::worker::WorkerHandle::idle_for_test(),
+                generation,
+                || Err("recording worker did not answer within 500ms".to_owned()),
+            )
+            .expect_err("a failed install must be reported");
+        assert_eq!(failure, "recording worker did not answer within 500ms");
+        assert_eq!(
+            state.status(),
+            "Armed",
+            "the previous worker must still own the slot"
+        );
     }
 
     #[test]

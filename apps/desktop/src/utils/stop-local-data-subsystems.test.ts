@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 const stopVoiceActivation = vi.hoisted(() => vi.fn());
@@ -17,6 +17,10 @@ beforeEach(() => {
   stopVoiceActivation.mockReset();
   stopVoiceActivation.mockResolvedValue(undefined);
   resetNativeRecordingSession();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /** Open a recording so the stop below has an admission to present. */
@@ -130,6 +134,23 @@ it("still stops the recording and reports the failure when voice activation stop
   stopVoiceActivation.mockRejectedValue(failure);
   invoke.mockResolvedValue(new ArrayBuffer(4));
   await expect(stopLocalDataSubsystems()).rejects.toBe(failure);
+  expect(invoke.mock.calls.map(([command]) => command)).toContain(
+    "stop_recording",
+  );
+});
+
+it("still stops the recording when the voice stop never returns", async () => {
+  vi.useFakeTimers();
+  await startRecording();
+  stopVoiceActivation.mockImplementation(() => new Promise<void>(() => {}));
+  invoke.mockResolvedValue(new ArrayBuffer(4));
+
+  const stopping = stopLocalDataSubsystems();
+  const failure = expect(stopping).rejects.toThrow(
+    "Voice activation stop timed out",
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
+  await failure;
   expect(invoke.mock.calls.map(([command]) => command)).toContain(
     "stop_recording",
   );

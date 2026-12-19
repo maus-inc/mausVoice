@@ -16,6 +16,7 @@ import {
   serializeVoiceActivationSamples,
   shouldPlayActivationCue,
   stopBoundaryKnown,
+  stopPhraseSealedNatively,
   trimVoiceActivatedResult,
   trimVoiceActivationPhrases,
   voiceTakeStartCue,
@@ -530,6 +531,23 @@ describe("trimVoiceActivatedResult", () => {
     expect(trimVoiceActivatedResult(cloud, phrases, false, false, true)).toBe(
       cloud,
     );
+  });
+});
+
+describe("stopPhraseSealedNatively", () => {
+  it("confirms sealing only when native trimmed a tail", () => {
+    expect(stopPhraseSealedNatively(true, 4_800)).toBe(true);
+  });
+
+  it("keeps the text fallback when the rebuilt sink trimmed nothing", () => {
+    // The worker accepted the boundary, but a generation change dropped it, so
+    // the capture still holds the phrase.
+    expect(stopPhraseSealedNatively(true, 0)).toBe(false);
+    expect(stopPhraseSealedNatively(true, undefined)).toBe(false);
+  });
+
+  it("reports no seal when the worker accepted no boundary", () => {
+    expect(stopPhraseSealedNatively(false, 4_800)).toBe(false);
   });
 });
 

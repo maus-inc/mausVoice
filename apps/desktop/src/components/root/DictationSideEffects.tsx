@@ -222,6 +222,7 @@ import {
   effectiveVoiceActivationStopPhrase,
   shouldPlayActivationCue,
   stopBoundaryKnown,
+  stopPhraseSealedNatively,
   trimVoiceActivatedResult,
   type ActivationCue,
   type VoiceActivationPhrases,
@@ -324,6 +325,26 @@ type VoiceTakeRefs = {
    * capture removed the phrase from the audio a local transcript reads.
    */
   stopSealed: { current: boolean };
+};
+
+/**
+ * Takes the wake values a start attempt set and clears them, so an attempt that
+ * never reaches recording cannot leave a boundary, origin or cue for the next
+ * manual dictation to inherit.
+ */
+export const consumeVoiceTake = (
+  refs: Pick<VoiceTakeRefs, "origin" | "keepFromSample">,
+  cue: { current: ActivationCue | null },
+): VoiceTake => {
+  const take: VoiceTake = {
+    activated: refs.origin.current,
+    keepFromSample: refs.keepFromSample.current ?? undefined,
+    cue: cue.current,
+  };
+  refs.origin.current = false;
+  refs.keepFromSample.current = null;
+  cue.current = null;
+  return take;
 };
 
 type VoiceActivationPayload = {
@@ -2088,7 +2109,18 @@ export const DictationSideEffects = () => {
         } else {
           await revealPillForActivityIfHidden();
         }
-        if (!isStillWanted()) return;
+        if (!isStillWanted()) {
+          // The reveal was cancelled, so `startDictationRecording` never ran and
+          // its consume never cleared what this wake set. Clear it here and
+          // decline the wake the worker still holds, or the next manual
+          // dictation inherits this wake's boundary and trimming.
+          if (
+            consumeVoiceTake(voiceTakeRefs, voiceActivationCueRef).activated
+          ) {
+            declineWake();
+          }
+          return;
+        }
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
@@ -3351,7 +3383,9 @@ export const DictationSideEffects = () => {
       const activationPhrases = takeActivationPhrasesRef.current;
       const stopCommandAccepted = voiceStopCommandRef.current;
       const nativeTrimmedWake = takeNativeTrimmedWakeRef.current;
-      const nativeSealedStop = voiceStopSealedRef.current;
+      // Whether the worker accepted a known stop boundary. Confirmed against the
+      // capture's own trim below, once the audio is back.
+      const stopBoundaryAccepted = voiceStopSealedRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -3409,6 +3443,13 @@ export const DictationSideEffects = () => {
       // this stop retained is measured against what the provider actually
       // received, and a start still opening has not received it yet.
       const audioIntakeDiscontinuous = captured.sealLiveAudio();
+      // A sink rebuilt before the seal drops the boundary, so an accepted
+      // boundary alone does not mean the phrase left the audio. The text
+      // fallback has to run whenever native did not trim.
+      const nativeSealedStop = stopPhraseSealedNatively(
+        stopBoundaryAccepted,
+        audio.trimmedSamples,
+      );
 
       const take: DictationTake = {
         slot: deliveryQueueRef.current.reserve(),
@@ -4202,14 +4243,7 @@ export const DictationSideEffects = () => {
     async (claim: (operation: number) => void) => {
       // Consume the wake boundary and origin once at entry, so a rejected start
       // cannot leave them for a later manual start to inherit.
-      const voiceTake: VoiceTake = {
-        activated: voiceOriginRef.current,
-        keepFromSample: voiceKeepFromSampleRef.current ?? undefined,
-        cue: voiceActivationCueRef.current,
-      };
-      voiceOriginRef.current = false;
-      voiceKeepFromSampleRef.current = null;
-      voiceActivationCueRef.current = null;
+      const voiceTake = consumeVoiceTake(voiceTakeRefs, voiceActivationCueRef);
       const state = getAppState();
       if (!getIsDictationUnlocked(state)) {
         getLogger().verbose("Dictation not unlocked, ignoring start");
@@ -4235,7 +4269,7 @@ export const DictationSideEffects = () => {
       getLogger().info("Starting dictation recording");
       await startRecording({ mode: "dictate" }, claim, voiceTake);
     },
-    [startRecording],
+    [startRecording, voiceTakeRefs, voiceActivationCueRef],
   );
 
   const stopDictationRecording = useCallback(async () => {

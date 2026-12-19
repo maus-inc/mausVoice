@@ -113,10 +113,26 @@ fn classify_quiet(health: &crate::platform::CaptureHealth) -> QuietCapture {
 /// activation. Audio captured while a recording was subscribed is that
 /// recording's, so sending it to the sidecar would let a queued manual block
 /// trigger a wake after the manual take ends. The voice take is the exception:
-/// while the machine is Dictating, its own blocks must reach the sidecar so the
-/// stop phrase is detected.
-fn capture_is_excluded(recording: bool, dictating: bool) -> bool {
-    recording && !dictating
+/// its own blocks must reach the sidecar so the stop phrase is detected.
+fn capture_is_excluded(recording: bool, voice_take: bool) -> bool {
+    recording && !voice_take
+}
+
+/// Whether a capture block belongs to this wake's own take.
+///
+/// The first block of a wake take can arrive while the worker still reports
+/// `WakeDetected`, because the recording is confirmed a tick later. Treating that
+/// block as manual audio resets recognition and drops the stop phrase spoken
+/// after the wake, so the take then records until another stop. The take's
+/// identity is the recorder's wake origin, which a competing manual take does not
+/// have. `StopDetected` is excluded: that take has ended, and feeding its tail
+/// back could re-detect the phrase that ended it.
+fn block_belongs_to_voice_take(state: VaState, wake_origin: Option<u64>) -> bool {
+    wake_origin.is_some()
+        && matches!(
+            state,
+            VaState::WakeDetected | VaState::Starting | VaState::Dictating
+        )
 }
 
 /// What to do with a gap between the expected next capture offset and the block
@@ -552,13 +568,21 @@ impl Worker {
         generation: u64,
         recording: bool,
     ) -> bool {
+        // A retired worker that outlived its join grace owns nothing any more.
+        // A block that arrives while it is still draining must not reach the
+        // sidecar or publish a take effect the replacement now owns.
+        if self.abandoned.load(Ordering::SeqCst) {
+            return false;
+        }
         // Audio captured while a recording was subscribed belongs to that
         // recording. Excluding it by the capture-time tag, not the live recorder
         // state, stops a queued manual-recording block from triggering a wake
-        // after the manual take ends. A voice take is the exception: its blocks
-        // must still reach the sidecar so the stop phrase is detected.
-        let dictating = self.machine.state() == VaState::Dictating;
-        let excluded = capture_is_excluded(recording, dictating);
+        // after the manual take ends. A voice take is the exception, including
+        // its blocks that arrive before the start is confirmed: they must still
+        // reach the sidecar so the stop phrase is detected.
+        let voice_take =
+            block_belongs_to_voice_take(self.machine.state(), self.recorder.wake_origin());
+        let excluded = capture_is_excluded(recording, voice_take);
         if excluded != self.was_excluded {
             if excluded {
                 self.reset_stream();
@@ -665,6 +689,11 @@ impl Worker {
     }
 
     fn flush(&mut self) {
+        // The same ownership rule as `ingest`: an abandoned worker must not
+        // create a stream, append to one, or publish the segments it returns.
+        if self.abandoned.load(Ordering::SeqCst) {
+            return;
+        }
         self.ensure_stream();
         if self.session_id.is_empty() {
             // No live stream took this batch, so it is dropped. The timeline
@@ -763,12 +792,22 @@ impl Worker {
     /// threshold is reached, so the UI never shows an armed detector with no
     /// working audio path.
     fn record_failure(&mut self) {
+        // A success queued a recovery for when the recorder releases. A later
+        // failure means the sidecar is down again, so that earlier success no
+        // longer justifies publishing `Ready` once the take ends.
+        self.pending_recovery = false;
         if self.failures.record() && self.machine.state() != VaState::Unavailable {
             self.publish(VaEvent::Failed(UnavailableReason::Worker));
         }
     }
 
     fn finish_iteration(&mut self) {
+        // A retired worker that outlived its join grace must not touch take
+        // state: reconciliation, the deferred stop and the trim slot all publish
+        // to the same machine the replacement now owns.
+        if self.abandoned.load(Ordering::SeqCst) {
+            return;
+        }
         prune_maps(&mut self.maps, self.sidecar_samples);
         let finalised = reconcile_recording(
             &self.app,
@@ -861,8 +900,11 @@ impl Worker {
         self.client.delete(&self.session_id);
         // Capture the ownership before `Disable` resets the machine, so a
         // disable during a take reports the take it owned and the caller still
-        // closes it.
-        *lock_or_recover(&self.retired) = Some(self.machine.snapshot());
+        // closes it. An abandoned worker skips it: the handle already took the
+        // snapshot, and a stale one must not replace it.
+        if !self.abandoned.load(Ordering::SeqCst) {
+            *lock_or_recover(&self.retired) = Some(self.machine.snapshot());
+        }
         self.publish(VaEvent::Disable);
     }
 }
@@ -964,6 +1006,13 @@ fn run(
             worker.flush();
         }
         worker.finish_iteration();
+        // A retired worker that outlived its join grace stops here instead of
+        // waiting for the capture stream to disconnect. Every take effect it
+        // could publish belongs to the replacement now.
+        if worker.abandoned.load(Ordering::SeqCst) {
+            log::info!("voice activation worker was abandoned; ending its receive loop");
+            break;
+        }
     }
 
     worker.shutdown();
@@ -1369,7 +1418,7 @@ fn reconcile_recording<R: tauri::Runtime>(
     match machine.state() {
         VaState::WakeDetected => {
             let since = *wake_since.get_or_insert_with(Instant::now);
-            if recorder.is_recording() {
+            if recorder.is_take_confirmed() {
                 *wake_since = None;
                 publish(app, state, machine, VaEvent::Started);
             } else if since.elapsed() >= START_CONFIRM_TIMEOUT {
@@ -1604,11 +1653,11 @@ fn publish<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_stop_boundary, capture_is_excluded, classify_quiet, guard_window_is_silent,
-        map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
-        reconcile_recording, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter,
-        GapPlan, QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState,
-        VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
+        accepted_stop_boundary, block_belongs_to_voice_take, capture_is_excluded, classify_quiet,
+        guard_window_is_silent, map_device, phrase_span_seconds, plan_gap, process_segment,
+        prune_maps, quiet_candidate, reconcile_recording, should_recover, CaptureTimeline,
+        ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture, Sensitivity, UnavailableReason,
+        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -1709,7 +1758,7 @@ mod tests {
         machine.reduce(VaEvent::Ready, origin);
         let state = Arc::new(Mutex::new(VaState::Armed));
         let mut wake_since = None;
-        let idle = RecordingState(false);
+        let idle = RecordingState::idle();
         assert!(
             !reconcile_recording(&handle, &state, &mut machine, &idle, &mut wake_since),
             "an armed worker finalises nothing"
@@ -1722,7 +1771,7 @@ mod tests {
             origin,
         );
         machine.reduce(VaEvent::Started, origin);
-        let recording = RecordingState(true);
+        let recording = RecordingState::recording();
         assert!(
             !reconcile_recording(&handle, &state, &mut machine, &recording, &mut wake_since),
             "a take that is still recording is not finalised"
@@ -1732,6 +1781,53 @@ mod tests {
             "the released take finalises"
         );
         assert_eq!(machine.state(), VaState::Armed);
+    }
+
+    #[test]
+    fn a_start_that_only_opened_the_device_is_not_confirmed() {
+        // `is_recording` is true from the moment a start is requested, so it
+        // cannot prove a take exists. Entering `Dictating` on it would clear the
+        // start deadline while the device was still opening, and a start that
+        // then failed would leave the worker dictating with no recording.
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let origin = Instant::now();
+        let mut machine = VoiceActivationMachine::new(Sensitivity::Balanced);
+        machine.reduce(VaEvent::Enable, origin);
+        machine.reduce(VaEvent::Ready, origin);
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            origin,
+        );
+        let state = Arc::new(Mutex::new(VaState::WakeDetected));
+        let mut wake_since = None;
+
+        let opening = RecordingState::opening();
+        assert!(!reconcile_recording(
+            &handle,
+            &state,
+            &mut machine,
+            &opening,
+            &mut wake_since
+        ));
+        assert_eq!(machine.state(), VaState::WakeDetected);
+        assert!(
+            wake_since.is_some(),
+            "a device that is still opening must keep the start deadline running"
+        );
+
+        let recording = RecordingState::recording();
+        assert!(!reconcile_recording(
+            &handle,
+            &state,
+            &mut machine,
+            &recording,
+            &mut wake_since
+        ));
+        assert_eq!(machine.state(), VaState::Dictating);
+        assert!(wake_since.is_none());
     }
 
     #[test]
@@ -1795,15 +1891,36 @@ mod tests {
 
     #[test]
     fn manual_recording_audio_is_excluded_but_a_voice_take_is_not() {
-        // A manual take (the machine is not dictating) owns its blocks, so they
-        // must not reach the sidecar and trigger a wake after it ends.
+        // A manual take owns its blocks, so they must not reach the sidecar and
+        // trigger a wake after it ends.
         assert!(capture_is_excluded(true, false));
-        // While dictating, the voice take's blocks must reach the sidecar so the
-        // stop phrase is detected.
+        // A voice take's blocks must reach the sidecar so the stop phrase is
+        // detected.
         assert!(!capture_is_excluded(true, true));
         // Audio captured with no recording subscribed is activation audio.
         assert!(!capture_is_excluded(false, false));
         assert!(!capture_is_excluded(false, true));
+    }
+
+    #[test]
+    fn a_block_belongs_to_the_voice_take_before_its_start_is_confirmed() {
+        // The first block of a wake take can arrive while the worker still
+        // reports `WakeDetected`. Treating it as manual audio reset recognition
+        // and dropped a stop phrase spoken after the wake.
+        assert!(block_belongs_to_voice_take(
+            VaState::WakeDetected,
+            Some(4_800)
+        ));
+        assert!(block_belongs_to_voice_take(VaState::Starting, Some(4_800)));
+        assert!(block_belongs_to_voice_take(VaState::Dictating, Some(4_800)));
+        // A competing manual take carries no wake origin.
+        assert!(!block_belongs_to_voice_take(VaState::Dictating, None));
+        // The take has ended, so its tail must not re-seed the detector.
+        assert!(!block_belongs_to_voice_take(
+            VaState::StopDetected,
+            Some(4_800)
+        ));
+        assert!(!block_belongs_to_voice_take(VaState::Armed, Some(4_800)));
     }
 
     #[test]
@@ -1971,8 +2088,38 @@ mod tests {
         assert_eq!(maps[0].sidecar_start, 480_000);
     }
 
-    /// A recorder that reports the given recording state and does nothing else.
-    struct RecordingState(bool);
+    /// A recorder that reports a fixed recording state and nothing else.
+    ///
+    /// `opening` models the window where a start is requested but the device has
+    /// not produced a rate yet, which is the state `is_recording` reports as true
+    /// and `is_take_confirmed` must reject.
+    struct RecordingState {
+        recording: bool,
+        rate: Option<u32>,
+    }
+
+    impl RecordingState {
+        fn idle() -> Self {
+            Self {
+                recording: false,
+                rate: None,
+            }
+        }
+
+        fn recording() -> Self {
+            Self {
+                recording: true,
+                rate: Some(16_000),
+            }
+        }
+
+        fn opening() -> Self {
+            Self {
+                recording: true,
+                rate: None,
+            }
+        }
+    }
 
     impl crate::platform::Recorder for RecordingState {
         fn start(
@@ -1992,7 +2139,10 @@ mod tests {
             Ok(())
         }
         fn is_recording(&self) -> bool {
-            self.0
+            self.recording
+        }
+        fn current_sample_rate(&self) -> Option<u32> {
+            self.rate
         }
     }
 
@@ -2032,7 +2182,11 @@ mod tests {
             device_len: 16_000,
         }];
         let ring = DetectionRing::new(TARGET_RATE, 2.0);
-        let recorder = RecordingState(recording);
+        let recorder = if recording {
+            RecordingState::recording()
+        } else {
+            RecordingState::idle()
+        };
         process_segment(
             &handle,
             &state,

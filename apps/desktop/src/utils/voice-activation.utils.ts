@@ -465,6 +465,19 @@ export const stopBoundaryKnown = (sample: number | undefined): boolean =>
   Number.isFinite(sample) &&
   sample < Number.MAX_SAFE_INTEGER;
 
+/**
+ * Whether native sealing actually removed the stop phrase.
+ *
+ * The worker accepting a boundary is not enough: a sink rebuilt before the seal
+ * drops the boundary, so the capture keeps the phrase and only the text
+ * fallback can remove it. The samples native reports as trimmed are the
+ * confirmation that the tail left the audio.
+ */
+export const stopPhraseSealedNatively = (
+  boundaryAccepted: boolean,
+  trimmedSamples: number | undefined,
+): boolean => boundaryAccepted && (trimmedSamples ?? 0) > 0;
+
 // Trims the wake and stop phrases from a finished voice-activated take. A
 // local transcript was sealed out of the audio before recognition, so its stop
 // phrase is not stripped again; only a cloud or streaming transcript, which
