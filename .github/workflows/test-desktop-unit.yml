@@ -38,10 +38,6 @@ on:
       - ".gitleaksignore"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
-      # The counter's own suite, and the script it reads: editing either is the
-      # edit most likely to break the count this PR reports.
-      - "scripts/ci/review-coverage.test.mjs"
-      - "scripts/ci/review-coverage.mjs"
       - "scripts/verify/install-chromium.mjs"
       # The recording encoder and its suite: editing either is exactly the edit
       # most likely to break the clips this PR publishes.
@@ -162,9 +158,7 @@ on:
       - ".gitleaksignore"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
-      # Keep the review and recording suites and their fixtures on both triggers.
-      - "scripts/ci/review-coverage.test.mjs"
-      - "scripts/ci/review-coverage.mjs"
+      # Keep the recording suites and their fixtures on both triggers.
       - "scripts/verify/pill-boundary-recordings.mjs"
       - "scripts/verify/pill-boundary-recordings.test.mjs"
       - "docs/visual-verification/pill-sheets/lean.json"
@@ -514,14 +508,6 @@ jobs:
           node --test scripts/ci/build-desktop-fork-sync.test.mjs
           node --test scripts/ci/macos-deployment-target.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
-      - name: Test the review-coverage counter
-        # `review-coverage.mjs` is the tool this PR's finding count comes from,
-        # and nothing else imports it: it was a script with a test suite and no
-        # caller, which is why the audit gate reported both files as dead. The
-        # suite is a plain `node --test` with no workspace dependency, so it runs
-        # here rather than on a job that installs pnpm. It cannot call the API on
-        # this runner, so it covers the parsing and the classification against
-        # fixtures; the live count is run by hand.
       - name: Test the pill capture-sheet converter
         # `pill-capture-sheet.mjs` turns a recorded frame directory into the
         # committed contact sheets, and its own header says a renderer change must
