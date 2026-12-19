@@ -105,7 +105,7 @@ if ! toolchain_installed; then
   rm -rf "$SV.staging"
   mkdir -p "$SV.staging"
   ( git init -q --bare /tmp/vend-repo \
-    && git -C /tmp/vend-repo fetch --depth=1 \
+    && GIT_TERMINAL_PROMPT=0 git -C /tmp/vend-repo fetch --depth=1 \
          "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
     && git -C /tmp/vend-repo archive FETCH_HEAD \
          rust system native drivers models runtime-libs ui node | tar -x -C "$SV.staging" ) || {
