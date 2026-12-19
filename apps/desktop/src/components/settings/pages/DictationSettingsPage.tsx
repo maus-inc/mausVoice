@@ -1,10 +1,10 @@
 import {
   ArrowLeftRight,
-  Brush,
+  AudioLines,
+  CircleChevronLeft,
   EarOff,
   Globe,
   Hourglass,
-  Keyboard,
   Languages,
   Mic,
   Pilcrow,
@@ -381,7 +381,7 @@ export default function DictationSettingsPage() {
             <FormattedMessage defaultMessage="Hold the dictation key and press Left or Right Arrow to cycle the active styles." />
           }
           checked={inDictationStyleSwitchingEnabled}
-          icon={<Brush {...settingGlyphProps} />}
+          icon={<CircleChevronLeft {...settingGlyphProps} />}
           onChange={togglePageSetting(
             setInDictationStyleSwitchingEnabled,
             "settings page: setInDictationStyleSwitchingEnabled",
@@ -524,7 +524,7 @@ export default function DictationSettingsPage() {
               )}
             </Stack>
           }
-          icon={<Keyboard {...settingGlyphProps} />}
+          icon={<AudioLines {...settingGlyphProps} />}
           checked={voiceTypingTip.enabled}
           onChange={togglePageSetting(
             (enabled) => setVoiceTypingTipEnabled(enabled),

@@ -24,6 +24,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { subtitleSampleFrame, uniformFrameIndices } from "./subtitle-timing.mjs";
 
 const log = (line = "") => process.stdout.write(`${line}\n`);
 // ffmpeg writes freezedetect and progress output to stderr and exits 0, so a
@@ -177,18 +178,15 @@ else checks.push({ id: "length", ok: false, detail: `only ${stats.frames} frames
 /* 4. Inspection sheet: 12 evenly spaced frames, labelled, in one image. */
 const inspect = join(reviewDir, "inspect-sheet.png");
 const sampleCount = 12;
-// Space the samples across the whole clip, endpoints included, and name each
-// index. `not(mod(n,step))` looks equivalent and is not: the sheet stops at the
-// last multiple of the step, which on a 160-frame clip with a step of 14 is
-// frame 154, so the final state, exactly where a dialog or the changed state
-// lands, is missing from the image a reviewer reads first. Naming the indices
-// puts the last frame in the sheet every time.
-const sampleIndices = [...new Set(
-  Array.from({ length: sampleCount }, (_, i) => Math.round((i * (stats.frames - 1)) / (sampleCount - 1))),
-)];
+// GIF optimization merges identical frames and gives them longer delays.
+// Sample a regular time grid so a short final state is not lost among the
+// many frame numbers spent on earlier motion.
+const samplingFps = stats.fps > 0 && stats.fps <= 120 ? stats.fps : 30;
+const sampledCount = Math.max(1, Math.round(stats.durationSec * samplingFps) || stats.frames);
+const sampleIndices = uniformFrameIndices(sampledCount, sampleCount);
 const sampleSelect = sampleIndices.map((n) => `eq(n\\,${n})`).join("+");
 run(["-y", "-i", gifFile,
-  "-vf", `select='${sampleSelect}',scale=426:-1,tile=4x3:padding=6:margin=6`,
+  "-vf", `fps=${samplingFps},select='${sampleSelect}',scale=426:-1,tile=4x3:padding=6:margin=6`,
   "-frames:v", "1", inspect]);
 checks.push({ id: "inspect-sheet", ok: existsSync(inspect), detail: basename(inspect) });
 
@@ -197,13 +195,11 @@ checks.push({ id: "inspect-sheet", ok: existsSync(inspect), detail: basename(ins
 const strip = join(reviewDir, "subtitle-strip.png");
 const bandH = Math.max(40, Math.round(stats.height * 0.16));
 const bandY = stats.height - bandH - Math.round(stats.height * 0.02);
-const stripCount = Math.min(stats.frames, 16);
-const stripIndices = [...new Set(
-  Array.from({ length: stripCount }, (_, i) => Math.round((i * (stats.frames - 1)) / (stripCount - 1))),
-)];
+const stripCount = Math.min(sampledCount, 16);
+const stripIndices = uniformFrameIndices(sampledCount, stripCount);
 const stripSelect = stripIndices.map((n) => `eq(n\\,${n})`).join("+");
 const stripOut = tryRun(["-y", "-i", gifFile,
-  "-vf", `select='${stripSelect}',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripCount}`,
+  "-vf", `fps=${samplingFps},select='${stripSelect}',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripCount}`,
   "-frames:v", "1", strip]);
 checks.push({ id: "subtitle-strip", ok: Boolean(stripOut) && existsSync(strip), detail: basename(strip) });
 
@@ -277,24 +273,38 @@ if (haveTesseract && manifest) {
     existsSync(gifFramesDir) &&
     existsSync(gifPath) &&
     statSync(gifFramesDir).mtimeMs >= statSync(gifPath).mtimeMs;
+  if (Number.isFinite(tl.gif?.sampledFrames) && !gifFramesCurrent) {
+    checks.push({
+      id: "caption-frames-stale",
+      ok: false,
+      detail: "GIF caption samples are missing or older than the delivered GIF",
+    });
+  }
   const frameDir = gifFramesCurrent ? gifFramesDir : join(baseDir, "frames");
   const steps = (tl.timeline ?? []).filter((s) => Number.isFinite(s.startFrame));
   const subs = steps
     .map((s, i) => ({ s, i }))
     .filter(({ s }) => s.action === "subtitle" && String(s.text ?? "").trim());
-  const totalFrames = stats.frames;
+  const totalFrames = gifFramesCurrent && Number.isFinite(tl.gif?.sampledFrames)
+    ? tl.gif.sampledFrames
+    : stats.frames;
   const results = [];
   for (let k = 0; k < subs.length; k++) {
     const { s } = subs[k];
     const want = String(s.text).trim();
-    // A caption stays up until the next subtitle replaces it, so read from the
-    // middle of that whole span, not the frame the subtitle step itself ends on.
+    // Browser subtitles persist until replaced. Native pill segments also give
+    // an explicit caption end, which can precede a blank tail in the recording.
     const nextStart = k + 1 < subs.length ? subs[k + 1].s.startFrame : totalFrames;
-    const start = s.startFrame + 2;
-    const end = Math.max(start + 1, nextStart);
-    const mid = Math.min(end - 1, start + Math.floor((end - start) / 2));
+    const mid = subtitleSampleFrame(s, nextStart, totalFrames);
     const framePath = join(frameDir, `f${String(mid).padStart(6, "0")}.jpg`);
-    if (!existsSync(framePath)) continue;
+    if (!existsSync(framePath)) {
+      checks.push({
+        id: "caption-frame-missing",
+        ok: false,
+        detail: `No sample for caption ${JSON.stringify(want)} at frame ${mid}`,
+      });
+      continue;
+    }
     const shot = join(reviewDir, `caption-${results.length}.png`);
     // Keep only near-white pixels as black text on white, then upscale for OCR.
     run(["-y", "-i", framePath,

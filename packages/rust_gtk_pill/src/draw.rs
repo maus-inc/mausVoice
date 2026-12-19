@@ -18,7 +18,7 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     let _ = cr.paint();
     cr.set_operator(cairo::Operator::Over);
 
-    state.click_regions.borrow_mut().clear();
+    state.click_regions_staging.borrow_mut().clear();
 
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
@@ -39,14 +39,28 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
         draw_flame(cr, state, ww, wh);
     }
 
-    paint_pill_attached(cr, state, ww, wh, |cr| {
-        draw_pill(cr, state, ww, wh);
-    });
+    // The body is painted with no transform at all, because it is the one surface
+    // that already carries the crossing scale: `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well multiplied the seam squish in twice, so a
+    // pill crossing a display seam over-deformed and its painted bounds disagreed
+    // with `body_rect`. Hit testing separately retains the layout footprint.
+    draw_pill(cr, state, ww, wh);
 
     if state.flash_blue_active.get() {
-        paint_pill_attached(cr, state, ww, wh, |cr| {
-            draw_flash_blue(cr, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_flash_blue(cr, state, ww, wh, Some(&plan.outline));
+        } else {
+            paint_pill_attached(cr, state, ww, wh, |cr| {
+                draw_flash_blue(cr, state, ww, wh, None);
+            });
+        }
     }
 
     if state.assistant_active.get() {
@@ -77,10 +91,19 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     // pill" and the long-press ring is the only feedback for a hold that arms a
     // drag, which the panel does not disable.
     if state.ring.alpha() > 0.0 || rust_pill_shared::pulse_is_running(state.ring.arm_pulse()) {
-        paint_pill_attached(cr, state, ww, wh, |cr| {
-            let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-            draw_long_press_ring(cr, rx, ry, pill_w, pill_h, state);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_long_press_ring(cr, state, ww, wh, Some(&plan));
+        } else {
+            paint_pill_attached(cr, state, ww, wh, |cr| {
+                draw_long_press_ring(cr, state, ww, wh, None);
+            });
+        }
     }
 
     cr.restore().ok();
@@ -92,27 +115,78 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
 /// drag-inflation overshoot, and non-X11 backends translate the draw position
 /// by the drag offset (X11 moves the real toplevel instead).
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
-    let expand_t = state.expand_t.get();
     let inflate = state.inflate_t.get();
-    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
-
-    // Inflate by scaling BOTH axes about the pill's centre. An additive pixel
-    // amount grows the small height disproportionately (reading as "only got
-    // taller"), and anchoring to the bottom edge grows the pill upward-only;
-    // scaling about the centre preserves the squircle's proportions and grows
-    // it diagonally, the way a physical pill would.
-    // A brief anticipation dip on press: the pill "gives" a little before it
-    // inflates, so the press registers physically. It decays in ~70ms and is
-    // suppressed as soon as the inflate spring takes over.
     let dip = if state.long_press_active.get() {
         rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
     } else {
         0.0
     };
+    pill_position_scaled(state, ww, wh, inflate, dip)
+}
+
+/// Where the pill sits for the purposes of *hit testing*: the drawn geometry without
+/// the press dip.
+///
+/// The dip is anticipation -- the pill gives 3% for about 70ms on a press so the
+/// contact registers physically -- and it shrinks the rectangle `pill_position`
+/// returns. That rectangle is not only painted: `input.rs` uses it for `is_on_pill_at`
+/// and for the X11/Wayland input shape, so the dip also shrank the area that accepts a
+/// click. 3% off the 32px short axis is about a pixel a side, which is exactly the
+/// margin a release near the edge has: outside the shape the compositor routed the
+/// click through, the release is not a pill click at all.
+///
+/// Hit testing wants the pill as the user thinks of it, which does not anticipate. The
+/// dip is paint-only: it starts under the cursor, so the pixels it gives up are ones the
+/// pointer is already on.
+pub(crate) fn pill_hit_box(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
+    let inflate = state.inflate_t.get();
+    pill_position_scaled(state, ww, wh, inflate, 0.0)
+}
+
+/// Where the pill sits once the hand is off it: no grab inflate and no press
+/// dip.
+///
+/// The geometry that decides the edge floor and the resting line has to describe
+/// the pill the user leaves behind, not the one they are holding. A dumped grab
+/// inflates the pill by [`DRAG_INFLATE_SCALE`], which moves its left edge outward
+/// by half the growth while the toplevel stays where it was; measuring the drop
+/// against the inflated footprint therefore parks the pill a dozen pixels further
+/// out than the line it is supposed to land on, and the pill then visibly jumps
+/// inward as the inflate decays.
+pub(crate) fn pill_position_at_rest(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
+    pill_position_scaled(state, ww, wh, 0.0, 0.0)
+}
+
+/// The pill's drawn size, given how far the expand spring has travelled and how much
+/// of the press dip is showing.
+///
+/// Inflate scales BOTH axes about the pill's centre. An additive pixel amount grows the
+/// small height disproportionately (reading as "only got taller"), and anchoring to the
+/// bottom edge grows the pill upward-only; scaling about the centre preserves the
+/// squircle's proportions and grows it diagonally, the way a physical pill would.
+///
+/// The press dip is the anticipation give: the pill shrinks 3% for about 70ms before it
+/// inflates, so the press registers physically, and the term is suppressed as soon as
+/// the inflate spring takes over. It is applied here, in the *painted* extent, and
+/// deliberately not in [`pill_hit_box`]: a dip that also shrank the clickable rectangle
+/// would reject a release near the edge.
+fn pill_extent(expand_t: f64, inflate: f64, dip: f64) -> (f64, f64) {
+    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
+    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
     let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
-    let pill_w = base_w * scale;
-    let pill_h = base_h * scale;
+    (base_w * scale, base_h * scale)
+}
+
+fn pill_position_scaled(
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    inflate: f64,
+    dip: f64,
+) -> (f64, f64, f64, f64) {
+    let (pill_w, pill_h) = pill_extent(state.expand_t.get(), inflate, dip);
+    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, state.expand_t.get());
+    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, state.expand_t.get());
 
     let base_x = (ww - base_w) / 2.0;
     let base_y = if state.assistant_active.get() || state.panel_open_t.get() > 0.01 {
@@ -140,12 +214,6 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
 
 /// Corner radius for the pill at its *current* size.
 ///
-/// Derived from the live geometry rather than `expand_t` so the radius can
-/// never drift away from the width/height animation: the corners stay exactly
-/// half of the shortest side (a true capsule) on every frame, capped at the
-/// expanded design radius so a drag-inflated pill does not over-round.
-/// Corner radius for the pill at its *current* size.
-///
 /// The cap scales with the drag-inflate amount so the corners stay true
 /// semicircles while the pill grows: a fixed 16px cap made an inflated pill
 /// read as a rounded rectangle ("button"). At rest (`inflate = 0`) this is
@@ -156,8 +224,10 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Share the exact paint-only transform between the body and attached outlines.
-/// Register click regions in unscaled coordinates and preserve overlay order.
+/// Map a legacy rounded overlay to the body box in resting frames.
+/// Deformed and seam-crossing frames use the contour-aware path instead: an
+/// affine map cannot reproduce their actual rounded or dented silhouette. Never wrap the body or the contour-aware path here,
+/// because their geometry already contains the deformation.
 fn paint_pill_attached(
     cr: &cairo::Context,
     state: &PillState,
@@ -165,87 +235,152 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&cairo::Context),
 ) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        if cr.save().is_err() {
-            return;
-        }
-        cr.translate(dcx, dcy);
-        cr.scale(dsx, dsy);
-        cr.translate(-dcx, -dcy);
+    // No frame to follow -- nothing is deforming. The laid-out rectangle is the only
+    // honest answer left.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        (rx, ry, pill_w, pill_h),
+        state.expand_t.get(),
+    ) else {
+        paint(cr);
+        return;
+    };
+    let (sx, sy, centre_x, centre_y) =
+        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
+    let (laid_cx, laid_cy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
+    let moved = (centre_x - laid_cx).abs() > f64::EPSILON
+        || (centre_y - laid_cy).abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    if !moved {
+        paint(cr);
+        return;
     }
-
+    cr.save().ok();
+    cr.translate(centre_x, centre_y);
+    cr.scale(sx, sy);
+    cr.translate(-laid_cx, -laid_cy);
     paint(cr);
-    if deformed {
-        let _ = cr.restore();
-    }
+    cr.restore().ok();
 }
+
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
-    }
+    };
+    let (bx, by, bw, bh, fill) = paint.cols();
 
-    rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
-    cr.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
+    trace_contour(cr, &plan.outline);
+    cr.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     let _ = cr.fill();
 
-    rounded_rect(
-        cr,
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
-    );
-    cr.set_source_rgba(1.0, 1.0, 1.0, BORDER_ALPHA);
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
-
+    // The outline is the same silhouette inset by half a pixel, so a deformed pill
+    // does not get a border of uneven thickness where the dent is deepest. The ring
+    // and the border both walk the contour rather than a rounded rectangle: a shape
+    // that gives way with a rectangular border drawn over it reads as a rectangle
+    // moving inside a rectangle.
+    // Everything inside the pill follows the dented body, not the laid-out rect.
+    // Painting the content into `rx..rx+pill_w` while the body had moved would spill
+    // the waveform, the gradient and the loading dots outside their own outline --
+    // visible as a sliver of content hanging past the pressed edge.
+    let beta = plan.radius;
+    // The interior is clipped to the *contour*, not to a rounded rectangle of the
+    // content box. On a diagonal lean the two disagree: the sheared outline bows away
+    // from the box, so a 120x32 pill at lean (0.5, -0.5) has rounded-rectangle corner
+    // points about 1.77px outside its own silhouette. Every interior pass below -- the
+    // gradient especially, which is a full-height rectangle -- would paint there, and
+    // the result is a dark sliver of "inside" ink outside the body. `plan.outline` is
+    // the shape the fill and border already use, so clipping to it makes the interior
+    // and the body the same shape by construction rather than by matching two
+    // approximations. The separate locate ring and cancel flash stay outside this clip:
+    // they are overlays, not interior.
+    cr.save().ok();
+    trace_contour(cr, &plan.outline);
+    cr.clip();
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
             if pause_t < 0.999 {
-                draw_waveform(cr, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(cr, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, pause_t);
+                draw_paused_bar(cr, bx, by, bw, bh, beta, expand_t, pause_t);
             }
-            draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(cr, bx, by, bw, bh, beta, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(cr, bx, by, bw, bh, beta, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(cr, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(cr, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
+    cr.restore().ok();
 
-    draw_cancel_flash(cr, rx, ry, pill_w, pill_h, state);
+    // The outline and the contact ring are painted *after* the interior, which is what
+    // macOS has always done. Before it, the 0.9-alpha edge gradient the recording, pause
+    // and loading paths lay over the outer 18% dimmed the very cue those paths exist to
+    // show -- including under reduced motion, where the contact ring is the only
+    // feedback the press gets. The body fill stays before the content, because the
+    // content is painted into it.
+    //
+    // The outline follows the silhouette inset by half a pixel, so the border is an
+    // even thickness on a dented pill instead of a rounded rectangle drawn over a
+    // shape that gives way.
+    let border = inset_outline(&plan.outline, 0.5);
+    trace_contour(cr, &border);
+    cr.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * transform.border_lift()).min(1.0),
+    );
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
 
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
-        action: ClickAction::Pill,
-    });
+    // The ring's stroke width is constant and its *alpha* carries the depth. A
+    // width that grew with the contact made the ring read as a second border
+    // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
+    // at full contact was half again as heavy as the shape it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
+        trace_contour(cr, &ring_outline);
+        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        cr.set_line_width(ring);
+        let _ = cr.stroke();
+    }
+
+    draw_cancel_flash(cr, bx, by, bw, bh, state);
+
+    // Boundary deformation is paint-only. Keep the same undipped layout
+    // rectangle used by the native input shape and by click dispatch.
+    let (body_x, body_y, body_w, body_h) = pill_hit_box(state, ww, wh);
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            body_x,
+            body_y,
+            body_w,
+            body_h,
+            ClickAction::Pill,
+        ));
 }
 
 /// Draws the long-press progress ring around the pill, kept at full
@@ -260,21 +395,28 @@ rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI, |cr| cr
 
 fn draw_long_press_ring(
     cr: &cairo::Context,
-    rx: f64,
-    ry: f64,
-    pill_w: f64,
-    pill_h: f64,
     state: &PillState,
+    ww: f64,
+    wh: f64,
+    body: Option<&rust_pill_shared::boundary::BodyPlan>,
 ) {
+    let (x, y, w, h) = pill_position(state, ww, wh);
+    let pill = rust_pill_shared::PillRect::new(x, y, w, h);
     cr.save().ok();
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);
-    rust_pill_shared::paint_ring_frame(
-        &mut CairoRing(cr),
-        state,
-        rust_pill_shared::PillRect::new(rx, ry, pill_w, pill_h),
-        LONG_PRESS_OUTLINE_COLOR,
-    );
+    let mut painter = CairoRing(cr);
+    if let Some(body) = body {
+        rust_pill_shared::paint_ring_frame_on_body(
+            &mut painter,
+            state,
+            pill,
+            body,
+            LONG_PRESS_OUTLINE_COLOR,
+        );
+    } else {
+        rust_pill_shared::paint_ring_frame(&mut painter, state, pill, LONG_PRESS_OUTLINE_COLOR);
+    }
     cr.restore().ok();
 }
 
@@ -770,27 +912,26 @@ pub(crate) fn selector_click_regions(
 ) -> [ClickRegion; 2] {
     let (x, y) = tooltip_rendered_origin(pill.0, pill.1, pill.2, pill.3, width, progress, blend);
     [
-        ClickRegion {
+        ClickRegion::rect(
             x,
             y,
-            w: width / 2.0,
-            h: TOOLTIP_HEIGHT,
-            action: ClickAction::StyleBackward,
-        },
-        ClickRegion {
-            x: x + width / 2.0,
+            width / 2.0,
+            TOOLTIP_HEIGHT,
+            ClickAction::StyleBackward,
+        ),
+        ClickRegion::rect(
+            x + width / 2.0,
             y,
-            w: width / 2.0,
-            h: TOOLTIP_HEIGHT,
-            action: ClickAction::StyleForward,
-        },
+            width / 2.0,
+            TOOLTIP_HEIGHT,
+            ClickAction::StyleForward,
+        ),
     ]
 }
 
-/// Rebuild selector targets without waiting for GTK's queued paint. Retain
-/// the original drawing order: the pill and panel targets stay above these.
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
+/// Stage selector targets with the frame, beneath the pill and panel targets.
+fn stage_selector_click_regions(state: &PillState) {
+    let mut regions = state.click_regions_staging.borrow_mut();
     regions.retain(|r| {
         !matches!(
             r.action,
@@ -938,7 +1079,7 @@ fn draw_tooltip(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let _ = cr.show_text(&style_name);
     cr.restore().ok();
 
-    refresh_selector_click_regions(state);
+    stage_selector_click_regions(state);
 }
 
 // ── Flash message ────────────────────────────────────────────────
@@ -960,9 +1101,9 @@ fn push_scaled_click(
         rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,
     );
     state
-        .click_regions
+        .click_regions_staging
         .borrow_mut()
-        .push(ClickRegion { x, y, w, h, action });
+        .push(ClickRegion::rect(x, y, w, h, action));
 }
 
 /// Draws the flash banner above the pill.
@@ -1497,13 +1638,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
             alpha,
             ButtonIcon::OpenInNew,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: open_x,
-            y: py + PANEL_HEADER_OFFSET_TOP,
-            w: HEADER_BUTTON_SIZE,
-            h: HEADER_BUTTON_SIZE,
-            action: ClickAction::OpenInNew,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                open_x,
+                py + PANEL_HEADER_OFFSET_TOP,
+                HEADER_BUTTON_SIZE,
+                HEADER_BUTTON_SIZE,
+                ClickAction::OpenInNew,
+            ));
 
         // Review buttons sit between the text and the input bar, outside the
         // scroll area so they cannot be scrolled out of reach.
@@ -1550,13 +1694,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
             let _ = cr.stroke();
 
             if has_text {
-                state.click_regions.borrow_mut().push(ClickRegion {
-                    x: send_x,
-                    y: send_y,
-                    w: send_btn_size,
-                    h: send_btn_size,
-                    action: ClickAction::SendButton,
-                });
+                state
+                    .click_regions_staging
+                    .borrow_mut()
+                    .push(ClickRegion::rect(
+                        send_x,
+                        send_y,
+                        send_btn_size,
+                        send_btn_size,
+                        ClickAction::SendButton,
+                    ));
             }
         }
     }
@@ -1570,13 +1717,16 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
         alpha,
         ButtonIcon::Close,
     );
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: panel_x + PANEL_HEADER_OFFSET_LEFT,
-        y: py + PANEL_HEADER_OFFSET_TOP,
-        w: HEADER_BUTTON_SIZE,
-        h: HEADER_BUTTON_SIZE,
-        action: ClickAction::AssistantClose,
-    });
+    state
+        .click_regions_staging
+        .borrow_mut()
+        .push(ClickRegion::rect(
+            panel_x + PANEL_HEADER_OFFSET_LEFT,
+            py + PANEL_HEADER_OFFSET_TOP,
+            HEADER_BUTTON_SIZE,
+            HEADER_BUTTON_SIZE,
+            ClickAction::AssistantClose,
+        ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1736,7 +1886,7 @@ fn draw_transcript(
     // Everything drawn from here on scrolls, so its click regions have to be
     // checked against the visible band before they are handed to the input
     // layer. See the filter at the end of this function.
-    let region_start = state.click_regions.borrow().len();
+    let region_start = state.click_regions_staging.borrow().len();
 
     let scroll = state.scroll_offset.get();
     let mut y = area_y + top_pad - scroll;
@@ -1785,7 +1935,7 @@ fn draw_transcript(
     // button the user cannot see must not take their click, and a button that
     // is half out must only answer on the half that shows.
     {
-        let mut regions = state.click_regions.borrow_mut();
+        let mut regions = state.click_regions_staging.borrow_mut();
         let scrolled = regions.split_off(region_start);
         regions.extend(scrolled.into_iter().filter_map(|mut region| {
             let (y, h) = rust_pill_shared::clip_span_to_band(region.y, region.h, area_y, area_h)?;
@@ -2078,13 +2228,16 @@ fn draw_review_actions(
         cr.move_to(label_x, label_y);
         let _ = cr.show_text(label);
 
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2181,13 +2334,16 @@ fn draw_permission_card(
             1 => ClickAction::PermissionAllow(perm.id.clone()),
             _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                btn_w,
+                PERM_BUTTON_HEIGHT,
+                action,
+            ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -2349,13 +2505,16 @@ fn draw_keyboard_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
     cr.restore().ok();
 
     if kb_t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: KB_BUTTON_SIZE,
-            h: KB_BUTTON_SIZE,
-            action: ClickAction::KeyboardButton,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                KB_BUTTON_SIZE,
+                KB_BUTTON_SIZE,
+                ClickAction::KeyboardButton,
+            ));
     }
 }
 
@@ -2401,13 +2560,16 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 
     if t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: ClickAction::CancelDictation,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                btn_x,
+                btn_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                ClickAction::CancelDictation,
+            ));
     }
 }
 
@@ -2467,13 +2629,16 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: pause_x,
-            y: pause_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action,
-        });
+        state
+            .click_regions_staging
+            .borrow_mut()
+            .push(ClickRegion::rect(
+                pause_x,
+                pause_y,
+                CANCEL_BUTTON_SIZE,
+                CANCEL_BUTTON_SIZE,
+                action,
+            ));
     }
 }
 
@@ -2531,6 +2696,37 @@ fn wrap_text(cr: &cairo::Context, text: &str, max_width: f64) -> Vec<String> {
 
 // ── Utility ───────────────────────────────────────────────────────
 
+/// Walk a shared contour into the current cairo path.
+///
+/// The contour arrives already sampled in the layout's space, so this is the only
+/// place the GTK renderer decides how a pill is shaped; it no longer calls
+/// `rounded_rect` for the body at all.
+fn trace_contour(cr: &cairo::Context, outline: &rust_pill_shared::contour::Contour) {
+    let points = outline.points();
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    cr.new_sub_path();
+    cr.move_to(first.0, first.1);
+    for (x, y) in rest {
+        cr.line_to(*x, *y);
+    }
+    cr.close_path();
+}
+
+/// The same silhouette pulled in by `inset` toward the point it encloses.
+///
+/// Used for the border and the contact ring, which are drawn inside the body rather
+/// than around it. A uniform inset along each sample's own radial direction is the
+/// same construction the fill uses, so a dented outline stays dented at the same
+/// place instead of the inset filling the dent back in.
+fn inset_outline(
+    outline: &rust_pill_shared::contour::Contour,
+    inset: f64,
+) -> rust_pill_shared::contour::Contour {
+    outline.inset(inset)
+}
+
 fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w / 2.0).min(h / 2.0);
     cr.new_sub_path();
@@ -2550,7 +2746,13 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 /// Draws the fading blue border + glow after a successful action flash,
 /// driven by `flash_blue_elapsed`.
-fn draw_flash_blue(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
+fn draw_flash_blue(
+    cr: &cairo::Context,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    outline: Option<&rust_pill_shared::contour::Contour>,
+) {
     let elapsed = state.flash_blue_elapsed.get();
     if elapsed <= 0.0 || elapsed >= FLASH_BLUE_DURATION {
         return;
@@ -2558,6 +2760,20 @@ fn draw_flash_blue(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let t = elapsed / FLASH_BLUE_DURATION;
     let alpha = (t * PI).sin().max(0.0);
     if alpha < 0.01 {
+        return;
+    }
+
+    if let Some(outline) = outline {
+        let (gr, gg, gb) = FLASH_BLUE_GLOW_COLOR;
+        trace_contour(cr, &outline.outset(FLASH_BLUE_INSET + 1.5));
+        cr.set_source_rgba(gr, gg, gb, 0.35 * alpha);
+        cr.set_line_width(FLASH_BLUE_BORDER_WIDTH + 2.0);
+        let _ = cr.stroke();
+        let (r, g, b) = FLASH_BLUE_COLOR;
+        trace_contour(cr, &outline.outset(FLASH_BLUE_INSET));
+        cr.set_source_rgba(r, g, b, alpha);
+        cr.set_line_width(FLASH_BLUE_BORDER_WIDTH);
+        let _ = cr.stroke();
         return;
     }
 
@@ -2641,6 +2857,45 @@ fn draw_broadcast_transcript(cr: &cairo::Context, state: &PillState, ww: f64, wh
     cr.move_to(tx, ty);
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
     let _ = cr.show_text(&text);
+}
+
+#[cfg(test)]
+mod press_dip_tests {
+    use super::*;
+
+    /// The dip is anticipation on the *painted* extent. It must never reach
+    /// `pill_hit_box`, which shares this geometry: the rectangle it returns is what
+    /// `input.rs` uses for `is_on_pill_at` and for the compositor's input shape, so a
+    /// dip applied there shrinks the area that accepts a click. A press landing on the
+    /// bottom row and released near the edge would then be outside the clickable shape
+    /// and the release would not register at all.
+    ///
+    /// The mutation this catches: passing `dip` through to the hit box.
+    #[test]
+    fn the_press_dip_shrinks_the_painted_pill_but_not_the_hit_box() {
+        let expand = 0.0;
+        let inflate = 0.0;
+        let dip = rust_pill_shared::PRESS_DIP;
+        let painted = pill_extent(expand, inflate, dip);
+        let hit = pill_extent(expand, inflate, 0.0);
+        assert!(
+            painted.0 < hit.0 && painted.1 < hit.1,
+            "the dip has to be visible in the painted extent: {painted:?} vs {hit:?}"
+        );
+        // How much it gives up, measured rather than guessed: 3% off 32px is roughly a
+        // pixel a side on the short axis. That is the boundary case, not a rounded
+        // one -- a release on the last row lands outside the shape the compositor
+        // routed the click through, and the click silently does not happen.
+        let lost = (hit.0 - painted.0) / 2.0;
+        assert!(
+            lost > 0.5,
+            "the dip gives up {lost:.2}px a side, which is too fine to be the bug this \
+             test is about -- if the constant changed, say so here"
+        );
+        // With no press there is nothing to give up, so the two agree exactly and the
+        // idle pill's clickable area is unchanged from before this distinction existed.
+        assert_eq!(pill_extent(expand, inflate, 0.0), hit);
+    }
 }
 
 #[cfg(test)]

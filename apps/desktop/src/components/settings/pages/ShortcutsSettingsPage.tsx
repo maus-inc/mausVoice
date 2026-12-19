@@ -1,4 +1,4 @@
-import { KeyRound, Keyboard } from "lucide-react";
+import { Keyboard, Repeat2 } from "lucide-react";
 import { FormattedMessage } from "react-intl";
 import { produceAppState } from "../../../store";
 import { SettingGroup, SettingRow } from "../SettingRow";
@@ -32,7 +32,7 @@ export default function ShortcutsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Bind a key to each writing style, so you can switch without opening the app." />
           }
-          icon={<KeyRound {...settingGlyphProps} />}
+          icon={<Repeat2 {...settingGlyphProps} />}
           onClick={() => openDialog("styleHotkeysDialogOpen")}
         />
       </SettingGroup>

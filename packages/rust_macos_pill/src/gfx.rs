@@ -532,6 +532,23 @@ impl Ctx {
 
 // ── Utility ───────────────────────────────────────────────────────
 
+/// Walk a shared contour into the current path.
+///
+/// The contour arrives already sampled in the layout's space, so this is the only
+/// place the macOS renderer decides how a pill is shaped.
+pub fn trace_contour(ctx: &Ctx, outline: &rust_pill_shared::contour::Contour) {
+    let points = outline.points();
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    ctx.new_sub_path();
+    ctx.move_to(first.0, first.1);
+    for (x, y) in rest {
+        ctx.line_to(*x, *y);
+    }
+    ctx.close_path();
+}
+
 pub fn rounded_rect(ctx: &Ctx, x: f64, y: f64, w: f64, h: f64, r: f64) {
     use std::f64::consts::PI;
     let r = r.min(w / 2.0).min(h / 2.0);

@@ -74,6 +74,7 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "microphone_preroll_seconds",
     "microphone_linger_ms",
     "pill_loading_indicator",
+    "pill_boundary_deformation",
 ];
 
 /// The conflict key, and therefore the one column the `ON CONFLICT` clause
@@ -221,6 +222,7 @@ pub async fn upsert_user_preferences(
     .bind(preferences.microphone_preroll_seconds)
     .bind(preferences.microphone_linger_ms)
     .bind(&preferences.pill_loading_indicator)
+    .bind(preferences.pill_boundary_deformation)
     .fetch_all(&pool)
     .await?;
 
@@ -459,6 +461,11 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<String, _>("pill_loading_indicator")
             .map(|v| crate::domain::normalize_pill_loading_indicator(&v).to_string())
             .unwrap_or_else(|_| "verbatim".to_string()),
+        // A row written before the column existed, or read through a query that does
+        // not select it, keeps the feature rather than silently losing it.
+        pill_boundary_deformation: row
+            .try_get::<bool, _>("pill_boundary_deformation")
+            .unwrap_or(true),
     }
 }
 

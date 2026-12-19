@@ -1,4 +1,4 @@
-import { Brush, RefreshCw, Zap } from "lucide-react";
+import { Palette, RefreshCw, Zap } from "lucide-react";
 import { Alert, Chip, Stack } from "@mui/material";
 import type { ApiKey, ApiKeyProvider, StylingMode } from "@maus-inc/types";
 import type { ActionStatus } from "../../../types/state.types";
@@ -346,7 +346,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Based on app picks the style from whatever you are writing into. Manual keeps one style until you say otherwise." />
           }
-          icon={<Brush {...settingGlyphProps} />}
+          icon={<Palette {...settingGlyphProps} />}
           control={
             <SegmentedControl<StylingMode>
               value={stylingMode}

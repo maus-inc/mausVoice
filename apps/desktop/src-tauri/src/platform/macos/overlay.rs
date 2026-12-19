@@ -164,14 +164,26 @@ pub fn notify_pill_placement(_app: &tauri::AppHandle, placement: &str) {
     log::debug!("Pill placement preference received: {placement}");
 }
 
+/// Sends the window-boundary preference to the in-process macOS pill.
+pub fn notify_pill_boundary_deformation(
+    app: &tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<MacosPill>>()
+        .ok_or_else(|| "native pill is unavailable".to_string())?;
+    pill.send(InMessage::BoundaryDeformation { enabled })
+}
+
 /// Sends the loading indicator choice to the in-process macOS pill. The pill
 /// applies it on its next frame, so a change needs no restart.
-pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<MacosPill>>() {
-        pill.send_or_log(InMessage::LoadingIndicator {
-            style: style.to_string(),
-        });
-    }
+pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<MacosPill>>()
+        .ok_or_else(|| "native pill is unavailable".to_string())?;
+    pill.send(InMessage::LoadingIndicator {
+        style: style.to_string(),
+    })
 }
 
 /// Logs style info instead of forwarding it: the macOS pill is rendered by

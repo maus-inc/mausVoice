@@ -106,6 +106,7 @@ The request authorizes work within its stated scope. Assess risk, plan, research
 ### Repository evidence
 
 Read the current source, callers, tests and analogous implementations before making a repository claim. Prior conversations, summaries and remembered paths are leads, not evidence. Cite exact `path:line` references and recheck them after edits. If inspection or verification is unavailable, say what is unknown. Never invent file contents, locations or results.
+- A line number you have not looked up in this session is not evidence. Do not derive one by adding an offset to a number from a document, a review comment, an earlier `grep`, or your own count of a block. Look the anchor text up instead, or cite the symbol and the file without a line. A citation that moved reads as verified and is not, which is worse than no citation.
 
 ### Delegation
 
@@ -357,6 +358,10 @@ Wiring contracts that decide whether local gates pass in a restricted sandbox:
 
 `engineering/rust-toolchain.md` holds the offline Cargo setup and per-crate commands. Run `.agents/PREFLIGHT.md` before every push. Rebuild details live in `docs/sandbox-toolchain-vendor-spec.md` and `engineering/sandbox-vendor-handoff-prompt.md`.
 
+A reset toolchain is a new environment, so re-establish it rather than working around it. A sandbox that clears `/tmp`, loses `$CARGO_HOME`, stops finding `cargo`, or drops the vendored payload is the common case, and it does not change what the gate requires. Before the first gate after a reset, run `command -v cargo`, `cargo --version` and `cargo fmt --version`, and confirm that `cargo --version` reports 1.88.0 and that `cargo fmt --version` reports *a* rustfmt (`rustfmt 1.8.0-stable` is what 1.88.0 ships) rather than an error. The two are different version lines, and rustfmt numbers itself independently of the compiler, so requiring 1.88.0 from both asks for a string that cannot appear. Rebuild the `$CARGO_HOME/config.toml` source replacement and re-export `CARGO_NET_OFFLINE`, the out-of-workspace `CARGO_TARGET_DIR`, `MAUSVOICE_ORT_DYLIB_PATH` and `SHERPA_ONNX_ARCHIVE_DIR` from `engineering/sandbox-vendored-toolchain.md`, then run the gate the way the document says.
+
+A workaround that gets a gate to print green without the pinned toolchain, an offline resolve and the real target is not a pass, and it is the defect the gate exists to catch. This covers installing a newer stable, passing `--ignore-rust-version`, dropping `--locked`, replacing a real target with the host target, substituting a hand-written harness for `cargo test`, and reporting a compile as a test. When a reset genuinely makes a gate impossible, report it as not run with the gap ID, the measurement and the part that did run. Recovering the toolchain is routine and belongs in the report as a gate result, not as a request to the human.
+
 ## Code research gate
 
 The verification gate proves the tree is clean. This gate proves the change is correct. It applies whenever the diff writes or edits code, tests, tooling or configuration.
@@ -480,6 +485,7 @@ query($owner:String!, $name:String!, $number:Int!, $after:String) {
 ```
 
      Filter `isResolved == false` client-side. Needs repo-scoped auth. If GraphQL is unavailable, fetch both `gh api repos/<owner>/<repo>/pulls/<pr-number>/comments` and `gh api repos/<owner>/<repo>/issues/<pr-number>/comments` (paginate). REST cannot see `isResolved` directly; correlate `in_reply_to_id` and timestamps and treat threads without a later resolve or fix reply as open. Prefer GraphQL whenever possible.
+   - Reply to a review comment with `gh api -X POST repos/<owner>/<repo>/pulls/<pr-number>/comments/<comment-id>/replies --input -`, passing `{"body": "<text>"}` as JSON on stdin. `-f body=@file.md` posts the literal string `@file.md`, not the file, and GitHub accepts it without an error, so the mistake is only visible on the page. Repairs go through `gh api -X PATCH repos/<owner>/<repo>/pulls/comments/<id>` with the same `--input -` form. Read one reply back after posting rather than trusting the exit code.
    - Newest inline and issue comments from bots. Detect bots generically (GraphQL: `comments.nodes[].author.__typename == "Bot"`; REST: `user.type == "Bot"`) and as a heuristic accept logins ending with `[bot]` (case-insensitive). Do not hardcode vendor names. Any new bot comment is a signal to re-evaluate the head. Check submitted reviews, check summaries and linked bot reports too, because they carry actionable findings even when the check passes.
    - Sonar on the current HEAD: check-run conclusion and summary (for example N New issues) plus `check-runs/<id>/annotations` (path, line, title). Treat the PR as unfinished if N > 0 or any annotations are present.
 4. Stop conditions that force an immediate fix cycle (do not keep spinning):
@@ -509,6 +515,8 @@ query($owner:String!, $name:String!, $number:Int!, $after:String) {
 7. Only then report readiness to the human. A request for a draft checkpoint gets the verified remote link and current status, not a claim that checks or review finished. The human gets the status in the conversation, and the pull request keeps only the folded round log, so neither channel repeats the other.
 
 Do not end a PR session early while build, lint, or review bots are still pending. Do not treat "Quality Gate passed" alone as clean if New issues or annotations remain. Do not resolve a review thread until its fix is on the targeted HEAD.
+
+A resolved thread is not an answered finding. Resolving is a state a human or an agent sets. It does not mean the finding was read, fixed or answered, and it does not stay quiet: a bot can reply to a thread you resolved, and its reply does not reopen the thread. Before reporting a review as finished, measure coverage on the comments rather than on the thread state. Count the root inline comments, subtract the ones that have a reply from you, and treat every remainder as open even when its thread says resolved. The same gap appears in the review bodies and the plain issue comments, where a finding can have no thread at all, so read the newest review body as well. Then read the tail of every thread you resolved, because a bot that disagreed with your fix says so there. Its reply is a hypothesis to verify against the code, not a verdict, but silence is not agreement and a resolved thread is not a closed question.
 
 A CI workflow that cannot be read from the sandbox can still be diagnosed. Pull the failure chain with `gh run view --log-failed`, and when the log itself needs a signature hop, follow the signature location, fetch the signed blob, and read it. A red job you never opened is not investigated.
 
@@ -557,7 +565,7 @@ Every new control needs a visible focus state, an `aria-label` when it is icon o
 
 UI, UX, motion, typography, copy and visual-design work loads the design set before it touches code, every time. The order is `apps/desktop/DESIGN.md`, then `apps/desktop/docs/design-system-baseline.md`, then the skills routed in `engineering/design-skills.md`. Motion work also reads `engineering/motion-design.md` before editing. The component spec in `apps/preview/specs/` is the fourth input when one covers the surface.
 
-Design recon is mandatory for every change that touches product UI, including a one-line style edit. Read the owning surface's design file and baseline before the first edit. Load the skills the routing table names for the surface. Gather current references from comparable shipped products, and weigh each radius, density, state and label against them and against the committed design docs. The committed design wins over habit. List the references in the PR description.
+Design recon is mandatory for every change that touches product UI, including a one-line style edit. `## UI design recon (mandatory)` below is the procedure, and listing the references in the PR description is part of it.
 
 Deliver UI work through the antislop Delivery Gate in `engineering/design-skills.md`. A FAIL on any item means the work is not shippable.
 
@@ -616,6 +624,7 @@ Verification
 Rules and memory
 
 - Add a rule only after a specific mistake repeats. Record the mistake, its root cause and the changed behaviour in `docs/decisions/`. Then ask the human before the rule enters this file.
+- When an approved rule lands here, do what it says and check it against the code rather than trusting its wording. A standing rule goes stale the way any other fact does, so a rule whose claim no longer holds is a defect in this file and a correction, not a licence to follow the outdated version. Fix the rule in the same change that moved the fact.
 - Keep this file honest. Each line should change what an agent does. Cut any line whose removal would not cause a mistake.
 - Use the word IMPORTANT on at most two lines. Emphasis on many lines makes none of them stand out.
 
@@ -753,6 +762,8 @@ Below the core, `## SQLite migrations for this repo`, `## Triage and briefs, sho
 The two hard constraints, `## Proactive problem solving, hard constraint` and `## Deep refinement, hard constraint`, carry their full text inline on purpose, because a pointer to a compressed rule is how a hard constraint gets skipped. `engineering/proactive-protocol.md` and `engineering/deep-refinement-protocol.md` hold the same material as a fallback for when a tooling limit truncates this file.
 
 Rule. Do not compress a standing rule into a pointer. Earlier versions of this file did that, and the result was agents that knew a rule existed and not what it said. Compress only measured facts, long evidence and worked examples, and move those to `engineering/` or `docs/decisions/`. Keep this file under 800 lines. If an addition would push it past that, replace a weaker rule rather than appending, and say which rule you replaced.
+
+The last addition replaced the recon paragraph under `## Design work`, which repeated step 1 and step 4 of `## UI design recon (mandatory)` in less detail. That section keeps the procedure, and the paragraph now points at it.
 
 ## What was pruned and why
 

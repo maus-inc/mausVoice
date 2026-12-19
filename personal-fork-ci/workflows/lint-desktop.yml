@@ -117,9 +117,45 @@ jobs:
           fi
           sudo apt-get install -y \
             build-essential pkg-config cmake \
-            libgtk-3-dev "$WEBKIT_PKG" \
+            libgtk-3-dev libx11-dev "$WEBKIT_PKG" \
             libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev \
-            libgtk-layer-shell-dev imagemagick xvfb xauth python3-xlib
+            libgtk-layer-shell-dev imagemagick xvfb xauth python3-xlib \
+            autoconf automake libtool gettext autopoint
+      - name: Build pinned JWM for the X11 window-manager scenarios
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          # The packaged jwm reserves 49 pixels for the 48-pixel tray test, and the
+          # X11 scenarios assume the upstream 2.4.x behaviour. Build the exact upstream
+          # master commit whose src/ matches the tree this test was developed against.
+          # The tarball has no Makefile.am files and no generated configure, so run
+          # aclocal, autopoint and autoconf rather than automake.
+          set -euo pipefail
+          exec > >(tee /tmp/jwm-build.log) 2>&1
+          trap 'echo "::error::Pinned JWM build failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/jwm-build.log | tr "\n" " ")"' ERR
+          for tool in aclocal autopoint autoconf autoheader make pkg-config curl; do
+            echo "tool $tool: $(command -v "$tool" || echo MISSING)"
+          done
+          JWM_COMMIT=ba12b4ffc2ff28808b1c7402dedd45b12687e21c
+          JWM_SHA256=9672ca1e94d38d7cade46d263d4b9e4cfb43fecb8f686104cd545c9b8bf31a1e
+          work="$RUNNER_TEMP/jwm"
+          mkdir -p "$work/src"
+          curl -fsSL -o "$work/jwm.tar.gz" "https://codeload.github.com/joewing/jwm/tar.gz/$JWM_COMMIT"
+          echo "$JWM_SHA256  $work/jwm.tar.gz" | sha256sum -c -
+          tar -xzf "$work/jwm.tar.gz" -C "$work/src" --strip-components=1
+          cd "$work/src"
+          aclocal
+          autopoint --force
+          autoconf
+          autoheader
+          for aux in install-sh missing compile config.guess config.sub config.rpath; do
+            found=$(find /usr/share \( -path '*automake*' -o -path '*gettext*' -o -path '*misc*' \) -name "$aux" -not -path '*/doc/*' 2>/dev/null | head -1)
+            test -n "$found" || { echo "::error::no $aux under /usr/share"; exit 1; }
+            cp "$found" .
+          done
+          ./configure --disable-nls --disable-icons --disable-xft --disable-pango --disable-xrender --disable-xinerama --disable-xmu
+          make -j2
+          echo "JWM_BIN=$work/src/src/jwm" >> "$GITHUB_ENV"
+          "$work/src/src/jwm" -v || true
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build dependencies
@@ -160,13 +196,41 @@ jobs:
         run: cargo test --locked --manifest-path packages/rust_macos_pill/Cargo.toml
       - name: Test native pill (Linux)
         if: matrix.os == 'ubuntu-22.04'
-        run: cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
-      - name: Exercise GTK review keys on a virtual X display
+        # Through the diagnostics helper like the clippy steps above, so a failing
+        # GTK test carries its own assertion text in the annotation instead of a bare
+        # "exit code 101" that names neither the test nor the value it disagreed with.
+        # GTK widget fixtures need a display even on a headless runner.
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" gtk-native-pill-tests xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
+      - name: Exercise GTK input and window boundaries on a virtual X display
         if: matrix.os == 'ubuntu-22.04'
         working-directory: packages/rust_gtk_pill
         run: |
+          exec > >(tee /tmp/x11-scenarios.log) 2>&1
+          trap 'echo "::error::Linux X11 scenario failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/x11-scenarios.log | tr "\n" " ")"' ERR
+          cc -std=c11 -Wall -Wextra -Werror -fsyntax-only tests/x11_abi.c
           cargo build --locked --bin mausvoice-gtk-pill
           xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
+          xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm "$JWM_BIN"
+          xvfb-run -a /usr/bin/python3 tests/window_poll_cadence.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --pressure-pixels
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm "$JWM_BIN"
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN"
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm "$JWM_BIN" --tray
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN" --tray
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --drop-edge left
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --jwm "$JWM_BIN" --drop-edge right
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN" --tray --drop-edge bottom
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN" --tray --tray-top --drop-edge top
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN" --tray --tray-left --drop-edge left
+          xvfb-run -a -s '-screen 0 2560x2048x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --fresh --jwm "$JWM_BIN" --tray --tray-right --drop-edge right --pressure-pixels
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --pressure-pixels
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --pressure-pixels --reduced-motion
+          xvfb-run -a -s '-screen 0 1280x1024x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 1 --fresh --jwm "$JWM_BIN" --tray --tray-left --drop-edge left
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh --jwm "$JWM_BIN" --tray --tray-right --drop-edge right --pressure-pixels
+          xvfb-run -a -s '-screen 0 3840x3072x24' /usr/bin/python3 tests/scaled_x11_drag.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill" --scale 3 --fresh --jwm "$JWM_BIN" --tray --tray-right --drop-edge right --pressure-pixels --reduced-motion
       - name: Test shared pill geometry
         if: matrix.os == 'ubuntu-22.04'
         run: cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml

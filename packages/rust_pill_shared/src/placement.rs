@@ -72,6 +72,9 @@ pub struct SelectorPlacement {
     side: SelectorSide,
     blend: Cell<f64>,
     blend_vel: Cell<f64>,
+    /// The blend the last drawn frame used, so a reduced-motion jump can be told from
+    /// a selector that is simply resting where it already is.
+    last_blend: Cell<f64>,
 }
 
 impl Default for SelectorPlacement {
@@ -86,6 +89,7 @@ impl SelectorPlacement {
             side: SelectorSide::Above,
             blend: Cell::new(0.0),
             blend_vel: Cell::new(0.0),
+            last_blend: Cell::new(0.0),
         }
     }
 
@@ -99,6 +103,28 @@ impl SelectorPlacement {
 
     /// Current blend velocity. The redraw gate reads it to keep painting
     /// while a side change is still animating.
+    /// Whether the blend moved this frame without a spring, which nothing else sees.
+    ///
+    /// `blend_velocity` is the frame-gate's evidence that the selector is travelling,
+    /// and under reduced motion it is always zero: `advance` writes `blend` straight to
+    /// its target. A work-area change can therefore move a visible selector from above
+    /// the idle pill to below it, leave the velocity at zero, leave every other repaint
+    /// term settled, and the gate decides there is nothing new to show -- so the selector
+    /// stays at the old position until some unrelated event repaints. Reporting the jump
+    /// as "moved" is what asks for that frame.
+    pub fn jumped(&self) -> bool {
+        self.blend.get() != self.last_blend.get()
+    }
+
+    /// Retire the jump, once the frame it asked for has been requested.
+    ///
+    /// Called from the tick, after the repaint gate has been consulted -- never from
+    /// `advance`, which runs *before* that gate. Retiring there would clear the only
+    /// term asking for the frame, which is the bug this exists to prevent.
+    pub fn note_drawn(&self) {
+        self.last_blend.set(self.blend.get());
+    }
+
     pub fn blend_velocity(&self) -> f64 {
         self.blend_vel.get()
     }
@@ -238,6 +264,44 @@ mod tests {
             dt,
             reduced_motion: false,
         }
+    }
+
+    fn reduced(space_above: f64) -> PlacementFrame {
+        PlacementFrame {
+            reduced_motion: true,
+            ..frame(space_above, 1.0 / 60.0)
+        }
+    }
+
+    /// Under reduced motion the blend is written, not sprung, so `blend_velocity` stays
+    /// zero. Without a separate term the repaint gate saw a settled selector and the pill
+    /// kept drawing it on the side it used to be -- stale until an unrelated event.
+    #[test]
+    fn a_reduced_motion_side_change_reports_that_it_moved() {
+        let mut placement = SelectorPlacement::new();
+        let above = placement.advance(&reduced(500.0));
+        assert_eq!(above.blend, 0.0);
+        placement.note_drawn();
+        assert!(!placement.jumped());
+
+        // No headroom left: the selector flips below in a single frame, with no spring.
+        let below = placement.advance(&reduced(0.0));
+        assert_eq!(below.blend, 1.0);
+        assert_eq!(
+            placement.blend_velocity(),
+            0.0,
+            "reduced motion must not leave a velocity behind"
+        );
+
+        assert!(
+            placement.jumped(),
+            "the frame gate needs a term that sees a reduced-motion jump"
+        );
+        placement.note_drawn();
+        assert!(
+            !placement.jumped(),
+            "retiring the jump must let a resting selector stop repainting"
+        );
     }
 
     #[test]

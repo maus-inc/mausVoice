@@ -224,6 +224,15 @@ pub enum InMessage {
     LoadingIndicator {
         style: String,
     },
+    /// Whether the window-boundary deformation is on.
+    ///
+    /// On by default and sent by every platform. A pill that has not been told
+    /// anything keeps the feature, so a desktop older than this message behaves as it
+    /// did before. Off returns the pill to its pre-feature shape; the monitor-seam
+    /// squish is a separate source and is unaffected.
+    BoundaryDeformation {
+        enabled: bool,
+    },
     /// Ask the pill to re-publish its current geometry.
     ///
     /// The pill only emits `PositionChanged` when the user moves it, so a
