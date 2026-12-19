@@ -241,7 +241,12 @@ const FILLER_RULES: ReadonlyArray<{
       // "Only you know what I mean." states a fact. The phrase is an aside
       // only when a separator marks it, it opens the text, or it sits on its
       // own line.
-      const startsLine = /(?:^|\n)\s*$/u.test(rawBefore);
+      const lastBreak = rawBefore.lastIndexOf("\n");
+      const startsLine =
+        (lastBreak === -1
+          ? rawBefore
+          : rawBefore.slice(lastBreak + 1)
+        ).trim() === "";
       if (before.length > 0 && !/[,;:]$/u.test(before) && !startsLine) {
         return null;
       }
