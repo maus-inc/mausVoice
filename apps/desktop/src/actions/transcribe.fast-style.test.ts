@@ -27,6 +27,8 @@ const run = (rawTranscript: string, toneId: string) => {
     metadata,
     warnings,
     reason: "no-llm",
+    language: "en",
+    reportUnsupported: false,
   });
   return { result, metadata, warnings };
 };
@@ -131,5 +133,70 @@ describe("fast style over the chunk size", () => {
     expect(result.styled.toLowerCase()).toContain(TAIL);
     expect(warnings).toHaveLength(0);
     expect(warnings.join(" ")).not.toMatch(/left unstyled|not saved/i);
+  });
+});
+
+describe("the reason a last-resort local attempt did nothing", () => {
+  const attempt = (
+    rawTranscript: string,
+    language: string,
+    reportUnsupported: boolean,
+  ): PostProcessMetadata => {
+    const metadata: PostProcessMetadata = {};
+    applyFastLocalStyle({
+      rawTranscript,
+      toneId: "default",
+      metadata,
+      warnings: [],
+      reason: "no-llm",
+      language,
+      reportUnsupported,
+    });
+    return metadata;
+  };
+
+  it("names the language when the dictation is not English", () => {
+    expect(
+      attempt("hola, nos vemos mañana", "es", true)
+        .postProcessUnsupportedLocalReason,
+    ).toBe("language");
+  });
+
+  it("names the empty result when the rules delete every word", () => {
+    expect(
+      attempt("um uh er", "en", true).postProcessUnsupportedLocalReason,
+    ).toBe("empty");
+  });
+
+  it("records nothing when a provider can still style the dictation", () => {
+    const metadata = attempt("hola, nos vemos mañana", "es", false);
+    expect(metadata.postProcessUnsupportedLocal).toBeUndefined();
+  });
+
+  it("names an unreadable local profile list as unavailable", () => {
+    setAppState(
+      {
+        ...INITIAL_APP_STATE,
+        settings: {
+          ...INITIAL_APP_STATE.settings,
+          localStyleProfilesReadable: false,
+        },
+      },
+      true,
+    );
+    const metadata: PostProcessMetadata = {};
+    applyFastLocalStyle({
+      rawTranscript: "ship it",
+      toneId: "local:gone",
+      metadata,
+      warnings: [],
+      reason: "local-mode",
+      language: "en",
+      reportUnsupported: true,
+    });
+
+    // The local profile list was unreadable, so a missing profile is not proof
+    // it was deleted.
+    expect(metadata.postProcessUnsupportedLocalReason).toBe("unavailable");
   });
 });

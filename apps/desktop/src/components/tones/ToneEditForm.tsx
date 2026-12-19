@@ -14,6 +14,7 @@ import { useTonePreview } from "./useTonePreview";
 import { useToneEditDraft } from "./use-tone-edit-draft";
 import { useToneEditWrite } from "./use-tone-edit-write";
 
+import { isToneReadOnly } from "../../utils/tone.utils";
 import { ToneEditActions } from "./ToneEditActions";
 import { ToneEditConfirmations } from "./ToneEditConfirmations";
 import { ToneEditFields } from "./ToneEditFields";
@@ -145,10 +146,12 @@ export const ToneEditDialog = ({
         </DialogContent>
 
         <ToneEditActions
-          isSystem={tone.isSystem}
+          readOnly={isToneReadOnly(tone)}
           isBusy={isBusy}
           isSaving={isSaving}
-          canSave={!sourceChanged && isValid && hasChanges}
+          canSave={
+            !isToneReadOnly(tone) && !sourceChanged && isValid && hasChanges
+          }
           onDelete={() => setIsConfirmOpen(true)}
           onClose={handleRequestClose}
           onSave={handleSave}

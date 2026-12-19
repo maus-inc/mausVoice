@@ -14,10 +14,20 @@
  *   many chunks as it takes. Nothing here may shorten text.
  */
 
+import { dictionaryTermPattern } from "@maus-inc/utilities";
 import {
   isSpokenNumberWord,
   normalizeSpokenForms,
 } from "./inverse-text-normalization.utils";
+import {
+  findProtectedSpans,
+  type ProtectedSpan,
+} from "./local-style/protected-spans.utils";
+import {
+  endsSentenceAt,
+  SENTENCE_CLOSERS_SOURCE,
+  withoutSentenceClosers,
+} from "./local-style/sentences.utils";
 import {
   BULLETS_TONE_ID,
   CHAT_TONE_ID,
@@ -88,6 +98,20 @@ const cleanDictation = (raw: string, startsSentence: boolean): string => {
  */
 const TERMINATOR_CHARS = [".", "!", "?", "…", "。", "！", "？"];
 
+/** Marks that close a token when they follow it without a space. */
+const CLOSING_MARKS: ReadonlySet<string> = new Set([
+  ...TERMINATOR_CHARS,
+  ",",
+  ";",
+  ":",
+  ")",
+  "]",
+  "}",
+  '"',
+  "'",
+  "\u2019",
+]);
+
 const SENTENCE_TERMINATORS: ReadonlySet<string> = new Set(TERMINATOR_CHARS);
 
 const TERMINATOR_CLASS_SOURCE = `[${TERMINATOR_CHARS.map((char) =>
@@ -96,8 +120,8 @@ const TERMINATOR_CLASS_SOURCE = `[${TERMINATOR_CHARS.map((char) =>
 
 /** A sentence boundary is whitespace after a terminator and before a capital. */
 const SENTENCE_SPLIT_RE = new RegExp(
-  String.raw`(?<=${TERMINATOR_CLASS_SOURCE})\s+(?=[A-Z0-9])`,
-  "g",
+  String.raw`${TERMINATOR_CLASS_SOURCE}${SENTENCE_CLOSERS_SOURCE}(?<space>\s+)(?=[A-Z0-9])`,
+  "gu",
 );
 
 /** Not global, so `.test` carries no `lastIndex` between calls. */
@@ -153,15 +177,21 @@ const findSentenceBoundary = (
   return null;
 };
 
-export const findChunkCut = (
+type ChunkCut = {
+  end: number;
+  /** True only for the sentence tier, which the next chunk's state depends on. */
+  opensSentence: boolean;
+};
+
+const findChunkCutDetailed = (
   text: string,
   start: number,
   end: number,
-): number => {
+): ChunkCut => {
   const sentence = findSentenceBoundary(text, start, end);
-  if (sentence !== null) return sentence;
+  if (sentence !== null) return { end: sentence, opensSentence: true };
   for (let i = end - 1; i > start; i -= 1) {
-    if (isSpace(text[i])) return i;
+    if (isSpace(text[i])) return { end: i, opensSentence: false };
   }
   // Only a single token longer than the whole window reaches this tier. Step back
   // when the boundary falls between the two units of an astral character, so the
@@ -178,16 +208,212 @@ export const findChunkCut = (
     (atEnd >= 0xdc00 && atEnd <= 0xdfff) ||
     (beforeEnd >= 0xd800 && beforeEnd <= 0xdbff)
   ) {
-    return end - 1;
+    return { end: end - 1, opensSentence: false };
   }
-  return end;
+  return { end, opensSentence: false };
 };
+
+export const findChunkCut = (
+  text: string,
+  start: number,
+  end: number,
+): number => findChunkCutDetailed(text, start, end).end;
 
 /**
  * One chunk of a long dictation, plus what the transforms need to know about where it
  * starts.
  */
-type Chunk = { text: string; startsSentence: boolean };
+type Chunk = {
+  text: string;
+  /** Offset of `text` in the input, so spans can be read per chunk. */
+  start: number;
+  startsSentence: boolean;
+  /** One protected token with no place to cut, so it is left unstyled. */
+  indivisible?: boolean;
+};
+
+/**
+ * The interval one span and every span overlapping it cover, plus the index
+ * after its last span. Spans arrive sorted by start.
+ */
+const mergeSpansFrom = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  index: number,
+): { start: number; end: number; next: number } => {
+  const span = spans[index];
+  let end = span.end;
+  let next = index + 1;
+  while (next < spans.length && spans[next].start < end) {
+    end = Math.max(end, spans[next].end);
+    next += 1;
+  }
+  return { start: span.start, end, next };
+};
+
+/** One interval per overlapping run, so a caller can mask each interval once. */
+const mergeSpanList = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): Array<{ start: number; end: number }> => {
+  const ordered = [...spans].sort((left, right) => left.start - right.start);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (let index = 0; index < ordered.length;) {
+    const span = mergeSpansFrom(ordered, index);
+    merged.push({ start: span.start, end: span.end });
+    index = span.next;
+  }
+  return merged;
+};
+
+/**
+ * Applies `step` to the parts of `text` that no span covers.
+ *
+ * `spans` must be disjoint. Every caller passes `findProtectedSpans`, which ends
+ * by merging overlaps into one range per interval, so there is nothing left to
+ * merge here.
+ */
+export const mapOutsideRanges = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  step: (part: string) => string,
+): string => {
+  const ordered = [...spans].sort((left, right) => left.start - right.start);
+  let out = "";
+  let cursor = 0;
+  for (const span of ordered) {
+    out += step(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + step(text.slice(cursor));
+};
+
+/** The merged interval that covers `offset`, when one does. */
+const mergedSpanCovering = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  offset: number,
+): { start: number; end: number } | undefined => {
+  let index = 0;
+  while (index < spans.length) {
+    const merged = mergeSpansFrom(spans, index);
+    if (merged.start <= offset && offset < merged.end) return merged;
+    index = merged.next;
+  }
+  return undefined;
+};
+
+/**
+ * Moves a cut out of a protected span. A cut inside an inline code span leaves
+ * one backtick on each side of the seam, and each half then reads as prose, so a
+ * filler rule inside the span deletes words the speaker dictated exactly. The
+ * cut moves to the start of the span, or past its end when the span opened at or
+ * before the chunk start, which is the only case where a span can be longer than
+ * the window.
+ *
+ * Overlapping spans are read as the one interval they cover, because a cut moved
+ * to the start of the later span would otherwise land inside the earlier one and
+ * split it anyway.
+ */
+const keepCutOutsideSpans = (
+  cut: number,
+  start: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): number => {
+  let index = 0;
+  while (index < spans.length) {
+    const merged = mergeSpansFrom(spans, index);
+    if (merged.start < cut && cut < merged.end) {
+      return merged.start > start ? merged.start : Math.max(merged.end, cut);
+    }
+    index = merged.next;
+  }
+  return cut;
+};
+
+/**
+ * Whether the text at `end` opens a sentence, which the next chunk has to know.
+ *
+ * `findChunkCut` has two returns and they point at different things. A cut past
+ * a whitespace run leaves the next chunk's first letter at `end`, so a
+ * non-space means a sentence start. A cut that returns the separator itself
+ * points at a space, and the mark before it decides. Reading a space as always
+ * mid-sentence left an opener behind at the seam, so the same words came back
+ * as "Alpha. so I went home." under the cap and "alpha alpha alpha. So I went
+ * home." over it. The mark is read past any closers, because a cut that keeps
+ * `<link>.)` together ends on `)` and the terminator before it still decides.
+ */
+const opensSentenceAt = (text: string, end: number): boolean => {
+  if (end >= text.length) return false;
+  if (!isSpace(text[end] ?? "")) return true;
+  let mark = end - 1;
+  // The walk stops at the first terminator rather than stepping over it, because
+  // the set of closing marks includes the terminators themselves: `…)` used to
+  // walk past both the bracket and the full stop, land on the link's last
+  // letter, and report a continuation at the seam.
+  while (
+    mark >= 0 &&
+    CLOSING_MARKS.has(text.charAt(mark)) &&
+    !SENTENCE_TERMINATORS.has(text.charAt(mark))
+  ) {
+    mark -= 1;
+  }
+  return mark >= 0 && SENTENCE_TERMINATORS.has(text.charAt(mark));
+};
+
+/**
+ * Where the chunk starting at `start` ends. A protected span that opens at the
+ * chunk start and runs past the window is one token with no place to cut, so it
+ * is emitted whole and kept opaque; moving the cut to its end instead would
+ * hand a transform a chunk over the cap, which it refuses.
+ */
+const nextChunkEnd = (
+  text: string,
+  start: number,
+  windowEnd: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): ChunkCut & { indivisible: boolean } => {
+  // Overlapping spans are read as one interval, and the merged interval is
+  // what can run past the cap: three short dictionary terms can chain into
+  // 17,000 characters, and a cut moved past that interval would hand a
+  // transform a chunk it refuses.
+  const spanning = mergedSpanCovering(spans, start);
+  if (spanning && spanning.end - start > MAX_INPUT_CHARS) {
+    // A mark that closes the token ("…<link>.") belongs to it. Left to the next
+    // chunk, the join would put a space in front of the mark.
+    let end = spanning.end;
+    // The closing marks belong to this token, but a range that opens right after
+    // it starts with one, and stepping over that would start the next chunk
+    // inside it.
+    let nextStart = text.length;
+    for (const span of spans) {
+      if (span.start >= spanning.end) {
+        nextStart = span.start;
+        break;
+      }
+    }
+    while (end < nextStart && CLOSING_MARKS.has(text.charAt(end))) end += 1;
+    return {
+      end,
+      indivisible: true,
+      opensSentence: opensSentenceAt(text, end),
+    };
+  }
+  const cut = findChunkCutDetailed(text, start, windowEnd);
+  // `findChunkCut` returns an index above `start` for any window wider than one
+  // character, but a cut that fails to advance would spin forever, so the
+  // window end is the floor.
+  const end = keepCutOutsideSpans(
+    cut.end > start ? cut.end : windowEnd,
+    start,
+    spans,
+  );
+  // A cut moved out of a protected span no longer sits on the approved
+  // boundary, so the next chunk cannot be treated as opening a sentence.
+  return {
+    end,
+    indivisible: false,
+    opensSentence: cut.opensSentence && end === cut.end,
+  };
+};
 
 /**
  * Splits a dictation into chunks of at most `MAX_INPUT_CHARS`, each ending on a
@@ -207,8 +433,13 @@ type Chunk = { text: string; startsSentence: boolean };
  * under four tones, because the whitespace fallback returns the index OF a space and the
  * trim removed the one character that had marked the chunk as mid-sentence.
  */
-const splitIntoChunks = (text: string): Chunk[] => {
-  if (text.length <= MAX_INPUT_CHARS) return [{ text, startsSentence: true }];
+export const splitIntoChunks = (
+  text: string,
+  protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
+): Chunk[] => {
+  if (text.length <= MAX_INPUT_CHARS) {
+    return [{ text, start: 0, startsSentence: true }];
+  }
 
   const chunks: Chunk[] = [];
   let start = 0;
@@ -217,44 +448,23 @@ const splitIntoChunks = (text: string): Chunk[] => {
   let startsSentence = true;
   while (start < text.length) {
     if (text.length - start <= MAX_INPUT_CHARS) {
-      chunks.push({ text: text.slice(start), startsSentence });
+      chunks.push({ text: text.slice(start), start, startsSentence });
       break;
     }
-    const windowEnd = start + MAX_INPUT_CHARS;
-    const cut = findChunkCut(text, start, windowEnd);
-    // `findChunkCut` returns an index above `start` for any window wider than
-    // one character, but a cut that fails to advance would spin forever, so the
-    // window end is the floor.
-    const nextStart = cut > start ? cut : windowEnd;
-    chunks.push({ text: text.slice(start, nextStart), startsSentence });
-    // A cut at a real sentence boundary is the one case where the next chunk opens a
-    // sentence, and `findChunkCut` does not say which tier produced the cut -- so the
-    // text has to. Two characters decide it, because `findSentenceBoundary` has TWO
-    // returns and they point at different things:
-    //
-    //   `afterSpace > i + 1`  returns PAST the whitespace run, so the character at the
-    //                         cut is the next chunk's first letter;
-    //   `afterSpace >= end`   returns `afterSpace`, which equals `end`, so it points AT
-    //                         the separator -- the terminator was the last character of
-    //                         the window. That is still a real boundary, and the test
-    //                         "still takes a real boundary that falls on the window edge"
-    //                         pins that it is.
-    //
-    // So a non-space at the cut means a sentence start, and a space at the cut means one
-    // ONLY if the character before it terminates a sentence. Reading it the other way --
-    // a space always meaning mid-sentence -- left an opener behind the second return
-    // unremoved: the same words came back as "Alpha. so I went home." under the cap and
-    // "alpha alpha alpha. So I went home." over it.
-    //
-    // The terminator set is the one `findSentenceBoundary` itself tests, so the two agree
-    // on what counts; the whitespace vocabulary needs no separate case, because both
-    // functions use the same `isSpace`.
-    startsSentence =
-      nextStart < text.length &&
-      (!isSpace(text[nextStart] ?? "") ||
-        (nextStart > start &&
-          SENTENCE_TERMINATORS.has(text[nextStart - 1] ?? "")));
-    start = nextStart;
+    const { end, indivisible, opensSentence } = nextChunkEnd(
+      text,
+      start,
+      start + MAX_INPUT_CHARS,
+      protectedSpans,
+    );
+    chunks.push({
+      text: text.slice(start, end),
+      start,
+      startsSentence,
+      indivisible,
+    });
+    startsSentence = opensSentence;
+    start = end;
   }
 
   return chunks.filter((chunk) => chunk.text.length > 0);
@@ -281,7 +491,7 @@ export const measureFastStyleTruncation = (
   _raw: string,
 ): { keptChars: number; droppedChars: number } | null => null;
 
-const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
+export const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\t ]*/giu;
 
 // Conservative: only clear multi-word fillers that cannot be content. "like",
 // "basically", "literally", "so", "well" and "actually" must not be deleted
@@ -324,32 +534,268 @@ const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
 // measured over 180 probes that placed ONE marker at a time, which passed in either order
 // and was not enough: two markers in one string is the axis that decides it, and it is
 // pinned by a test.
-const EXTRA_FILLER_LEADING_RE = /^you know\b\s*(?:,\s*|$)/gi;
-const EXTRA_FILLER_MID_RE = /,\s*you know\b\s*(?:,\s*|[.!?]+|$)/gi;
+export const EXTRA_FILLER_LEADING_RE = /^you know\b[ \t]*(?:,[ \t]*|$)/gi;
+export const EXTRA_FILLER_MID_RE =
+  /,[ \t]*you know\b[ \t]*(?:,[ \t]*|[.!?]+|$)/gi;
 // One list, two patterns. `EXTRA_FILLER_COMMA_LEADING_RE` matches a comma-filled
 // connective that OPENED the text, and `EXTRA_FILLER_COMMA_MID_RE` one that sat inside a
 // clause; together they are the whole of what the single pattern used to do, and they are
 // kept apart because only the first is wrong on a chunk that merely continues a sentence.
 // The marker list is written once so the two cannot drift apart.
 const EXTRA_FILLER_COMMA_MARKERS = "I mean|so|well";
-const EXTRA_FILLER_COMMA_LEADING_RE = new RegExp(
-  String.raw`^(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
+export const EXTRA_FILLER_COMMA_LEADING_RE = new RegExp(
+  String.raw`^(?:${EXTRA_FILLER_COMMA_MARKERS})[ \t]*,[ \t]*`,
   "gi",
 );
-const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
-  String.raw`\s(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
+export const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
+  String.raw`[ \t](?:${EXTRA_FILLER_COMMA_MARKERS})[ \t]*,[ \t]*`,
   "gi",
 );
-const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\s]*/i;
+export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\t ]*/i;
 
-const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
+/**
+ * One run of the same word, from its first copy to its last.
+ *
+ * The `+` is what makes a single pass enough. A pair-only pattern consumes
+ * matches left to right without overlap, so it halves a run and leaves the rest
+ * for another pass. Group 1 is the word itself, so a replacement can keep it or
+ * leave the whole run alone.
+ */
+export const REPEATED_WORD_RE = /\b(\w+)(?:[^\S\n]+\1\b)+/gi;
+
+/**
+ * Doublings English needs. "we had had enough" is past perfect and "the fact
+ * that that happened" is a relative clause, so neither is a false start.
+ */
+const GRAMMATICAL_DOUBLINGS: ReadonlySet<string> = new Set(["had", "that"]);
+
+/** A repeat the speaker meant, which the stutter rules leave alone. */
+export const isGrammaticalDoubling = (word: string): boolean =>
+  GRAMMATICAL_DOUBLINGS.has(word.toLowerCase());
+
+/** Collapses a run of the same word to one, in a single pass. */
+export const collapseRepeatedWords = (text: string): string =>
+  text.replace(REPEATED_WORD_RE, (match, word: string) =>
+    isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
+  );
 
 // Self-correction: "X, actually, Y" -> keep Y. Limit to 60 chars of lead-in to
 // avoid backtracking. Every marker must be comma-delimited on both sides, so
 // ordinary "no" ("I told him no, then we left") and ordinary "I mean" ("the
 // mean of the data, I mean it statistically") are left alone.
-const SELF_CORRECTION_PRECISE_RE =
-  /[^.!?]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
+export const SELF_CORRECTION_PRECISE_RE =
+  /[^.!?,;:]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
+
+const SELF_CORRECTION_PRECISE_MARKERS: readonly string[] = [
+  "actually,",
+  "no,",
+  "i mean,",
+  "or rather,",
+];
+
+/** Prepositions whose object is replaced whole when it spans several words. */
+const SELF_CORRECTION_PREPOSITIONS: ReadonlySet<string> = new Set([
+  "to",
+  "by",
+  "at",
+  "on",
+  "in",
+  "for",
+  "from",
+  "with",
+  "near",
+  "into",
+  "onto",
+]);
+
+/**
+ * The head cut back to a preposition when the replaced value is a multi-word
+ * object. "send the package to san francisco, no, boston" replaces the city, so
+ * the preposition and both of its words stay out of the result.
+ *
+ * The search stops at the nearest preposition. In "send it to bob on monday, no,
+ * tuesday" the corrected value is "monday", so the cut belongs at "on" and not at
+ * the earlier "to", which would delete the recipient as well.
+ */
+const SELF_CORRECTION_TIMES: ReadonlySet<string> = new Set([
+  "today",
+  "tomorrow",
+  "tonight",
+  "yesterday",
+  "now",
+  "later",
+  "soon",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
+
+const cutBackToPreposition = (
+  words: readonly string[],
+  correction: string,
+): string[] | null => {
+  // A time replaces the time in the lead, not the object of the preposition
+  // before it: "I went to the store yesterday, no, today" keeps the store, and
+  // only "yesterday" goes. Cutting back to "to" produced "I went to today".
+  if (
+    SELF_CORRECTION_TIMES.has(correction.toLowerCase().split(/\s+/)[0] ?? "")
+  ) {
+    return null;
+  }
+  for (let index = words.length - 1; index >= 0; index -= 1) {
+    if (!SELF_CORRECTION_PREPOSITIONS.has((words[index] ?? "").toLowerCase())) {
+      continue;
+    }
+    return words.length - index - 1 >= 2 ? words.slice(0, index + 1) : null;
+  }
+  return null;
+};
+
+/**
+ * Prepositional phrases that describe the noun before them ("the person in
+ * charge") instead of naming a new object. The determiner in front of one of
+ * these opens the phrase the speaker replaced, so the cut may cross it.
+ */
+const SELF_CORRECTION_POSTMODIFIERS: ReadonlySet<string> = new Set([
+  "in charge",
+  "in fact",
+  "in general",
+  "in particular",
+  "in question",
+  "at large",
+  "at least",
+  "at hand",
+  "on hand",
+  "on time",
+]);
+
+/**
+ * A postmodifier only counts when it ends the lead. "in General
+ * Correspondence" is a name that continues past the pair, and "in Charge" is a
+ * role that ends there.
+ */
+const endsLeadWithPostmodifier = (
+  words: readonly string[],
+  index: number,
+): boolean => {
+  if (index + 1 !== words.length - 1) return false;
+  const tail = `${words[index] ?? ""} ${words[index + 1] ?? ""}`.toLowerCase();
+  return SELF_CORRECTION_POSTMODIFIERS.has(tail);
+};
+
+/**
+ * A replacement that opens with a determiner ("a blue one") names a phrase of
+ * its own, so the phrase it replaces is the last determiner phrase in the lead,
+ * not just its final word. The scan stops at a preposition that introduces the
+ * replaced object: in "send the report to Bob" the determiner before "report"
+ * belongs to the request, and cutting there would delete it.
+ */
+const cutBackToDeterminer = (
+  words: readonly string[],
+  correction: string,
+): string[] | null => {
+  const first = correction.toLowerCase().split(/\s+/)[0] ?? "";
+  if (!SELF_CORRECTION_DETERMINERS.has(first)) return null;
+  for (let index = words.length - 1; index >= 0; index -= 1) {
+    const word = (words[index] ?? "").toLowerCase();
+    if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
+    if (
+      SELF_CORRECTION_PREPOSITIONS.has(word) &&
+      !endsLeadWithPostmodifier(words, index)
+    ) {
+      return null;
+    }
+  }
+  return null;
+};
+
+/** Words that belong to the phrase a correction replaces, not to the request. */
+const SELF_CORRECTION_DETERMINERS: ReadonlySet<string> = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "his",
+  "her",
+  "its",
+  "our",
+  "their",
+]);
+
+/** The whitespace a match begins with, kept so two sentences stay apart. */
+const leadingWhitespace = (text: string): string =>
+  /^\s*/u.exec(text)?.[0] ?? "";
+
+/**
+ * What is left of a precise self-correction once the abandoned phrase and the
+ * marker are gone.
+ *
+ * "Please send the report by Friday, no, Thursday" replaces one phrase, so the
+ * request before it stays. "It broke, I mean, it broke loudly" repeats the
+ * clause, so the clause goes and the correction stands alone. Deleting the
+ * whole lead-in, as a single rule did, lost the request in the first shape.
+ */
+export const selfCorrectionHead = (
+  window: string,
+  start: number,
+  whole: string,
+): string => {
+  const lower = window.toLowerCase();
+  const markerStart = SELF_CORRECTION_PRECISE_MARKERS.reduce(
+    (latest, marker) => Math.max(latest, lower.lastIndexOf(marker)),
+    -1,
+  );
+  const lead = window
+    .slice(0, markerStart === -1 ? window.length : markerStart)
+    .replace(/,\s*$/, "");
+  const sentenceStart =
+    Math.max(
+      whole.lastIndexOf(".", start - 1),
+      whole.lastIndexOf("!", start - 1),
+      whole.lastIndexOf("?", start - 1),
+    ) + 1;
+  const clause = whole.slice(sentenceStart, start + lead.length).trim();
+  const correction = whole.slice(start + window.length).trimStart();
+  // "I like tea, actually, and coffee" is a parenthetical, not a correction:
+  // a conjunction after the marker continues the clause instead of replacing it.
+  if (/^(?:and|but|or)\b/iu.test(correction)) return window;
+  // A marker with nothing after it is the speaker trailing off. Dropping the
+  // word in front of it turned "send the report, actually," into "send the".
+  // A trailing comma or stop after the marker is the same shape, so anything
+  // that is only punctuation counts as nothing.
+  if (/^[\p{P}\p{S}\s]*$/u.test(correction)) return window;
+  const clauseWords = clause.toLowerCase().split(/\s+/);
+  const correctionWords = correction.toLowerCase().split(/\s+/);
+  if (
+    clauseWords[0] &&
+    correctionWords.length > 1 &&
+    correctionWords[0] === clauseWords[0]
+  ) {
+    // The repeated clause is the whole lead-in, so the match began with the
+    // separator in front of it. Dropping that separator joined "We shipped."
+    // to the correction that replaced the next sentence.
+    return leadingWhitespace(window);
+  }
+  const words = lead.trimEnd().split(/\s+/);
+  const head =
+    cutBackToDeterminer(words, correction) ??
+    cutBackToPreposition(words, correction) ??
+    words.slice(0, Math.max(0, words.length - 1));
+  if (head.length > 0) return `${head.join(" ")} `;
+  // The abandoned clause was the whole lead-in after a sentence, so the match
+  // began with the separator in front of it. Dropping that separator joined
+  // "We shipped." to the correction that replaced the next sentence.
+  return leadingWhitespace(window);
+};
 
 const CONTRACTION_MAP: Record<string, string> = {
   "don't": "do not",
@@ -418,7 +864,7 @@ const BARE_STEMS_THAT_ARE_WORDS = new Set([
   "won't", // "he was wont to nod" became "he was will not to nod"
 ]);
 
-const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
+export const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
   CONTRACTION_MAP,
 ).map(([contraction, expansion]) => {
   const pattern = BARE_STEMS_THAT_ARE_WORDS.has(contraction)
@@ -429,101 +875,17 @@ const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
 
 // Conservative hedging: only clear meta-commentary, not words that change
 // meaning like "rather" in "I would rather not go" or "maybe" as content.
-const HEDGING_RE =
-  /\b(?:I think|I guess|in my opinion|sort of|kind of)\b\s+(\S)/gi;
+export const HEDGING_RE =
+  /\b(?:I think|I guess|in my opinion|sort of|kind of)\b\s+(?!(?:about|of|so)\b)(\S)/gi;
 
-const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
+export const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
   [/\bin order to\b/gi, "to"],
   [/\bdue to the fact that\b/gi, "because"],
   [/\bat this point in time\b/gi, "now"],
   [/\bfor the purpose of\b/gi, "for"],
 ];
 
-const SPOKEN_TLD_SOURCE = "com|org|net|io|ai|co|dev|app";
-
-const SYMBOL_MAP: Array<[RegExp, string]> = [
-  [/\bhashtag\b\s*/gi, "#"],
-  [/\bat sign\b\s*/gi, "@"],
-  [/\bnew line\b/gi, "\n"],
-  [/\bnew paragraph\b/gi, "\n\n"],
-];
-
-// Grammar rather than content. In front of "dot" these words make a phrase
-// ("the dot com bubble"), not a domain, and as the local part of a spoken
-// address they are what "at" already said ("look at example.com"), so both
-// address rules refuse them.
-const SPOKEN_ADDRESS_STOPWORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "this",
-  "that",
-  "these",
-  "those",
-  "my",
-  "your",
-  "our",
-  "their",
-  "its",
-  "his",
-  "her",
-  "him",
-  "them",
-  "me",
-  "it",
-  "us",
-  "you",
-  "i",
-  "we",
-  "they",
-  "he",
-  "she",
-  "there",
-  "here",
-  "now",
-  "then",
-  "look",
-  "back",
-  "no",
-  "not",
-  "each",
-  "every",
-  "one",
-  "all",
-  "some",
-  "any",
-]);
-
-// A spoken domain is "<host> dot <tld>". The host is what keeps the space in
-// "example dot com" from becoming "example .com", and it has to be introduced
-// the way an address is: "to", "at", "is", a preposition, or one of the words
-// that name a site. Without that, the host is whatever noun sat in front of
-// "dot" -- the earlier rule that joined the pair on its own wrote
-// "The.com bubble" and "in the.com folder", and matching any two words wrote
-// "we use.com". "dot" is as common as "at", so the frame is the evidence that
-// separates an address from a phrase, exactly as it does for the email rule. A
-// dictation that is only a domain ("example dot com" on its own) therefore keeps
-// its words, which is the price of never inventing one.
-const SPOKEN_DOMAIN_FRAME_SOURCE = "to|is|at|on|from|via|visit|called|named";
-const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
-  SPOKEN_DOMAIN_FRAME_SOURCE.split("|"),
-);
-const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`\b([\p{L}\p{N}][\p{L}\p{N}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
-  "giu",
-);
-
-// A spoken email address: "<local part> at <domain>.<tld>". "at" is one of the
-// commonest words in English, so the local part must be introduced by a frame
-// that promises an address ("to", "is", "contact"...) and must not itself be a
-// function word, otherwise "look at example.com" would lose its verb.
-const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
-const SPOKEN_EMAIL_RE = new RegExp(
-  String.raw`\b(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}._%+-]{2,})\s+at\s+([\p{L}\p{N}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
-  "giu",
-);
-
-const capitalizeFirst = (s: string): string =>
+export const capitalizeFirst = (s: string): string =>
   s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
 
 /**
@@ -554,27 +916,108 @@ const deleteLeadingPhrase = (text: string, phrase: RegExp): string =>
  * terminator came back with a full stop at the seam, and the following chunk was
  * capitalized as though a new sentence began there.
  */
-const ensureSentencePunctuation = (
+export const ensureSentencePunctuation = (
   sentence: string,
   isFinal = true,
 ): string => {
   const trimmed = sentence.trim();
   if (!trimmed) return "";
-  if (ENDS_SENTENCE_RE.test(trimmed)) return trimmed;
-  return isFinal ? `${trimmed}.` : trimmed;
+  // A mark inside the closing quote or bracket still ends the sentences it
+  // belongs to, so `He asked "is it ready?"` already carries one and must not
+  // gain a full stop after the quote. The fast splitter steps over the closers
+  // the same way.
+  if (ENDS_SENTENCE_RE.test(withoutSentenceClosers(trimmed))) return trimmed;
+  // A list item is a fragment, so it keeps the shape the speaker dictated.
+  const lastLine = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
+  if (/^(?:[-*•]|\d+\.)\s+/u.test(lastLine)) return trimmed;
+  if (!isFinal) return trimmed;
+  // A dictation that ends on a dictated ", " or ";" has no sentence end yet,
+  // and appending a full stop after it produced "Tuesday,.". The mark that is
+  // already there is the one to replace.
+  return `${trimmed.replace(/[,;:]$/u, "")}.`;
 };
 
-const splitIntoSentences = (text: string): string[] => {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return [];
-  if (CONTAINS_TERMINATOR_RE.test(normalized)) {
-    return normalized
-      .split(SENTENCE_SPLIT_RE)
-      .map((s) => s.trim())
-      .filter(Boolean);
+type SentenceRange = { start: number; end: number };
+
+/**
+ * Sentence ranges into `text` itself. A caller that holds spans into the same
+ * string needs the real offsets, so this keeps them instead of returning
+ * rewritten sentences.
+ */
+const splitIntoSentenceRanges = (
+  text: string,
+  protectedRanges?: ReadonlyArray<{
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }>,
+): SentenceRange[] => {
+  const body = text.trim();
+  if (!body) return [];
+  const leading = text.length - text.trimStart().length;
+  if (!CONTAINS_TERMINATOR_RE.test(body)) {
+    return [{ start: leading, end: leading + body.length }];
   }
-  return [normalized];
+  // A prepared caller holds the dictionary ranges, and a term that carries a
+  // period is not a sentence end. They index `text`, so the trim moves them.
+  const spans: ProtectedSpan[] =
+    protectedRanges === undefined
+      ? findProtectedSpans(body)
+      : protectedRanges.map(({ start, end, kinds }) => ({
+          start: start - leading,
+          end: end - leading,
+          kinds: kinds ?? [],
+        }));
+  const cuts: Array<{ start: number; end: number }> = [];
+  let start = 0;
+  for (const match of body.matchAll(SENTENCE_SPLIT_RE)) {
+    // The mark is the terminator itself. A quoted one counts only when the
+    // quote closes on it and a capital follows, and a mark inside code or a URL
+    // never counts, so the splitter asks the same question the sentence spans
+    // do.
+    if (
+      !endsSentenceAt(body, match.index, spans, {
+        requireCapitalAfter: true,
+      })
+    ) {
+      continue;
+    }
+    // The closers belong to the sentence their mark ended, so the slice stops
+    // after them and before the space that follows.
+    const space = match.groups?.space.length ?? 1;
+    cuts.push({ start, end: match.index + match[0].length - space });
+    start = match.index + match[0].length;
+  }
+  cuts.push({ start, end: body.length });
+  return cuts
+    .map(({ start: from, end: to }) => {
+      const slice = body.slice(from, to);
+      const lead = slice.length - slice.trimStart().length;
+      const trimmed = slice.trim();
+      if (!trimmed) return null;
+      const at = leading + from + lead;
+      return { start: at, end: at + trimmed.length };
+    })
+    .filter((range): range is SentenceRange => range !== null);
 };
+
+const splitIntoSentences = (
+  text: string,
+  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
+): string[] =>
+  splitIntoSentenceRanges(text, protectedRanges).map(({ start, end }) => {
+    const slice = text.slice(start, end);
+    const spans =
+      protectedRanges === undefined
+        ? findProtectedSpans(slice)
+        : protectedRanges
+            .map((span) => ({
+              start: Math.max(span.start - start, 0),
+              end: Math.min(span.end - start, slice.length),
+            }))
+            .filter((span) => span.end > span.start);
+    return collapseWhitespaceOutsideSpans(slice, 0, spans, /\s+/gu);
+  });
 
 /**
  * Sentence count under the same definition the transforms split on: a text
@@ -623,13 +1066,12 @@ const removeFillerWords = (
     out = out.replace(EXTRA_FILLER_COMMA_MID_RE, " ");
     if (startsSentence) out = out.replace(EXTRA_FILLER_COMMA_LEADING_RE, " ");
   }
-  // A repeated number word is a number, not a stutter: "twenty twenty six" is a
-  // year and "nine nine nine" is what it looks like, and the written-form pass
-  // reads the repetition to tell both apart from a count.
-  out = out.replace(REPEATED_WORD_RE, (match, word: string) =>
-    isSpokenNumberWord(word) ? match : word,
-  );
-  out = out.replace(/\s{2,}/g, " ").trim();
+  // This is the legacy fallback, and it has no profile to read, so it collapses
+  // a repeat unconditionally. The engine owns the same repair for the path that
+  // has a profile, including the chunk seam; this path does not repair a seam,
+  // because a run longer than a chunk here is one word per chunk.
+  out = mapOutsideRanges(out, findProtectedSpans(out), collapseRepeatedWords);
+  out = collapseWhitespace(out);
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
   // to `^` and it DELETES, so on a chunk cut at whitespace it would take a connective the
   // speaker used mid-sentence. `startsSentence` is what distinguishes the two, and it
@@ -647,8 +1089,13 @@ const removeFillerWords = (
 const SELF_CORRECTION_MARKER_SOURCE =
   "no wait make that|no wait|wait no|make that|or rather|sorry i meant|i meant";
 
-const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
-  String.raw`(\S+)(\s+(?:${SELF_CORRECTION_MARKER_SOURCE})\s*,?\s+)(\S+)`,
+export const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
+  // The lead starts a token. Without that assertion the engine retries the
+  // pattern at every character of a long token it already scanned, because a
+  // match could begin mid-token, which is quadratic on a run like ".........".
+  // A lead that begins mid-token was never a whole word anyway, so no accepted
+  // correction changes.
+  String.raw`(?<!\S)(\S+)(\s+(?:${SELF_CORRECTION_MARKER_SOURCE})\s*,?\s+)(\S+)`,
   "gi",
 );
 
@@ -727,6 +1174,19 @@ const selfCorrectionWord = (text: string): string =>
     .replace(/[^a-z'\u2019]/gu, "")
     .replace(/(?:n['\u2019]t|['\u2019]s)$/u, "");
 
+const isNumberValue = (text: string): boolean =>
+  /^\d+$/u.test(text.trim()) || isSpokenNumberWord(text);
+
+/**
+ * A value with the sentence mark a speaker ended on. "order 2 make that 3."
+ * restates the quantity; the stop belongs to the sentence, not to the number.
+ */
+const withoutTerminalSentenceMark = (text: string): string => {
+  let end = text.length;
+  while (end > 0 && ".!?".includes(text[end - 1])) end -= 1;
+  return text.slice(0, end);
+};
+
 /**
  * Whether a spoken self-correction should drop the word in front of its marker.
  *
@@ -735,12 +1195,34 @@ const selfCorrectionWord = (text: string): string =>
  * wait make that thursday" handed in "wait"), or when an infinitive follows the
  * marker ("sorry i meant to call you" is an apology, not a correction).
  */
-const isSelfCorrection = (lead: string, after: string): boolean => {
+export const isSelfCorrection = (
+  lead: string,
+  after: string,
+  marker = "",
+): boolean => {
   const cleanedLead = selfCorrectionWord(lead);
-  if (!cleanedLead || SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)) {
+  // "order 2 make that 3" is the same restatement as "order two make that
+  // three", but the word-only read of a digit is empty, so the guard below
+  // rejected it before the numeric test could accept it.
+  if (
+    (!cleanedLead && !isNumberValue(lead)) ||
+    SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)
+  ) {
     return false;
   }
   if (SELF_CORRECTION_MARKER_TAILS.has(cleanedLead)) return false;
+  // "make that" is also ordinary English ("the app will make that change"), so
+  // without a comma it only corrects a value: a number the speaker restated.
+  // The replacement has to be a value too, because "in step 2 make that field
+  // optional" is an instruction whose object happens to follow the marker, and
+  // reading it as a correction deleted "2 make that".
+  if (marker.trim().toLowerCase() === "make that") {
+    if (!isNumberValue(lead)) return false;
+    const value = withoutTerminalSentenceMark(
+      after.trim().split(/\s+/u)[0] ?? "",
+    );
+    if (!isNumberValue(value)) return false;
+  }
   return selfCorrectionWord(after) !== "to";
 };
 
@@ -753,12 +1235,12 @@ const fixSelfCorrections = (text: string): string => {
       (
         match,
         lead: string,
-        _marker: string,
+        marker: string,
         after: string,
         offset: number,
         whole: string,
       ) => {
-        if (!isSelfCorrection(lead, after)) return match;
+        if (!isSelfCorrection(lead, after, marker)) return match;
         // The deleted span may have opened a sentence, in which case the word
         // that follows it needs the capital back.
         const before = whole.slice(0, offset);
@@ -766,61 +1248,30 @@ const fixSelfCorrections = (text: string): string => {
         return opensSentence ? capitalizeFirst(after) : after;
       },
     );
-    out = out.replace(SELF_CORRECTION_PRECISE_RE, "");
+    out = out.replace(
+      SELF_CORRECTION_PRECISE_RE,
+      (match: string, offset: number, whole: string) =>
+        selfCorrectionHead(match, offset, whole),
+    );
   } catch {
     return text;
   }
-  return out.replace(/\s{2,}/g, " ").trim();
+  return collapseWhitespace(out);
 };
 
-/**
- * The last word that ends before `offset`, requiring whitespace between it and
- * the offset. Replaces `/(\S+)\s+$/`, whose greedy capture backtracks
- * super-linearly on a long run of spaces.
- */
-const wordBeforeOffset = (whole: string, offset: number): string => {
-  const head = whole.slice(0, offset);
-  let end = head.length;
-  while (end > 0 && /\s/.test(head.charAt(end - 1))) end -= 1;
-  if (end === head.length) return "";
-  let start = end;
-  while (start > 0 && !/\s/.test(head.charAt(start - 1))) start -= 1;
-  return head.slice(start, end);
-};
-
-const joinSpokenDomains = (text: string): string =>
-  text.replace(
-    SPOKEN_DOMAIN_RE,
-    (
-      match,
-      host: string,
-      tld: string,
-      offset: number,
-      whole: string,
-    ): string => {
-      if (SPOKEN_ADDRESS_STOPWORDS.has(host.toLowerCase())) return match;
-      const frame = wordBeforeOffset(whole, offset)
-        .toLowerCase()
-        .replace(/[^a-z]/g, "");
-      return SPOKEN_DOMAIN_FRAMES.has(frame) ? `${host}.${tld}` : match;
-    },
-  );
-
-const joinSpokenEmails = (text: string): string =>
-  text.replace(
-    SPOKEN_EMAIL_RE,
-    (match, frame: string, localPart: string, domain: string) => {
-      if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
-      return `${frame} ${localPart}@${domain}`;
-    },
-  );
+const SYMBOL_MAP: Array<[RegExp, string]> = [
+  [/\bhashtag\b\s*/gi, "#"],
+  [/\bat sign\b\s*/gi, "@"],
+  [/\bnew line\b/gi, "\n"],
+  [/\bnew paragraph\b/gi, "\n\n"],
+];
 
 const applySymbolReplacements = (text: string): string => {
   let out = text;
   for (const [re, repl] of SYMBOL_MAP) {
     out = out.replace(re, repl);
   }
-  return joinSpokenEmails(joinSpokenDomains(out));
+  return out;
 };
 
 const fixCapitalizationAndPunctuation = (
@@ -836,8 +1287,10 @@ const fixCapitalizationAndPunctuation = (
     .join(" ");
 };
 
-const breakIntoParagraphs = (text: string, sentencesPerPara = 3): string => {
-  const sentences = splitIntoSentences(text);
+const groupSentencesIntoParagraphs = (
+  sentences: readonly string[],
+  sentencesPerPara: number,
+): string => {
   if (sentences.length <= sentencesPerPara) return sentences.join(" ");
   const paras: string[] = [];
   for (let i = 0; i < sentences.length; i += sentencesPerPara) {
@@ -846,16 +1299,88 @@ const breakIntoParagraphs = (text: string, sentencesPerPara = 3): string => {
   return paras.join("\n\n");
 };
 
+const breakIntoParagraphs = (
+  text: string,
+  sentencesPerPara = 3,
+  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
+): string =>
+  groupSentencesIntoParagraphs(
+    splitIntoSentences(text, protectedRanges),
+    sentencesPerPara,
+  );
+
 const toPolished = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  // `breakIntoParagraphs` re-joins sentences and moves every offset the
+  // caller's spans describe, so the em-dash substitution runs against the raw
+  // text first, outside those spans. The sentence splitter does not treat an
+  // em dash as a terminator, so the result matches replacing afterwards.
+  const protectedDashes = prepared && spans.length > 0;
+  const source = protectedDashes
+    ? mapOutsideRanges(raw, spans, (part) => part.replaceAll("—", "-"))
+    : raw;
+  return toPolishedBody(
+    source,
+    isFinal,
+    startsSentence,
+    prepared,
+    protectedDashes,
+    spans,
+  );
+};
+
+const toPolishedBody = (
+  raw: string,
+  isFinal: boolean,
+  startsSentence: boolean,
+  prepared: boolean,
+  dashDone: boolean,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+): string => {
+  // A dictated paragraph break is the speaker's own structure, so it survives
+  // the clean-up that flattens every other run of whitespace. Each block is
+  // polished on its own and the blocks rejoin with the break intact. The
+  // caller's spans index `raw`, so each block gets them rebased to its start.
+  const parts: Array<{ text: string; start: number }> = [];
+  let last = 0;
+  for (const match of raw.matchAll(/\n{2,}/gu)) {
+    parts.push({ text: raw.slice(last, match.index), start: last });
+    last = match.index + match[0].length;
+  }
+  parts.push({ text: raw.slice(last), start: last });
+  if (parts.length > 1) {
+    return parts
+      .map(({ text, start }) =>
+        toPolishedBody(
+          text,
+          isFinal,
+          startsSentence,
+          prepared,
+          dashDone,
+          rebaseSpans(spans, start),
+        ),
+      )
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  let text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
   if (!text) return text;
-  text = fixCapitalizationAndPunctuation(text, isFinal);
-  text = breakIntoParagraphs(text, 3);
-  text = text.replaceAll("—", "-");
+  if (!prepared) text = fixCapitalizationAndPunctuation(text, isFinal);
+  // The prepared trim above moves the spans the same way, so rebase them to
+  // `text` before the sentence split collapses whitespace outside them.
+  const localSpans =
+    prepared && spans.length > 0
+      ? rebaseSpans(spans, raw.length - raw.trimStart().length)
+      : [];
+  text = breakIntoParagraphs(text, 3, prepared ? localSpans : undefined);
+  if (!dashDone) text = text.replaceAll("—", "-");
   return text;
 };
 
@@ -936,6 +1461,41 @@ const joinEmailBlocks = (blocks: string[]): string =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+/**
+ * Map spans that index `raw` onto `text` by the term each one holds. A repeated
+ * term maps to its own occurrence, counted in `raw`, so an earlier unprotected
+ * occurrence does not steal the range. Offsets that index `raw` cannot be
+ * reused after normalization.
+ */
+const mapSpansToText = (
+  raw: string,
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): Array<{ start: number; end: number }> => {
+  let from = 0;
+  return spans
+    .map((span) => {
+      const term = raw.slice(span.start, span.end);
+      if (!term) return null;
+      let occurrence = 0;
+      for (
+        let cursor = raw.indexOf(term);
+        cursor !== -1 && cursor < span.start;
+        cursor = raw.indexOf(term, cursor + 1)
+      ) {
+        occurrence += 1;
+      }
+      let at = text.indexOf(term, from);
+      for (let i = 0; i < occurrence && at !== -1; i += 1) {
+        at = text.indexOf(term, at + 1);
+      }
+      if (at === -1) return null;
+      from = at + term.length;
+      return { start: at, end: at + term.length };
+    })
+    .filter((span): span is { start: number; end: number } => span !== null);
+};
+
 const toEmail = (
   raw: string,
   {
@@ -943,27 +1503,46 @@ const toEmail = (
     liftClosing,
     isFinal,
     startsSentence,
+    prepared = false,
+    spans = [],
   }: {
     liftGreeting: boolean;
     liftClosing: boolean;
     isFinal: boolean;
     startsSentence: boolean;
+    prepared?: boolean;
+    spans?: ReadonlyArray<{ start: number; end: number }>;
   },
 ): string => {
   const polished = toPolished(
     assertWithinChunkSize(raw),
     isFinal,
     startsSentence,
+    prepared,
+    spans,
   );
-  const sentences = splitIntoSentences(polished);
+  // `polished` is the normalized text, so the ranges that index `raw` cannot be
+  // reused. Each protected term keeps its text through the polish, so the map
+  // finds it again and the sentence split and the greeting lift respect a term
+  // that carries its own period.
+  const mappedSpans = mapSpansToText(raw, polished, spans);
+  const protectedSentences =
+    mappedSpans.length > 0
+      ? [...findProtectedSpans(polished), ...mappedSpans]
+      : undefined;
+  const sentences = splitIntoSentenceRanges(polished, protectedSentences).map(
+    ({ start, end }) => polished.slice(start, end),
+  );
   if (sentences.length === 0) return polished;
 
   const { greeting, body, closing } = splitEmailSections(sentences, {
     liftGreeting,
     liftClosing,
   });
-  const bodyText =
-    body.length > 0 ? breakIntoParagraphs(body.join(" "), 2) : "";
+  // `body` sentences are already collapsed outside the caller's ranges, so the
+  // grouping must not run a second split that would collapse the protected
+  // spacing inside them.
+  const bodyText = body.length > 0 ? groupSentencesIntoParagraphs(body, 2) : "";
   const joined = joinEmailBlocks([greeting, bodyText, closing]);
 
   return joined || polished;
@@ -972,22 +1551,50 @@ const toEmail = (
 const CHAT_CONNECTIVE_RE =
   /\b(?:furthermore|moreover|additionally|consequently)\b[,\s]+(\S)/gi;
 
-const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
-  const sentences = splitIntoSentences(text);
+const toChat = (
+  raw: string,
+  isFinal = true,
+  startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+): string => {
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  // A prepared input keeps the caller's ranges, so the collapse runs against
+  // the text they describe and a protected phrase keeps its spacing. The raw
+  // path re-detects its own spans after cleaning, in the final collapse.
+  const collapsed = prepared
+    ? collapseWhitespaceOutsideSpansWithRanges(
+        input.text,
+        0,
+        input.spans,
+        /\s{2,}/gu,
+      )
+    : null;
+  const text = collapsed ? collapsed.text : input.text;
+  // Ranges rather than `splitIntoSentences`, which collapses each sentence
+  // against spans it detects itself and would drop the caller's ranges with the
+  // protected spacing they describe. The collapse above shortens the runs
+  // before a phrase, so the ranges it reports are the ones that describe `text`.
+  const protectedSpans = collapsed ? collapsed.spans : findProtectedSpans(text);
+  const sentences = splitIntoSentenceRanges(text, protectedSpans).map(
+    ({ start, end }) => text.slice(start, end),
+  );
   const cleaned = sentences
-    .map((s) => deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE))
+    .map((s) => (prepared ? s : deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE)))
     .map((s) => s.replace(/^[,.\s]+/, "").trim())
     .filter(Boolean);
-  let joined = cleaned
-    .join(" ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  // The prepared text is already collapsed against its own ranges, and a join
+  // of trimmed sentences cannot introduce a second space.
+  let joined = prepared
+    ? cleaned.join(" ")
+    : collapseWhitespace(cleaned.join(" "));
   // Same seam problem as `ensureSentencePunctuation`, and this one appends the stop
   // directly rather than going through the shared helper. The terminator test is
   // `ENDS_SENTENCE_RE` rather than a bare `[.!?]`, so a dictation already ending in
   // `…`, `。`, `！` or `？` does not pick up a second, ASCII, stop on a CJK sentence.
-  if (isFinal && joined && !ENDS_SENTENCE_RE.test(joined)) joined += ".";
+  if (!prepared && isFinal && joined && !ENDS_SENTENCE_RE.test(joined)) {
+    joined += ".";
+  }
   return joined;
 };
 
@@ -1003,7 +1610,7 @@ const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
  * comma that moved to the front survives as its own defect, at any sentence start
  * rather than only at index 0.
  */
-const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+export const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgonna\b/gi, "going to"],
   [/\bwanna\b/gi, "want to"],
   [/\bgotta\b/gi, "got to"],
@@ -1037,33 +1644,122 @@ const toFormal = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  const text = rewriteInformalRegister(
-    expandContractions(
-      toPolished(assertWithinChunkSize(raw), isFinal, startsSentence),
-    ),
-  )
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  const polished = toPolished(
+    assertWithinChunkSize(raw),
+    isFinal,
+    startsSentence,
+    prepared,
+    spans,
+  );
+  if (prepared) return polished;
+  const text = collapseWhitespace(
+    rewriteInformalRegister(expandContractions(polished)),
+  );
   return fixCapitalizationAndPunctuation(text, isFinal);
 };
 
-/** Politeness openers that add nothing once the ask has been extracted. */
-const PROMPT_OPENER_RE = /^(?:hey|hi|hello|so|well|um|uh)\b[,\s]*/i;
+/**
+ * Politeness openers that add nothing once the ask has been extracted.
+ *
+ * Fillers are deliberately absent. `um`, `uh`, `so` and `well` are governed by
+ * the Fillers setting, and the correction pass has already handled them when it
+ * is on. A filler word listed here was deleted a second time with the setting
+ * off, so the Prompt style ignored the user's cleanup choice.
+ */
+const PROMPT_OPENER_RE = /^(?:hey|hi|hello)\b[,\s]*/i;
 const PROMPT_REQUEST_RE =
   /^(?:can you|could you|would you|please|I need you to|I want you to|I need|I want)\b\s*/i;
+
+/** Whether `[start, end)` touches any part of a protected span. */
+const intersectsSpan = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  start: number,
+  end: number,
+): boolean => spans.some((span) => span.start < end && start < span.end);
+
+/**
+ * Shifts spans after the text they describe lost `offset` leading characters.
+ * A span that began before the cut is clamped, and one that ended before it is
+ * dropped because none of it is left.
+ */
+const rebaseSpans = (
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  offset: number,
+): Array<{ start: number; end: number }> =>
+  offset === 0
+    ? [...spans]
+    : spans
+        .map((span) => ({
+          start: Math.max(0, span.start - offset),
+          end: span.end - offset,
+        }))
+        .filter((span) => span.end > 0);
+
+/**
+ * Drops the request framing at the start of a chunk, unless a protected span
+ * covers it. A term the speaker added can be a phrase this style would strip,
+ * and the dictionary outranks the style.
+ */
+const stripPromptFraming = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): string => {
+  let removed = 0;
+  for (const pattern of [PROMPT_OPENER_RE, PROMPT_REQUEST_RE]) {
+    const match = pattern.exec(text.slice(removed));
+    if (!match) continue;
+    // The guard covers every character the delete removes, the separator after
+    // the phrase included: the patterns swallow it, and a span that starts on
+    // the comma (", build" in "Hello, build the report") is still protected.
+    // A dictionary term can also begin inside the framing ("you build" in "Can
+    // you build"), and deleting the framing took the term's first word with it.
+    if (intersectsSpan(spans, removed, removed + match[0].length)) continue;
+    removed += match[0].length;
+  }
+  return removed === 0 ? text : text.slice(removed);
+};
+
+/**
+ * The text a transform works on, and the spans that describe it. A prepared
+ * input keeps the caller's spans, moved by the trim; a raw one is cleaned, so
+ * the caller's ranges no longer describe it.
+ */
+const prepareInput = (
+  raw: string,
+  prepared: boolean,
+  startsSentence: boolean,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): { text: string; spans: ReadonlyArray<{ start: number; end: number }> } => {
+  if (!prepared) {
+    return { text: cleanDictation(raw, startsSentence), spans };
+  }
+  const preparedText = assertWithinChunkSize(raw);
+  return {
+    text: preparedText.trim(),
+    spans: rebaseSpans(
+      spans,
+      preparedText.length - preparedText.trimStart().length,
+    ),
+  };
+};
 
 const toPrompt = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  let text = input.text;
   // Both are anchored to `^` and both DELETE, and `PROMPT_REQUEST_RE` is the one that
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
   if (startsSentence) {
-    text = text.replace(PROMPT_OPENER_RE, "").replace(PROMPT_REQUEST_RE, "");
+    text = stripPromptFraming(text, input.spans);
   }
 
   // Every sentence is kept. Condensing the request must not drop a constraint
@@ -1072,6 +1768,7 @@ const toPrompt = (
   const out = text.trim() || raw.trim();
   if (!out) return out;
   const cased = capitalizeFirst(out);
+  if (prepared) return cased;
   // This appends directly rather than going through `ensureSentencePunctuation`, so
   // it needs `isFinal` as well, and it needs the same CJK-aware terminator test: a
   // bare `[.!?]` left "第一句。" coming back as "第一句。.".
@@ -1091,26 +1788,163 @@ const EDGE_PUNCTUATION_RE = /[,.;\s]/;
  * ideographic space. Deriving the predicate from the class removes the way the
  * two could drift apart again.
  */
-export const stripEdgePunctuation = (text: string): string => {
-  if (!EDGE_PUNCTUATION_RE.test(text)) return text;
+export const stripEdgePunctuation = (text: string): string =>
+  trimEdgePunctuation(text).text;
+
+/**
+ * Strip edge punctuation while keeping any character a protected span covers.
+ * The offset the result starts at comes back with it, so a caller can keep
+ * mapping spans into the text that follows.
+ */
+const trimEdgePunctuation = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  offset = 0,
+): { text: string; offset: number } => {
+  if (!EDGE_PUNCTUATION_RE.test(text)) return { text, offset };
   let start = 0;
   let end = text.length;
-  while (start < end && EDGE_PUNCTUATION_RE.test(text[start])) start += 1;
-  while (end > start && EDGE_PUNCTUATION_RE.test(text[end - 1])) end -= 1;
-  return text.slice(start, end);
+  while (
+    start < end &&
+    EDGE_PUNCTUATION_RE.test(text[start]) &&
+    !intersectsSpan(spans, offset + start, offset + start + 1)
+  ) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    EDGE_PUNCTUATION_RE.test(text[end - 1]) &&
+    !intersectsSpan(spans, offset + end - 1, offset + end)
+  ) {
+    end -= 1;
+  }
+  return { text: text.slice(start, end), offset: offset + start };
 };
 
-const toBullets = (raw: string, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
+/** Whether `value` ends with the text of a protected span. */
+const endsWithProtectedText = (
+  value: string,
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): boolean =>
+  spans.some((span) => {
+    const protectedText = text.slice(span.start, span.end);
+    return protectedText.length > 0 && value.endsWith(protectedText);
+  });
 
-  const sentences = splitIntoSentences(text);
+/**
+ * Splits a sentence at its semicolons, keeping any that sit inside a protected
+ * span. `say "red; blue" now` is one bullet, because the speaker quoted the
+ * semicolon; `ship it; check the logs` is two.
+ */
+const splitAtUnprotectedSemicolons = (
+  sentence: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): Array<{ text: string; start: number }> => {
+  const parts: Array<{ text: string; start: number }> = [];
+  let from = 0;
+  for (let index = 0; index <= sentence.length; index += 1) {
+    const atEnd = index === sentence.length;
+    const breaks =
+      atEnd ||
+      (sentence[index] === ";" &&
+        !intersectsSpan(spans, offset + index, offset + index + 1));
+    if (!breaks) continue;
+    parts.push({ text: sentence.slice(from, index), start: offset + from });
+    from = index + 1;
+  }
+  return parts;
+};
+
+/**
+ * Collapse runs of whitespace outside the protected spans and keep the text
+ * inside them as the speaker wrote it. `say "red  blue" now` is one bullet, so
+ * the two spaces inside the quote are the speaker's, not formatting.
+ */
+export const collapseWhitespaceOutsideSpansWithRanges = (
+  value: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  runs: RegExp = /\s{2,}/gu,
+): { text: string; spans: { start: number; end: number }[] } => {
+  let out = "";
+  let cursor = 0;
+  const mapped: { start: number; end: number }[] = [];
+  const flush = (end: number) => {
+    out += value.slice(cursor, end).replace(runs, " ");
+    cursor = end;
+  };
+  for (const span of spans) {
+    const start = Math.max(span.start - offset, cursor);
+    const end = Math.min(span.end - offset, value.length);
+    if (start >= end || start >= value.length) continue;
+    flush(start);
+    mapped.push({ start: out.length, end: out.length + (end - start) });
+    out += value.slice(start, end);
+    cursor = end;
+  }
+  flush(value.length);
+  // A collapsed run before a span moves it left, so the caller cannot keep the
+  // offsets it passed in: the trim moves every span the same way.
+  const lead = out.length - out.trimStart().length;
+  const text = out.trim();
+  return {
+    text,
+    spans: mapped
+      .map(({ start, end }) => ({
+        start: Math.max(start - lead, 0),
+        end: Math.min(Math.max(end - lead, 0), text.length),
+      }))
+      .filter(({ start, end }) => end > start),
+  };
+};
+
+const collapseWhitespaceOutsideSpans = (
+  value: string,
+  offset: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  runs: RegExp = /\s{2,}/gu,
+): string =>
+  collapseWhitespaceOutsideSpansWithRanges(value, offset, spans, runs).text;
+
+/** Collapse whitespace runs outside protected spans. */
+const collapseWhitespace = (text: string): string =>
+  collapseWhitespaceOutsideSpans(text, 0, findProtectedSpans(text));
+
+const toBullets = (
+  raw: string,
+  startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
+): string => {
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  const text = input.text;
+  // The cleaning path rewrites the text, so the quotes, code and links it
+  // carries are protected from the text in hand. A prepared input keeps the
+  // caller's ranges, moved by the trim.
+  const protectedSpans = prepared ? input.spans : findProtectedSpans(text);
+
+  const sentences = splitIntoSentenceRanges(text, protectedSpans);
   if (sentences.length === 0) return text;
 
-  const ideas: string[] = [];
-  for (const s of sentences) {
-    const parts = s.includes(";") ? s.split(";") : [s];
-    for (const p of parts) {
-      const trimmed = stripEdgePunctuation(p);
+  const ideas: Array<{ text: string; start: number }> = [];
+  for (const { start, end } of sentences) {
+    // The ranges index the text that owns the protected spans, so a run of
+    // spaces cannot shift the semicolon check onto the wrong character.
+    const sentence = text.slice(start, end);
+    const parts = splitAtUnprotectedSemicolons(sentence, start, protectedSpans);
+    for (const part of parts) {
+      // The trim runs first, on the part whose coordinates the spans describe,
+      // and it keeps a protected term's own trailing stop ("Acme Inc."). The
+      // collapse then works from the offset the trim returned.
+      const edge = trimEdgePunctuation(part.text, protectedSpans, part.start);
+      const trimmed = collapseWhitespaceOutsideSpans(
+        edge.text,
+        edge.offset,
+        protectedSpans,
+        /\s+/gu,
+      );
       // An idea is anything with a letter or a digit in it. A length threshold
       // cannot decide this: at 2 characters it drops "no", and because the
       // fallback below only applies when EVERY fragment was short, one longer
@@ -1118,16 +1952,41 @@ const toBullets = (raw: string, startsSentence = true): string => {
       // single bullet reading "Stop". The threshold that was here did drop a lone em
       // dash and a bare hyphen, but only as a side effect of counting characters; the
       // test names the property instead.
-      if (/[\p{L}\p{N}]/u.test(trimmed)) ideas.push(trimmed);
+      if (/[\p{L}\p{N}]/u.test(trimmed)) {
+        const lead = edge.text.length - edge.text.trimStart().length;
+        ideas.push({ text: trimmed, start: edge.offset + lead });
+      }
     }
   }
 
-  const source = ideas.length > 0 ? ideas : sentences;
+  const source =
+    ideas.length > 0
+      ? ideas
+      : sentences.map(({ start, end }) => {
+          const sentence = text.slice(start, end);
+          const lead = sentence.length - sentence.trimStart().length;
+          return {
+            text: collapseWhitespaceOutsideSpans(
+              sentence,
+              start,
+              protectedSpans,
+            ),
+            start: start + lead,
+          };
+        });
 
-  const bullets = source.map((idea) => {
-    let out = idea.trim().replace(/^[•\-*]\s*/u, "");
-    out = capitalizeFirst(out.replace(/\.$/, "").trim());
-    return `- ${out}`;
+  const bullets = source.map(({ text: idea, start }) => {
+    let out = idea.trim();
+    // A marker inside a protected span is the speaker's text, not a bullet.
+    if (!intersectsSpan(protectedSpans, start, start + 1)) {
+      out = out.replace(/^[•\-*]\s*/u, "");
+    }
+    // The bullet rule drops the sentence-final stop it adds, and a protected
+    // term keeps the one it came with: a company name is not a sentence.
+    if (!endsWithProtectedText(out, text, protectedSpans)) {
+      out = out.replace(/\.$/, "");
+    }
+    return `- ${capitalizeFirst(out.trim())}`;
   });
 
   return bullets.join("\n");
@@ -1137,21 +1996,112 @@ const toConcise = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  const input = prepareInput(raw, prepared, startsSentence, spans);
+  if (prepared) {
+    // The caller's ranges index this text, so the collapse protects them and a
+    // protected phrase keeps its spacing.
+    return collapseWhitespaceOutsideSpans(
+      input.text,
+      0,
+      input.spans,
+      /\s{2,}/gu,
+    );
+  }
+  let text = input.text;
   text = deleteLeadingPhrase(text, HEDGING_RE);
   for (const [re, repl] of REDUNDANT_PHRASES) {
     text = text.replace(re, repl);
   }
-  text = text.replace(/\s{2,}/g, " ").trim();
+  text = collapseWhitespace(text);
   return fixCapitalizationAndPunctuation(text, isFinal);
 };
 
-const ACTION_SENTENCE_RE =
-  /\b(?:need to|should|must|will|todo|action|next step|follow up|decide|decision)\b/i;
+const ACTION_OPENERS: ReadonlyArray<string> = [
+  "also ",
+  "and ",
+  "but ",
+  "finally ",
+  "next ",
+  "okay ",
+  "ok ",
+  "plus ",
+  "so ",
+  "then ",
+];
 
+/**
+ * Verbs that make a sentence an action only at its opening, and phrases that
+ * make it one anywhere.
+ *
+ * The verbs used to match anywhere, which read a status note such as "project
+ * update the migration is done" as an action because it contains "update". A
+ * verb states an action when it is the sentence's own imperative; a modal
+ * obligation states one wherever it sits ("we need to ship today").
+ */
+const ACTION_VERBS_ANYWHERE: ReadonlyArray<string> = [
+  "action item",
+  "must",
+  "need to",
+  "next step",
+  "should",
+];
+
+const ACTION_IMPERATIVES: ReadonlyArray<string> = [
+  "ask",
+  "book",
+  "buy",
+  "call",
+  "check",
+  "clean",
+  "confirm",
+  "deploy",
+  "draft",
+  "email",
+  "file",
+  "fix",
+  "follow up",
+  "make sure to",
+  "merge",
+  "order",
+  "pay",
+  "ping",
+  "plan",
+  "prepare",
+  "remember to",
+  "reply",
+  "review",
+  "schedule",
+  "send",
+  "set up",
+  "share",
+  "ship",
+  "submit",
+  "test",
+  "update",
+  "write",
+];
+
+const ACTION_OPENER_PREFIXES = ACTION_OPENERS.map(
+  (word) => String.raw`(?:${word.trim()}),?\s+`,
+).join("|");
+const ACTION_FIRST_PERSON = String.raw`^(?:i|we)(?:'ll|'d| will| would| need to| should| must)\b`;
+const ACTION_ANYWHERE = String.raw`\b(?:${ACTION_VERBS_ANYWHERE.join("|")})\b`;
+
+const ACTION_SENTENCE_RE = new RegExp(
+  String.raw`^(?:${ACTION_OPENER_PREFIXES})?(?:${ACTION_IMPERATIVES.join("|")})\b|${ACTION_FIRST_PERSON}|${ACTION_ANYWHERE}`,
+  "i",
+);
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
-type NoteBuckets = { notes: string[]; actions: string[] };
+/**
+ * One note line. A protected token longer than the chunk cap arrives verbatim
+ * and keeps its place, because the note rendering would strip its final period
+ * and capitalise its first letter.
+ */
+type NoteLine = { text: string; verbatim: boolean };
+type NoteBuckets = { notes: NoteLine[]; actions: string[] };
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -1161,13 +2111,19 @@ type NoteBuckets = { notes: string[]; actions: string[] };
  * chunk, and the RESULT is accumulated across all of them before anything is written -- see
  * `applyFastStyle`.
  */
-const classifyForNotes = (raw: string, startsSentence = true): NoteBuckets => {
-  let text = cleanDictation(raw, startsSentence);
-  const notes: string[] = [];
+const classifyForNotes = (
+  raw: string,
+  startsSentence = true,
+  prepared = false,
+): NoteBuckets => {
+  const text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
+  const notes: NoteLine[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
     if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
-    else notes.push(sentence);
+    else notes.push({ text: sentence, verbatim: false });
   }
   return { notes, actions };
 };
@@ -1192,7 +2148,13 @@ const renderNotes = (buckets: NoteBuckets): string => {
   const parts: string[] = [];
   if (notes.length > 0) {
     parts.push(
-      notes.map((s) => `- ${capitalizeFirst(s.replace(/\.$/, ""))}`).join("\n"),
+      notes
+        .map((note) =>
+          note.verbatim
+            ? note.text
+            : `- ${capitalizeFirst(note.text.replace(/\.$/, ""))}`,
+        )
+        .join("\n"),
     );
   }
   if (actions.length > 0) {
@@ -1245,6 +2207,8 @@ const applyStyleToChunk = (
   chunk: string,
   toneId: string,
   position: { isFirst: boolean; isLast: boolean; startsSentence: boolean },
+  prepared = false,
+  spans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   switch (toneId) {
     // `POLISHED_TONE_ID` IS the string "default" (`tone.utils.ts:8`), so the
@@ -1252,24 +2216,56 @@ const applyStyleToChunk = (
     // same value and could never be reached. Naming the constant only is what keeps
     // the value in one place.
     case POLISHED_TONE_ID:
-      return toPolished(chunk, position.isLast, position.startsSentence);
+      return toPolished(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     case EMAIL_TONE_ID:
       return toEmail(chunk, {
         liftGreeting: position.isFirst,
         liftClosing: position.isLast,
         isFinal: position.isLast,
         startsSentence: position.startsSentence,
+        prepared,
+        spans,
       });
     case CHAT_TONE_ID:
-      return toChat(chunk, position.isLast, position.startsSentence);
+      return toChat(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     case FORMAL_TONE_ID:
-      return toFormal(chunk, position.isLast, position.startsSentence);
+      return toFormal(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     case PROMPT_TONE_ID:
-      return toPrompt(chunk, position.isLast, position.startsSentence);
+      return toPrompt(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     case BULLETS_TONE_ID:
-      return toBullets(chunk, position.startsSentence);
+      return toBullets(chunk, position.startsSentence, prepared, spans);
     case CONCISE_TONE_ID:
-      return toConcise(chunk, position.isLast, position.startsSentence);
+      return toConcise(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+        spans,
+      );
     default:
       // Custom and deprecated tones reach here only when a caller skipped
       // canApplyFastStyle. A free-form prompt cannot be honoured locally, and a
@@ -1277,6 +2273,184 @@ const applyStyleToChunk = (
       // the input unchanged rather than silently picking a different style.
       return chunk;
   }
+};
+
+/** Private-use characters that mark where an oversized token is parked. */
+const OVERSIZED_OPEN = "\uE000";
+const OVERSIZED_CLOSE = "\uE001";
+
+type MaskedText = {
+  text: string;
+  spans: Array<{ start: number; end: number }>;
+  tokens: string[];
+  /** The namespace this pass used, so restoration only touches its own markers. */
+  prefix: string;
+};
+
+/**
+ * A marker namespace the text does not already contain. A dictation can hold
+ * the private-use characters themselves, and a fixed marker then matched text
+ * the speaker dictated and replaced it with the parked URL.
+ */
+const unusedMarkerPrefix = (text: string): string => {
+  for (let nonce = 0; ; nonce += 1) {
+    const prefix = `${OVERSIZED_OPEN}${nonce}:`;
+    if (!text.includes(prefix)) return prefix;
+  }
+};
+
+/**
+ * Parks every protected token too long to sit inside one chunk.
+ *
+ * Such a token cannot be cut, so the chunker emits it whole and a note built
+ * around it loses the sentence that introduced and continued it. Parked behind a
+ * short marker, the sentence chunks normally, and the token goes back into the
+ * rendered note afterwards.
+ */
+const maskOversizedSpans = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): MaskedText | null => {
+  const oversized = spans.filter(
+    (span) => span.end - span.start > MAX_INPUT_CHARS,
+  );
+  if (oversized.length === 0) return null;
+
+  const tokens = oversized.map((span) => text.slice(span.start, span.end));
+  const prefix = unusedMarkerPrefix(text);
+  const markers = tokens.map((_, index) => `${prefix}${index}`);
+
+  let masked = "";
+  let cursor = 0;
+  const markerSpans: Array<{ start: number; end: number }> = [];
+  oversized.forEach((span, index) => {
+    masked += text.slice(cursor, span.start);
+    markerSpans.push({
+      start: masked.length,
+      end: masked.length + markers[index].length + OVERSIZED_CLOSE.length,
+    });
+    masked += `${markers[index]}${OVERSIZED_CLOSE}`;
+    cursor = span.end;
+  });
+  masked += text.slice(cursor);
+
+  const shrinks = oversized.map(
+    (span, index) =>
+      span.end - span.start - markers[index].length - OVERSIZED_CLOSE.length,
+  );
+  const moved = spans.map((span) => {
+    const parked = oversized.findIndex(
+      (candidate) =>
+        candidate.start === span.start && candidate.end === span.end,
+    );
+    if (parked !== -1) return { ...markerSpans[parked] };
+    let shift = 0;
+    for (let index = 0; index < oversized.length; index += 1) {
+      if (oversized[index].end > span.start) break;
+      shift += shrinks[index];
+    }
+    return { start: span.start - shift, end: span.end - shift };
+  });
+
+  return { text: masked, spans: moved, tokens, prefix };
+};
+
+/**
+ * Puts every parked token back. A marker the notes pass rewrote would leave a
+ * private-use fragment in the output, so the caller checks for one and falls
+ * back rather than shipping it.
+ */
+const restoreOversizedTokens = (
+  text: string,
+  tokens: readonly string[],
+  prefix: string,
+): string => {
+  let out = text;
+  tokens.forEach((token, index) => {
+    out = out.split(`${prefix}${index}${OVERSIZED_CLOSE}`).join(token);
+  });
+  return out;
+};
+
+/** The notes pass over a set of chunks, in order. */
+const notesFromChunks = (chunks: readonly Chunk[], prepared: boolean): string =>
+  renderNotes(
+    chunks.reduce<NoteBuckets>(
+      (into, chunk) =>
+        mergeNoteBuckets(
+          into,
+          // A token over the cap has nowhere to be classified without being
+          // resized, so it is carried through untouched instead of throwing and
+          // losing the formatting for the whole dictation.
+          chunk.indivisible
+            ? { notes: [{ text: chunk.text, verbatim: true }], actions: [] }
+            : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
+        ),
+      { notes: [], actions: [] },
+    ),
+  );
+
+/**
+ * Applies one tone to every chunk of a dictation. Shared by the cleaning path
+ * (`applyFastStyle`) and the formatting-only path (`applyFastStyleFormatting`)
+ * so the chunk boundaries, the notes reordering and the join rule cannot drift
+ * between them.
+ */
+const applyToneAcrossChunks = (
+  raw: string,
+  toneId: string,
+  prepared: boolean,
+  extraSpans: ReadonlyArray<{ start: number; end: number }> = [],
+): string => {
+  // A cut that lands inside a URL, a number or a masked code span would split
+  // it, and the join puts a space where the split fell.
+  // A caller's range can cover a span this pass detects, and two intervals over
+  // one token park it twice, which restores it twice.
+  const spans = mergeSpanList([...findProtectedSpans(raw), ...extraSpans]);
+
+  if (toneId === NOTES_TONE_ID) {
+    const masked = maskOversizedSpans(raw, spans);
+    if (masked === null)
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+    const restored = restoreOversizedTokens(
+      notesFromChunks(splitIntoChunks(masked.text, masked.spans), prepared),
+      masked.tokens,
+      masked.prefix,
+    );
+    // A marker the notes pass rewrote would leave a fragment in the output, so
+    // the unparked layout is the fallback rather than a broken line. Only this
+    // pass's namespace counts; the characters alone can be dictated text.
+    if (restored.includes(masked.prefix)) {
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+    }
+    return restored;
+  }
+
+  const chunks = splitIntoChunks(raw, spans);
+
+  const lastIndex = chunks.length - 1;
+  return chunks
+    .map((chunk, index) => {
+      if (chunk.indivisible) return chunk.text;
+      const chunkEnd = chunk.start + chunk.text.length;
+      return applyStyleToChunk(
+        chunk.text,
+        toneId,
+        {
+          isFirst: index === 0,
+          isLast: index === lastIndex,
+          startsSentence: chunk.startsSentence,
+        },
+        prepared,
+        spans
+          .filter((span) => span.start >= chunk.start && span.end <= chunkEnd)
+          .map((span) => ({
+            start: span.start - chunk.start,
+            end: span.end - chunk.start,
+          })),
+      );
+    })
+    .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
 };
 
 /**
@@ -1314,7 +2488,7 @@ const applyStyleToChunk = (
 const CALENDAR_WORD_RE =
   /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|september|october|november|december)\b/gi;
 
-const capitalizeCalendarWords = (text: string): string =>
+export const capitalizeCalendarWords = (text: string): string =>
   text.replace(CALENDAR_WORD_RE, (match) => capitalizeFirst(match));
 
 // Words whose lowercase spelling is common enough that a dictionary term
@@ -1367,7 +2541,71 @@ export type FastStyleOptions = {
   dictionaryTerms?: readonly string[];
 };
 
-const applyDictionaryCasing = (
+/**
+ * Runs `rewrite` over the text between spans and leaves every span as it is.
+ * Spans arrive sorted and merged, so one pass is enough.
+ */
+const rewriteOutsideSpans = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  rewrite: (prose: string) => string,
+): string => {
+  if (spans.length === 0) return rewrite(text);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) {
+      parts.push(rewrite(text.slice(cursor, span.start)));
+    }
+    parts.push(text.slice(span.start, span.end));
+    cursor = Math.max(cursor, span.end);
+  }
+  parts.push(rewrite(text.slice(cursor)));
+  return parts.join("");
+};
+
+type ClaimRange = { start: number; end: number };
+
+type Claims = {
+  /** Claims, ascending by start. */
+  readonly ranges: readonly ClaimRange[];
+  /** The furthest end among the claims up to and including each index. */
+  readonly furthestEnd: readonly number[];
+};
+
+const emptyClaims = (): Claims => ({ ranges: [], furthestEnd: [] });
+
+/** Whether a claim starting at or before `start` also ends at or after `end`. */
+const isClaimed = (claims: Claims, start: number, end: number): boolean => {
+  let low = 0;
+  let high = claims.ranges.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if ((claims.ranges[mid]?.start ?? 0) <= start) {
+      found = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return found >= 0 && (claims.furthestEnd[found] ?? 0) >= end;
+};
+
+const mergeClaims = (claims: Claims, added: readonly ClaimRange[]): Claims => {
+  const ranges = [...claims.ranges, ...added].sort(
+    (left, right) => left.start - right.start,
+  );
+  const furthestEnd: number[] = [];
+  let furthest = -1;
+  for (const range of ranges) {
+    furthest = Math.max(furthest, range.end);
+    furthestEnd.push(furthest);
+  }
+  return { ranges, furthestEnd };
+};
+
+export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
 ): string => {
@@ -1388,18 +2626,68 @@ const applyDictionaryCasing = (
         !COMMON_WORD_TERMS.has(term.toLowerCase()),
     )
     .sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const term of candidates) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-    // Lookarounds rather than `\b`: the ASCII word boundary never matched a
-    // term that starts or ends in a non-ASCII letter ("Beyoncé"), so those
-    // terms were silently skipped.
-    const pattern = String.raw`(?<![\p{L}\p{N}])${escaped}(?![\p{L}\p{N}])`;
-    out = out.replace(new RegExp(pattern, "giu"), (match) =>
-      match === term ? match : term,
-    );
-  }
-  return out;
+  // Lookarounds rather than `\b`: the ASCII word boundary never matched a term
+  // that starts or ends in a non-ASCII letter ("Beyoncé"), so those terms were
+  // silently skipped. The pattern is shared with the protected spans.
+  const rewrite = (prose: string): string => {
+    // Each replacement is the term itself, so every match keeps its length and
+    // the ranges stay valid for the whole sweep.
+    //
+    // Terms are taken longest first, so a match that sits inside a longer term's
+    // match is a word from that term. Recasing it here was how the path inside a
+    // dictionary address was rewritten by the word it contains.
+    //
+    // The claims are held as a sorted run of starts with the furthest end seen
+    // so far, and each match is answered by a binary search. Scanning every
+    // earlier claim instead made one repeated term quadratic, and the sweep runs
+    // over the reassembled text, so the chunk limit did not bound it.
+    let claims = emptyClaims();
+    let out = prose;
+    for (const term of candidates) {
+      const added: ClaimRange[] = [];
+      out = out.replace(
+        dictionaryTermPattern(term),
+        (match, offset: number) => {
+          const end = offset + match.length;
+          if (isClaimed(claims, offset, end)) return match;
+          // Two matches of one term never overlap, so this term's claims cannot
+          // hide each other and are merged in one pass after it.
+          added.push({ start: offset, end });
+          return match === term ? match : term;
+        },
+      );
+      if (added.length > 0) claims = mergeClaims(claims, added);
+    }
+    return out;
+  };
+  // A path, a URL or an identifier is spelled the way it is on disk, so a term
+  // that matches part of one must not recase it. A span inside a match of the
+  // term is the term itself and stays editable, or "IOS" could never become
+  // "iOS" and "GITHUB API" could never become "GitHub API".
+  const termSpans = candidates
+    .flatMap((term) =>
+      [...text.matchAll(dictionaryTermPattern(term))].map((match) => ({
+        start: match.index ?? 0,
+        end: (match.index ?? 0) + match[0].length,
+      })),
+    )
+    .sort((a, b) => a.start - b.start);
+  let termIndex = 0;
+  let furthestEnd = -1;
+  const spans = findProtectedSpans(text).filter((span) => {
+    // Spans and term matches are both sorted, so one sweep answers every span.
+    // The furthest end is kept because a short term that starts earlier can
+    // end inside the span while a longer one still covers it.
+    while (
+      termIndex < termSpans.length &&
+      termSpans[termIndex].start <= span.start
+    ) {
+      furthestEnd = Math.max(furthestEnd, termSpans[termIndex].end);
+      termIndex += 1;
+    }
+    return furthestEnd < span.end;
+  });
+  return rewriteOutsideSpans(text, spans, rewrite);
 };
 
 /**
@@ -1430,52 +2718,50 @@ export const applyFastStyle = (
   }
 
   try {
-    const chunks = splitIntoChunks(trimmed);
-
-    // The notes tone is the one transform whose OUTPUT is a reordering, so it cannot be
-    // applied per chunk and concatenated. `toNotes` used to split a chunk into ordinary
-    // notes and actions and emit notes-then-actions for THAT chunk; applied per chunk, a
-    // long dictation came out as
-    //
-    //     [chunk1 notes][chunk1 actions][chunk2 notes][chunk2 actions]
-    //
-    // so an action from an early chunk sat ABOVE ordinary notes from a later one, and the
-    // same content reordered purely by crossing the cap. Measured before this change: an
-    // action at 14961 characters and a note after it styled to
-    // "- [ ] We need to ship the release today" followed by
-    // "- The weather in Lagos has been unusually wet this week", where under the cap the
-    // same two sentences give the notes first and the action last.
-    //
-    // So classify every chunk and emit once. The chunk cap still applies -- each chunk goes
-    // through `classifyForNotes`, which asserts it -- and the `try` still catches a throw
-    // from any chunk, so the raw transcript remains the answer when one fails.
-    if (toneId === NOTES_TONE_ID) {
-      const buckets = chunks.reduce<NoteBuckets>(
-        (into, chunk) =>
-          mergeNoteBuckets(
-            into,
-            classifyForNotes(chunk.text, chunk.startsSentence),
-          ),
-        { notes: [], actions: [] },
-      );
-      return finalizeFastStyle(renderNotes(buckets), options);
-    }
-
-    const lastIndex = chunks.length - 1;
-    const styled = chunks
-      .map((chunk, index) =>
-        applyStyleToChunk(chunk.text, toneId, {
-          isFirst: index === 0,
-          isLast: index === lastIndex,
-          startsSentence: chunk.startsSentence,
-        }),
-      )
-      .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
-    return finalizeFastStyle(styled, options);
+    return finalizeFastStyle(
+      applyToneAcrossChunks(trimmed, toneId, false),
+      options,
+    );
   } catch {
     // A transform threw. The raw transcript is the only answer that cannot lose
     // what was said, so it is what the caller gets.
     return rawTranscript;
+  }
+};
+
+/**
+ * Applies only the shape of a tone to text the local style engine has already
+ * cleaned.
+ *
+ * `applyFastStyle` cleans internally because the fallback paths hand it raw
+ * transcript. A profile can switch a cleanup category off, so the engine runs
+ * the corrections itself and then asks for the tone's formatting alone. Cleaning
+ * a second time here would silently restore a category the profile disabled.
+ */
+export const applyFastStyleFormatting = (
+  raw: string,
+  toneId: string | null,
+  protectedSpans: ReadonlyArray<{
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }> = [],
+): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (!toneId || toneId === VERBATIM_TONE_ID || toneId === "disabled") {
+    return raw;
+  }
+  try {
+    // The spans describe `raw`, and every one of them moves with the trim.
+    return applyToneAcrossChunks(
+      trimmed,
+      toneId,
+      true,
+      rebaseSpans(protectedSpans, raw.length - raw.trimStart().length),
+    );
+  } catch {
+    return raw;
   }
 };
 
