@@ -1,0 +1,10 @@
+#!/bin/sh
+# AppImage tooling from the bundle. The AppImage runtime needs FUSE, which a
+# sandbox does not have, so this extracts and runs instead. mksquashfs and file
+# come from the bundle and system/tools.
+here=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$here/.." && pwd)
+export APPIMAGE_EXTRACT_AND_RUN=1
+export ARCH="${ARCH:-x86_64}"
+export PATH="$here/bin:$here/usr/bin:$root/system/tools/bin:$PATH"
+exec "$here/usr/bin/linuxdeploy" "$@"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# squashfs-tools needs liblzo2, which only the bundle carries. Run the real
+# binary on the bundle loader rather than exporting the bundle lib directory,
+# because that directory holds an older libc and would break host tools.
+here=$(cd "$(dirname "$0")/.." && pwd)
+exec "$here/bin/run-with-runtime" "$here/usr/libexec/mksquashfs" "$@"

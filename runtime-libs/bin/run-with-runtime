@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs a binary against the bundled Debian 12 runtime.
+#
+# The host loader is not used, because a host glibc newer than the bundle loads
+# the bundle's older libc and aborts. The bundle's own loader keeps the pair
+# matched. Libraries come from the bundle first, then the extracted sysroot.
+#
+# Two directories sit below the one the loader searches by default: PulseAudio
+# keeps `libpulsecommon` and `libpulsecore` in `usr/lib/x86_64-linux-gnu/pulseaudio`,
+# and its modules in `usr/lib/pulse-*/modules`. Without both on the path, `pactl`
+# dies on `libpulsecommon-16.1.so` and the daemon dies on `libpulsecore-16.1.so`.
+# Appended only when present, so the launcher still works on a bundle without them.
+bundle=$(cd "$(dirname "$0")/.." && pwd)
+sysroot=${MAUSVOICE_SYSROOT:-/tmp/sysroot}
+libs="$bundle/usr/lib/x86_64-linux-gnu:$bundle/lib/x86_64-linux-gnu:$sysroot/usr/lib/x86_64-linux-gnu:$sysroot/lib/x86_64-linux-gnu"
+for d in "$bundle/usr/lib/x86_64-linux-gnu/pulseaudio" "$bundle"/usr/lib/pulse-*/modules; do
+  [ -d "$d" ] && libs="$libs:$d"
+done
+exec "$bundle/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+  --library-path "$libs" \
+  "$@"

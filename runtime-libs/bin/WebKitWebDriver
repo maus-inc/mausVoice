@@ -1,0 +1,9 @@
+#!/bin/sh
+# WebKitWebDriver from the extracted dev sysroot, started on the bundled runtime.
+#
+# The sysroot binary is a C++ program linked against the sysroot's WebKit stack,
+# and the host cannot load that stack. Routing through run-with-runtime keeps the
+# loader and libc matched. Override the sysroot with MAUSVOICE_SYSROOT.
+here=$(cd "$(dirname "$0")/.." && pwd)
+sysroot=${MAUSVOICE_SYSROOT:-/tmp/sysroot}
+exec "$here/bin/run-with-runtime" "$sysroot/usr/bin/WebKitWebDriver" "$@"

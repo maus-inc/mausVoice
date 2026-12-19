@@ -1,0 +1,35 @@
+pnpm store archive (G34)
+=======================
+
+Why this file is here
+---------------------
+A sandbox that cannot reach registry.npmjs.org cannot run `pnpm install`, so no
+`node_modules` exists and every JS gate fails at the first import. The repo pins
+`pnpm@10.34.5` and the store layout is specific to that major, so the archive is
+produced by 10.34.5 against this repository's own `pnpm-lock.yaml`.
+
+Files
+-----
+File    : node/store.tar.xz (split into store.tar.xz.part-NN, 94,371,840 B each)
+Source  : `pnpm fetch --frozen-lockfile --store-dir <dir>` at the repository root
+          on pnpm 10.34.5, packed with `tar -c . | xz -T0 -3`
+Contents: the v10 content-addressed store, 1.4 GB unpacked
+
+Use it
+------
+    cat node/store.tar.xz.part-* > /tmp/store.tar.xz
+    mkdir -p /tmp/pnpm-store && tar xJf /tmp/store.tar.xz -C /tmp/pnpm-store
+    pnpm install --frozen-lockfile --offline --store-dir /tmp/pnpm-store
+
+`setup-toolchain.sh` does this and then verifies that `node_modules` appears.
+The offline install was measured here: exit 0, 1.4 GB `node_modules`, pnpm 10.34.5.
+A store from a different pnpm major is not interchangeable; check `pnpm --version`
+first, because the repo's `packageManager` field is what corepack honours.
+
+What it does not cover
+----------------------
+The store holds package tarballs, not postinstall output. `chromedriver`'s
+postinstall reaches googlechromelabs.github.io, so keep
+`CHROMEDRIVER_SKIP_DOWNLOAD=true` and use `drivers/chromedriver-152.0.0/`.
+Playwright is not a repository dependency; `ui/` carries playwright-core for the
+capture pipeline instead.

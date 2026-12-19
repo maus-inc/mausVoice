@@ -1,0 +1,34 @@
+SonarJS rule parity (G35)
+==========================
+
+Vendored here: `eslint` 9, `eslint-plugin-sonarjs` 3 and
+`@typescript-eslint/parser` 8 with their full dependency closure under
+`node_modules/`, plus `run.mjs`, a runner that lints TypeScript files with the
+plugin's recommended rule set. The versions are pinned in `package-lock.json`.
+
+    cd /path/to/mausVoice
+    node /tmp/sandbox-vendor/sonar/run.mjs apps/desktop/src/main.tsx
+
+The runner sets `cwd` to the directory it is called from, so run it from the
+repository root. It prints one line per finding as `path:line:column ruleId
+message`, then `N finding(s), M note(s)`, and exits 1 when there is a finding.
+
+Verified here: a probe file with a nested ternary and a duplicated-branch
+conditional produced `sonarjs/no-nested-conditional` and
+`sonarjs/no-all-duplicated-branches`, and `apps/desktop/src/main.tsx` produced
+0 findings.
+
+What this does not cover. SonarCloud runs 400+ rules across Java-style analysis,
+dataflow, duplication and coverage. This plugin covers the sonarjs rule family
+only, so a clean run here does not mean a clean SonarCloud run. Rule ids that
+only SonarCloud reports still need the annotation on the pull request.
+
+The project. The SonarCloud project key is `maus-inc`, renamed from
+`maus-inc_voquill` on 2026-12-18, and it is set in both `sonar-project.properties`
+and `.sonarcloud.properties`. The organization is `maus-inc`.
+
+The token. `GET https://sonarcloud.io/api/authentication/validate` with the
+`SONARQUBE_TOKEN` a session provides returned `{"valid":false}` over HTTP 200, and
+`/api/qualityprofiles/search` returned HTTP 401. A scoped token cannot be issued to
+a sandbox, so the service half stays on the pull request annotation by decision.
+No credential is vendored here on purpose, and none should be.

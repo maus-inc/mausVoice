@@ -1,0 +1,144 @@
+Runtime library closure (G28, G32, G33, G37)
+============================================
+
+Why this directory exists
+-------------------------
+The dev sysroot is a link-time payload. It carries headers and the shared
+libraries a build needs, and nothing that starts a process. Four gates need to
+run a Debian 12 program, not link against it:
+
+- G28 WebKitWebDriver, so `pnpm --filter desktop test:webdriver` has a driver.
+- G32 audio, so a recording path can be exercised without a sound card.
+- G33 Vulkan, so a GPU path can be exercised without a GPU.
+- G37 NSIS, so the Windows installer can be produced on Linux.
+
+This directory holds the Debian 12 bookworm packages that those four need, plus
+a launcher that keeps them off the host's loader.
+
+The launcher
+------------
+`bin/run-with-runtime` starts a binary with the bundle's own
+`ld-linux-x86-64.so.2` and a `--library-path` that lists, in order, the bundle's
+`usr/lib/x86_64-linux-gnu`, the bundle's `lib/x86_64-linux-gnu`, the same two
+under the extracted dev sysroot, then the two PulseAudio directories. The host
+loader is never used. A host glibc newer than the bundle's would otherwise load
+the bundle's older `libc.so.6` and abort with a version error, which is exactly
+what happened before this launcher existed.
+
+The PulseAudio directories are appended only when present. PulseAudio keeps
+`libpulsecommon-16.1.so` in `usr/lib/x86_64-linux-gnu/pulseaudio` and its modules
+in `usr/lib/pulse-16.1+dfsg1/modules`, and neither is on the default search path.
+
+Three wrappers sit beside it:
+
+- `bin/makensis` sets `NSISDIR` to the bundle's `usr/share/nsis` and runs the
+  real `usr/bin/makensis` through the launcher.
+- `bin/WebKitWebDriver` runs `${MAUSVOICE_SYSROOT:-/tmp/sysroot}/usr/bin/WebKitWebDriver`
+  through the launcher. The sysroot binary is a C++ program linked against the
+  sysroot's WebKit stack.
+- `bin/run-with-runtime` itself is the entry point for anything else.
+
+Packages carried
+----------------
+Audio (G32): `pulseaudio`, `pulseaudio-utils`, `libpulse0`, `libsndfile1`,
+`libsoxr0`, `libspeexdsp1`, `libwebrtc-audio-processing1`, `libtdb1`, `libltdl7`,
+`libasyncns0`, `libxtst6`, `libice6`, `libsm6`, `libdbus-1-3`, `libapparmor1`,
+`liborc-0.4-0`, `libvorbis0a`, `libvorbisenc2`, `libopus0`, `libmpg123-0`,
+`libgsm1`, `libflac12`, `libwrap0`.
+
+Vulkan (G33): `libvulkan1`, `mesa-vulkan-drivers` (lavapipe), `vulkan-tools`.
+
+Installer (G37): `nsis`, `nsis-common`.
+
+Core closure: `libc6`, `libgcc-s1`, `libstdc++6`, `libatomic1`, `libquadmath0`,
+`libidn2-0`, `libpsl5`, `libunistring2`, `zlib1g`, `libelogind0`, `libmount1`,
+`libselinux1`, `libblkid1`, `libcap2`, `libgcrypt20`, `libgpg-error0`, `liblzma5`,
+`libzstd1`, `liblz4-1`, `libpcre2-8-0`, `libseccomp2`, `libffi8`, `libgmp10`,
+`libgnutls30`, `libhogweed6`, `libnettle8`, `libp11-kit0`, `libtasn1-6`,
+`libuuid1`, `libmd0`, `libcom-err2`, `libacl1`, `libtinfo6`, `libogg0`, `libvpx7`,
+`libdav1d6`, `libopenh264-7`, `libxcb1`, `libwayland-client0`, `libx11-xcb1`,
+`libxrandr2`.
+
+`libstdc++6` is here because `makensis` and WebKitWebDriver are C++ programs. A
+first attempt without it failed with `libc.so.6: version GLIBC_2.38 not found`,
+because the loader fell through to the host's `libstdc++`. Every copyright file
+is under `LICENSES/debian/<package>/copyright`; the GCC runtime libraries are
+covered by `LICENSES/debian/gcc-12-base/`.
+
+Vulkan ICD manifest
+-------------------
+`usr/share/vulkan/icd.d/lvp_icd.x86_64.json` names its library as
+`../../../lib/x86_64-linux-gnu/libvulkan_lvp.so`, relative to the manifest file.
+The Debian package ships an absolute `/usr/lib/...` path, which does not exist on
+a host that has no Mesa, so the manifest was rewritten. The Vulkan loader accepts
+a path relative to the manifest's own directory.
+
+Verified here
+-------------
+Each line is a command that was run against this directory, not an expectation.
+
+    bin/run-with-runtime /bin/true                       # launcher itself
+    bin/makensis -VERSION                                # v3.08-3+deb12u1
+    bin/makensis /tmp/nsi/t.nsi                          # 91,617-byte installer
+    bin/WebKitWebDriver --help                           # usage banner
+    bin/run-with-runtime usr/bin/vulkaninfo --summary    # GPU0, vendorID 0x10005
+    PULSE_RUNTIME_PATH=/tmp/pulse bin/run-with-runtime usr/bin/pulseaudio \
+      --daemonize=no --exit-idle-time=-1 -n \
+      --load=module-null-sink --load=module-native-protocol-unix
+    PULSE_RUNTIME_PATH=/tmp/pulse bin/run-with-runtime usr/bin/pactl list short sinks
+        # 0  null  module-null-sink.c  s16le 2ch 44100Hz  IDLE
+
+The driver chain was also started end to end:
+`drivers/tauri-driver/tauri-driver --native-driver runtime-libs/bin/WebKitWebDriver
+--port 4444` answered an HTTP request on 4444.
+
+Virtual microphone (G32)
+------------------------
+`bin/virtual-mic` runs PulseAudio from this bundle as a pipe source, so a test
+feeds known PCM and records it back through the normal capture path.
+
+    runtime-libs/bin/virtual-mic start
+    runtime-libs/bin/virtual-mic record /tmp/rec.raw 2 &
+    runtime-libs/bin/virtual-mic feed /tmp/tone.raw
+    runtime-libs/bin/virtual-mic status
+    runtime-libs/bin/virtual-mic stop
+
+`start` launches `pulseaudio -n --daemonize=no` when nothing answers on
+`unix:/tmp/xdg/pulse/native`, loads a null sink named `vspeaker` and a pipe source
+named `virtmic` at 16 kHz mono s16le, and records the module index so `stop` can
+unload it. `--daemonize=no` matters: the daemonised path re-executes
+`/proc/self/exe`, which is the bundle loader, and fails with "cannot self execute".
+
+Verified here with a 1 s 440 Hz tone at 16 kHz: `record` returned 16,000 samples,
+RMS 8,485 against 8,485 expected for a full-scale sine, and 879 zero crossings,
+which is 440 Hz. This covers the capture code path with known input. It does not
+supply hardware, device enumeration quirks or a real acoustic environment.
+
+AppImage tooling (G37)
+-----------------------
+`usr/bin/appimagetool` (continuous build, git 11d54c9) and
+`usr/bin/linuxdeploy` (1-alpha, git 07333c6) are AppImages, so they want FUSE,
+which a sandbox does not have. `bin/appimagetool` and `bin/linuxdeploy` set
+`APPIMAGE_EXTRACT_AND_RUN=1`, default `ARCH=x86_64`, and put `bin`, `usr/bin`
+and `../system/tools/bin` (`file`) on `PATH`.
+
+`mksquashfs` and `unsquashfs` 4.5.1 live in `usr/libexec`, and `bin/mksquashfs`
+and `bin/unsquashfs` run them on the bundle loader, because they need
+`liblzo2.so.2`, which only this bundle carries. Running them on the loader rather
+than exporting the bundle lib directory keeps the older bundled libc away from
+host tools.
+
+Verified here: `bin/appimagetool /tmp/AppDir /tmp/Hello-x86_64.AppImage` printed
+`Success` and produced a 948,728-byte AppImage, and running it with
+`APPIMAGE_EXTRACT_AND_RUN=1` printed the payload's `appdir-ok`.
+`bin/linuxdeploy --version` printed `linuxdeploy version 1-alpha (git commit ID
+07333c6)`.
+
+A full Tauri AppImage also needs `linuxdeploy-plugin-gtk` from the same release
+page, which this group does not carry, and code signing needs the keys in G14.
+
+What it does not carry
+----------------------
+A compositor. PulseAudio warns that it cannot reach D-Bus without a `$DISPLAY`,
+which is harmless for a null sink. WebKitWebDriver needs a display to create a
+session, so run it under `xvfb-run -a`.

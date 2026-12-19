@@ -1,0 +1,77 @@
+#!/bin/sh
+# Virtual microphone for G32. PulseAudio from this bundle runs a pipe source, so
+# a test can feed known PCM and record it back through the normal capture path.
+#
+#   virtual-mic start           start the daemon if needed and load the source
+#   virtual-mic feed FILE       write raw s16le mono PCM into the source
+#   virtual-mic record OUT [S]  record S seconds (default 3) of raw PCM into OUT
+#   virtual-mic status          show the server and the source
+#   virtual-mic stop            unload the source
+set -eu
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+run="$here/bin/run-with-runtime"
+pactl="$run $here/usr/bin/pactl"
+parec="$run $here/usr/bin/parec"
+pulse="$run $here/usr/bin/pulseaudio"
+rate=${MIC_RATE:-16000}
+file=${MIC_FILE:-/tmp/virtmic.raw}
+idx_file=/tmp/virtmic.module
+socket=${PULSE_SERVER:-unix:/tmp/xdg/pulse/native}
+
+export PULSE_SERVER=$socket
+
+started_daemon() {
+  if $pactl info >/dev/null 2>&1; then
+    return 0
+  fi
+  setsid sh -c "exec $pulse -n --daemonize=no --exit-idle-time=-1 --disallow-exit \
+    -L 'module-null-sink sink_name=vspeaker' -L 'module-native-protocol-unix'" \
+    >/tmp/virtmic-pulseaudio.log 2>&1 &
+  i=0
+  while [ $i -lt 40 ]; do
+    if $pactl info >/dev/null 2>&1; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.25
+  done
+  echo "pulseaudio did not answer on $socket" >&2
+  return 1
+}
+
+case "${1:-}" in
+  start)
+    started_daemon
+    rm -f "$file"
+    idx=$($pactl load-module module-pipe-source source_name=virtmic \
+      file="$file" format=s16le rate="$rate" channels=1)
+    echo "$idx" >"$idx_file"
+    echo "virtmic loaded as module $idx, rate $rate, file $file"
+    ;;
+  feed)
+    [ $# -ge 2 ] || { echo "usage: virtual-mic feed FILE" >&2; exit 2; }
+    cat "$2" >"$file"
+    ;;
+  record)
+    [ $# -ge 2 ] || { echo "usage: virtual-mic record OUT [SECONDS]" >&2; exit 2; }
+    secs=${3:-3}
+    timeout "$secs" $parec --device=virtmic --format=s16le --rate="$rate" \
+      --channels=1 --raw --latency-msec=20 >"$2" || true
+    echo "recorded $2"
+    ;;
+  status)
+    $pactl info | sed -n '1,4p'
+    $pactl list short sources
+    ;;
+  stop)
+    if [ -f "$idx_file" ]; then
+      $pactl unload-module "$(cat "$idx_file")" || true
+      rm -f "$idx_file"
+    fi
+    ;;
+  *)
+    sed -n '2,9p' "$0"
+    exit 2
+    ;;
+esac

@@ -1,0 +1,19 @@
+lefthook (G38)
+==============
+
+`bin/lefthook` 2.2.2, the version CONTRIBUTING.md pins, a static Linux x86_64
+binary of 14,835,872 bytes, SHA-256
+4fbf89eb7748c6aed84d833ee1a29edac48fae614468ca9a82896ec32f2800b6
+
+Usage from a repository checkout:
+
+    system/tools/bin/lefthook validate
+    system/tools/bin/lefthook run pre-commit
+
+`validate` reads `lefthook.yml` and reports `All good` here. `run pre-commit`
+executes the jobs in that file against the staged files, which is the same set
+the pre-push loop runs by hand, so an agent can reproduce the hook before it
+pushes instead of discovering the failure on a developer machine.
+
+`lefthook install` writes `.git/hooks/*` and is not needed in a sandbox: run the
+jobs directly.

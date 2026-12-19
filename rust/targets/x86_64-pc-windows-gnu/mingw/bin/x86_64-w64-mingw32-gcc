@@ -1,0 +1,5 @@
+#!/bin/sh
+# Relocated MinGW-w64 cross compiler. -B points the driver at the sysroot
+# import libraries that moved with this payload.
+here=$(cd "$(dirname "$0")/.." && pwd)
+exec "$here/usr/bin/x86_64-w64-mingw32-gcc-win32" -B"$here/usr/x86_64-w64-mingw32/lib" "$@"

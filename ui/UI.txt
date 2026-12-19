@@ -1,0 +1,32 @@
+Capture pipeline dependency (G31)
+================================
+
+Why this file is here
+---------------------
+`ui-capture` records the simulated desktop through playwright-core, and this
+repository deliberately does not depend on it, so `npm install --prefix /tmp/...`
+is the documented setup step. That step needs registry.npmjs.org. Shipping the
+package removes the network requirement and pins the version the captures were
+taken with.
+
+File    : ui/node_modules/playwright-core
+Version : 1.66.1
+Source  : https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.1.tgz
+sha256  : 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743 (tarball)
+Licence : Apache-2.0, see LICENSES/npm/playwright-core/LICENSE
+
+Use it
+------
+    export NODE_PATH=<payload>/ui/node_modules
+    export PLAYWRIGHT_CHROMIUM_PATH=<payload>/system/tools/bin/chromium
+
+Both variables are what the capture procedure already expects. The browser is
+the G25 Chromium, not a Playwright download, so nothing reaches the network.
+
+Verified here
+-------------
+`chromium.launch({executablePath})` from this package drove the vendored
+Chromium, set page content and read it back. The G25 browser carries its own
+shared-library closure, and `system/tools/lib/chromium/` now also holds
+`libFLAC`, `libdav1d`, `libogg`, `libopenh264` and `libvpx`, which Chromium needs
+for audio and video capture.
