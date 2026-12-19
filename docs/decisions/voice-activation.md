@@ -505,3 +505,11 @@ seal ran, so the seal read an empty field and the stop phrase stayed in the ring
 the warm stream keeps. The next take prepended it to its transcript. The handoff
 now clones the handle, and a test asserts the ring the warm stream keeps is
 empty after the handoff.
+
+The clear runs inside `seal_capture_audio`, after `stop_recording` has already
+switched the sink to `SinkMode::Warm`, so the callback can append post-stop audio
+before the clear and that audio goes with the phrase. Removing only the retired
+take's tail needs the ring's origin on the stream timeline, which the ring does
+not carry. The trade stands as written: a few blocks of lost pre-roll for the
+next take against a stop phrase that leaks into its transcript. A ring-origin
+change can narrow it later without touching this ordering.
