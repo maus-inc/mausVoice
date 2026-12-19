@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           exec > >(tee /tmp/jwm-build.log) 2>&1
           trap 'echo "::error::Pinned JWM build failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/jwm-build.log | tr "\n" " ")"' ERR
-          for tool in aclocal autopoint autoconf make pkg-config curl; do
+          for tool in aclocal autopoint autoconf autoheader make pkg-config curl; do
             echo "tool $tool: $(command -v "$tool" || echo MISSING)"
           done
           JWM_COMMIT=ba12b4ffc2ff28808b1c7402dedd45b12687e21c
@@ -136,6 +136,7 @@ jobs:
           aclocal
           autopoint --force
           autoconf
+          autoheader
           for aux in install-sh missing compile config.guess config.sub config.rpath; do
             found=$(find /usr/share \( -path '*automake*' -o -path '*gettext*' -o -path '*misc*' \) -name "$aux" -not -path '*/doc/*' 2>/dev/null | head -1)
             test -n "$found" || { echo "::error::no $aux under /usr/share"; exit 1; }
