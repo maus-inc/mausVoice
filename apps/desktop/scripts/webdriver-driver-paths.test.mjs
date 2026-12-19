@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveTauriBinary,
   resolveTauriDriver,
+  shouldBuildApp,
   tauriDriverArgs,
 } from "../webdriver/driver-paths.js";
 
@@ -74,5 +75,17 @@ describe("tauri binary resolution", () => {
         platform: "linux",
       }),
     ).toBe(path.join(projectRoot, "build", "mausVoice"));
+  });
+});
+
+describe("build decision", () => {
+  it("builds when no application path is given", () => {
+    expect(shouldBuildApp({})).toBe(true);
+  });
+
+  it("skips the build when the caller points at its own binary", () => {
+    expect(shouldBuildApp({ TAURI_APPLICATION_PATH: "build/mausVoice" })).toBe(
+      false,
+    );
   });
 });

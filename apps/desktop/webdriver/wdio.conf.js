@@ -8,6 +8,7 @@ import { preview as createPreviewServer } from "vite";
 import {
   resolveTauriBinary,
   resolveTauriDriver,
+  shouldBuildApp,
   tauriDriverArgs,
 } from "./driver-paths.js";
 
@@ -352,7 +353,9 @@ export const config = {
       return;
     }
 
-    runNpm(["run", "tauri", "build", "--", "--debug", "--no-bundle"]);
+    if (shouldBuildApp()) {
+      runNpm(["run", "tauri", "build", "--", "--debug", "--no-bundle"]);
+    }
 
     ensureBinaryExists(resolveTauriBinary({ projectRoot }));
   },

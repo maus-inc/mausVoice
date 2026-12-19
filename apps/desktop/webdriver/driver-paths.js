@@ -18,6 +18,12 @@ export const resolveTauriDriver = (env = process.env, home = os.homedir()) =>
     ? path.resolve(env.TAURI_DRIVER_BIN)
     : path.join(home, ".cargo", "bin", "tauri-driver");
 
+// A caller that built the app itself points TAURI_APPLICATION_PATH at it, and
+// rebuilding inside the run would discard that work and fail where pnpm is not
+// on PATH.
+export const shouldBuildApp = (env = process.env) =>
+  !env.TAURI_APPLICATION_PATH;
+
 export const resolveTauriBinary = ({
   projectRoot,
   env = process.env,
