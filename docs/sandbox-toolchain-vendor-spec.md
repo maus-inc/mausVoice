@@ -1995,3 +1995,33 @@ this sandbox**. Its package table is still a useful cross-check for G3, and its
 `warning: no default linker ('cc') was found`, `could not read refs from remote
 repository`) is a good template for your `README.md`'s trap list — those are the exact
 symptoms an incomplete G3 produces. See D-8.
+
+## Refreshing the cargo vendor tree
+
+The vendor archive keeps the same path across deliveries, so a base merge that adds a
+dependency leaves the old tree in place and an offline `cargo metadata` fails with `no
+matching package`. Refresh it whenever a `Cargo.lock` changes.
+
+```bash
+# One directory per workspace, with network reachable for this step only.
+for w in apps/desktop/src-tauri packages/rust_transcription packages/rust_pill_shared \
+         packages/rust_gtk_pill packages/rust_macos_pill packages/rust_windows_pill \
+         apps/windows-installer/src-tauri; do
+  n=$(echo "$w" | tr / _)
+  cargo vendor --locked --manifest-path "$w/Cargo.toml" "/tmp/vendor-$n"
+done
+```
+
+Merge the trees by `name-version` read from each crate's `Cargo.toml`, never by directory
+name. `cargo vendor` writes `name` for a single version and `name-version` for a
+disambiguated one, and the payload uses `name-version` throughout, so a merge by directory
+name duplicates crates and cargo rejects the source.
+
+Then prove the tree before packing it. `cargo metadata --locked --offline` must resolve
+every workspace with `CARGO_NET_OFFLINE=true` and a directory source pointing at the merged
+tree, and one crate should compile offline as an end-to-end check. Pack with `tar cJf`,
+split at 30 MiB because the blobs API rejects a 60 MiB part, and update the part rows in
+`MANIFEST.sha256`. There is no row for the joined archive. The joined file is not stored on
+the branch, so a row for it would fail `sha256sum -c`, and the verified parts are the
+record. Then refresh `rust/Cargo.lock.sha256` so `setup-toolchain.sh` refreshes an older
+install instead of reporting ready.

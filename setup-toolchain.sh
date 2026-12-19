@@ -42,6 +42,25 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # the next run would skip the step and report readiness over it. Each unpacked
 # tree therefore gets a marker written only after `tar` succeeded, and the marker
 # -- not the directory -- is what the retry check asks for.
+# The tip the remote publishes, or nothing when the host cannot reach it. Used
+# only to notice a new delivery. The wait is bounded on every host, because the
+# probe runs on the fast path and a stalled remote must not hold it: `timeout`
+# is GNU coreutils that macOS does not ship, so a watchdog bounds the call
+# instead of a tool the host may lack. The probe never prompts for credentials.
+_payload_tip() {
+  _url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || return 0
+  _out=$(mktemp)
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
+    git ls-remote "$_url" refs/heads/vendor/sandbox-toolchain >"$_out" 2>/dev/null &
+  _pid=$!
+  ( sleep 10; kill "$_pid" 2>/dev/null ) >/dev/null 2>&1 &
+  _watch=$!
+  wait "$_pid" 2>/dev/null || true
+  kill "$_watch" 2>/dev/null || true
+  cut -f1 "$_out"
+  rm -f "$_out"
+}
+
 toolchain_installed() {
   [ -x "$PREFIX/bin/cargo" ] &&
     [ -f "$PREFIX/.install-complete" ] &&
@@ -57,18 +76,47 @@ toolchain_installed() {
     # The native payloads, for the same reason as the cargo config: a run that
     # installed the toolchain but not these would report ready and then send the
     # two transcription `build.rs` scripts to a blocked host.
-    [ -d "$SV/native" ]
+    [ -d "$SV/native" ] &&
+    # A marker written by an older delivery satisfies every path above, and the
+    # cargo vendor archive keeps its name across deliveries, so a crate the base
+    # merge added would never arrive. The stamp records the vendor pin that was
+    # unpacked, and a payload whose pin differs refreshes while the fast path
+    # still holds when they match.
+    [ -f /tmp/.payload-vendor-stamp ] &&
+    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ] || return 1
+  # A warm /tmp keeps the payload it fetched, and every file in a new delivery
+  # keeps its name, so a stamp written from the local copy can never see a new
+  # one. Comparing the remote tip is what makes a delivery arrive.
+  _tip=$(_payload_tip)
+  [ -z "$_tip" ] || [ "$_tip" = "$(cat /tmp/.payload-tip 2>/dev/null)" ]
 }
 
 if ! toolchain_installed; then
   echo "== fetching the vendored payload ==" >&2
   mkdir -p "$SV"
-  ( cd "$REPO" \
-    && git fetch --depth=1 origin vendor/sandbox-toolchain >/dev/null 2>&1 \
-    && git archive FETCH_HEAD rust system native | tar -x -C "$SV" ) || {
+  # Fetched into a bare repository under /tmp, not into the checkout. A
+  # `git fetch` inside the checkout writes a multi-gigabyte packfile into
+  # `.git/objects/pack`, which counts against the workspace snapshot cap and
+  # can fail the session. The bare copy is thrown away with /tmp.
+  rm -rf /tmp/vend-repo
+  # Extracted into a staging tree and published by rename. Unpacking over the
+  # previous delivery leaves every file the new one no longer ships, so a
+  # retired artifact would stay on disk and be picked up by name.
+  rm -rf "$SV.staging"
+  mkdir -p "$SV.staging"
+  ( git init -q --bare /tmp/vend-repo \
+    && git -C /tmp/vend-repo fetch --depth=1 \
+         "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
+    && git -C /tmp/vend-repo archive FETCH_HEAD \
+         rust system native drivers models runtime-libs ui node | tar -x -C "$SV.staging" ) || {
+    rm -rf "$SV.staging"
     _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
     return 1 2>/dev/null || exit 1
   }
+  rm -rf "$SV"
+  mv "$SV.staging" "$SV"
+  git -C /tmp/vend-repo rev-parse FETCH_HEAD > /tmp/.payload-tip
+  rm -rf /tmp/vend-repo
 
   echo "== installing rust 1.88.0 ==" >&2
   mkdir -p "$PREFIX"
@@ -86,7 +134,7 @@ if ! toolchain_installed; then
   done
 
   echo "== cross-target standard libraries ==" >&2
-  for t in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+  for t in x86_64-pc-windows-msvc aarch64-apple-darwin x86_64-pc-windows-gnu; do
     d=$(mktemp -d)
     tar xJf "$SV/rust/targets/$t/rust-std-1.88.0.tar.xz" -C "$d" || {
       _fail "could not unpack the $t standard library"
@@ -117,6 +165,73 @@ if ! toolchain_installed; then
   }
   rm -f /tmp/cargo-vendor.tar.xz
   : > /tmp/cargo-vendor/.unpack-complete
+  sha256sum "$SV/rust/Cargo.lock.sha256" | cut -d' ' -f1 > /tmp/.payload-vendor-stamp
+fi
+
+# Joined files and the extracted pnpm store belong to one delivery. A new one
+# reuses every name, so existence alone would keep the previous artifact and the
+# launchers would run it. The revision marker retires both, and the loops below
+# rebuild them from the files now on disk.
+_payload_revision() {
+  if [ -f /tmp/.payload-tip ]; then
+    cat /tmp/.payload-tip
+  else
+    sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1
+  fi
+}
+
+_retire_stale_derived() {
+  _rev=$(_payload_revision)
+  [ -n "$_rev" ] || return 0
+  [ "$(cat /tmp/.derived-revision 2>/dev/null)" != "$_rev" ] || return 0
+  for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
+    [ -d "$dir" ] || continue
+    find "$dir" -name '*.part-00' -type f | while read -r first; do
+      rm -f "${first%.part-00}"
+    done
+  done
+  rm -rf "$SV/node/store"
+  echo "$_rev" > /tmp/.derived-revision
+}
+
+_retire_stale_derived
+
+# Outside the install guard on purpose. The guard reports ready from markers the
+# install writes, and a run interrupted after extraction but before the join
+# leaves `.part-NN` behind with the markers in place, so a retry would skip the
+# step and every launcher would keep pointing at a file that does not exist. The
+# loop is idempotent: it skips a group whose joined file is already there.
+for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
+  [ -d "$dir" ] || continue
+  find "$dir" -name '*.part-00' -type f | while read -r first; do
+    base=${first%.part-00}
+    if [ ! -f "$base" ]; then
+      cat "$base".part-* > "$base.joined" || exit 1
+      chmod --reference="$first" "$base.joined" || exit 1
+      mv "$base.joined" "$base" || exit 1
+    fi
+  done || {
+    _fail "could not join the split files under $dir"
+    return 1 2>/dev/null || exit 1
+  }
+done
+
+# The pnpm store is a 320 MB archive rather than 40,000 loose files, because a
+# loose tree that size costs a clone minutes and defeats the pack. Extracted only
+# when absent, so a retry after a partial extraction redoes it.
+if [ -f "$SV/node/store.tar.xz" ] && [ ! -d "$SV/node/store/v10" ]; then
+  echo "== unpacking the pnpm store ==" >&2
+  rm -rf "$SV/node/store.staging"
+  mkdir -p "$SV/node/store.staging"
+  tar xJf "$SV/node/store.tar.xz" -C "$SV/node/store.staging" || {
+    _fail "could not unpack the pnpm store archive"
+    return 1 2>/dev/null || exit 1
+  }
+  rm -rf "$SV/node/store"
+  mv "$SV/node/store.staging" "$SV/node/store" || {
+    _fail "could not publish the pnpm store"
+    return 1 2>/dev/null || exit 1
+  }
 fi
 
 # Cargo's config lives in a sandbox-private CARGO_HOME, not $HOME/.cargo.
@@ -185,6 +300,20 @@ if [ ! -f /tmp/sysroot/.unpack-complete ]; then
   : > /tmp/sysroot/.unpack-complete
 fi
 
+# The dev sysroot carries no runnable libc, so a binary linked against it dies on
+# the first load. `runtime-libs` is the missing closure. Copying it into the
+# sysroot is what lets the linker resolve `libc.so.6`, `libz.so.1` and
+# `libgcc_s.so.1` through `--sysroot`; running those binaries still goes through
+# `runtime-libs/bin/run-with-runtime`, because the host loader and the bundled
+# libc are a mismatched pair. Copied rather than linked so a later payload
+# refresh cannot leave the sysroot pointing at a tree that moved.
+if [ -d "$SV/runtime-libs" ]; then
+  for d in lib usr/lib; do
+    [ -d "$SV/runtime-libs/$d" ] || continue
+    cp -an "$SV/runtime-libs/$d/." "/tmp/sysroot/$d/" 2>/dev/null || true
+  done
+fi
+
 # The ONNX Runtime library, unpacked from the payload archive. Its `build.rs`
 # would download this from a GitHub Release the sandbox cannot reach, and it wants
 # a path to the library file rather than to the archive, so the `.tgz` is opened
@@ -207,7 +336,41 @@ if [ ! -f /tmp/ort/.unpack-complete ]; then
 fi
 
 export PATH="$PREFIX/bin:$SV/system/tools/bin:$PATH"
-export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The sysroot's library directory sits on the loader path because the host has
+# no libpulse. That is only safe while the sysroot carries no libc of its own.
+# Once it does, every host tool loads the older glibc and dies with
+# "version `GLIBC_2.38' not found". `runtime-libs` is therefore never put on the
+# global loader path: it holds the bundled libc, and a host loader that loads it
+# aborts. Its own launcher starts the bundled loader with both trees instead, and
+# `CARGO_TARGET_*_RUNNER` routes every test binary through that launcher.
+if [ -e /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]; then
+  SYSROOT_LIBS=""
+else
+  SYSROOT_LIBS="/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu:"
+fi
+# The sysroot keeps libpulsecommon one directory below the one the loader
+# searches, so a test binary that links libpulse dies with
+# "libpulsecommon-16.1.so: cannot open shared object file".
+# A shell that sourced an earlier run still carries the sysroot directories in
+# `LD_LIBRARY_PATH`. Re-appending them once the sysroot grew its own libc is how
+# a host tool ends up on the older loader, so the inherited copies are dropped
+# before the path is rebuilt. Unrelated caller entries survive. The pulseaudio
+# subdirectory is kept because it holds no libc.
+_inherited_libs=$(
+  IFS=:
+  set -f
+  out=""
+  for _dir in ${LD_LIBRARY_PATH:-}; do
+    case "$_dir" in
+      /tmp/sysroot/usr/lib/x86_64-linux-gnu | /tmp/sysroot/lib/x86_64-linux-gnu) continue ;;
+    esac
+    out="${out:+$out:}$_dir"
+  done
+  printf '%s' "$out"
+)
+export LD_LIBRARY_PATH="$PREFIX/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu/pulseaudio:${SYSROOT_LIBS}${_inherited_libs:+$_inherited_libs}"
+unset _inherited_libs
+unset SYSROOT_LIBS
 export CARGO_TARGET_DIR=/tmp/target
 export CARGO_NET_OFFLINE=true
 export PKG_CONFIG="$SV/system/tools/bin/pkg-config"
@@ -227,6 +390,86 @@ export MAUSVOICE_ORT_DYLIB_PATH="$(find /tmp/ort -name libonnxruntime.so | head 
 }
 export SHERPA_ONNX_ARCHIVE_DIR="$SV/native/sherpa-onnx"
 
+# `test:secret-scan` trusts three absolute paths and ignores PATH, so a scanner
+# in the payload is invisible to it. Install it where the script looks, and use
+# the script's digest-verified override when /usr is read-only.
+if [ -x "$SV/system/tools/bin/gitleaks" ]; then
+  if [ -w /usr/local/bin ] && cp "$SV/system/tools/bin/gitleaks" /usr/local/bin/gitleaks 2>/dev/null; then
+    chmod 0755 /usr/local/bin/gitleaks
+  else
+    export MAUSVOICE_GITLEAKS_BIN="$SV/system/tools/bin/gitleaks"
+  fi
+fi
+
+# Xvfb runs /usr/bin/xkbcomp by absolute path, so the sysroot copy is invisible
+# to it and every GTK test dies with "Failed to activate virtual core keyboard".
+# Copy the two things it needs into place when /usr is writable.
+if [ ! -x /usr/bin/xkbcomp ] || [ ! -d /usr/share/X11/xkb ]; then
+  if [ -w /usr/bin ] && [ -w /usr/share ]; then
+    cp /tmp/sysroot/usr/bin/xkbcomp /usr/bin/xkbcomp 2>/dev/null || true
+    mkdir -p /usr/share/X11 2>/dev/null || true
+    cp -r /tmp/sysroot/usr/share/X11/xkb /usr/share/X11/ 2>/dev/null || true
+  fi
+fi
+mkdir -p /tmp/.X11-unix 2>/dev/null || true
+chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+
+# `xvfb-run` lives in the sysroot, and it resolves Xvfb and xauth from PATH.
+# A wrapper keeps that resolution inside the sysroot without putting the whole
+# sysroot on PATH, which would shadow the host compiler and python.
+if [ -x /tmp/sysroot/usr/bin/xvfb-run ] && [ ! -x "$PREFIX/bin/xvfb-run" ]; then
+  cat > "$PREFIX/bin/xvfb-run" <<'XVFB_WRAPPER'
+#!/bin/sh
+PATH=/tmp/sysroot/usr/bin:$PATH exec /tmp/sysroot/usr/bin/xvfb-run "$@"
+XVFB_WRAPPER
+  chmod 0755 "$PREFIX/bin/xvfb-run"
+fi
+
+if [ -d "$SV/ui/node_modules/playwright-core" ]; then
+  export NODE_PATH="$SV/ui/node_modules${NODE_PATH:+:$NODE_PATH}"
+fi
+# The vendored Chromium has no rpath, so the launcher is the only form that
+# resolves its codec closure. Playwright takes an executable path and does not
+# run a wrapper for you, so point it at the wrapper rather than the binary.
+export PLAYWRIGHT_CHROMIUM_PATH="$SV/system/tools/bin/chromium"
+export CHROMIUM_BIN="$SV/system/tools/bin/chromium"
+# Playwright resolves a browser under its own cache first. The vendored one is
+# not registered there, so the path above is the only source of truth.
+unset PLAYWRIGHT_BROWSERS_PATH
+# Test binaries linked against the sysroot need the bundled loader and libc, and
+# the host loader cannot load that libc. The runner is the launcher that pairs
+# them, so `cargo test` works without any caller-side variable.
+if [ -x "$SV/runtime-libs/bin/run-with-runtime" ]; then
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$SV/runtime-libs/bin/run-with-runtime"
+  export MAUSVOICE_RUNTIME_LIBS="$SV/runtime-libs"
+fi
+# lavapipe is a CPU Vulkan device, so the WebView compositor and any wgpu probe
+# get an adapter without a GPU. Relative `library_path` in the manifest, so the
+# payload can live anywhere.
+if [ -f "$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json" ]; then
+  export VK_ICD_FILENAMES="$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+fi
+# `tauri-driver` ships static, so it runs on any glibc, and it needs the sysroot
+# WebKitWebDriver as its native driver. Both are named here so the WebDriver
+# suite does not have to discover them.
+if [ -x "$SV/drivers/tauri-driver/tauri-driver" ]; then
+  export TAURI_DRIVER_BIN="$SV/drivers/tauri-driver/tauri-driver"
+fi
+if [ -x "$SV/runtime-libs/bin/WebKitWebDriver" ]; then
+  export MAUSVOICE_WEBKIT_WEBDRIVER="$SV/runtime-libs/bin/WebKitWebDriver"
+fi
+# The gnu target links through the MinGW-w64 cross toolchain that travels beside
+# its standard library. The wrapper passes -B at the relocated sysroot, so rustc
+# finds the import libraries and libgcc without any RUSTFLAGS.
+MINGW_ROOT="$SV/rust/targets/x86_64-pc-windows-gnu/mingw"
+if [ -x "$MINGW_ROOT/bin/x86_64-w64-mingw32-gcc" ]; then
+  case ":$PATH:" in
+    *":$MINGW_ROOT/bin:"*) ;;
+    *) export PATH="$MINGW_ROOT/bin:$PATH" ;;
+  esac
+  export MAUSVOICE_MINGW_ROOT="$MINGW_ROOT"
+fi
+
 # Readiness is `cargo` actually answering, not the last command having run.
 # Checked separately so a toolchain that unpacked but cannot execute is reported
 # instead of announced as ready.
@@ -234,5 +477,39 @@ if ! cargo --version >/dev/null 2>&1; then
   _fail "cargo is not runnable after setup; PATH is $PATH"
   return 1 2>/dev/null || exit 1
 fi
+
+# Printed so an agent knows which gates it can run before it writes a PR body
+# saying one was not run. Each row names the gate, the answer, and what is
+# missing when the answer is no.
+_report() {
+  printf '  %-34s %-3s %s\n' "$1" "$2" "$3" >&2
+}
+_check() {
+  if sh -c "$2" >/dev/null 2>&1; then _report "$1" yes ""; else _report "$1" no "$3"; fi
+}
+echo "== sandbox capability matrix ==" >&2
+_report "rust" yes "$(cargo --version)"
+_check "clippy" "cargo clippy --version" "toolchain incomplete"
+_check "offline crate tree" "[ -d /tmp/cargo-vendor ]" "cargo-vendor not unpacked"
+_check "debian sysroot" "[ -d /tmp/sysroot/usr/include ]" "sysroot not unpacked"
+_check "sysroot runtime (libc, libz)" "[ -f /tmp/sysroot/usr/lib/x86_64-linux-gnu/libc.so.6 ]" "G28 runtime-libs not copied into the sysroot"
+_check "cargo test runner" "[ -n \"${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-}\" ]" "G28 launcher missing; test binaries linked against the sysroot will not start"
+# The matrix proves a binary is present and executable at a path the resolver
+# trusts. The digest pin lives in scripts/ci/gitleaks-resolver.mjs and is
+# enforced when the scan runs, so it is not repeated here.
+_check "gitleaks binary (digest pinned at scan time)" "[ -x /usr/local/bin/gitleaks ] || [ -x /usr/bin/gitleaks ] || [ -x /opt/homebrew/bin/gitleaks ] || { case \"\${MAUSVOICE_GITLEAKS_BIN:-}\" in /*) [ -x \"\${MAUSVOICE_GITLEAKS_BIN}\" ] ;; *) false ;; esac; }" "no scanner at a path the gate trusts; live phase will skip"
+_check "xvfb (GTK tests, pill harness)" "command -v xvfb-run && [ -x /usr/bin/xkbcomp ]" "xkbcomp missing; copy /tmp/sysroot/usr/bin/xkbcomp to /usr/bin"
+_check "headless chromium" "[ -x \"$SV/system/tools/lib/chromium/chromium\" ]" "chromium parts not joined"
+_check "ui-capture media tools" "command -v ffmpeg && command -v gifsicle" "ffmpeg or gifsicle missing"
+_check "ui-capture playwright-core" "[ -d \"$SV/ui/node_modules/playwright-core\" ]" "G31 not in payload; npm install playwright-core under /tmp"
+_check "webdriver drivers" "[ -x \"$SV/drivers/tauri-driver/tauri-driver\" ]" "drivers not fetched"
+_check "webkit2gtk driver" "[ -x \"$SV/runtime-libs/bin/WebKitWebDriver\" ] || [ -x /tmp/sysroot/usr/bin/WebKitWebDriver ]" "G11 wrapper missing; the driver cannot start without G28"
+_check "windows installer (makensis)" "[ -x \"$SV/runtime-libs/bin/makensis\" ]" "G37 not in payload"
+_check "windows-gnu cross build" "[ -d \"$PREFIX/lib/rustlib/x86_64-pc-windows-gnu/lib\" ] && [ -x \"$MINGW_ROOT/bin/x86_64-w64-mingw32-gcc\" ]" "G30 standard library or MinGW-w64 linker missing"
+_check "transcription models" "[ -d \"$SV/models/whisper\" ]" "models not fetched"
+_check "parakeet and canary models" "[ -f \"$SV/models/onnx/parakeet/encoder-model.int8.onnx\" ]" "G36 not in payload"
+_check "vulkan device" "[ -f \"$SV/runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json\" ]" "G33 lavapipe ICD missing"
+_check "pnpm store (offline install)" "[ -d \"$SV/node/store\" ]" "G34 not in payload; pnpm install needs the registry"
+unset -f _report _check
 
 echo "toolchain ready: $(cargo --version)" >&2

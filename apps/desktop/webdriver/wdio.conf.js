@@ -1,4 +1,3 @@
-import os from "os";
 import fs from "fs";
 import http from "http";
 import path from "path";
@@ -6,6 +5,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "url";
 import chromedriver from "chromedriver";
 import { preview as createPreviewServer } from "vite";
+import {
+  resolveTauriBinary,
+  resolveTauriDriver,
+  shouldBuildApp,
+  tauriDriverArgs,
+} from "./driver-paths.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -67,17 +72,6 @@ const runNpm = (args) =>
     stdio: "inherit",
   });
 
-function resolveTauriBinary() {
-  const override = process.env.TAURI_APPLICATION_PATH;
-  if (override) {
-    return path.resolve(projectRoot, override);
-  }
-
-  const binaryName =
-    process.platform === "win32" ? "mausVoice.exe" : "mausVoice";
-  return path.resolve(projectRoot, "src-tauri", "target", "debug", binaryName);
-}
-
 function ensureBinaryExists(binaryPath) {
   if (!fs.existsSync(binaryPath)) {
     throw new Error(
@@ -85,12 +79,6 @@ function ensureBinaryExists(binaryPath) {
         'Run "npm run tauri build -- --debug --no-bundle" inside apps/desktop to compile it.',
     );
   }
-}
-
-function resolveTauriDriver() {
-  const driverName =
-    process.platform === "win32" ? "tauri-driver.exe" : "tauri-driver";
-  return path.resolve(os.homedir(), ".cargo", "bin", driverName);
 }
 
 function closeTauriDriver() {
@@ -365,9 +353,11 @@ export const config = {
       return;
     }
 
-    runNpm(["run", "tauri", "build", "--", "--debug", "--no-bundle"]);
+    if (shouldBuildApp()) {
+      runNpm(["run", "tauri", "build", "--", "--debug", "--no-bundle"]);
+    }
 
-    ensureBinaryExists(resolveTauriBinary());
+    ensureBinaryExists(resolveTauriBinary({ projectRoot }));
   },
   beforeSession: isMac
     ? undefined
@@ -377,11 +367,12 @@ export const config = {
         if (!fs.existsSync(tauriDriverPath)) {
           throw new Error(
             `Could not find tauri-driver at "${tauriDriverPath}". ` +
-              'Install it with "cargo install tauri-driver".',
+              'Install it with "cargo install tauri-driver", or point ' +
+              "TAURI_DRIVER_BIN at the vendored copy.",
           );
         }
 
-        tauriDriverProcess = spawn(tauriDriverPath, [], {
+        tauriDriverProcess = spawn(tauriDriverPath, tauriDriverArgs(), {
           stdio: ["ignore", process.stdout, process.stderr],
         });
 
