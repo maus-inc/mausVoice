@@ -161,6 +161,7 @@ jobs:
         working-directory: packages/rust_gtk_pill
         run: |
           set -x
+          trap 'echo "::error::Linux X11 scenario failed (exit $?) at: $BASH_COMMAND"' ERR
           cc -std=c11 -Wall -Wextra -Werror -fsyntax-only tests/x11_abi.c
           cargo build --locked --bin mausvoice-gtk-pill
           xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
