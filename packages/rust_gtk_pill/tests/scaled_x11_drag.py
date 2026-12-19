@@ -436,41 +436,29 @@ if __name__ == "__main__":
                         raise RuntimeError("JWM did not take ownership of the test display")
                     sleep(0.02)
                 vertical = args.tray_left or args.tray_right
-                reserved = {"left": 0, "top": 0, "right": 0, "bottom": 0}
                 if args.tray:
-                    # The tray strip is 48 pixels. The packaged JWM may reserve one
-                    # more pixel for its border, so accept 48 or 49 on the tray side
-                    # and require the other sides to be exactly zero.
-                    tray_side = "left" if args.tray_left else "right" if args.tray_right else "top" if args.tray_top else "bottom"
                     workarea_atom = connection.intern_atom("_NET_WORKAREA")
-                    screen = connection.screen()
+                    expected_area = (48 if args.tray_left else 0, 48 if args.tray_top else 0,
+                                     connection.screen().width_in_pixels - (48 if vertical else 0),
+                                     connection.screen().height_in_pixels - (0 if vertical else 48))
                     deadline = monotonic() + 5
-                    area = None
                     while monotonic() < deadline:
-                        area = screen.root.get_full_property(workarea_atom, X.AnyPropertyType)
-                        if area is not None and len(area.value) >= 4:
-                            x, y, w, h = (int(v) for v in area.value[:4])
-                            reserved = {"left": x, "top": y,
-                                        "right": screen.width_in_pixels - (x + w),
-                                        "bottom": screen.height_in_pixels - (y + h)}
-                            if reserved[tray_side] >= 48 and all(
-                                    reserved[side] == 0 for side in reserved if side != tray_side):
-                                break
+                        area = connection.screen().root.get_full_property(workarea_atom, X.AnyPropertyType)
+                        if area is not None and tuple(area.value[:4]) == expected_area:
+                            break
                         if manager.poll() is not None:
                             print(f"::error::JWM exited before reserving the tray (exit {manager.returncode})")
                             raise RuntimeError("JWM exited before reserving the tray")
                         sleep(0.02)
                     else:
                         observed = None if area is None else tuple(area.value[:4])
-                        print(f"::error::JWM did not reserve the tray work area on {tray_side}: last _NET_WORKAREA {observed}")
+                        print(f"::error::JWM did not reserve the tray work area: expected {expected_area}, last _NET_WORKAREA {observed}")
                         raise AssertionError("JWM did not reserve the tray work area")
-                    if reserved[tray_side] > 49:
-                        raise AssertionError(f"JWM reserved {reserved[tray_side]} pixels for the tray, expected 48 or 49")
                 run(args.binary, saved_position=not args.fresh,
-                    reserved_left=reserved["left"],
-                    reserved_right=reserved["right"],
-                    reserved_top=reserved["top"],
-                    reserved_bottom=reserved["bottom"],
+                    reserved_left=48 if args.tray_left else 0,
+                    reserved_right=48 if args.tray_right else 0,
+                    reserved_top=48 if args.tray_top else 0,
+                    reserved_bottom=48 if args.tray and not (args.tray_top or vertical) else 0,
                     drop_edge=args.drop_edge, scale=args.scale,
                     pressure_pixels=args.pressure_pixels, reduced_motion=args.reduced_motion)
             finally:
