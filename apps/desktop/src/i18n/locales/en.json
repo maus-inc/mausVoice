@@ -1105,6 +1105,7 @@
   "retry": "Retry",
   "retry_import": "Retry import",
   "retry_missing_files": "Retry missing files",
+  "retry_stopping": "Retry stopping",
   "retry_to_finish_the_interrupted_clear": "Retry to finish the interrupted clear.",
   "return_home": "Return home",
   "revert_to_default_hotkey": "Revert to default hotkey",

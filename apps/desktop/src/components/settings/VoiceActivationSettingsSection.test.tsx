@@ -26,10 +26,12 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   })),
   getVoiceActivationStatus: vi.fn(async () => "Armed"),
   loadVoiceActivationSampleAudio: vi.fn(async () => ""),
-  recordVoiceActivationSample: vi.fn(async () => ({
-    id: null,
-    heard: "",
+  stageVoiceActivationSample: vi.fn(async () => ({
+    recorded: { id: null, heard: "" },
+    phrase: "",
   })),
+  commitVoiceActivationSample: vi.fn(async () => true),
+  discardVoiceActivationSample: vi.fn(async () => {}),
   replaceVoiceActivationSample: vi.fn(async () => {}),
   resetVoiceActivationPhrases: vi.fn(async () => {}),
   retagVoiceActivationSamples: vi.fn(async () => {}),
@@ -328,6 +330,34 @@ describe("VoiceActivationSettingsSection", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Voice activation could not be turned off",
     );
+  });
+
+  it("offers a retry that asks to stop again after a second stop fails", async () => {
+    // The off preference is already saved when the second stop fails, so the
+    // switch reads off and its next click asks to enable. The alert must offer
+    // a way to ask for a stop, not leave the person clicking "on".
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    const retry = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Retry stopping",
+    );
+    expect(retry).toBeDefined();
+    vi.mocked(setVoiceActivationEnabled).mockClear();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+    expect(setVoiceActivationEnabled).toHaveBeenCalledWith(false);
   });
 
   it("reports a stopped microphone when only the setting failed to save", async () => {

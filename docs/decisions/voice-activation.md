@@ -425,3 +425,83 @@ flight moved out of module variables in `voice-activation.actions.ts` and into a
 The slice is not persisted. Every field starts `null`, so `INITIAL_APP_STATE`
 stays a plain snapshot that `structuredClone` can copy; the non-null values are
 live handles, so do not deep-clone the state while an operation is active.
+
+## 2026-11-29: bounded retirement and a bounded sidecar session count
+
+Two review rounds found the same class twice, so both are recorded together.
+
+### Retirement is bounded
+
+`WorkerHandle::retire` joined the worker thread with no deadline. A thread
+wedged inside a device call (a capture open that never returns) blocked the
+wipe and the restart that called it for as long as the call hung, and the
+service held its lock while waiting. `join_within` now moves the join to a
+watcher thread and gives the caller `RETIRE_GRACE` (5 s). A join that misses
+the grace marks the handle abandoned, and an abandoned worker suppresses its
+own `publish`, so a replaced worker can never emit a start or a stop for a take
+the service already handed to its successor. The thread is left to finish; it
+holds no lock the caller needs.
+
+### The sidecar caps live sessions
+
+`POST /voice_activation/sessions` created a detector per request with no limit.
+A burst of creates (a restart loop, a renderer retry) allocated unbounded
+detectors, each holding a recogniser and an ONNX arena. `VoiceActivationRegistry`
+now tracks a `live` count of committed sessions plus reservations and caps that at
+`MAX_SESSIONS` (8). A create that cannot reserve answers 503 with
+`voice_activation_capacity` before it touches the model, so the failure costs
+nothing and the caller can tell a full sidecar from a broken one. The
+reservation is released when the create fails, and the slot is counted as live
+once the session is inserted; delete and the staleness sweep both decrement, so
+a create that is never followed by a delete cannot leak a slot.
+
+A reset (delete then create) stays inside the cap because the delete frees the
+slot before the create reserves it.
+
+## 2026-11-29: one mailbox per instruction kind, and a stream that stops delivering
+
+A review round on the capture worker found two ways a non-blocking send lost
+work, and a third finding on the health signal it relies on.
+
+### Each instruction kind keeps its own mailbox
+
+`ThreadBoundWorker` kept a single latest-wins mailbox for anything that could not
+enter the full channel. A health query and a `release_hold` shared it, so the
+query replaced the release and the worker answered the query with the microphone
+still held. A wake-seed clear and a pending release shared it the same way, so a
+stop or decline could drop the release. `PolicySlots` now holds one slot per
+`PolicyKind` (`Release`, `Linger`, `Seed`) and queries have their own mailbox, so
+no instruction can displace another kind and each kind still keeps only its most
+recent instruction.
+
+Ordering across the two paths matters as much as the split. A task in the
+channel was queued before anything that had to be stashed, so the worker drains
+the channel first and only then the slots. Without that order a stashed query
+answered before a stop that was already queued, and a stashed wake seed could be
+applied after the take that needed it.
+
+### The activation paths no longer block on a wedged capture worker
+
+`set_wake_seed`, `clear_wake_seed` and `release_hold` were blocking sends. The
+activation worker calls them from its own thread, so a capture worker wedged
+inside a device call held that thread and the local-data wipe behind it. All
+three now use the non-blocking per-kind path, and the ordering argument above
+keeps the seed ahead of the take that follows it.
+
+### An open stream that stopped delivering is not idle
+
+`CaptureHealth::Live` meant only that no fault was reported. A stream the host
+never faults but that stops delivering audio stayed `Live` forever, so the armed
+worker kept waiting on a stream that would never hand it another block, and
+voice start stayed unavailable. `CaptureHealth::Stalled` covers a stream that
+delivered and then went silent past `STALE_WARM_SILENCE`, and the worker reports
+the microphone as unavailable instead of treating it as a quiet room. A paused
+stream still reads `Live` because the pause is deliberate.
+
+### The stop phrase is cleared from the ring that is handed over
+
+`stop_with_handoff` moved `preroll_after_stop` out of the recording before the
+seal ran, so the seal read an empty field and the stop phrase stayed in the ring
+the warm stream keeps. The next take prepended it to its transcript. The handoff
+now clones the handle, and a test asserts the ring the warm stream keeps is
+empty after the handoff.

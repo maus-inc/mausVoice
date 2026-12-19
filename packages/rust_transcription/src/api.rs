@@ -853,6 +853,14 @@ async fn create_voice_activation_stream(
     let vad_model = local_vad_model(&state)
         .await
         .map_err(|error| ApiError::internal("voice_activation_vad_missing", error))?;
+    // Reserve before the detector is built: construction allocates the native
+    // audio buffer, so a burst of creates must be refused here rather than after
+    // the memory is already committed. A failed build drops the reservation.
+    let reservation = state
+        .voice_activation_sessions
+        .reserve()
+        .await
+        .map_err(|error| ApiError::unavailable("voice_activation_capacity", error))?;
     let session = tokio::task::spawn_blocking(move || {
         VoiceActivationSession::new(
             request.model,
@@ -867,7 +875,10 @@ async fn create_voice_activation_stream(
     .map_err(|error| ApiError::internal("voice_activation_start_failed", error.to_string()))?
     .map_err(|error| ApiError::internal("voice_activation_start_failed", error))?;
 
-    let session_id = state.voice_activation_sessions.create(session).await;
+    let session_id = state
+        .voice_activation_sessions
+        .create(session, reservation)
+        .await;
     Ok(Json(CreateVoiceActivationStreamResponse { session_id }))
 }
 

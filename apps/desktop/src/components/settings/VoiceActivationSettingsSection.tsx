@@ -38,11 +38,12 @@ import {
   RESTART_FAILED_FLAG,
   VOICE_ACTIVATION_STOPPED_FLAG,
   clearVoiceActivationSamples,
+  commitVoiceActivationSample,
   deleteVoiceActivationSample,
+  discardVoiceActivationSample,
   getVoiceActivationModelStatus,
   getVoiceActivationStatus,
   loadVoiceActivationSampleAudio,
-  recordVoiceActivationSample,
   replaceVoiceActivationSample,
   resetVoiceActivationPhrases,
   retagVoiceActivationSamples,
@@ -52,6 +53,7 @@ import {
   setVoiceActivationRetainSamples,
   setVoiceActivationSensitivity,
   setVoiceActivationVisualFeedback,
+  stageVoiceActivationSample,
   testVoiceActivationPhrase,
   undoVoiceActivationSampleDeletes,
 } from "../../actions/voice-activation.actions";
@@ -464,6 +466,15 @@ const usePhraseRecorderState = (open: boolean) => {
     panelRef.current?.scrollIntoView({ block: "start" });
   }, [open]);
 
+  // An unmount is a close too. Without this bump a capture that finishes after
+  // the panel left the tree would be committed with no one to show it.
+  useEffect(
+    () => () => {
+      generationRef.current += 1;
+    },
+    [],
+  );
+
   return {
     panelRef,
     generationRef,
@@ -512,17 +523,30 @@ const usePhraseRecording = ({
 
   const record = async () => {
     const generation = generationRef.current;
+    const current = () => generation === generationRef.current;
     setBusy(true);
     setError(null);
     try {
-      const sample = await recordVoiceActivationSample(kind, target);
-      if (generation !== generationRef.current) {
-        if (sample.id) {
-          void deleteVoiceActivationSample(sample.id).catch(() => undefined);
-        }
+      // The clip is staged first, so a capture abandoned before the commit
+      // never touches the saved library. The retention cap only runs on commit,
+      // and it would delete the oldest clip for a sample that is then thrown
+      // away.
+      const staged = await stageVoiceActivationSample(target);
+      if (!current()) {
+        await discardVoiceActivationSample(staged.recorded.id);
         return;
       }
-      const next = [...recordings, { id: sample.id, transcript: sample.heard }];
+      // Commit is the only step that touches the saved library, and it runs
+      // only for a capture this panel still owns. A cancel that lands during
+      // the preference write keeps the clip rather than leaving a descriptor
+      // pointing at a deleted file.
+      if (!(await commitVoiceActivationSample(staged, kind))) {
+        return;
+      }
+      const next = [
+        ...recordings,
+        { id: staged.recorded.id, transcript: staged.recorded.heard },
+      ];
       setRecordings(next);
       onRecordedCount?.(next.length);
       setDerived(
@@ -1376,6 +1400,7 @@ const EnableAlerts = ({
   status,
   modelMissing,
   onDownload,
+  onRetryStop,
 }: {
   enableError: boolean;
   disableError: DisableFailure | null;
@@ -1383,6 +1408,7 @@ const EnableAlerts = ({
   status: string;
   modelMissing: boolean;
   onDownload: () => void;
+  onRetryStop: () => void;
 }) => {
   if (enableError) {
     return (
@@ -1400,7 +1426,17 @@ const EnableAlerts = ({
   }
   if (disableError === "stop-failed") {
     return (
-      <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
+      <Alert
+        severity="warning"
+        sx={{ mx: 2, mb: 1 }}
+        action={
+          // The off preference is already saved, so the switch reads off and
+          // its next click asks to enable. This action asks to stop again.
+          <Button color="inherit" size="small" onClick={onRetryStop}>
+            <FormattedMessage defaultMessage="Retry stopping" />
+          </Button>
+        }
+      >
         <FormattedMessage defaultMessage="Voice activation could not be turned off. The microphone may still be listening. Try again." />
       </Alert>
     );
@@ -1746,6 +1782,7 @@ const EnableCard = ({
         status={status}
         modelMissing={modelMissing}
         onDownload={() => onEnableChange(true)}
+        onRetryStop={() => onEnableChange(false)}
       />
       {enabled ? (
         <RowNote>

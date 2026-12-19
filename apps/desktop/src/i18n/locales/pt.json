@@ -1105,6 +1105,7 @@
   "retry": "Tentar novamente",
   "retry_import": "Repetir importação",
   "retry_missing_files": "Repetir ficheiros em falta",
+  "retry_stopping": "Tentar parar novamente",
   "retry_to_finish_the_interrupted_clear": "Tente novamente para concluir a limpeza interrompida.",
   "return_home": "Regressar ao início",
   "revert_to_default_hotkey": "Reverter para o atalho predefinido",

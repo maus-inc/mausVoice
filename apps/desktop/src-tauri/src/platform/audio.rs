@@ -684,8 +684,10 @@ mod cpal_impl {
         ///
         /// A fault ends the stream, so it is reported as a stop. A pause is a
         /// deliberate silence from a recording that is still open, and an open
-        /// stream with no fault is an idle device. Neither is a dead
-        /// microphone, so neither may be reported as one.
+        /// stream that is still delivering is an idle device. Neither is a dead
+        /// microphone, so neither may be reported as one. An open stream that
+        /// delivered and then went silent past the staleness window is not
+        /// delivering at all, and only that case is reported as stalled.
         fn capture_health(&self) -> crate::platform::CaptureHealth {
             if let Ok(fault) = self.faulted.lock() {
                 if let Some(token) = *fault {
@@ -694,6 +696,16 @@ mod cpal_impl {
             }
             if self.stopped.load(Ordering::Acquire) {
                 return crate::platform::CaptureHealth::Absent;
+            }
+            // `silence_for` answers `None` for a paused or stopped stream, so a
+            // deliberate pause still reports Live. The armed worker has no other
+            // check for this: it stays armed on Live, and the staleness window
+            // used when a press adopts a warm stream never ran while armed.
+            if self
+                .silence_for()
+                .is_some_and(|silence| silence >= STALE_WARM_SILENCE)
+            {
+                return crate::platform::CaptureHealth::Stalled;
             }
             crate::platform::CaptureHealth::Live
         }
@@ -3350,7 +3362,7 @@ mod cpal_impl {
                 .inner
                 .lock()
                 .map_err(|_| RecordingError::NotRecording)?;
-            let mut recording = guard.take().ok_or(RecordingError::NotRecording)?;
+            let recording = guard.take().ok_or(RecordingError::NotRecording)?;
             let wall_duration = recording.start.elapsed();
             // Read before the sink is unsubscribed: both facts belong to this
             // recording, and the sink is handed to the warm slot below.
@@ -3373,10 +3385,15 @@ mod cpal_impl {
 
             // Unsubscribing before closing keeps the capture callback from
             // writing a sample into a recording that already returned.
+            // Clone rather than take: the seal below clears the stop phrase from
+            // this same ring, and it can only do that while the recording still
+            // names it. Taking it here left the seal reading an empty field, so
+            // the phrase stayed in the ring the warm stream keeps and the next
+            // take prepended it to its transcript.
             let resumed_preroll = self.ring_for_handoff(
                 recording.sample_rate,
                 linger_ms,
-                recording.preroll_after_stop.take(),
+                recording.preroll_after_stop.clone(),
             );
             let stop_outcome = recording
                 .sink
@@ -3762,6 +3779,69 @@ mod cpal_impl {
 
     type WorkerTask<T> = Box<dyn FnOnce(&T) + Send>;
 
+    /// Takes the pending instruction from a latest-wins mailbox.
+    ///
+    /// A poisoned mailbox still yields its instruction: the guard only holds a
+    /// plain `Option`, so a prior panic cannot corrupt it. A mailbox the worker
+    /// itself holds is left for its next tick.
+    fn take_intent<T>(intent: &std::sync::Mutex<Option<WorkerTask<T>>>) -> Option<WorkerTask<T>> {
+        match intent.try_lock() {
+            Ok(mut guard) => guard.take(),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().take(),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// One latest-wins slot per capture-policy instruction kind.
+    ///
+    /// A single shared slot let a newer instruction of one kind displace a
+    /// pending one of another: a wake-seed clear dropped a pending
+    /// `release_hold`, and the microphone stayed held. Each kind keeps its own
+    /// slot, so no instruction can starve another, and each still holds only the
+    /// most recent instruction of its own kind.
+    #[derive(Clone, Copy, Debug)]
+    enum PolicyKind {
+        /// Let go of an indefinite hold.
+        Release,
+        /// Change how long the stream lingers after a stop.
+        Linger,
+        /// Replace or drop the audio captured after a wake phrase.
+        Seed,
+    }
+
+    struct PolicySlots<T> {
+        release: std::sync::Mutex<Option<WorkerTask<T>>>,
+        linger: std::sync::Mutex<Option<WorkerTask<T>>>,
+        seed: std::sync::Mutex<Option<WorkerTask<T>>>,
+    }
+
+    impl<T> PolicySlots<T> {
+        fn new() -> Self {
+            Self {
+                release: std::sync::Mutex::new(None),
+                linger: std::sync::Mutex::new(None),
+                seed: std::sync::Mutex::new(None),
+            }
+        }
+
+        fn slot(&self, kind: PolicyKind) -> &std::sync::Mutex<Option<WorkerTask<T>>> {
+            match kind {
+                PolicyKind::Release => &self.release,
+                PolicyKind::Linger => &self.linger,
+                PolicyKind::Seed => &self.seed,
+            }
+        }
+
+        /// Drains every slot, release first: a held microphone is let go before
+        /// a later instruction can change how the stream is held.
+        fn drain(&self) -> Vec<WorkerTask<T>> {
+            [&self.release, &self.linger, &self.seed]
+                .into_iter()
+                .filter_map(take_intent)
+                .collect()
+        }
+    }
+
     #[derive(Debug)]
     struct WorkerUnavailable;
 
@@ -3778,10 +3858,15 @@ mod cpal_impl {
     struct ThreadBoundWorker<T> {
         sender: Option<std::sync::mpsc::SyncSender<WorkerTask<T>>>,
         failed: Arc<AtomicBool>,
-        /// Durable store for the most recent policy instruction when the
-        /// channel is full. The worker checks this after each tick and applies
-        /// any pending task, so the latest intent is never silently dropped.
-        latest_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>>,
+        /// Durable store for the most recent capture-policy instruction of each
+        /// kind when the channel is full. The worker checks these after each
+        /// tick and applies every pending task, so the latest intent of each kind
+        /// is never silently dropped.
+        policy: Arc<PolicySlots<T>>,
+        /// The same for timed queries, kept in its own mailbox. Sharing one
+        /// mailbox let a health query replace a pending `release_hold`, so the
+        /// worker ran the query and never released the microphone.
+        query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>>,
     }
 
     struct WorkerFailureGuard(Arc<AtomicBool>);
@@ -3799,9 +3884,11 @@ mod cpal_impl {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<WorkerTask<T>>(1);
             let failed = Arc::new(AtomicBool::new(false));
             let worker_failed = Arc::clone(&failed);
-            let latest_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>> =
+            let policy: Arc<PolicySlots<T>> = Arc::new(PolicySlots::new());
+            let query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>> =
                 Arc::new(std::sync::Mutex::new(None));
-            let worker_intent = Arc::clone(&latest_intent);
+            let worker_policy = Arc::clone(&policy);
+            let worker_query = Arc::clone(&query_intent);
             let result = std::thread::Builder::new()
                 .name("cpal-recorder".into())
                 .spawn(move || {
@@ -3809,22 +3896,28 @@ mod cpal_impl {
                     let resource = create();
                     loop {
                         tick(&resource);
-                        // Apply any latest-intent instruction left by a
-                        // try_send_latest that could not enter the channel.
-                        // Recover from a poisoned mailbox: the guard only holds
-                        // a plain Option, so a prior panic cannot corrupt it.
-                        match worker_intent.try_lock() {
-                            Ok(mut guard) => {
-                                if let Some(task) = guard.take() {
-                                    task(&resource);
-                                }
+                        // A task in the channel was queued before anything that
+                        // had to be stashed, so it runs first and arrival order
+                        // holds across the two paths. A query stashed behind a
+                        // busy worker therefore answers after that work instead
+                        // of overtaking it.
+                        match receiver.try_recv() {
+                            Ok(task) => {
+                                task(&resource);
+                                continue;
                             }
-                            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                                if let Some(task) = poisoned.into_inner().take() {
-                                    task(&resource);
-                                }
-                            }
-                            Err(std::sync::TryLockError::WouldBlock) => {}
+                            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                        }
+                        // Apply any instruction left by a try_send_policy that
+                        // could not enter the channel. Policy runs before a
+                        // query, so a pending release is applied even when both
+                        // hold something.
+                        for task in worker_policy.drain() {
+                            task(&resource);
+                        }
+                        if let Some(task) = take_intent(&worker_query) {
+                            task(&resource);
                         }
                         match receiver.recv_timeout(Duration::from_millis(25)) {
                             Ok(task) => task(&resource),
@@ -3843,7 +3936,8 @@ mod cpal_impl {
             Self {
                 sender,
                 failed,
-                latest_intent,
+                policy,
+                query_intent,
             }
         }
 
@@ -3856,12 +3950,32 @@ mod cpal_impl {
             Ok(())
         }
 
-        /// Submits a task with latest-wins semantics: when the channel is
-        /// full, the task is stored in the latest-intent mailbox instead of
-        /// being dropped. The worker applies it on its next tick. Callers stay
-        /// non-blocking and the most recent instruction is never lost.
-        fn try_send_latest(
+        /// Submits a policy instruction with latest-wins semantics per kind:
+        /// when the channel is full, the task is stored in that kind's slot
+        /// instead of being dropped. The worker applies it on its next tick,
+        /// before any query. Callers stay non-blocking and the most recent
+        /// instruction of each kind is never lost.
+        fn try_send_policy(
             &self,
+            kind: PolicyKind,
+            task: impl FnOnce(&T) + Send + 'static,
+        ) -> Result<(), WorkerUnavailable> {
+            self.try_send_latest_into(self.policy.slot(kind), task)
+        }
+
+        /// The same, for a timed query. A query may be superseded by a newer
+        /// query, which drops the older reply sender, but it can never displace a
+        /// capture-policy instruction.
+        fn try_send_latest_query(
+            &self,
+            task: impl FnOnce(&T) + Send + 'static,
+        ) -> Result<(), WorkerUnavailable> {
+            self.try_send_latest_into(&self.query_intent, task)
+        }
+
+        fn try_send_latest_into(
+            &self,
+            intent: &std::sync::Mutex<Option<WorkerTask<T>>>,
             task: impl FnOnce(&T) + Send + 'static,
         ) -> Result<(), WorkerUnavailable> {
             let worker = self.sender.as_ref().ok_or(WorkerUnavailable)?;
@@ -3870,14 +3984,9 @@ mod cpal_impl {
                 Ok(()) => Ok(()),
                 Err(std::sync::mpsc::TrySendError::Full(boxed)) => {
                     // Channel full: preserve the latest instruction for the
-                    // worker's next tick instead of discarding it. Recover
-                    // from a poisoned mailbox: the guard only holds a plain
-                    // Option, so a prior panic cannot corrupt it. The worker
+                    // worker's next tick instead of discarding it. The worker
                     // holds the lock only for a take() on its tick.
-                    let mut guard = self
-                        .latest_intent
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let mut guard = intent.lock().unwrap_or_else(PoisonError::into_inner);
                     *guard = Some(boxed);
                     Ok(())
                 }
@@ -3908,14 +4017,16 @@ mod cpal_impl {
         /// device operation that wedged. The task is submitted without blocking,
         /// because a wedged worker leaves the channel full and a blocking send
         /// would wait forever before the deadline even starts. A timeout leaves
-        /// the worker marked healthy: it is busy, not dead.
+        /// the worker marked healthy: it is busy, not dead. A query goes to its
+        /// own mailbox, so it cannot replace a pending capture-policy
+        /// instruction such as `release_hold`.
         fn call_timeout<R: Send + 'static>(
             &self,
             task: impl FnOnce(&T) -> R + Send + 'static,
             timeout: Duration,
         ) -> Result<R, String> {
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-            self.try_send_latest(move |resource| {
+            self.try_send_latest_query(move |resource| {
                 let result = task(resource);
                 let _ = sender.send(result);
             })
@@ -4173,13 +4284,29 @@ mod cpal_impl {
         }
 
         fn set_wake_seed(&self, origin: u64, sample_rate: u32, generation: u64, samples: Vec<f32>) {
-            let _ = self.worker.call(move |recorder| {
-                recorder.set_wake_seed(origin, sample_rate, generation, samples)
-            });
+            // Non-blocking: the activation worker calls this from its own thread,
+            // and a blocking call into a wedged capture worker would hold that
+            // thread forever. Only the latest seed matters, so the seed slot is
+            // latest-wins.
+            if let Err(error) = self
+                .worker
+                .try_send_policy(PolicyKind::Seed, move |recorder| {
+                    recorder.set_wake_seed(origin, sample_rate, generation, samples)
+                })
+            {
+                log::error!("Failed to hand the voice activation wake seed to capture: {error}");
+            }
         }
 
         fn clear_wake_seed(&self) {
-            let _ = self.worker.call(LocalRecordingManager::clear_wake_seed);
+            // Non-blocking for the same reason: the stop and decline paths must
+            // not wait on a wedged capture worker.
+            if let Err(error) = self
+                .worker
+                .try_send_policy(PolicyKind::Seed, LocalRecordingManager::clear_wake_seed)
+            {
+                log::error!("Failed to clear the voice activation wake seed: {error}");
+            }
         }
 
         fn stop(&self) -> Result<RecordingResult, Box<dyn std::error::Error>> {
@@ -4326,14 +4453,14 @@ mod cpal_impl {
         }
 
         fn release_hold(&self) {
-            // Non-blocking and latest-wins: try_send_latest returns
+            // Non-blocking and latest-wins: try_send_policy returns
             // immediately if the worker's channel buffer is full, preserving
-            // the instruction in the latest-intent mailbox instead of dropping
+            // the instruction in the release slot instead of dropping
             // it. A stuck or wedged worker must not delay callers (such as the
             // stop reply path) that only need to signal policy intent.
             if let Err(error) = self
                 .worker
-                .try_send_latest(LocalRecordingManager::release_hold)
+                .try_send_policy(PolicyKind::Release, LocalRecordingManager::release_hold)
             {
                 log::error!("{error}");
             }
@@ -4358,14 +4485,13 @@ mod cpal_impl {
         }
 
         fn set_linger(&self, linger_ms: u64) {
-            // Non-blocking and latest-wins: try_send_latest returns
+            // Non-blocking and latest-wins: try_send_policy returns
             // immediately if the worker's channel buffer is full, preserving
-            // the instruction in the latest-intent mailbox instead of dropping
+            // the instruction in the linger slot instead of dropping
             // the latest policy update.
-            if let Err(error) = self
-                .worker
-                .try_send_latest(move |r| r.set_linger(Duration::from_millis(linger_ms)))
-            {
+            if let Err(error) = self.worker.try_send_policy(PolicyKind::Linger, move |r| {
+                r.set_linger(Duration::from_millis(linger_ms))
+            }) {
                 log::error!("{error}");
             }
         }
@@ -4375,8 +4501,8 @@ mod cpal_impl {
             // the policy generation before applying, so a snapshot taken
             // before a newer set_microphone_linger is rejected instead of
             // overwriting it. A full queue preserves the instruction in the
-            // latest-intent mailbox rather than dropping it.
-            if let Err(error) = self.worker.try_send_latest(move |r| {
+            // linger slot rather than dropping it.
+            if let Err(error) = self.worker.try_send_policy(PolicyKind::Linger, move |r| {
                 r.apply_linger_if_current(Duration::from_millis(linger_ms), expected_generation)
             }) {
                 log::error!("{error}");
@@ -4428,7 +4554,14 @@ mod cpal_impl {
         }
 
         fn clear_wake_seed(&self) {
-            if let Err(error) = self.worker.call(LocalRecordingManager::clear_wake_seed) {
+            // Non-blocking: the stop and decline commands call this, and a
+            // blocking call into a wedged capture worker would stall the renderer
+            // before it can reach the wipe. The seed slot keeps the instruction
+            // for the worker's next tick.
+            if let Err(error) = self
+                .worker
+                .try_send_policy(PolicyKind::Seed, LocalRecordingManager::clear_wake_seed)
+            {
                 log::error!("Failed to clear the voice activation wake seed: {error}");
             }
         }
@@ -5318,8 +5451,8 @@ mod cpal_impl {
             disambiguated_label, drain_late_fault, elapsed_gap_is_suspicious,
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
             seal_capture_audio, seed_label_for_generation, seed_only_capture, try_hosts, warm_ring,
-            ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, Preroll,
-            RecorderActivity, RecordingError, SinkMode, StreamSink, ThreadBoundWorker,
+            ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, PolicyKind,
+            Preroll, RecorderActivity, RecordingError, SinkMode, StreamSink, ThreadBoundWorker,
             STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
@@ -5571,6 +5704,19 @@ mod cpal_impl {
             let stopped = StreamSink::new(SinkMode::Discard);
             stopped.stop_recording(None);
             assert_eq!(stopped.capture_health(), CaptureHealth::Absent);
+
+            // An open stream that delivered and then went silent past the
+            // staleness window has stopped delivering. Reporting it as live left
+            // the armed worker waiting on a stream that never hands it another
+            // block.
+            let mut stalled = StreamSink::new(SinkMode::Discard);
+            stalled.deliver(&[0.1]);
+            Arc::get_mut(&mut stalled).unwrap().born -= STALE_WARM_SILENCE;
+            assert_eq!(stalled.capture_health(), CaptureHealth::Stalled);
+
+            // The same silence on a paused stream is deliberate and stays live.
+            stalled.paused.store(true, Ordering::Release);
+            assert_eq!(stalled.capture_health(), CaptureHealth::Live);
         }
 
         #[test]
@@ -5893,6 +6039,44 @@ mod cpal_impl {
         }
 
         #[test]
+        fn the_handoff_clears_the_stop_phrase_from_the_ring_it_hands_over() {
+            // The seal can only clear the ring while the recording still names
+            // it. The handoff used to move it out first, so the clear never ran
+            // on the real path even though the direct seal test passed.
+            let manager = LocalRecordingManager::default();
+            manager.set_linger_policy(Duration::from_secs(1));
+            manager.set_preroll(Duration::from_millis(64));
+            let ring = Arc::clone(&manager.preroll);
+            ring.lock().unwrap().push(&[9.0; 32]);
+            *manager.inner.lock().unwrap() = Some(ActiveRecording {
+                stream: None,
+                sink: None,
+                preroll_after_stop: Some(Arc::clone(&ring)),
+                seed_samples: 0,
+                buffer_origin: 0,
+                cold_seed: false,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1000]))),
+                sample_rate: 16_000,
+                device_label: String::new(),
+                preferred: None,
+                channels: 1,
+            });
+            super::super::set_pending_stop_boundary(600, 0);
+            let mut sealed = None;
+            manager
+                .stop_with_handoff(None, |result| sealed = Some(result))
+                .expect("stop the take");
+            let sealed = sealed.expect("the stop publishes its result");
+            assert_eq!(sealed.audio.trimmed_samples, 400);
+            assert_eq!(
+                ring.lock().unwrap().len(),
+                0,
+                "the phrase must not survive in the ring the warm stream keeps"
+            );
+        }
+
+        #[test]
         fn a_busy_worker_times_out_without_being_marked_failed() {
             // A local-data wipe must not wait out a device operation that wedged,
             // and a worker that is merely busy must still be usable afterwards.
@@ -5910,6 +6094,56 @@ mod cpal_impl {
                 "a busy worker is not a dead one"
             );
             drop(release);
+        }
+
+        #[test]
+        fn a_timed_query_does_not_replace_a_pending_policy_instruction() {
+            // A health query and a release share the queue when the worker is
+            // busy. One mailbox meant the query replaced the release, so the
+            // worker ran the query and the microphone stayed held.
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let ran = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let worker = ThreadBoundWorker::new(
+                {
+                    let ran = Arc::clone(&ran);
+                    move || ran
+                },
+                |_| {},
+            );
+            worker
+                .send(move |_| {
+                    let _ = blocked.recv();
+                })
+                .expect("occupy the worker");
+            worker
+                .try_send_policy(PolicyKind::Release, |ran| {
+                    ran.lock().unwrap().push("release")
+                })
+                .expect("queue the release");
+            let queried = worker.call_timeout(
+                |ran| {
+                    ran.lock().unwrap().push("health");
+                },
+                Duration::from_millis(50),
+            );
+            assert!(
+                queried.is_err(),
+                "the query waits behind the busy worker instead of running"
+            );
+            drop(release);
+            // Both the query and the release are applied once the worker is free.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let seen = ran.lock().unwrap().clone();
+                if seen.contains(&"health") && seen.contains(&"release") {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the release must survive the query, saw {seen:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
 
         #[test]

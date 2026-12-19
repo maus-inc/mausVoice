@@ -34,20 +34,29 @@ impl VoiceActivationState {
         generation: u64,
         install_tap: F,
     ) -> ReplaceOutcome {
-        let mut guard = lock_or_recover(&self.worker);
-        if self.generation.load(Ordering::SeqCst) != generation {
-            drop(guard);
-            worker.stop();
-            return ReplaceOutcome {
-                accepted: false,
-                retired_take: false,
-            };
-        }
-        let retired_take = match guard.replace(worker) {
-            Some(previous) => previous.stop().owns_take,
-            None => false,
+        let previous = {
+            let mut guard = lock_or_recover(&self.worker);
+            if self.generation.load(Ordering::SeqCst) != generation {
+                drop(guard);
+                worker.stop();
+                return ReplaceOutcome {
+                    accepted: false,
+                    retired_take: false,
+                };
+            }
+            let previous = guard.replace(worker);
+            install_tap();
+            previous
         };
-        install_tap();
+        // Retirement happens after the lock is released. Stopping the old worker
+        // can wait on a device call, and holding the worker mutex across it would
+        // block every other reader, including the wipe and the stop path. The new
+        // worker and its tap are already installed, and the tap swap disconnected
+        // the old worker's audio, so it cannot act on new samples while it
+        // finishes.
+        let retired_take = previous
+            .map(|previous| previous.stop().owns_take)
+            .unwrap_or(false);
         ReplaceOutcome {
             accepted: true,
             retired_take,

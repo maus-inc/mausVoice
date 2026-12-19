@@ -1105,6 +1105,7 @@
   "retry": "Réessayer",
   "retry_import": "Réessayer l'importation",
   "retry_missing_files": "Réessayer les fichiers manquants",
+  "retry_stopping": "Réessayer l'arrêt",
   "retry_to_finish_the_interrupted_clear": "Réessayez pour terminer le nettoyage interrompu.",
   "return_home": "Retour à l'accueil",
   "revert_to_default_hotkey": "Revenir au raccourci par défaut",

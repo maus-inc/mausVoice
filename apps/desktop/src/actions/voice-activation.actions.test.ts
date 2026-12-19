@@ -80,7 +80,10 @@ import {
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
   getVoiceActivationStatus,
+  commitVoiceActivationSample,
+  discardVoiceActivationSample,
   recordVoiceActivationSample,
+  stageVoiceActivationSample,
   recoverVoiceActivationSidecar,
   replaceVoiceActivationSample,
   restartVoiceActivationIfEnabled,
@@ -468,6 +471,68 @@ describe("voice activation samples", () => {
     expect(mocks.invoke).toHaveBeenCalledWith(
       "voice_activation_delete_sample",
       { id: "new" },
+    );
+  });
+
+  it("staging a capture leaves the saved library untouched", async () => {
+    const samples = Array.from({ length: 10 }, (_, index) =>
+      sampleRecord(`old-${index}`, index),
+    );
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify(samples),
+    });
+    persistPreferences();
+    invokeForRecording();
+
+    const staged = await stageVoiceActivationSample("Hey Maus");
+
+    // No descriptor is written and no clip is evicted, so a capture the user
+    // cancels cannot delete the oldest clip for a sample it then throws away.
+    expect(staged.recorded.id).toBe("new");
+    expect(
+      JSON.parse(
+        (userPrefs() as { voiceActivationSamples: string })
+          .voiceActivationSamples,
+      ),
+    ).toHaveLength(10);
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      expect.anything(),
+    );
+
+    await discardVoiceActivationSample(staged.recorded.id);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      {
+        id: "new",
+      },
+    );
+  });
+
+  it("committing a staged capture applies the retention cap", async () => {
+    const samples = Array.from({ length: 10 }, (_, index) =>
+      sampleRecord(`old-${index}`, index),
+    );
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify(samples),
+    });
+    persistPreferences();
+    invokeForRecording();
+
+    const staged = await stageVoiceActivationSample("Hey Maus");
+    await commitVoiceActivationSample(staged, "start");
+
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as { id: string }[];
+    expect(saved).toHaveLength(10);
+    expect(saved.map((entry) => entry.id)).toContain("new");
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "old-0" },
     );
   });
 

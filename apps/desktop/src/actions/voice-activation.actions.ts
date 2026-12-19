@@ -763,6 +763,58 @@ const persistRecordedSample = async (
 };
 
 /**
+ * Records a pronunciation sample and stages its clip on disk, without a
+ * descriptor and without applying the retention cap.
+ *
+ * Staging is separate from committing so a capture the user cancels never
+ * changes the saved library. Applying the cap here would delete the oldest clip
+ * for a sample that is then discarded, and the deletion could not be undone.
+ */
+export const stageVoiceActivationSample = async (
+  phrase: string,
+  durationMs = 4_000,
+): Promise<StagedVoiceActivationSample> => {
+  const { recorded, trimmed } = await captureVoiceActivationSample(
+    phrase,
+    durationMs,
+  );
+  return { recorded, phrase: trimmed };
+};
+
+export type StagedVoiceActivationSample = {
+  recorded: RecordedVoiceSample;
+  phrase: string;
+};
+
+/**
+ * Commits a staged sample: writes its descriptor, applies the retention cap and
+ * deletes the clips that overflow. Answers whether the descriptor was written.
+ */
+export const commitVoiceActivationSample = async (
+  staged: StagedVoiceActivationSample,
+  kind: VoiceActivationSampleKind,
+): Promise<boolean> =>
+  persistRecordedSample(staged.recorded, kind, staged.phrase);
+
+/**
+ * Discards a staged sample's clip. A clip with no descriptor can never be
+ * replayed or removed from the settings, so it has to go when its capture is
+ * abandoned.
+ */
+export const discardVoiceActivationSample = async (
+  id: string | null,
+): Promise<void> => {
+  if (!id) return;
+  await getVoiceActivationRepo()
+    .deleteSample(id)
+    .catch((error) => {
+      getLogger().warning(
+        `Failed to delete a discarded voice activation sample: ${error}`,
+      );
+    });
+};
+
+/**
  * Records a pronunciation sample and keeps it on disk when the user chose to
  * retain samples, appending its descriptor to the preference. The matcher does
  * not train on samples, so this only stores the clip for replay and re-testing.
@@ -772,12 +824,9 @@ export const recordVoiceActivationSample = async (
   phrase: string,
   durationMs = 4_000,
 ): Promise<RecordedVoiceSample> => {
-  const { recorded, trimmed } = await captureVoiceActivationSample(
-    phrase,
-    durationMs,
-  );
-  await persistRecordedSample(recorded, kind, trimmed);
-  return recorded;
+  const staged = await stageVoiceActivationSample(phrase, durationMs);
+  await commitVoiceActivationSample(staged, kind);
+  return staged.recorded;
 };
 
 /**

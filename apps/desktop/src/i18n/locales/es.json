@@ -1105,6 +1105,7 @@
   "retry": "Reintentar",
   "retry_import": "Reintentar importación",
   "retry_missing_files": "Reintentar archivos faltantes",
+  "retry_stopping": "Reintentar detener",
   "retry_to_finish_the_interrupted_clear": "Reintenta para terminar el borrado interrumpido.",
   "return_home": "Volver al inicio",
   "revert_to_default_hotkey": "Volver al atajo predeterminado",

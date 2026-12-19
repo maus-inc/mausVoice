@@ -1105,6 +1105,7 @@
   "retry": "Riprova",
   "retry_import": "Riprova importazione",
   "retry_missing_files": "Riprova file mancanti",
+  "retry_stopping": "Riprova ad arrestare",
   "retry_to_finish_the_interrupted_clear": "Riprova per completare la pulizia interrotta.",
   "return_home": "Torna alla home",
   "revert_to_default_hotkey": "Ripristina la scorciatoia predefinita",

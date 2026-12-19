@@ -1105,6 +1105,7 @@
   "retry": "Erneut versuchen",
   "retry_import": "Import wiederholen",
   "retry_missing_files": "Fehlende Dateien erneut kopieren",
+  "retry_stopping": "Stoppen erneut versuchen",
   "retry_to_finish_the_interrupted_clear": "Versuche erneut, die unterbrochene Bereinigung abzuschließen.",
   "return_home": "Zur Startseite zurückkehren",
   "revert_to_default_hotkey": "Auf Standard-Tastenkürzel zurücksetzen",

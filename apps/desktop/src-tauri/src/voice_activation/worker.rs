@@ -75,12 +75,19 @@ fn should_recover(
 }
 
 /// What a quiet capture stream means once it has been quiet long enough to
-/// look at. The capture layer decides the rest: an open stream with no fault is
-/// an idle device, and only a stream that faulted or went away is a stop.
+/// look at. The capture layer decides the rest: an open stream that is still
+/// delivering is an idle device, and only a stream that faulted, went away, or
+/// stopped delivering is a stop.
 #[derive(Debug, PartialEq, Eq)]
 enum QuietCapture {
-    /// Quiet, but the stream is open: an idle or suspended device.
+    /// Quiet, but the stream is open and still delivering: an idle or suspended
+    /// device.
     Idle,
+    /// Quiet, and the stream is open but has stopped delivering audio. The host
+    /// reported nothing, so this is the silent-death case: reporting it as idle
+    /// would leave voice start unavailable until something else reopened the
+    /// microphone.
+    Stalled,
     /// Quiet and the stream is gone, faulted, or could not be checked.
     Stopped,
 }
@@ -95,6 +102,7 @@ fn quiet_candidate(state: VaState, quiet_for: Duration) -> bool {
 fn classify_quiet(health: &crate::platform::CaptureHealth) -> QuietCapture {
     match health {
         crate::platform::CaptureHealth::Live => QuietCapture::Idle,
+        crate::platform::CaptureHealth::Stalled => QuietCapture::Stalled,
         crate::platform::CaptureHealth::Faulted(_)
         | crate::platform::CaptureHealth::Absent
         | crate::platform::CaptureHealth::Unknown => QuietCapture::Stopped,
@@ -168,6 +176,10 @@ pub struct WorkerConfig {
 pub struct WorkerHandle {
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
+    /// Set when retirement could not join the thread inside `RETIRE_GRACE`. The
+    /// thread is still running, so it must not publish a start or stop for a
+    /// take the service has already replaced.
+    abandoned: Arc<AtomicBool>,
     stop_tx: watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     state: Arc<Mutex<VaState>>,
@@ -202,7 +214,15 @@ impl WorkerHandle {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.stop_tx.send(true);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            if !join_within(join, RETIRE_GRACE) {
+                // The thread is stuck in a device call that ignores the stop
+                // signal. It is left to finish, but it stays silent: publishing
+                // now would emit a start or stop for a take nobody owns.
+                self.abandoned.store(true, Ordering::SeqCst);
+                log::warn!(
+                    "voice activation worker did not retire within {RETIRE_GRACE:?}; suppressing its events"
+                );
+            }
         }
         lock_or_recover(&self.retired).take().unwrap_or_else(|| {
             let state = *lock_or_recover(&self.state);
@@ -227,6 +247,7 @@ impl WorkerHandle {
         Self {
             stop: Arc::new(AtomicBool::new(false)),
             decline: Arc::new(AtomicBool::new(false)),
+            abandoned: Arc::new(AtomicBool::new(false)),
             stop_tx: watch::channel(false).0,
             join: None,
             state: Arc::new(Mutex::new(state)),
@@ -265,6 +286,7 @@ pub fn spawn(
     });
     let stop = Arc::new(AtomicBool::new(false));
     let decline = Arc::new(AtomicBool::new(false));
+    let abandoned = Arc::new(AtomicBool::new(false));
     let stop_tx = client.stop_handle();
     let state = Arc::new(Mutex::new(VaState::Initialising));
     let retired = Arc::new(Mutex::new(None));
@@ -272,6 +294,7 @@ pub fn spawn(
     let thread_state = Arc::clone(&state);
     let thread_stop = Arc::clone(&stop);
     let thread_decline = Arc::clone(&decline);
+    let thread_abandoned = Arc::clone(&abandoned);
     let thread_retired = Arc::clone(&retired);
     let join = thread::Builder::new()
         .name("voice-activation".to_owned())
@@ -298,6 +321,7 @@ pub fn spawn(
                 receiver,
                 thread_stop,
                 thread_decline,
+                thread_abandoned,
                 thread_state,
                 thread_retired,
                 recorder,
@@ -309,6 +333,7 @@ pub fn spawn(
             WorkerHandle {
                 stop,
                 decline,
+                abandoned,
                 stop_tx,
                 join: Some(join),
                 state,
@@ -458,6 +483,9 @@ struct Worker {
     session_id: String,
     app: AppHandle,
     stop: Arc<AtomicBool>,
+    /// See `WorkerHandle::abandoned`. A retired worker that outlived its grace
+    /// stops publishing, because the service already installed a replacement.
+    abandoned: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     retired: Arc<Mutex<Option<RetiredWorker>>>,
@@ -492,6 +520,9 @@ struct Worker {
 
 impl Worker {
     fn publish(&mut self, event: VaEvent) {
+        if self.abandoned.load(Ordering::SeqCst) {
+            return;
+        }
         publish(&self.app, &self.state, &mut self.machine, event);
     }
 
@@ -739,13 +770,22 @@ impl Worker {
 
     fn finish_iteration(&mut self) {
         prune_maps(&mut self.maps, self.sidecar_samples);
-        reconcile_recording(
+        let finalised = reconcile_recording(
             &self.app,
             &self.state,
             &mut self.machine,
             self.recorder.as_ref(),
             &mut self.wake_since,
         );
+        if finalised {
+            // The take that just ended had its audio admitted to this batch and
+            // this sidecar session, because a voice take's blocks must reach the
+            // detector so its stop phrase is found. Re-arming without dropping
+            // them lets the completed take's wake phrase come back as a segment
+            // now that the machine is Armed and the recorder idle, which starts a
+            // take the user never spoke.
+            self.reset_stream();
+        }
         self.apply_pending_recovery();
         if !self.machine.owns_take() {
             self.take_origin = None;
@@ -839,6 +879,7 @@ fn run(
     receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64, u32, u64, bool)>,
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
+    abandoned: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     retired: Arc<Mutex<Option<RetiredWorker>>>,
     recorder: Arc<dyn crate::platform::Recorder>,
@@ -851,6 +892,7 @@ fn run(
         app,
         stop,
         decline,
+        abandoned,
         state,
         retired,
         recorder,
@@ -897,6 +939,13 @@ fn run(
                                     last_block.elapsed()
                                 );
                             }
+                        }
+                        QuietCapture::Stalled => {
+                            log::warn!(
+                                "voice activation received no audio for {:?}; the capture stream is open but has stopped delivering, reporting the microphone as unavailable",
+                                last_block.elapsed()
+                            );
+                            worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
                         }
                         QuietCapture::Stopped => {
                             log::warn!(
@@ -1289,6 +1338,11 @@ fn guard_window_is_silent(ring: &DetectionRing, phrase_start: u64, guard: u64) -
     energy.sqrt() < SILENCE_RMS
 }
 
+/// How long a retirement waits for the worker thread before leaving it to
+/// finish on its own. Requests in flight are cancelled by the stop signal, so
+/// this only has to cover a device call that is already running.
+const RETIRE_GRACE: Duration = Duration::from_secs(5);
+
 /// How long the machine waits for a confirmed recording before giving up.
 const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the machine waits for the recorder to stop after a stop phrase. A
@@ -1304,13 +1358,14 @@ const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 /// already surfaces, instead of silently ignoring every later wake phrase. A
 /// stop that never reaches the recorder times out the same way and re-emits
 /// the boundary, so the take ends instead of hanging in `StopDetected`.
-fn reconcile_recording(
-    app: &AppHandle,
+fn reconcile_recording<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     wake_since: &mut Option<Instant>,
-) {
+) -> bool {
+    let mut finalised = false;
     match machine.state() {
         VaState::WakeDetected => {
             let since = *wake_since.get_or_insert_with(Instant::now);
@@ -1332,6 +1387,7 @@ fn reconcile_recording(
             if !recorder.is_recording() {
                 *wake_since = None;
                 publish(app, state, machine, VaEvent::Finalised);
+                finalised = true;
             } else if since.elapsed() >= STOP_CONFIRM_TIMEOUT {
                 // The stop event was lost or the recorder refused to stop.
                 // `fail` re-emits the stop with the boundary already published.
@@ -1355,6 +1411,7 @@ fn reconcile_recording(
             // the renderer's recording result, which carries `capture_failed`.
             if !recorder.is_recording() {
                 publish(app, state, machine, VaEvent::Finalised);
+                finalised = true;
             }
         }
         VaState::Unavailable
@@ -1381,7 +1438,7 @@ fn reconcile_recording(
                 if machine.owns_take() {
                     publish(app, state, machine, VaEvent::TakeReleased);
                 }
-                return;
+                return finalised;
             }
             // The halt was emitted but the take is still recording, so the event
             // was lost. Re-emit it on a timer until the take releases.
@@ -1406,6 +1463,30 @@ fn reconcile_recording(
         }
         _ => {
             *wake_since = None;
+        }
+    }
+    finalised
+}
+
+/// Joins `join`, answering whether the thread finished within `grace`.
+///
+/// `JoinHandle::join` has no deadline, and a worker wedged in a device call
+/// would otherwise block a wipe or a restart for as long as the call hangs. The
+/// join moves to a watcher thread so the caller can move on; a join that misses
+/// the grace is reported, and the caller silences the abandoned worker.
+fn join_within(join: JoinHandle<()>, grace: Duration) -> bool {
+    let (done, finished) = std::sync::mpsc::sync_channel(1);
+    let watcher = thread::Builder::new()
+        .name("voice-activation-retire".to_owned())
+        .spawn(move || {
+            let _ = join.join();
+            let _ = done.send(());
+        });
+    match watcher {
+        Ok(_) => finished.recv_timeout(grace).is_ok(),
+        Err(error) => {
+            log::warn!("could not start the retirement watcher: {error}");
+            false
         }
     }
 }
@@ -1525,9 +1606,9 @@ mod tests {
     use super::{
         accepted_stop_boundary, capture_is_excluded, classify_quiet, guard_window_is_silent,
         map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
-        should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture,
-        Sensitivity, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
-        VoiceActivationSegment, TARGET_RATE,
+        reconcile_recording, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter,
+        GapPlan, QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState,
+        VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -1612,6 +1693,45 @@ mod tests {
         );
         assert_eq!(accepted_stop_boundary(&second, 9_000), None);
         assert_eq!(machine.state(), VaState::Dictating);
+    }
+
+    #[test]
+    fn a_finalised_take_tells_the_worker_to_reset_recognition() {
+        // The take's audio is in this batch and this sidecar session, so the
+        // completed wake phrase can come back as a segment once the machine is
+        // Armed again. `finish_iteration` resets the stream on this signal, and
+        // it only fires for the finalise transition.
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let origin = Instant::now();
+        let mut machine = VoiceActivationMachine::new(Sensitivity::Balanced);
+        machine.reduce(VaEvent::Enable, origin);
+        machine.reduce(VaEvent::Ready, origin);
+        let state = Arc::new(Mutex::new(VaState::Armed));
+        let mut wake_since = None;
+        let idle = RecordingState(false);
+        assert!(
+            !reconcile_recording(&handle, &state, &mut machine, &idle, &mut wake_since),
+            "an armed worker finalises nothing"
+        );
+
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            origin,
+        );
+        machine.reduce(VaEvent::Started, origin);
+        let recording = RecordingState(true);
+        assert!(
+            !reconcile_recording(&handle, &state, &mut machine, &recording, &mut wake_since),
+            "a take that is still recording is not finalised"
+        );
+        assert!(
+            reconcile_recording(&handle, &state, &mut machine, &idle, &mut wake_since),
+            "the released take finalises"
+        );
+        assert_eq!(machine.state(), VaState::Armed);
     }
 
     #[test]
@@ -1792,6 +1912,13 @@ mod tests {
         assert_eq!(
             classify_quiet(&crate::platform::CaptureHealth::Unknown),
             QuietCapture::Stopped
+        );
+        // An open stream that stopped delivering is not an idle one: the worker
+        // reports the microphone as unavailable instead of staying armed on a
+        // stream that will never hand it another block.
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Stalled),
+            QuietCapture::Stalled
         );
     }
 

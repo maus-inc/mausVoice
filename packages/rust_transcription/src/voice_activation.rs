@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -379,11 +380,99 @@ fn should_skip_silent_segment(enabled: bool, samples: &[f32]) -> bool {
 #[derive(Clone, Default)]
 pub struct VoiceActivationRegistry {
     inner: Arc<Mutex<HashMap<Uuid, Arc<StdMutex<VoiceActivationSession>>>>>,
+    /// Committed sessions plus slots reserved by a create still building its
+    /// detector, so construction cannot overshoot [`MAX_SESSIONS`].
+    live: Arc<AtomicUsize>,
+}
+
+/// How many activation sessions may hold a detector at once. The desktop runs
+/// one worker, so this only binds a burst of abandoned or hostile creates: each
+/// session owns a detector and its native audio buffer, and the idle sweep alone
+/// lets a burst allocate all of them before the first one goes stale.
+const MAX_SESSIONS: usize = 8;
+
+/// A slot reserved before a detector is built. It holds the count while the
+/// build runs and is released on drop unless the caller commits it, so a failed
+/// construction frees the slot for the next worker.
+pub struct SessionReservation {
+    registry: VoiceActivationRegistry,
+    committed: bool,
+}
+
+impl SessionReservation {
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for SessionReservation {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.registry.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+fn evict_idle(
+    store: &mut HashMap<Uuid, Arc<StdMutex<VoiceActivationSession>>>,
+    now: Instant,
+) -> usize {
+    let before = store.len();
+    store.retain(|_, session| {
+        session
+            .try_lock()
+            .map(|guard| !guard.is_stale(now))
+            .unwrap_or(true)
+    });
+    before - store.len()
 }
 
 impl VoiceActivationRegistry {
-    pub async fn create(&self, session: VoiceActivationSession) -> Uuid {
+    /// Reserves a slot for a session that is about to be built.
+    ///
+    /// Idle sessions are evicted first so a dead client's slot comes back
+    /// before a live worker is refused. The reservation is released on drop, so
+    /// a detector that fails to build does not consume capacity.
+    pub async fn reserve(&self) -> Result<SessionReservation, String> {
+        let evicted = {
+            let mut store = self.inner.lock().await;
+            evict_idle(&mut store, Instant::now())
+        };
+        if evicted > 0 {
+            self.live.fetch_sub(evicted, Ordering::SeqCst);
+        }
+        let mut current = self.live.load(Ordering::SeqCst);
+        loop {
+            if current >= MAX_SESSIONS {
+                return Err(format!(
+                    "voice activation is at its {MAX_SESSIONS}-session limit"
+                ));
+            }
+            match self.live.compare_exchange(
+                current,
+                current + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    return Ok(SessionReservation {
+                        registry: self.clone(),
+                        committed: false,
+                    })
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Inserts a built session, taking over the slot its reservation holds.
+    pub async fn create(
+        &self,
+        session: VoiceActivationSession,
+        reservation: SessionReservation,
+    ) -> Uuid {
         let session_id = Uuid::new_v4();
+        reservation.commit();
         let mut store = self.inner.lock().await;
         store.insert(session_id, Arc::new(StdMutex::new(session)));
         session_id
@@ -394,22 +483,24 @@ impl VoiceActivationRegistry {
     }
 
     pub async fn remove(&self, session_id: Uuid) -> Option<Arc<StdMutex<VoiceActivationSession>>> {
-        self.inner.lock().await.remove(&session_id)
+        let removed = self.inner.lock().await.remove(&session_id);
+        if removed.is_some() {
+            self.live.fetch_sub(1, Ordering::SeqCst);
+        }
+        removed
     }
 
     /// Evict sessions that have been idle past [`SESSION_IDLE_TTL`]. A session
     /// currently inside a blocking append is kept for the next pass.
     pub async fn sweep_stale(&self) -> usize {
-        let now = Instant::now();
-        let mut store = self.inner.lock().await;
-        let before = store.len();
-        store.retain(|_, session| {
-            session
-                .try_lock()
-                .map(|guard| !guard.is_stale(now))
-                .unwrap_or(true)
-        });
-        before - store.len()
+        let evicted = {
+            let mut store = self.inner.lock().await;
+            evict_idle(&mut store, Instant::now())
+        };
+        if evicted > 0 {
+            self.live.fetch_sub(evicted, Ordering::SeqCst);
+        }
+        evicted
     }
 
     pub fn spawn_sweeper(&self) {
@@ -549,8 +640,30 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_live, sha256_hex, should_skip_silent_segment, Sensitivity, CANCELLED_SESSION,
+        ensure_live, sha256_hex, should_skip_silent_segment, Sensitivity, VoiceActivationRegistry,
+        CANCELLED_SESSION,
     };
+
+    #[tokio::test]
+    async fn a_burst_of_creates_is_capped_before_the_detector_is_built() {
+        // Each session owns a detector and its native buffer, so the slot is
+        // taken before the build rather than after. A build that fails drops its
+        // reservation, and the next worker can take the freed slot.
+        let registry = VoiceActivationRegistry::default();
+        let mut held = Vec::new();
+        for _ in 0..super::MAX_SESSIONS {
+            held.push(registry.reserve().await.expect("a slot is available"));
+        }
+        assert!(
+            registry.reserve().await.is_err(),
+            "one more than the cap is refused"
+        );
+        drop(held.pop());
+        assert!(
+            registry.reserve().await.is_ok(),
+            "a released slot is reusable"
+        );
+    }
 
     #[test]
     fn a_cancelled_session_refuses_further_work() {

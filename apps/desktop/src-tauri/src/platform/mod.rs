@@ -409,6 +409,11 @@ pub trait WarmCapture: Send + Sync {
 pub enum CaptureHealth {
     /// The stream object is open and the host has not reported a fault.
     Live,
+    /// The stream is open and the host has reported nothing, but it has
+    /// delivered audio and then gone silent past the staleness window. A
+    /// running input stream delivers blocks continuously, so this is a stalled
+    /// stream rather than a quiet room.
+    Stalled,
     /// The host reported an error that ended the stream.
     Faulted(String),
     /// No stream is open, so nothing can deliver audio.

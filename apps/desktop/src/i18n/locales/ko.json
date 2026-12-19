@@ -1105,6 +1105,7 @@
   "retry": "다시 시도",
   "retry_import": "가져오기 다시 시도",
   "retry_missing_files": "누락된 파일 다시 시도",
+  "retry_stopping": "중지 다시 시도",
   "retry_to_finish_the_interrupted_clear": "중단된 정리를 완료하려면 다시 시도하세요.",
   "return_home": "홈으로 돌아가기",
   "revert_to_default_hotkey": "기본 단축키로 되돌리기",

@@ -1105,6 +1105,7 @@
   "retry": "重试",
   "retry_import": "重试导入",
   "retry_missing_files": "重试缺失文件",
+  "retry_stopping": "重试停止",
   "retry_to_finish_the_interrupted_clear": "重试以完成中断的清理。",
   "return_home": "返回首页",
   "revert_to_default_hotkey": "恢复默认快捷键",
