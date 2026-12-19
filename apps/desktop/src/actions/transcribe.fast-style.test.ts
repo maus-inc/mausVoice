@@ -172,4 +172,31 @@ describe("the reason a last-resort local attempt did nothing", () => {
     const metadata = attempt("hola, nos vemos mañana", "es", false);
     expect(metadata.postProcessUnsupportedLocal).toBeUndefined();
   });
+
+  it("names an unreadable local profile list as unavailable", () => {
+    setAppState(
+      {
+        ...INITIAL_APP_STATE,
+        settings: {
+          ...INITIAL_APP_STATE.settings,
+          localStyleProfilesReadable: false,
+        },
+      },
+      true,
+    );
+    const metadata: PostProcessMetadata = {};
+    applyFastLocalStyle({
+      rawTranscript: "ship it",
+      toneId: "local:gone",
+      metadata,
+      warnings: [],
+      reason: "local-mode",
+      language: "en",
+      reportUnsupported: true,
+    });
+
+    // The local profile list was unreadable, so a missing profile is not proof
+    // it was deleted.
+    expect(metadata.postProcessUnsupportedLocalReason).toBe("unavailable");
+  });
 });

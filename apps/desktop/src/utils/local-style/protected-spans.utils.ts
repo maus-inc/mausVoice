@@ -218,6 +218,35 @@ const FILE_EXTENSIONS = [
 export const INLINE_CODE_SOURCE = "`[^`]+`";
 
 const INLINE_CODE_SPAN_RE = new RegExp(INLINE_CODE_SOURCE, "gu");
+const FENCED_CODE_RE = /```[\s\S]*?```/gu;
+
+/**
+ * Inline code spans outside every fenced block. A fence's backticks pair with a
+ * later prose backtick, so the fenced ranges are blanked first and the offsets
+ * stay those of the original text.
+ */
+const inlineCodeSpansOutsideFences = (
+  text: string,
+): { start: number; end: number }[] => {
+  const fences = Array.from(text.matchAll(FENCED_CODE_RE), (match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  let masked = text;
+  if (fences.length > 0) {
+    const chars = text.split("");
+    for (const fence of fences) {
+      for (let index = fence.start; index < fence.end; index += 1) {
+        chars[index] = " ";
+      }
+    }
+    masked = chars.join("");
+  }
+  return Array.from(masked.matchAll(INLINE_CODE_SPAN_RE), (match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+};
 
 /**
  * Run a transform over text whose inline spans are masked as single words, then
@@ -232,8 +261,9 @@ export const withMaskedInlineCode = (
     maskedSpans: ReadonlyArray<{ start: number; end: number }>,
   ) => string,
 ): string => {
-  const spans = Array.from(text.matchAll(INLINE_CODE_SPAN_RE), (m) => m[0]);
-  if (spans.length === 0) return transform(text, []);
+  const ranges = inlineCodeSpansOutsideFences(text);
+  if (ranges.length === 0) return transform(text, []);
+  const spans = ranges.map((range) => text.slice(range.start, range.end));
   // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
   // of the restore, which would otherwise swap in a span the speaker never
   // wrote and lose the word they did. The restore matches without regard to
@@ -242,10 +272,13 @@ export const withMaskedInlineCode = (
   const lowerText = text.toLowerCase();
   while (lowerText.includes(prefix)) prefix = `${prefix}x`;
   let maskIndex = 0;
-  const masked = text.replace(
-    INLINE_CODE_SPAN_RE,
-    () => `${prefix}${maskIndex++}zz`,
-  );
+  let masked = "";
+  let cursor = 0;
+  for (const range of ranges) {
+    masked += text.slice(cursor, range.start) + `${prefix}${maskIndex++}zz`;
+    cursor = range.end;
+  }
+  masked += text.slice(cursor);
   // The mask is a word the formatter may reflow. A transform that cuts long
   // input on a size cap needs the ranges so a cut cannot land inside one and
   // leave two halves that no longer restore.
@@ -296,7 +329,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   },
   { kind: "email", find: emailSpans },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
-  { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
+  { kind: "code", find: inlineCodeSpansOutsideFences },
   // No length cap. A quoted passage longer than the cap was left to the
   // spelling and grammar rules, which rewrote words the speaker quoted. The
   // dictation itself is bounded, so the quote cannot run away. An escaped

@@ -18,6 +18,26 @@ describe("findProtectedSpans", () => {
     expect(spanAt(text, 4, 14, [])?.kinds).toContain("file-path");
   });
 
+  it("does not let an inline span run across a fence", () => {
+    const text =
+      "Here is the fix:\n```\nconst x = 1;\n```\nThen run `npm test` and ship.";
+    const proseStart = text.indexOf("Then run");
+    const spans = findProtectedSpans(text, []);
+
+    // The prose between the fence and the inline span must stay unprotected, or
+    // the correction passes skip a sentence the speaker dictated.
+    expect(
+      spans.some((span) => span.start <= proseStart && proseStart < span.end),
+    ).toBe(false);
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("code") &&
+          text.slice(span.start, span.end) === "`npm test`",
+      ),
+    ).toBe(true);
+  });
+
   it("keeps a leading atext sign inside the address", () => {
     const text = "Send to !dev@example.com today.";
 

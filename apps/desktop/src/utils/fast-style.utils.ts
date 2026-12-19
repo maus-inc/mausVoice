@@ -1808,7 +1808,7 @@ const toBullets = (
   const sentences = splitIntoSentenceRanges(text, protectedSpans);
   if (sentences.length === 0) return text;
 
-  const ideas: string[] = [];
+  const ideas: Array<{ text: string; start: number }> = [];
   for (const { start, end } of sentences) {
     // The ranges index the text that owns the protected spans, so a run of
     // spaces cannot shift the semicolon check onto the wrong character.
@@ -1832,23 +1832,35 @@ const toBullets = (
       // single bullet reading "Stop". The threshold that was here did drop a lone em
       // dash and a bare hyphen, but only as a side effect of counting characters; the
       // test names the property instead.
-      if (/[\p{L}\p{N}]/u.test(trimmed)) ideas.push(trimmed);
+      if (/[\p{L}\p{N}]/u.test(trimmed)) {
+        const lead = edge.text.length - edge.text.trimStart().length;
+        ideas.push({ text: trimmed, start: edge.offset + lead });
+      }
     }
   }
 
   const source =
     ideas.length > 0
       ? ideas
-      : sentences.map(({ start, end }) =>
-          collapseWhitespaceOutsideSpans(
-            text.slice(start, end),
-            start,
-            protectedSpans,
-          ),
-        );
+      : sentences.map(({ start, end }) => {
+          const sentence = text.slice(start, end);
+          const lead = sentence.length - sentence.trimStart().length;
+          return {
+            text: collapseWhitespaceOutsideSpans(
+              sentence,
+              start,
+              protectedSpans,
+            ),
+            start: start + lead,
+          };
+        });
 
-  const bullets = source.map((idea) => {
-    let out = idea.trim().replace(/^[•\-*]\s*/u, "");
+  const bullets = source.map(({ text: idea, start }) => {
+    let out = idea.trim();
+    // A marker inside a protected span is the speaker's text, not a bullet.
+    if (!intersectsSpan(protectedSpans, start, start + 1)) {
+      out = out.replace(/^[•\-*]\s*/u, "");
+    }
     // The bullet rule drops the sentence-final stop it adds, and a protected
     // term keeps the one it came with: a company name is not a sentence.
     if (!endsWithProtectedText(out, text, protectedSpans)) {

@@ -192,6 +192,34 @@ describe("writing style switch channels share one state transition", () => {
     expect(getAppState().appTargetById.mail.toneId).toBeNull();
   });
 
+  it("keeps an assignment when a reload restores the deleted style", async () => {
+    const restored = structuredClone(getAppState().toneById.email);
+    produceAppState((draft) => {
+      draft.appTargetById.mail = {
+        id: "mail",
+        name: "Mail",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "email",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
+    });
+    listAppTargetsMock.mockImplementationOnce(() => {
+      // A reload lands between the delete and the assignment cleanup, so the
+      // style exists again and the assignment must survive.
+      produceAppState((draft) => {
+        draft.toneById.email = restored;
+      });
+      return Promise.resolve(Object.values(getAppState().appTargetById));
+    });
+
+    await deleteTone("email");
+
+    expect(getAppState().appTargetById.mail.toneId).toBe("email");
+  });
+
   it("clears an app assignment even when the default save fails", async () => {
     produceAppState((draft) => {
       draft.userPrefs = { activeToneId: "email" } as NonNullable<

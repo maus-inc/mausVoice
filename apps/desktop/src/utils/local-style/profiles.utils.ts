@@ -359,6 +359,19 @@ export const normalizeLocalStyleProfilesConfig = (
       complete = false;
       continue;
     }
+    // The schema falls back to an empty override record so one bad knob does
+    // not drop the named profile. That fallback is still an unreadable entry,
+    // and the sweep must not treat the profile as fully known.
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      "overrides" in raw &&
+      !localStyleProfileOverridesSchema.safeParse(
+        (raw as { overrides: unknown }).overrides,
+      ).success
+    ) {
+      complete = false;
+    }
     if (seen.has(definition.data.id)) {
       complete = false;
       continue;

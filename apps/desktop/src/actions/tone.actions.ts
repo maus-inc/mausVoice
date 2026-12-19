@@ -139,6 +139,9 @@ export const deleteTone = async (id: string): Promise<void> =>
       // default-style save cannot leave an app pointing at a deleted style.
       const assignmentsCleared = await clearDeletedToneAssignments(
         new Set([id]),
+        // A reload can restore the tone after the delete, so clear only while
+        // it is still absent.
+        (toneId) => getToneById(getAppState(), toneId) === null,
       );
 
       try {

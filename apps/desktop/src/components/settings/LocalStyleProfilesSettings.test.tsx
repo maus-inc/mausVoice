@@ -553,6 +553,62 @@ describe("LocalStyleProfilesSettings", () => {
     });
   });
 
+  it("returns to the profile when the delete fails", async () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+    selectProfile("My profile");
+
+    const findButton = (label: string) =>
+      must(
+        Array.from(document.querySelectorAll("button")).find(
+          (candidate) => candidate.textContent?.trim() === label,
+        ) ?? null,
+        `${label} button`,
+      );
+
+    setLocalStyleProfilesMock.mockRejectedValueOnce(
+      new Error("disk unavailable"),
+    );
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    try {
+      act(() => findButton("Delete profile").click());
+      await act(async () => {
+        findButton("Delete").click();
+      });
+
+      // The profile is still stored, so the picker must not stay on Polished.
+      expect(
+        must(container.querySelector('[role="combobox"]'), "profile select")
+          .textContent,
+      ).toContain("My profile");
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("keeps a renamed profile distinct from the one it would match", () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {

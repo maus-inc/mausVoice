@@ -113,6 +113,18 @@ describe("applyFastStyle fast local transforms", () => {
     expect(outWithAnd.toLowerCase()).toContain("bread and butter");
   });
 
+  it("keeps a protected leading hyphen in a prepared bullet", () => {
+    // The prepared path carries the caller's span, and "-5" is a number, not a
+    // list marker the renderer may strip.
+    const out = applyFastStyleFormatting(
+      "-5 is the offset. Set it again.",
+      "bullets",
+      [{ start: 0, end: 2, kinds: ["number"] }],
+    );
+
+    expect(out).toContain("-5 is the offset");
+  });
+
   it("email preserves greeting/closing if present, does NOT hallucinate if absent", () => {
     const rawWithGreeting =
       "Hi. I wanted to follow up on the meeting we had yesterday. Thanks.";

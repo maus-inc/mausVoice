@@ -224,6 +224,37 @@ describe("restorePunctuation", () => {
     expect(restore("ship it")).toBe("Ship it");
   });
 
+  it("keeps a protected dictionary term that ends on its own comma", () => {
+    // The comma is part of the speaker's saved term, so the inferred question
+    // mark must not replace it.
+    expect(
+      restore("can you ask acme,", {
+        terms: ["Acme,"],
+        inferQuestionMark: true,
+      }),
+    ).toBe("Can you ask acme,");
+  });
+
+  it("keeps a dictated line break when a list cue is dropped", () => {
+    expect(restore("buy milk then\ncall the dentist", { listMode: true })).toBe(
+      "Buy milk.\nCall the dentist",
+    );
+  });
+
+  it("does not report a split that a protected comma declined", () => {
+    const result = restorePunctuation(
+      "we shipped acme, then we rested",
+      ["Acme,"],
+      {
+        listMode: false,
+        capitalize: true,
+      },
+    );
+
+    expect(result.ruleIds).not.toContain("punctuation.sentence-split");
+    expect(result.text).toBe("We shipped acme, then we rested");
+  });
+
   it("skips the greeting comma when the name is a protected term", () => {
     expect(
       restore("hey acmecorp can you send the deck", { terms: ["AcmeCorp"] }),

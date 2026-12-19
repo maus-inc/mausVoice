@@ -31,6 +31,16 @@ describe("parseLocalStyleProfilesConfig", () => {
 });
 
 describe("readLocalStyleProfilesConfig", () => {
+  it("marks the list unreadable when an override value is invalid", () => {
+    const result = readLocalStyleProfilesConfig(
+      stored({ strictness: "not-a-level" }),
+    );
+
+    // The profile is kept, but the list is incomplete, so the sweep must not
+    // read the fallback override as the whole record.
+    expect(result.config.custom.map((profile) => profile.id)).toEqual(["p1"]);
+    expect(result.readable).toBe(false);
+  });
   it("reads a missing value as an empty config that is readable", () => {
     expect(readLocalStyleProfilesConfig(null)).toEqual({
       config: { builtIn: {}, custom: [] },

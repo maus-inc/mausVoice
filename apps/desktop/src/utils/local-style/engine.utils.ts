@@ -76,13 +76,6 @@ const TASK_ITEM_RE = /^(?:[-*•]|\d+\.)\s+\[[ xX]\](?:\s|$)/u;
 const isTaskItem = (line: string): boolean => TASK_ITEM_RE.test(line);
 const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
 
-const bodyLines = (text: string, skipHeadings: boolean): string[] =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .filter((line) => !skipHeadings || !NOTE_HEADING_RE.test(line));
-
 /**
  * Whether the text is already a list. A second run must not re-bullet a list,
  * because the sentence splitter reads "1. Buy milk" as prose and would fold
@@ -94,8 +87,21 @@ const isAlreadyStructuredList = (
   text: string,
   skipHeadings = false,
 ): boolean => {
-  const lines = bodyLines(text, skipHeadings);
-  return lines.length > 0 && lines.every((line) => LIST_LINE_RE.test(line));
+  const inInlineCode = inlineCodeLines(text);
+  const lines = text
+    .split("\n")
+    .map((line, index) => ({
+      line: line.trim(),
+      inInlineCode: inInlineCode[index] === true,
+    }))
+    .filter((entry) => entry.line.length > 0)
+    .filter((entry) => !skipHeadings || !NOTE_HEADING_RE.test(entry.line));
+  // A continuation line inside a multiline inline span belongs to the previous
+  // item, so it must not make an existing list look like prose and be re-bulleted.
+  return (
+    lines.length > 0 &&
+    lines.every((entry) => entry.inInlineCode || LIST_LINE_RE.test(entry.line))
+  );
 };
 
 /** Notes carry `Notes` and `Actions` lines, and a second pass must not add them twice. */
@@ -525,6 +531,8 @@ export const applyLocalStyle = (
   const withDictionary = mapProseOnly(withCalendar, (prose) =>
     applyDictionaryCasing(prose, dictionaryTerms),
   );
+  if (withCalendar !== formatted) ruleIds.push("casing.calendar");
+  if (withDictionary !== withCalendar) ruleIds.push("casing.dictionary");
   return { text: withDictionary, ruleIds };
 };
 

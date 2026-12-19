@@ -141,9 +141,10 @@ const UNUSABLE_IMPORT_MESSAGE = defineMessage({
   defaultMessage:
     "The original transcript was saved because the online styling reply was unusable.",
 });
-// The store rejected the import row while persistence was allowed, so unlike
-// the incognito case there is no session row holding the transcript either
-// and nothing can be promised, in this session or in History.
+// The import row was never stored, either because the store rejected it while
+// persistence was allowed or because the clear gate blocked its memory write.
+// Unlike the incognito case there is no session row holding the transcript, so
+// nothing can be promised in this session or in History.
 const STYLING_FAILED_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
     "Styling failed because {reason}. The transcript could not be saved in History.",

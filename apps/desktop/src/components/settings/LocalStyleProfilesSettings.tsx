@@ -1211,14 +1211,20 @@ const useLocalProfileWrites = ({
 
   const deleteProfile = useCallback(() => {
     if (!customDefinition) return;
-    saveProfiles((current) => ({
-      ...current,
-      custom: current.custom.filter(
-        (candidate) => candidate.id !== customDefinition.id,
-      ),
-    }));
+    const deletedToneId = localProfileToneId(customDefinition.id);
+    saveProfiles(
+      (current) => ({
+        ...current,
+        custom: current.custom.filter(
+          (candidate) => candidate.id !== customDefinition.id,
+        ),
+      }),
+      // The save failed, so the profile is back. Returning to it keeps the
+      // picker on a style that still exists instead of Polished.
+      () => setSelectedToneId(deletedToneId),
+    );
     setSelectedToneId(POLISHED_TONE_ID);
-  }, [customDefinition, saveProfiles]);
+  }, [customDefinition, saveProfiles, setSelectedToneId]);
 
   const renameProfile = useCallback(
     (name: string) => {

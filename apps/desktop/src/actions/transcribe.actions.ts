@@ -900,10 +900,9 @@ const buildFastLocalStyle = ({
   // Only a missing tone leaves the id as the record. A cloud tone can hold a
   // `local:` id, and its own `localProfileId` is absent, so the prefix alone
   // would read it as a profile.
+  const capturedLocalProfileId = parseLocalProfileToneId(effectiveToneId);
   const customProfileId =
-    tone === null
-      ? parseLocalProfileToneId(effectiveToneId)
-      : (tone.localProfileId ?? null);
+    tone === null ? capturedLocalProfileId : (tone.localProfileId ?? null);
 
   const startedAt = performance.now();
   const { styled, failed } = resolveStyledText({
@@ -924,7 +923,12 @@ const buildFastLocalStyle = ({
       failed,
       customProfileId,
       tone === null,
-      state.tones.userTonesComplete !== false,
+      // A local profile is read from the local profile list, not the tone
+      // registry, so its readability decides whether absence is proof. A cloud
+      // style keeps the registry's completeness.
+      capturedLocalProfileId !== null
+        ? state.settings.localStyleProfilesReadable
+        : state.tones.userTonesComplete !== false,
     );
     return null;
   }

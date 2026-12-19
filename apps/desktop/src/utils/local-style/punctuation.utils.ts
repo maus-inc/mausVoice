@@ -1108,9 +1108,11 @@ const boundaryCut = (
   while (cut > cursor && /\s/u.test(text.charAt(cut - 1))) cut -= 1;
   // The cut walked back over the whitespace before the token, so that run is
   // read here and a break the speaker dictated survives the cut.
+  // The cue words between the absorbed token and the new sentence are dropped,
+  // so the separator keeps their whitespace and line breaks but not the words.
   const afterAbsorbed =
     token.end <= boundary.textStart
-      ? text.slice(token.end, boundary.textStart)
+      ? text.slice(token.end, boundary.textStart).replace(/\S/gu, "")
       : "";
   return { cut, separator: text.slice(cut, token.start) + afterAbsorbed };
 };
@@ -1157,10 +1159,11 @@ const assemble = (
   boundaries: readonly Boundary[],
   capitalize: boolean,
   spans: readonly ProtectedSpan[],
-): string => {
-  if (boundaries.length === 0) return text;
+): { text: string; applied: Boundary[] } => {
+  if (boundaries.length === 0) return { text, applied: [] };
   let out = "";
   let cursor = 0;
+  const applied: Boundary[] = [];
   for (const boundary of boundaries) {
     const { cut, separator } = boundaryCut(
       text,
@@ -1178,6 +1181,7 @@ const assemble = (
     ) {
       continue;
     }
+    applied.push(boundary);
     out += text.slice(cursor, cut);
     // A closer belongs to the sentence its mark ended, so the mark this boundary
     // adds goes back inside it, as in `He said "ship it." Then`, and never after
@@ -1205,7 +1209,15 @@ const assemble = (
     // stays. A dictionary term saved as "Acme Club." ends on its period, and
     // that period is the whole reason the boundary was read here: stripping it
     // left "Acme Club Then we shipped", with no mark and a capital after it.
-    if (mark !== "," && mark !== "") out = bare.replace(/[,;:.]$/u, "");
+    const trailingMark = bare.charAt(bare.length - 1);
+    if (
+      mark !== "," &&
+      mark !== "" &&
+      /[,;:.]/u.test(trailingMark) &&
+      !overlapsProtectedSpan(bare.length - 1, bare.length, spans)
+    ) {
+      out = bare.slice(0, -1);
+    }
     const width = firstCharLength(text, boundary.textStart);
     out += mark + closers + separatorText(separator);
     out += boundaryHead(
@@ -1218,7 +1230,7 @@ const assemble = (
     );
     cursor = boundary.textStart + width;
   }
-  return out + text.slice(cursor);
+  return { text: out + text.slice(cursor), applied };
 };
 
 /**
@@ -1226,7 +1238,11 @@ const assemble = (
  * the default the speaker did not choose. An exclamation or question mark they
  * dictated is theirs, and inference does not overwrite it.
  */
-const withTrailingMark = (sentence: string, mark: string): string => {
+const withTrailingMark = (
+  sentence: string,
+  mark: string,
+  spans: readonly ProtectedSpan[],
+): string => {
   const trimmed = sentence.trimEnd();
   const bare = withoutSentenceClosers(trimmed);
   const closers = trimmed.slice(bare.length);
@@ -1236,6 +1252,20 @@ const withTrailingMark = (sentence: string, mark: string): string => {
   // A dictated exclamation or question mark is the speaker's, in either width.
   // The boundary scan reads the full-width marks, so this check must too.
   if (/[!?\uFF01\uFF1F]$/u.test(bare)) return trimmed;
+  // A protected term that ends on its own mark keeps it. A quoted sentence is
+  // the exception: its dictated stop is the sentence's mark, and the inferred
+  // mark goes outside the quote.
+  const trailingIndex = bare.length - 1;
+  const trailingSpan = spans.find(
+    (span) => span.start <= trailingIndex && trailingIndex < span.end,
+  );
+  if (
+    /[.,;:]/u.test(bare.charAt(trailingIndex)) &&
+    trailingSpan !== undefined &&
+    !trailingSpan.kinds.includes("quoted")
+  ) {
+    return trimmed;
+  }
   // A dictated pause or full stop at the end is replaced rather than stacked
   // under the mark, so "file," never becomes "file,?".
   const head = /[.,;:]$/u.test(bare) ? bare.slice(0, -1) : bare;
@@ -1325,7 +1355,8 @@ const closeWithQuestionMark = (
   opensQuestionCarried: boolean,
 ): string => {
   if (!inferQuestionMark) return text;
-  const spans = sentenceSpans(text, findProtectedSpans(text, dictionaryTerms));
+  const protectedSpans = findProtectedSpans(text, dictionaryTerms);
+  const spans = sentenceSpans(text, protectedSpans);
   const lastSpan = spans.at(-1);
   if (!lastSpan) return text;
   const tailTokens = tokenize(text.slice(lastSpan.start, lastSpan.end));
@@ -1335,7 +1366,7 @@ const closeWithQuestionMark = (
   // because an opener cannot carry across a boundary this text already has.
   const carried = opensQuestionCarried && spans.length === 1;
   return carried || opensQuestion(tailTokens, 0, tailTokens.length)
-    ? withTrailingMark(text, "?")
+    ? withTrailingMark(text, "?", protectedSpans)
     : text;
 };
 
@@ -1433,8 +1464,8 @@ export const restorePunctuation = (
   const assembled = assemble(trimmed, tokens, boundaries, capitalize, spans);
   const capitalized =
     capitalize && capitalizeStart && !isProtectedIndex(spans, 0)
-      ? capitalizeAt(assembled, 0)
-      : assembled;
+      ? capitalizeAt(assembled.text, 0)
+      : assembled.text;
   const sentences = withSentenceCommas(
     capitalized,
     capitalize,
@@ -1451,7 +1482,7 @@ export const restorePunctuation = (
   return {
     text: finalText,
     ruleIds: punctuationRuleIds(
-      boundaries,
+      assembled.applied,
       sentences.changed,
       finalText !== sentences.text,
     ),

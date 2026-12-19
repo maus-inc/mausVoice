@@ -1613,3 +1613,36 @@ describe("the repeat repair on the engine's output", () => {
     expect(result?.text).toBe('Keep "very very" as the label.');
   });
 });
+
+describe("casing rule ids", () => {
+  it("reports the calendar rule when a weekday is capitalized", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    const result = applyLocalStyle("see you monday", profile);
+
+    expect(result.text).toContain("Monday");
+    expect(result.ruleIds).toContain("casing.calendar");
+  });
+
+  it("reports the dictionary rule when a term is recased", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    const result = applyLocalStyle("we use mausvoice daily", profile, {
+      dictionaryTerms: ["mausVoice"],
+    });
+
+    expect(result.text).toContain("mausVoice");
+    expect(result.ruleIds).toContain("casing.dictionary");
+  });
+
+  it("keeps a list item whose continuation sits inside an inline span", () => {
+    const input = "- run `npm test\n  --watch` before the push";
+    const output = runTone(input, BULLETS_TONE_ID);
+
+    // The continuation line is part of the first item, not a second bullet, so
+    // the list keeps two lines and the span stays intact.
+    expect(output.split("\n")).toHaveLength(2);
+    expect(output.startsWith("- run `npm test")).toBe(true);
+    expect(output).toContain("--watch` before the push");
+  });
+});
