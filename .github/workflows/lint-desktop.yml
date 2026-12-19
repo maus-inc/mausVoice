@@ -118,6 +118,11 @@ jobs:
           # X11 scenarios assume the upstream 2.4.x behaviour. Build the exact upstream
           # master commit whose src/ matches the tree this test was developed against.
           set -euo pipefail
+          exec > >(tee /tmp/jwm-build.log) 2>&1
+          trap 'echo "::error::Pinned JWM build failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/jwm-build.log | tr "\n" " ")"' ERR
+          for tool in aclocal automake autoreconf libtoolize autopoint msgfmt xgettext make pkg-config curl; do
+            echo "tool $tool: $(command -v "$tool" || echo MISSING)"
+          done
           JWM_COMMIT=ba12b4ffc2ff28808b1c7402dedd45b12687e21c
           JWM_SHA256=9672ca1e94d38d7cade46d263d4b9e4cfb43fecb8f686104cd545c9b8bf31a1e
           work="$RUNNER_TEMP/jwm"
