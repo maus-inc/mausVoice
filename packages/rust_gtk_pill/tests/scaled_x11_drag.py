@@ -447,9 +447,12 @@ if __name__ == "__main__":
                         if area is not None and tuple(area.value[:4]) == expected_area:
                             break
                         if manager.poll() is not None:
+                            print(f"::error::JWM exited before reserving the tray (exit {manager.returncode})")
                             raise RuntimeError("JWM exited before reserving the tray")
                         sleep(0.02)
                     else:
+                        observed = None if area is None else tuple(area.value[:4])
+                        print(f"::error::JWM did not reserve the tray work area: expected {expected_area}, last _NET_WORKAREA {observed}")
                         raise AssertionError("JWM did not reserve the tray work area")
                 run(args.binary, saved_position=not args.fresh,
                     reserved_left=48 if args.tray_left else 0,
