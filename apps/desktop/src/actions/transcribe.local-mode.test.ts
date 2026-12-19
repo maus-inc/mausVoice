@@ -515,9 +515,9 @@ describe("local-only post-processing", () => {
   });
 
   it("keeps a retranscription on device when the person selects a local style", async () => {
-    // A retranscription has no capture to honor, so the selected tone decides.
-    // The row was captured in API mode, but the local style it now carries
-    // must not send the transcript to the provider.
+    // An API-mode row passes no captured kind, so the selected tone decides.
+    // The local style it now carries must not send the transcript to the
+    // provider. A locally captured row keeps its local route separately.
     seed((draft) => {
       draft.settings.aiPostProcessing.mode = "api";
       draft.toneById["local:p1"] = tone({
@@ -536,6 +536,7 @@ describe("local-only post-processing", () => {
 
     expect(generateTextMock).not.toHaveBeenCalled();
     expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("profile");
   });
 
   it("sends a cloud style that holds a local id to the provider", async () => {
