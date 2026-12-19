@@ -117,6 +117,35 @@ done
 sha256sum -c MANIFEST.sha256
 ```
 
+## Offline Rust build recipe
+
+The refreshed cargo vendor tree builds the desktop crate with no network. Measured on
+2026-12-19 against tip `e622dfb7`, from a clean `CARGO_TARGET_DIR`:
+
+```bash
+export PATH="$SV/system/tools/bin:/tmp/sysroot/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$SV/system/tools/lib:/tmp/sysroot/usr/lib/x86_64-linux-gnu:/tmp/sysroot/lib/x86_64-linux-gnu"
+export PKG_CONFIG=/tmp/sysroot/usr/bin/pkg-config
+export PKG_CONFIG_SYSROOT_DIR=/tmp/sysroot
+export PKG_CONFIG_PATH=/tmp/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:/tmp/sysroot/usr/share/pkgconfig
+export LIBCLANG_PATH=/tmp/sysroot/usr/lib/llvm-14/lib
+export CFLAGS="--sysroot=/tmp/sysroot" CXXFLAGS="--sysroot=/tmp/sysroot" CPPFLAGS="--sysroot=/tmp/sysroot"
+export CARGO_HOME=<home with cargo-config.toml> CARGO_NET_OFFLINE=true
+export TAURI_CONFIG='{"bundle":{"externalBin":[]}}'
+```
+
+Four details decide whether it works. `system/tools/bin` must come before the sysroot on
+`PATH`, because the payload's `cmake` is the one whose `libunistring` sits in
+`system/tools/lib`. That directory must be on `LD_LIBRARY_PATH` for the same reason. The
+sysroot headers need `--sysroot` in `CFLAGS`, or `openssl-sys` fails its header expansion
+against host `bits/` headers. `SHERPA_ONNX_ARCHIVE_DIR` must hold the archive under the name
+`sherpa-onnx-v1.13.5-linux-x64-static-lib.tar.bz2`, which is the name `build.rs` checks.
+
+Results on that tree: `cargo check --offline --lib` compiles 274 crates and finishes clean,
+`cargo clippy --offline --lib -- -D warnings` is clean, and `cargo test --offline --lib`
+reports 1091 passed, 0 failed and 55 ignored. `cargo check --offline --tests` for
+`packages/rust_transcription` also passes.
+
 Follow `FETCH.md` inside `${SV}` to wire the groups your task needs. Remove the tarball right after extraction so `/tmp` keeps enough free space for build outputs.
 
 Do not run `git fetch origin vendor/sandbox-toolchain` inside the repository checkout. That writes multi-gigabyte packfiles into the checkout's `.git/objects/pack/` directory and risks exceeding the workspace snapshot limit. Note that the root `setup-toolchain.sh` helper fetches into a bare repository under `/tmp` and unpacks every group, reassembles the split files, installs `gitleaks` at `/usr/local/bin` when that directory is writable and otherwise exports `MAUSVOICE_GITLEAKS_BIN`; the `/tmp` tarball procedure above stays the way to get a tree you can inspect by hand.

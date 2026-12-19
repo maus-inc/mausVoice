@@ -381,6 +381,12 @@ tree, `cargo metadata --locked --offline` resolves all seven workspaces, and
 `cargo check --offline` builds `packages/rust_pill_shared`. `packages/rust_windows_pill`
 stops inside `windows-future` on Linux, which is the platform, not the tree.
 
+The desktop crate, which the fifth delivery could not build offline, now compiles and
+tests against that tree: `cargo check --offline --lib` over 274 crates, `cargo clippy
+--offline --lib -- -D warnings`, and `cargo test --offline --lib` with 1091 passed, 0
+failed and 55 ignored. `cargo check --offline --tests` for `packages/rust_transcription`
+passes too. The environment recipe is in `engineering/sandbox-vendored-toolchain.md`.
+
 | Group | Outcome | Evidence |
 | --- | --- | --- |
 | G28 sysroot runtime closure | closed | `runtime-libs/bin/run-with-runtime /bin/true` exits 0, `bin/makensis -VERSION` prints `v3.08-3+deb12u1`, `bin/WebKitWebDriver --help` prints its banner, `vulkaninfo --summary` names GPU0 lavapipe `1.3.230` with vendorID `0x10005`, `pactl list short sinks` shows the null sink at `s16le 2ch 44100Hz` |
