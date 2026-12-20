@@ -729,6 +729,25 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             log::error!("{message}");
             message.into()
         })?;
+
+    // History has a hard limit, and an installation that predates it can hold
+    // more rows than the limit allows. This runs while the startup write guard
+    // is still held, so the cleanup finishes before the renderer can read
+    // History or admit a new row, and it never runs over a clear that is still
+    // being recovered: that database is about to be wiped.
+    if !clear_recovery_pending {
+        match tauri::async_runtime::block_on(crate::commands::run_startup_transcription_retention(
+            app.handle().clone(),
+            pool.clone(),
+        )) {
+            Ok(report) => log::info!(
+                "History retention at startup evicted {} rows and cleared {} audio snapshots",
+                report.evicted_ids.len(),
+                report.cleared_audio_ids.len()
+            ),
+            Err(err) => log::error!("Failed to enforce the History retention limit: {err}"),
+        }
+    }
     drop(_startup_database_write_guard);
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));

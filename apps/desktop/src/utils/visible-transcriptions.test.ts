@@ -268,6 +268,24 @@ describe("visible transcription loads", () => {
     expect(mocks.state.transcriptions.transcriptionIds).toEqual(["two"]);
   });
 
+  it("retries a stale list captured before retention evicted a row", async () => {
+    const { applyTranscriptionRetention } =
+      await import("./transcription-retention");
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const one = row("one"),
+      two = row("two"),
+      stale = deferred<Transcription[]>();
+    mocks.list.mockReturnValueOnce(stale.promise).mockResolvedValueOnce([two]);
+    const refresh = refreshVisibleTranscriptions(() => true);
+    applyTranscriptionRetention(["one"]);
+    stale.resolve([one, two]);
+    await refresh;
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["two"]);
+    expect(mocks.state.transcriptionById.one).toBeUndefined();
+  });
+
   it("does not apply a load after its page unmounts", async () => {
     const { refreshVisibleTranscriptions } =
       await import("./visible-transcriptions");
