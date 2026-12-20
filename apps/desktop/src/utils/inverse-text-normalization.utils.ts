@@ -1686,13 +1686,16 @@ const SPOKEN_SNAKE_PAIR_RE =
   /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+underscore\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
 const SPOKEN_KEBAB_PAIR_RE =
   /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
-const SNAKE_PAIR_SPLIT_RE = /\s+underscore\s+/iu;
-const KEBAB_PAIR_SPLIT_RE = /\s+(?:dash|hyphen)\s+/iu;
+const SNAKE_PAIR_SEPARATORS: ReadonlySet<string> = new Set(["underscore"]);
+const KEBAB_PAIR_SEPARATORS: ReadonlySet<string> = new Set(["dash", "hyphen"]);
+
+const splitPair = (match: string, separators: ReadonlySet<string>): string[] =>
+  match.split(/\s+/u).filter((part) => !separators.has(part.toLowerCase()));
 
 const joinSpokenPairs = (
   text: string,
   pattern: RegExp,
-  splitPattern: RegExp,
+  separators: ReadonlySet<string>,
   joiner: string,
   shouldJoin: (
     offset: number,
@@ -1706,7 +1709,7 @@ const joinSpokenPairs = (
     current = current.replace(
       pattern,
       (match: string, offset: number, whole: string) => {
-        const parts = match.split(splitPattern);
+        const parts = splitPair(match, separators);
         if (!shouldJoin(offset, parts, whole)) return match;
         changed = true;
         return parts.join(joiner);
@@ -1721,7 +1724,7 @@ const joinSpokenSnake = (text: string): string =>
   joinSpokenPairs(
     text,
     SPOKEN_SNAKE_PAIR_RE,
-    SNAKE_PAIR_SPLIT_RE,
+    SNAKE_PAIR_SEPARATORS,
     "_",
     (_offset, parts) =>
       !parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase())),
@@ -1731,7 +1734,7 @@ const joinSpokenKebab = (text: string): string =>
   joinSpokenPairs(
     text,
     SPOKEN_KEBAB_PAIR_RE,
-    KEBAB_PAIR_SPLIT_RE,
+    KEBAB_PAIR_SEPARATORS,
     "-",
     (offset, parts, whole) => {
       if (
