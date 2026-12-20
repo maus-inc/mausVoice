@@ -1682,35 +1682,66 @@ const joinSpokenFileNames = (text: string): string =>
       : `${name}.${extension}`,
   );
 
-const SPOKEN_SNAKE_CHAIN_RE =
-  /\b[\p{L}\p{N}]+(?:\s+underscore\s+[\p{L}\p{N}]+){1,16}\b/giu;
-const SPOKEN_KEBAB_CHAIN_RE =
-  /\b[\p{L}\p{N}]+(?:\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+){1,16}\b/giu;
+const SPOKEN_SNAKE_PAIR_RE =
+  /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+underscore\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
+const SPOKEN_KEBAB_PAIR_RE =
+  /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
+const SNAKE_PAIR_SPLIT_RE = /\s+underscore\s+/iu;
+const KEBAB_PAIR_SPLIT_RE = /\s+(?:dash|hyphen)\s+/iu;
+
+const joinSpokenPairs = (
+  text: string,
+  pattern: RegExp,
+  splitPattern: RegExp,
+  joiner: string,
+  shouldJoin: (
+    offset: number,
+    parts: readonly string[],
+    whole: string,
+  ) => boolean,
+): string => {
+  let current = text;
+  for (let pass = 0; pass < 16; pass += 1) {
+    let changed = false;
+    current = current.replace(
+      pattern,
+      (match: string, offset: number, whole: string) => {
+        const parts = match.split(splitPattern);
+        if (!shouldJoin(offset, parts, whole)) return match;
+        changed = true;
+        return parts.join(joiner);
+      },
+    );
+    if (!changed) break;
+  }
+  return current;
+};
 
 const joinSpokenSnake = (text: string): string =>
-  text.replace(SPOKEN_SNAKE_CHAIN_RE, (match) => {
-    const parts = match.split(/\s+underscore\s+/iu);
-    return parts.some((part) =>
-      SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase()),
-    )
-      ? match
-      : parts.join("_");
-  });
+  joinSpokenPairs(
+    text,
+    SPOKEN_SNAKE_PAIR_RE,
+    SNAKE_PAIR_SPLIT_RE,
+    "_",
+    (_offset, parts) =>
+      !parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase())),
+  );
 
 const joinSpokenKebab = (text: string): string =>
-  text.replace(
-    SPOKEN_KEBAB_CHAIN_RE,
-    (match, offset: number, whole: string) => {
-      const parts = match.split(/\s+(?:dash|hyphen)\s+/iu);
+  joinSpokenPairs(
+    text,
+    SPOKEN_KEBAB_PAIR_RE,
+    KEBAB_PAIR_SPLIT_RE,
+    "-",
+    (offset, parts, whole) => {
       if (
         parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase()))
       ) {
-        return match;
+        return false;
       }
-      const cue = wordsBeforeOffset(whole, offset).some((word) =>
+      return wordsBeforeOffset(whole, offset).some((word) =>
         SPOKEN_IDENTIFIER_CUES.has(word),
       );
-      return cue ? parts.join("-") : match;
     },
   );
 
