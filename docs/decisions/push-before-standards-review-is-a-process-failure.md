@@ -1,6 +1,6 @@
 # Pushing a head before the standards receipt is a process failure
 
-Date: 2026-12-18. Branch `arena/7e593ec3-mausvoice`, PR #429.
+Date: 2026-12-01. Branch `arena/7e593ec3-mausvoice`, PR #429.
 
 ## What happened
 
@@ -36,5 +36,5 @@ user did not ask to skip the review protocol, and `AGENTS.md` requires it before
   check-types 9/9, build 11/11 with 6 cached, root test 5/5 (desktop 480 files, 5,693 tests, 54
   skipped), format check, skills verify 54/54 locked, CI guard tests 960/960, secret-scan
   harness passed. Logs under `/tmp/pr429-gate-*.log`.
-- The PR diff against the base tip is 149 files and about 49,000 added lines. A complete
+- At the time of that push the PR diff against the base tip was 149 files and about 49,000 added lines (historical figure; the current diff is different). A complete
   CS01 to CS08 receipt needs a full read of that diff, which this session did not finish.
