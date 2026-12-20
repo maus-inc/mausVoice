@@ -433,13 +433,16 @@ const noteItems = (text: string): NoteItem[] => {
     }
     const isAction = !inInlineCode[lineIndex] && isTaskItem(item);
     const isDecision = !inInlineCode[lineIndex] && isDecisionItem(item);
-    items.push({
-      text: item,
-      kind: isAction ? "action" : isDecision ? "decision" : "note",
-    });
+    items.push({ text: item, kind: noteKind(isAction, isDecision) });
   });
   flushFence();
   return items;
+};
+
+const noteKind = (isAction: boolean, isDecision: boolean): NoteItemKind => {
+  if (isAction) return "action";
+  if (isDecision) return "decision";
+  return "note";
 };
 
 const applyNoteHeadings = (text: string, withHeadings: boolean): string => {
@@ -534,6 +537,18 @@ const formatCorrectedText = (
   return { text: withDictionary, ruleIds };
 };
 
+/** The shared tail of the sync and async entry points. */
+const finishLocalStyle = (
+  corrected: string,
+  profile: LocalStyleProfile,
+  options: LocalStyleOptions,
+  corrections: readonly string[],
+): LocalStyleResult => {
+  const ruleIds = [...new Set(corrections)];
+  if (!corrected.trim()) return { text: corrected, ruleIds };
+  return formatCorrectedText(corrected, profile, options, ruleIds);
+};
+
 /**
  * Apply a profile to one dictation.
  *
@@ -559,9 +574,7 @@ export const applyLocalStyle = (
     corrections.push(...result.ruleIds);
     return result.text;
   });
-  const ruleIds = [...new Set(corrections)];
-  if (!corrected.trim()) return { text: corrected, ruleIds };
-  return formatCorrectedText(corrected, profile, options, ruleIds);
+  return finishLocalStyle(corrected, profile, options, corrections);
 };
 
 /** The async counterpart of `mapAroundCodeFences`, for the yielding run. */
@@ -610,9 +623,7 @@ export const applyLocalStyleAsync = async (
     corrections.push(...result.ruleIds);
     return result.text;
   });
-  const ruleIds = [...new Set(corrections)];
-  if (!corrected.trim()) return { text: corrected, ruleIds };
-  return formatCorrectedText(corrected, profile, options, ruleIds);
+  return finishLocalStyle(corrected, profile, options, corrections);
 };
 
 /**

@@ -2108,10 +2108,8 @@ const ACTION_SENTENCE_RE = new RegExp(
  * speaker is recording the outcome, not asking for work, so they get their own
  * section instead of a checkbox.
  */
-export const DECISION_SENTENCE_RE = new RegExp(
-  String.raw`^(?:(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b|\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b`,
-  "i",
-);
+export const DECISION_SENTENCE_RE =
+  /(?:(?:^(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b|\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b)/i;
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 /**
  * One note line. A protected token longer than the chunk cap arrives verbatim

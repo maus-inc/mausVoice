@@ -1558,12 +1558,16 @@ const SPOKEN_IDENTIFIER_CUES: ReadonlySet<string> = new Set([
 ]);
 
 const SPOKEN_PROTOCOL_RE =
-  /\b((?:h\s+t\s+t\s+p\s*s?)|https?|ftp)\s+colon\s+slash\s+slash\b/giu;
-const SPOKEN_WWW_RE = /\bw\s*w\s*w\s+dot\b/giu;
+  /\b((?:h\s{0,4}t\s{0,4}t\s{0,4}p\s{0,4}s?|https?|ftp))\s{1,4}colon\s{1,4}slash\s{1,4}slash\b/giu;
+const SPOKEN_WWW_RE = /\bw\s{0,4}w\s{0,4}w\s{1,4}dot\b/giu;
 const SPOKEN_JOIN_SEPARATOR_RE =
-  /\s+(dot|slash|dash|hyphen|underscore|colon)\s+/iu;
+  /\s{1,4}(dot|slash|dash|hyphen|underscore|colon)\s{1,4}/iu;
 const SPOKEN_JOIN_TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}._~%+-]*/u;
 const SPOKEN_SLASH_RE = /\s+slash\s+/iu;
+
+const startsAtCursor = (
+  match: RegExpExecArray | null,
+): match is RegExpExecArray => match?.index === 0;
 
 const joinSpokenProtocols = (text: string): string =>
   text.replace(
@@ -1588,18 +1592,18 @@ const consumeSpokenJoin = (
   let scan = start;
   while (scan < text.length && /\s/u.test(text.charAt(scan))) scan += 1;
   const first = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(scan));
-  if (!first || first.index !== 0) return { joined: "", end: start };
+  if (!startsAtCursor(first)) return { joined: "", end: start };
   let joined = first[0];
   scan += first[0].length;
   for (;;) {
     const rest = text.slice(scan);
     const separator = SPOKEN_JOIN_SEPARATOR_RE.exec(rest);
-    if (!separator || separator.index !== 0) break;
+    if (!startsAtCursor(separator)) break;
     const marker = separator[1].toLowerCase();
     if (!allowed.has(marker)) break;
     const afterSeparator = scan + separator[0].length;
     const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSeparator));
-    if (!token || token.index !== 0) break;
+    if (!startsAtCursor(token)) break;
     joined += `${SPOKEN_JOIN_MARKER[marker] ?? ""}${token[0]}`;
     scan = afterSeparator + token[0].length;
   }
@@ -1629,6 +1633,25 @@ const joinSpokenUrlPaths = (text: string): string => {
   return cursor === 0 ? text : out + text.slice(cursor);
 };
 
+/** Join the spoken `slash` segments that follow `start`, or null when none. */
+const joinSpokenPathTail = (
+  text: string,
+  start: number,
+): { joined: string; end: number } | null => {
+  let scan = start;
+  let joined = "";
+  for (;;) {
+    const slash = SPOKEN_SLASH_RE.exec(text.slice(scan));
+    if (!startsAtCursor(slash)) break;
+    const afterSlash = scan + slash[0].length;
+    const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSlash));
+    if (!startsAtCursor(token)) break;
+    joined += `/${token[0]}`;
+    scan = afterSlash + token[0].length;
+  }
+  return joined ? { joined, end: scan } : null;
+};
+
 /** Join a spoken `slash` path after a host that is already written. */
 const joinSpokenPathAfterHost = (text: string): string => {
   let out = "";
@@ -1636,20 +1659,10 @@ const joinSpokenPathAfterHost = (text: string): string => {
   for (const host of text.matchAll(HOST_RE)) {
     const end = (host.index ?? 0) + host[0].length;
     if (end < cursor) continue;
-    let scan = end;
-    let joined = "";
-    for (;;) {
-      const slash = SPOKEN_SLASH_RE.exec(text.slice(scan));
-      if (!slash || slash.index !== 0) break;
-      const afterSlash = scan + slash[0].length;
-      const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSlash));
-      if (!token || token.index !== 0) break;
-      joined += `/${token[0]}`;
-      scan = afterSlash + token[0].length;
-    }
-    if (!joined) continue;
-    out += text.slice(cursor, end) + joined;
-    cursor = scan;
+    const tail = joinSpokenPathTail(text, end);
+    if (tail === null) continue;
+    out += text.slice(cursor, end) + tail.joined;
+    cursor = tail.end;
   }
   return cursor === 0 ? text : out + text.slice(cursor);
 };

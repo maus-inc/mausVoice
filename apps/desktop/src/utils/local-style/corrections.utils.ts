@@ -1195,6 +1195,12 @@ const OBJECT_PRONOUN_RULE: PatternRule = {
   replacement: (match) => `${match[1] ?? ""} ${match[2] ?? ""} and me`,
 };
 
+const SUBJECT_PRONOUN: Readonly<Record<string, string>> = {
+  him: "he",
+  her: "she",
+  them: "they",
+};
+
 const SUBJECT_PRONOUN_RULE: PatternRule = {
   ruleId: "grammar.subject-pronoun",
   category: "grammar",
@@ -1205,7 +1211,7 @@ const SUBJECT_PRONOUN_RULE: PatternRule = {
   replacement: (match) => {
     const prefix = match[1] ?? "";
     const other = (match[2] ?? match[3] ?? "").toLowerCase();
-    const subject = other === "him" ? "he" : other === "her" ? "she" : "they";
+    const subject = SUBJECT_PRONOUN[other] ?? "they";
     return `${prefix}${subject} and I`;
   },
 };
