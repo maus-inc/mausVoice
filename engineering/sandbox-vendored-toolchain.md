@@ -155,6 +155,13 @@ and exports `OPENSSL_DIR=/tmp/openssl`, a prefix that links the sysroot include 
 Without it the crate fails in `build.rs` with `openssl/opensslconf.h: No such file or
 directory`, before any of the workspace's own code compiles.
 
+Staging the sidecars writes two 237 MB binaries into `apps/desktop/src-tauri/binaries`, which
+sits inside the workspace snapshot. In an Arena agent sandbox on 2026-12-20 that took the
+workspace from 1.6 GB to 2.1 GB and the sandbox restarted, which wiped `/tmp` and every build
+in it. A WebDriver run does not need those files, because its specs do not transcribe: build
+with `TAURI_CONFIG='{"bundle":{"externalBin":[]}}'`, the same override the checks use, and
+delete anything `prepare-sidecars.mjs` wrote before the turn ends.
+
 With both wired, `cargo build --bins` in `packages/rust_transcription` finished clean on
 2026-12-19 in this sandbox, and `node scripts/prepare-sidecars.mjs` then staged
 `rust-transcription-cpu-x86_64-unknown-linux-gnu`, the GPU alias and
