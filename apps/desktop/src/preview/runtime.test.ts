@@ -388,6 +388,29 @@ describe("browser preview transport", () => {
     expect(ids).toHaveLength(PREVIEW_RETENTION_WINDOW);
   });
 
+  it("lists tied timestamps in the order SQLite returns them", async () => {
+    applyPreviewScenario("empty");
+    const tied = Date.UTC(2026, 0, 1, 12, 0, 0);
+    for (const id of ["A2", "a1"]) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id,
+          transcript: "one",
+          timestamp: tied,
+          remoteStatus: null,
+        },
+      });
+    }
+
+    // Native order is `timestamp DESC, id DESC` under binary collation, so "a1"
+    // (0x61) comes before "A2" (0x41).
+    const listed = await invokePreviewCommand<{ id: string }[]>(
+      "transcription_list",
+      { limit: 20, offset: 0 },
+    );
+    expect(listed.map((row) => row.id)).toEqual(["a1", "A2"]);
+  });
+
   it("does not count malformed preview transcripts through object stringification", async () => {
     applyPreviewScenario("empty");
     const today = new Date();

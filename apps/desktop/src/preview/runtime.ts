@@ -504,6 +504,20 @@ const getStringList = (value: unknown): string[] =>
  */
 export const PREVIEW_RETENTION_WINDOW = 20;
 
+// SQLite compares ids with binary collation, so both the retention pass and the
+// list order compare code units rather than using a locale-aware order.
+const compareIds = (left: string, right: string): number => {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+};
+
+const compareTranscriptionsOldestFirst = (
+  a: WireRecord,
+  b: WireRecord,
+): number =>
+  Number(a.timestamp) - Number(b.timestamp) ||
+  compareIds(String(a.id), String(b.id));
+
 /**
  * The nullable `api_key_update` columns, in the wire casing the request uses.
  * Each one is written through `CASE WHEN ?n IS NOT NULL THEN ?n ELSE <column>
@@ -1203,16 +1217,9 @@ class PreviewRuntime {
     if (excess <= 0) return [];
 
     const protectedSet = new Set(protectedIds);
-    // SQLite orders the tie by binary collation, so the preview compares code
-    // units rather than using a locale-aware order that can pick another row.
-    const oldestFirst = getList(this.database.transcriptions).sort((a, b) => {
-      const byTimestamp = Number(a.timestamp) - Number(b.timestamp);
-      if (byTimestamp !== 0) return byTimestamp;
-      const left = String(a.id);
-      const right = String(b.id);
-      if (left === right) return 0;
-      return left < right ? -1 : 1;
-    });
+    const oldestFirst = getList(this.database.transcriptions).sort(
+      compareTranscriptionsOldestFirst,
+    );
     const evictedIds: string[] = [];
     for (const row of oldestFirst) {
       if (evictedIds.length >= excess) break;
@@ -1504,7 +1511,7 @@ class PreviewRuntime {
         const limit = Number(args.limit ?? 20);
         const offset = Number(args.offset ?? 0);
         return getList(this.database.transcriptions)
-          .sort((a, b) => Number(b.timestamp) - Number(a.timestamp))
+          .sort((a, b) => compareTranscriptionsOldestFirst(b, a))
           .slice(offset, offset + limit);
       },
       transcription_create: () =>
