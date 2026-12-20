@@ -243,13 +243,32 @@ has to come from the payload. Three things stop the suite, in this order.
    from the host while the GTK libraries came from the sysroot, so the binary mixes two
    glibc generations.
 
-The next delivery carries `libaudit1` and `libcap-ng0` in `runtime-libs/lib/x86_64-linux-gnu`,
-and the build needs one hermetic link: either `-C link-arg=-Wl,-rpath,<sysroot lib dir>` with
-every C dependency compiled through `--sysroot` so no 2.39 symbol is referenced, or a build
-that links `-lc` from the sysroot and runs under `runtime-libs/bin/run-with-runtime`. Until
-then a local `test:webdriver` run is not possible in this sandbox, and `ts-unit-tests` covers
-the configuration load path. Report `G39` for a local WebDriver run and name which of the
-three steps failed.
+The next delivery carries two Debian 12 packages in `runtime-libs/lib/x86_64-linux-gnu`, so
+the bundled loader finds them for `Xvfb` and every other sysroot binary that links audit:
+
+```
+http://deb.debian.org/debian/pool/main/a/audit/libaudit1_3.0.9-1_amd64.deb
+  sha256 30954df4b5a7c505661ba8ae5e6ea94f5805e408899fb400783bb166eb5ff306
+  lib/x86_64-linux-gnu/libaudit.so.1 -> libaudit.so.1.0.0
+http://deb.debian.org/debian/pool/main/libc/libcap-ng/libcap-ng0_0.8.3-1+b3_amd64.deb
+  sha256 b4b54769c77e4a71c8b33aee4d600ba28a9994a1c6f60d55d4ebe7fc44882e07
+  lib/x86_64-linux-gnu/libcap-ng.so.0 -> libcap-ng.so.0.0.0
+```
+
+`Xvfb` also needs `libunwind.so.8`, which the payload already carries in the sysroot, so a
+launcher for it puts the sysroot lib directory on that one process's library path and runs
+the server through `runtime-libs/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`.
+
+The app side needs a run path, and the run path has to be a directory that does not carry
+`libc.so.6`. `cargo rustc --bin mausVoice -- -C "link-arg=-Wl,-rpath,<dir>"` relinks only the
+binary in about a minute, and a directory of symlinks to every sysroot library except the
+glibc family is enough for the loader to resolve `libxdo`, `libwebpmux` and the rest. A plain
+`-Wl,-rpath` writes `DT_RUNPATH`, which the loader applies only to the binary's direct
+dependencies, so the transitive `libwebpmux.so.3` still fails. Pointing the run path at the
+whole sysroot directory instead would shadow the host libc and break the 2.39 requirement.
+Until this lands, a local `test:webdriver` run is not possible in this sandbox, and
+`ts-unit-tests` covers the configuration load path. Report `G39` for a local WebDriver run
+and name which of the three steps failed.
 
 ## Accepted environment limits
 
