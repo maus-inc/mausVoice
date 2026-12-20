@@ -5466,15 +5466,31 @@ async fn purge_transcription_audio_in_dir(
     .await
     .map_err(|err| err.to_string())?;
 
-    settle_pending_audio_deletions(pool, &outcome.cleared, &outcome.retained).await?;
+    // The rows are already gone and the files are already deleted, so neither
+    // of these may swallow the report: the renderer has to learn which ids left
+    // even when the bookkeeping that follows the filesystem fails. An unsettled
+    // queue entry keeps its row, and a row whose marker was not cleared keeps
+    // `audio_path`, so both are retried by the next sweep.
+    if let Err(err) =
+        settle_pending_audio_deletions(pool, &outcome.cleared, &outcome.retained).await
+    {
+        log::error!("Failed to settle pending audio deletions; the next sweep retries them: {err}");
+    }
 
+    let mut cleared_audio_ids = Vec::new();
     if !repairs.is_empty() {
-        clear_audio_metadata_for_deleted_files(pool, &repairs).await?;
+        match clear_audio_metadata_for_deleted_files(pool, &repairs).await {
+            Ok(()) => cleared_audio_ids = repairs,
+            Err(err) => log::error!(
+                "Failed to clear the audio marker of {} repaired rows; the next sweep retries them: {err}",
+                repairs.len()
+            ),
+        }
     }
 
     Ok(TranscriptionRetentionReport {
         evicted_ids,
-        cleared_audio_ids: repairs,
+        cleared_audio_ids,
     })
 }
 
@@ -11917,6 +11933,52 @@ mod tests {
             !retained_ids(&pool).await.contains(&protected),
             "the commit of the pending delete is what finally removes the row"
         );
+    }
+
+    /// The rows and their files are already gone when the queue is settled, so a
+    /// failure in that bookkeeping must not cost the renderer the list of ids it
+    /// has to drop. The queue entry keeps its row and the next sweep retries it.
+    #[tokio::test]
+    async fn a_failed_settlement_still_reports_the_rows_it_already_evicted() {
+        let root = lifecycle_test_root("retention-settle-fails");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let pool = stranded_test_pool().await;
+
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("oldest".to_string());
+        seed_rows(&pool, &ids).await;
+        std::fs::write(audio_dir.join("oldest.wav"), b"evicted bytes")
+            .expect("managed fixture must be writable");
+        // Every settlement writes to the queue, and this refuses those writes
+        // while leaving the eviction's own insert alone.
+        sqlx::query(
+            "CREATE TRIGGER refuse_settlement BEFORE DELETE ON pending_audio_deletions
+             BEGIN SELECT RAISE(ABORT, 'busy'); END",
+        )
+        .execute(&pool)
+        .await
+        .expect("the blocking trigger must be creatable");
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("a settlement failure must not fail the sweep");
+
+        assert_eq!(
+            report.evicted_ids,
+            vec!["oldest".to_string()],
+            "the report must still name the row the sweep removed"
+        );
+        assert!(!audio_dir.join("oldest.wav").exists());
+        assert_eq!(
+            pending_rows(&pool).await,
+            vec![("oldest".to_string(), 0)],
+            "an unsettled entry keeps its row so the next sweep retries it"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// An installation that predates the limit can hold a deep backlog, not the
