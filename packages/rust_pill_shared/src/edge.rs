@@ -39,9 +39,10 @@ pub const EDGE_REST_GAP: f64 = 12.0;
 /// Closest a held drag may travel to a work-area edge, in logical pixels. The
 /// pointer can reach the boundary, so the window has to be allowed nearer than
 /// [`EDGE_REST_GAP`] or the last few pixels of pointer travel would move
-/// nothing. Six pixels is the measured compromise: the window gets to 6.22px
-/// on the boundary, close enough that the pill visibly reaches the edge, and
-/// far enough that it never looks like it is being swallowed by it.
+/// nothing. This is the nearest the held map lets the origin get, so the pill
+/// reaches the edge visibly without being swallowed by it. The value is a floor
+/// on the origin, not a measured on-screen distance; the exact position a
+/// pressed pointer settles at depends on the rubber-band curve above it.
 pub const EDGE_DRAG_FLOOR: f64 = 6.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 
@@ -1505,8 +1506,9 @@ mod tests {
     /// the near edge instead of asking it.
     #[test]
     fn reversed_bounds_collapse_instead_of_panicking() {
-        assert!(rest_axis(5.0, 100.0, 50.0).is_finite());
-        assert!(rest_axis(5.0, 100.0, 50.0) <= 100.0);
+        // The documented answer is the near edge, which is `min`. A bound that only
+        // stays under `min` would hide a change to some other safe value.
+        assert_eq!(rest_axis(5.0, 100.0, 50.0), 100.0);
     }
 
     /// One exposed side in a work area with no room for the line still has to
@@ -1519,9 +1521,6 @@ mod tests {
         // The line cannot exist in an 8px work area, so the axis keeps the
         // position it came in with instead of being shoved to the far edge to
         // honour a line it cannot reach.
-        assert!(
-            rested < 7.0,
-            "the axis was shoved to the far edge for a line that cannot fit"
-        );
+        assert_eq!(rested, 3.0, "the axis was moved for a line that cannot fit");
     }
 }
