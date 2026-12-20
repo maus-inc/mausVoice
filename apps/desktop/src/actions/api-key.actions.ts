@@ -127,13 +127,19 @@ export const deleteApiKey = async (id: string): Promise<void> =>
         draft.settings.apiKeys = draft.settings.apiKeys.filter(
           (apiKey) => apiKey.id !== id,
         );
+        // Local mode never reads the key, and switching to it leaves the old
+        // selection in place, so only an API mode falls back to none here.
         if (draft.settings.aiTranscription.selectedApiKeyId === id) {
           draft.settings.aiTranscription.selectedApiKeyId = null;
-          draft.settings.aiTranscription.mode = null;
+          if (draft.settings.aiTranscription.mode === "api") {
+            draft.settings.aiTranscription.mode = null;
+          }
         }
         if (draft.settings.aiPostProcessing.selectedApiKeyId === id) {
           draft.settings.aiPostProcessing.selectedApiKeyId = null;
-          draft.settings.aiPostProcessing.mode = null;
+          if (draft.settings.aiPostProcessing.mode === "api") {
+            draft.settings.aiPostProcessing.mode = null;
+          }
         }
       }, lease);
 

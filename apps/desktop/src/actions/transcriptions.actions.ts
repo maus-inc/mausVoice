@@ -57,6 +57,7 @@ import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
   getMyUserPreferences,
+  resolveConcreteDictationLanguage,
 } from "../utils/user.utils";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import {
@@ -164,6 +165,7 @@ type ProcessAudioParams = {
   samples: number[] | Float32Array;
   sampleRate: number;
   toneId?: string | null;
+  toneIsLocal?: boolean;
   languageCode?: string | null;
   postProcessEditFailureCount?: number | null;
 };
@@ -197,22 +199,34 @@ const processAudio = async ({
   samples,
   sampleRate,
   toneId,
+  toneIsLocal,
   languageCode,
   postProcessEditFailureCount,
 }: ProcessAudioParams) => {
+  // `keyboard-layout` names the layout in use, not a language, and the
+  // transcription action throws on it while the sanitizer skips its English-only
+  // steps. The saved preference can hold the sentinel too, so resolve whichever
+  // one applies, once, and hand the transcription, the sanitizer and the styling
+  // the same concrete code. Resolving per stage let the styling read a
+  // preference the person changed while the transcription was in flight. The
+  // retry context keeps the original selection, so a recovery pass replays it.
+  const dictationLanguage = await resolveConcreteDictationLanguage(
+    languageCode ?? getMyDictationLanguage(getAppState()),
+  );
   const transcribeResult = await transcribeAudio({
     samples,
     sampleRate,
-    dictationLanguage: languageCode ?? undefined,
+    dictationLanguage,
   });
   const sanitizedTranscript = sanitizeImportedTranscript(
     transcribeResult.sanitizedTranscript,
-    languageCode,
+    dictationLanguage,
   );
   const postProcessResult = await postProcessTranscript({
     rawTranscript: sanitizedTranscript,
     toneId: toneId ?? null,
-    dictationLanguage: languageCode ?? undefined,
+    toneIsLocal,
+    dictationLanguage,
     postProcessEditFailureCount,
   });
 
@@ -305,7 +319,11 @@ const describeUnstyledRun = (
     unusableResponseType: getUnusableResponseType(reason),
     canRecoverFromHistory,
   });
-  return { message: feedback?.message ?? "", reason, feedback };
+  // A run with no exceptional outcome has no feedback copy, and its last warning
+  // is the localized sentence explaining why nothing was styled. That sentence is
+  // the accurate thing to show, and an empty message would fall back to the
+  // generic failure toast.
+  return { message: feedback?.message ?? reason, reason, feedback };
 };
 
 const getFeedbackSnackbarAction = (
@@ -335,10 +353,19 @@ const getFeedbackSnackbarAction = (
  * path records one, because only it had a request that never came back. The
  * same split is what the dictation strategy uses, where a degraded run is still
  * delivered and pasted.
+ *
+ * `postProcessUnsupportedLocal` means nothing styled the run and the row holds
+ * raw ASR: Local mode was asked for and refused (the style needs a provider, the
+ * language is not English, the engine threw, the transform emptied the text, or
+ * the custom profile was deleted), no provider was configured, or the named
+ * style no longer exists. No failure sentinel accompanies any of those, so the
+ * text stored is raw ASR all the same. Without the flag a retranscription read
+ * the row as finished and replaced text the person already had polished.
  */
-const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
+export const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
   orFalse(metadata.postProcessFailed) ||
   orFalse(metadata.postProcessEditFailed) ||
+  orFalse(metadata.postProcessUnsupportedLocal) ||
   (orFalse(metadata.postProcessFallback) && !metadata.postProcessError);
 
 /** This run's value when it recorded one, otherwise the value the row holds. */
@@ -453,21 +480,75 @@ const postProcessOutcomeFields = (
       };
 
 /**
- * The text a retranscribed row should hold. Nothing styled came back, so the
- * text this row already holds stays the best answer; falling back to the new
- * raw ASR covers a row that was never styled in the first place.
+ * Whether the row's text is no longer the run's own output. A manual correction
+ * rewrites `transcript` and leaves `sanitizedTranscript` at what the run wrote,
+ * so the two differ exactly when the person has edited the text since. A styled
+ * run leaves them different on purpose, which is why this only decides the
+ * question for a row that holds unstyled text.
  */
-const resolveRetranscribedText = (
+const rowHoldsEditedText = (transcription: Transcription): boolean => {
+  const sanitized = transcription.sanitizedTranscript;
+  return (
+    sanitized !== null &&
+    sanitized !== undefined &&
+    sanitized !== transcription.transcript
+  );
+};
+
+/**
+ * Whether the text this row holds was never styled, so there is nothing to
+ * preserve. A run that styled nothing records mode `none`, and every failure
+ * path sets one of the flags `isUnstyledPostProcess` reads. A run that did
+ * style the text records the mode it ran under and none of those flags. A raw
+ * row whose text the person has since corrected is not raw any more: that text
+ * is theirs, so an unstyled retry keeps it.
+ */
+const rowHoldsUnstyledText = (transcription: Transcription): boolean =>
+  !rowHoldsEditedText(transcription) &&
+  (transcription.postProcessMode === "none" ||
+    isUnstyledPostProcess(transcription));
+
+/**
+ * The text a retranscribed row should hold. Nothing styled came back, so text
+ * the person already had polished stays the best answer; a row that holds raw
+ * ASR has nothing worth keeping, so the new read replaces it. Keeping the old
+ * text there discarded a successful correction, for example when the old take
+ * was in the wrong language and only the styling was unavailable this time.
+ */
+const retainsPreviousTranscript = (
+  transcription: Transcription,
+  unstyled: boolean,
+): boolean =>
+  // An unusable reply keeps meaningful styled text; a row whose previous
+  // transcript is empty or whitespace-only has none, so it takes the new raw
+  // ASR instead of preserving blanks.
+  unstyled &&
+  transcription.transcript.trim().length > 0 &&
+  !rowHoldsUnstyledText(transcription);
+
+export const resolveRetranscribedText = (
   transcription: Transcription,
   finalTranscript: string,
   unstyled: boolean,
 ): string =>
-  // An unusable reply keeps meaningful existing text; a row whose previous
-  // transcript is empty or whitespace-only has none, so it takes the new raw
-  // ASR instead of preserving blanks.
-  unstyled && transcription.transcript.trim().length > 0
+  retainsPreviousTranscript(transcription, unstyled)
     ? transcription.transcript
     : finalTranscript;
+
+/**
+ * The baseline a retained transcript keeps. Replacing it with the new ASR
+ * would make the row look unedited, and the next unstyled retry would
+ * overwrite the person's correction.
+ */
+export const resolveRetranscribedBaseline = (
+  transcription: Transcription,
+  sanitizedTranscript: string,
+  unstyled: boolean,
+): string =>
+  retainsPreviousTranscript(transcription, unstyled) &&
+  transcription.sanitizedTranscript
+    ? transcription.sanitizedTranscript
+    : sanitizedTranscript;
 
 /** The message and reason pair an unstyled run reports, null on a styled one. */
 const unstyledFeedback = (
@@ -529,7 +610,11 @@ const updateStoredTranscription = async (
       finalTranscript,
       unstyled,
     ),
-    sanitizedTranscript,
+    sanitizedTranscript: resolveRetranscribedBaseline(
+      transcription,
+      sanitizedTranscript,
+      unstyled,
+    ),
     ...orNullMetadataFields(metadata),
     ...postProcessOutcomeFields(metadata, transcription, unstyled),
     // The raw ASR from this run is the only record of what was actually said,
@@ -893,6 +978,10 @@ const performRetranscribe = async (
     samples: audioData.samples,
     sampleRate: audioData.sampleRate,
     toneId,
+    // A retranscription applies the tone the person selects now, so a local
+    // style must run on device even when the row was captured in API mode. A
+    // local capture stays local, so a reused cloud id cannot reroute it.
+    toneIsLocal: transcription.postProcessMode === "local" ? true : undefined,
     languageCode,
     postProcessEditFailureCount:
       transcription.postProcessEditFailureCount ?? null,

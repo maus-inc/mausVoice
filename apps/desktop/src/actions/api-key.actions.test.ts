@@ -1,14 +1,18 @@
 import type { ApiKey } from "@maus-inc/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { listApiKeysMock, clearGenerationRef } = vi.hoisted(() => ({
-  listApiKeysMock: vi.fn(),
-  clearGenerationRef: { current: 0 },
-}));
+const { listApiKeysMock, deleteApiKeyMock, clearGenerationRef } = vi.hoisted(
+  () => ({
+    listApiKeysMock: vi.fn(),
+    deleteApiKeyMock: vi.fn(),
+    clearGenerationRef: { current: 0 },
+  }),
+);
 
 vi.mock("../repos", () => ({
   getApiKeyRepo: () => ({
     listApiKeys: (...args: unknown[]) => listApiKeysMock(...args),
+    deleteApiKey: (...args: unknown[]) => deleteApiKeyMock(...args),
   }),
 }));
 
@@ -35,7 +39,7 @@ vi.mock("./voquill-migration-refresh", () => ({
 
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
-import { loadApiKeys } from "./api-key.actions";
+import { deleteApiKey, loadApiKeys } from "./api-key.actions";
 
 const makeKey = (id: string, name: string): ApiKey => ({
   id,
@@ -151,5 +155,38 @@ describe("loadApiKeys", () => {
     expect(nonForcedSettled).toBe(true);
     expect(getAppState().settings.apiKeys).toEqual(refreshedKeys);
     expect(getAppState().settings.apiKeysStatus).toBe("success");
+  });
+});
+
+describe("deleteApiKey", () => {
+  beforeEach(() => {
+    deleteApiKeyMock.mockReset();
+    deleteApiKeyMock.mockResolvedValue(undefined);
+  });
+
+  const withKey = (mode: "api" | "local" | "none"): void => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiPostProcessing.mode = mode;
+    state.settings.aiPostProcessing.selectedApiKeyId = "key-1";
+    state.apiKeyById = { "key-1": makeKey("key-1", "Work") };
+    setAppState(state, true);
+  };
+
+  it("keeps local post-processing on when the key it does not use is deleted", async () => {
+    // Switching to Local leaves the old selection behind, so deleting that key
+    // used to turn the on-device style off without the user asking.
+    withKey("local");
+    await deleteApiKey("key-1");
+    const state = getAppState();
+    expect(state.settings.aiPostProcessing.mode).toBe("local");
+    expect(state.settings.aiPostProcessing.selectedApiKeyId).toBeNull();
+  });
+
+  it("falls back to none when the deleted key was the one API mode used", async () => {
+    withKey("api");
+    await deleteApiKey("key-1");
+    const state = getAppState();
+    expect(state.settings.aiPostProcessing.mode).toBeNull();
+    expect(state.settings.aiPostProcessing.selectedApiKeyId).toBeNull();
   });
 });
