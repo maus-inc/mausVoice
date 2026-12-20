@@ -19,6 +19,8 @@ const {
   produceAppState,
   showSnackbar,
   warning,
+  getPendingTranscriptionDeleteIds,
+  applyTranscriptionRetention,
 } = vi.hoisted(() => ({
   assertLocalDataWriteLease: vi.fn(),
   beginLocalDataWrite: vi.fn(),
@@ -33,6 +35,8 @@ const {
   produceAppState: vi.fn(),
   showSnackbar: vi.fn(),
   warning: vi.fn(),
+  getPendingTranscriptionDeleteIds: vi.fn(() => []),
+  applyTranscriptionRetention: vi.fn(),
 }));
 
 vi.mock("../utils/local-data-write-gate", () => ({
@@ -54,6 +58,12 @@ vi.mock("../utils/output-routing.utils", () => ({
 }));
 vi.mock("../utils/user.utils", () => ({ getMyEffectiveUserId }));
 vi.mock("./app.actions", () => ({ showSnackbar }));
+vi.mock("../utils/pending-transcription-delete", () => ({
+  getPendingTranscriptionDeleteIds,
+}));
+vi.mock("../utils/transcription-retention", () => ({
+  applyTranscriptionRetention,
+}));
 
 const { handleRemoteFinalTextReceived } =
   await import("./remote-transcript.actions");
@@ -75,7 +85,10 @@ beforeEach(() => {
   releaseWrite = Object.assign(vi.fn(), { lease }) as LocalDataWriteRelease;
   beginLocalDataWrite.mockReturnValue(releaseWrite);
   createId.mockReturnValue("remote-transcription-1");
-  createTranscription.mockResolvedValue(sampleTranscription("stored-1"));
+  createTranscription.mockResolvedValue({
+    transcription: sampleTranscription("stored-1"),
+    evictedIds: [],
+  });
   getAppState.mockReturnValue({});
   getLogger.mockReturnValue({ warning });
   getMyEffectiveUserId.mockReturnValue("local-user");
@@ -131,6 +144,7 @@ describe("handleRemoteFinalTextReceived", () => {
         remoteDeviceId: "sender-1",
       }),
       lease,
+      [],
     );
     expect(produceAppState).toHaveBeenCalledWith(expect.any(Function), lease);
     expect(showSnackbar).toHaveBeenCalledWith("Remote transcript inserted.", {

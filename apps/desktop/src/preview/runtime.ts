@@ -9,6 +9,8 @@ import { BACKUP_PROGRESS_EVENT } from "../repos/backup.repo";
 import { toLocalPreferences } from "../repos/preferences.repo";
 import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
+import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
+import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { PreviewOperationError } from "./PreviewOperationError";
 import { emit } from "./tauri/event";
 import {
@@ -489,6 +491,32 @@ const toDatabase = (data: PreviewData): PreviewDatabase => ({
 
 const getList = (records: Map<string, WireRecord>): WireRecord[] =>
   [...records.values()].map(clone);
+
+const getStringList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+
+/**
+ * How many persisted transcriptions the mock database keeps. It mirrors the
+ * native retention window so the preview shows the same History the app does;
+ * the value is duplicated rather than imported because the native build owns it.
+ */
+export const PREVIEW_RETENTION_WINDOW = 20;
+
+// SQLite compares ids with binary collation, so both the retention pass and the
+// list order compare code units rather than using a locale-aware order.
+const compareIds = (left: string, right: string): number => {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+};
+
+const compareTranscriptionsOldestFirst = (
+  a: WireRecord,
+  b: WireRecord,
+): number =>
+  Number(a.timestamp) - Number(b.timestamp) ||
+  compareIds(String(a.id), String(b.id));
 
 /**
  * The nullable `api_key_update` columns, in the wire casing the request uses.
@@ -1154,7 +1182,10 @@ class PreviewRuntime {
     });
   }
 
-  private insertTranscription(transcription: WireRecord): WireRecord {
+  private insertTranscription(
+    transcription: WireRecord,
+    protectedIds: readonly string[] = [],
+  ): { transcription: WireRecord; evictedIds: string[] } {
     const id = String(transcription.id);
     if (this.database.transcriptions.has(id)) {
       throw new Error("Transcription already exists");
@@ -1164,7 +1195,40 @@ class PreviewRuntime {
     // preview performs validation and metering before its infallible Map insert.
     this.recordTranscriptionUsage(transcription);
     this.database.transcriptions.set(id, transcription);
-    return clone(transcription);
+    // The saved row is protected like the native command protects it, so a
+    // backdated record is never deleted by the insert that created it.
+    const evictedIds = this.evictTranscriptionsBeyondWindow([
+      id,
+      ...protectedIds,
+    ]);
+    return { transcription: clone(transcription), evictedIds };
+  }
+
+  /**
+   * The mock database's copy of the native retention pass: delete the oldest
+   * rows until `PREVIEW_RETENTION_WINDOW` remain, skipping protected ones. Kept
+   * here rather than imported so the preview never claims to share a constant
+   * with the Rust build that enforces it.
+   */
+  private evictTranscriptionsBeyondWindow(
+    protectedIds: readonly string[],
+  ): string[] {
+    const excess = this.database.transcriptions.size - PREVIEW_RETENTION_WINDOW;
+    if (excess <= 0) return [];
+
+    const protectedSet = new Set(protectedIds);
+    const oldestFirst = getList(this.database.transcriptions).sort(
+      compareTranscriptionsOldestFirst,
+    );
+    const evictedIds: string[] = [];
+    for (const row of oldestFirst) {
+      if (evictedIds.length >= excess) break;
+      const id = String(row.id);
+      if (protectedSet.has(id)) continue;
+      this.database.transcriptions.delete(id);
+      evictedIds.push(id);
+    }
+    return evictedIds;
   }
 
   /**
@@ -1193,7 +1257,10 @@ class PreviewRuntime {
       transcriptionMode: "local",
       transcriptionDurationMs: 960,
     };
-    this.insertTranscription(toLocalTranscription(storeTranscription));
+    const inserted = this.insertTranscription(
+      toLocalTranscription(storeTranscription),
+      getPendingTranscriptionDeleteIds(),
+    );
     produceAppState((draft) => {
       draft.transcriptionById[id] = storeTranscription;
       draft.transcriptions.transcriptionIds = [
@@ -1221,6 +1288,7 @@ class PreviewRuntime {
         ];
       }
     });
+    applyTranscriptionRetention(inserted.evictedIds);
   }
 
   private recordUsageWords(args: WireRecord): WireRecord {
@@ -1443,11 +1511,14 @@ class PreviewRuntime {
         const limit = Number(args.limit ?? 20);
         const offset = Number(args.offset ?? 0);
         return getList(this.database.transcriptions)
-          .sort((a, b) => Number(b.timestamp) - Number(a.timestamp))
+          .sort((a, b) => compareTranscriptionsOldestFirst(b, a))
           .slice(offset, offset + limit);
       },
       transcription_create: () =>
-        this.insertTranscription(clone(asRecord(args.transcription))),
+        this.insertTranscription(
+          clone(asRecord(args.transcription)),
+          getStringList(args.protectedIds),
+        ),
       transcription_update: () => {
         const transcription = clone(asRecord(args.transcription));
         this.database.transcriptions.set(
@@ -1468,7 +1539,14 @@ class PreviewRuntime {
       // null follows the native cancellation contract without pretending a
       // local file was read.
       transcription_import_audio: () => null,
-      purge_stale_transcription_audio: () => [],
+      // The preview keeps no managed audio, so the sweep only enforces the row
+      // window, which is the part a mounted History list can observe.
+      purge_stale_transcription_audio: () => ({
+        evictedIds: this.evictTranscriptionsBeyondWindow(
+          getStringList(args.protectedIds),
+        ),
+        clearedAudioIds: [],
+      }),
     };
     const handler = handlers[command];
     return handler ? handler() : this.invokeRemote(command, args);
