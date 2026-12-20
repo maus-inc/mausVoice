@@ -1,9 +1,6 @@
 import { getVoiceActivationRepo } from "../repos";
 import { getAppState, produceAppState } from "../store";
-import type {
-  PendingVoiceSampleDelete,
-  PendingVoiceSampleDeleteEntry,
-} from "../state/voice-sample-delete.state";
+import type { PendingVoiceSampleDelete } from "../state/voice-sample-delete.state";
 import { getLogger } from "./log.utils";
 import type { VoiceActivationSample } from "./voice-activation.utils";
 
@@ -16,8 +13,18 @@ export const VOICE_SAMPLE_UNDO_MS = 5_000;
 
 export type { PendingVoiceSampleDelete } from "../state/voice-sample-delete.state";
 
-const pendingEntries = (): Record<string, PendingVoiceSampleDeleteEntry> =>
+// Timer handles are resources, not state, so they stay out of the store.
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+const pendingEntries = (): Record<string, PendingVoiceSampleDelete> =>
   getAppState().pendingVoiceSampleDeletes;
+
+const clearTimer = (id: string): void => {
+  const timer = timers.get(id);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  timers.delete(id);
+};
 
 const removeEntry = (id: string): void => {
   produceAppState((draft) => {
@@ -39,7 +46,8 @@ const deleteFile = (sample: VoiceActivationSample): void => {
  *  so the audio is removed on the way out instead of outliving its descriptor. */
 const flush = (): void => {
   const entries = Object.values(pendingEntries());
-  for (const entry of entries) clearTimeout(entry.timer);
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
   produceAppState((draft) => {
     draft.pendingVoiceSampleDeletes = {};
   });
@@ -49,6 +57,7 @@ const flush = (): void => {
 
 const detachFlush = (): void => {
   if (
+    timers.size > 0 ||
     Object.keys(pendingEntries()).length > 0 ||
     typeof window === "undefined"
   ) {
@@ -59,8 +68,8 @@ const detachFlush = (): void => {
 
 const commit = (id: string): void => {
   const entry = pendingEntries()[id];
+  clearTimer(id);
   if (!entry) return;
-  clearTimeout(entry.timer);
   removeEntry(id);
   deleteFile(entry.sample);
   detachFlush();
@@ -78,11 +87,11 @@ export const scheduleVoiceSampleDelete = ({
   sample,
   index,
 }: PendingVoiceSampleDelete): void => {
-  const existing = pendingEntries()[sample.id];
-  if (existing) clearTimeout(existing.timer);
+  clearTimer(sample.id);
   const timer = setTimeout(() => commit(sample.id), VOICE_SAMPLE_UNDO_MS);
+  timers.set(sample.id, timer);
   produceAppState((draft) => {
-    draft.pendingVoiceSampleDeletes[sample.id] = { sample, index, timer };
+    draft.pendingVoiceSampleDeletes[sample.id] = { sample, index };
   });
   attachFlush();
 };
@@ -93,16 +102,16 @@ export const cancelVoiceSampleDelete = (
 ): PendingVoiceSampleDelete | null => {
   const entry = pendingEntries()[id];
   if (!entry) return null;
-  clearTimeout(entry.timer);
+  clearTimer(id);
   removeEntry(id);
   detachFlush();
-  return { sample: entry.sample, index: entry.index };
+  return entry;
 };
 
 /** Test seam: drops every timer and pending entry without touching the disk. */
 export const resetPendingVoiceSampleDeletes = (): void => {
-  for (const entry of Object.values(pendingEntries()))
-    clearTimeout(entry.timer);
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
   produceAppState((draft) => {
     draft.pendingVoiceSampleDeletes = {};
   });
