@@ -17,15 +17,11 @@ export const resolveTauriDriver = (
   env = process.env,
   home = os.homedir(),
   platform = process.platform,
-) =>
-  env.TAURI_DRIVER_BIN
-    ? path.resolve(env.TAURI_DRIVER_BIN)
-    : path.join(
-        home,
-        ".cargo",
-        "bin",
-        platform === "win32" ? "tauri-driver.exe" : "tauri-driver",
-      );
+) => {
+  if (env.TAURI_DRIVER_BIN) return path.resolve(env.TAURI_DRIVER_BIN);
+  const binaryName = platform === "win32" ? "tauri-driver.exe" : "tauri-driver";
+  return path.join(home, ".cargo", "bin", binaryName);
+};
 
 // A caller that built the app itself points TAURI_APPLICATION_PATH at it, and
 // rebuilding inside the run would discard that work and fail where pnpm is not
