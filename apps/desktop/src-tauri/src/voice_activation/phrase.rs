@@ -326,11 +326,7 @@ fn timed_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
         if before_ok && after_ok {
             spans.push((text[..start].chars().count(), text[..end].chars().count()));
         }
-        search_from = start
-            + text[start..]
-                .chars()
-                .next()
-                .map_or(1, char::len_utf8);
+        search_from = start + text[start..].chars().next().map_or(1, char::len_utf8);
     }
     spans
 }

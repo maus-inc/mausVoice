@@ -1,8 +1,8 @@
 import type { VoiceActivationSensitivity } from "@maus-inc/types";
 
 import type { TranscriptionSessionResult } from "../types/transcription-session.types";
-export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
-export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
+const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
+const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 /**
  * Clamps a draft phrase to the shared limit in code points, so a supplementary
