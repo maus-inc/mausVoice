@@ -218,7 +218,10 @@ fi
 # launchers would run it. The revision marker retires both, and the loops below
 # rebuild them from the files now on disk.
 _payload_revision() {
-  if [ -f /tmp/.payload-tip ]; then
+  # An empty tip file is what `_payload_tip` leaves on a host that cannot reach
+  # the remote, and reading it as a revision would make every derived artifact
+  # look current for ever. Fall through to the lock hash instead.
+  if [ -s /tmp/.payload-tip ]; then
     cat /tmp/.payload-tip
   else
     sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1
