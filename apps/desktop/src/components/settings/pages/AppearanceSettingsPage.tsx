@@ -112,7 +112,7 @@ export default function AppearanceSettingsPage() {
             // The three labels carry their own meanings; only the middle one
             // is ambiguous, so the helper glosses that and stops.
             <FormattedMessage
-              id="dictation_pill_visibility_description"
+              id="while_active_shows_it_only_while_a_recording_runs"
               defaultMessage="While active shows it only while a recording runs."
             />
           }
@@ -151,7 +151,7 @@ export default function AppearanceSettingsPage() {
             settingKey="show_pill_position_with_modifier_double_tap"
             title={
               <FormattedMessage
-                id="show_pill_position_with_modifier_double_tap"
+                id="point_out_the_pill_with_a_double_tap"
                 defaultMessage="Point out the pill with a double-tap"
               />
             }
@@ -212,7 +212,7 @@ export default function AppearanceSettingsPage() {
           settingKey="pill_boundary_deformation"
           title={
             <FormattedMessage
-              id="pill_boundary_deformation"
+              id="give_way_at_window_edges"
               defaultMessage="Give way at window edges"
             />
           }
