@@ -136,9 +136,9 @@ pub fn spring_01(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness
 /// out-of-range velocity reset each had to be changed in two places -- and the copy in
 /// `spring_signed` was added later, which is how that kind of drift starts.
 ///
-/// The clamping is on the *value* and the velocity reset, never on the target: a target
-/// outside the range is clamped first, so the spring integrates toward the nearest
-/// reachable point rather than oscillating against a wall.
+/// The target is clamped to the range before integrating, so the spring heads for the
+/// nearest reachable point rather than pressing against a wall. After each step the
+/// value is clamped to the range, and the velocity is reset when the step left it.
 fn spring_bounded(
     value: &Cell<f64>,
     velocity: &Cell<f64>,
