@@ -1,6 +1,6 @@
 {
-  "name": "desktop-voice-activation-enable",
-  "description": "Opens Settings > Dictation, opens the Voice activation dialog, and turns the switch on with a pointer click. The switch sits under the phrase card, so the clip holds on the outcome: the switch flips and the behavior card appears below it, or the dialog shows the could-not-start alert when the sandbox has no microphone. Recorded against the real app on the mocked Tauri backend.",
+  "name": "desktop-voice-activation-toggle",
+  "description": "Opens Settings > Dictation, opens the Voice activation dialog with voice activation on, and turns the switch off with a pointer click. The clip holds on the outcome: the status card reads off and the behavior card disappears. Recorded against the real app on the mocked Tauri backend.",
   "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
   "locale": "en-US",
   "colorScheme": "dark",
@@ -15,7 +15,7 @@
   "steps": [
     {
       "action": "badge",
-      "text": "voice-activation-enable"
+      "text": "voice-activation-toggle"
     },
     {
       "action": "dismiss"
@@ -40,11 +40,11 @@
     },
     {
       "action": "screenshot",
-      "label": "enable-before"
+      "label": "switch-before"
     },
     {
       "action": "subtitle",
-      "text": "Turn on voice activation"
+      "text": "Turn off voice activation"
     },
     {
       "action": "move",
@@ -62,11 +62,11 @@
     },
     {
       "action": "screenshot",
-      "label": "enable-after"
+      "label": "switch-after"
     },
     {
       "action": "subtitle",
-      "text": "The switch reports the outcome of the start"
+      "text": "The switch reports the outcome of the stop"
     },
     {
       "action": "wait",

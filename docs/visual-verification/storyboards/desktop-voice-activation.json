@@ -1,6 +1,6 @@
 {
   "name": "desktop-voice-activation",
-  "description": "Opens Settings > Dictation, scrolls to the Voice activation section, opens the dialog, shows the hint above the phrase card with the switch below it, expands the Start phrase accordion in place, opens the inline recorder, cancels it, expands the Stop phrase accordion, then closes the dialog. Recorded against the real app on the mocked Tauri backend.",
+  "description": "Opens Settings > Dictation, scrolls to the Voice activation section, opens the dialog with voice activation on, shows the live status card above the phrase editor with the switch below the phrases, expands the Start phrase editor in place, expands the Stop phrase editor, then closes the dialog. Recorded against the real app on the mocked Tauri backend.",
   "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
   "locale": "en-US",
   "colorScheme": "dark",
@@ -98,41 +98,6 @@
     {
       "action": "screenshot",
       "label": "voice-activation-start-expanded"
-    },
-    {
-      "action": "subtitle",
-      "text": "Record a phrase without another dialog"
-    },
-    {
-      "action": "move",
-      "selector": "[role=\"dialog\"] [data-phrase-kind=\"start\"] button:has-text(\"Record phrase\")",
-      "ms": 450
-    },
-    {
-      "action": "click",
-      "selector": "[role=\"dialog\"] [data-phrase-kind=\"start\"] button:has-text(\"Record phrase\")",
-      "ms": 0
-    },
-    {
-      "action": "wait",
-      "ms": 700
-    },
-    {
-      "action": "screenshot",
-      "label": "voice-activation-recorder-inline"
-    },
-    {
-      "action": "subtitle",
-      "text": "Cancel the recorder"
-    },
-    {
-      "action": "click",
-      "selector": "[role=\"dialog\"] [data-phrase-kind=\"start\"] button:has-text(\"Cancel\")",
-      "ms": 0
-    },
-    {
-      "action": "wait",
-      "ms": 500
     },
     {
       "action": "subtitle",

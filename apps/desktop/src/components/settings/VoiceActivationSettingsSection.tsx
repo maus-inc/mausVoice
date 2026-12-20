@@ -1375,6 +1375,7 @@ const PhraseAccordion = ({
         expandIcon={<ChevronDown size={20} strokeWidth={1.9} />}
         sx={{
           ...rowSx,
+          py: 2,
           minHeight: 56,
           "&.Mui-expanded": { minHeight: 56 },
           "& .MuiAccordionSummary-content": {
@@ -1659,34 +1660,19 @@ const SavedRecordingsSection = ({
 };
 
 const PhraseFooter = ({
-  canEnable,
-  showError,
   saveError,
   usingDefaults,
   onReset,
 }: {
-  canEnable: boolean;
-  showError: boolean;
   saveError: string | null;
   usingDefaults: boolean;
   onReset: () => void;
 }) => {
-  const hasContent =
-    (!canEnable && !showError) || saveError !== null || !usingDefaults;
-  if (!hasContent) {
+  if (saveError === null && usingDefaults) {
     return null;
   }
   return (
     <Box sx={{ px: 2, py: 1.5 }}>
-      {!canEnable && !showError ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: "block", mb: 1 }}
-        >
-          <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
-        </Typography>
-      ) : null}
       {saveError ? (
         <Alert severity="error" sx={{ mb: 1 }}>
           {saveError}
@@ -1799,6 +1785,8 @@ const EnableCard = ({
         description={
           enabling ? (
             <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+          ) : !canEnable && !enabled ? (
+            <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
           ) : (
             <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
           )
@@ -1970,8 +1958,6 @@ const PhrasesCard = ({ state }: { state: VoiceActivationDialogState }) => (
     <PhraseRows state={state} />
     <PhraseErrorCaption error={state.showError ? state.error : null} />
     <PhraseFooter
-      canEnable={state.canEnable}
-      showError={state.showError}
       saveError={state.saveError}
       usingDefaults={state.usingDefaults}
       onReset={state.onReset}
@@ -2097,6 +2083,48 @@ const VoiceActivationSettingRow = ({
   </SettingGroup>
 );
 
+/**
+ * The dialog's opening summary. The switch below owns the setting, so this card
+ * reports the live worker state and the phrases in use without making the
+ * person open an editor.
+ */
+const VoiceActivationStatusCard = ({
+  enabled,
+  status,
+  start,
+  stop,
+}: {
+  enabled: boolean;
+  status: string;
+  start: string;
+  stop: string;
+}) => (
+  <Box sx={dialogCardSx}>
+    <SettingRow
+      settingKey="voice_activation_status"
+      title={
+        enabled ? (
+          <FormattedMessage defaultMessage="Voice activation is on" />
+        ) : (
+          <FormattedMessage defaultMessage="Voice activation is off" />
+        )
+      }
+      description={
+        enabled ? (
+          <FormattedMessage
+            defaultMessage={'Say "{start}" to start and "{stop}" to stop.'}
+            values={{ start, stop }}
+          />
+        ) : (
+          <FormattedMessage defaultMessage="Turn it on below to start and stop dictating with your voice." />
+        )
+      }
+      icon={<Mic {...settingGlyphProps} />}
+      control={<StatusChip status={enabled ? status : "Disabled"} />}
+    />
+  </Box>
+);
+
 const VoiceActivationDialogBody = ({
   state,
   status,
@@ -2116,7 +2144,13 @@ const VoiceActivationDialogBody = ({
 }) => {
   return (
     <DialogContent>
-      <Stack spacing={2}>
+      <Stack spacing={2} sx={{ pt: 2 }}>
+        <VoiceActivationStatusCard
+          enabled={state.enabled}
+          status={status}
+          start={state.currentStart}
+          stop={state.currentStop}
+        />
         <PhrasesCard state={state} />
         <EnableCard
           enabled={state.enabled}

@@ -812,6 +812,8 @@ class PreviewRuntime {
         return this.listDailyActivity(args);
       case "voquill":
         return this.dispatchVoquillMigration(command);
+      case "voice":
+        return this.dispatchVoiceActivation(command);
       case "clear":
       case "complete":
         // The desktop command wipes the SQLite database and the managed audio
@@ -823,6 +825,28 @@ class PreviewRuntime {
         return undefined;
       default:
         return this.invokeHistory(command, args);
+    }
+  }
+
+  private dispatchVoiceActivation(command: string): unknown {
+    switch (command) {
+      case "voice_activation_status":
+        return this.database.preferences?.voiceActivationEnabled === true
+          ? "Armed"
+          : "Disabled";
+      case "voice_activation_test_phrase":
+        return { heard: "", detected: false };
+      case "voice_activation_record_sample":
+        return { id: null, heard: "", detected: false, durationMs: 0 };
+      case "voice_activation_sample_audio":
+        return [];
+      case "voice_activation_start":
+      case "voice_activation_stop":
+      case "voice_activation_decline":
+      case "voice_activation_delete_sample":
+        return undefined;
+      default:
+        throw new PreviewOperationError(command);
     }
   }
 
