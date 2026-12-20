@@ -281,6 +281,9 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         return false;
     }
 
+    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
+        replay_remembered_preferences(&pill);
+    }
     start_stdout_reader(app.clone(), reader);
 
     log::info!(
@@ -342,27 +345,44 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
 
 /// Forwards the window-boundary deformation preference to the native pill.
 /// The pill applies the change without restarting or changing transcription.
+///
+/// The choice is remembered either way. With no pill running it is applied when the
+/// pill starts, so the answer is `Ok` and only a failed write to a running pill is an error.
 pub fn notify_pill_boundary_deformation(
     app: &tauri::AppHandle,
     enabled: bool,
 ) -> Result<(), String> {
-    let pill = app
-        .try_state::<std::sync::Arc<PillProcess>>()
-        .ok_or_else(|| "native pill is unavailable".to_string())?;
-    let msg = serde_json::json!({ "type": "boundary_deformation", "enabled": enabled }).to_string();
-    pill.send(&msg)
+    crate::pill_preferences::remember_boundary_deformation(enabled);
+    match app.try_state::<std::sync::Arc<PillProcess>>() {
+        Some(pill) => pill.send(&crate::pill_preferences::boundary_deformation_message(
+            enabled,
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Forwards the user's loading-indicator choice to the native pill without a restart.
+/// Remembered and replayed on start, the same as the boundary preference.
 pub fn notify_pill_loading_indicator<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     style: &str,
 ) -> Result<(), String> {
-    let pill = app
-        .try_state::<std::sync::Arc<PillProcess>>()
-        .ok_or_else(|| "native pill is unavailable".to_string())?;
-    let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
-    pill.send(&msg)
+    crate::pill_preferences::remember_loading_indicator(style);
+    match app.try_state::<std::sync::Arc<PillProcess>>() {
+        Some(pill) => pill.send(&crate::pill_preferences::loading_indicator_message(style)),
+        None => Ok(()),
+    }
+}
+
+/// Sends the remembered choices to a pill that has just started, so it shows what the
+/// user chose rather than its defaults. A failed write is logged: the pill still runs,
+/// and the next change sends the value again.
+fn replay_remembered_preferences(pill: &PillProcess) {
+    for message in crate::pill_preferences::snapshot().replay_messages() {
+        if let Err(err) = pill.send(&message) {
+            log::warn!("Failed to replay a saved pill preference: {err}");
+        }
+    }
 }
 
 /// Forwards the active writing-style name and total count to the native
@@ -2156,14 +2176,21 @@ mod pill_publish_tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn loading_indicator_reports_missing_and_closed_pill_and_writes_a_valid_frame() {
+    fn loading_indicator_is_saved_without_a_pill_and_fails_only_on_a_closed_one() {
         use super::notify_pill_loading_indicator;
         use std::io::{BufRead, BufReader};
         use tauri::Manager;
 
         let app = tauri::test::mock_app();
         let handle = app.handle();
-        assert!(notify_pill_loading_indicator(handle, "text-only").is_err());
+        // No pill: the choice is kept for the next start, which is not a failure.
+        assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
+        assert_eq!(
+            crate::pill_preferences::snapshot()
+                .loading_indicator
+                .as_deref(),
+            Some("text-only")
+        );
 
         let mut child = Command::new("cat")
             .stdin(Stdio::piped())
