@@ -320,13 +320,15 @@ const resolveApiRoot = (apiRoot?: string): string => {
   }
   if (
     !parsed ||
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.search ||
+    parsed.hash
   ) {
     throw new Error(
-      `Groq API root must be an absolute http or https URL, got ${apiRoot}`,
+      `Groq API root must be an absolute http or https URL without a query or fragment, got ${apiRoot}`,
     );
   }
-  return apiRoot.replace(/\/$/, "");
+  return (parsed.origin + parsed.pathname).replace(/\/$/, "");
 };
 
 const openAiCompatibleBaseUrl = (apiRoot?: string): string =>

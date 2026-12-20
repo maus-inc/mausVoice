@@ -22,7 +22,11 @@ let marker;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "webdriver-build-"));
   targetDir = join(dir, "target");
-  artifact = join(targetDir, "debug", "mausVoice");
+  artifact = join(
+    targetDir,
+    "debug",
+    process.platform === "win32" ? "mausVoice.exe" : "mausVoice",
+  );
   marker = join(dir, "build-ran");
   // onPrepare locates its npm project relative to the config, not cwd, and the
   // config imports its helpers as siblings.

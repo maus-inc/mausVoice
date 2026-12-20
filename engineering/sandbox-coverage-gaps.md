@@ -44,9 +44,11 @@ and `engineering/sandbox-vendored-toolchain.md` records it in the Desktop WebDri
 put `drivers/tauri-driver` and `drivers/chromedriver-*` on `PATH`, build the desktop debug
 binary with the vendored 1.88.0 toolchain and the G28 closure, pass
 `runtime-libs/bin/WebKitWebDriver` as `--native-driver`, and run the suite under
-`xvfb-run -a`. Run that procedure before reporting the session blocked. When it fails,
-report it as an accepted environment limit with the failing step and the gap ID, and never
-as `G11`.
+`xvfb-run -a`. Run that procedure before reporting the session blocked. When a step fails,
+first separate the two causes: an assertion failure, a spec error or a wrong driver path is
+a defect to fix, and only a failure of the environment itself, such as a missing display or
+a driver the payload does not carry, is the accepted limit. Report the limit with the
+failing step and the gap ID, and never as `G11`.
 
 ### G14. Release bundlers and platform installer packaging
 
@@ -212,9 +214,10 @@ and a HEAD on `DS_10283_3443.zip`, and the Hugging Face copy `CSTR-Edinburgh/vct
 only `README.md`, `vctk.py` and `.gitattributes`, so it downloads the audio from DataShare
 rather than hosting it. A public branch needs a corpus whose per-file licence allows
 redistribution with attribution. The next delivery takes one VCTK speaker per accent group
-(Scottish, Irish, Indian, Nigerian), keeps each `pXXX_YYY.txt` transcript beside its wav,
-records the CC BY 4.0 attribution and the speaker ids in the payload README and
-`MANIFEST.sha256`, and adds a script that reports word error rate per accent against the
+the corpus actually labels, which are Scottish, Irish, Indian and Welsh, keeps each
+`pXXX_YYY.txt` transcript beside its wav, records the CC BY 4.0 attribution and the speaker
+ids in the payload README, leaves `MANIFEST.sha256` as digest rows only so `sha256sum -c`
+still parses it, and adds a script that reports word error rate per accent against the
 local model. That script runs by hand, not as a CI gate, because ASR output varies between
 runs.
 

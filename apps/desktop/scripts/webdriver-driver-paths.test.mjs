@@ -11,8 +11,8 @@ const projectRoot = "/repo/apps/desktop";
 
 describe("tauri-driver resolution", () => {
   it("falls back to the cargo bin directory", () => {
-    expect(resolveTauriDriver({}, "/home/dev")).toBe(
-      path.join("/home/dev", ".cargo", "bin", "tauri-driver"),
+    expect(resolveTauriDriver({}, "/home/dev", "linux")).toBe(
+      path.resolve("/home/dev", ".cargo", "bin", "tauri-driver"),
     );
   });
 
@@ -23,6 +23,12 @@ describe("tauri-driver resolution", () => {
         "/home/dev",
       ),
     ).toBe("/tmp/vend/drivers/tauri-driver/tauri-driver");
+  });
+
+  it("uses the Windows driver filename on win32", () => {
+    expect(resolveTauriDriver({}, "/home/dev", "win32")).toBe(
+      path.resolve("/home/dev", ".cargo", "bin", "tauri-driver.exe"),
+    );
   });
 
   it("passes the loader wrapper as the native driver when exported", () => {
@@ -46,7 +52,9 @@ describe("tauri binary resolution", () => {
   it("defaults to the crate's debug target", () => {
     expect(
       resolveTauriBinary({ projectRoot, env: {}, platform: "linux" }),
-    ).toBe(path.join(projectRoot, "src-tauri", "target", "debug", "mausVoice"));
+    ).toBe(
+      path.resolve(projectRoot, "src-tauri", "target", "debug", "mausVoice"),
+    );
   });
 
   it("follows CARGO_TARGET_DIR, which the vendored toolchain sets", () => {
@@ -56,14 +64,20 @@ describe("tauri binary resolution", () => {
         env: { CARGO_TARGET_DIR: "/tmp/cargo-target" },
         platform: "linux",
       }),
-    ).toBe(path.join("/tmp/cargo-target", "debug", "mausVoice"));
+    ).toBe(path.resolve("/tmp/cargo-target", "debug", "mausVoice"));
   });
 
   it("uses the Windows binary name on win32", () => {
     expect(
       resolveTauriBinary({ projectRoot, env: {}, platform: "win32" }),
     ).toBe(
-      path.join(projectRoot, "src-tauri", "target", "debug", "mausVoice.exe"),
+      path.resolve(
+        projectRoot,
+        "src-tauri",
+        "target",
+        "debug",
+        "mausVoice.exe",
+      ),
     );
   });
 
@@ -74,7 +88,7 @@ describe("tauri binary resolution", () => {
         env: { TAURI_APPLICATION_PATH: "build/mausVoice" },
         platform: "linux",
       }),
-    ).toBe(path.join(projectRoot, "build", "mausVoice"));
+    ).toBe(path.resolve(projectRoot, "build", "mausVoice"));
   });
 });
 

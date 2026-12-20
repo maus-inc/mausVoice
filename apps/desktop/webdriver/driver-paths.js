@@ -13,10 +13,19 @@ export const tauriDriverArgs = (env = process.env) =>
     ? ["--native-driver", env.MAUSVOICE_WEBKIT_WEBDRIVER]
     : [];
 
-export const resolveTauriDriver = (env = process.env, home = os.homedir()) =>
+export const resolveTauriDriver = (
+  env = process.env,
+  home = os.homedir(),
+  platform = process.platform,
+) =>
   env.TAURI_DRIVER_BIN
     ? path.resolve(env.TAURI_DRIVER_BIN)
-    : path.join(home, ".cargo", "bin", "tauri-driver");
+    : path.join(
+        home,
+        ".cargo",
+        "bin",
+        platform === "win32" ? "tauri-driver.exe" : "tauri-driver",
+      );
 
 // A caller that built the app itself points TAURI_APPLICATION_PATH at it, and
 // rebuilding inside the run would discard that work and fail where pnpm is not

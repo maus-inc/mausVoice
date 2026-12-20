@@ -225,4 +225,29 @@ describe("groq API root override", () => {
       ).rejects.toThrow(/absolute http or https URL/);
     }
   });
+
+  it("rejects a root that carries a query or a fragment", async () => {
+    for (const apiRoot of [
+      "http://127.0.0.1:4321/?debug",
+      "http://127.0.0.1:4321/#debug",
+    ]) {
+      await expect(
+        groqGenerateTextResponse({
+          apiKey: "gsk" + "_test",
+          prompt: "hello",
+          apiRoot,
+        }),
+      ).rejects.toThrow(/without a query or fragment/);
+    }
+  });
+
+  it("normalises a root before the client uses it", async () => {
+    const { server, requests, apiRoot } = await stub();
+    open.push(server);
+
+    await expect(
+      groqTestIntegration({ apiKey: "gsk" + "_test", apiRoot: `${apiRoot}/ ` }),
+    ).resolves.toBe(true);
+    expect(requests[0].url).toBe("/openai/v1/models");
+  });
 });

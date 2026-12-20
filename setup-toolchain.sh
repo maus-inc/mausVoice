@@ -321,7 +321,10 @@ fi
 # needs; without it `cargo build` for rust_transcription fails inside openssl-sys.
 if [ -d /tmp/sysroot/usr/include/openssl ]; then
   cp -an /tmp/sysroot/usr/include/x86_64-linux-gnu/openssl/. \
-    /tmp/sysroot/usr/include/openssl/ 2>/dev/null || true
+    /tmp/sysroot/usr/include/openssl/ || {
+    _fail "could not copy the multiarch openssl headers"
+    return 1 2>/dev/null || exit 1
+  }
   mkdir -p /tmp/openssl
   [ -e /tmp/openssl/include ] ||
     ln -s /tmp/sysroot/usr/include /tmp/openssl/include
@@ -337,7 +340,10 @@ fi
 if [ -d /tmp/sysroot/usr/lib/llvm-14/lib ]; then
   for f in /tmp/sysroot/usr/lib/x86_64-linux-gnu/libLLVM-14.so.1*; do
     [ -e "$f" ] || continue
-    cp -an "$f" /tmp/sysroot/usr/lib/llvm-14/lib/ 2>/dev/null || true
+    cp -an "$f" /tmp/sysroot/usr/lib/llvm-14/lib/ || {
+      _fail "could not copy $(basename "$f") beside libclang"
+      return 1 2>/dev/null || exit 1
+    }
   done
   export LIBCLANG_PATH=/tmp/sysroot/usr/lib/llvm-14/lib
   export LD_LIBRARY_PATH="$LIBCLANG_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
