@@ -2877,10 +2877,16 @@ describe("the window-boundary feature is switchable", () => {
   it("pushes the preference to all three platforms", () => {
     // The pill is a child process on Windows and Linux and in-process on macOS, so
     // the two paths are separate modules and both have to carry the message.
+    // The wire message is built once in `pill_preferences`, which both the live\n    // send and the replay on pill start use. The child-process pill reads it from there.
     assert.match(
-      read("apps/desktop/src-tauri/src/pill_process.rs"),
+      read("apps/desktop/src-tauri/src/pill_preferences.rs"),
       /"type": "boundary_deformation"/,
       "the child-process pill is never told",
+    );
+    assert.match(
+      read("apps/desktop/src-tauri/src/pill_process.rs"),
+      /boundary_deformation_message\(/,
+      "the child-process pill send does not use the shared message",
     );
     assert.match(
       read("apps/desktop/src-tauri/src/platform/macos/overlay.rs"),
@@ -4739,15 +4745,20 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(method, /status: "error", error: e/);
     for (const [name, message] of [
-      ["pillProcess", /pill\.send\(&msg\)\s*\}$/],
+      [
+        "pillProcess",
+        /pill\.send\(&crate::pill_preferences::boundary_deformation_message\(/,
+      ],
       [
         "macOverlay",
-        /pill\.send\(InMessage::BoundaryDeformation \{ enabled \}\)\s*\}$/,
+        /pill\.send\(InMessage::BoundaryDeformation \{ enabled \}\)/,
       ],
     ]) {
       const notifier = codeOf(name, "pub fn notify_pill_boundary_deformation(");
       assert.match(notifier, /-> Result<\(\), String>/);
-      assert.match(notifier, /\.try_state::[\s\S]*?\.ok_or_else\([\s\S]*?\)\?/);
+      // Replay shape: a running pill receives the send; with no pill the change\n      // is remembered and reports success, so `None` is Ok(()) by design.
+      assert.match(notifier, /\.try_state::[\s\S]*?Some\(pill\) => pill\.send/);
+      assert.match(notifier, /None => Ok\(\(\)\)/);
       assert.match(notifier, message);
       assert.doesNotMatch(notifier, /send_or_log|if let Err/);
     }
@@ -4761,17 +4772,19 @@ describe("native gesture adapter contracts", () => {
       [
         "pillProcess",
         "pub fn notify_pill_loading_indicator<",
-        /pill\.send\(&msg\)\s*\}$/,
+        /pill\.send\(&crate::pill_preferences::loading_indicator_message\(style\)\)/,
       ],
       [
         "macOverlay",
         "pub fn notify_pill_loading_indicator(",
-        /pill\.send\(InMessage::LoadingIndicator \{[\s\S]*?\}\)\s*\}$/,
+        /pill\.send\(InMessage::LoadingIndicator \{[\s\S]*?\}\)/,
       ],
     ]) {
       const notifier = codeOf(name, marker);
       assert.match(notifier, /-> Result<\(\), String>/);
-      assert.match(notifier, /\.try_state::[\s\S]*?\.ok_or_else\([\s\S]*?\)\?/);
+      // Replay shape: a running pill receives the send; with no pill the change\n      // is remembered and reports success, so `None` is Ok(()) by design.
+      assert.match(notifier, /\.try_state::[\s\S]*?Some\(pill\) => pill\.send/);
+      assert.match(notifier, /None => Ok\(\(\)\)/);
       assert.match(notifier, send);
       assert.doesNotMatch(notifier, /send_or_log|if let Err/);
     }

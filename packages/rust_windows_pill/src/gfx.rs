@@ -702,15 +702,13 @@ impl Gfx {
         }
     }
 
-    /// Build one Direct2D geometry from a sampled contour and hand it to `paint`.
+    /// Build the outline's path and hand it to `paint`, answering whether it drew.
     ///
     /// The pill body is a shared contour rather than a rounded rectangle, so the two
     /// primitives that draw it are geometry-based: a fill and a stroke along the same
     /// sampled path the GTK and macOS renderers walk. Creation can fail for real
     /// reasons (device loss, resource exhaustion) on a call that runs every frame, so a
-    /// failure skips the paint instead of panicking: a missing body for one frame is
-    /// invisible beside taking the overlay down.
-    /// Build the outline's path and hand it to `paint`, answering whether it drew.
+    /// failure skips the paint instead of panicking.
     ///
     /// `false` means a native creation failed and nothing was painted. Direct2D does
     /// *not* report a factory failure from `EndDraw`, so a caller that ignores this
