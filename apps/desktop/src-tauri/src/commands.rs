@@ -841,7 +841,7 @@ pub struct TranscriptionAudioSamplesData {
 /// the renderer drops the record and everything that referenced it. A cleared
 /// audio id still has its transcript and only lost its snapshot, so the row
 /// stays and only its cached audio goes.
-#[derive(Debug, Default, serde::Serialize, specta::Type)]
+#[derive(Debug, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptionRetentionReport {
     pub evicted_ids: Vec<String>,
