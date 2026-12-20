@@ -4703,9 +4703,13 @@ describe("pill position persistence gate", () => {
         `${name}: a reset that only moves the pill leaves the next launch restoring the old spot`,
       );
       // The clear comes first: the pill republishes the corner it lands on, and
-      // that republish must not be what the next launch restores.
+      // that republish must not be what the next launch restores. The delivery
+      // site is either a direct `send` or the router that queues while the pill
+      // starts, and both must follow the clear.
+      const delivered = reset.search(/\.send\(|deliver_message\(/);
+      assert.ok(delivered !== -1, `${name}: the reset must deliver the move`);
       assert.ok(
-        reset.indexOf("clear_saved_position") < reset.search(/\.send\(/),
+        reset.indexOf("clear_saved_position") < delivered,
         `${name}: the stored record must be cleared before the pill re-homes`,
       );
     }
