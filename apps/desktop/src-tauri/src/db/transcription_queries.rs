@@ -1,6 +1,26 @@
-use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool};
+use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 
 use crate::domain::{Transcription, TranscriptionAudioSnapshot};
+
+/// The one retention policy for persisted History.
+///
+/// The newest this-many rows by `(timestamp, id)` survive; every older row is
+/// deleted with its managed audio. Audio retention is not a second, separately
+/// maintained limit: a row past this window is gone, so there is no "kept the
+/// transcript, dropped the audio" state to drift out of step with it.
+pub const MAX_RETAINED_TRANSCRIPTIONS: i64 = 20;
+
+/// What one insert committed: the stored row plus the ids the retention window
+/// pushed out in the same transaction.
+///
+/// The evicted ids travel back to the renderer because the caller that inserted
+/// the row is also the only one that can drop those rows from the live list.
+/// Waiting for a remount to notice is what the retention limit exists to stop.
+#[derive(Debug)]
+pub struct InsertedTranscription {
+    pub transcription: Transcription,
+    pub evicted_ids: Vec<String>,
+}
 
 /// Every `transcriptions` column, in the order the INSERT binds its `?N`
 /// placeholders and the SELECT reads them.
@@ -184,10 +204,99 @@ fn row_to_transcription(row: SqliteRow) -> Result<Transcription, sqlx::Error> {
     })
 }
 
+/// Delete enough of the oldest rows to bring the table down to the window, and
+/// record each deleted row's snapshot for removal, in the caller's transaction.
+///
+/// The order is `(timestamp ASC, id ASC)`, so the newest
+/// [`MAX_RETAINED_TRANSCRIPTIONS`] rows by `(timestamp DESC, id DESC)` survive.
+/// The id tie-breaker matters: a batch of transcriptions that share a timestamp
+/// (a migrated profile, a fast import loop) would otherwise have no defined
+/// membership, so the same row could fall in and out of the window between two
+/// passes.
+///
+/// The count is what is enforced, not a fixed window boundary. With a boundary,
+/// a protected row sitting outside it would stop the pass from deleting
+/// anything, because every candidate was protected. Counting instead lets the
+/// pass delete the oldest row it may delete until the table is back at the
+/// limit, so the only rows above it are protected ones.
+///
+/// `protected_ids` are rows the pass does not delete. Two kinds need it. A
+/// manual deletion still inside its undo window has to survive, or Undo would
+/// restore a row the next refresh then drops. The row being inserted is passed
+/// by its own caller, so a record with an older timestamp than the window is
+/// never discarded in the same transaction that saved it. Protected rows keep
+/// the count above the limit until their deletions commit, which is at most a
+/// handful and self-corrects.
+///
+/// The read is bounded: among the oldest `excess + protected.len()` rows at most
+/// `protected.len()` are protected, so those rows always contain the `excess`
+/// deletions the pass needs.
+///
+/// The queue write is in the same transaction as the row deletion, and before
+/// it. A row deleted without its queue entry is a `.wav` nothing can find
+/// again, and an entry whose row survived points the sweep at a live
+/// transcript's audio. `INSERT OR IGNORE` keeps an id that is already queued
+/// without resetting the attempt count it has spent.
+pub async fn enforce_transcription_retention(
+    transaction: &mut Transaction<'_, Sqlite>,
+    protected_ids: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcriptions")
+        .fetch_one(&mut **transaction)
+        .await?;
+    let excess = total - MAX_RETAINED_TRANSCRIPTIONS;
+    if excess <= 0 {
+        return Ok(Vec::new());
+    }
+
+    let protected: std::collections::HashSet<&str> = protected_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !id.is_empty())
+        .collect();
+
+    let read_limit = excess.saturating_add(i64::try_from(protected.len()).unwrap_or(i64::MAX));
+    let oldest_first = sqlx::query(
+        "SELECT id, audio_path
+         FROM transcriptions
+         ORDER BY timestamp ASC, id ASC
+         LIMIT ?1",
+    )
+    .bind(read_limit)
+    .fetch_all(&mut **transaction)
+    .await?;
+
+    let mut evicted = Vec::new();
+    for row in oldest_first {
+        if i64::try_from(evicted.len()).unwrap_or(i64::MAX) >= excess {
+            break;
+        }
+        let id: String = row.get("id");
+        if protected.contains(id.as_str()) {
+            continue;
+        }
+        let audio_path: Option<String> = row.try_get("audio_path")?;
+        if audio_path.is_some_and(|path| !path.is_empty()) {
+            sqlx::query("INSERT OR IGNORE INTO pending_audio_deletions (id) VALUES (?1)")
+                .bind(&id)
+                .execute(&mut **transaction)
+                .await?;
+        }
+        sqlx::query("DELETE FROM transcriptions WHERE id = ?1")
+            .bind(&id)
+            .execute(&mut **transaction)
+            .await?;
+        evicted.push(id);
+    }
+
+    Ok(evicted)
+}
+
 pub async fn insert_transcription(
     pool: SqlitePool,
     transcription: &Transcription,
-) -> Result<Transcription, sqlx::Error> {
+    protected_ids: &[String],
+) -> Result<InsertedTranscription, sqlx::Error> {
     let _activity_write_guard = crate::db::daily_activity_queries::lock_activity_writes().await;
     let mut transaction = pool.begin().await?;
     bind_transcription_fields(
@@ -204,9 +313,18 @@ pub async fn insert_transcription(
 
     crate::db::daily_activity_queries::record_transcription_usage(&mut transaction, transcription)
         .await?;
+    // Inside the insert's own transaction, so SQLite cannot be left holding an
+    // over-limit collection between a committed write and a later sweep. Usage
+    // is recorded above and never decremented here: the daily totals and
+    // profile counters describe what the user dictated, not what History still
+    // holds.
+    let evicted_ids = enforce_transcription_retention(&mut transaction, protected_ids).await?;
     transaction.commit().await?;
 
-    Ok(transcription.clone())
+    Ok(InsertedTranscription {
+        transcription: transcription.clone(),
+        evicted_ids,
+    })
 }
 
 pub async fn fetch_transcriptions(
@@ -217,7 +335,7 @@ pub async fn fetch_transcriptions(
     let rows = sqlx::query(&format!(
         "SELECT {}
          FROM transcriptions
-         ORDER BY timestamp DESC
+         ORDER BY timestamp DESC, id DESC
          LIMIT ?1 OFFSET ?2",
         transcription_column_list(),
     ))
@@ -356,8 +474,10 @@ pub async fn delete_transcription(pool: SqlitePool, id: &str) -> Result<(), sqlx
 #[cfg(test)]
 mod tests {
     use super::{
-        append_transcription_warnings, delete_transcription, fetch_transcriptions,
-        insert_transcription, update_transcription,
+        append_transcription_warnings, bind_transcription_fields, delete_transcription,
+        enforce_transcription_retention, fetch_transcriptions, insert_transcription,
+        positional_placeholders, transcription_column_list, update_transcription,
+        MAX_RETAINED_TRANSCRIPTIONS,
     };
     use crate::db::daily_activity_queries::fetch_daily_activity;
     use crate::db::user_queries::{fetch_user, upsert_user};
@@ -371,9 +491,10 @@ mod tests {
         let pool = transcription_pool("duration").await;
         let mut row = transcription("duration", "hello world");
         row.recording_duration_ms = Some(12_345);
-        let created = insert_transcription(pool.clone(), &row)
+        let created = insert_transcription(pool.clone(), &row, &[])
             .await
-            .expect("insert");
+            .expect("insert")
+            .transcription;
         assert_eq!(created.recording_duration_ms, Some(12_345));
         row.transcript = "edited text".to_string();
         let updated = update_transcription(pool.clone(), &row)
@@ -547,16 +668,16 @@ mod tests {
             .await
             .expect("seed profile");
 
-        insert_transcription(pool.clone(), &saved)
+        insert_transcription(pool.clone(), &saved, &[])
             .await
             .expect("insert local transcription and meter");
         let mut remote = transcription("remote-copy", "remote words");
         remote.remote_status = Some("received".to_string());
-        insert_transcription(pool.clone(), &remote)
+        insert_transcription(pool.clone(), &remote, &[])
             .await
             .expect("insert remote transcription without metering");
         let failed = transcription("failed-local", "[Transcription Failed]");
-        insert_transcription(pool.clone(), &failed)
+        insert_transcription(pool.clone(), &failed, &[])
             .await
             .expect("insert failed marker without metering");
 
@@ -594,7 +715,7 @@ mod tests {
         let pool = transcription_pool("insert-without-profile").await;
         let transcription = transcription("no-profile", "saved words");
 
-        insert_transcription(pool.clone(), &transcription)
+        insert_transcription(pool.clone(), &transcription, &[])
             .await
             .expect("history must not depend on a profile row");
 
@@ -618,7 +739,7 @@ mod tests {
         saved.warnings = Some(vec!["existing warning".to_string()]);
         saved.remote_status = Some("sent".to_string());
         saved.remote_device_id = Some("receiver-1".to_string());
-        insert_transcription(pool.clone(), &saved)
+        insert_transcription(pool.clone(), &saved, &[])
             .await
             .expect("insert the original row");
 
@@ -668,7 +789,7 @@ mod tests {
             ("wrong-shape", Some(r#"{"warning":"old"}"#)),
             ("wrong-item-type", Some(r#"[1,"old"]"#)),
         ] {
-            insert_transcription(pool.clone(), &transcription(id, "keep me"))
+            insert_transcription(pool.clone(), &transcription(id, "keep me"), &[])
                 .await
                 .expect("insert a row for the JSON case");
             sqlx::query("UPDATE transcriptions SET warnings_json = ?1 WHERE id = ?2")
@@ -701,7 +822,7 @@ mod tests {
         let pool = transcription_pool("append-empty-warnings").await;
         let mut saved = transcription("empty-warning-list", "unchanged");
         saved.warnings = Some(vec!["existing".to_string()]);
-        insert_transcription(pool.clone(), &saved)
+        insert_transcription(pool.clone(), &saved, &[])
             .await
             .expect("insert the row");
 
@@ -1013,5 +1134,282 @@ mod tests {
              different columns, so a write binds a column the schema lacks or \
              drops one it has"
         );
+    }
+
+    /// Write a row without the retention pass, so a test can model a database
+    /// an earlier build left above the limit.
+    async fn seed_row(pool: &SqlitePool, row: &Transcription) {
+        bind_transcription_fields(
+            sqlx::query(&format!(
+                "INSERT INTO transcriptions ({}) VALUES ({})",
+                transcription_column_list(),
+                positional_placeholders(super::TRANSCRIPTION_COLUMNS.len()),
+            )),
+            row,
+        )
+        .execute(pool)
+        .await
+        .expect("seed row");
+    }
+
+    async fn stored_ids(pool: &SqlitePool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM transcriptions ORDER BY timestamp DESC, id DESC")
+            .fetch_all(pool)
+            .await
+            .expect("read stored ids")
+    }
+
+    fn window_size() -> usize {
+        usize::try_from(MAX_RETAINED_TRANSCRIPTIONS).expect("window fits a usize")
+    }
+
+    #[tokio::test]
+    async fn every_insert_keeps_only_the_newest_window_of_rows() {
+        let pool = transcription_pool("retention-window").await;
+        let mut evicted = Vec::new();
+        for index in 0..(window_size() + 5) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000 + index as i64;
+            let inserted = insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert");
+            evicted.extend(inserted.evicted_ids);
+        }
+
+        let stored = stored_ids(&pool).await;
+        assert_eq!(stored.len(), window_size());
+        assert_eq!(
+            evicted,
+            vec![
+                "row-00".to_string(),
+                "row-01".to_string(),
+                "row-02".to_string(),
+                "row-03".to_string(),
+                "row-04".to_string(),
+            ],
+            "the five oldest rows leave in the order the window pushed them out"
+        );
+        assert!(!stored.contains(&"row-00".to_string()));
+        assert!(stored.contains(&format!("row-{:02}", window_size() + 4)));
+    }
+
+    #[tokio::test]
+    async fn a_row_without_audio_still_counts_toward_the_window() {
+        let pool = transcription_pool("retention-no-audio").await;
+        for index in 0..(window_size() + 1) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000 + index as i64;
+            assert!(row.audio.is_none());
+            insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert");
+        }
+
+        let stored = stored_ids(&pool).await;
+        assert_eq!(stored.len(), window_size());
+        assert!(
+            !stored.contains(&"row-00".to_string()),
+            "a row with no snapshot is not exempt from the window"
+        );
+        let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pending_audio_deletions")
+            .fetch_one(&pool)
+            .await
+            .expect("count queued deletions");
+        assert_eq!(queued, 0, "a row with no snapshot queues no file");
+    }
+
+    #[tokio::test]
+    async fn rows_sharing_a_timestamp_leave_the_window_by_id() {
+        let pool = transcription_pool("retention-tie-break").await;
+        for index in 0..(window_size() + 1) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000;
+            seed_row(&pool, &row).await;
+        }
+
+        let evicted = {
+            let mut transaction = pool.begin().await.expect("begin");
+            let evicted = enforce_transcription_retention(&mut transaction, &[])
+                .await
+                .expect("enforce");
+            transaction.commit().await.expect("commit");
+            evicted
+        };
+
+        assert_eq!(
+            evicted,
+            vec!["row-00".to_string()],
+            "the id breaks the tie, so the same row cannot move in and out of the window"
+        );
+        let stored = stored_ids(&pool).await;
+        assert_eq!(stored.len(), window_size());
+        assert!(stored.contains(&"row-20".to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_evicted_row_with_audio_is_queued_for_deletion() {
+        let pool = transcription_pool("retention-queues-audio").await;
+        let mut oldest = transcription("oldest", "one two");
+        oldest.timestamp = 1_700_000_000_000;
+        oldest.audio = Some(crate::domain::TranscriptionAudioSnapshot {
+            file_path: "/audio/oldest.m4a".to_string(),
+            duration_ms: 1_000,
+        });
+        seed_row(&pool, &oldest).await;
+        for index in 0..window_size() {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_001 + index as i64;
+            seed_row(&pool, &row).await;
+        }
+
+        let evicted = {
+            let mut transaction = pool.begin().await.expect("begin");
+            let evicted = enforce_transcription_retention(&mut transaction, &[])
+                .await
+                .expect("enforce");
+            transaction.commit().await.expect("commit");
+            evicted
+        };
+
+        assert_eq!(evicted, vec!["oldest".to_string()]);
+        let queued: Vec<String> = sqlx::query_scalar("SELECT id FROM pending_audio_deletions")
+            .fetch_all(&pool)
+            .await
+            .expect("read queue");
+        assert_eq!(
+            queued,
+            vec!["oldest".to_string()],
+            "the file is queued in the same transaction that removed the row"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_database_from_an_earlier_build_is_trimmed_without_a_new_insert() {
+        let pool = transcription_pool("retention-upgrade").await;
+        for index in 0..(window_size() + 5) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000 + index as i64;
+            seed_row(&pool, &row).await;
+        }
+
+        let evicted = {
+            let mut transaction = pool.begin().await.expect("begin");
+            let evicted = enforce_transcription_retention(&mut transaction, &[])
+                .await
+                .expect("enforce");
+            transaction.commit().await.expect("commit");
+            evicted
+        };
+
+        assert_eq!(evicted.len(), 5, "the five rows past the window are gone");
+        let stored = stored_ids(&pool).await;
+        assert_eq!(stored.len(), window_size());
+        assert!(stored.contains(&format!("row-{:02}", window_size() + 4)));
+    }
+
+    #[tokio::test]
+    async fn a_protected_row_outside_the_window_survives_the_pass() {
+        let pool = transcription_pool("retention-protected").await;
+        for index in 0..(window_size() + 5) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000 + index as i64;
+            seed_row(&pool, &row).await;
+        }
+
+        let protected = vec!["row-00".to_string(), "row-01".to_string()];
+        let evicted = {
+            let mut transaction = pool.begin().await.expect("begin");
+            let evicted = enforce_transcription_retention(&mut transaction, &protected)
+                .await
+                .expect("enforce");
+            transaction.commit().await.expect("commit");
+            evicted
+        };
+
+        assert_eq!(
+            evicted,
+            vec![
+                "row-02".to_string(),
+                "row-03".to_string(),
+                "row-04".to_string(),
+                "row-05".to_string(),
+                "row-06".to_string()
+            ],
+            "the pass deletes the oldest rows it may delete until the count is back"
+        );
+        let stored = stored_ids(&pool).await;
+        assert_eq!(
+            stored.len(),
+            window_size(),
+            "skipping the protected rows still brings the table back to the limit"
+        );
+        assert!(
+            stored.contains(&"row-00".to_string()) && stored.contains(&"row-01".to_string()),
+            "a pending manual delete stays undoable until its timer fires"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_inserted_row_survives_even_with_an_older_timestamp() {
+        let pool = transcription_pool("retention-insert-protected").await;
+        for index in 0..window_size() {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = 1_700_000_000_000 + index as i64;
+            seed_row(&pool, &row).await;
+        }
+
+        let mut backdated = transcription("backdated", "one two");
+        backdated.timestamp = 1_600_000_000_000;
+        let inserted = insert_transcription(pool.clone(), &backdated, &["backdated".to_string()])
+            .await
+            .expect("insert");
+
+        assert_eq!(inserted.evicted_ids, vec!["row-00".to_string()]);
+        let stored = stored_ids(&pool).await;
+        assert_eq!(stored.len(), window_size());
+        assert!(
+            stored.contains(&"backdated".to_string()),
+            "the row the caller just saved is never the row retention deletes"
+        );
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_the_usage_the_evicted_rows_recorded() {
+        let pool = transcription_pool("retention-usage").await;
+        let first_timestamp = 1_700_000_000_000;
+        let local_date = chrono::Local
+            .timestamp_millis_opt(first_timestamp)
+            .single()
+            .expect("valid local timestamp")
+            .format("%Y-%m-%d")
+            .to_string();
+        upsert_user(pool.clone(), &user(&local_date[..7]))
+            .await
+            .expect("seed profile");
+
+        for index in 0..(window_size() + 1) {
+            let mut row = transcription(&format!("row-{index:02}"), "one two");
+            row.timestamp = first_timestamp + index as i64;
+            insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert");
+        }
+
+        assert_eq!(stored_ids(&pool).await.len(), window_size());
+        let words = i64::try_from((window_size() + 1) * 2).expect("word count fits");
+        let activity = fetch_daily_activity(pool.clone(), &local_date, &local_date)
+            .await
+            .expect("read daily activity");
+        assert_eq!(
+            activity.first().map(|row| row.word_count),
+            Some(words),
+            "deleting a row does not undo the usage it recorded"
+        );
+        let profile = fetch_user(pool)
+            .await
+            .expect("read profile")
+            .expect("profile exists");
+        assert_eq!(profile.words_total, words);
+        assert_eq!(profile.words_this_month, words);
     }
 }

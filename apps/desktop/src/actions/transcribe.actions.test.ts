@@ -82,7 +82,12 @@ const {
 } = vi.hoisted(() => ({
   appendTranscriptionWarningsMock: vi.fn(),
   createTranscriptionMock: vi.fn(),
-  purgeStaleAudioMock: vi.fn(() => Promise.resolve([] as string[])),
+  purgeStaleAudioMock: vi.fn(
+    async (): Promise<{ evictedIds: string[]; clearedAudioIds: string[] }> => ({
+      evictedIds: [],
+      clearedAudioIds: [],
+    }),
+  ),
   updateTranscriptionMock: vi.fn(),
 }));
 
@@ -278,8 +283,13 @@ describe("storeTranscription audio retention", () => {
     refreshCurrentUserMock.mockResolvedValue(undefined);
     createTranscriptionMock.mockReset();
     purgeStaleAudioMock.mockReset();
-    purgeStaleAudioMock.mockResolvedValue([]);
-    createTranscriptionMock.mockImplementation((t) => Promise.resolve(t));
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: [],
+      clearedAudioIds: [],
+    });
+    createTranscriptionMock.mockImplementation((t) =>
+      Promise.resolve({ transcription: t, evictedIds: [] }),
+    );
   });
 
   afterEach(() => {
@@ -305,6 +315,7 @@ describe("storeTranscription audio retention", () => {
       expect(createTranscriptionMock).toHaveBeenCalledWith(
         expect.objectContaining({ recordingDurationMs: 10_000 }),
         expect.anything(),
+        expect.any(Array),
       );
       expect(result.wordCount).toBe(2);
     },
@@ -364,12 +375,16 @@ describe("storeTranscription audio retention", () => {
     });
     // Keep housekeeping under test control so its write lease is released after
     // confirming that the stop path does not wait for it.
-    let finishPurge: ((ids: string[]) => void) | undefined;
+    let finishPurge:
+      | ((report: { evictedIds: string[]; clearedAudioIds: string[] }) => void)
+      | undefined;
     purgeStaleAudioMock.mockImplementationOnce(
       () =>
-        new Promise<string[]>((resolve) => {
-          finishPurge = resolve;
-        }),
+        new Promise<{ evictedIds: string[]; clearedAudioIds: string[] }>(
+          (resolve) => {
+            finishPurge = resolve;
+          },
+        ),
     );
     let finishRefresh: (() => void) | undefined;
     refreshCurrentUserMock.mockImplementationOnce(
@@ -389,7 +404,7 @@ describe("storeTranscription audio retention", () => {
     expect(settled).toBe("settled");
     expect(finishPurge).toBeDefined();
     expect(finishRefresh).toBeDefined();
-    finishPurge?.([]);
+    finishPurge?.({ evictedIds: [], clearedAudioIds: [] });
     finishRefresh?.();
 
     // Detached writes must keep their lease until settled, then allow a clear.
@@ -404,12 +419,16 @@ describe("storeTranscription audio retention", () => {
       durationMs: 100,
     });
 
-    let finishPurge: ((ids: string[]) => void) | undefined;
+    let finishPurge:
+      | ((report: { evictedIds: string[]; clearedAudioIds: string[] }) => void)
+      | undefined;
     purgeStaleAudioMock.mockImplementationOnce(
       () =>
-        new Promise<string[]>((resolve) => {
-          finishPurge = resolve;
-        }),
+        new Promise<{ evictedIds: string[]; clearedAudioIds: string[] }>(
+          (resolve) => {
+            finishPurge = resolve;
+          },
+        ),
     );
     await storeTranscription(buildInput());
     expect(finishPurge).toBeDefined();
@@ -427,11 +446,11 @@ describe("storeTranscription audio retention", () => {
       // the detached purge still owns its lease.
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(clearReady).toBe(false);
-      finishPurge?.([]);
+      finishPurge?.({ evictedIds: [], clearedAudioIds: [] });
       await clearing;
       expect(clearReady).toBe(true);
     } finally {
-      finishPurge?.([]);
+      finishPurge?.({ evictedIds: [], clearedAudioIds: [] });
       if (!releaseClear) releaseClear = await clearing;
       releaseClearAfterRemovingMarker(releaseClear);
     }
@@ -601,8 +620,13 @@ describe("storeTranscription empty-audio retention (#418)", () => {
     refreshCurrentUserMock.mockResolvedValue(undefined);
     createTranscriptionMock.mockReset();
     purgeStaleAudioMock.mockReset();
-    purgeStaleAudioMock.mockResolvedValue([]);
-    createTranscriptionMock.mockImplementation((t) => Promise.resolve(t));
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: [],
+      clearedAudioIds: [],
+    });
+    createTranscriptionMock.mockImplementation((t) =>
+      Promise.resolve({ transcription: t, evictedIds: [] }),
+    );
     setPrefs({});
   });
 
@@ -612,7 +636,9 @@ describe("storeTranscription empty-audio retention (#418)", () => {
   });
 
   it("waits for an active text-only save before local data can be cleared", async () => {
-    let finishCreate: ((transcription: unknown) => void) | undefined;
+    let finishCreate:
+      | ((result: { transcription: unknown; evictedIds: string[] }) => void)
+      | undefined;
     createTranscriptionMock.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -645,12 +671,18 @@ describe("storeTranscription empty-audio retention (#418)", () => {
       expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
       expect(clearReady).toBe(false);
 
-      finishCreate?.(createTranscriptionMock.mock.calls[0][0]);
+      finishCreate?.({
+        transcription: createTranscriptionMock.mock.calls[0][0],
+        evictedIds: [],
+      });
       await saving;
       await clearing;
       expect(clearReady).toBe(true);
     } finally {
-      finishCreate?.(createTranscriptionMock.mock.calls[0]?.[0]);
+      finishCreate?.({
+        transcription: createTranscriptionMock.mock.calls[0]?.[0],
+        evictedIds: [],
+      });
       if (!releaseClear) releaseClear = await clearing;
       releaseClearAfterRemovingMarker(releaseClear);
     }
@@ -750,8 +782,13 @@ describe("storeTranscription post-process model persistence", () => {
     refreshCurrentUserMock.mockResolvedValue(undefined);
     createTranscriptionMock.mockReset();
     purgeStaleAudioMock.mockReset();
-    purgeStaleAudioMock.mockResolvedValue([]);
-    createTranscriptionMock.mockImplementation((t) => Promise.resolve(t));
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: [],
+      clearedAudioIds: [],
+    });
+    createTranscriptionMock.mockImplementation((t) =>
+      Promise.resolve({ transcription: t, evictedIds: [] }),
+    );
     setPrefs({});
     invokeMock.mockResolvedValue({
       filePath: "/tmp/audio.wav",
@@ -1155,5 +1192,126 @@ describe("appendTranscriptionWarnings", () => {
     await expect(
       appendTranscriptionWarnings("row-1", ["delivery failed"]),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("storeTranscription history retention", () => {
+  const seedHistory = (ids: readonly string[]) => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    for (const id of ids) {
+      state.transcriptionById[id] = {
+        id,
+        transcript: `words ${id}`,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        createdByUserId: "local-user",
+        isDeleted: false,
+        audio: { filePath: `/audio/${id}.wav`, durationMs: 1_000 },
+      };
+    }
+    state.transcriptions.transcriptionIds = [...ids];
+    state.transcriptions.status = "success";
+    setAppState(state, true);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({
+      filePath: "/tmp/audio.wav",
+      durationMs: 100,
+    });
+    recordUsageWordsMock.mockReset();
+    recordUsageWordsMock.mockResolvedValue(undefined);
+    refreshCurrentUserMock.mockReset();
+    refreshCurrentUserMock.mockResolvedValue(undefined);
+    createTranscriptionMock.mockReset();
+    createTranscriptionMock.mockImplementation((t) =>
+      Promise.resolve({ transcription: t, evictedIds: [] }),
+    );
+    purgeStaleAudioMock.mockReset();
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: [],
+      clearedAudioIds: [],
+    });
+    setPrefs({});
+  });
+
+  afterEach(() => {
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("asks the native pass to keep the rows a delete can still undo", async () => {
+    const { scheduleTranscriptionDelete } =
+      await import("../utils/pending-transcription-delete");
+    seedHistory([]);
+    scheduleTranscriptionDelete(
+      {
+        id: "undoable",
+        transcript: "words undoable",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        createdByUserId: "local-user",
+        isDeleted: false,
+      },
+      5_000,
+    );
+
+    await storeTranscription(buildInput());
+
+    expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
+    expect(createTranscriptionMock.mock.calls[0][2]).toContain("undoable");
+  });
+
+  it("drops the rows the create evicted and keeps the row it saved", async () => {
+    seedHistory(["evicted"]);
+    createTranscriptionMock.mockImplementationOnce((t) =>
+      Promise.resolve({ transcription: t, evictedIds: ["evicted"] }),
+    );
+
+    const result = await storeTranscription(buildInput());
+
+    expect(result.transcription).not.toBeNull();
+    const state = getAppState();
+    expect(state.transcriptionById.evicted).toBeUndefined();
+    expect(state.transcriptions.transcriptionIds).toEqual([
+      result.transcription?.id,
+    ]);
+  });
+
+  it("keeps the mounted list at the window while saves keep arriving", async () => {
+    const ids = Array.from({ length: 20 }, (_, index) => `row-${index}`);
+    seedHistory(ids);
+
+    for (let saved = 0; saved < 7; saved += 1) {
+      const oldest = getAppState().transcriptions.transcriptionIds.at(-1);
+      if (!oldest) throw new Error("seeded history must have an oldest row");
+      createTranscriptionMock.mockImplementationOnce((t) =>
+        Promise.resolve({ transcription: t, evictedIds: [oldest] }),
+      );
+
+      await storeTranscription(buildInput());
+
+      const state = getAppState();
+      expect(state.transcriptions.transcriptionIds).toHaveLength(20);
+      expect(state.transcriptionById[oldest]).toBeUndefined();
+    }
+  });
+
+  it("applies the evictions and cleared audio a sweep reports", async () => {
+    seedHistory(["evicted", "cleared"]);
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: ["evicted"],
+      clearedAudioIds: ["cleared"],
+    });
+
+    await storeTranscription(buildInput());
+
+    await vi.waitFor(() => {
+      const state = getAppState();
+      expect(state.transcriptionById.evicted).toBeUndefined();
+      expect(state.transcriptionById.cleared?.audio).toBeUndefined();
+    });
+    expect(getAppState().transcriptionById.cleared?.transcript).toBe(
+      "words cleared",
+    );
   });
 });
