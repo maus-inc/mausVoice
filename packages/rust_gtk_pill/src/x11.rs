@@ -247,11 +247,11 @@ const MAX_CLIENT_LIST_ENTRIES: c_long = 1024;
 
 /// The window a client asked its manager to decorate, or `None`.
 ///
-/// A client that wants decorations advertises `WM_STATE` on itself and nowhere
-/// else, and every reparenting manager sets it, so a window that carries it is a
-/// client and one that does not is either a frame or a client that asked for no
-/// decorations. Split out as a pure predicate over the atom id the caller
-/// resolved, so the rule is testable without an X server.
+/// A window manager sets `WM_STATE` on each client it manages (ICCCM), and on that
+/// client only, so a window that carries it is a client. One that does not is
+/// either a frame the manager created around a client, or a window it does not
+/// manage. The caller reads the property and passes the answer in, so the rule is
+/// testable without an X server.
 fn is_client_marker(has_wm_state: bool) -> bool {
     has_wm_state
 }
@@ -1121,9 +1121,9 @@ unsafe fn descend_to_client(
 
 /// How far [`descend_to_client`] follows a wrapper chain.
 ///
-/// Two levels past the frame covers the ordinary `frame -> wrapper -> client` shape with
-/// one to spare; beyond that the nesting is not something a manager is expected to
-/// produce, and every extra level is a round trip on the main loop.
+/// Four descents cover the ordinary `frame -> wrapper -> client` shape with room to
+/// spare; beyond that the nesting is not something a manager is expected to produce,
+/// and every extra level is a round trip on the main loop.
 const MAX_NESTED_CLIENT_DEPTH: usize = 4;
 
 /// The top-left corner of `window` in root space, or `None` if it vanished.
@@ -1234,7 +1234,7 @@ struct CandidateQuery {
 }
 
 impl CandidateQuery {
-    /// This root child's cover, or `None` when it is not the boundary at `point`.
+    /// This root child's cover, or `None` when it is not a boundary touching the probe.
     fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
         if frame == self.own_frame {
             return None;
@@ -1475,7 +1475,6 @@ pub(crate) fn move_toplevel(window: &gtk::Window, x: c_int, y: c_int) {
     }
 }
 
-/// Persists the X11 drop position derived from the live pointer.
 /// Account for a frame that is inside a drag or its settle.
 ///
 /// A drag that is starting has already called `SaveGuard::drag_started`, which
@@ -1541,6 +1540,7 @@ fn settle_unrecorded_drop(
     }
 }
 
+/// Persists the X11 drop position derived from the live pointer.
 ///
 /// Only the slow timer calls this now, as a net for drags that ended without
 /// a settle (for example, when no connected monitor could be resolved to arm
@@ -1606,8 +1606,9 @@ pub(crate) fn persist_drop_position(
 }
 
 /// Persists an explicit window position as the X11 drop point (the frame tick
-/// calls this when a release settle finishes) and marks the release consumed
-/// so the slow timer cannot overwrite it with a later cursor poll.
+/// calls this when a release settle finishes). Once the save guard allows the write,
+/// the release is marked consumed so the slow timer cannot overwrite it with a later
+/// cursor poll. A refused write keeps the drop owed and the retry armed instead.
 pub(crate) fn persist_window_position(window: &gtk::Window, state: &PillState, x: f64, y: f64) {
     let now = crate::pill::drag_clock_now();
     // The release is recorded here, once per gesture. Retries must not come
@@ -3332,11 +3333,22 @@ mod cover_verdict_tests {
         }
     }
 
+    /// The X11 root-window fixtures share one display, and a window one of them maps is
+    /// visible to a root walk in the other: the frame the frame-extents fixture leaves at
+    /// (100, 100) covers the probe the window-type fixture asks about, and the two raced
+    /// under the default parallel test runner. Each fixture holds this across its child
+    /// process, so they run one at a time.
+    fn x11_root_fixture_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Exercise the real Xlib property and candidate walk in an isolated GTK
     /// process so this fixture cannot initialise GTK on the suite's owner thread.
     #[test]
     fn x11_frame_extents_reach_the_titlebar_in_a_reparented_tree() {
         const CHILD: &str = "MAUS_FRAME_EXTENTS_TEST_CHILD";
+        let _root = x11_root_fixture_lock();
         if std::env::var_os(CHILD).is_none() {
             if std::env::var_os("DISPLAY").is_none() {
                 eprintln!("skipped X11 frame-extents integration: DISPLAY is not set");
@@ -3457,6 +3469,7 @@ mod cover_verdict_tests {
     #[test]
     fn x11_window_classes_and_desktop_types_survive_the_root_walk() {
         const CHILD: &str = "MAUS_X11_WINDOW_TYPES_TEST_CHILD";
+        let _root = x11_root_fixture_lock();
         if std::env::var_os(CHILD).is_none() {
             if std::env::var_os("DISPLAY").is_none() {
                 eprintln!("skipped X11 window-type integration: DISPLAY is not set");
