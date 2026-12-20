@@ -224,6 +224,33 @@ runs.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
+### G39 (open). A local WebDriver run needs a display and a hermetic link
+
+Measured in this Arena agent sandbox on 2026-12-20. The host carries no `Xvfb` and no
+`xvfb-run` (`command -v Xvfb` returns nothing), and the sysroot carries both, so the display
+has to come from the payload. Three things stop the suite, in this order.
+
+1. `Xvfb` from the sysroot aborts on `libaudit.so.1` and `libcap-ng.so.0`, which the payload
+   does not carry, and on `libunwind.so.8`, which it carries in the sysroot but not on the
+   loader path the bundled runtime uses. With `libaudit1` 3.0.9-1 and `libcap-ng0` 0.8.3-1+b3
+   from bookworm extracted beside the bundled loader, and the sysroot lib directory added to
+   that one process's library path, `Xvfb :99` starts and creates the socket.
+2. The desktop debug binary does not resolve its libraries. `/tmp/target/debug/mausVoice`
+   exits 127 with `libxdo.so.3: cannot open shared object file`, because the build links the
+   GTK and WebKit libraries from the sysroot and records no rpath.
+3. The same binary cannot run on the bundled runtime either, because it requires
+   `GLIBC_2.39` and the bundled Debian 12 runtime provides 2.36. The link resolved `-lc`
+   from the host while the GTK libraries came from the sysroot, so the binary mixes two
+   glibc generations.
+
+The next delivery carries `libaudit1` and `libcap-ng0` in `runtime-libs/lib/x86_64-linux-gnu`,
+and the build needs one hermetic link: either `-C link-arg=-Wl,-rpath,<sysroot lib dir>` with
+every C dependency compiled through `--sysroot` so no 2.39 symbol is referenced, or a build
+that links `-lc` from the sysroot and runs under `runtime-libs/bin/run-with-runtime`. Until
+then a local `test:webdriver` run is not possible in this sandbox, and `ts-unit-tests` covers
+the configuration load path. Report `G39` for a local WebDriver run and name which of the
+three steps failed.
+
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.
