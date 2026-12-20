@@ -4756,7 +4756,8 @@ describe("native gesture adapter contracts", () => {
     ]) {
       const notifier = codeOf(name, "pub fn notify_pill_boundary_deformation(");
       assert.match(notifier, /-> Result<\(\), String>/);
-      // Replay shape: a running pill receives the send; with no pill the change\n      // is remembered and reports success, so `None` is Ok(()) by design.
+      // Replay shape: a running pill receives the send; with no pill the change is
+      // remembered and reports success, so `None` is Ok(()) by design.
       assert.match(notifier, /\.try_state::[\s\S]*?Some\(pill\) => pill\.send/);
       assert.match(notifier, /None => Ok\(\(\)\)/);
       assert.match(notifier, message);
@@ -4782,7 +4783,8 @@ describe("native gesture adapter contracts", () => {
     ]) {
       const notifier = codeOf(name, marker);
       assert.match(notifier, /-> Result<\(\), String>/);
-      // Replay shape: a running pill receives the send; with no pill the change\n      // is remembered and reports success, so `None` is Ok(()) by design.
+      // Replay shape: a running pill receives the send; with no pill the change is
+      // remembered and reports success, so `None` is Ok(()) by design.
       assert.match(notifier, /\.try_state::[\s\S]*?Some\(pill\) => pill\.send/);
       assert.match(notifier, /None => Ok\(\(\)\)/);
       assert.match(notifier, send);
