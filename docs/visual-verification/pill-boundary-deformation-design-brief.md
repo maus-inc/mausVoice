@@ -1,10 +1,28 @@
 # Design brief: the pill boundary deformation control
 
 Status: this brief was written before the code changes. The section "What is wrong
-today" records the page as it was measured then. The label has since changed to
-"Give way at window edges" (`apps/desktop/src/i18n/locales/en.json`), which is not the
-wording instruction 1 recommends. Instructions 1 to 7 are not verified as complete
-here. Each needs its own screenshot or check before the PR can claim it.
+today" records the page as it was measured then.
+
+Per-instruction status at the head of this PR:
+
+- 1 (copy): partly done. The label is "Give way at window edges"
+  (`apps/desktop/src/i18n/locales/en.json`), not the wording this brief recommends.
+  The helper text is 81 characters, under the 90 target. The failure toast was
+  reworded to name the window edge setting. Not checked on screen.
+- 2 (glyph): done. `FoldHorizontal` is used once in the settings folder, on this row.
+  It is not one of the glyphs this brief named, so the choice is recorded here.
+- 3 (placement): not done. The row keeps its original position in the card.
+- 4 (state picture): present as `PillEdgePicture`. Not verified against the
+  32px row height or on screen in both schemes.
+- 5 (the card's other four rows): not done.
+- 6 (states, focus, contrast): not verified. Focus was checked on the settings row
+  in the preview (see the pull request evidence). The contrast ratios were not computed.
+- 7 (proof): not done. No still is committed for the Appearance page.
+
+Scope decision: issue #428's acceptance criteria cover the pill behaviour and do not
+include the settings card rework, and the issue asks for a focused change. Instructions
+3, 5, 6 and 7 are therefore outside this pull request. They would need their own issue
+or a follow-up branch. This pull request does not claim them.
 
 Instructions for reworking every UI surface this PR touches. Written before the
 code changes. Each instruction names the rule it satisfies so a reviewer can
