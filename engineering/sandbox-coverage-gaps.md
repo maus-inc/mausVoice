@@ -224,24 +224,34 @@ runs.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
-### G39 (open). A local WebDriver run needs a display and a hermetic link
+### G39 (open). A local WebDriver run needs a display, the X keyboard overlay and a library path
 
 Measured in this Arena agent sandbox on 2026-12-20. The host carries no `Xvfb` and no
 `xvfb-run` (`command -v Xvfb` returns nothing), and the sysroot carries both, so the display
-has to come from the payload. Three things stop the suite, in this order.
+has to come from the payload. Four things stop the suite, in this order.
 
 1. `Xvfb` from the sysroot aborts on `libaudit.so.1` and `libcap-ng.so.0`, which the payload
    does not carry, and on `libunwind.so.8`, which it carries in the sysroot but not on the
-   loader path the bundled runtime uses. With `libaudit1` 3.0.9-1 and `libcap-ng0` 0.8.3-1+b3
-   from bookworm extracted beside the bundled loader, and the sysroot lib directory added to
-   that one process's library path, `Xvfb :99` starts and creates the socket.
+   loader path the bundled runtime uses. It also needs the keyboard overlay, because it runs
+   `/usr/bin/xkbcomp` by absolute path and reads `/usr/share/X11/xkb`. In the run recorded
+   here the two Debian packages were extracted beside the bundled loader, the sysroot lib
+   directory was added to that one process's library path, and `/usr/bin/xkbcomp` was linked
+   to the sysroot copy. With those three in place `Xvfb :99` starts and creates the socket.
+   Without the overlay, GTK clients fail to activate the virtual core keyboard, so the
+   overlay belongs to this step and is not a separate one.
 2. The desktop debug binary does not resolve its libraries. `/tmp/target/debug/mausVoice`
    exits 127 with `libxdo.so.3: cannot open shared object file`, because the build links the
-   GTK and WebKit libraries from the sysroot and records no rpath.
-3. The same binary cannot run on the bundled runtime either, because it requires
-   `GLIBC_2.39` and the bundled Debian 12 runtime provides 2.36. The link resolved `-lc`
-   from the host while the GTK libraries came from the sysroot, so the binary mixes two
-   glibc generations.
+   GTK and WebKit libraries from the sysroot and records no run path.
+3. The binary requires `GLIBC_2.39`, which the bundled Debian 12 runtime does not provide.
+   The floor is not a link accident. The vendored Rust `std` carries weak references to
+   `pidfd_spawnp` and `pidfd_getpid` at `GLIBC_2.39`, and `reports/sandbox-limitation-audit.md`
+   records that a `--sysroot` relink produced the same floor. No relink removes it, so the
+   app must run on the host glibc and only its non-glibc libraries may come from the sysroot.
+4. The run path has to reach transitive dependencies. `-Wl,-rpath` writes `DT_RUNPATH`, and
+   `ld.so(8)` states that those directories "are searched only to find those objects required
+   by DT_NEEDED (direct dependencies) entries and do not apply to those objects' children",
+   unlike `DT_RPATH`, which applies to every child in the dependency tree. So the transitive
+   `libwebpmux.so.3` lookup still fails with a plain rpath.
 
 The next delivery carries two Debian 12 packages in `runtime-libs/lib/x86_64-linux-gnu`, so
 the bundled loader finds them for `Xvfb` and every other sysroot binary that links audit:
@@ -255,20 +265,21 @@ http://deb.debian.org/debian/pool/main/libc/libcap-ng/libcap-ng0_0.8.3-1+b3_amd6
   lib/x86_64-linux-gnu/libcap-ng.so.0 -> libcap-ng.so.0.0.0
 ```
 
-`Xvfb` also needs `libunwind.so.8`, which the payload already carries in the sysroot, so a
-launcher for it puts the sysroot lib directory on that one process's library path and runs
-the server through `runtime-libs/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`.
+The app side needs one directory of symlinks to the sysroot libraries that are not the glibc
+family, meaning no `libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`,
+`libresolv.so.2`, `libutil.so.1` or `ld-linux-x86-64.so.2`, because the host glibc 2.39 is
+what satisfies step 3. That directory then goes either on `LD_LIBRARY_PATH` for the app
+process, which `ld.so(8)` searches at step 2 for every child, or into the link as
+`-Wl,--disable-new-dtags,-rpath,<dir>` so the entry is `DT_RPATH` and applies to the whole
+tree. `cargo rustc --bin mausVoice -- -C "link-arg=..."` applies the flag to the final crate
+alone and relinks in about a minute, because the dependency fingerprints do not change.
 
-The app side needs a run path, and the run path has to be a directory that does not carry
-`libc.so.6`. `cargo rustc --bin mausVoice -- -C "link-arg=-Wl,-rpath,<dir>"` relinks only the
-binary in about a minute, and a directory of symlinks to every sysroot library except the
-glibc family is enough for the loader to resolve `libxdo`, `libwebpmux` and the rest. A plain
-`-Wl,-rpath` writes `DT_RUNPATH`, which the loader applies only to the binary's direct
-dependencies, so the transitive `libwebpmux.so.3` still fails. Pointing the run path at the
-whole sysroot directory instead would shadow the host libc and break the 2.39 requirement.
-Until this lands, a local `test:webdriver` run is not possible in this sandbox, and
-`ts-unit-tests` covers the configuration load path. Report `G39` for a local WebDriver run
-and name which of the three steps failed.
+Steps 1 and 3 are measured here. Step 4 is read from `ld.so(8)`. The combined recipe is a
+hypothesis this sandbox cannot settle, because the payload and the binary were lost to a
+restart before it could run, and what would settle it is one launch of the app under `Xvfb`
+with that directory in place. Until then a local `test:webdriver` run is not possible here,
+and `ts-unit-tests` covers the configuration load path. Report `G39` for a local WebDriver
+run and name which step failed.
 
 ## Accepted environment limits
 
