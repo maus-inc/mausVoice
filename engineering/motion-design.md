@@ -146,7 +146,7 @@ maps and `drag.rs` holds one spring.
 `drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
 where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
 unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
-puts the window 6.2px out for a press starting at the resting line. A press that
+puts the window about 6.2px from the edge for a press starting at the resting line (`12 - 6 * tanh(12 / 6)`, the rubber band of `drag_side` at the boundary). A press that
 begins inside this band anchors its own position-only map to the displayed origin:
 movement away follows the grab offset, and movement toward the edge approaches the
 same floor. This prevents a jump when a new press interrupts release settling.
