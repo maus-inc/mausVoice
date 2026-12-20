@@ -11874,6 +11874,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Protection changes which row leaves, never whether the table settles.
+    /// The pass removes its full excess by reaching further down the list, so a
+    /// pending undo cannot hold the database over the window, and the pending
+    /// row's own delete is what finally takes it out.
+    #[tokio::test]
+    async fn protecting_a_row_shifts_which_row_leaves_and_never_holds_the_table_over_the_window() {
+        let pool = stranded_test_pool().await;
+        let ids = filler_ids(RETENTION_WINDOW + 2);
+        seed_rows(&pool, &ids).await;
+        // The oldest row, which is the first one the pass would take.
+        let protected = ids[RETENTION_WINDOW + 1].clone();
+
+        let evicted =
+            evict_transcriptions_beyond_retention(&pool, std::slice::from_ref(&protected))
+                .await
+                .expect("the retention pass must succeed");
+
+        assert_eq!(
+            evicted,
+            vec![
+                ids[RETENTION_WINDOW].clone(),
+                ids[RETENTION_WINDOW - 1].clone()
+            ],
+            "the pass skips the protected row and takes the next two oldest instead"
+        );
+        let retained = retained_ids(&pool).await;
+        assert_eq!(
+            retained.len(),
+            RETENTION_WINDOW,
+            "a protected row cannot leave the table over the window"
+        );
+        assert!(
+            retained.contains(&protected),
+            "the row the user can still undo must survive the pass"
+        );
+
+        delete_transcription_recording_stranded_audio(&pool, &protected, &[])
+            .await
+            .expect("the manual delete must commit");
+        assert!(
+            !retained_ids(&pool).await.contains(&protected),
+            "the commit of the pending delete is what finally removes the row"
+        );
+    }
+
+    /// An installation that predates the limit can hold a deep backlog, not the
+    /// single row the other tests model. One sweep must bring it down to the
+    /// window with every evicted snapshot removed, and the next launch must find
+    /// the trimmed database rather than the backlog.
+    #[tokio::test]
+    async fn a_backlogged_profile_drops_to_the_window_and_stays_trimmed_after_a_restart() {
+        let root = lifecycle_test_root("retention-backlog");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let database = root.join("backlog.db");
+        let pool = file_test_pool(&database).await;
+
+        let backlog = 15;
+        let ids = filler_ids(RETENTION_WINDOW + backlog);
+        seed_rows(&pool, &ids).await;
+        for id in &ids {
+            std::fs::write(audio_dir.join(format!("{id}.wav")), b"backlog bytes")
+                .expect("managed fixture must be writable");
+        }
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("the sweep must succeed");
+
+        // `filler_ids` is newest first, so the backlog is the tail of the slice
+        // and the survivors are its head.
+        let oldest_first: Vec<String> = ids[RETENTION_WINDOW..].iter().rev().cloned().collect();
+        let survivors: Vec<String> = ids[..RETENTION_WINDOW].to_vec();
+        assert_eq!(
+            report.evicted_ids, oldest_first,
+            "a backlog leaves oldest first, so the surviving window is the newest rows"
+        );
+        assert_eq!(retained_ids(&pool).await, survivors);
+        for id in &oldest_first {
+            assert!(
+                !audio_dir.join(format!("{id}.wav")).exists(),
+                "an evicted row in a backlog must take its snapshot with it"
+            );
+        }
+        assert!(
+            pending_rows(&pool).await.is_empty(),
+            "snapshots that were removed leave no retry records"
+        );
+        pool.close().await;
+
+        let reopened = file_test_pool(&database).await;
+        assert_eq!(
+            retained_ids(&reopened).await,
+            survivors,
+            "a restart must not restore a row the sweep deleted"
+        );
+        assert!(
+            pending_rows(&reopened).await.is_empty(),
+            "a restart must not resurrect a settled queue entry"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A snapshot the sweep cannot remove must not hold its row in History, and
     /// must not be abandoned on disk either. The row goes, the file stays
     /// reachable through the queue, and the next sweep that can delete it does.
@@ -12732,32 +12838,47 @@ mod tests {
             .expect("the transcription table must be readable")
     }
 
-    /// In-memory pool with the two tables these tests need, at the shapes the
-    /// production code queries them with.
-    async fn stranded_test_pool() -> sqlx::SqlitePool {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:")
-            .await
-            .expect("in-memory pool must open");
+    /// The two tables these tests need, at the shapes the production code
+    /// queries them with.
+    async fn create_fixture_tables(pool: &sqlx::SqlitePool) {
         sqlx::query(
-            "CREATE TABLE transcriptions (
+            "CREATE TABLE IF NOT EXISTS transcriptions (
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
                 timestamp INTEGER NOT NULL DEFAULT 0
             )",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("fixture table must be creatable");
         sqlx::query(
-            "CREATE TABLE pending_audio_deletions (
+            "CREATE TABLE IF NOT EXISTS pending_audio_deletions (
                 id TEXT PRIMARY KEY NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0
             )",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("fixture table must be creatable");
+    }
+
+    /// In-memory pool with the fixture tables.
+    async fn stranded_test_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory pool must open");
+        create_fixture_tables(&pool).await;
+        pool
+    }
+
+    /// File-backed pool with the fixture tables, so a test can close it and open
+    /// the same database again the way the next launch would.
+    async fn file_test_pool(path: &std::path::Path) -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
+            .await
+            .expect("file-backed pool must open");
+        create_fixture_tables(&pool).await;
         pool
     }
 
