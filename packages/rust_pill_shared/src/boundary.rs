@@ -854,20 +854,6 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
     (depth, if depth > 0.0 { side } else { 0 })
 }
 
-/// How much the window under the pill is shaping it this frame.
-///
-/// `pill` is the painted pill rectangle, not the transparent host window it is rendered
-/// inside; the host is several times the pill's size, so passing it would have the pill
-/// "cross" every edge long before it visibly reached one. `window` is the frontmost
-/// application window in the same space, or `None` when the platform cannot supply one.
-/// `monitor` is only used to reject a snapshot that is not self-consistent, because a
-/// window rectangle from a different space would otherwise read as a boundary somewhere
-/// on the desk.
-///
-/// This answers geometry only and takes no reduced-motion flag: the depths are needed by
-/// anyone drawing the shape directly. What the preference removes is the elastic part,
-/// and that lives in [`boundary_influence`], which picks [`WindowContact::calm`] over
-/// [`WindowContact::influence`].
 /// The rectangle a native picker should ask about, given the painted pill.
 ///
 /// The pickers used to be handed the pill's centre point, which can only ever return a
@@ -905,6 +891,20 @@ pub fn window_probe(pill: MonitorRect) -> (f64, f64, f64, f64) {
     )
 }
 
+/// How much the window under the pill is shaping it this frame.
+///
+/// `pill` is the painted pill rectangle, not the transparent host window it is rendered
+/// inside; the host is several times the pill's size, so passing it would have the pill
+/// "cross" every edge long before it visibly reached one. `window` is the frontmost
+/// application window in the same space, or `None` when the platform cannot supply one.
+/// `monitor` is only used to reject a snapshot that is not self-consistent, because a
+/// window rectangle from a different space would otherwise read as a boundary somewhere
+/// on the desk.
+///
+/// This answers geometry only and takes no reduced-motion flag: the depths are needed by
+/// anyone drawing the shape directly. What the preference removes is the elastic part,
+/// and that lives in [`boundary_influence`], which picks [`WindowContact::calm`] over
+/// [`WindowContact::influence`].
 pub fn window_contact(
     pill: MonitorRect,
     window: Option<WindowCover>,
@@ -2887,8 +2887,9 @@ impl PillTransform {
     /// Separate from [`pill_transform`] because lean comes from the renderer's own
     /// motion measurement while the transform comes from the window query: folding the
     /// two together would make the query's freshness decide whether the pill leans.
-    /// Values outside `-1..1` and non-finite values are dropped rather than clamped,
-    /// since a lean of several times unity is a broken number, not a fast move.
+    /// Finite values clamp to `-1..1` and non-finite values become zero, so the lean a
+    /// transform carries is always a unit quantity. The rig already bounds its lean to
+    /// that range, so the clamp only matters for a caller that passes something else.
     pub fn with_lean(self, lean_x: f64, lean_y: f64) -> Self {
         let clean = |v: f64| {
             if v.is_finite() {
