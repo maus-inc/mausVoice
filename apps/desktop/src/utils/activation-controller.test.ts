@@ -155,4 +155,14 @@ describe("ActivationController async transitions", () => {
     await flushMicrotasks();
     expect(controller.isStopping).toBe(false);
   });
+
+  it("hands the start generation to the activate callback", async () => {
+    const activate = vi.fn();
+    const controller = new ActivationController(activate, vi.fn());
+
+    const generation = controller.toggle();
+    await flushMicrotasks();
+
+    expect(activate).toHaveBeenCalledWith(generation);
+  });
 });

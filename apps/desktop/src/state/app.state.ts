@@ -49,6 +49,10 @@ import {
   type VoiceActivationRuntimeState,
 } from "./voice-activation.state";
 import {
+  INITIAL_VOICE_SAMPLE_DELETE_STATE,
+  type VoiceSampleDeleteState,
+} from "./voice-sample-delete.state";
+import {
   INITIAL_VOQUILL_MIGRATION_STATE,
   type VoquillMigrationState,
 } from "./voquill-migration.state";
@@ -107,7 +111,7 @@ export type RecordingMode = "dictate" | "agent";
 
 export type AssistantInputMode = "voice" | "type";
 
-export type AppState = {
+export type AppState = VoiceSampleDeleteState & {
   initialized: boolean;
   auth: Nullable<AuthUser>;
   authSessionNonce: number;
@@ -216,6 +220,7 @@ export type AppState = {
 };
 
 export const INITIAL_APP_STATE: AppState = {
+  ...INITIAL_VOICE_SAMPLE_DELETE_STATE,
   userPrefs: null,
   isRecordingHotkey: false,
   activeRecordingMode: null,

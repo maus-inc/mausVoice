@@ -314,7 +314,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await shortcut.start();
+    await shortcut.start(1);
     operation = 2;
     await shortcut.stop();
     expect(stop).not.toHaveBeenCalled();
@@ -337,7 +337,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       () => Promise.resolve(),
     );
-    const pending = shortcut.start();
+    const pending = shortcut.start(1);
     operation += 1; // an abort invalidates the start while the reveal waits
     releaseReveal();
     await pending;
@@ -352,7 +352,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await ignored.start();
+    await ignored.start(1);
     await ignored.stop();
     const old = bindRecordingActivation(
       (claim) => {
@@ -362,7 +362,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await old.start();
+    await old.start(1);
     operation += 1;
     await old.stop();
     expect(stop).not.toHaveBeenCalled();

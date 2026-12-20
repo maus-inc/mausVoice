@@ -327,6 +327,8 @@ type VoiceTakeRefs = {
    * capture removed the phrase from the audio a local transcript reads.
    */
   stopSealed: { current: boolean };
+  /** The controller generation the current wake belongs to. */
+  generation: { current: number };
 };
 
 /**
@@ -347,6 +349,21 @@ export const consumeVoiceTake = (
   refs.keepFromSample.current = null;
   cue.current = null;
   return take;
+};
+
+/**
+ * Clears and declines a wake only while the attempt that set the refs still
+ * owns them. A newer wake that landed during a cancelled attempt's reveal owns
+ * its own boundary and worker wake, so the cancelled attempt leaves both alone.
+ */
+export const releaseCancelledWake = (
+  refs: Pick<VoiceTakeRefs, "generation" | "origin" | "keepFromSample">,
+  cue: { current: ActivationCue | null },
+  generation: number,
+  decline: () => void,
+): void => {
+  if (refs.generation.current !== generation) return;
+  if (consumeVoiceTake(refs, cue).activated) decline();
 };
 
 type VoiceActivationPayload = {
@@ -425,7 +442,7 @@ const beginVoiceTake = (
   voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
   // Mark the take as voice-activated so phrase trimming applies only to it.
   voiceRefs.origin.current = true;
-  controller.toggle();
+  voiceRefs.generation.current = controller.toggle();
 };
 
 export const endVoiceTake = (
@@ -2117,6 +2134,7 @@ export const DictationSideEffects = () => {
   const takeActivationPhrasesRef = useRef<VoiceActivationPhrases | null>(null);
   const takeNativeTrimmedWakeRef = useRef(false);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
+  const voiceTakeGenerationRef = useRef(0);
   const voiceStopCommandRef = useRef(false);
   const voiceStopSealedRef = useRef(false);
   const voiceTakeRefs = useMemo(
@@ -2126,6 +2144,7 @@ export const DictationSideEffects = () => {
       keepFromSample: voiceKeepFromSampleRef,
       stopCommand: voiceStopCommandRef,
       stopSealed: voiceStopSealedRef,
+      generation: voiceTakeGenerationRef,
     }),
     [],
   );
@@ -2136,7 +2155,7 @@ export const DictationSideEffects = () => {
 
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
-      async (claim, isStillWanted) => {
+      async (claim, isStillWanted, generation) => {
         // The visual feedback preference belongs to a voice-activated start.
         // A manual hotkey always reveals the pill, as it did before voice
         // activation existed.
@@ -2147,14 +2166,14 @@ export const DictationSideEffects = () => {
         }
         if (!isStillWanted()) {
           // The reveal was cancelled, so `startDictationRecording` never ran and
-          // its consume never cleared what this wake set. Clear it here and
-          // decline the wake the worker still holds, or the next manual
-          // dictation inherits this wake's boundary and trimming.
-          if (
-            consumeVoiceTake(voiceTakeRefs, voiceActivationCueRef).activated
-          ) {
-            declineWake();
-          }
+          // its consume never cleared what this wake set. Release only this
+          // attempt's wake: a newer one may own the refs and the worker wake now.
+          releaseCancelledWake(
+            voiceTakeRefs,
+            voiceActivationCueRef,
+            generation,
+            declineWake,
+          );
           return;
         }
         await startDictationRecording(claim);

@@ -1,4 +1,9 @@
 import { getVoiceActivationRepo } from "../repos";
+import { getAppState, produceAppState } from "../store";
+import type {
+  PendingVoiceSampleDelete,
+  PendingVoiceSampleDeleteEntry,
+} from "../state/voice-sample-delete.state";
 import { getLogger } from "./log.utils";
 import type { VoiceActivationSample } from "./voice-activation.utils";
 
@@ -9,17 +14,16 @@ import type { VoiceActivationSample } from "./voice-activation.utils";
  */
 export const VOICE_SAMPLE_UNDO_MS = 5_000;
 
-export type PendingVoiceSampleDelete = {
-  sample: VoiceActivationSample;
-  /** Position in the saved list, so Undo restores the original order. */
-  index: number;
-};
+export type { PendingVoiceSampleDelete } from "../state/voice-sample-delete.state";
 
-type Pending = PendingVoiceSampleDelete & {
-  timer: ReturnType<typeof setTimeout>;
-};
+const pendingEntries = (): Record<string, PendingVoiceSampleDeleteEntry> =>
+  getAppState().pendingVoiceSampleDeletes;
 
-const pending = new Map<string, Pending>();
+const removeEntry = (id: string): void => {
+  produceAppState((draft) => {
+    delete draft.pendingVoiceSampleDeletes[id];
+  });
+};
 
 const deleteFile = (sample: VoiceActivationSample): void => {
   void getVoiceActivationRepo()
@@ -34,25 +38,30 @@ const deleteFile = (sample: VoiceActivationSample): void => {
 /** Deletes every pending file now. A closed window cannot wait for its timers,
  *  so the audio is removed on the way out instead of outliving its descriptor. */
 const flush = (): void => {
-  for (const id of Array.from(pending.keys())) {
-    const entry = pending.get(id);
-    if (!entry) continue;
-    clearTimeout(entry.timer);
-    pending.delete(id);
-    deleteFile(entry.sample);
-  }
+  const entries = Object.values(pendingEntries());
+  for (const entry of entries) clearTimeout(entry.timer);
+  produceAppState((draft) => {
+    draft.pendingVoiceSampleDeletes = {};
+  });
+  for (const entry of entries) deleteFile(entry.sample);
   detachFlush();
 };
 
 const detachFlush = (): void => {
-  if (pending.size > 0 || typeof window === "undefined") return;
+  if (
+    Object.keys(pendingEntries()).length > 0 ||
+    typeof window === "undefined"
+  ) {
+    return;
+  }
   window.removeEventListener("pagehide", flush);
 };
 
 const commit = (id: string): void => {
-  const entry = pending.get(id);
+  const entry = pendingEntries()[id];
   if (!entry) return;
-  pending.delete(id);
+  clearTimeout(entry.timer);
+  removeEntry(id);
   deleteFile(entry.sample);
   detachFlush();
 };
@@ -69,12 +78,11 @@ export const scheduleVoiceSampleDelete = ({
   sample,
   index,
 }: PendingVoiceSampleDelete): void => {
-  const existing = pending.get(sample.id);
+  const existing = pendingEntries()[sample.id];
   if (existing) clearTimeout(existing.timer);
-  pending.set(sample.id, {
-    sample,
-    index,
-    timer: setTimeout(() => commit(sample.id), VOICE_SAMPLE_UNDO_MS),
+  const timer = setTimeout(() => commit(sample.id), VOICE_SAMPLE_UNDO_MS);
+  produceAppState((draft) => {
+    draft.pendingVoiceSampleDeletes[sample.id] = { sample, index, timer };
   });
   attachFlush();
 };
@@ -83,17 +91,20 @@ export const scheduleVoiceSampleDelete = ({
 export const cancelVoiceSampleDelete = (
   id: string,
 ): PendingVoiceSampleDelete | null => {
-  const entry = pending.get(id);
+  const entry = pendingEntries()[id];
   if (!entry) return null;
   clearTimeout(entry.timer);
-  pending.delete(id);
+  removeEntry(id);
   detachFlush();
   return { sample: entry.sample, index: entry.index };
 };
 
 /** Test seam: drops every timer and pending entry without touching the disk. */
 export const resetPendingVoiceSampleDeletes = (): void => {
-  for (const entry of pending.values()) clearTimeout(entry.timer);
-  pending.clear();
+  for (const entry of Object.values(pendingEntries()))
+    clearTimeout(entry.timer);
+  produceAppState((draft) => {
+    draft.pendingVoiceSampleDeletes = {};
+  });
   detachFlush();
 };

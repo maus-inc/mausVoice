@@ -53,6 +53,7 @@ import {
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
+  releaseCancelledWake,
   releaseWakeOnAbort,
   runCurrentRecordingControl,
   surfacePersistedReviewInHistory,
@@ -1636,6 +1637,40 @@ describe("consumeVoiceTake", () => {
   });
 });
 
+describe("releaseCancelledWake", () => {
+  const refsFor = (generation: number) => ({
+    generation: { current: generation },
+    origin: { current: true },
+    keepFromSample: { current: 4_800 },
+  });
+
+  it("clears and declines the attempt that set the refs", () => {
+    const refs = refsFor(3);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(false);
+    expect(refs.keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+    expect(decline).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a newer wake's refs and worker wake alone", () => {
+    const refs = refsFor(4);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(true);
+    expect(refs.keepFromSample.current).toBe(4_800);
+    expect(cue.current).toBe("start");
+    expect(decline).not.toHaveBeenCalled();
+  });
+});
+
 describe("releaseWakeOnAbort", () => {
   it("declines the wake and clears the ref when the take owns it", () => {
     const take = { current: true };
@@ -1664,6 +1699,7 @@ describe("endVoiceTake", () => {
       keepFromSample: { current: null },
       stopCommand: { current: false },
       stopSealed: { current: false },
+      generation: { current: 0 },
     },
   });
   const noController = { current: null };

@@ -108,6 +108,14 @@ const setPrefs = (prefs: Record<string, unknown> | null): void => {
 const userPrefs = (): Record<string, unknown> =>
   (getAppState().userPrefs ?? {}) as Record<string, unknown>;
 
+const applyPrefsUpdate = (
+  update: (prefs: Record<string, unknown>) => void | false,
+): void => {
+  const next = { ...userPrefs() };
+  if (update(next as never) === false) return;
+  setPrefs(next);
+};
+
 beforeEach(() => {
   setPrefs(null);
   setAppState({
@@ -239,7 +247,7 @@ describe("restoreVoiceActivation", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     expect(mocks.releaseLease).not.toHaveBeenCalled();
-    prefs.voiceActivationEnabled = false;
+    setPrefs({ ...prefs, voiceActivationEnabled: false });
     releaseStart();
     await restoring;
 
@@ -407,7 +415,7 @@ const sampleRecord = (id: string, createdAt: number) => ({
 
 const persistPreferences = () => {
   vi.mocked(updateUserPreferences).mockImplementation((update) => {
-    update(userPrefs() as never);
+    applyPrefsUpdate(update as never);
     return Promise.resolve();
   });
 };
@@ -545,7 +553,7 @@ describe("voice activation samples", () => {
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
@@ -578,7 +586,7 @@ describe("voice activation samples", () => {
       ]),
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
 
@@ -607,7 +615,7 @@ describe("voice activation samples", () => {
       voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
     await deleteVoiceActivationSample("keep");
@@ -637,14 +645,19 @@ describe("voice activation samples", () => {
       voiceActivationSamples: JSON.stringify(ten),
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
 
     await deleteVoiceActivationSample("clip-0");
     // A recording that finished during the undo window takes the freed slot.
-    (userPrefs() as { voiceActivationSamples: string }).voiceActivationSamples =
-      JSON.stringify([...ten.slice(1), sampleRecord("fresh", 10)]);
+    setPrefs({
+      ...userPrefs(),
+      voiceActivationSamples: JSON.stringify([
+        ...ten.slice(1),
+        sampleRecord("fresh", 10),
+      ]),
+    });
 
     await expect(undoVoiceActivationSampleDeletes(["clip-0"])).resolves.toBe(
       false,
@@ -672,7 +685,7 @@ describe("voice activation samples", () => {
       voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
 
@@ -702,11 +715,12 @@ describe("clearVoiceActivationSamples", () => {
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       // A clip committed after the clear's write must survive it.
-      (
-        userPrefs() as { voiceActivationSamples: string }
-      ).voiceActivationSamples = JSON.stringify([sampleRecord("during", 0)]);
+      setPrefs({
+        ...userPrefs(),
+        voiceActivationSamples: JSON.stringify([sampleRecord("during", 0)]),
+      });
       return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
@@ -741,7 +755,7 @@ describe("clearVoiceActivationSamples", () => {
       ]),
     });
     vi.mocked(updateUserPreferences).mockImplementation((update) => {
-      update(userPrefs() as never);
+      applyPrefsUpdate(update as never);
       return Promise.resolve();
     });
 
@@ -1000,7 +1014,7 @@ describe("worker handles in the store", () => {
   it("takes one lease when two starts overlap", async () => {
     setPrefs(enabledPrefs);
     vi.mocked(updateUserPreferences).mockImplementation(async (apply) => {
-      apply(userPrefs() as never);
+      applyPrefsUpdate(apply as never);
     });
     let releaseStart: () => void = () => undefined;
     mocks.invoke.mockImplementation((command: unknown) =>
