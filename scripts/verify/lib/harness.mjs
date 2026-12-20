@@ -92,12 +92,6 @@ export const safeName = (raw, fallback = "capture") => {
 };
 
 /**
- * Resolve an output directory and refuse anything outside the artifact roots.
- *
- * A recording deletes its output directory before writing, so the path is not a
- * preference: it is a delete target reachable from a flag or a flow name.
- */
-/**
  * The path a directory really has, resolving the parts that already exist.
  *
  * A path can sit under an allowed root and still be a symlink pointing out of
@@ -121,6 +115,12 @@ const realish = (target) => {
   }
 };
 
+/**
+ * Resolve an output directory and refuse anything outside the artifact roots.
+ *
+ * A recording deletes its output directory before writing, so the path is not a
+ * preference: it is a delete target reachable from a flag or a flow name.
+ */
 export const resolveArtifactDir = ({
   repoRoot,
   value,
