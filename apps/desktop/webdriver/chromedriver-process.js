@@ -54,12 +54,16 @@ export const createChromeDriverProcess = ({
   };
 
   const close = () => {
-    if (child && !child.killed) {
-      closing = true;
-      child.kill();
+    if (!child) {
+      closing = false;
       return;
     }
-    closing = false;
+    // A killed child keeps `killed` true until its exit arrives. Clearing the
+    // flag here would make that exit read as unexpected and log a failure for
+    // a shutdown this module asked for.
+    if (child.killed) return;
+    closing = true;
+    child.kill();
   };
 
   return { start, close };

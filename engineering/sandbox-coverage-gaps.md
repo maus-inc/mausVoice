@@ -261,8 +261,11 @@ end through `tauri-driver` and `WebKitWebDriver` against a binary built from the
 payload. `app.render.spec.ts` passes 1 of 1 and `contracts.spec.ts` passes 5 of 5, so a
 WebDriver change no longer waits for CI to prove itself.
 
-Three of the nine inputs below were already known. The run added the other six, and
-`setup-toolchain.sh` now performs every one of them, so a fresh sandbox needs no manual step.
+Three of the nine inputs below were already known. The run added the other six. Items 1, 2, 3
+and 6 are performed by `setup-toolchain.sh`, so a fresh sandbox gets them with no manual step.
+Items 4 and 5 are not: the script does not build the frontend, relink the binary, kill a
+leftover `WebKitWebDriver` or split a run per spec file, so a WebDriver run on a fresh sandbox
+still does those by hand as written below.
 
 1. **The payload stores soname symlinks as text files.** Thirty-three entries in the sysroot and
    more in `runtime-libs` are small regular files that hold the target name, so a lookup of

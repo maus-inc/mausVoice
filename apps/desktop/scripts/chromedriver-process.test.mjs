@@ -106,6 +106,24 @@ describe("chromedriver process", () => {
     expect(log.error).not.toHaveBeenCalled();
   });
 
+  it("keeps quiet when close runs twice before the exit arrives", () => {
+    const child = fakeChild();
+    const log = { error: vi.fn() };
+    const process = createChromeDriverProcess({
+      spawn: () => child,
+      log,
+      isShuttingDown: () => false,
+    });
+
+    process.start({ path: "/opt/chromedriver" }, 9515);
+    process.close();
+    process.close();
+    child.emit("exit", 0);
+
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
   it("can start again after an exit", () => {
     const first = fakeChild();
     const second = fakeChild();

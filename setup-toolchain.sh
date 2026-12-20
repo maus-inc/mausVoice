@@ -65,9 +65,13 @@ _payload_tip() {
 # target name, in the sysroot and in runtime-libs alike. A runtime lookup of one
 # fails with `file too short`, which is how a missing `libatomic.so.1` reads.
 # Rewriting them before the copy is what makes the copied tree usable.
+# A soname target is a bare file name, so a file under 200 bytes that names one
+# cannot be a library: the smallest real object in the tree is orders of
+# magnitude larger. The bound separates the two without reading every file.
+_SONAME_TEXT_MAX_BYTES=200
 _repair_soname_links() {
   [ -d "$1" ] || return 0
-  find "$1" -type f -size -200c -name '*.so*' 2>/dev/null | while read -r _link; do
+  find "$1" -type f -size "-${_SONAME_TEXT_MAX_BYTES}c" -name '*.so*' 2>/dev/null | while read -r _link; do
     _target=$(cat "$_link" 2>/dev/null) || continue
     case "$_target" in
       */*|'') continue ;;
@@ -256,6 +260,10 @@ for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
       case "$base" in */lib/chromium/chromium) chmod 0755 "$base.joined" ;; esac
       mv "$base.joined" "$base" || exit 1
     fi
+    # Outside the guard: a join performed by an earlier version of this script
+    # with the same payload revision left the browser at 0644, and the
+    # revision-keyed retire step does not remove it because nothing changed.
+    case "$base" in */lib/chromium/chromium) [ -x "$base" ] || chmod 0755 "$base" ;; esac
   done || {
     _fail "could not join the split files under $dir"
     return 1 2>/dev/null || exit 1
@@ -555,7 +563,12 @@ fi
 # libpulse.so.0 names one of them, so the farm flattens that directory too.
 APP_LIBS=/tmp/applibs
 export MAUSVOICE_APP_LIBS="$APP_LIBS"
-if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] && [ ! -f "$APP_LIBS/.built" ]; then
+# The farm is a snapshot of the sysroot, and a new delivery can add libraries to
+# it, so the marker records the payload revision it was built from. A bare
+# existence check kept the previous farm after a refresh and every launcher then
+# missed the new entries.
+if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] &&
+  [ "$(cat "$APP_LIBS/.built" 2>/dev/null)" != "$(_payload_revision)" ]; then
   rm -rf "$APP_LIBS"
   mkdir -p "$APP_LIBS"
   for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*.so*; do
@@ -567,7 +580,7 @@ if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] && [ ! -f "$APP_LIBS/.built" ]; 
   for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*/*.so*; do
     [ -e "$_lib" ] && ln -sfn "$_lib" "$APP_LIBS/${_lib##*/}"
   done
-  : > "$APP_LIBS/.built"
+  _payload_revision > "$APP_LIBS/.built"
 fi
 
 if [ -d "$SV/ui/node_modules/playwright-core" ]; then
@@ -576,6 +589,11 @@ if [ -d "$SV/ui/node_modules/playwright-core" ]; then
   # than from NODE_PATH, so point it at the payload and it skips the npm install.
   export UI_CAPTURE_DEPS_DIR="$SV/ui"
 fi
+# ui-harness.mjs takes the browser from UI_CAPTURE_CHROMIUM_DIR and overrides an
+# inherited PLAYWRIGHT_CHROMIUM_PATH with its own value, so name the directory
+# that holds the payload's launcher rather than relying on that variable.
+export UI_CAPTURE_CHROMIUM_DIR="$SV/system/tools/bin"
+export CHROMIUM_DIR="$SV/system/tools/bin"
 # The vendored Chromium has no rpath, so the launcher is the only form that
 # resolves its codec closure. Playwright takes an executable path and does not
 # run a wrapper for you, so point it at the wrapper rather than the binary.

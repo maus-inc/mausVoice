@@ -45,9 +45,33 @@ Before marking any gate `not run` in a restricted Linux x86-64 sandbox, locate t
 
 ### The capture harness runs from the payload alone
 
-Measured on 2026-12-20 in the Arena agent sandbox, which reached `github.com` and nothing else needed for this check. Three static binaries were fetched one at a time from the branch and their SHA-256 compared with `MANIFEST.sha256` before use: `system/tools/bin/ffmpeg` (`e7e7fb30...`), `system/tools/bin/ffprobe` (`4f231a19...`) and `system/tools/bin/gifsicle` (`22890f58...`). The payload's `ui/node_modules/playwright-core/package.json` hashes to `c3cc0e3f...`, the same digest the npm install produces here, so the vendored copy is the version the harness expects.
+Measured on 2026-12-20 in the Arena agent sandbox. Three static binaries were fetched one at a
+time from the branch and their SHA-256 compared with `MANIFEST.sha256` before use:
+`system/tools/bin/ffmpeg` (`e7e7fb30...`), `system/tools/bin/ffprobe` (`4f231a19...`) and
+`system/tools/bin/gifsicle` (`22890f58...`). The payload's
+`ui/node_modules/playwright-core/package.json` hashes to `c3cc0e3f...`, the same digest the npm
+install produces here, so the vendored copy is the version the harness expects.
 
-With `PATH=<vendor>/system/tools/bin:$PATH` and `UI_CAPTURE_DEPS_DIR=<vendor>/ui`, `node scripts/verify/ui-harness.mjs doctor` reports every prerequisite in place, and `record docs/visual-verification/storyboards/desktop-home-history.json` produced a 200-frame, 17.7 second GIF with 4 of 4 clicks on target. With `UI_CAPTURE_DEPS_DIR` pointing at an empty directory and the payload's `NODE_PATH` exported instead, the same command fails both playwright-core checks, which is why `setup-toolchain.sh` exports the deps directory rather than only `NODE_PATH`.
+Four things have to be in place, and `setup-toolchain.sh` exports all four:
+
+- `PATH` includes `<vendor>/system/tools/bin`, for `ffmpeg`, `ffprobe`, `gifsicle` and
+  `tesseract`.
+- `UI_CAPTURE_DEPS_DIR` is `<vendor>/ui`, which is the directory `ui-harness.mjs` reads the
+  module from. `NODE_PATH` alone does not reach it, and Node's ESM loader ignores `NODE_PATH`
+  for a script run from another directory.
+- `UI_CAPTURE_CHROMIUM_DIR` is `<vendor>/system/tools/bin`, the directory holding the payload's
+  launcher. The harness derives its library path from a sibling `lib` when the named directory
+  has none, which is the payload's `system/tools/lib`.
+- A simulated desktop is listening on port 1420. `doctor` checks it, because a recording drives
+  the app and not a static page.
+
+With those in place, `node scripts/verify/ui-harness.mjs doctor` reports every prerequisite in
+place, and `record docs/visual-verification/storyboards/desktop-home-history.json` produced a
+200-frame, 17.7 second GIF with 4 of 4 clicks on target. Two negative controls: pointing
+`UI_CAPTURE_DEPS_DIR` at an empty directory while `NODE_PATH` names the payload fails both
+playwright-core checks, which is why the script exports the deps directory rather than only
+`NODE_PATH`; and naming a Chromium directory with no `lib` beside it still launches once the
+sibling fallback is in place.
 
 ## Sysroot loader rules
 
