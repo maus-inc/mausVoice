@@ -249,6 +249,11 @@ for dir in "$SV/system/tools" "$SV/models" "$SV/node"; do
     if [ ! -f "$base" ]; then
       cat "$base".part-* > "$base.joined" || exit 1
       chmod --reference="$first" "$base.joined" || exit 1
+      # A split part is committed 100644 unless it was executable in the tree it
+      # came from, and chromium is the one joined binary the payload runs. A
+      # join that inherits 0644 leaves the browser present and unrunnable, which
+      # is what the readiness check reports as "parts not joined".
+      case "$base" in */lib/chromium/chromium) chmod 0755 "$base.joined" ;; esac
       mv "$base.joined" "$base" || exit 1
     fi
   done || {
@@ -489,15 +494,50 @@ fi
 # Xvfb runs /usr/bin/xkbcomp by absolute path, so the sysroot copy is invisible
 # to it and every GTK test dies with "Failed to activate virtual core keyboard".
 # Copy the two things it needs into place when /usr is writable.
+# Xvfb, WebKit and Mesa each resolve one path by absolute name, so a copy that
+# lives only under the sysroot is invisible to them: Xvfb dies with "Failed to
+# activate virtual core keyboard", WebKit with "Failed to spawn child process
+# .../WebKitNetworkProcess", and the web process aborts with "Could not create
+# default EGL display". Link or install each one, with sudo only when the
+# directory is not writable by the current user, and say so when neither works.
+_host_install() {
+  _src=$1
+  _dst=$2
+  [ -e "$_dst" ] && return 0
+  [ -e "$_src" ] || return 0
+  _parent=$(dirname "$_dst")
+  if [ -w "$_parent" ]; then
+    ln -sfn "$_src" "$_dst" && return 0
+  fi
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n mkdir -p "$_parent" && sudo -n ln -sfn "$_src" "$_dst" && return 0
+  fi
+  return 1
+}
+
 if [ ! -x /usr/bin/xkbcomp ] || [ ! -d /usr/share/X11/xkb ]; then
   if [ -w /usr/bin ] && [ -w /usr/share ]; then
     cp /tmp/sysroot/usr/bin/xkbcomp /usr/bin/xkbcomp 2>/dev/null || true
     mkdir -p /usr/share/X11 2>/dev/null || true
     cp -r /tmp/sysroot/usr/share/X11/xkb /usr/share/X11/ 2>/dev/null || true
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n install -m 0755 /tmp/sysroot/usr/bin/xkbcomp /usr/bin/xkbcomp || true
+    [ -d /usr/share/X11/xkb/compat ] ||
+      { sudo -n mkdir -p /usr/share/X11 && sudo -n cp -r /tmp/sysroot/usr/share/X11/xkb /usr/share/X11/; } || true
   fi
 fi
 mkdir -p /tmp/.X11-unix 2>/dev/null || true
 chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+
+# The WebDriver run reaches both of these through absolute paths that no
+# loader variable can redirect. Reported, not fatal: every other gate still
+# runs without them.
+for _pair in \
+  "/tmp/sysroot/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1:/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1" \
+  "/tmp/sysroot/usr/share/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d"; do
+  _host_install "${_pair%%:*}" "${_pair##*:}" ||
+    echo "setup-toolchain: could not link ${_pair##*:}; the WebDriver run needs it" >&2
+done
 
 # `xvfb-run` lives in the sysroot, and it resolves Xvfb and xauth from PATH.
 # A wrapper keeps that resolution inside the sysroot without putting the whole
@@ -508,6 +548,29 @@ if [ -x /tmp/sysroot/usr/bin/xvfb-run ] && [ ! -x "$PREFIX/bin/xvfb-run" ]; then
 PATH=/tmp/sysroot/usr/bin:$PATH exec /tmp/sysroot/usr/bin/xvfb-run "$@"
 XVFB_WRAPPER
   chmod 0755 "$PREFIX/bin/xvfb-run"
+fi
+
+# The desktop binary links the host glibc and every other library from the
+# sysroot, so its runtime path needs a directory that holds the sysroot closure
+# but not libc. Pointing LD_LIBRARY_PATH at the sysroot lib directory itself
+# shadows the host libc and aborts every host tool with "GLIBC_2.38 not found".
+# Two libraries live in a subdirectory the loader does not search, and
+# libpulse.so.0 names one of them, so the farm flattens that directory too.
+APP_LIBS=/tmp/applibs
+export MAUSVOICE_APP_LIBS="$APP_LIBS"
+if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] && [ ! -f "$APP_LIBS/.built" ]; then
+  rm -rf "$APP_LIBS"
+  mkdir -p "$APP_LIBS"
+  for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*.so*; do
+    case "${_lib##*/}" in
+      libc.so* | libm.so* | libdl.so* | libpthread.so* | librt.so* | ld-linux* | libmvec* | libresolv* | libnsl* | libutil*) continue ;;
+    esac
+    ln -sfn "$_lib" "$APP_LIBS/${_lib##*/}"
+  done
+  for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*/*.so*; do
+    [ -e "$_lib" ] && ln -sfn "$_lib" "$APP_LIBS/${_lib##*/}"
+  done
+  : > "$APP_LIBS/.built"
 fi
 
 if [ -d "$SV/ui/node_modules/playwright-core" ]; then
