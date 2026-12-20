@@ -35,6 +35,13 @@ export type HandleTranscriptParams = {
   processedTranscript?: string | null;
   serverPostProcessMetadata?: PostProcessMetadata;
   toneId: string | null;
+  /**
+   * Whether the style captured for this take ran on this machine, read at the
+   * same instant as `toneId`. Finalization routes on this rather than resolving
+   * the id again, because a profile can be deleted while the take is in flight
+   * and a cloud style can later hold the same id.
+   */
+  toneIsLocal?: boolean;
   a11yInfo: TextFieldInfo | null;
   currentApp: AppTarget | null;
   loadingToken: symbol | null;

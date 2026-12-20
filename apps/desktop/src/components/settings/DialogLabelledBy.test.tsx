@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 
@@ -88,8 +89,11 @@ afterEach(() => {
 const render = async (node: ReactNode) => {
   await act(async () => {
     root?.render(node);
+    await Promise.resolve();
   });
 };
+
+ensureUiHarness();
 
 describe("settings dialogs announce their title", () => {
   it.each([

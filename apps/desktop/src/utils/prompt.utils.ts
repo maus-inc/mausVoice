@@ -1,15 +1,11 @@
 import { getRec } from "@maus-inc/utilities";
 import z from "zod";
-import { Locale } from "../i18n/config";
-import { getIntl } from "../i18n/intl";
 import { AppState } from "../state/app.state";
 import {
   DictationLanguageCode,
   getDisplayNameForLanguage,
-  LANGUAGE_DISPLAY_NAMES,
 } from "./language.utils";
 import { ToneConfig } from "./tone.utils";
-import { getLogger } from "./log.utils";
 import { getMyUserName } from "./user.utils";
 import { HUMANIZE_SKILL_TEXT } from "./humanize.utils";
 
@@ -99,6 +95,14 @@ export type VocabularyBudget = {
    */
   maxEstimatedTokens?: number;
 };
+
+/**
+ * The dictionary's canonical spellings for the local casing pass. The same
+ * entries the provider is given as a glossary, read from one place so the two
+ * paths cannot disagree about how a term is spelled.
+ */
+export const collectStyleDictionaryTerms = (state: AppState): string[] =>
+  collectVocabularyTerms(collectDictionaryEntries(state));
 
 /**
  * Flattens dictionary entries into a deduplicated list of vocabulary terms a
@@ -946,71 +950,4 @@ export const PROCESSED_TRANSCRIPTION_JSON_RESPONSE = {
   description:
     "JSON response with the edits that clean the transcription, or a full cleaned transcription in result",
   schema: PROCESSED_TRANSCRIPTION_JSON_SCHEMA,
-};
-
-export const buildSystemAgentPrompt = (): string => {
-  return "You are a helpful AI assistant that executes user commands. The user will dictate instructions via voice, and you will execute those instructions and return the output. Your job is to understand what the user wants and produce it. Examples: 'write a poem about cats' → write the poem; 'summarize this article' → provide the summary; 'create a shopping list' → create the list; 'draft an email to my boss' → draft the email. Always return just the requested output, ready to be pasted.";
-};
-
-export const buildLocalizedAgentPrompt = (
-  transcript: string,
-  locale: Locale,
-  toneTemplate?: string | null,
-): string => {
-  const intl = getIntl(locale);
-  const languageName = LANGUAGE_DISPLAY_NAMES[locale];
-
-  // Use tone template if provided to adjust the agent's response style
-  let base: string;
-  if (toneTemplate) {
-    base = `
-The user has dictated the following command or request. Follow it precisely.
-
-Style instructions to apply to your response:
-\`\`\`
-${toneTemplate}
-\`\`\`
-
-Here is what the user dictated:
--------
-${transcript}
--------
-
-Execute the command and provide your response in ${languageName}.
-`;
-    getLogger().verbose(
-      "[Agent Prompt] Using tone template, result length:",
-      base.length,
-    );
-  } else {
-    getLogger().verbose(
-      "[Agent Prompt] Using default prompt (no tone template)",
-    );
-    base = intl.formatMessage(
-      {
-        defaultMessage: `
-The user has dictated the following command:
--------
-{transcript}
--------
-
-Execute this command and provide the output in {languageName}.
-
-Instructions:
-- If the user asks you to write, create, draft, or compose something → produce that content
-- If the user asks you to summarize, analyze, or explain something → provide the summary/analysis/explanation
-- If the user asks you to transform or rewrite something → apply the transformation
-- If the user provides a statement without a clear command → clean it up and present it clearly
-
-Return ONLY the requested output, nothing else. The output will be pasted directly into the user's application.
-        `,
-      },
-      {
-        languageName,
-        transcript,
-      },
-    );
-  }
-
-  return base;
 };

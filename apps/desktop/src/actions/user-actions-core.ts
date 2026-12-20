@@ -184,6 +184,7 @@ export const createDefaultPreferences = (): UserPreferences => ({
   pillLoadingIndicator: "verbatim",
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: "{}",
   reviewBeforeInsert: null,
   agentEnabledTools: null,
   agentMaxIterations: 20,
@@ -216,7 +217,13 @@ const reconcilePreferences = async (
 ): Promise<void> => {
   const latest = await getUserPreferencesRepo().getUserPreferences();
   produceAppState((draft) => {
-    setUserPreferences(draft, latest ?? createDefaultPreferences());
+    // A recovery is not a reload: it runs after a failed save, against a row
+    // that can be behind a profile whose own save is still queued. Clearing a
+    // stale assignment here would delete the style that queued save is about
+    // to store.
+    setUserPreferences(draft, latest ?? createDefaultPreferences(), {
+      clearStaleAssignments: false,
+    });
   }, lease);
   preferencesNeedReconciliation = false;
 };
@@ -287,7 +294,12 @@ const persistUserPreferences = async (
       lease,
     );
     produceAppState((draft) => {
-      setUserPreferences(draft, saved);
+      // The response echoes the payload this session built, so it cannot
+      // discover a style removed elsewhere. An assignment is only cleared by
+      // the reload paths and by the delete action's committed write, because a
+      // save that started before a profile edit would otherwise clear the
+      // assignment the edit still owns.
+      setUserPreferences(draft, saved, { clearStaleAssignments: false });
     }, lease);
     getLogger().verbose("User preferences saved successfully");
   } catch (error) {

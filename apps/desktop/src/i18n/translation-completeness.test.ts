@@ -55,7 +55,10 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "fast_styling_left_the_last_droppedchars_characters_of_that_d",
   "fast_styling_left_the_last_droppedchars_characters_of_the_au",
   "fast_styling_left_the_last_droppedchars_characters_unstyled",
+  "balanced_applies_every_rule_conservative_keeps_a_phrase_unle",
+  "local_styling_removed_the_whole_transcript_and_the_store_rej",
   "online_styling_could_not_be_used_for_this_dictation",
+  "option_expands_contractions_in_formal_and_contracts_them_in",
   "online_styling_failed_because_reason_your_local_style_was_ap",
   "styling_failed_because_reason",
   "styling_failed_because_reason_the_app_did_not_insert_the_tra",
@@ -83,6 +86,17 @@ const REQUIRED_TRANSLATION_MESSAGES = [
 ] as const;
 
 const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
+  // A description that names option labels loses one when a translator drops
+  // the placeholder, and the sentence then points at nothing.
+  balanced_applies_every_rule_conservative_keeps_a_phrase_unle: [
+    "balanced",
+    "conservative",
+  ],
+  option_expands_contractions_in_formal_and_contracts_them_in: [
+    "option",
+    "formal",
+    "casual",
+  ],
   fast_styling_left_the_last_droppedchars_characters_of_that_d: [
     "droppedChars",
   ],

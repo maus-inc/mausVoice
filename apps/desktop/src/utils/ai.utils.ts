@@ -1,4 +1,4 @@
-import type { LlmMessage, UserPreferences } from "@maus-inc/types";
+import type { UserPreferences } from "@maus-inc/types";
 import { unknownToMessage } from "@maus-inc/utilities";
 import { AppState } from "../state/app.state";
 import { CPU_DEVICE_VALUE, DEFAULT_MODEL_SIZE } from "../types/ai.types";
@@ -7,6 +7,8 @@ import {
   normalizeTranscriptionDevice,
   supportsGpuTranscriptionDevice,
 } from "./local-transcription.utils";
+import { applyLocalProfileTones } from "./local-style/local-profile-tones.utils";
+import { readLocalStyleProfilesConfig } from "./local-style/profiles.utils";
 
 export const extractJsonFromMarkdown = (text: string): string => {
   // Try to extract JSON from markdown code blocks
@@ -626,6 +628,7 @@ const applyGenerativePreferences = (
 const applyFeaturePreferences = (
   draft: AppState,
   preferences: UserPreferences,
+  clearStaleAssignments: boolean,
 ): void => {
   draft.settings.inDictationStyleSwitchingEnabled = preferenceOr(
     preferences.inDictationStyleSwitchingEnabled,
@@ -639,6 +642,14 @@ const applyFeaturePreferences = (
     preferences.fastStyleShortDictationsEnabled,
     true,
   );
+  const profiles = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
+  draft.settings.localStyleProfiles = profiles.config;
+  draft.settings.localStyleProfilesReadable = profiles.readable;
+  // A payload that could not be read holds no proof that a profile was
+  // deleted, so the sweep keeps the assignments that name one.
+  applyLocalProfileTones(draft, {
+    clearAssignments: clearStaleAssignments && profiles.readable,
+  });
   draft.settings.reviewBeforeInsert = preferences.reviewBeforeInsert === true;
   // `preferenceOr` preserves an explicit `[]` (deny-all) because `[] ?? null`
   // is `[]`, and defaults to `null` ("follow registry defaults") rather than
@@ -657,46 +668,20 @@ const applyFeaturePreferences = (
   );
 };
 
+/**
+ * Apply a preferences payload to the draft.
+ *
+ * `clearStaleAssignments` is false when the payload is a save response, because
+ * a response echoes what this session built and so cannot discover a style
+ * removed elsewhere. A reload passes true, because it is the only path that
+ * sees a removal made on another device.
+ */
 export const applyAiPreferences = (
   draft: AppState,
   preferences: UserPreferences,
+  { clearStaleAssignments = true }: { clearStaleAssignments?: boolean } = {},
 ): void => {
   applyTranscriptionPreferences(draft, preferences);
   applyGenerativePreferences(draft, preferences);
-  applyFeaturePreferences(draft, preferences);
+  applyFeaturePreferences(draft, preferences, clearStaleAssignments);
 };
-
-export function formatMessagesAsPrompt(messages: LlmMessage[]): {
-  system: string | undefined;
-  prompt: string;
-} {
-  const systemMsg = messages.find((m) => m.role === "system");
-  const nonSystemMessages = messages.filter((m) => m.role !== "system");
-
-  if (nonSystemMessages.length <= 1) {
-    const lastMsg = nonSystemMessages[0];
-    return {
-      system: systemMsg?.content,
-      prompt:
-        lastMsg?.role === "user"
-          ? lastMsg.content
-          : lastMsg?.role === "assistant"
-            ? (lastMsg.content ?? "")
-            : "",
-    };
-  }
-
-  const formatted = nonSystemMessages
-    .map((m) => {
-      if (m.role === "user") return `User: ${m.content}`;
-      if (m.role === "assistant") return `Assistant: ${m.content ?? ""}`;
-      return "";
-    })
-    .filter(Boolean)
-    .join("\n\n");
-
-  return {
-    system: systemMsg?.content,
-    prompt: formatted,
-  };
-}
