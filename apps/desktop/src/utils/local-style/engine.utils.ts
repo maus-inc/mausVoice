@@ -1,8 +1,8 @@
 import {
-  DECISION_SENTENCE_RE,
   applyDictionaryCasing,
   applyFastStyleFormatting,
   capitalizeCalendarWords,
+  isDecisionSentence,
 } from "../fast-style.utils";
 import {
   BULLETS_TONE_ID,
@@ -389,7 +389,7 @@ type NoteItemKind = "note" | "decision" | "action";
 type NoteItem = { text: string; kind: NoteItemKind };
 
 const isDecisionItem = (line: string): boolean =>
-  DECISION_SENTENCE_RE.test(line.replace(LIST_LINE_RE, "").trim());
+  isDecisionSentence(line.replace(LIST_LINE_RE, "").trim());
 
 /**
  * The notes formatter sorts lines into notes and actions, so a fenced block has

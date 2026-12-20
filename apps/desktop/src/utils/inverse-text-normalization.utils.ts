@@ -1566,7 +1566,7 @@ const SPOKEN_WWW_RE = /\bw\s{0,4}w\s{0,4}w\s{1,4}dot\b/giu;
 const SPOKEN_JOIN_SEPARATOR_RE =
   /\s{1,4}(dot|slash|dash|hyphen|underscore|colon)\s{1,4}/iu;
 const SPOKEN_JOIN_TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}._~%+-]*/u;
-const SPOKEN_SLASH_RE = /\s+slash\s+/iu;
+const SPOKEN_SLASH_RE = /\s{1,4}slash\s{1,4}/iu;
 
 const startsAtCursor = (
   match: RegExpExecArray | null,
@@ -1683,9 +1683,9 @@ const joinSpokenFileNames = (text: string): string =>
   );
 
 const SPOKEN_SNAKE_CHAIN_RE =
-  /\b[\p{L}\p{N}]+(?:\s+underscore\s+[\p{L}\p{N}]+)+\b/giu;
+  /\b[\p{L}\p{N}]+(?:\s+underscore\s+[\p{L}\p{N}]+){1,16}\b/giu;
 const SPOKEN_KEBAB_CHAIN_RE =
-  /\b[\p{L}\p{N}]+(?:\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+)+\b/giu;
+  /\b[\p{L}\p{N}]+(?:\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+){1,16}\b/giu;
 
 const joinSpokenSnake = (text: string): string =>
   text.replace(SPOKEN_SNAKE_CHAIN_RE, (match) => {

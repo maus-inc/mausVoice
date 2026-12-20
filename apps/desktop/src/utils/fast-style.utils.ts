@@ -2103,13 +2103,26 @@ const ACTION_SENTENCE_RE = new RegExp(
   "i",
 );
 
+const DECISION_PAST_RE =
+  /^(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with)\b/i;
+const DECISION_FUTURE_RE =
+  /^(?:we|i)\s+(?:are\s+going\s+with|will\s+go\s+with)\b/i;
+const DECISION_SUGGESTION_RE =
+  /^(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide)\b/i;
+const DECISION_STATEMENT_RE =
+  /\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b/i;
+
 /**
  * Sentences that state a decision the speaker made. These are not actions: the
  * speaker is recording the outcome, not asking for work, so they get their own
- * section instead of a checkbox.
+ * section instead of a checkbox. The opening forms are anchored to the sentence
+ * start, so a mid-sentence `let's go with` stays a note.
  */
-export const DECISION_SENTENCE_RE =
-  /(?:(?:^(?:(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b)|(?:\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b))/i;
+export const isDecisionSentence = (sentence: string): boolean =>
+  DECISION_PAST_RE.test(sentence) ||
+  DECISION_FUTURE_RE.test(sentence) ||
+  DECISION_SUGGESTION_RE.test(sentence) ||
+  DECISION_STATEMENT_RE.test(sentence);
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 /**
  * One note line. A protected token longer than the chunk cap arrives verbatim
@@ -2143,7 +2156,7 @@ const classifyForNotes = (
   const decisions: string[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
-    if (DECISION_SENTENCE_RE.test(sentence)) decisions.push(sentence);
+    if (isDecisionSentence(sentence)) decisions.push(sentence);
     else if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
     else notes.push({ text: sentence, verbatim: false });
   }

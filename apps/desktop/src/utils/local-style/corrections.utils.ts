@@ -1676,6 +1676,12 @@ const STRONG_CONCISION_RULES: ReadonlyArray<PatternRule> = [
  * concision because they remove no meaning: the sentence says the same thing
  * with fewer words.
  */
+/** Keep the second word of a redundant pair. */
+const keepSecondWord = (match: RegExpExecArray): string => {
+  const words = match[0].toLowerCase().split(/\s+/u);
+  return words.at(-1) ?? match[0];
+};
+
 const CLARITY_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "concision.wordiness",
@@ -1712,8 +1718,23 @@ const CLARITY_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "concision.wordiness",
     category: "concision",
-    pattern:
-      /\b(?:in\s+spite\s+of\s+the\s+fact\s+that|despite\s+the\s+fact\s+that|regardless\s+of\s+the\s+fact\s+that)\b/giu,
+    pattern: /\bin\s+spite\s+of\s+the\s+fact\s+that\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "although",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bdespite\s+the\s+fact\s+that\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "although",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bregardless\s+of\s+the\s+fact\s+that\b/giu,
     priority: 35,
     confidence: 0.9,
     replacement: () => "although",
@@ -1813,13 +1834,28 @@ const CLARITY_RULES: ReadonlyArray<PatternRule> = [
     ruleId: "concision.redundant-pair",
     category: "concision",
     pattern:
-      /\b(?:absolutely\s+essential|completely\s+eliminate|advance\s+planning|close\s+proximity|end\s+result|past\s+history|future\s+plans|basic\s+fundamentals|unexpected\s+surprise|exact\s+same|free\s+gift|added\s+bonus)\b/giu,
+      /\b(?:absolutely\s+essential|completely\s+eliminate|advance\s+planning|close\s+proximity)\b/giu,
     priority: 35,
     confidence: 0.9,
-    replacement: (match) => {
-      const pair = match[0].toLowerCase().split(/\s+/u);
-      return pair.at(-1) ?? match[0];
-    },
+    replacement: keepSecondWord,
+  },
+  {
+    ruleId: "concision.redundant-pair",
+    category: "concision",
+    pattern:
+      /\b(?:end\s+result|past\s+history|future\s+plans|basic\s+fundamentals)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: keepSecondWord,
+  },
+  {
+    ruleId: "concision.redundant-pair",
+    category: "concision",
+    pattern:
+      /\b(?:unexpected\s+surprise|exact\s+same|free\s+gift|added\s+bonus)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: keepSecondWord,
   },
   {
     ruleId: "concision.wordiness",
@@ -1875,8 +1911,31 @@ const STRONG_CLARITY_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "concision.empty-opener",
     category: "concision",
-    pattern:
-      /\b(?:it\s+is\s+important\s+to\s+note\s+that|it\s+should\s+be\s+noted\s+that|needless\s+to\s+say|as\s+a\s+matter\s+of\s+fact)\s*,?\s*/giu,
+    pattern: /\bit\s+is\s+important\s+to\s+note\s+that\s*,?\s*/giu,
+    priority: 36,
+    confidence: 0.9,
+    replacement: () => "",
+  },
+  {
+    ruleId: "concision.empty-opener",
+    category: "concision",
+    pattern: /\bit\s+should\s+be\s+noted\s+that\s*,?\s*/giu,
+    priority: 36,
+    confidence: 0.9,
+    replacement: () => "",
+  },
+  {
+    ruleId: "concision.empty-opener",
+    category: "concision",
+    pattern: /\bneedless\s+to\s+say\s*,?\s*/giu,
+    priority: 36,
+    confidence: 0.9,
+    replacement: () => "",
+  },
+  {
+    ruleId: "concision.empty-opener",
+    category: "concision",
+    pattern: /\bas\s+a\s+matter\s+of\s+fact\s*,?\s*/giu,
     priority: 36,
     confidence: 0.9,
     replacement: () => "",
