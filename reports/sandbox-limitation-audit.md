@@ -418,6 +418,18 @@ manifest lists split archives under their reassembled names. It exists because t
 `cargo metadata` for `apps/desktop/src-tauri` failed against the fifth delivery's tree.
 The tree now holds 1,166 crate directories, built by running `cargo vendor --locked` in
 each of the seven workspaces and merging by `name-version` from each crate's `Cargo.toml`.
+
+No new payload delivery follows in this round, and none is needed for the capture path. The
+sixth delivery already carries `playwright-core` at `ui/node_modules`, and this session proved
+the harness runs from it: `gitleaks`, `ffmpeg`, `ffprobe` and `gifsicle` were fetched one file
+at a time and digest-checked, `ui/node_modules/playwright-core/package.json` matched the npm
+install byte for byte, `ui-harness doctor` reported every prerequisite in place, and
+`record desktop-home-history` produced a 200-frame clip. What was missing was wiring, not
+payload: `setup-toolchain.sh` exported `NODE_PATH`, which the harness does not read. It now
+exports `UI_CAPTURE_DEPS_DIR` too.
+
+The one payload item still open is the accented-speech corpus, and its recipe now has measured
+numbers instead of a dead link. `G38` in `engineering/sandbox-coverage-gaps.md` carries them.
 `rust/Cargo.lock.sha256` records the post-merge lock hashes, so `setup-toolchain.sh`
 refreshes an older install instead of reporting ready over it.
 
