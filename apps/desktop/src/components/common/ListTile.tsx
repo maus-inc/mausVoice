@@ -287,16 +287,19 @@ export type ListTileProps<C extends ListTileComponent = "div"> = {
   /** Optional indicator slot (e.g. motion layoutId pill) rendered behind content */
   indicator?: ReactNode;
   /**
-   * Pointer and focus handlers forwarded to the row shell. Hover-intent warmup
-   * (`useIntentWarmup`) supplies these, and naming them here is what makes the
-   * contract checked: a handler the type does not declare is silently dropped
-   * by a spread, which is how sidebar prefetch stopped firing with no error.
+   * Event handlers forwarded to the row shell, which is where hover and focus
+   * land. `useIntentWarmup` supplies them for sidebar route prefetch. They
+   * travel as one object and are spread, so the contract is checked: a handler
+   * this type does not name fails at the call site instead of being dropped
+   * silently, which is how prefetch stopped firing with no error anywhere.
    */
-  onPointerEnter?: React.PointerEventHandler<HTMLElement>;
-  onPointerLeave?: React.PointerEventHandler<HTMLElement>;
-  onFocus?: React.FocusEventHandler<HTMLElement>;
-  onBlur?: React.FocusEventHandler<HTMLElement>;
+  shellHandlers?: ListTileShellHandlers;
 };
+
+export type ListTileShellHandlers = Pick<
+  React.HTMLAttributes<HTMLElement>,
+  "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"
+>;
 
 /** The element a `ListTile` renders, which its ref must therefore point at. */
 export type ListTileElement<C extends ListTileComponent> = C extends "li"
@@ -322,14 +325,11 @@ export const ListTile = forwardRef(function ListTile<
     disabled,
     disableRipple = true,
     indicator,
-    onPointerEnter,
-    onPointerLeave,
-    onFocus,
-    onBlur,
+    shellHandlers,
   }: ListTileProps<C>,
   ref: React.Ref<ListTileElement<C>>,
 ) {
-  const { hovered, shellHandlers } = useListTileHover();
+  const { hovered, shellHandlers: rowHandlers } = useListTileHover();
   const isClickable = Boolean(onClick);
 
   const content = (
@@ -371,11 +371,8 @@ export const ListTile = forwardRef(function ListTile<
   );
 
   const shellProps = {
+    ...rowHandlers,
     ...shellHandlers,
-    onPointerEnter,
-    onPointerLeave,
-    onFocus,
-    onBlur,
     disablePadding: true,
     sx: [{ position: "relative" }, ...normalizeSx(sx)] as SxProps,
   };

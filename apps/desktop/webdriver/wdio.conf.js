@@ -5,20 +5,20 @@ import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "url";
 import chromedriver from "chromedriver";
 import { preview as createPreviewServer } from "vite";
+import { createChromeDriverProcess } from "./chromedriver-process.js";
 import {
   resolveTauriBinary,
   resolveTauriDriver,
   shouldBuildApp,
   tauriDriverArgs,
 } from "./driver-paths.js";
+import { isReachableStatus, shouldRetry } from "./server-wait.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
 let tauriDriverProcess;
 let shuttingDown = false;
 let previewServer;
-let chromeDriverProcess;
-let closingChromeDriver = false;
 
 const projectRoot = path.resolve(__dirname, "..");
 const isMac = process.platform === "darwin";
@@ -98,6 +98,14 @@ function waitForHttpServer({
   const startedAt = Date.now();
 
   return new Promise((resolve, reject) => {
+    const settle = (error) => {
+      if (shouldRetry(startedAt, timeoutMs)) {
+        setTimeout(attempt, intervalMs);
+        return;
+      }
+      reject(error);
+    };
+
     const attempt = () => {
       const request = http.request(
         {
@@ -109,51 +117,29 @@ function waitForHttpServer({
         },
         (response) => {
           response.resume();
-
-          if (
-            response.statusCode &&
-            response.statusCode >= 200 &&
-            response.statusCode < 500
-          ) {
+          if (isReachableStatus(response.statusCode)) {
             resolve(undefined);
             return;
           }
-
-          if (Date.now() - startedAt >= timeoutMs) {
-            reject(
-              new Error(
-                `Server on port ${port} did not respond with success before timeout.`,
-              ),
-            );
-          } else {
-            setTimeout(attempt, intervalMs);
-          }
+          settle(
+            new Error(
+              `Server on port ${port} did not respond with success before timeout.`,
+            ),
+          );
         },
       );
 
-      request.on("error", (error) => {
-        if (Date.now() - startedAt >= timeoutMs) {
-          reject(
-            new Error(
-              `Could not reach server on port ${port}: ${error.message}`,
-            ),
-          );
-        } else {
-          setTimeout(attempt, intervalMs);
-        }
-      });
+      request.on("error", (error) =>
+        settle(
+          new Error(`Could not reach server on port ${port}: ${error.message}`),
+        ),
+      );
 
       request.on("timeout", () => {
         request.destroy();
-        if (Date.now() - startedAt >= timeoutMs) {
-          reject(
-            new Error(
-              `Timed out waiting for server on port ${port} to respond.`,
-            ),
-          );
-        } else {
-          setTimeout(attempt, intervalMs);
-        }
+        settle(
+          new Error(`Timed out waiting for server on port ${port} to respond.`),
+        );
       });
 
       request.end();
@@ -163,56 +149,17 @@ function waitForHttpServer({
   });
 }
 
+const chromeDriver = createChromeDriverProcess({
+  isShuttingDown: () => shuttingDown,
+});
+
 async function startChromeDriver() {
-  if (chromeDriverProcess) {
-    return;
-  }
-
-  const binaryPath = chromedriver?.path ?? chromedriver;
-  if (!binaryPath || typeof binaryPath !== "string") {
-    throw new Error("Could not resolve chromedriver binary path.");
-  }
-
-  chromeDriverProcess = spawn(
-    binaryPath,
-    [`--port=${driverPort}`, "--url-base=/", "--allowed-ips=127.0.0.1"],
-    {
-      stdio: ["ignore", "pipe", process.stderr],
-    },
-  );
-
-  chromeDriverProcess.stdout.on("data", (data) => {
-    process.stdout.write(data);
-  });
-
-  chromeDriverProcess.on("error", (error) => {
-    console.error("chromedriver error:", error);
-  });
-
-  chromeDriverProcess.on("exit", (code) => {
-    chromeDriverProcess = undefined;
-    const wasClosing = closingChromeDriver;
-    closingChromeDriver = false;
-    if (!shuttingDown && !wasClosing) {
-      console.error("chromedriver exited unexpectedly with code:", code);
-    }
-  });
-
+  chromeDriver.start(chromedriver, driverPort);
   try {
     await waitForHttpServer({ port: driverPort });
   } catch (error) {
-    closeChromeDriver();
+    chromeDriver.close();
     throw error;
-  }
-}
-
-function closeChromeDriver() {
-  if (chromeDriverProcess && !chromeDriverProcess.killed) {
-    closingChromeDriver = true;
-    chromeDriverProcess.kill();
-  }
-  if (!chromeDriverProcess) {
-    closingChromeDriver = false;
   }
 }
 
@@ -266,7 +213,7 @@ function registerShutdownHooks() {
     try {
       closeTauriDriver();
       closePreviewServer();
-      closeChromeDriver();
+      chromeDriver.close();
     } finally {
       process.exit();
     }
@@ -275,7 +222,7 @@ function registerShutdownHooks() {
   process.on("exit", () => {
     closeTauriDriver();
     closePreviewServer();
-    closeChromeDriver();
+    chromeDriver.close();
   });
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);
@@ -391,7 +338,7 @@ export const config = {
   afterSession: () => {
     if (isMac) {
       closePreviewServer();
-      closeChromeDriver();
+      chromeDriver.close();
     } else {
       closeTauriDriver();
     }

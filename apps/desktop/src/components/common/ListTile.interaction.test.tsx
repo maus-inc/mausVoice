@@ -54,8 +54,7 @@ it("forwards hover-intent handlers to the row shell", () => {
           createElement(ListTile, {
             title: "Settings",
             onClick: () => undefined,
-            onPointerEnter: enter,
-            onPointerLeave: leave,
+            shellHandlers: { onPointerEnter: enter, onPointerLeave: leave },
           }),
         ),
       ),
