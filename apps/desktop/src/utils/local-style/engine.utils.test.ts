@@ -1701,6 +1701,11 @@ describe("clarity and sentence restructuring", () => {
     expect(
       run("we come to the conclusion that it works", { concision: "light" }),
     ).toBe("We conclude that it works.");
+    expect(
+      run("we will come to the conclusion that it works", {
+        concision: "light",
+      }),
+    ).toBe("We will conclude that it works.");
   });
 
   it("does not rewrite a run-on seam inside a protected term", () => {

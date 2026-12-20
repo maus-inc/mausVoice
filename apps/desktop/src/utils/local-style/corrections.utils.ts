@@ -1093,6 +1093,13 @@ const AUXILIARIES_BEFORE_SUBJECT: ReadonlySet<string> = new Set([
   "shall",
 ]);
 
+/** The auxiliaries that take a past participle, so a verb after them agrees. */
+const PERFECT_AUXILIARIES: ReadonlySet<string> = new Set([
+  "have",
+  "has",
+  "had",
+]);
+
 /** The word immediately before `index`, lowercased, or "" at a boundary. */
 const previousWord = (text: string, index: number): string => {
   let end = index;
@@ -1774,9 +1781,7 @@ const CLARITY_RULES: ReadonlyArray<PatternRule> = [
     priority: 35,
     confidence: 0.9,
     replacement: (match) =>
-      AUXILIARIES_BEFORE_SUBJECT.has(
-        previousWord(match.input ?? "", match.index),
-      )
+      PERFECT_AUXILIARIES.has(previousWord(match.input ?? "", match.index))
         ? "concluded"
         : "conclude",
   },
