@@ -378,7 +378,8 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
 mod tests {
     use super::{
         cjk_compact_spans, normalize_phrase, phrase_detected, phrase_span_fraction,
-        phrase_span_tokens, validate_phrases, PhraseError, Sensitivity, VoiceActivationToken,
+        phrase_span_tokens, timed_spans, validate_phrases, PhraseError, Sensitivity,
+        VoiceActivationToken,
     };
 
     #[test]
