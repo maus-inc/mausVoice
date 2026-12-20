@@ -543,14 +543,6 @@ fn on_quit(quit: &Rc<Cell<bool>>) {
     quit.set(true);
 }
 
-/// One frame of the 16 ms loop, as a free function.
-///
-/// This was the body of a closure registered inside `run`, which is why `run`
-/// carried a cyclomatic complexity of 69: the loop's seventeen decisions were
-/// counted against the function that merely started it. The handles it used to
-/// capture are parameters now, so the frame reads on its own.
-///
-/// `ControlFlow::Break` ends the loop, which is how a `Quit` message stops it.
 /// Whether a hold just lost its drag offer without arming a drag.
 fn cancelled_hold_needs_cursor_reset(was_pending: bool, state: &PillState) -> bool {
     was_pending
@@ -559,6 +551,14 @@ fn cancelled_hold_needs_cursor_reset(was_pending: bool, state: &PillState) -> bo
         && !state.dragging.get()
 }
 
+/// One frame of the 16 ms loop, as a free function.
+///
+/// This was the body of a closure registered inside `run`, which is why `run`
+/// carried a cyclomatic complexity of 69: the loop's seventeen decisions were
+/// counted against the function that merely started it. The handles it used to
+/// capture are parameters now, so the frame reads on its own.
+///
+/// `ControlFlow::Break` ends the loop, which is how a `Quit` message stops it.
 fn frame_tick(
     receiver: &Rc<RefCell<Receiver<InMessage>>>,
     state_tick: &Rc<PillState>,
@@ -1054,42 +1054,11 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
     }
 }
 
-/// Apply a press on the pill body.
-///
-/// The wiring keeps the closure and this keeps the decision: whether the press
-/// landed on the body, and everything that follows from it. It is a function
-/// because it is the one part of the press closure with nesting in it, and the
-/// event wiring reads better as wiring.
-/// Clear the two press latches. Belongs at the top of [`begin_press`], before the body
-/// test decides whether this press is one.
-///
-/// They used to be written only in the body branch, so a press on a control (Pause, the
-/// style selector) inherited whatever the last body press had left. A body release that
-/// never reached `finish_release` -- the missed-release backstop polls the live button
-/// mask and can clear the gesture between the X server handling the release and GDK
-/// dispatching it -- therefore left `press_began_on_body` true, and the next control
-/// release ran the drag-slop test against a body origin from an unrelated press. Move
-/// the pointer between the two and the control click is discarded.
-///
-/// Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`; this is the
-/// third platform of that fix rather than a new one.
 /// Arms a press that landed on the pill's body.
 ///
-/// Split out of [`begin_press`] so the "clear the previous press's latches before
-/// deciding about this one" rule is a function of the state instead of a property of
-/// two statements' line numbers. `begin_press` needs a `gtk::Entry` and a
-/// `gtk::Window`, so while this lived inline the only test left was a search of the
-/// function's own source text -- which pins the spelling and the formatting, not what
-/// a control press inherits from the body press before it.
-///
-/// `clear_press_latches` runs first and unconditionally. It used to run only in the
-/// body branch, so a press on a control (Pause, the style selector) kept whatever the
-/// previous body press had set: a body release that never reached `finish_release` --
-/// the missed-release backstop can clear the gesture between the X server handling the
-/// release and GDK dispatching it -- left `press_began_on_body` true, and the next
-/// control release then ran the drag-slop test against an unrelated body origin, which
-/// discards the control click when the two are further apart than the slop. Windows and
-/// macOS clear theirs in `on_wm_lbuttondown` and `mouse_down` for the same reason.
+/// Called by [`begin_press`] only after the body test passes. The previous press's
+/// latches were already cleared there, for every press, so this sets only the state
+/// that a body press owns. Split out so the body-press state is a function of its own.
 fn arm_body_press(state: &PillState, x: f64, y: f64) {
     state.pointer_down.set(true);
     state.press_began_on_body.set(true);
@@ -1109,6 +1078,15 @@ fn arm_body_press(state: &PillState, x: f64, y: f64) {
     state.drag_last_y.set(y);
 }
 
+/// Clears the press latches and the release decision.
+///
+/// Runs at the top of [`begin_press`] for every press, body or control. A press on a
+/// control used to inherit the previous body press's latches; a body release that never
+/// reached `finish_release` (the missed-release backstop can end the gesture before GDK
+/// dispatches the release) left `press_began_on_body` set, and the next control release
+/// then ran the drag-slop test against an unrelated body origin, discarding the click.
+/// Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down` for the same
+/// reason.
 fn clear_press_latches(state: &PillState) {
     state.press_began_on_body.set(false);
     state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
@@ -1118,6 +1096,8 @@ fn clear_press_latches(state: &PillState) {
     state.release_decided.set(false);
 }
 
+/// Applies a press: clears the previous press's latches, handles typing focus, and
+/// arms a body press only if the point is on the pill body.
 fn begin_press(
     state: &Rc<PillState>,
     entry: &gtk::Entry,
@@ -3002,15 +2982,6 @@ fn x11_centre(
     ))
 }
 
-/// How much the application window under the pill is shaping it, per backend.
-///
-/// X11 can answer: the root window's children are the top-level windows and the
-/// server can translate their corners into root space. Wayland cannot, by
-/// design -- a client is not told where its surface is, let alone where another
-/// application's window is -- so a Wayland pill has no boundary to meet and
-/// answers [`rust_pill_shared::boundary::WindowContact::NONE`]. That is the
-/// documented fallback rather than a gap: the pill keeps 1:1 tracking, its
-/// clamps and its reduced-motion behaviour, and only the elastic shape is absent.
 /// Whether this session can be asked where another application's window is.
 ///
 /// Two conditions, and the second is not obvious: the X11 walk reaches Xlib
@@ -3026,6 +2997,15 @@ fn window_introspection_available(backend: Backend, scale: f64) -> bool {
     backend == Backend::X11 && scale.is_finite() && scale > 0.0
 }
 
+/// How much the application window under the pill is shaping it, per backend.
+///
+/// X11 can answer: the root window's children are the top-level windows and the
+/// server can translate their corners into root space. Wayland cannot, by
+/// design -- a client is not told where its surface is, let alone where another
+/// application's window is -- so a Wayland pill has no boundary to meet and
+/// answers [`rust_pill_shared::boundary::WindowContact::NONE`]. That is the
+/// documented fallback rather than a gap: the pill keeps 1:1 tracking, its
+/// clamps and its reduced-motion behaviour, and only the elastic shape is absent.
 fn application_window_contact(
     window: &gtk::Window,
     state: &PillState,
