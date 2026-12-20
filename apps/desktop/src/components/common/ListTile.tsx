@@ -286,6 +286,16 @@ export type ListTileProps<C extends ListTileComponent = "div"> = {
   disableRipple?: boolean;
   /** Optional indicator slot (e.g. motion layoutId pill) rendered behind content */
   indicator?: ReactNode;
+  /**
+   * Pointer and focus handlers forwarded to the row shell. Hover-intent warmup
+   * (`useIntentWarmup`) supplies these, and naming them here is what makes the
+   * contract checked: a handler the type does not declare is silently dropped
+   * by a spread, which is how sidebar prefetch stopped firing with no error.
+   */
+  onPointerEnter?: React.PointerEventHandler<HTMLElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLElement>;
+  onFocus?: React.FocusEventHandler<HTMLElement>;
+  onBlur?: React.FocusEventHandler<HTMLElement>;
 };
 
 /** The element a `ListTile` renders, which its ref must therefore point at. */
@@ -312,6 +322,10 @@ export const ListTile = forwardRef(function ListTile<
     disabled,
     disableRipple = true,
     indicator,
+    onPointerEnter,
+    onPointerLeave,
+    onFocus,
+    onBlur,
   }: ListTileProps<C>,
   ref: React.Ref<ListTileElement<C>>,
 ) {
@@ -358,6 +372,10 @@ export const ListTile = forwardRef(function ListTile<
 
   const shellProps = {
     ...shellHandlers,
+    onPointerEnter,
+    onPointerLeave,
+    onFocus,
+    onBlur,
     disablePadding: true,
     sx: [{ position: "relative" }, ...normalizeSx(sx)] as SxProps,
   };

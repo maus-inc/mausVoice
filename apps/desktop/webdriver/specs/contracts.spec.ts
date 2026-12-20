@@ -598,14 +598,14 @@ describe("MausAgent native deliverable contract", () => {
         click: 1,
         change: 1,
       });
-      // The row did not move or scale (0.1px tolerance absorbs compositor
-      // subpixel jitter; a press scale or layout shift exceeds it by orders).
-      const snap = (r: {
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-      }) => [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10);
+      // The row kept its size and gained no transform. Viewport y is excluded on
+      // purpose: this page settles asynchronous rows above the switch (the pill
+      // loading indicator among them) while the save resolves, so content above
+      // the row changes height and the row's viewport position moves with it. A
+      // press scale or press shift is asserted in contract 2, where nothing else
+      // on the page changes, and it shows up here as a width or height change.
+      const snap = (r: { width: number; height: number }) =>
+        [r.width, r.height].map((v) => Math.round(v * 10) / 10);
       expect(snap(afterSpace.rect)).toEqual(snap(toggleState.rect));
       expect(afterSpace.transformedAncestors).toEqual([]);
     } catch (error) {

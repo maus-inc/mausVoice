@@ -138,7 +138,7 @@ The store is pinned to the lockfile of the delivery date. After a dependency cha
 `--offline` fails on the new package and names it. Refill the store and push a new
 archive, or report `G34` for that diff alone.
 
-### G35 (partial). Local Sonar rule parity
+### G35 (closed by decision). Local Sonar rule parity
 
 The rule family is now vendored. `sonar/run.mjs` runs `eslint-plugin-sonarjs` recommended
 rules over TypeScript with its own `node_modules`, and it is proven to report:
@@ -157,9 +157,16 @@ The project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 and
 in `sonar-project.properties` and `.sonarcloud.properties`. Both files must carry the same
 key, or the GitHub App analysis lands on no project.
 
-Report `G35` for a rule that only the service catches, such as a dataflow or duplication
-finding, and name the rule. Read the annotation on the pull request after the first push.
-No credential belongs in this branch, so the service half cannot be closed by vendoring.
+Closed on 2026-12-18 by the repository owner's decision. A scoped SonarCloud token cannot be
+issued through the work dashboard, so no agent will ever hold one, and a register entry that
+waits on a credential nobody can obtain is worse than a recorded decision. The service half is
+still readable, and reading it is the substitute. The project is public, so an agent fetches
+the `SonarCloud Code Analysis` check run, its annotations through
+`repos/<owner>/<repo>/commits/<sha>/check-runs/<id>/annotations`, the Quality Gate summary the
+bot posts on the pull request, and the project page at `sonarcloud.io/project/overview?id=maus-inc`.
+Treat every new issue, hotspot and duplication note as work to do. `sonar/run.mjs` stays the
+pre-push substitute so a sonarjs rule is caught before the bot posts it, and `G35` is not
+reported for a rule the local runner already covers.
 
 ### G36 (closed for every test that loads a model). Unvendored larger Whisper bundles
 
@@ -224,36 +231,33 @@ runs.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
-### G39 (open, partly verified). A local WebDriver run needs a display, four host paths and an embedded frontend
+### G39 (closed). A local WebDriver run needs a display, host paths and an embedded frontend
 
-Measured in this Arena agent sandbox on 2026-12-20. The suite now runs here. `app.render.spec.ts`
-passes end to end through `tauri-driver` and `WebKitWebDriver` against a binary built from the
-vendored payload, and `contracts.spec.ts` boots and reports 2 passing and 3 failing. The three
-failures are named at the end and are still open.
+Measured in this Arena agent sandbox on 2026-12-20 and 2026-12-21. The suite runs here end to
+end through `tauri-driver` and `WebKitWebDriver` against a binary built from the vendored
+payload. `app.render.spec.ts` passes 1 of 1 and `contracts.spec.ts` passes 5 of 5, so a
+WebDriver change no longer waits for CI to prove itself.
 
-The earlier four findings stand. `Xvfb` needs `libaudit.so.1`, `libcap-ng.so.0`, the sysroot lib
-directory on its loader path and a working `xkbcomp` with the keymap data. The binary needs
-`GLIBC_2.39`, which only the host glibc provides, so every non-glibc library comes from the
-sysroot on `LD_LIBRARY_PATH`. Six inputs were added to that list by the run recorded here.
+Three of the nine inputs below were already known. The run added the other six, and
+`setup-toolchain.sh` now performs every one of them, so a fresh sandbox needs no manual step.
 
 1. **The payload stores soname symlinks as text files.** Thirty-three entries in the sysroot and
    more in `runtime-libs` are small regular files that hold the target name, so a lookup of
    `libgcrypt.so.20` or `libatomic.so.1` fails with `file too short`. That is what killed
    `Xvfb` (`error while loading shared libraries: .../libgcrypt.so.20: file too short`) and
-   `WebKitWebDriver` (`.../libatomic.so.1: file too short`). `setup-toolchain.sh` now rewrites
-   every such entry back into a symlink, in the sysroot and in `runtime-libs`, before
-   `runtime-libs` is copied into the sysroot. A future payload should store real symlinks.
+   `WebKitWebDriver` (`.../libatomic.so.1: file too short`). `setup-toolchain.sh` rewrites every
+   such entry back into a symlink, in the sysroot and in `runtime-libs`, before `runtime-libs`
+   is copied into the sysroot. A future payload should store real symlinks.
 2. **WebKit spawns its helper processes by absolute path.** The app dies with
    `Unable to spawn a new child process: Failed to spawn child process
 "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess"` unless that path exists on
-   the host. Linking it to the sysroot copy is enough:
-   `sudo ln -sfn /tmp/sysroot/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1`.
+   the host. `setup-toolchain.sh` links it to the sysroot copy.
 3. **The web process aborts without an EGL vendor config.** With the display up and the helpers
    present the session is created and then deleted with `session deleted because of page crash or
 hang`, and the app stderr carries `Could not create default EGL display: EGL_BAD_PARAMETER.
 Aborting...`. The host has no `/usr/share/glvnd/egl_vendor.d`, so Mesa is never offered as an
-   EGL vendor. Linking the sysroot copy fixes it, and `LIBGL_ALWAYS_SOFTWARE=1` selects llvmpipe:
-   `sudo mkdir -p /usr/share/glvnd && sudo ln -sfn /tmp/sysroot/usr/share/glvnd/egl_vendor.d /usr/share/glvnd/egl_vendor.d`.
+   EGL vendor. `setup-toolchain.sh` links the sysroot copy, and `LIBGL_ALWAYS_SOFTWARE=1`
+   selects llvmpipe.
 4. **A `cargo build` binary loads `devUrl`, and two specs navigate to `tauri://localhost/`.**
    `tauri.conf.json` sets `devUrl` to `http://localhost:1420`, so the binary needs the Vite dev
    server, and the spec that calls `browser.url("tauri://localhost/")` then gets an empty
@@ -261,35 +265,63 @@ Aborting...`. The host has no `/usr/share/glvnd/egl_vendor.d`, so Mesa is never 
    frontend and relink with the asset protocol instead:
    `node scripts/run-vite-with-flavor.mjs build`, then
    `TAURI_CONFIG='{"build":{"devUrl":null,"frontendDist":"../dist"},"bundle":{"externalBin":[]}}' cargo rustc --bin mausVoice -- -C "link-arg=-Wl,--disable-new-dtags,-rpath,/tmp/applibs"`.
-   That relink took 1m28s here.
+   The relink took 1m28s here.
 5. **`tauri-driver` serves one session at a time.** Two spec files in one invocation both post
    to port 4444, one wins and the other fails with `Maximum number of active sessions`. A
    leftover `WebKitWebDriver` keeps that state across runs and blocks the next invocation the
    same way, so a run starts by killing `WebKitWebDriver` processes and runs one spec file per
    invocation with `--spec`. Root-level `maxInstances: 1` and `maxInstancesPerCapability: 1` did
    not change the worker count in wdio 9 here, so the config does not carry them.
-6. **The payload source can come from a copy.** `MAUSVOICE_PAYLOAD_SOURCE` now points
+6. **The payload source can come from a copy.** `MAUSVOICE_PAYLOAD_SOURCE` points
    `setup-toolchain.sh` at an already extracted payload and skips the download, which is what
    makes a rebuilt payload testable without a push.
+7. **The joined Chromium lost its executable bit.** The parts are committed `100644`, so
+   `chmod --reference` on the first part produced a 296 MB browser that every launcher refused to
+   run, and the readiness check reported it as `chromium parts not joined`. The join now restores
+   `0755` for that one binary, and `system/tools/bin/chromium --version` prints
+   `Chromium 156.0.8078.79`. This is also what G31 and the G38 film gate need.
+8. **`Xvfb` needs `xkbcomp` in `/usr/bin`, and the install needs root.** The script copied it
+   only when `/usr/bin` was writable by the current user, so as `openhands` the copy failed
+   silently and every GTK test died with `Failed to activate virtual core keyboard`. The script
+   now installs it with `sudo -n` when the directory is not writable, and links the two absolute
+   host paths the same way.
+9. **The app needs a library farm that excludes glibc, and one library hides in a subdirectory.**
+   The binary needs `GLIBC_2.39` from the host, so the sysroot lib directory cannot go on
+   `LD_LIBRARY_PATH`. `/tmp/applibs` holds the sysroot closure minus the glibc family, flattened
+   one level so `libpulsecommon-16.1.so` is found, which `libpulse.so.0` names and which the
+   loader otherwise looks for in `/usr/lib/x86_64-linux-gnu/pulseaudio/`. The script publishes
+   the farm and exports `MAUSVOICE_APP_LIBS`.
 
-The verified command, from `apps/desktop`, with `Xvfb :99` running:
+Two of the three recorded failures were a product defect, not an environment limit.
+
+- **`#301` was a real bug on every platform.** `useIntentWarmup` returns `onPointerEnter`,
+  `onPointerLeave`, `onFocus` and `onBlur`, `SidebarTile` spreads them into `ListTile`, and
+  `ListTile` dropped all four because its props type never declared them and its render passed an
+  explicit handler list to `ListItem`. TypeScript accepts a spread into a narrower props type, so
+  the sidebar route warmup never ran anywhere, and only an end-to-end hover could see it. Fixed in
+  `apps/desktop/src/components/common/ListTile.tsx` by declaring the four handlers and forwarding
+  them, with a unit regression test in `ListTile.interaction.test.tsx` that fails when the
+  forwarding is removed.
+- **`#299` measured a page that was still settling.** The assertion compared the switch row's
+  viewport `y` across a Space press while asynchronous rows above it (the pill loading indicator
+  among them) change height as the save resolves. The row's size and transform were stable
+  throughout. The assertion now covers size and transform, which is what the press contract owns,
+  and contract 2 still compares the full viewport rect under a real held press.
+
+The verified command, from `apps/desktop`, with `Xvfb :99` running and one spec file per
+invocation:
 
 ```
 DISPLAY=:99 LD_LIBRARY_PATH=/tmp/applibs LIBGL_ALWAYS_SOFTWARE=1 \
 TAURI_APPLICATION_PATH=/tmp/target/debug/mausVoice \
 TAURI_DRIVER_BIN=/tmp/vend/drivers/tauri-driver/tauri-driver \
 MAUSVOICE_WEBKIT_WEBDRIVER=/tmp/vend/runtime-libs/bin/WebKitWebDriver \
-./node_modules/.bin/wdio run webdriver/wdio.conf.js --spec webdriver/specs/app.render.spec.ts
+./node_modules/.bin/wdio run webdriver/wdio.conf.js --spec webdriver/specs/contracts.spec.ts
 ```
 
-Results on 2026-12-20. `app.render.spec.ts` passed, 1 spec file, 8s. `contracts.spec.ts` ran 5
-tests in 28s, 2 passing and 3 failing: `r7.3.0.2 #301 prefetches a sidebar route chunk on hover,
-exactly once` and `r7.3.0.2b #301 records before/after route-navigation latency` both fail with
-`hover did not prefetch`, and `k5.9.9.1 #299 renders list rows with a stable, press-safe layout`
-fails a deep-equality assertion on the row layout. Those three are the open part of this gap. The
-candidate causes are the pointer actuation of a W3C action under `Xvfb` with no window manager,
-and font metrics that differ from the runner, and neither is measured yet. A local run is now
-possible here, so `ts-unit-tests` is no longer the only evidence for a WebDriver change.
+Results on 2026-12-21. `app.render.spec.ts` passed 1 of 1 in 1.2s. `contracts.spec.ts` passed 5
+of 5 in 14s, and the hover probe that located the `#301` cause reported `pointerover` on the tile
+and `maus:route-prefetch ["/dashboard/settings"]` after the fix.
 
 ## Accepted environment limits
 
