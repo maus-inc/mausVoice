@@ -5,7 +5,10 @@ import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../store";
 import {
   getTranscriptionDeletionRevision,
+  isTranscriptionPendingDelete,
   PENDING_DELETE_STORAGE_KEY,
+  scheduleTranscriptionDelete,
+  undoTranscriptionDelete,
 } from "./pending-transcription-delete";
 import { transcriptionAudioCache } from "./transcription-audio-cache";
 import { applyTranscriptionRetention } from "./transcription-retention";
@@ -107,6 +110,25 @@ describe("applyTranscriptionRetention", () => {
     applyTranscriptionRetention([], ["kept"]);
 
     expect(getTranscriptionDeletionRevision()).toBe(before);
+  });
+
+  it("cancels the undo of a row the pass evicted while its delete was pending", () => {
+    const pending = row("pending", "2026-01-01T00:00:01.000Z");
+    seed([row("newest", "2026-01-01T00:00:03.000Z"), pending]);
+    scheduleTranscriptionDelete(pending, 60_000);
+    expect(isTranscriptionPendingDelete(pending.id)).toBe(true);
+
+    applyTranscriptionRetention([pending.id]);
+
+    expect(
+      isTranscriptionPendingDelete(pending.id),
+      "a queued delete whose row is gone must not stay queued",
+    ).toBe(false);
+    expect(
+      undoTranscriptionDelete(pending.id),
+      "undo must not restore a snapshot the database no longer has",
+    ).toBe(false);
+    expect(getAppState().transcriptionById[pending.id]).toBeUndefined();
   });
 
   it("is a no-op when the pass reported nothing", () => {

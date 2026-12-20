@@ -222,6 +222,25 @@ export const undoTranscriptionDelete = (id: string): boolean =>
     return true;
   }) ?? false;
 
+/**
+ * Drop a pending delete whose row retention evicted while its undo window was
+ * open. The snapshot no longer describes a stored row, so restoring it would
+ * put a record in History that the next refresh removes, and the queued id
+ * would ask the database to delete nothing.
+ */
+export const forgetPendingTranscriptionDelete = (
+  id: string,
+  lease?: LocalDataWriteLease,
+): void => {
+  const pending = pendingById.get(id);
+  if (pending) clearTimeout(pending.timer);
+  pendingById.delete(id);
+  const wasQueued = queuedIds.delete(id);
+  if (!pending && !wasQueued) return;
+  deletionRevision += 1;
+  writeQueuedIds(lease);
+};
+
 export const flushPendingTranscriptionDeletes = (): void => {
   if (!hasResumed || !isMainLocalDataWindow()) return;
   const releaseWrite = beginLocalDataWrite();

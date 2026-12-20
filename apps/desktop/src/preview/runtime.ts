@@ -492,7 +492,6 @@ const toDatabase = (data: PreviewData): PreviewDatabase => ({
 const getList = (records: Map<string, WireRecord>): WireRecord[] =>
   [...records.values()].map(clone);
 
-/** The string entries of an optional wire argument, ignoring anything else. */
 const getStringList = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")

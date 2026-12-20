@@ -1,5 +1,8 @@
 import type { LocalDataWriteLease } from "./local-data-write-gate";
-import { noteRetentionDeletions } from "./pending-transcription-delete";
+import {
+  forgetPendingTranscriptionDelete,
+  noteRetentionDeletions,
+} from "./pending-transcription-delete";
 import { produceAppState } from "../store";
 import { transcriptionAudioCache } from "./transcription-audio-cache";
 
@@ -23,6 +26,12 @@ export const applyTranscriptionRetention = (
   }
 
   if (evictedIds.length > 0) {
+    // A delete scheduled after the create captured its protection list is not
+    // in it, so retention can take that row. Dropping the pending entry here is
+    // what stops the undo from restoring a snapshot the database no longer has.
+    for (const id of evictedIds) {
+      forgetPendingTranscriptionDelete(id, lease);
+    }
     // An in-flight `refreshVisibleTranscriptions` read can still return a row
     // this pass removed. The revision makes that read retry instead of putting
     // the id back into a list whose record is gone.
