@@ -7,6 +7,7 @@ import {
   applyPreviewScenario,
   getActivePreviewScenario,
   invokePreviewCommand,
+  PREVIEW_RETENTION_WINDOW,
   PreviewOperationError,
   simulateDictation,
 } from "./runtime";
@@ -347,6 +348,44 @@ describe("browser preview transport", () => {
     await expect(
       invokePreviewCommand<Record<string, unknown>>("user_get_one"),
     ).resolves.toMatchObject(after);
+  });
+
+  it("evicts the row SQLite would evict when two timestamps tie", async () => {
+    applyPreviewScenario("empty");
+    const tied = Date.UTC(2026, 0, 1, 12, 0, 0);
+
+    // Binary collation puts "A2" (0x41) before "a1" (0x61), while a locale-aware
+    // order puts "a1" first and would evict the other row. The row being saved
+    // is protected, so the pass that has to choose is triggered by a newer row.
+    for (const id of ["a1", "A2"]) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id,
+          transcript: "one",
+          timestamp: tied,
+          remoteStatus: null,
+        },
+      });
+    }
+    for (let i = 0; i < PREVIEW_RETENTION_WINDOW - 1; i += 1) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id: `filler-${String(i).padStart(2, "0")}`,
+          transcript: "one",
+          timestamp: tied + 1_000 + i,
+          remoteStatus: null,
+        },
+      });
+    }
+
+    const listed = await invokePreviewCommand<{ id: string }[]>(
+      "transcription_list",
+      { limit: PREVIEW_RETENTION_WINDOW * 2, offset: 0 },
+    );
+    const ids = listed.map((row) => row.id);
+    expect(ids).toContain("a1");
+    expect(ids).not.toContain("A2");
+    expect(ids).toHaveLength(PREVIEW_RETENTION_WINDOW);
   });
 
   it("does not count malformed preview transcripts through object stringification", async () => {

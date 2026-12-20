@@ -502,7 +502,7 @@ const getStringList = (value: unknown): string[] =>
  * native retention window so the preview shows the same History the app does;
  * the value is duplicated rather than imported because the native build owns it.
  */
-const PREVIEW_RETENTION_WINDOW = 20;
+export const PREVIEW_RETENTION_WINDOW = 20;
 
 /**
  * The nullable `api_key_update` columns, in the wire casing the request uses.
@@ -1203,11 +1203,15 @@ class PreviewRuntime {
     if (excess <= 0) return [];
 
     const protectedSet = new Set(protectedIds);
-    const oldestFirst = getList(this.database.transcriptions).sort(
-      (a, b) =>
-        Number(a.timestamp) - Number(b.timestamp) ||
-        String(a.id).localeCompare(String(b.id)),
-    );
+    // SQLite orders the tie by binary collation, so the preview compares code
+    // units rather than using a locale-aware order that can pick another row.
+    const oldestFirst = getList(this.database.transcriptions).sort((a, b) => {
+      const byTimestamp = Number(a.timestamp) - Number(b.timestamp);
+      if (byTimestamp !== 0) return byTimestamp;
+      const left = String(a.id);
+      const right = String(b.id);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     const evictedIds: string[] = [];
     for (const row of oldestFirst) {
       if (evictedIds.length >= excess) break;
