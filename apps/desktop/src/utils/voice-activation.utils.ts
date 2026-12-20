@@ -353,7 +353,7 @@ export const trimVoiceActivationPhrases = (
     // rejects a Latin phrase inside a Latin word.
     const stopEdge = phraseEdge(stopPhrase);
     const stopRegex = new RegExp(
-      `${stopEdge.startsCjk ? "" : `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))`}${stopPattern}${NON_WORD}*$`,
+      `${stopEdge.startsCjk ? `${NON_WORD}*` : `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))`}${stopPattern}${NON_WORD}*$`,
       "iu",
     );
     const match = stopRegex.exec(matchText);
@@ -366,7 +366,7 @@ export const trimVoiceActivationPhrases = (
   if (startPattern) {
     const startEdge = phraseEdge(startPhrase);
     const startRegex = new RegExp(
-      `^${NON_WORD}*${startPattern}${startEdge.endsCjk ? "" : `(?:${NON_WORD}+|(?=${CJK_ONE})|$)`}`,
+      `^${NON_WORD}*${startPattern}${startEdge.endsCjk ? `${NON_WORD}*` : `(?:${NON_WORD}+|(?=${CJK_ONE})|$)`}`,
       "iu",
     );
     const match = startRegex.exec(matchText);

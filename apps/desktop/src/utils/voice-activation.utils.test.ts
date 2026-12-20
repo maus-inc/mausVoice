@@ -177,6 +177,15 @@ describe("trimVoiceActivationPhrases", () => {
     });
   });
 
+  it("removes the separators beside a CJK phrase edge", () => {
+    expect(
+      trimVoiceActivationPhrases("开始，draft，停止", "开始", "停止"),
+    ).toEqual({
+      text: "draft",
+      stopped: true,
+    });
+  });
+
   it("still rejects a Latin phrase inside a Latin word", () => {
     expect(trimVoiceActivationPhrases("heyday", "hey", "")).toEqual({
       text: "heyday",
