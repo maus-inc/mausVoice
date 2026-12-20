@@ -30,8 +30,16 @@ pub(crate) enum ClickAction {
     ReviewEdit(String),
     ReviewCancel(String),
     SendButton,
-    FlashAction,
-    FlashReject,
+    /// The token and generation name the toast the button was drawn for, so a
+    /// region left from a replaced toast cannot dismiss the one on screen.
+    FlashAction {
+        token: String,
+        generation: u64,
+    },
+    FlashReject {
+        token: String,
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +191,8 @@ pub(crate) struct PillState {
     pub(crate) flash_action_label: RefCell<Option<String>>,
     pub(crate) flash_reject_action: RefCell<Option<String>>,
     pub(crate) flash_reject_action_label: RefCell<Option<String>>,
+    /// Bumped whenever a toast is set or cleared; regions from an older toast fail the guard.
+    pub(crate) flash_generation: Cell<u64>,
 
     // Fireworks
     pub(crate) fireworks_active: Cell<bool>,

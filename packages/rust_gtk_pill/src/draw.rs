@@ -1226,9 +1226,20 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let Some((_, label_layout)) = label_layout else {
             continue;
         };
+        let generation = state.flash_generation.get();
         let click = match button {
-            BannerButton::Action => ClickAction::FlashAction,
-            BannerButton::Reject => ClickAction::FlashReject,
+            BannerButton::Action => ClickAction::FlashAction {
+                token: state.flash_action.borrow().clone().unwrap_or_default(),
+                generation,
+            },
+            BannerButton::Reject => ClickAction::FlashReject {
+                token: state
+                    .flash_reject_action
+                    .borrow()
+                    .clone()
+                    .unwrap_or_default(),
+                generation,
+            },
         };
 
         // The button's surface, its glyph and its centred label are shared with

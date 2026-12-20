@@ -148,6 +148,11 @@ fn on_toast(msg: InMessage, state_tick: &Rc<PillState>) {
     *state_tick.flash_action_label.borrow_mut() = action_label;
     *state_tick.flash_reject_action.borrow_mut() = reject_action;
     *state_tick.flash_reject_action_label.borrow_mut() = reject_action_label;
+    // A new toast invalidates regions laid out for the previous one, even when both
+    // carry the same action token.
+    state_tick
+        .flash_generation
+        .set(state_tick.flash_generation.get().wrapping_add(1));
 }
 
 /// Applies `InMessage::DismissToast`.
@@ -1442,6 +1447,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         flash_action_label: RefCell::new(None),
         flash_reject_action: RefCell::new(None),
         flash_reject_action_label: RefCell::new(None),
+        flash_generation: Cell::new(0),
         fireworks_active: Cell::new(false),
         fireworks_elapsed: Cell::new(0.0),
         fireworks_next_launch: Cell::new(0),
@@ -3128,6 +3134,9 @@ fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
 
 fn clear_flash(state: &PillState) {
     rust_pill_shared::flash_banner::FlashHost::clear_flash(state);
+    state
+        .flash_generation
+        .set(state.flash_generation.get().wrapping_add(1));
 }
 
 fn tick(state: &PillState, dt: f64) {
@@ -5368,6 +5377,7 @@ mod painted_deformation_tests {
             ] {
                 let state = initial_state(Backend::X11, None);
                 state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
                 state
                     .click_regions
                     .borrow_mut()
@@ -5376,7 +5386,10 @@ mod painted_deformation_tests {
                         0.0,
                         100.0,
                         100.0,
-                        crate::state::ClickAction::FlashAction,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: state.flash_generation.get(),
+                        },
                     ));
                 if body {
                     arm_body_press(&state, start.0, start.1);
@@ -5398,6 +5411,56 @@ mod painted_deformation_tests {
                     !state.flash_visible.get(),
                     should_dispatch,
                     "body={body}, dragging={dragging}, start={start:?}, end={end:?}"
+                );
+            }
+            window.close();
+        });
+    }
+
+    /// A toast that replaces another with the same action token must not be
+    /// dismissed by a button region drawn for the one it replaced. The token alone
+    /// cannot tell them apart, so the generation has to decide. Both cases run, so
+    /// the current-generation control proves the release path does dismiss.
+    #[test]
+    fn a_region_from_a_replaced_toast_does_not_dismiss_the_current_one() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some(), "fixture must own a GDK window");
+
+            for (region_generation_offset, should_dismiss) in [(1u64, false), (0u64, true)] {
+                let state = initial_state(Backend::X11, None);
+                let current = state.flash_generation.get().wrapping_add(5);
+                state.flash_generation.set(current);
+                state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: current.wrapping_sub(region_generation_offset),
+                        },
+                    ));
+                state.pointer_down.set(true);
+                state.long_press_start_x.set(20.0);
+                state.long_press_start_y.set(20.0);
+                state.dragging.set(false);
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                finish_release(&state, &window, 20.0, 20.0);
+                assert_eq!(
+                    !state.flash_visible.get(),
+                    should_dismiss,
+                    "region generation offset {region_generation_offset}"
                 );
             }
             window.close();
@@ -5435,6 +5498,7 @@ mod painted_deformation_tests {
                     display_id: None,
                 });
                 state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
                 state
                     .click_regions
                     .borrow_mut()
@@ -5443,7 +5507,10 @@ mod painted_deformation_tests {
                         0.0,
                         100.0,
                         100.0,
-                        crate::state::ClickAction::FlashAction,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: state.flash_generation.get(),
+                        },
                     ));
                 if reset {
                     on_reset_position(ResetStrategy::Current, None, &state, &window);
