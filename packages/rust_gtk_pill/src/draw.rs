@@ -225,9 +225,11 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 }
 
 /// Map a legacy rounded overlay to the body box in resting frames.
-/// Deformed and seam-crossing frames use the contour-aware path instead: an
-/// affine map cannot reproduce their actual rounded or dented silhouette. Never wrap the body or the contour-aware path here,
-/// because their geometry already contains the deformation.
+///
+/// Deformed and seam-crossing frames use the contour-aware path instead: an affine
+/// map cannot reproduce their actual rounded or dented silhouette. Never wrap the
+/// body or the contour-aware path here, because their geometry already contains the
+/// deformation.
 fn paint_pill_attached(
     cr: &cairo::Context,
     state: &PillState,
