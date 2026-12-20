@@ -3,6 +3,7 @@
   "description": "Opens Settings > Dictation, opens the Voice activation dialog, and turns the switch on with a pointer click. The switch sits under the phrase card, so the clip holds on the outcome: the switch flips and the behavior card appears below it, or the dialog shows the could-not-start alert when the sandbox has no microphone. Recorded against the real app on the mocked Tauri backend.",
   "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
   "locale": "en-US",
+  "colorScheme": "dark",
   "viewport": {
     "width": 1152,
     "height": 720
