@@ -1033,7 +1033,7 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
 
         // Motion and hover: NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
         // | NSTrackingActiveAlways | NSTrackingInVisibleRect. Always-active is
-        // the point — 0x10 and 0x20 are the first-responder and key-window bits
+        // the point: 0x10 and 0x20 are the first-responder and key-window bits
         // and this panel refuses to become key, so an area built from those is
         // never active and delivers nothing at all.
         let moves: usize = 0x01 | 0x02 | 0x80 | 0x200;

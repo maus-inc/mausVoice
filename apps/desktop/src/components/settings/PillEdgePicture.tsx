@@ -5,7 +5,7 @@ import { Box } from "@mui/material";
  *
  * A sentence cannot show a squeeze, and the row's own copy can only say what
  * happens. This draws it: the left shape is the pill at rest, the right is what
- * the pill becomes against the 1px line that stands for the window edge —
+ * the pill becomes against the 1px line that stands for the window edge.
  * narrower and slightly taller, which is what the renderers actually paint.
  *
  * The two shapes are drawn at the proportions measured from the captured paint
@@ -53,7 +53,7 @@ const strokeWidth = 1.25;
 
 /**
  * The geometry the drawing renders, exposed so a test can check the claim the
- * picture makes — both shapes drawn to one scale — against the numbers actually
+ * picture makes, with both shapes drawn to one scale, against the numbers actually
  * painted rather than against a second derivation of them.
  */
 export const PILL_EDGE_PICTURE_LAYOUT = {

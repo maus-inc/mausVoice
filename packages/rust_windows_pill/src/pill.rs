@@ -489,7 +489,7 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
 ///
 /// One rule, used by both the move handler and the set-cursor handler: an input
 /// field takes the beam, the body takes the four-way move cursor because it is
-/// the drag handle, a selector takes the hand, and everything else the arrow —
+/// the drag handle, a selector takes the hand, and everything else the arrow.
 /// except during a gesture, when the body is still what is being moved and the
 /// pointer routinely leaves it while the window follows.
 /// The cursor for a pointer that has been released, whatever `pointer_down` still says.

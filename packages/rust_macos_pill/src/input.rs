@@ -442,7 +442,7 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 ///
 /// Clicks are not affected: `is_on_pill_at` asks the `ClickAction::Pill`
 /// region the previous frame registered, so the 16/32 px pad only influences
-/// hover intent via `is_in_hover_zone`/`HoverIntent` — widening hover never
+/// hover intent via `is_in_hover_zone`/`HoverIntent`. Widening hover never
 /// swallows a click, and shrinking the painted body refuses one on the part
 /// that is no longer drawn. The three platforms keep this separation
 /// identically (Windows `check_hover` vs `WM_LBUTTONDOWN`, macOS

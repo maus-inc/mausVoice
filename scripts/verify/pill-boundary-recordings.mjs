@@ -281,8 +281,8 @@ const lzwExtend = (state, previous, entry) => {
  */
 /**
  * The entry for one code: the table's own copy, or the one the encoder only
- * implied. A code past the table is the spec's special case — the previous
- * entry plus its first byte — and anything further is a desynchronised stream.
+ * implied. A code past the table is the spec's special case: the previous
+ * entry plus its first byte. Anything further is a desynchronised stream.
  */
 const lzwEntry = (state, code, previous) => {
   if (code < state.entries.length && state.entries[code])

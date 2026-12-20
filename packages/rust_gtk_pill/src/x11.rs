@@ -2130,7 +2130,7 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
         // Transient hot-plug states can leave the cursor on a monitor whose handle
         // is momentarily missing from the list, so no probe matches. Falling back
         // to (0, 0) would throw the pill into the top-left corner of the root
-        // window; park it bottom-centre on the primary monitor instead — the same
+        // window; park it bottom-centre on the primary monitor instead, the same
         // anchor the idle placement logic uses for first paint.
         .or_else(|| {
             primary_monitor_bottom_centre(&display, x11_root_scale(window)).and_then(|(bx, by)| {
@@ -2212,14 +2212,14 @@ pub(crate) fn setup_x11_window(window: &gtk::Window, state: Rc<PillState>) {
         // never reach this timer; the frame tick owns the window while one is
         // held or settling.) Resolving the monitor from the live cursor
         // unconditionally is what used to make the pill leap to another
-        // screen — and snap back to bottom-centre — on every crossing.
+        // screen, and snap back to bottom-centre on every crossing.
         //
-        // The parked/idle anchors are window CENTRES, not toplevel origins —
+        // The parked/idle anchors are window CENTRES, not toplevel origins;
         // matching the macOS/Windows implementations. The toplevel may
         // legitimately overhang the work-area edge now that drag clamping uses
         // the pill's visible footprint, so a raw top-left origin can sit on
         // the wrong monitor near a shared edge. (window.size() is logical and
-        // monitor geometry is physical, so convert with the surface scale —
+        // monitor geometry is physical, so convert with the surface scale;
         // the toplevel lives on the monitor being resolved.)
         let surface_scale = win_tick
             .window()
@@ -2451,7 +2451,7 @@ fn placement_on_monitor(
     // The toplevel is a fixed-size transparent canvas; the visible pill
     // is drawn inside it, centred horizontally and bottom-anchored.
     // Clamping the *toplevel* into the work area boxes the pill into
-    // the middle of the monitor — the invisible canvas margins eat
+    // the middle of the monitor, because the invisible canvas margins eat
     // hundreds of pixels on every side. In dictation mode, clamp the
     // pill's visible footprint instead so it can be parked at the true
     // screen edges; panel/typing modes fill the canvas, so they keep
