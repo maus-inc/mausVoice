@@ -465,6 +465,23 @@ export const claimVoiceTakeForStop = (ref: { current: boolean }): boolean => {
   return activated;
 };
 
+/**
+ * Declines a pending wake when an abort owns it.
+ *
+ * The ref is true only while the current take owns the wake, so a manual take
+ * or a newer voice take is never declined here. A cancelled start that left
+ * the wake pending would make the worker time out and report the microphone
+ * unavailable, which blocks every later hands-free start.
+ */
+export const releaseWakeOnAbort = (
+  ref: { current: boolean },
+  decline: () => void,
+): void => {
+  if (!ref.current) return;
+  ref.current = false;
+  decline();
+};
+
 const handleVoiceActivationEvent = (
   payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
@@ -2435,12 +2452,8 @@ export const DictationSideEffects = () => {
       invalidateRecordingOperation();
       // A voice take cancelled before capture starts must release the wake, or
       // the worker waits out its start timeout, reports unavailable, and blocks
-      // later hands-free starts. The ref is true only while this take owns the
-      // wake, so a manual take or a newer voice take is never declined here.
-      if (takeVoiceActivatedRef.current) {
-        takeVoiceActivatedRef.current = false;
-        declineWake();
-      }
+      // later hands-free starts.
+      releaseWakeOnAbort(takeVoiceActivatedRef, declineWake);
       // The counter this abort invalidated. A start admitted while the teardown
       // below waits takes the next value, and the pill then belongs to that
       // recording: publishing idle afterwards would paint a ready pill over a

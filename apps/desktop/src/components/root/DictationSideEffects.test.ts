@@ -53,6 +53,7 @@ import {
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
+  releaseWakeOnAbort,
   runCurrentRecordingControl,
   surfacePersistedReviewInHistory,
 } from "./DictationSideEffects";
@@ -1632,6 +1633,24 @@ describe("consumeVoiceTake", () => {
       keepFromSample: undefined,
       cue: null,
     });
+  });
+});
+
+describe("releaseWakeOnAbort", () => {
+  it("declines the wake and clears the ref when the take owns it", () => {
+    const take = { current: true };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).toHaveBeenCalledTimes(1);
+    expect(take.current).toBe(false);
+  });
+
+  it("leaves a manual take alone", () => {
+    const take = { current: false };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).not.toHaveBeenCalled();
+    expect(take.current).toBe(false);
   });
 });
 
