@@ -137,13 +137,26 @@ export const SETTING_GROUPS: SettingGroupMeta[] = [
 ];
 
 export type SettingEntry = {
-  /** en.json key: the single source of the row title. */
+  /** The setting's identity; it is also the row's message id unless `titleKey` is set. */
   key: string;
+  /**
+   * en.json key of the row title, when the title copy has moved on from the
+   * setting key. Defaults to `key`. Use only where the key's derived id no
+   * longer matches the wording the row should show.
+   */
+  titleKey?: string;
   page: SettingsPageId;
   /** en.json key of the group heading this row renders under. */
   group: string;
   /** Lowercase synonyms the title alone would miss. */
   aliases: string[];
+};
+
+/** Rows whose title copy has changed since their setting key was minted. */
+const SETTING_TITLE_KEYS: Record<string, string> = {
+  show_pill_position_with_modifier_double_tap:
+    "point_out_the_pill_with_a_double_tap",
+  pill_boundary_deformation: "give_way_at_window_edges",
 };
 
 const settingsForGroup = (
@@ -153,10 +166,15 @@ const settingsForGroup = (
 ): SettingEntry[] =>
   Object.entries(aliasesByKey).map(([key, aliases]) => ({
     key,
+    ...(SETTING_TITLE_KEYS[key] ? { titleKey: SETTING_TITLE_KEYS[key] } : {}),
     page,
     group,
     aliases,
   }));
+
+/** en.json key that names this row's title. */
+export const settingTitleKeyOf = (entry: SettingEntry): string =>
+  entry.titleKey ?? entry.key;
 
 export const SETTING_ENTRIES: SettingEntry[] = [
   ...settingsForGroup("dictation", "microphone_and_feedback", {
@@ -505,7 +523,7 @@ export const searchSettings = (
   )
     .map((entry) => ({
       entry,
-      title: settingTitleOf(entry.key, messages),
+      title: settingTitleOf(settingTitleKeyOf(entry), messages),
       pageTitle: pageTitleOf(entry.page, messages),
       groupTitle: groupTitleOf(entry.group, messages),
     }))

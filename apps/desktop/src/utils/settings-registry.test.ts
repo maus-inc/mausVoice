@@ -14,6 +14,7 @@ import {
   SETTING_GROUPS,
   SETTINGS_PAGES,
   settingEntryOf,
+  settingTitleKeyOf,
   settingTitleOf,
   type SettingsPageId,
 } from "./settings-registry";
@@ -156,7 +157,10 @@ describe("settings registry", () => {
         ),
         `entry ${entry.key} group ${entry.group}`,
       ).toBe(true);
-      expect(messages[entry.key], `entry title ${entry.key}`).toBeTruthy();
+      expect(
+        messages[settingTitleKeyOf(entry)],
+        `entry title ${entry.key}`,
+      ).toBeTruthy();
       for (const alias of entry.aliases) {
         expect(alias, `alias of ${entry.key}`).toBe(alias.toLowerCase());
       }
