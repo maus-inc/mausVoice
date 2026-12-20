@@ -230,15 +230,16 @@ Measured in this Arena agent sandbox on 2026-12-20. The host carries no `Xvfb` a
 `xvfb-run` (`command -v Xvfb` returns nothing), and the sysroot carries both, so the display
 has to come from the payload. Four things stop the suite, in this order.
 
-1. `Xvfb` from the sysroot aborts on `libaudit.so.1` and `libcap-ng.so.0`, which the payload
-   does not carry, and on `libunwind.so.8`, which it carries in the sysroot but not on the
-   loader path the bundled runtime uses. It also needs the keyboard overlay, because it runs
-   `/usr/bin/xkbcomp` by absolute path and reads `/usr/share/X11/xkb`. In the run recorded
-   here the two Debian packages were extracted beside the bundled loader, the sysroot lib
-   directory was added to that one process's library path, and `/usr/bin/xkbcomp` was linked
-   to the sysroot copy. With those three in place `Xvfb :99` starts and creates the socket.
-   Without the overlay, GTK clients fail to activate the virtual core keyboard, so the
-   overlay belongs to this step and is not a separate one.
+1. `Xvfb` from the sysroot needs four inputs before it serves a display. `libaudit.so.1` and
+   `libcap-ng.so.0`, which the payload does not carry. `libunwind.so.8`, which it carries in
+   the sysroot but not on the loader path the bundled runtime uses. The keyboard compiler,
+   because `Xvfb` runs `/usr/bin/xkbcomp` by absolute path. And the keymap data under
+   `/usr/share/X11/xkb`. In the run recorded here the two Debian packages were extracted
+   beside the bundled loader, the sysroot lib directory was added to that one process's
+   library path, and `/usr/bin/xkbcomp` was linked to the sysroot copy, while
+   `/usr/share/X11/xkb` was already present, so that run did not exercise a host without the
+   data. With all four in place `Xvfb :99` starts and creates the socket. Missing the data or
+   the compiler leaves GTK clients unable to activate the virtual core keyboard.
 2. The desktop debug binary does not resolve its libraries. `/tmp/target/debug/mausVoice`
    exits 127 with `libxdo.so.3: cannot open shared object file`, because the build links the
    GTK and WebKit libraries from the sysroot and records no run path.
