@@ -345,12 +345,15 @@ const removeSpans = (text: string, spans: Array<[number, number]>): string => {
   return result + text.slice(cursor);
 };
 
+const normalizeTranscriptText = (transcript: string): string =>
+  transcript.normalize("NFC");
+
 export const trimVoiceActivationPhrases = (
   transcript: string,
   startPhrase: string,
   stopPhrase: string,
 ): VoiceActivationTrim => {
-  const text = transcript.normalize("NFC");
+  const text = normalizeTranscriptText(transcript);
   const matchText = text.replace(APOSTROPHES, "'").replaceAll("\u0130", "i");
   const spans: Array<[number, number]> = [];
   let stopped = false;
@@ -540,7 +543,9 @@ export const trimVoiceActivatedResult = (
     nativeTrimmedWake ? "" : phrases.startPhrase,
     stopCommandAccepted && !nativeSealed ? phrases.stopPhrase : "",
   ).text;
-  if (trimmed === transcript) return result;
+  // The helper normalises and trims before matching, so compare against that
+  // baseline. A whitespace or NFC-only difference is not a removed phrase.
+  if (trimmed === normalizeTranscriptText(transcript).trim()) return result;
   // A trimmed take must not carry processed text that still contains the
   // phrases, or insertion would use it and the stop phrase would reach the
   // target application. Clearing it makes the strategy fall back to the trimmed

@@ -570,6 +570,29 @@ describe("trimVoiceActivatedResult", () => {
     expect(trimmed?.processedTranscript).toBeNull();
   });
 
+  it("keeps processed text when only whitespace or NFC normalisation differs", () => {
+    const spaced: TranscriptionSessionResult = {
+      rawTranscript: "  Send the report.  ",
+      processedTranscript: "Send the report.",
+      warnings: [],
+      metadata: { transcriptionMode: "api" },
+    };
+    expect(trimVoiceActivatedResult(spaced, phrases, false, false, true)).toBe(
+      spaced,
+    );
+
+    const decomposed = "Cafe\u0301 report";
+    const accented: TranscriptionSessionResult = {
+      rawTranscript: decomposed,
+      processedTranscript: "Café report",
+      warnings: [],
+      metadata: { transcriptionMode: "api" },
+    };
+    expect(
+      trimVoiceActivatedResult(accented, phrases, false, false, true),
+    ).toBe(accented);
+  });
+
   it("leaves the transcript alone when the stop command was not accepted", () => {
     const cloud = result("api", "Send the report. Stop listening");
     expect(trimVoiceActivatedResult(cloud, phrases, false, false, true)).toBe(
