@@ -93,7 +93,7 @@ describe("compositing", () => {
     const rows = composite(readFrame(capsule()));
     // The capsule's middle row is y=27+15, near x=100. The alpha is 235 and the stored
     // colour is already premultiplied, so the plate shows through once:
-    // R = 184 + 20*(1 - 235/255) = 186, B = 203 + 20*0.078 = 205.
+    // R = 184 + 20*(1 - 235/255) = 186, B = 203 + 24*0.078 = 205 (plate blue is 24).
     // The old expectation of 204/186/186 read straight-alpha bytes and then multiplied
     // by alpha again, which is the double-multiply this test now guards against.
     assert.deepEqual(

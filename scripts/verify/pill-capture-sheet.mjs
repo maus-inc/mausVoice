@@ -78,9 +78,9 @@ export function composite(frame, background = [20, 20, 24, 255]) {
       // `CAIRO_FORMAT_ARGB32` stores colour *premultiplied* by alpha, so these channels
       // are already `colour * a`. The composite over an opaque plate is therefore
       // `dst = src + background * (1 - a)`: multiplying by `a` a second time darkened
-      // every semi-transparent pixel, and the capsule's 235-alpha edge came out at 204
-      // where it should be 222. The fixture asserted the double-multiplied number, so
-      // the test agreed with the bug.
+      // every semi-transparent pixel. For the capsule's 235-alpha edge over the plate
+      // (blue 203 stored, plate 24), the correct composite is 205 and the double-multiplied
+      // value is 189. The fixture pins 205 in pill-capture-sheet.test.mjs.
       const b = bytes[at];
       const g = bytes[at + 1];
       const r = bytes[at + 2];
@@ -365,6 +365,8 @@ const GLYPHS = {
   "'": ["00100", "00100", "00000", "00000", "00000", "00000", "00000"],
 };
 
+// Drawn for any character the glyph table lacks, so a missing glyph is visible as a box
+// rather than silently blank.
 const UNKNOWN = ["11111", "10001", "10001", "10001", "10001", "10001", "11111"];
 
 /**
