@@ -697,7 +697,10 @@ const persistRecordedSample = async (
   replaceId?: string,
 ): Promise<boolean> => {
   const id = recorded.id;
-  if (!id) return false;
+  // Retention off leaves no clip to describe, but the capture still counts
+  // towards the phrase. An empty capture has nothing to count, and the caller
+  // reports it as a failed commit.
+  if (!id) return recorded.durationMs > 0;
   const descriptor: VoiceActivationSample = {
     id,
     kind,
@@ -838,6 +841,25 @@ export const recordVoiceActivationSample = async (
   return staged.recorded;
 };
 
+/** The deleted sample's position in the list before any pending deletes. */
+const originalDeleteIndex = (index: number): number => {
+  const pending = new Set(
+    Object.values(getAppState().pendingVoiceSampleDeletes).map(
+      (entry) => entry.index,
+    ),
+  );
+  let original = 0;
+  let seen = 0;
+  while (seen <= index) {
+    if (!pending.has(original)) {
+      seen += 1;
+      if (seen > index) break;
+    }
+    original += 1;
+  }
+  return original;
+};
+
 /**
  * Removes a clip's descriptor at once and defers its WAV deletion to the undo
  * window. Deleting the file immediately, as this used to, left nothing to
@@ -855,7 +877,10 @@ export const deleteVoiceActivationSample = async (
     );
     const index = samples.findIndex((sample) => sample.id === id);
     if (index < 0) return false;
-    removed.push({ sample: samples[index], index });
+    removed.push({
+      sample: samples[index],
+      index: originalDeleteIndex(index),
+    });
     preferences.voiceActivationSamples = serializeVoiceActivationSamples(
       samples.filter((sample) => sample.id !== id),
     );
@@ -878,6 +903,11 @@ export const undoVoiceActivationSampleDeletes = async (
     if (entry) pending.push(entry);
   }
   if (pending.length === 0) return false;
+  // Each entry now holds its position before any pending delete. Restoring in
+  // that order, and subtracting the entries still pending before it, keeps the
+  // original order even when several adjacent clips are undone separately.
+  const stillPending = Object.values(getAppState().pendingVoiceSampleDeletes);
+  pending.sort((a, b) => a.index - b.index);
   let restored: PendingVoiceSampleDelete[] = [];
   let rejected: PendingVoiceSampleDelete[] = [];
   let applied = false;
@@ -899,7 +929,10 @@ export const undoVoiceActivationSampleDeletes = async (
           rejectedNow.push(entry);
           continue;
         }
-        const at = Math.min(entry.index, next.length);
+        const before = stillPending.filter(
+          (pendingEntry) => pendingEntry.index < entry.index,
+        ).length;
+        const at = Math.min(entry.index - before, next.length);
         next = [...next.slice(0, at), entry.sample, ...next.slice(at)];
         restoredNow.push(entry);
       }
@@ -989,11 +1022,6 @@ export const retagVoiceActivationSamples = async (
   }, saveError());
 };
 
-/**
- * Deletes every saved clip and clears the descriptor list in one preference
- * write. Deleting each clip through `deleteVoiceActivationSample` in parallel
- * would race on the same list, so one write owns the clear.
- */
 /**
  * Clears every clip in one preference write and defers each WAV deletion to the
  * undo window. The single write keeps a clip recorded during the clear, because

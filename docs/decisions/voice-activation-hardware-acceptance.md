@@ -60,7 +60,8 @@ app log directory at `~/.local/share/com.mausinc.desktop/logs/`, in a file named
 7. The recording indicator closes, the transcript appears, and the terminal
    prints
    `voice activation event: kind=stop state=StopDetected cue=stop accepted=true sample=<m>`
-   with `m` greater than `n`, followed by
+   with `m` greater than `n` when both events share one capture origin (see the
+   cold-reopen rule under Pass criteria), followed by
    `voice activation event: kind=status state=Armed cue=none accepted=false sample=0`.
 8. Read the transcript.
 

@@ -28,7 +28,7 @@
       "action": "move",
       "x": 640,
       "y": 420,
-      "ms": 300
+      "ms": 400
     },
     {
       "action": "scroll",
@@ -67,7 +67,7 @@
       "action": "move",
       "x": 1000,
       "y": 120,
-      "ms": 250
+      "ms": 400
     },
     {
       "action": "wait",

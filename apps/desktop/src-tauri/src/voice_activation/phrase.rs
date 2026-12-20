@@ -184,6 +184,36 @@ fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
     cjk_compact_spans(text, phrase).into_iter().next()
 }
 
+fn is_latin_word_continuation(character: char) -> bool {
+    !is_cjk(character)
+        && (character.is_alphanumeric() || character == '\'' || character == '-')
+}
+
+/// A compact match removes the spaces between words, so a Latin phrase edge
+/// must not swallow the rest of a Latin word that the removed space hid.
+fn compact_edges_are_word_boundaries(
+    text: &str,
+    span: (usize, usize),
+    phrase: &str,
+) -> bool {
+    let before = span
+        .0
+        .checked_sub(1)
+        .and_then(|index| text.chars().nth(index));
+    let after = text.chars().nth(span.1);
+    let before_ok = phrase
+        .chars()
+        .next()
+        .is_some_and(is_cjk)
+        || before.is_none_or(|character| !is_latin_word_continuation(character));
+    let after_ok = phrase
+        .chars()
+        .next_back()
+        .is_some_and(is_cjk)
+        || after.is_none_or(|character| !is_latin_word_continuation(character));
+    before_ok && after_ok
+}
+
 /// Every compact occurrence of `phrase` in `text`, in order. A phrase can repeat
 /// in one segment, and the first occurrence may fall before a caller's minimum
 /// start, so callers that filter by position need all of them.
@@ -218,7 +248,10 @@ fn cjk_compact_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
         let Some(last) = map.get(end_byte.saturating_sub(1)).copied() else {
             break;
         };
-        spans.push((begin, last + 1));
+        let span = (begin, last + 1);
+        if compact_edges_are_word_boundaries(text, span, &compact_phrase) {
+            spans.push(span);
+        }
         from = byte_index
             + compact[byte_index..]
                 .chars()
@@ -462,6 +495,20 @@ mod tests {
     #[test]
     fn cjk_compact_spans_keeps_overlapping_occurrences() {
         assert_eq!(cjk_compact_spans("你好好好", "好好"), vec![(1, 3), (2, 4)]);
+    }
+
+    #[test]
+    fn cjk_compact_spans_rejects_a_latin_word_continuation() {
+        assert_eq!(cjk_compact_spans("你好good morning", "你好go"), Vec::new());
+        assert_eq!(cjk_compact_spans("你好go morning", "你好go"), vec![(0, 4)]);
+        assert_eq!(cjk_compact_spans("good你好", "go你好"), Vec::new());
+        assert_eq!(cjk_compact_spans("go你好", "go你好"), vec![(0, 4)]);
+    }
+
+    #[test]
+    fn phrase_detection_rejects_a_compact_cjk_phrase_inside_a_latin_word() {
+        assert!(!phrase_detected("你好good morning", "你好go"));
+        assert!(phrase_detected("你好go now", "你好go"));
     }
 
     #[test]

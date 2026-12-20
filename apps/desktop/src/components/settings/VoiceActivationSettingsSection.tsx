@@ -280,8 +280,15 @@ const getPhraseErrorMessage = (
 
 const useSyncedDraft = (value: string): [string, (next: string) => void] => {
   const [draft, setDraft] = useState(value);
+  const syncedRef = useRef(value);
   useEffect(() => {
-    setDraft(value);
+    if (value === syncedRef.current) return;
+    const previous = syncedRef.current;
+    syncedRef.current = value;
+    // A save publishes its result after the write completes. Keep an edit the
+    // user made while that write was pending, and adopt the new value only
+    // when the draft still matches the value it replaced.
+    setDraft((current) => (current === previous ? value : current));
   }, [value]);
   return [draft, setDraft];
 };
@@ -524,6 +531,7 @@ const usePhraseRecording = ({
     error,
     setError,
   } = state;
+  const intl = useIntl();
   const trimmedDraft = draftPhrase.trim();
   const target = isVoiceActivationPhraseUsable(trimmedDraft)
     ? trimmedDraft
@@ -552,6 +560,7 @@ const usePhraseRecording = ({
       setCommitting(true);
       try {
         if (!(await commitVoiceActivationSample(staged, kind))) {
+          setError(intl.formatMessage({ defaultMessage: "Recording failed" }));
           return;
         }
       } finally {
@@ -580,15 +589,21 @@ const usePhraseRecording = ({
 
   const use = async () => {
     if (!canUse) return;
+    const generation = generationRef.current;
+    const current = () => generation === generationRef.current;
     const ids = recordings
       .map((entry) => entry.id)
       .filter((id): id is string => id !== null);
     try {
       await retagVoiceActivationSamples(ids, phrase);
     } catch (cause) {
-      setError(errorText(cause));
+      if (current()) setError(errorText(cause));
       return;
     }
+    // A cancel during the retag closes the recorder and bumps the generation.
+    // Applying the phrase then would use a cancelled capture, and its stale
+    // close could close a recorder that was reopened in the meantime.
+    if (!current()) return;
     onUse(phrase);
     onClose();
   };
@@ -1856,8 +1871,8 @@ const PhraseRow = ({
       onBlur={onBlur}
       placeholder={
         isStart
-          ? intl.formatMessage({ defaultMessage: "Hey Maus" })
-          : intl.formatMessage({ defaultMessage: "Stop listening" })
+          ? DEFAULT_VOICE_ACTIVATION_START_PHRASE
+          : DEFAULT_VOICE_ACTIVATION_STOP_PHRASE
       }
       ariaLabel={
         isStart

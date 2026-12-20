@@ -95,16 +95,20 @@ Whenever any required tool, scanner, browser, media utility, WebDriver driver, m
 
   ```
   git rev-parse HEAD                        # the SHA the receipt must name
+  git push origin HEAD:<branch>             # the check reads the pushed head
   # edit /tmp/pr-body.md so the receipt and the head line carry that SHA
   gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@/tmp/pr-body.md
   gh pr checks <n> | grep "Full-diff coding standards review"   # success on that head
   ```
 
-  When the job already ran against the previous body, patch the body again with a
-  real content change and wait for the run the `edited` event starts. Do not use
-  `gh run rerun <run-id>` for this: a rerun replays the event payload from the
-  original trigger, so it still reads the old body and keeps failing. Do not treat
-  that stale failure as a code defect.
+  The body must name a commit the branch already carries. Patching the body for a
+  local commit that is not pushed leaves the job comparing the receipt with the
+  old head, so the push comes first. When the job already ran against the
+  previous body, patch the body again with a real content change and wait for the
+  run the `edited` event starts. Do not use `gh run rerun <run-id>` for this: a
+  rerun replays the event payload from the original trigger, so it still reads
+  the old body and keeps failing. Do not treat that stale failure as a code
+  defect.
 - [ ] I polled CI and the review bots to green rather than ending the session after one snapshot
 - [ ] No unresolved review thread remains, and I resolved only threads whose fix is on the new head
 - [ ] Sonar reports 0 New issues and empty annotations

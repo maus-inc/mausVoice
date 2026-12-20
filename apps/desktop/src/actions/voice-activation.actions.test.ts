@@ -518,6 +518,56 @@ describe("voice activation samples", () => {
     );
   });
 
+  it("accepts a staged capture when retention leaves no clip to describe", async () => {
+    setPrefs({
+      voiceActivationRetainSamples: false,
+      voiceActivationSamples: "[]",
+    });
+    persistPreferences();
+    mocks.invoke.mockImplementation((...args: unknown[]) => {
+      const command = args[0];
+      return Promise.resolve(
+        command === "voice_activation_record_sample"
+          ? { id: null, heard: "hey maus", detected: true, durationMs: 1_000 }
+          : undefined,
+      );
+    });
+
+    const staged = await stageVoiceActivationSample("Hey Maus");
+
+    await expect(commitVoiceActivationSample(staged, "start")).resolves.toBe(
+      true,
+    );
+    expect(
+      JSON.parse(
+        (userPrefs() as { voiceActivationSamples: string })
+          .voiceActivationSamples,
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a staged capture that recorded no audio", async () => {
+    setPrefs({
+      voiceActivationRetainSamples: false,
+      voiceActivationSamples: "[]",
+    });
+    persistPreferences();
+    mocks.invoke.mockImplementation((...args: unknown[]) => {
+      const command = args[0];
+      return Promise.resolve(
+        command === "voice_activation_record_sample"
+          ? { id: null, heard: "", detected: false, durationMs: 0 }
+          : undefined,
+      );
+    });
+
+    const staged = await stageVoiceActivationSample("Hey Maus");
+
+    await expect(commitVoiceActivationSample(staged, "start")).resolves.toBe(
+      false,
+    );
+  });
+
   it("committing a staged capture applies the retention cap", async () => {
     const samples = Array.from({ length: 10 }, (_, index) =>
       sampleRecord(`old-${index}`, index),
@@ -606,6 +656,33 @@ describe("voice activation samples", () => {
       "voice_activation_delete_sample",
       expect.anything(),
     );
+  });
+
+  it("restores adjacent clips in their original order after separate undos", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([
+        sampleRecord("a", 0),
+        sampleRecord("b", 1),
+        sampleRecord("c", 2),
+      ]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      applyPrefsUpdate(update as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("a");
+    await deleteVoiceActivationSample("b");
+    await undoVoiceActivationSampleDeletes(["a"]);
+    await undoVoiceActivationSampleDeletes(["b"]);
+
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved.map((entry) => entry.id)).toEqual(["a", "b", "c"]);
   });
 
   it("puts a cancelled delete back on the deletion path when the restore write never runs", async () => {

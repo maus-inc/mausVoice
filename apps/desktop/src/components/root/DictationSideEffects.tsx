@@ -2180,6 +2180,7 @@ export const DictationSideEffects = () => {
       },
       () => recordingOperationRef.current,
       () => stopDictationRecording(),
+      () => dictationControllerRef.current?.isStopping ?? false,
     );
     return finalizeDictationActivation(activation);
   }, []);
@@ -4088,7 +4089,8 @@ export const DictationSideEffects = () => {
           );
           // A refused voice start never began capture, so the wake must be
           // released or the worker sits in `WakeDetected` until it times out.
-          releaseVoiceTake(voiceActivated);
+          // `abortRecording` releases it synchronously before its first await,
+          // so a newer wake admitted during the teardown keeps its own.
           return;
         }
 

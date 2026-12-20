@@ -216,16 +216,20 @@ export const bindRecordingActivation = (
   ) => Promise<void>,
   getCurrentOperation: () => number,
   stop: () => Promise<void>,
+  isCancelled: () => boolean = () => false,
 ) => {
   let ownedOperation: number | null = null;
   return {
     start: async (generation: number) => {
       ownedOperation = null;
       // A start can await the pill reveal, and an abort during that wait bumps
-      // the operation counter. The callback checks this before it opens the
-      // microphone, so a cancelled start does not resume into a recording.
+      // the operation counter. A toggle during the reveal latches a stop in the
+      // controller instead, so `isCancelled` covers that cancel too. Both are
+      // checked before the microphone opens, so a cancelled start does not
+      // resume into a recording.
       const requested = getCurrentOperation();
-      const isStillWanted = () => getCurrentOperation() === requested;
+      const isStillWanted = () =>
+        getCurrentOperation() === requested && !isCancelled();
       await start(
         (operation) => {
           ownedOperation ??= operation;
