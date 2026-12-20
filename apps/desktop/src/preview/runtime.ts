@@ -1210,7 +1210,8 @@ class PreviewRuntime {
       if (byTimestamp !== 0) return byTimestamp;
       const left = String(a.id);
       const right = String(b.id);
-      return left < right ? -1 : left > right ? 1 : 0;
+      if (left === right) return 0;
+      return left < right ? -1 : 1;
     });
     const evictedIds: string[] = [];
     for (const row of oldestFirst) {
