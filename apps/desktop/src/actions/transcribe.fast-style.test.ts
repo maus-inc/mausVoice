@@ -18,10 +18,10 @@ vi.mock("../utils/log.utils", () => ({ getLogger: () => loggerMock }));
 // Imported after the mock so the module picks up the stubbed logger.
 const { applyFastLocalStyle } = await import("./transcribe.actions");
 
-const run = (rawTranscript: string, toneId: string) => {
+const run = async (rawTranscript: string, toneId: string) => {
   const metadata: PostProcessMetadata = {};
   const warnings: string[] = [];
-  const result = applyFastLocalStyle({
+  const result = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
@@ -41,14 +41,14 @@ describe("applyFastLocalStyle", () => {
   // with nothing inserted and nothing reported.
   it.each(["default", "formal", "concise", "notes"])(
     "returns null when tone %s strips the whole transcript",
-    (toneId) => {
-      const { result } = run("um uh er", toneId);
+    async (toneId) => {
+      const { result } = await run("um uh er", toneId);
       expect(result).toBeNull();
     },
   );
 
-  it("still returns styled output when the transform produces text", () => {
-    const { result } = run(
+  it("still returns styled output when the transform produces text", async () => {
+    const { result } = await run(
       "um so basically we shipped the release today",
       "concise",
     );
@@ -59,8 +59,8 @@ describe("applyFastLocalStyle", () => {
     expect(result.styled.length).toBeGreaterThan(0);
   });
 
-  it("reports the fast mode in metadata when it does apply", () => {
-    const { result, metadata } = run(
+  it("reports the fast mode in metadata when it does apply", async () => {
+    const { result, metadata } = await run(
       "um so basically we shipped the release today",
       "concise",
     );
@@ -68,8 +68,8 @@ describe("applyFastLocalStyle", () => {
     expect(metadata.postProcessMode).toBe("fast");
   });
 
-  it("does not claim the fast mode when it bailed out", () => {
-    const { result, metadata } = run("um uh er", "concise");
+  it("does not claim the fast mode when it bailed out", async () => {
+    const { result, metadata } = await run("um uh er", "concise");
     expect(result).toBeNull();
     expect(metadata.postProcessMode).toBeUndefined();
   });
@@ -86,20 +86,20 @@ describe("fast style over the chunk size", () => {
   const TAIL = "zztaillowzz";
   const OVER_CAP = `${"dictation word ".repeat(2000)} ${TAIL}.`;
 
-  const style = (mutate: (state: typeof INITIAL_APP_STATE) => void) => {
+  const style = async (mutate: (state: typeof INITIAL_APP_STATE) => void) => {
     const state = structuredClone(INITIAL_APP_STATE);
     mutate(state);
     setAppState(state, true);
-    return run(OVER_CAP, "concise");
+    return await run(OVER_CAP, "concise");
   };
 
   beforeEach(() => {
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
 
-  it("styles the whole dictation and warns about nothing", () => {
+  it("styles the whole dictation and warns about nothing", async () => {
     expect(OVER_CAP.length).toBeGreaterThan(FAST_STYLE_MAX_INPUT_CHARS);
-    const { result, metadata, warnings } = style(() => undefined);
+    const { result, metadata, warnings } = await style(() => undefined);
     expect(result).not.toBeNull();
     if (result === null) throw new Error("expected a styled result");
     // The tail past the cap survives, which is what used to be lost.
@@ -123,11 +123,11 @@ describe("fast style over the chunk size", () => {
         s.local.ephemeralSessionActive = true;
       },
     ],
-  ])("still drops nothing under %s", (_label, mutate) => {
+  ])("still drops nothing under %s", async (_label, mutate) => {
     // These two states used to switch the warning's wording, which only made
     // sense because a tail had been discarded. They must not reintroduce a claim
     // that text was lost.
-    const { result, warnings } = style(mutate);
+    const { result, warnings } = await style(mutate);
     expect(result).not.toBeNull();
     if (result === null) throw new Error("expected a styled result");
     expect(result.styled.toLowerCase()).toContain(TAIL);
@@ -137,13 +137,13 @@ describe("fast style over the chunk size", () => {
 });
 
 describe("the reason a last-resort local attempt did nothing", () => {
-  const attempt = (
+  const attempt = async (
     rawTranscript: string,
     language: string,
     reportUnsupported: boolean,
-  ): PostProcessMetadata => {
+  ): Promise<PostProcessMetadata> => {
     const metadata: PostProcessMetadata = {};
-    applyFastLocalStyle({
+    await applyFastLocalStyle({
       rawTranscript,
       toneId: "default",
       metadata,
@@ -155,25 +155,25 @@ describe("the reason a last-resort local attempt did nothing", () => {
     return metadata;
   };
 
-  it("names the language when the dictation is not English", () => {
+  it("names the language when the dictation is not English", async () => {
     expect(
-      attempt("hola, nos vemos mañana", "es", true)
+      (await attempt("hola, nos vemos mañana", "es", true))
         .postProcessUnsupportedLocalReason,
     ).toBe("language");
   });
 
-  it("names the empty result when the rules delete every word", () => {
+  it("names the empty result when the rules delete every word", async () => {
     expect(
-      attempt("um uh er", "en", true).postProcessUnsupportedLocalReason,
+      (await attempt("um uh er", "en", true)).postProcessUnsupportedLocalReason,
     ).toBe("empty");
   });
 
-  it("records nothing when a provider can still style the dictation", () => {
-    const metadata = attempt("hola, nos vemos mañana", "es", false);
+  it("records nothing when a provider can still style the dictation", async () => {
+    const metadata = await attempt("hola, nos vemos mañana", "es", false);
     expect(metadata.postProcessUnsupportedLocal).toBeUndefined();
   });
 
-  it("names an unreadable local profile list as unavailable", () => {
+  it("names an unreadable local profile list as unavailable", async () => {
     setAppState(
       {
         ...INITIAL_APP_STATE,
@@ -185,7 +185,7 @@ describe("the reason a last-resort local attempt did nothing", () => {
       true,
     );
     const metadata: PostProcessMetadata = {};
-    applyFastLocalStyle({
+    await applyFastLocalStyle({
       rawTranscript: "ship it",
       toneId: "local:gone",
       metadata,

@@ -223,7 +223,7 @@ export const findChunkCut = (
  * One chunk of a long dictation, plus what the transforms need to know about where it
  * starts.
  */
-type Chunk = {
+export type Chunk = {
   text: string;
   /** Offset of `text` in the input, so spans can be read per chunk. */
   start: number;
@@ -370,13 +370,14 @@ const nextChunkEnd = (
   start: number,
   windowEnd: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
+  maxChars = MAX_INPUT_CHARS,
 ): ChunkCut & { indivisible: boolean } => {
   // Overlapping spans are read as one interval, and the merged interval is
   // what can run past the cap: three short dictionary terms can chain into
   // 17,000 characters, and a cut moved past that interval would hand a
   // transform a chunk it refuses.
   const spanning = mergedSpanCovering(spans, start);
-  if (spanning && spanning.end - start > MAX_INPUT_CHARS) {
+  if (spanning && spanning.end - start > maxChars) {
     // A mark that closes the token ("…<link>.") belongs to it. Left to the next
     // chunk, the join would put a space in front of the mark.
     let end = spanning.end;
@@ -436,8 +437,9 @@ const nextChunkEnd = (
 export const splitIntoChunks = (
   text: string,
   protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
+  maxChars = MAX_INPUT_CHARS,
 ): Chunk[] => {
-  if (text.length <= MAX_INPUT_CHARS) {
+  if (text.length <= maxChars) {
     return [{ text, start: 0, startsSentence: true }];
   }
 
@@ -447,15 +449,16 @@ export const splitIntoChunks = (
   // cut that produced it was a sentence boundary.
   let startsSentence = true;
   while (start < text.length) {
-    if (text.length - start <= MAX_INPUT_CHARS) {
+    if (text.length - start <= maxChars) {
       chunks.push({ text: text.slice(start), start, startsSentence });
       break;
     }
     const { end, indivisible, opensSentence } = nextChunkEnd(
       text,
       start,
-      start + MAX_INPUT_CHARS,
+      start + maxChars,
       protectedSpans,
+      maxChars,
     );
     chunks.push({
       text: text.slice(start, end),
@@ -2099,6 +2102,16 @@ const ACTION_SENTENCE_RE = new RegExp(
   String.raw`^(?:${ACTION_OPENER_PREFIXES})?(?:${ACTION_IMPERATIVES.join("|")})\b|${ACTION_FIRST_PERSON}|${ACTION_ANYWHERE}`,
   "i",
 );
+
+/**
+ * Sentences that state a decision the speaker made. These are not actions: the
+ * speaker is recording the outcome, not asking for work, so they get their own
+ * section instead of a checkbox.
+ */
+export const DECISION_SENTENCE_RE = new RegExp(
+  String.raw`^(?:(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b|\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b`,
+  "i",
+);
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 /**
  * One note line. A protected token longer than the chunk cap arrives verbatim
@@ -2106,7 +2119,11 @@ const ACTION_SENTENCE_RE = new RegExp(
  * and capitalise its first letter.
  */
 type NoteLine = { text: string; verbatim: boolean };
-type NoteBuckets = { notes: NoteLine[]; actions: string[] };
+type NoteBuckets = {
+  notes: NoteLine[];
+  decisions: string[];
+  actions: string[];
+};
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -2125,12 +2142,14 @@ const classifyForNotes = (
     ? assertWithinChunkSize(raw).trim()
     : cleanDictation(raw, startsSentence);
   const notes: NoteLine[] = [];
+  const decisions: string[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
-    if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
+    if (DECISION_SENTENCE_RE.test(sentence)) decisions.push(sentence);
+    else if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
     else notes.push({ text: sentence, verbatim: false });
   }
-  return { notes, actions };
+  return { notes, decisions, actions };
 };
 
 /** Fold one chunk's buckets into the running totals, preserving order. */
@@ -2139,6 +2158,7 @@ const mergeNoteBuckets = (
   from: NoteBuckets,
 ): NoteBuckets => ({
   notes: [...into.notes, ...from.notes],
+  decisions: [...into.decisions, ...from.decisions],
   actions: [...into.actions, ...from.actions],
 });
 
@@ -2149,7 +2169,7 @@ const mergeNoteBuckets = (
  * see `applyFastStyle`.
  */
 const renderNotes = (buckets: NoteBuckets): string => {
-  const { notes, actions } = buckets;
+  const { notes, decisions, actions } = buckets;
   const parts: string[] = [];
   if (notes.length > 0) {
     parts.push(
@@ -2159,6 +2179,14 @@ const renderNotes = (buckets: NoteBuckets): string => {
             ? note.text
             : `- ${capitalizeFirst(note.text.replace(/\.$/, ""))}`,
         )
+        .join("\n"),
+    );
+  }
+  if (decisions.length > 0) {
+    if (parts.length > 0) parts.push("");
+    parts.push(
+      decisions
+        .map((s) => `- ${capitalizeFirst(s.replace(/\.$/, ""))}`)
         .join("\n"),
     );
   }
@@ -2388,10 +2416,14 @@ const notesFromChunks = (chunks: readonly Chunk[], prepared: boolean): string =>
           // resized, so it is carried through untouched instead of throwing and
           // losing the formatting for the whole dictation.
           chunk.indivisible
-            ? { notes: [{ text: chunk.text, verbatim: true }], actions: [] }
+            ? {
+                notes: [{ text: chunk.text, verbatim: true }],
+                decisions: [],
+                actions: [],
+              }
             : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
         ),
-      { notes: [], actions: [] },
+      { notes: [], decisions: [], actions: [] },
     ),
   );
 

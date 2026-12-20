@@ -488,6 +488,32 @@ describe("local-only post-processing", () => {
     expect(result.metadata.postProcessMode).toBe("api");
   });
 
+  it("sends a cloud-captured take to the provider when the mode switched to local", async () => {
+    // The take captured a cloud style, and the person switched to Local before
+    // it was post-processed. The captured kind wins, so it still goes to the
+    // provider instead of being forced through the on-device engine.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "local";
+      draft.toneById["cloud-1"] = tone({
+        id: "cloud-1",
+        promptTemplate: "Rewrite this.",
+      });
+    });
+    generateTextMock.mockResolvedValue({
+      text: JSON.stringify({ result: "Styled by the provider." }),
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "cloud-1",
+      toneIsLocal: false,
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+    expect(result.metadata.postProcessMode).toBe("api");
+  });
+
   it("sends a take that captured a cloud style when a local profile now holds the id", async () => {
     // The capture says cloud, and a local profile has since taken the id. The
     // captured kind wins, so the take still goes to the provider.

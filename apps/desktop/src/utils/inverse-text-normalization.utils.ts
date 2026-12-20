@@ -1461,14 +1461,264 @@ const rewriteOutsideAddresses = (
   return out + rewrite(text.slice(cursor));
 };
 
+/**
+ * The words that join a spoken URL path or a spoken technical identifier. Each
+ * is an ordinary English word, so the pass that reads them only runs where the
+ * text already looks technical: after a protocol or `www`, or next to a cue
+ * word such as "file", "variable" or "endpoint".
+ */
+const SPOKEN_JOIN_MARKER: Readonly<Record<string, string>> = {
+  dot: ".",
+  slash: "/",
+  dash: "-",
+  hyphen: "-",
+  underscore: "_",
+  colon: ":",
+};
+
+/** Extensions that make a spoken "dot <word>" a file name. */
+const SPOKEN_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json",
+  "js",
+  "ts",
+  "tsx",
+  "jsx",
+  "md",
+  "txt",
+  "yml",
+  "yaml",
+  "csv",
+  "html",
+  "css",
+  "py",
+  "rs",
+  "sh",
+  "toml",
+  "lock",
+  "env",
+  "sql",
+  "xml",
+  "pdf",
+  "png",
+  "jpg",
+  "jpeg",
+  "svg",
+  "gif",
+  "zip",
+  "gz",
+  "log",
+  "ini",
+  "conf",
+  "cfg",
+  "go",
+  "java",
+  "rb",
+  "php",
+  "cpp",
+  "hpp",
+]);
+
+const SPOKEN_FILE_EXTENSION_ALTERNATION = [...SPOKEN_FILE_EXTENSIONS]
+  .sort((left, right) => right.length - left.length)
+  .join("|");
+
+/** Words that promise a technical identifier rather than an ordinary phrase. */
+const SPOKEN_IDENTIFIER_CUES: ReadonlySet<string> = new Set([
+  "variable",
+  "function",
+  "field",
+  "column",
+  "key",
+  "flag",
+  "option",
+  "parameter",
+  "argument",
+  "identifier",
+  "id",
+  "name",
+  "file",
+  "filename",
+  "path",
+  "route",
+  "endpoint",
+  "class",
+  "method",
+  "command",
+  "branch",
+  "tag",
+  "header",
+  "env",
+  "config",
+  "property",
+  "attribute",
+  "table",
+  "schema",
+  "called",
+  "named",
+]);
+
+const SPOKEN_PROTOCOL_RE =
+  /\b((?:h\s+t\s+t\s+p\s*s?)|https?|ftp)\s+colon\s+slash\s+slash\b/giu;
+const SPOKEN_WWW_RE = /\bw\s*w\s*w\s+dot\b/giu;
+const SPOKEN_JOIN_SEPARATOR_RE =
+  /\s+(dot|slash|dash|hyphen|underscore|colon)\s+/iu;
+const SPOKEN_JOIN_TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}._~%+-]*/u;
+const SPOKEN_SLASH_RE = /\s+slash\s+/iu;
+
+const joinSpokenProtocols = (text: string): string =>
+  text.replace(
+    SPOKEN_PROTOCOL_RE,
+    (_match, protocol: string) =>
+      `${protocol.replace(/\s+/gu, "").toLowerCase()}://`,
+  );
+
+const joinSpokenWww = (text: string): string =>
+  text.replace(SPOKEN_WWW_RE, "www.");
+
+/**
+ * Join the spoken separators that continue a URL or identifier. Returns the
+ * joined suffix and the offset after it, so the caller copies the original
+ * text and never rebuilds the part it did not touch.
+ */
+const consumeSpokenJoin = (
+  text: string,
+  start: number,
+  allowed: ReadonlySet<string>,
+): { joined: string; end: number } => {
+  let scan = start;
+  while (scan < text.length && /\s/u.test(text.charAt(scan))) scan += 1;
+  const first = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(scan));
+  if (!first || first.index !== 0) return { joined: "", end: start };
+  let joined = first[0];
+  scan += first[0].length;
+  for (;;) {
+    const rest = text.slice(scan);
+    const separator = SPOKEN_JOIN_SEPARATOR_RE.exec(rest);
+    if (!separator || separator.index !== 0) break;
+    const marker = separator[1].toLowerCase();
+    if (!allowed.has(marker)) break;
+    const afterSeparator = scan + separator[0].length;
+    const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSeparator));
+    if (!token || token.index !== 0) break;
+    joined += `${SPOKEN_JOIN_MARKER[marker] ?? ""}${token[0]}`;
+    scan = afterSeparator + token[0].length;
+  }
+  return { joined, end: scan };
+};
+
+const URL_PATH_SEPARATORS: ReadonlySet<string> = new Set([
+  "dot",
+  "slash",
+  "dash",
+  "hyphen",
+  "underscore",
+  "colon",
+]);
+/** Join the spoken path after a protocol or `www`. */
+const joinSpokenUrlPaths = (text: string): string => {
+  let out = "";
+  let cursor = 0;
+  for (const start of text.matchAll(/:\/\/|www\./giu)) {
+    const at = (start.index ?? 0) + start[0].length;
+    if (at < cursor) continue;
+    const { joined, end } = consumeSpokenJoin(text, at, URL_PATH_SEPARATORS);
+    if (!joined) continue;
+    out += text.slice(cursor, at) + joined;
+    cursor = end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+};
+
+/** Join a spoken `slash` path after a host that is already written. */
+const joinSpokenPathAfterHost = (text: string): string => {
+  let out = "";
+  let cursor = 0;
+  for (const host of text.matchAll(HOST_RE)) {
+    const end = (host.index ?? 0) + host[0].length;
+    if (end < cursor) continue;
+    let scan = end;
+    let joined = "";
+    for (;;) {
+      const slash = SPOKEN_SLASH_RE.exec(text.slice(scan));
+      if (!slash || slash.index !== 0) break;
+      const afterSlash = scan + slash[0].length;
+      const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSlash));
+      if (!token || token.index !== 0) break;
+      joined += `/${token[0]}`;
+      scan = afterSlash + token[0].length;
+    }
+    if (!joined) continue;
+    out += text.slice(cursor, end) + joined;
+    cursor = scan;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+};
+
+const SPOKEN_FILE_RE = new RegExp(
+  String.raw`\b([\p{L}\p{N}_-]+)\s+dot\s+(${SPOKEN_FILE_EXTENSION_ALTERNATION})\b`,
+  "giu",
+);
+
+const joinSpokenFileNames = (text: string): string =>
+  text.replace(SPOKEN_FILE_RE, (match, name: string, extension: string) =>
+    SPOKEN_ADDRESS_STOPWORDS.has(name.toLowerCase())
+      ? match
+      : `${name}.${extension}`,
+  );
+
+const SPOKEN_UNDERSCORE_RE =
+  /\b([\p{L}\p{N}]+)\s+underscore\s+([\p{L}\p{N}]+)\b/giu;
+const SPOKEN_KEBAB_RE =
+  /\b([\p{L}\p{N}]+)\s+(dash|hyphen)\s+([\p{L}\p{N}]+)\b/giu;
+
+const joinSpokenSnake = (text: string): string =>
+  text.replace(SPOKEN_UNDERSCORE_RE, (match, left: string, right: string) =>
+    SPOKEN_ADDRESS_STOPWORDS.has(left.toLowerCase()) ||
+    SPOKEN_ADDRESS_STOPWORDS.has(right.toLowerCase())
+      ? match
+      : `${left}_${right}`,
+  );
+
+const joinSpokenKebab = (text: string): string =>
+  text.replace(
+    SPOKEN_KEBAB_RE,
+    (
+      match,
+      left: string,
+      _separator: string,
+      right: string,
+      offset: number,
+      whole: string,
+    ) => {
+      if (
+        SPOKEN_ADDRESS_STOPWORDS.has(left.toLowerCase()) ||
+        SPOKEN_ADDRESS_STOPWORDS.has(right.toLowerCase())
+      ) {
+        return match;
+      }
+      const cue = wordsBeforeOffset(whole, offset).some((word) =>
+        SPOKEN_IDENTIFIER_CUES.has(word),
+      );
+      return cue ? `${left}-${right}` : match;
+    },
+  );
+
 export const normalizeSpokenForms = (text: string): string => {
   if (!text || !/[a-z]/i.test(text)) return text;
   try {
-    // Addresses go first. "dot" and "at" are ordinary words, so a number word
-    // beside them ("three dot com") must be read as an address before the
+    // Protocols and `www` go first, because the path after them is joined
+    // before the domain rule sees a bare host. Addresses then go before the
+    // number rules, because "dot" and "at" are ordinary words, and a number
+    // word beside them ("three dot com") must be read as an address before the
     // cardinal rules could claim it.
-    const out = joinSpokenAddresses(text);
-    return rewriteOutsideAddresses(out, (part) => {
+    const withProtocols = joinSpokenWww(joinSpokenProtocols(text));
+    const withPaths = joinSpokenUrlPaths(withProtocols);
+    const withHostPaths = joinSpokenPathAfterHost(
+      joinSpokenAddresses(withPaths),
+    );
+    const withFiles = joinSpokenFileNames(withHostPaths);
+    const withIdentifiers = joinSpokenKebab(joinSpokenSnake(withFiles));
+    return rewriteOutsideAddresses(withIdentifiers, (part) => {
       let styled = applyTimeRules(part);
       styled = applyDateRules(styled);
       return applyCardinalRules(styled);

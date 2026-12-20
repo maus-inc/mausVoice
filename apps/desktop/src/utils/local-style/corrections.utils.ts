@@ -25,6 +25,7 @@ import {
   mapOutsideRanges,
   selfCorrectionHead,
   splitIntoChunks,
+  type Chunk,
 } from "../fast-style.utils";
 import type { LocalEdit, LocalEditCategory } from "./edits.utils";
 import type {
@@ -1073,6 +1074,178 @@ const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
+/** Auxiliaries before a subject that make its verb part of a question. */
+const AUXILIARIES_BEFORE_SUBJECT: ReadonlySet<string> = new Set([
+  "do",
+  "does",
+  "did",
+  "have",
+  "has",
+  "had",
+  "will",
+  "would",
+  "can",
+  "could",
+  "should",
+  "may",
+  "might",
+  "must",
+  "shall",
+]);
+
+/** The word immediately before `index`, lowercased, or "" at a boundary. */
+const previousWord = (text: string, index: number): string => {
+  let end = index;
+  while (end > 0 && /\s/u.test(text.charAt(end - 1))) end -= 1;
+  let start = end;
+  while (start > 0 && !/\s/u.test(text.charAt(start - 1))) start -= 1;
+  return text.slice(start, end).toLowerCase();
+};
+
+/**
+ * Tense and pronoun case. These are context repairs rather than spelling: the
+ * speaker used a real word, but the sentence needs a different form of it.
+ */
+const TENSE_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "grammar.irregular-past",
+    category: "grammar",
+    pattern: /\b(I|we|you|they|he|she|it)\s+seen\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) =>
+      AUXILIARIES_BEFORE_SUBJECT.has(
+        previousWord(match.input ?? "", match.index),
+      )
+        ? null
+        : `${match[1] ?? ""} saw`,
+  },
+  {
+    ruleId: "grammar.have-went",
+    category: "grammar",
+    pattern: /\b(have|has|had)\s+went\b/giu,
+    priority: 45,
+    confidence: 0.95,
+    replacement: (match) => `${match[1] ?? ""} gone`,
+  },
+  {
+    ruleId: "grammar.subject-have",
+    category: "grammar",
+    pattern: /\b(he|she|it)\s+have\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) =>
+      AUXILIARIES_BEFORE_SUBJECT.has(
+        previousWord(match.input ?? "", match.index),
+      )
+        ? null
+        : `${match[1] ?? ""} has`,
+  },
+  {
+    ruleId: "grammar.subject-has",
+    category: "grammar",
+    pattern: /\b(I|we|you|they)\s+has\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) =>
+      AUXILIARIES_BEFORE_SUBJECT.has(
+        previousWord(match.input ?? "", match.index),
+      )
+        ? null
+        : `${match[1] ?? ""} have`,
+  },
+  {
+    ruleId: "grammar.past-done",
+    category: "grammar",
+    pattern: /\bI\s+done\b/gu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: () => "I did",
+  },
+  {
+    // "if he were" and "I wish she were" are subjunctive, which is correct.
+    ruleId: "grammar.singular-were",
+    category: "grammar",
+    pattern: /\b(he|she|it)\s+were\b/giu,
+    priority: 45,
+    confidence: 0.85,
+    replacement: (match) => {
+      const before = previousWord(match.input ?? "", match.index);
+      const subjunctive = new Set([
+        "if",
+        "though",
+        "unless",
+        "as",
+        "wish",
+        "suppose",
+        "supposing",
+      ]);
+      return subjunctive.has(before) ? null : `${match[1] ?? ""} was`;
+    },
+  },
+];
+
+const OBJECT_PRONOUN_RULE: PatternRule = {
+  ruleId: "grammar.object-pronoun",
+  category: "grammar",
+  pattern:
+    /\b(between|with|for|to|from|at|about|of)\s+(you|him|her|us|them)\s+and\s+I\b/giu,
+  priority: 46,
+  confidence: 0.9,
+  replacement: (match) => `${match[1] ?? ""} ${match[2] ?? ""} and me`,
+};
+
+const SUBJECT_PRONOUN_RULE: PatternRule = {
+  ruleId: "grammar.subject-pronoun",
+  category: "grammar",
+  pattern:
+    /(^|[.!?]\s+|,\s+)(?:me\s+and\s+(him|her|them)|(him|her|them)\s+and\s+me)\b/gimu,
+  priority: 46,
+  confidence: 0.9,
+  replacement: (match) => {
+    const prefix = match[1] ?? "";
+    const other = (match[2] ?? match[3] ?? "").toLowerCase();
+    const subject = other === "him" ? "he" : other === "her" ? "she" : "they";
+    return `${prefix}${subject} and I`;
+  },
+};
+
+/** Fixed phrases a speaker says with the wrong word, not the wrong spelling. */
+const CONTEXT_IDIOM_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "grammar.could-care-less",
+    category: "grammar",
+    pattern: /\bcould\s+care\s+less\b/giu,
+    priority: 44,
+    confidence: 0.9,
+    replacement: () => "couldn't care less",
+  },
+  {
+    ruleId: "grammar.intents-and-purposes",
+    category: "grammar",
+    pattern: /\bfor\s+all\s+intensive\s+purposes\b/giu,
+    priority: 44,
+    confidence: 0.95,
+    replacement: () => "for all intents and purposes",
+  },
+  {
+    ruleId: "grammar.supposably",
+    category: "grammar",
+    pattern: /\bsupposably\b/giu,
+    priority: 44,
+    confidence: 0.95,
+    replacement: () => "supposedly",
+  },
+  {
+    ruleId: "grammar.irregardless",
+    category: "grammar",
+    pattern: /\birregardless\b/giu,
+    priority: 44,
+    confidence: 0.95,
+    replacement: () => "regardless",
+  },
+];
+
 const AN_EXCEPTIONS: ReadonlySet<string> = new Set([
   "unicorn",
   "union",
@@ -1484,6 +1657,263 @@ const STRONG_CONCISION_RULES: ReadonlyArray<PatternRule> = [
     replacement: () => "",
   },
 ];
+
+/**
+ * Wordiness that has a shorter everyday equivalent. These run at light
+ * concision because they remove no meaning: the sentence says the same thing
+ * with fewer words.
+ */
+const CLARITY_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:a\s+large\s+number\s+of|a\s+great\s+number\s+of)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "many",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\ba\s+small\s+number\s+of\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "a few",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:the\s+majority\s+of|a\s+majority\s+of)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "most",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bin\s+the\s+event\s+that\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "if",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern:
+      /\b(?:in\s+spite\s+of\s+the\s+fact\s+that|despite\s+the\s+fact\s+that|regardless\s+of\s+the\s+fact\s+that)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "although",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bon\s+account\s+of\s+the\s+fact\s+that\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "because",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bat\s+the\s+present\s+time\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "now",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bin\s+the\s+near\s+future\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "soon",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:is|are|am)\s+able\s+to\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "can",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:has|have)\s+the\s+ability\s+to\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "can",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bmake\s+a\s+decision\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "decide",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\btake\s+into\s+consideration\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "consider",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bcome\s+to\s+the\s+conclusion\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "conclude",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bprovide\s+assistance\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "help",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bin\s+a\s+timely\s+manner\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "on time",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:each\s+and\s+every|every\s+single)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "every",
+  },
+  {
+    ruleId: "concision.redundant-pair",
+    category: "concision",
+    pattern:
+      /\b(?:absolutely\s+essential|completely\s+eliminate|advance\s+planning|close\s+proximity|end\s+result|past\s+history|future\s+plans|basic\s+fundamentals|unexpected\s+surprise|exact\s+same|free\s+gift|added\s+bonus)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: (match) => {
+      const pair = match[0].toLowerCase().split(/\s+/u);
+      return pair.at(-1) ?? match[0];
+    },
+  },
+  {
+    ruleId: "concision.redundant-acronym",
+    category: "concision",
+    pattern:
+      /\b(ATM|PIN|LCD|HIV|RAM)\s+(?:machine|number|display|virus|memory)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: (match) => match[1] ?? match[0],
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:prior\s+to|previous\s+to)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "before",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\bsubsequent\s+to\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "after",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern: /\b(?:with\s+regard\s+to|in\s+reference\s+to)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "about",
+  },
+  {
+    ruleId: "concision.wordiness",
+    category: "concision",
+    pattern:
+      /\b(utilize|utilizes|utilized|utilizing|utilisation|utilization)\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: (match) => {
+      const word = match[0].toLowerCase();
+      if (word === "utilizes") return matchCase(match[0], "uses");
+      if (word === "utilized") return matchCase(match[0], "used");
+      if (word === "utilizing") return matchCase(match[0], "using");
+      return matchCase(match[0], "use");
+    },
+  },
+  {
+    ruleId: "concision.redundant",
+    category: "concision",
+    pattern: /\bvery\s+unique\b/giu,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => "unique",
+  },
+];
+
+/** Openers that add no information and can be removed at strong concision. */
+const STRONG_CLARITY_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "concision.empty-opener",
+    category: "concision",
+    pattern:
+      /\b(?:it\s+is\s+important\s+to\s+note\s+that|it\s+should\s+be\s+noted\s+that|needless\s+to\s+say|as\s+a\s+matter\s+of\s+fact)\s*,?\s*/giu,
+    priority: 36,
+    confidence: 0.9,
+    replacement: () => "",
+  },
+];
+
+/** The shortest run-on the strong pass will split, in words. */
+const RUN_ON_MIN_WORDS = 24;
+
+/**
+ * A comma before a coordinating conjunction and a subject pronoun is the seam
+ * of a run-on sentence. Splitting there gives two sentences the speaker can
+ * read, and keeps the conjunction's meaning where it carries one.
+ */
+const RUN_ON_SEAM_RE =
+  /,\s+(and|so|then)\s+((?:I|we|you|he|she|it|they|there)\b)/giu;
+
+const splitRunOnSentences = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
+  const protectedSpans = findProtectedSpans(text, dictionaryTerms);
+  let out = "";
+  let cursor = 0;
+  for (const span of sentenceSpans(text, protectedSpans)) {
+    out += text.slice(cursor, span.start);
+    const sentence = text.slice(span.start, span.end);
+    const words = sentence.trim().split(/\s+/u).filter(Boolean).length;
+    out +=
+      words >= RUN_ON_MIN_WORDS
+        ? sentence.replace(
+            RUN_ON_SEAM_RE,
+            (_match, conjunction: string, pronoun: string) => {
+              const word = conjunction.toLowerCase();
+              return word === "and"
+                ? `. ${capitalizeFirst(pronoun)}`
+                : `. ${capitalizeFirst(word)} ${pronoun}`;
+            },
+          )
+        : sentence;
+    cursor = span.end;
+  }
+  return out + text.slice(cursor);
+};
 
 const CONTRACTION_EXPANSION_RULES: ReadonlyArray<PatternRule> =
   CONTRACTION_RES.map<PatternRule>(([pattern, expansion]) => ({
@@ -1925,11 +2355,33 @@ const applyGrammarRules = (
       strictness,
       trace,
     );
+    text = runRules(
+      text,
+      CONTEXT_IDIOM_RULES,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.grammar.agreement) {
     text = runRules(
       text,
       agreementRules(startsSentence),
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
+    text = runRules(text, TENSE_RULES, dictionaryTerms, strictness, trace);
+    text = applyRule(
+      text,
+      OBJECT_PRONOUN_RULE,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
+    text = applyRule(
+      text,
+      SUBJECT_PRONOUN_RULE,
       dictionaryTerms,
       strictness,
       trace,
@@ -1976,21 +2428,29 @@ const applyConcisionRules = (
 ): string => {
   if (profile.concision === "off") return out;
   const { strictness } = profile;
-  const text = runRules(
-    out,
-    CONCISION_RULES,
-    dictionaryTerms,
-    strictness,
-    trace,
-  );
+  let text = runRules(out, CONCISION_RULES, dictionaryTerms, strictness, trace);
+  text = runRules(text, CLARITY_RULES, dictionaryTerms, strictness, trace);
   if (profile.concision !== "strong") return text;
-  return runRules(
+  text = runRules(
     text,
     STRONG_CONCISION_RULES,
     dictionaryTerms,
     strictness,
     trace,
   );
+  text = runRules(
+    text,
+    STRONG_CLARITY_RULES,
+    dictionaryTerms,
+    strictness,
+    trace,
+  );
+  const split = splitRunOnSentences(text, dictionaryTerms);
+  if (split !== text) {
+    trace.push("concision.split-sentence");
+    text = split;
+  }
+  return text;
 };
 
 // An explicit Expand or Contract wins. Keep defers to the register, so a
@@ -2227,67 +2687,76 @@ const chunkSpans = (
  *   run one word again, and it is why this repair cannot move inside
  *   `correctChunk`.
  */
-const correctChunks = (
-  raw: string,
+type CorrectedChunk = {
+  text: string;
+  trace: string[];
+  opensQuestion: boolean;
+};
+
+/**
+ * One chunk, with the separators the chunker cut on kept outside the rules. A
+ * chunk that opens a sentence cannot close a question the chunk before it
+ * opened, so a stale carry never turns a statement into a question.
+ */
+const correctOneChunk = (
+  chunk: Chunk,
+  index: number,
+  total: number,
+  opensQuestion: boolean,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
+): CorrectedChunk => {
+  if (chunk.indivisible) {
+    return { text: chunk.text, trace: [], opensQuestion };
+  }
+  const leadingLength = chunk.text.length - chunk.text.trimStart().length;
+  const coreEnd = chunk.text.trimEnd().length;
+  const leading = chunk.text.slice(0, leadingLength);
+  const trailing = chunk.text.slice(coreEnd);
+  if (coreEnd <= leadingLength) {
+    return { text: chunk.text, trace: [], opensQuestion };
+  }
+  const core = chunk.text.slice(leadingLength, coreEnd);
+  const trace: string[] = [];
+  const carriedQuestion = chunk.startsSentence ? false : opensQuestion;
+  const corrected = correctChunk(
+    core,
+    {
+      startsSentence: chunk.startsSentence,
+      isFinal: index === total - 1,
+      opensQuestionCarried: carriedQuestion,
+      trace,
+    },
+    profile,
+    dictionaryTerms,
+    context,
+  );
+  // The corrected chunk is the one to read: a boundary the pass inserted
+  // ("... the summary. Then ...") closes the sentence even though the raw
+  // dictation had no mark there.
+  const nextOpen = questionOpenAfter(
+    corrected,
+    carriedQuestion,
+    findProtectedSpans(corrected, dictionaryTerms),
+  );
+  // The chunker cuts on a space, so a chunk can open or close with the
+  // separator that belongs between two words. Every rule trims its input, so
+  // rewriting the raw chunk lost that separator and the join glued the words
+  // at the seam into one. The separators sit outside the rewritten core, and
+  // the outer edges of the dictation stay trimmed as before.
+  const head = index === 0 ? "" : leading;
+  const tail = index === total - 1 ? "" : trailing;
+  return { text: `${head}${corrected}${tail}`, trace, opensQuestion: nextOpen };
+};
+
+/** The seam passes and final stop, shared by the synchronous and async runs. */
+const finishCorrectedChunks = (
+  joined: string,
+  ruleIds: string[],
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
 ): { text: string; ruleIds: string[] } => {
-  const ruleIds: string[] = [];
-  const chunks = splitIntoChunks(raw, chunkSpans(raw, dictionaryTerms));
-  // A question opener can sit in an earlier chunk than the text that closes the
-  // sentence, so the opener is carried forward. Only the last sentence can gain
-  // a mark, and it needs to know that it opened as one.
-  let opensQuestion = false;
-  const joined = chunks
-    .map((chunk, index) => {
-      // A protected token wider than the window has no place to cut, so the
-      // chunker emits it whole. It stays opaque here as well: the rules would
-      // scan it, and the point of the window is that no rule sees more than it.
-      if (chunk.indivisible) return chunk.text;
-      const leadingLength = chunk.text.length - chunk.text.trimStart().length;
-      const coreEnd = chunk.text.trimEnd().length;
-      const leading = chunk.text.slice(0, leadingLength);
-      const trailing = chunk.text.slice(coreEnd);
-      // A chunk that is nothing but separators has nothing to correct, and only
-      // a mid-string one can exist, because the cut lands on a space.
-      if (coreEnd <= leadingLength) return chunk.text;
-      const core = chunk.text.slice(leadingLength, coreEnd);
-      const trace: string[] = [];
-      // A chunk that opens a sentence cannot close a question the chunk before
-      // it opened, so a stale carry never turns a statement into a question.
-      const carriedQuestion = chunk.startsSentence ? false : opensQuestion;
-      const corrected = correctChunk(
-        core,
-        {
-          startsSentence: chunk.startsSentence,
-          isFinal: index === chunks.length - 1,
-          opensQuestionCarried: carriedQuestion,
-          trace,
-        },
-        profile,
-        dictionaryTerms,
-        context,
-      );
-      // The corrected chunk is the one to read: a boundary the pass inserted
-      // ("... the summary. Then ...") closes the sentence even though the raw
-      // dictation had no mark there.
-      opensQuestion = questionOpenAfter(
-        corrected,
-        carriedQuestion,
-        findProtectedSpans(corrected, dictionaryTerms),
-      );
-      ruleIds.push(...trace);
-      // The chunker cuts on a space, so a chunk can open or close with the
-      // separator that belongs between two words. Every rule trims its input, so
-      // rewriting the raw chunk lost that separator and the join glued the words
-      // at the seam into one. The separators sit outside the rewritten core, and
-      // the outer edges of the dictation stay trimmed as before.
-      const head = index === 0 ? "" : leading;
-      const tail = index === chunks.length - 1 ? "" : trailing;
-      return `${head}${corrected}${tail}`;
-    })
-    .join("");
   // The pass runs per chunk, so a phrase that straddles a seam is not a phrase
   // to either call: "twenty" ends one chunk and "three" opens the next, and
   // neither chunk holds a number. Rewriting the join once more closes the seam,
@@ -2309,6 +2778,106 @@ const correctChunks = (
   const text = ensureSentencePunctuation(withoutRepeats, true);
   if (text !== withoutRepeats) ruleIds.push("punctuation.final-stop");
   return { text, ruleIds: [...new Set(ruleIds)] };
+};
+
+const correctChunks = (
+  raw: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  context: CorrectionContext,
+): { text: string; ruleIds: string[] } => {
+  const ruleIds: string[] = [];
+  const chunks = splitIntoChunks(raw, chunkSpans(raw, dictionaryTerms));
+  let opensQuestion = false;
+  const parts: string[] = [];
+  chunks.forEach((chunk, index) => {
+    const result = correctOneChunk(
+      chunk,
+      index,
+      chunks.length,
+      opensQuestion,
+      profile,
+      dictionaryTerms,
+      context,
+    );
+    opensQuestion = result.opensQuestion;
+    ruleIds.push(...result.trace);
+    parts.push(result.text);
+  });
+  return finishCorrectedChunks(
+    parts.join(""),
+    ruleIds,
+    profile,
+    dictionaryTerms,
+  );
+};
+
+/** The chunk size the async pass uses, small enough to keep one slice short. */
+const ASYNC_CHUNK_CHARS = 2_000;
+/** How long a slice may run before the pass yields to the event loop. */
+const YIELD_BUDGET_MS = 8;
+
+export type LocalCorrectionsAsyncOptions = {
+  /** The chunk size. Smaller chunks make each synchronous slice shorter. */
+  maxChars?: number;
+  /** Replaces the default `setTimeout(0)` yield, for tests. */
+  yieldToEventLoop?: () => Promise<void>;
+};
+
+/**
+ * The asynchronous corrections run. It performs the same work as
+ * `runLocalCorrections`, but it splits the dictation into smaller chunks and
+ * yields to the event loop between them, so a long dictation does not hold the
+ * renderer for its whole duration. A short dictation is one chunk and takes the
+ * same synchronous path with no yield.
+ */
+export const runLocalCorrectionsAsync = async (
+  raw: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[] = [],
+  context: CorrectionContext = {},
+  options: LocalCorrectionsAsyncOptions = {},
+): Promise<{ text: string; ruleIds: string[] }> => {
+  const maxChars = options.maxChars ?? ASYNC_CHUNK_CHARS;
+  const yieldToEventLoop =
+    options.yieldToEventLoop ??
+    (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  const ruleIds: string[] = [];
+  const chunks = splitIntoChunks(
+    raw,
+    chunkSpans(raw, dictionaryTerms),
+    maxChars,
+  );
+  let opensQuestion = false;
+  let sliceStarted = performance.now();
+  const parts: string[] = [];
+  for (let index = 0; index < chunks.length; index += 1) {
+    const result = correctOneChunk(
+      chunks[index],
+      index,
+      chunks.length,
+      opensQuestion,
+      profile,
+      dictionaryTerms,
+      context,
+    );
+    opensQuestion = result.opensQuestion;
+    ruleIds.push(...result.trace);
+    parts.push(result.text);
+    if (
+      index < chunks.length - 1 &&
+      performance.now() - sliceStarted >= YIELD_BUDGET_MS
+    ) {
+      await yieldToEventLoop();
+      sliceStarted = performance.now();
+    }
+  }
+  return finishCorrectedChunks(
+    parts.join(""),
+    ruleIds,
+    profile,
+    dictionaryTerms,
+  );
 };
 
 export const runLocalCorrections = (

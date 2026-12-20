@@ -464,9 +464,10 @@ describe("LocalStyleProfilesSettings", () => {
     selectProfile("My profile");
 
     const reset = Array.from(container.querySelectorAll("button")).find(
-      (candidate) => candidate.textContent?.includes("Reset"),
+      (candidate) => candidate.textContent?.includes("Reset to defaults"),
     );
-    expect(reset).toBeUndefined();
+    expect(reset).toBeDefined();
+    expect((reset as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("edits a custom profile instead of a built-in one", () => {
@@ -1218,7 +1219,13 @@ describe("LocalStyleProfilesSettings", () => {
       "sample dictation",
     );
     const original = textarea.value;
-    expect(container.textContent).not.toContain("Restore sample");
+    const restoreBefore = must(
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Restore sample",
+      ) ?? null,
+      "restore sample",
+    );
+    expect(restoreBefore.disabled).toBe(true);
 
     typeSample("a different sentence");
 
@@ -1571,11 +1578,17 @@ describe("LocalStyleProfilesSettings", () => {
     });
   });
 
-  it("offers no section reset for a style that matches its defaults", () => {
+  it("keeps the section reset disabled for a style that matches its defaults", () => {
     seed();
     render();
 
-    expect(container.textContent).not.toContain("Reset section");
+    const reset = must(
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Reset section",
+      ) ?? null,
+      "reset section",
+    );
+    expect(reset.disabled).toBe(true);
   });
 
   it("names the output shape a style writes", () => {

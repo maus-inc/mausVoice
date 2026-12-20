@@ -402,3 +402,51 @@ describe("spoken address review findings", () => {
     );
   });
 });
+
+describe("spoken URLs and technical identifiers", () => {
+  it("joins a spoken URL with a path", () => {
+    expect(
+      normalizeSpokenForms(
+        "open https colon slash slash example dot com slash docs",
+      ),
+    ).toBe("open https://example.com/docs");
+    expect(
+      normalizeSpokenForms(
+        "go to h t t p s colon slash slash example dot com slash api slash v2",
+      ),
+    ).toBe("go to https://example.com/api/v2");
+    expect(
+      normalizeSpokenForms("visit www dot example dot com slash docs"),
+    ).toBe("visit www.example.com/docs");
+  });
+
+  it("joins a spoken slash path after a written host", () => {
+    expect(normalizeSpokenForms("go to example dot com slash docs")).toBe(
+      "go to example.com/docs",
+    );
+  });
+
+  it("joins a spoken file name and identifier", () => {
+    expect(normalizeSpokenForms("open the config dot json file")).toBe(
+      "open the config.json file",
+    );
+    expect(normalizeSpokenForms("rename the variable user underscore id")).toBe(
+      "rename the variable user_id",
+    );
+    expect(normalizeSpokenForms("the feature flag new dash checkout")).toBe(
+      "the feature flag new-checkout",
+    );
+  });
+
+  it("leaves ordinary prose alone", () => {
+    expect(normalizeSpokenForms("add a dash of salt")).toBe(
+      "add a dash of salt",
+    );
+    expect(normalizeSpokenForms("the dot com bubble")).toBe(
+      "the dot com bubble",
+    );
+    expect(normalizeSpokenForms("put an underscore under it")).toBe(
+      "put an underscore under it",
+    );
+  });
+});

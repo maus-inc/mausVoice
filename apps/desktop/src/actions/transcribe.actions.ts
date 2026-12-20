@@ -86,7 +86,7 @@ import {
   applyFastStyle,
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
-import { applyLocalStyleToTone } from "../utils/local-style/engine.utils";
+import { applyLocalStyleToToneAsync } from "../utils/local-style/engine.utils";
 import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
 import { resolvePostProcessingRoute } from "../utils/post-processing-routing.utils";
 import { isEnglishSanitizeLanguage } from "../utils/sanitize-language.utils";
@@ -743,7 +743,7 @@ type LocalStyleAttempt = {
   language: string;
 };
 
-const applyEngineStyle = ({
+const applyEngineStyle = async ({
   rawTranscript,
   toneId,
   customProfileId,
@@ -751,7 +751,7 @@ const applyEngineStyle = ({
   dictionaryTerms,
   reason,
   language,
-}: LocalStyleAttempt): { styled: string | null; failed: boolean } => {
+}: LocalStyleAttempt): Promise<{ styled: string | null; failed: boolean }> => {
   // Off runs the fixed built-in transforms, and Local is the mode that applies
   // the profiles a person edited. Reading the saved overrides here let an edit
   // made for Local change what Off does.
@@ -760,12 +760,14 @@ const applyEngineStyle = ({
   try {
     return {
       styled:
-        applyLocalStyleToTone(
-          rawTranscript,
-          toneId,
-          profiles,
-          { dictionaryTerms, language },
-          customProfileId,
+        (
+          await applyLocalStyleToToneAsync(
+            rawTranscript,
+            toneId,
+            profiles,
+            { dictionaryTerms, language },
+            customProfileId,
+          )
         )?.text ?? null,
       failed: false,
     };
@@ -806,10 +808,10 @@ const isLocalLanguageSupported = (
   return false;
 };
 
-const resolveStyledText = (
+const resolveStyledText = async (
   attempt: LocalStyleAttempt,
-): { styled: string | null; failed: boolean } => {
-  const engine = applyEngineStyle(attempt);
+): Promise<{ styled: string | null; failed: boolean }> => {
+  const engine = await applyEngineStyle(attempt);
   if (engine.styled !== null || attempt.reason === "local-mode") return engine;
   return {
     styled: applyLegacyFastStyle(
@@ -883,7 +885,7 @@ type LocalStyleRequest = {
   reportUnsupported: boolean;
 };
 
-const buildFastLocalStyle = ({
+const buildFastLocalStyle = async ({
   rawTranscript,
   toneId,
   metadata,
@@ -891,7 +893,10 @@ const buildFastLocalStyle = ({
   reason,
   language,
   reportUnsupported,
-}: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
+}: LocalStyleRequest): Promise<{
+  styled: string;
+  fastDurationMs: number;
+} | null> => {
   const state = getAppState();
   // The provider path styles with the default tone when no style is set, so the
   // local path has to resolve the same one or the dictation comes back raw.
@@ -905,7 +910,7 @@ const buildFastLocalStyle = ({
     tone === null ? capturedLocalProfileId : (tone.localProfileId ?? null);
 
   const startedAt = performance.now();
-  const { styled, failed } = resolveStyledText({
+  const { styled, failed } = await resolveStyledText({
     rawTranscript,
     toneId: effectiveToneId,
     customProfileId,
@@ -1007,9 +1012,9 @@ const deliverUnstyledAfterProviderFailure = (
   return rawTranscript;
 };
 
-export const applyFastLocalStyle = (
+export const applyFastLocalStyle = async (
   request: LocalStyleRequest,
-): { styled: string; fastDurationMs: number } | null => {
+): Promise<{ styled: string; fastDurationMs: number } | null> => {
   // The rules delete words that are fillers in English and content elsewhere,
   // so a non-English dictation must never reach them. The short-input router
   // already checked this; the provider-less and provider-failure paths did not,
@@ -1024,7 +1029,7 @@ export const applyFastLocalStyle = (
     return null;
   }
 
-  const result = buildFastLocalStyle(request);
+  const result = await buildFastLocalStyle(request);
   if (result === null) return null;
   recordFastLocalStyle(request, result.fastDurationMs);
   return result;
@@ -1142,7 +1147,7 @@ const runPostProcessingRequest = async ({
         rawTranscript,
       );
     }
-    const fast = applyFastLocalStyle({
+    const fast = await applyFastLocalStyle({
       rawTranscript,
       toneId,
       metadata,
@@ -1204,7 +1209,7 @@ type RoutablePostProcessInput = Pick<
   "rawTranscript" | "toneId" | "toneIsLocal" | "onPolishStart"
 > & { dictationLanguage: string };
 
-const applyLocalModePostProcessing = (
+const applyLocalModePostProcessing = async (
   {
     rawTranscript,
     toneId,
@@ -1215,9 +1220,9 @@ const applyLocalModePostProcessing = (
   metadata: PostProcessMetadata,
   warnings: string[],
   reason: "local-mode" | "off" = "local-mode",
-): string => {
+): Promise<string> => {
   onPolishStart?.();
-  const local = applyFastLocalStyle({
+  const local = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
@@ -1237,7 +1242,7 @@ const applyLocalModePostProcessing = (
   return rawTranscript;
 };
 
-const applyNoProviderFallback = (
+const applyNoProviderFallback = async (
   {
     rawTranscript,
     toneId,
@@ -1247,8 +1252,8 @@ const applyNoProviderFallback = (
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
-): string => {
-  const fast = applyFastLocalStyle({
+): Promise<string> => {
+  const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
@@ -1280,12 +1285,12 @@ const applyNoProviderFallback = (
   return rawTranscript;
 };
 
-const applyShortInputRoute = (
+const applyShortInputRoute = async (
   { rawTranscript, toneId, dictationLanguage }: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
-): string | null => {
+): Promise<string | null> => {
   // A short English dictation in a prose style is styled by the local
   // transforms instead of the provider. The request carries the whole style
   // prompt and a reasoning-token floor, so the round trip costs the same for
@@ -1305,7 +1310,7 @@ const applyShortInputRoute = (
   getLogger().info(
     `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${dictationLanguage}`,
   );
-  const fast = applyFastLocalStyle({
+  const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
@@ -1344,8 +1349,8 @@ const isLocalStyledTake = (
   toneIsLocal: boolean | undefined,
 ): boolean => {
   if (toneIsLocal === true) return true;
-  if (state.settings.aiPostProcessing.mode === "local") return true;
   if (toneIsLocal === false) return false;
+  if (state.settings.aiPostProcessing.mode === "local") return true;
   if (isLocalStyleTone(tone)) return true;
   // With no capture, a missing tone under a `local:` id is the proof, because
   // only a deleted profile leaves that shape. A cloud tone holding the id is
@@ -1355,13 +1360,13 @@ const isLocalStyledTake = (
   );
 };
 
-const applyPreProviderRoute = (
+const applyPreProviderRoute = async (
   tone: Nullable<Tone>,
   input: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
-): string | null => {
+): Promise<string | null> => {
   if (tone?.shouldDisablePostProcessing) {
     getLogger().info(`Post-processing disabled for tone=${input.toneId}`);
     metadata.postProcessMode = "none";
@@ -1406,7 +1411,7 @@ const applyPostProcessing = async (
   // route and everything it feeds read the settings as they are now.
   const current = getAppState();
   const tone = getToneById(current, toneId);
-  const routed = applyPreProviderRoute(
+  const routed = await applyPreProviderRoute(
     tone,
     {
       rawTranscript,
@@ -1441,7 +1446,7 @@ const applyPostProcessing = async (
     );
   }
   onPolishStart?.();
-  const shortInput = applyShortInputRoute(
+  const shortInput = await applyShortInputRoute(
     {
       rawTranscript,
       toneId,

@@ -127,10 +127,7 @@ const BUILT_IN_PROFILES: Readonly<Record<string, LocalStyleProfile>> = {
  */
 const REWRITE_CATEGORIES: ReadonlySet<string> = new Set([
   "concision",
-  "filler",
   "register",
-  "self-correction",
-  "stutter",
 ]);
 
 /**

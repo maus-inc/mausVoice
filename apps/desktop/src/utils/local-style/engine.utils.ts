@@ -1,4 +1,5 @@
 import {
+  DECISION_SENTENCE_RE,
   applyDictionaryCasing,
   applyFastStyleFormatting,
   capitalizeCalendarWords,
@@ -11,7 +12,11 @@ import {
   POLISHED_TONE_ID,
   PROMPT_TONE_ID,
 } from "../tone.utils";
-import { runLocalCorrections } from "./corrections.utils";
+import {
+  runLocalCorrections,
+  runLocalCorrectionsAsync,
+  type LocalCorrectionsAsyncOptions,
+} from "./corrections.utils";
 import type {
   LocalStyleFormat,
   LocalStyleProfile,
@@ -74,7 +79,7 @@ const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
 /** A checklist item under any list marker, in either state. */
 const TASK_ITEM_RE = /^(?:[-*•]|\d+\.)\s+\[[ xX]\](?:\s|$)/u;
 const isTaskItem = (line: string): boolean => TASK_ITEM_RE.test(line);
-const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
+const NOTE_HEADING_RE = /^(?:Notes|Decisions|Actions)$/u;
 
 /**
  * Whether the text is already a list. A second run must not re-bullet a list,
@@ -380,7 +385,11 @@ const applyListMarker = (
     .join("\n");
 };
 
-type NoteItem = { text: string; isAction: boolean };
+type NoteItemKind = "note" | "decision" | "action";
+type NoteItem = { text: string; kind: NoteItemKind };
+
+const isDecisionItem = (line: string): boolean =>
+  DECISION_SENTENCE_RE.test(line.replace(LIST_LINE_RE, "").trim());
 
 /**
  * The notes formatter sorts lines into notes and actions, so a fenced block has
@@ -399,8 +408,7 @@ const noteItems = (text: string): NoteItem[] => {
   const items: NoteItem[] = [];
   let fence: string[] = [];
   const flushFence = (): void => {
-    if (fence.length > 0)
-      items.push({ text: fence.join("\n"), isAction: false });
+    if (fence.length > 0) items.push({ text: fence.join("\n"), kind: "note" });
     fence = [];
   };
   lines.forEach((line, lineIndex) => {
@@ -423,57 +431,47 @@ const noteItems = (text: string): NoteItem[] => {
       previous.text = `${previous.text}\n${line}`;
       return;
     }
+    const isAction = !inInlineCode[lineIndex] && isTaskItem(item);
+    const isDecision = !inInlineCode[lineIndex] && isDecisionItem(item);
     items.push({
       text: item,
-      isAction: !inInlineCode[lineIndex] && isTaskItem(item),
+      kind: isAction ? "action" : isDecision ? "decision" : "note",
     });
   });
   flushFence();
   return items;
 };
 
-const applyNoteHeadings = (text: string): string => {
+const applyNoteHeadings = (text: string, withHeadings: boolean): string => {
   // Each item is sorted on its own, so a note that follows an action stays a
   // note, and the order inside each section is the order it was dictated in.
   const items = noteItems(text);
-  const notes = items.filter((item) => !item.isAction).map((item) => item.text);
-  const actions = items
-    .filter((item) => item.isAction)
-    .map((item) => item.text);
+  const ofKind = (kind: NoteItemKind): string[] =>
+    items.filter((item) => item.kind === kind).map((item) => item.text);
+  const notes = ofKind("note");
+  const decisions = ofKind("decision");
+  const actions = ofKind("action");
   const parts: string[] = [];
-  if (notes.length > 0) parts.push(`Notes\n${notes.join("\n")}`);
-  if (actions.length > 0) parts.push(`Actions\n${actions.join("\n")}`);
+  const section = (heading: string, lines: string[]): void => {
+    if (lines.length === 0) return;
+    parts.push(
+      withHeadings ? `${heading}\n${lines.join("\n")}` : lines.join("\n"),
+    );
+  };
+  section("Notes", notes);
+  section("Decisions", decisions);
+  section("Actions", actions);
   return parts.join("\n\n");
 };
 
-/**
- * Apply a profile to one dictation.
- *
- * The correction layer runs first, honouring every category switch, and the
- * tone's formatting runs second on the cleaned text. Formatting never cleans
- * again, so a profile that switched a category off does not get it back.
- */
-export const applyLocalStyle = (
-  raw: string,
+/** The formatting half of the pipeline, shared by the sync and async runs. */
+const formatCorrectedText = (
+  corrected: string,
   profile: LocalStyleProfile,
-  options: LocalStyleOptions = {},
+  options: LocalStyleOptions,
+  ruleIds: string[],
 ): LocalStyleResult => {
-  const trimmed = raw.trim();
-  if (!trimmed) return { text: trimmed, ruleIds: [] };
-
   const dictionaryTerms = options.dictionaryTerms ?? [];
-  const corrections: string[] = [];
-  const corrected = mapAroundCodeFences(trimmed, (segment) => {
-    if (!segment.trim()) return "";
-    const result = runLocalCorrections(segment, profile, dictionaryTerms, {
-      language: options.language,
-    });
-    corrections.push(...result.ruleIds);
-    return result.text;
-  });
-  const ruleIds = [...new Set(corrections)];
-  if (!corrected.trim()) return { text: corrected, ruleIds };
-
   const structured = profile.format === "bullets" || profile.format === "notes";
   const noteHeadings = profile.format === "notes" && profile.headings;
   const alreadyStructured =
@@ -504,8 +502,8 @@ export const applyLocalStyle = (
   } else if (profile.format === "notes") {
     // A dictation that is all actions is still a list, so the heading check is
     // about the headings themselves rather than about the list shape.
-    if (noteHeadings && !hasNoteHeadings(formatted)) {
-      formatted = applyNoteHeadings(formatted);
+    if (!hasNoteHeadings(formatted)) {
+      formatted = applyNoteHeadings(formatted, noteHeadings);
     }
     formatted = applyListMarker(formatted, profile.listMarker);
   } else if (profile.format === "prose") {
@@ -537,6 +535,87 @@ export const applyLocalStyle = (
 };
 
 /**
+ * Apply a profile to one dictation.
+ *
+ * The correction layer runs first, honouring every category switch, and the
+ * tone's formatting runs second on the cleaned text. Formatting never cleans
+ * again, so a profile that switched a category off does not get it back.
+ */
+export const applyLocalStyle = (
+  raw: string,
+  profile: LocalStyleProfile,
+  options: LocalStyleOptions = {},
+): LocalStyleResult => {
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: trimmed, ruleIds: [] };
+
+  const dictionaryTerms = options.dictionaryTerms ?? [];
+  const corrections: string[] = [];
+  const corrected = mapAroundCodeFences(trimmed, (segment) => {
+    if (!segment.trim()) return "";
+    const result = runLocalCorrections(segment, profile, dictionaryTerms, {
+      language: options.language,
+    });
+    corrections.push(...result.ruleIds);
+    return result.text;
+  });
+  const ruleIds = [...new Set(corrections)];
+  if (!corrected.trim()) return { text: corrected, ruleIds };
+  return formatCorrectedText(corrected, profile, options, ruleIds);
+};
+
+/** The async counterpart of `mapAroundCodeFences`, for the yielding run. */
+const mapAroundCodeFencesAsync = async (
+  text: string,
+  transform: (segment: string) => Promise<string>,
+): Promise<string> => {
+  const segments = splitCodeFences(text);
+  if (segments.length === 1) return transform(text);
+  const out: string[] = [];
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
+    out.push(index % 2 === 1 ? segment : await transform(segment));
+  }
+  return out.filter((segment) => segment.length > 0).join("\n\n");
+};
+
+/**
+ * Apply a profile without holding the renderer for the whole dictation.
+ *
+ * The work is identical to `applyLocalStyle`. The difference is that the
+ * correction pass splits a long dictation into small chunks and yields to the
+ * event loop between them, so input beyond the short path cannot block a
+ * frame. A typical dictation is one chunk and takes the same synchronous path.
+ */
+export const applyLocalStyleAsync = async (
+  raw: string,
+  profile: LocalStyleProfile,
+  options: LocalStyleOptions = {},
+  asyncOptions: LocalCorrectionsAsyncOptions = {},
+): Promise<LocalStyleResult> => {
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: trimmed, ruleIds: [] };
+
+  const dictionaryTerms = options.dictionaryTerms ?? [];
+  const corrections: string[] = [];
+  const corrected = await mapAroundCodeFencesAsync(trimmed, async (segment) => {
+    if (!segment.trim()) return "";
+    const result = await runLocalCorrectionsAsync(
+      segment,
+      profile,
+      dictionaryTerms,
+      { language: options.language },
+      asyncOptions,
+    );
+    corrections.push(...result.ruleIds);
+    return result.text;
+  });
+  const ruleIds = [...new Set(corrections)];
+  if (!corrected.trim()) return { text: corrected, ruleIds };
+  return formatCorrectedText(corrected, profile, options, ruleIds);
+};
+
+/**
  * The local result for a tone, or null when the tone has no deterministic
  * local implementation. Null is the honest answer for a custom prompt, and the
  * caller must report it rather than substituting another profile.
@@ -555,4 +634,21 @@ export const applyLocalStyleToTone = (
   );
   if (!profile) return null;
   return applyLocalStyle(raw, profile, options);
+};
+/** The async counterpart of `applyLocalStyleToTone`. */
+export const applyLocalStyleToToneAsync = async (
+  raw: string,
+  toneId: string | null,
+  config: LocalStyleProfilesConfig | undefined,
+  options: LocalStyleOptions = {},
+  customProfileId?: string | null,
+  asyncOptions: LocalCorrectionsAsyncOptions = {},
+): Promise<LocalStyleResult | null> => {
+  const profile = resolveLocalStyleProfileForTone(
+    toneId,
+    config ?? emptyLocalStyleProfilesConfig(),
+    customProfileId,
+  );
+  if (!profile) return null;
+  return applyLocalStyleAsync(raw, profile, options, asyncOptions);
 };

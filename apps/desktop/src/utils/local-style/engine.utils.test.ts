@@ -9,7 +9,11 @@ import {
   POLISHED_TONE_ID,
   PROMPT_TONE_ID,
 } from "../tone.utils";
-import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
+import {
+  applyLocalStyle,
+  applyLocalStyleAsync,
+  applyLocalStyleToTone,
+} from "./engine.utils";
 import {
   LOCAL_PROFILE_LIMIT,
   type LocalStyleProfileOverrides,
@@ -951,7 +955,7 @@ describe("local style engine", () => {
 
   it("contracts for the casual register without a second setting", () => {
     const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
-      [POLISHED_TONE_ID]: { register: "casual" },
+      [POLISHED_TONE_ID]: { register: "casual", strictness: "balanced" },
     });
     if (!profile) throw new Error("profile missing");
     expect(applyLocalStyle("we do not want to go", profile).text).toBe(
@@ -1644,5 +1648,151 @@ describe("casing rule ids", () => {
     expect(output.split("\n")).toHaveLength(2);
     expect(output.startsWith("- run `npm test")).toBe(true);
     expect(output).toContain("--watch` before the push");
+  });
+});
+
+describe("tense and pronoun corrections", () => {
+  it("repairs irregular past tense and subject agreement", () => {
+    expect(run("I seen the report")).toBe("I saw the report.");
+    expect(run("we have went home")).toBe("We have gone home.");
+    expect(run("he have the key")).toBe("He has the key.");
+    expect(run("they has the key")).toBe("They have the key.");
+    expect(run("I done the work")).toBe("I did the work.");
+  });
+
+  it("leaves a question and the subjunctive alone", () => {
+    expect(run("does he have the key")).toBe("Does he have the key?");
+    const subjunctive = run("if he were here we would start");
+    expect(subjunctive).toContain("he were");
+    expect(subjunctive).not.toContain("he was");
+  });
+
+  it("repairs pronoun case", () => {
+    expect(run("between you and I this is fine")).toBe(
+      "Between you and me this is fine.",
+    );
+    expect(run("me and him went to the store")).toBe(
+      "He and I went to the store.",
+    );
+  });
+
+  it("repairs a fixed phrase with the wrong word", () => {
+    expect(run("I could care less")).toBe("I couldn't care less.");
+    expect(run("for all intensive purposes it works")).toBe(
+      "For all intents and purposes it works.",
+    );
+  });
+});
+
+describe("clarity and sentence restructuring", () => {
+  it("shortens wordy phrases at light concision", () => {
+    expect(
+      run("we need to make a decision about the plan", { concision: "light" }),
+    ).toBe("We need to decide about the plan.");
+    expect(run("utilize the new tool", { concision: "light" })).toBe(
+      "Use the new tool.",
+    );
+    expect(run("a large number of people came", { concision: "light" })).toBe(
+      "Many people came.",
+    );
+    expect(run("we met prior to the launch", { concision: "light" })).toBe(
+      "We met before the launch.",
+    );
+  });
+
+  it("leaves wordiness alone when concision is off", () => {
+    expect(run("we need to make a decision")).toBe(
+      "We need to make a decision.",
+    );
+  });
+
+  it("splits a long run-on at a comma and a pronoun", () => {
+    const input =
+      "I went to the store to buy the supplies for the workshop on Saturday morning, and I realized that the list was still sitting on the kitchen table at home";
+    const result = run(input, { concision: "strong" });
+    expect(result).toContain(". I realized");
+  });
+
+  it("does not split a short sentence", () => {
+    expect(
+      run("I went to the store, and I bought milk", { concision: "strong" }),
+    ).toBe("I went to the store, and I bought milk.");
+  });
+});
+
+describe("notes decisions", () => {
+  it("separates a dictated decision from an action item", () => {
+    const result = applyLocalStyleToTone(
+      "the launch is friday. we decided to ship on friday. send the announcement.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("Decisions");
+    expect(result?.text).toContain("- We decided to ship on Friday");
+    expect(result?.text).toContain("- [ ] Send the announcement");
+  });
+
+  it("keeps a decision out of the action list", () => {
+    const result = applyLocalStyleToTone(
+      "we agreed to move the review to monday.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("Decisions");
+    expect(result?.text).not.toContain("- [ ]");
+  });
+});
+
+describe("async local style", () => {
+  const profile = () => {
+    const resolved = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!resolved) throw new Error("polished profile missing");
+    return resolved;
+  };
+
+  it("matches the synchronous result on a short dictation", async () => {
+    const input = "um so i think we should ship on friday";
+    expect((await applyLocalStyleAsync(input, profile())).text).toBe(
+      applyLocalStyle(input, profile()).text,
+    );
+  });
+
+  it("yields between chunks of a long dictation", async () => {
+    const input = Array.from(
+      { length: 400 },
+      (_, index) => `Sentence number ${index} is here.`,
+    ).join(" ");
+    let yields = 0;
+    const result = await applyLocalStyleAsync(
+      input,
+      profile(),
+      {},
+      {
+        maxChars: 200,
+        yieldToEventLoop: async () => {
+          yields += 1;
+        },
+      },
+    );
+    expect(yields).toBeGreaterThan(0);
+    expect(result.text).toContain("Sentence number 399");
+  });
+
+  it("matches the synchronous result on a long dictation", async () => {
+    const input = Array.from(
+      { length: 60 },
+      (_, index) => `The item number ${index} is ready for review.`,
+    ).join(" ");
+    const sync = applyLocalStyle(input, profile());
+    const asyncResult = await applyLocalStyleAsync(
+      input,
+      profile(),
+      {},
+      {
+        maxChars: 200,
+        yieldToEventLoop: async () => {},
+      },
+    );
+    expect(asyncResult.text).toBe(sync.text);
   });
 });

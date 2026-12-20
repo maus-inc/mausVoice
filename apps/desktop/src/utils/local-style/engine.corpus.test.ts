@@ -1,3 +1,4 @@
+import { getHeapStatistics } from "node:v8";
 import { describe, expect, it } from "vitest";
 import {
   BULLETS_TONE_ID,
@@ -186,7 +187,7 @@ const PROFILE_CASES: CorpusCase[] = [
   },
   {
     input: "I think we should go",
-    overrides: { concision: "light" },
+    overrides: { concision: "light", strictness: "balanced" },
     expected: "We should go.",
   },
   {
@@ -460,5 +461,99 @@ describe("local style precision budget", () => {
       const first = run(input);
       expect(run(input)).toBe(first);
     }
+  });
+});
+
+/**
+ * Aggregate token-level precision and recall over the whole corpus, plus a
+ * peak-memory measurement on a long dictation. The pass counts above say
+ * whether a case matched; these say how much of the output is right when it
+ * does not, which is what a small rule change can silently move.
+ */
+const tokenize = (text: string): string[] =>
+  text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+const lcsLength = (
+  left: readonly string[],
+  right: readonly string[],
+): number => {
+  if (left.length === 0 || right.length === 0) return 0;
+  let previous = new Uint32Array(right.length + 1);
+  let current = new Uint32Array(right.length + 1);
+  for (let row = 1; row <= left.length; row += 1) {
+    for (let column = 1; column <= right.length; column += 1) {
+      current[column] =
+        left[row - 1] === right[column - 1]
+          ? previous[column - 1] + 1
+          : Math.max(previous[column], current[column - 1]);
+    }
+    const swap = previous;
+    previous = current;
+    current = swap;
+    current.fill(0);
+  }
+  return previous[right.length];
+};
+
+describe("local style aggregate metrics", () => {
+  it("keeps token precision and recall over the labelled corpus", () => {
+    const pairs: Array<{ input: string; expected: string; actual: string }> =
+      ALL_CASES.map((item) => ({
+        input: item.input,
+        expected: item.expected,
+        actual: run(item.input, item.overrides),
+      }));
+    for (const item of DICTATION_CASES) {
+      pairs.push({
+        input: item.input,
+        expected: item.expected,
+        actual:
+          applyLocalStyleToTone(item.input, item.toneId, undefined)?.text ??
+          item.input,
+      });
+    }
+    let produced = 0;
+    let expected = 0;
+    let matched = 0;
+    for (const pair of pairs) {
+      const actualTokens = tokenize(pair.actual);
+      const expectedTokens = tokenize(pair.expected);
+      produced += actualTokens.length;
+      expected += expectedTokens.length;
+      matched += lcsLength(actualTokens, expectedTokens);
+    }
+    const precision = matched / produced;
+    const recall = matched / expected;
+    expect(
+      precision,
+      `precision=${precision.toFixed(4)} recall=${recall.toFixed(4)} over ${pairs.length} cases`,
+    ).toBeGreaterThanOrEqual(0.95);
+    expect(
+      recall,
+      `precision=${precision.toFixed(4)} recall=${recall.toFixed(4)} over ${pairs.length} cases`,
+    ).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it("measures peak memory on a long dictation", () => {
+    const input = Array.from(
+      { length: 800 },
+      (_, index) => `Sentence number ${index} has a few words in it.`,
+    ).join(" ");
+    // Warm the module and the rule caches so their allocation is not read as
+    // the cost of this dictation.
+    run(input.slice(0, 2000));
+    const heapBefore = getHeapStatistics();
+    const retainedBefore = process.memoryUsage().heapUsed;
+    const output = run(input);
+    const heapAfter = getHeapStatistics();
+    const retainedAfter = process.memoryUsage().heapUsed;
+    const peakDelta =
+      heapAfter.peak_malloced_memory - heapBefore.peak_malloced_memory;
+    const retainedDelta = retainedAfter - retainedBefore;
+    expect(output.length).toBeGreaterThan(input.length / 2);
+    expect(
+      peakDelta,
+      `peak malloc delta=${peakDelta} retained delta=${retainedDelta} for ${input.length} characters`,
+    ).toBeLessThan(256 * 1024 * 1024);
   });
 });

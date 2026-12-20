@@ -368,11 +368,9 @@ const LocalProfileCard = ({
     }
     action={
       <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        {hasOverrides && (
-          <Button size="small" onClick={onReset}>
-            <FormattedMessage defaultMessage="Reset to defaults" />
-          </Button>
-        )}
+        <Button size="small" onClick={onReset} disabled={!hasOverrides}>
+          <FormattedMessage defaultMessage="Reset to defaults" />
+        </Button>
         <Button
           size="small"
           onClick={onCreate}
@@ -549,15 +547,14 @@ const LocalSectionTabs = ({
             />
           ))}
         </Tabs>
-        {customized[section] && (
-          <Button
-            size="small"
-            onClick={() => onResetSection(section)}
-            sx={{ flexShrink: 0 }}
-          >
-            <FormattedMessage defaultMessage="Reset section" />
-          </Button>
-        )}
+        <Button
+          size="small"
+          onClick={() => onResetSection(section)}
+          disabled={!customized[section]}
+          sx={{ flexShrink: 0 }}
+        >
+          <FormattedMessage defaultMessage="Reset section" />
+        </Button>
       </Stack>
       <Typography
         variant="body2"
@@ -1545,20 +1542,22 @@ const PreviewSampleField = ({
         }
       />
     </Box>
-    {sample !== PREVIEW_SAMPLE && (
-      <Box
-        sx={{
-          ...previewRowSx,
-          pt: 0,
-          display: "flex",
-          justifyContent: "flex-end",
-        }}
+    <Box
+      sx={{
+        ...previewRowSx,
+        pt: 0,
+        display: "flex",
+        justifyContent: "flex-end",
+      }}
+    >
+      <Button
+        size="small"
+        onClick={() => onChange(PREVIEW_SAMPLE)}
+        disabled={sample === PREVIEW_SAMPLE}
       >
-        <Button size="small" onClick={() => onChange(PREVIEW_SAMPLE)}>
-          <FormattedMessage defaultMessage="Restore sample" />
-        </Button>
-      </Box>
-    )}
+        <FormattedMessage defaultMessage="Restore sample" />
+      </Button>
+    </Box>
   </>
 );
 
