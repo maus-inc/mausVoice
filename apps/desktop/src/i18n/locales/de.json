@@ -735,6 +735,7 @@
   "loads_the_manual_style_configured_for_the_app_you_were_in_wh": "Lädt den manuellen Stil, der für die App konfiguriert ist, in der du beim Start des Diktats warst.",
   "local": "Lokal",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Die lokalen Daten wurden gelöscht, aber mausVoice konnte nicht bestätigen, dass Aufnahme oder Tastaturüberwachung beendet wurden. Versuche es erneut, um dieses Gerät vollständig zurückzusetzen.",
+  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Lokale Modelle verwenden mehr Systemressourcen und laufen langsamer als Modelle über die API. Du kannst deine Schlüssel später in den Einstellungen hinzufügen.",
   "local_set_up": "Lokale Einrichtung",
   "local_set_up_is_complicated_and_requires_a_strong_technical": "Die lokale Einrichtung ist kompliziert und erfordert fundierte technische Kenntnisse. Wir empfehlen den kostenlosen Plan für die meisten Benutzer.",
