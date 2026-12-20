@@ -318,6 +318,10 @@ mod cpal_impl {
     struct Preroll {
         samples: VecDeque<f32>,
         cap: usize,
+        /// Every sample ever pushed, including ones the cap dropped. A caller
+        /// records this at a handoff so it can remove only the audio from
+        /// before that point and keep the PCM captured after it.
+        total: u64,
     }
 
     impl Preroll {
@@ -325,6 +329,7 @@ mod cpal_impl {
             Self {
                 samples: VecDeque::with_capacity(cap),
                 cap,
+                total: 0,
             }
         }
 
@@ -341,7 +346,11 @@ mod cpal_impl {
         /// whole block instead loses at most one buffer of context, and the cap
         /// is rounded up so it rarely comes to that.
         fn push(&mut self, samples: &[f32]) {
-            if self.cap == 0 || samples.is_empty() {
+            if samples.is_empty() {
+                return;
+            }
+            self.total = self.total.saturating_add(samples.len() as u64);
+            if self.cap == 0 {
                 return;
             }
             if samples.len() >= self.cap {
@@ -378,6 +387,22 @@ mod cpal_impl {
 
         fn clear(&mut self) {
             self.samples.clear();
+        }
+
+        /// Drops every sample pushed before `keep_from`, keeping the audio that
+        /// arrived after the mark. A voice-stop handoff uses this to remove the
+        /// retired take's stop phrase without discarding PCM the warm stream
+        /// has already captured for the next press.
+        fn clear_before(&mut self, keep_from: u64) {
+            let held_start = self.total.saturating_sub(self.samples.len() as u64);
+            let drop_count = keep_from
+                .saturating_sub(held_start)
+                .min(self.samples.len() as u64) as usize;
+            self.samples.drain(..drop_count);
+        }
+
+        fn total(&self) -> u64 {
+            self.total
         }
 
         fn len(&self) -> usize {
@@ -1181,6 +1206,11 @@ mod cpal_impl {
         /// than left to be read on the other side of this call.
         fn stop_recording(&self, preroll: Option<Arc<Mutex<Preroll>>>) -> StopOutcome {
             let mut state = self.lock();
+            // Read the mark while the sink lock is held, so no capture callback
+            // is mid-push and every sample counted here belongs to this take.
+            let preroll_total = preroll
+                .as_ref()
+                .map(|ring| ring.lock().unwrap_or_else(PoisonError::into_inner).total());
             self.stopped.store(preroll.is_none(), Ordering::Release);
             // A stop during a pause ends the pause: the interval is closed here
             // so the figure the stop path reads includes it.
@@ -1204,6 +1234,7 @@ mod cpal_impl {
                     _ => None,
                 },
                 was_paused,
+                preroll_total,
             }
         }
     }
@@ -1363,6 +1394,10 @@ mod cpal_impl {
         emitter: Option<Arc<ChunkEmitter>>,
         /// Whether the stream was paused when the stop arrived.
         was_paused: bool,
+        /// The preroll ring's absolute sample count at the moment the sink
+        /// switched to warm. The stop path removes only the audio pushed before
+        /// it, so PCM captured after the handoff survives.
+        preroll_total: Option<u64>,
     }
 
     /// Milliseconds meaning "hold the device until something closes it".
@@ -3427,6 +3462,7 @@ mod cpal_impl {
                 .unwrap_or(StopOutcome {
                     emitter: None,
                     was_paused: false,
+                    preroll_total: None,
                 });
             // The sink is the authority on whether the stream was paused, and it
             // has just cleared that flag. Reading `is_paused()` afterwards — the
@@ -3469,6 +3505,25 @@ mod cpal_impl {
                     .unwrap_or(0),
             );
             let result = seal_capture_audio(&recording, capture_fault, expected_duration, boundary);
+            // A voice stop trimmed the phrase from the take, and the same audio
+            // was already copied into the ring the warm stream now feeds. Drop
+            // only what came before the handoff so the post-stop PCM the next
+            // press wants stays. A manual stop trims nothing and keeps its ring.
+            if result.audio.trimmed_samples > 0 {
+                let handoff = stop_outcome.preroll_total.or_else(|| {
+                    recording
+                        .preroll_after_stop
+                        .as_ref()
+                        .and_then(|ring| ring.lock().ok().map(|ring| ring.total()))
+                });
+                if let (Some(preroll), Some(handoff)) =
+                    (recording.preroll_after_stop.as_ref(), handoff)
+                {
+                    if let Ok(mut ring) = preroll.lock() {
+                        ring.clear_before(handoff);
+                    }
+                }
+            }
             // Even a complete take can end on a faulted device; never offer
             // that stream to the next press.
             let hold = (resumed_preroll.is_some() && !result.capture_failed).then_some(linger_ms);
@@ -3646,15 +3701,6 @@ mod cpal_impl {
                 if index < samples.len() {
                     trimmed_samples = (samples.len() - index) as u32;
                     samples.truncate(index);
-                    // The held stream also copied every block into the next
-                    // press's pre-roll, so the stop phrase the trim just removed
-                    // is still in the ring. Drop it, or a take that starts before
-                    // the tail expires prepends the phrase to its transcript.
-                    if let Some(preroll) = recording.preroll_after_stop.as_ref() {
-                        if let Ok(mut ring) = preroll.lock() {
-                            ring.clear();
-                        }
-                    }
                 }
             }
         }
@@ -3802,7 +3848,16 @@ mod cpal_impl {
         }
     }
 
-    type WorkerTask<T> = Box<dyn FnOnce(&T) + Send>;
+    /// A task queued for the capture worker, tagged with its submission order.
+    ///
+    /// The channel and the latest-wins slots are two queues, and a task that
+    /// had to be stashed can be older than one submitted to the channel after
+    /// room freed up. The sequence lets the worker apply a stashed instruction
+    /// before a later task that would otherwise overtake it.
+    struct WorkerTask<T> {
+        seq: u64,
+        run: Box<dyn FnOnce(&T) + Send>,
+    }
 
     /// Takes the pending instruction from a latest-wins mailbox.
     ///
@@ -3813,6 +3868,28 @@ mod cpal_impl {
         match intent.try_lock() {
             Ok(mut guard) => guard.take(),
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().take(),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Takes the pending instruction only when it was submitted before
+    /// `before`. A newer one stays in its slot for a later tick.
+    fn take_intent_before<T>(
+        intent: &std::sync::Mutex<Option<WorkerTask<T>>>,
+        before: u64,
+    ) -> Option<WorkerTask<T>> {
+        let take_if_older = |slot: &mut Option<WorkerTask<T>>| {
+            if slot.as_ref().is_some_and(|task| task.seq < before) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        match intent.try_lock() {
+            Ok(mut guard) => take_if_older(&mut guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                take_if_older(&mut poisoned.into_inner())
+            }
             Err(std::sync::TryLockError::WouldBlock) => None,
         }
     }
@@ -3857,13 +3934,26 @@ mod cpal_impl {
             }
         }
 
-        /// Drains every slot, release first: a held microphone is let go before
-        /// a later instruction can change how the stream is held.
+        /// Drains every slot in submission order, so a held microphone is let
+        /// go before a later instruction can change how the stream is held.
         fn drain(&self) -> Vec<WorkerTask<T>> {
-            [&self.release, &self.linger, &self.seed]
+            let mut tasks: Vec<_> = [&self.release, &self.linger, &self.seed]
                 .into_iter()
                 .filter_map(take_intent)
-                .collect()
+                .collect();
+            tasks.sort_by_key(|task| task.seq);
+            tasks
+        }
+
+        /// Drains only the instructions submitted before `before`, in order.
+        /// A newer instruction stays in its slot for the task that follows it.
+        fn drain_before(&self, before: u64) -> Vec<WorkerTask<T>> {
+            let mut tasks: Vec<_> = [&self.release, &self.linger, &self.seed]
+                .into_iter()
+                .filter_map(|slot| take_intent_before(slot, before))
+                .collect();
+            tasks.sort_by_key(|task| task.seq);
+            tasks
         }
     }
 
@@ -3877,6 +3967,16 @@ mod cpal_impl {
     }
 
     impl std::error::Error for WorkerUnavailable {}
+
+    /// Runs a channel task after any stashed instruction submitted before it,
+    /// so a wake seed that had to wait for channel room reaches the recorder
+    /// before the start that consumes it.
+    fn run_ordered<T>(resource: &T, policy: &PolicySlots<T>, task: WorkerTask<T>) {
+        for stashed in policy.drain_before(task.seq) {
+            (stashed.run)(resource);
+        }
+        (task.run)(resource);
+    }
 
     // The resource is constructed, accessed and dropped on the worker. The
     // commands, not the potentially !Send resource, cross the thread boundary.
@@ -3892,6 +3992,8 @@ mod cpal_impl {
         /// mailbox let a health query replace a pending `release_hold`, so the
         /// worker ran the query and never released the microphone.
         query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>>,
+        /// Next submission number, shared by the channel and every slot.
+        next_seq: Arc<AtomicU64>,
     }
 
     struct WorkerFailureGuard(Arc<AtomicBool>);
@@ -3912,6 +4014,7 @@ mod cpal_impl {
             let policy: Arc<PolicySlots<T>> = Arc::new(PolicySlots::new());
             let query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let next_seq = Arc::new(AtomicU64::new(0));
             let worker_policy = Arc::clone(&policy);
             let worker_query = Arc::clone(&query_intent);
             let result = std::thread::Builder::new()
@@ -3921,14 +4024,14 @@ mod cpal_impl {
                     let resource = create();
                     loop {
                         tick(&resource);
-                        // A task in the channel was queued before anything that
-                        // had to be stashed, so it runs first and arrival order
-                        // holds across the two paths. A query stashed behind a
-                        // busy worker therefore answers after that work instead
-                        // of overtaking it.
+                        // Apply any stashed instruction submitted before the
+                        // next channel task, so a wake seed that had to wait for
+                        // room is applied before the start that consumes it.
+                        // A channel task older than a stashed one still runs
+                        // first, and a query stays behind both.
                         match receiver.try_recv() {
                             Ok(task) => {
-                                task(&resource);
+                                run_ordered(&resource, &worker_policy, task);
                                 continue;
                             }
                             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -3939,13 +4042,13 @@ mod cpal_impl {
                         // query, so a pending release is applied even when both
                         // hold something.
                         for task in worker_policy.drain() {
-                            task(&resource);
+                            (task.run)(&resource);
                         }
                         if let Some(task) = take_intent(&worker_query) {
-                            task(&resource);
+                            (task.run)(&resource);
                         }
                         match receiver.recv_timeout(Duration::from_millis(25)) {
-                            Ok(task) => task(&resource),
+                            Ok(task) => run_ordered(&resource, &worker_policy, task),
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                         }
@@ -3963,12 +4066,21 @@ mod cpal_impl {
                 failed,
                 policy,
                 query_intent,
+                next_seq,
+            }
+        }
+
+        /// Tags a task with the next submission number.
+        fn next_task(&self, task: impl FnOnce(&T) + Send + 'static) -> WorkerTask<T> {
+            WorkerTask {
+                seq: self.next_seq.fetch_add(1, Ordering::SeqCst),
+                run: Box::new(task),
             }
         }
 
         fn send(&self, task: impl FnOnce(&T) + Send + 'static) -> Result<(), WorkerUnavailable> {
             let worker = self.sender.as_ref().ok_or(WorkerUnavailable)?;
-            if worker.send(Box::new(task)).is_err() {
+            if worker.send(self.next_task(task)).is_err() {
                 self.failed.store(true, Ordering::SeqCst);
                 return Err(WorkerUnavailable);
             }
@@ -4004,15 +4116,15 @@ mod cpal_impl {
             task: impl FnOnce(&T) + Send + 'static,
         ) -> Result<(), WorkerUnavailable> {
             let worker = self.sender.as_ref().ok_or(WorkerUnavailable)?;
-            let boxed = Box::new(task);
-            match worker.try_send(boxed) {
+            let queued = self.next_task(task);
+            match worker.try_send(queued) {
                 Ok(()) => Ok(()),
-                Err(std::sync::mpsc::TrySendError::Full(boxed)) => {
+                Err(std::sync::mpsc::TrySendError::Full(queued)) => {
                     // Channel full: preserve the latest instruction for the
                     // worker's next tick instead of discarding it. The worker
                     // holds the lock only for a take() on its tick.
                     let mut guard = intent.lock().unwrap_or_else(PoisonError::into_inner);
-                    *guard = Some(boxed);
+                    *guard = Some(queued);
                     Ok(())
                 }
                 Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
@@ -4409,6 +4521,33 @@ mod cpal_impl {
         }
     }
 
+    /// Applies a tap change on the capture worker and gives up after
+    /// `timeout`. A query that times out stays in the worker's mailbox and runs
+    /// when the worker recovers. An install that landed then would replace the
+    /// tap of the worker a newer start already installed, and a stale detach
+    /// would remove a newer worker's tap. The closure therefore checks this flag
+    /// first and does nothing once the caller has given up.
+    fn set_tap_within(
+        manager: &RecordingManager,
+        tap: Option<crate::platform::AudioTap>,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let guard = Arc::clone(&cancelled);
+        let result = manager.worker.call_timeout(
+            move |recorder| {
+                if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                    recorder.set_audio_tap(tap);
+                }
+            },
+            timeout,
+        );
+        if result.is_err() {
+            cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        result
+    }
+
     impl crate::platform::WarmCapture for RecordingManager {
         fn warm_sample_rate(&self) -> Option<u32> {
             self.worker
@@ -4556,13 +4695,11 @@ mod cpal_impl {
             tap: crate::platform::AudioTap,
             timeout: Duration,
         ) -> Result<(), String> {
-            self.worker
-                .call_timeout(move |recorder| recorder.set_audio_tap(Some(tap)), timeout)
+            set_tap_within(self, Some(tap), timeout)
         }
 
         fn detach_audio_tap(&self, timeout: Duration) -> Result<(), String> {
-            self.worker
-                .call_timeout(move |recorder| recorder.set_audio_tap(None), timeout)
+            set_tap_within(self, None, timeout)
         }
 
         fn finish_capture_teardown(&self, timeout: Duration) -> Result<(), String> {
@@ -5484,9 +5621,10 @@ mod cpal_impl {
             cached_device_rejection, captured_duration, device_matches_preferred,
             disambiguated_label, drain_late_fault, elapsed_gap_is_suspicious,
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
-            seal_capture_audio, seed_label_for_generation, seed_only_capture, try_hosts, warm_ring,
-            ActiveRecording, CachedDeviceInfo, ChunkEmitter, LocalRecordingManager, PolicyKind,
-            Preroll, RecorderActivity, RecordingError, SinkMode, StreamSink, ThreadBoundWorker,
+            run_ordered, seal_capture_audio, seed_label_for_generation, seed_only_capture,
+            take_intent, try_hosts, warm_ring, ActiveRecording, CachedDeviceInfo, ChunkEmitter,
+            LocalRecordingManager, PolicyKind, PolicySlots, Preroll, RecorderActivity,
+            RecordingError, SinkMode, StreamSink, ThreadBoundWorker, WorkerTask,
             NEVER_DELIVERED_GRACE, STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
@@ -6045,10 +6183,11 @@ mod cpal_impl {
         }
 
         #[test]
-        fn a_voice_stop_clears_the_next_prerolls_stop_phrase() {
-            // The held stream copies its blocks into the next press's pre-roll,
-            // so the phrase the trim removes is still in the ring. A take that
-            // starts before the tail expires would prepend it to its transcript.
+        fn a_voice_stop_trims_the_take_without_clearing_the_ring_itself() {
+            // The clear moved to `stop_with_handoff`, which knows the ring's
+            // absolute count at the moment the sink went warm. The seal alone
+            // cannot tell pre-handoff audio from PCM captured after it, so it
+            // trims the take and leaves the ring for the handoff to clean.
             let build = |ring: Option<Arc<Mutex<Preroll>>>| ActiveRecording {
                 stream: None,
                 sink: None,
@@ -6074,8 +6213,8 @@ mod cpal_impl {
             assert_eq!(sealed.audio.trimmed_samples, 400);
             assert_eq!(
                 ring.lock().unwrap().len(),
-                0,
-                "the stop phrase must not survive"
+                32,
+                "the seal must not clear the ring the handoff shares"
             );
 
             // A manual stop keeps the pre-roll it collected: there is no phrase
@@ -6097,6 +6236,11 @@ mod cpal_impl {
             // The seal can only clear the ring while the recording still names
             // it. The handoff used to move it out first, so the clear never ran
             // on the real path even though the direct seal test passed.
+            // The pending boundary is global, so a parallel test that sets its
+            // own would otherwise consume this one.
+            let _guard = crate::platform::audio::STOP_BOUNDARY_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let manager = LocalRecordingManager::default();
             manager.set_linger_policy(Duration::from_secs(1));
             manager.set_preroll(Duration::from_millis(64));
@@ -6128,6 +6272,95 @@ mod cpal_impl {
                 0,
                 "the phrase must not survive in the ring the warm stream keeps"
             );
+        }
+
+        #[test]
+        fn a_stashed_instruction_runs_before_a_later_channel_task() {
+            let ran = Arc::new(Mutex::new(Vec::new()));
+            let policy: PolicySlots<()> = PolicySlots::new();
+            let seed_log = Arc::clone(&ran);
+            *policy.slot(PolicyKind::Seed).lock().unwrap() = Some(WorkerTask {
+                seq: 5,
+                run: Box::new(move |_| seed_log.lock().unwrap().push("seed")),
+            });
+            let start_log = Arc::clone(&ran);
+            let start = WorkerTask {
+                seq: 6,
+                run: Box::new(move |_| start_log.lock().unwrap().push("start")),
+            };
+            run_ordered(&(), &policy, start);
+            assert_eq!(&*ran.lock().unwrap(), &["seed", "start"]);
+        }
+
+        #[test]
+        fn a_newer_stashed_instruction_waits_for_the_channel_task() {
+            let ran = Arc::new(Mutex::new(Vec::new()));
+            let policy: PolicySlots<()> = PolicySlots::new();
+            let seed_log = Arc::clone(&ran);
+            *policy.slot(PolicyKind::Seed).lock().unwrap() = Some(WorkerTask {
+                seq: 7,
+                run: Box::new(move |_| seed_log.lock().unwrap().push("seed")),
+            });
+            let start_log = Arc::clone(&ran);
+            let start = WorkerTask {
+                seq: 6,
+                run: Box::new(move |_| start_log.lock().unwrap().push("start")),
+            };
+            run_ordered(&(), &policy, start);
+            assert_eq!(&*ran.lock().unwrap(), &["start"]);
+            // The newer seed stays stashed for the next tick.
+            let next = take_intent(policy.slot(PolicyKind::Seed)).expect("the seed is still held");
+            (next.run)(&());
+            assert_eq!(&*ran.lock().unwrap(), &["start", "seed"]);
+        }
+
+        #[test]
+        fn clear_before_keeps_samples_pushed_after_the_mark() {
+            let mut ring = Preroll::new(4);
+            ring.push(&[1.0, 2.0]);
+            let mark = ring.total();
+            ring.push(&[3.0, 4.0]);
+            ring.clear_before(mark);
+            assert_eq!(ring.drain(), vec![3.0, 4.0]);
+        }
+
+        #[test]
+        fn a_voice_stop_keeps_pcm_captured_after_the_handoff() {
+            let _guard = crate::platform::audio::STOP_BOUNDARY_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let manager = LocalRecordingManager::default();
+            manager.set_linger_policy(Duration::from_secs(1));
+            manager.set_preroll(Duration::from_millis(64));
+            let sink = StreamSink::new(SinkMode::Discard);
+            let (pcm, _) = sink.start_recording(None, None, Some(Arc::clone(&manager.preroll)));
+            sink.deliver(&[0.1; 1000]);
+            *manager.inner.lock().unwrap() = Some(ActiveRecording {
+                stream: None,
+                sink: Some(Arc::clone(&sink)),
+                preroll_after_stop: Some(Arc::clone(&manager.preroll)),
+                seed_samples: 0,
+                buffer_origin: 0,
+                cold_seed: false,
+                start: Instant::now(),
+                buffer: Some(pcm),
+                sample_rate: 1000,
+                device_label: String::new(),
+                preferred: None,
+                channels: 1,
+            });
+            super::super::set_pending_stop_boundary(600, 0);
+            manager
+                .stop_with_handoff(None, |_| {})
+                .expect("stop the take");
+            // The warm stream keeps capturing for the next press. Those samples
+            // arrived after the handoff and must not be dropped with the phrase.
+            sink.deliver(&[0.5; 100]);
+            let kept = manager.preroll.lock().unwrap().drain();
+            assert!(!kept.is_empty(), "post-handoff PCM must survive the clear");
+            assert!(kept
+                .iter()
+                .all(|sample| (*sample - 0.5).abs() < f32::EPSILON));
         }
 
         #[test]

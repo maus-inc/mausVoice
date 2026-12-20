@@ -394,7 +394,7 @@ fn should_skip_silent_segment(enabled: bool, samples: &[f32]) -> bool {
 
 #[derive(Clone, Default)]
 pub struct VoiceActivationRegistry {
-    inner: Arc<Mutex<HashMap<Uuid, Arc<StdMutex<VoiceActivationSession>>>>>,
+    inner: Arc<Mutex<HashMap<Uuid, Arc<SessionSlot>>>>,
     /// Committed sessions plus slots reserved by a create still building its
     /// detector, so construction cannot overshoot [`MAX_SESSIONS`].
     live: Arc<AtomicUsize>,
@@ -415,8 +415,14 @@ pub struct SessionReservation {
 }
 
 impl SessionReservation {
-    fn commit(mut self) {
+    /// Hands the reserved slot to the session it built. The permit lives as long
+    /// as the session does, so a slot stays counted while a removed session is
+    /// still inside an append.
+    fn into_permit(mut self) -> SessionPermit {
         self.committed = true;
+        SessionPermit {
+            live: Arc::clone(&self.registry.live),
+        }
     }
 }
 
@@ -428,10 +434,36 @@ impl Drop for SessionReservation {
     }
 }
 
-fn evict_idle(
-    store: &mut HashMap<Uuid, Arc<StdMutex<VoiceActivationSession>>>,
-    now: Instant,
-) -> usize {
+/// Holds one of the [`MAX_SESSIONS`] slots for as long as its session is alive.
+/// Releasing it on drop rather than on `remove` keeps the count honest while a
+/// deleted or finalized session is still running an append.
+struct SessionPermit {
+    live: Arc<AtomicUsize>,
+}
+
+impl Drop for SessionPermit {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A registered session together with the cap slot it holds. The map stores
+/// this rather than the bare session, so a handle that outlives `remove` keeps
+/// the slot counted.
+pub struct SessionSlot {
+    session: StdMutex<VoiceActivationSession>,
+    _permit: SessionPermit,
+}
+
+impl std::ops::Deref for SessionSlot {
+    type Target = StdMutex<VoiceActivationSession>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.session
+    }
+}
+
+fn evict_idle(store: &mut HashMap<Uuid, Arc<SessionSlot>>, now: Instant) -> usize {
     let before = store.len();
     store.retain(|_, session| {
         session
@@ -449,12 +481,11 @@ impl VoiceActivationRegistry {
     /// before a live worker is refused. The reservation is released on drop, so
     /// a detector that fails to build does not consume capacity.
     pub async fn reserve(&self) -> Result<SessionReservation, String> {
-        let evicted = {
+        // Eviction drops the entry's permit, which frees the slot unless an
+        // in-flight append still holds a handle to that session.
+        {
             let mut store = self.inner.lock().await;
-            evict_idle(&mut store, Instant::now())
-        };
-        if evicted > 0 {
-            self.live.fetch_sub(evicted, Ordering::SeqCst);
+            evict_idle(&mut store, Instant::now());
         }
         let mut current = self.live.load(Ordering::SeqCst);
         loop {
@@ -492,34 +523,34 @@ impl VoiceActivationRegistry {
         // future was cancelled while waiting: the count stayed up and no session
         // existed for `remove` or the sweeper to decrement.
         let mut store = self.inner.lock().await;
-        reservation.commit();
-        store.insert(session_id, Arc::new(StdMutex::new(session)));
+        let permit = reservation.into_permit();
+        store.insert(
+            session_id,
+            Arc::new(SessionSlot {
+                session: StdMutex::new(session),
+                _permit: permit,
+            }),
+        );
         session_id
     }
 
-    pub async fn get(&self, session_id: Uuid) -> Option<Arc<StdMutex<VoiceActivationSession>>> {
+    pub async fn get(&self, session_id: Uuid) -> Option<Arc<SessionSlot>> {
         self.inner.lock().await.get(&session_id).cloned()
     }
 
-    pub async fn remove(&self, session_id: Uuid) -> Option<Arc<StdMutex<VoiceActivationSession>>> {
-        let removed = self.inner.lock().await.remove(&session_id);
-        if removed.is_some() {
-            self.live.fetch_sub(1, Ordering::SeqCst);
-        }
-        removed
+    /// Removes a session from the registry. The cap slot is not released here:
+    /// the returned handle keeps it counted until the last clone drops, so a
+    /// delete or finalize running beside an append cannot let a replacement in
+    /// past [`MAX_SESSIONS`].
+    pub async fn remove(&self, session_id: Uuid) -> Option<Arc<SessionSlot>> {
+        self.inner.lock().await.remove(&session_id)
     }
 
     /// Evict sessions that have been idle past [`SESSION_IDLE_TTL`]. A session
     /// currently inside a blocking append is kept for the next pass.
     pub async fn sweep_stale(&self) -> usize {
-        let evicted = {
-            let mut store = self.inner.lock().await;
-            evict_idle(&mut store, Instant::now())
-        };
-        if evicted > 0 {
-            self.live.fetch_sub(evicted, Ordering::SeqCst);
-        }
-        evicted
+        let mut store = self.inner.lock().await;
+        evict_idle(&mut store, Instant::now())
     }
 
     pub fn spawn_sweeper(&self) {
@@ -681,6 +712,38 @@ mod tests {
         assert!(
             registry.reserve().await.is_ok(),
             "a released slot is reusable"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reserved_slot_is_released_only_when_its_permit_drops() {
+        // A removed session keeps its detector alive until the last handle
+        // drops, so the slot must be held by the session rather than by the
+        // registry entry. Otherwise a replacement could be admitted while the
+        // removed detector still exists and the cap would be exceeded.
+        let registry = VoiceActivationRegistry::default();
+        let permit = registry
+            .reserve()
+            .await
+            .expect("a slot is available")
+            .into_permit();
+        let mut held = Vec::new();
+        for _ in 0..super::MAX_SESSIONS - 1 {
+            held.push(registry.reserve().await.expect("a slot is available"));
+        }
+        assert!(
+            registry.reserve().await.is_err(),
+            "the permit holds the last slot"
+        );
+        drop(held);
+        assert!(
+            registry.reserve().await.is_ok(),
+            "the freed reservations leave only the permit's slot"
+        );
+        drop(permit);
+        assert!(
+            registry.reserve().await.is_ok(),
+            "dropping the permit releases the slot"
         );
     }
 

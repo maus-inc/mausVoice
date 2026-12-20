@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { MICROPHONE_READINESS_EVENT } from "@maus-inc/desktop-utils";
 import { prepareMicrophone } from "../../actions/native.actions";
 import { refreshCurrentUser } from "../../actions/user-activity.actions";
-import { restartVoiceActivationIfEnabled } from "../../actions/voice-activation.actions";
+import { restartVoiceActivationForDeviceChange } from "../../actions/voice-activation.actions";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { showSnackbar } from "../../actions/app.actions";
 import { getIntl } from "../../i18n/intl";
@@ -840,7 +840,7 @@ function useVoiceActivationDeviceRebind(
     if (isRecording) return;
     deviceRef.current = preferredMicrophone;
     logOnRejection(
-      restartVoiceActivationIfEnabled(),
+      restartVoiceActivationForDeviceChange(),
       "voice activation device rebind",
     );
   }, [enabled, prefsLoaded, preferredMicrophone, isRecording]);

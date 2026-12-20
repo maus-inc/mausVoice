@@ -161,6 +161,33 @@ describe("trimVoiceActivationPhrases", () => {
     ).toEqual({ text: "hello world", stopped: true });
   });
 
+  it("trims a CJK stop phrase beside a Latin letter, as the native matcher does", () => {
+    expect(trimVoiceActivationPhrases("你好draft停止", "你好", "停止")).toEqual(
+      {
+        text: "draft",
+        stopped: true,
+      },
+    );
+  });
+
+  it("trims a CJK start phrase that runs into a Latin word", () => {
+    expect(trimVoiceActivationPhrases("开始draft", "开始", "")).toEqual({
+      text: "draft",
+      stopped: false,
+    });
+  });
+
+  it("still rejects a Latin phrase inside a Latin word", () => {
+    expect(trimVoiceActivationPhrases("heyday", "hey", "")).toEqual({
+      text: "heyday",
+      stopped: false,
+    });
+    expect(trimVoiceActivationPhrases("backstop", "", "stop")).toEqual({
+      text: "backstop",
+      stopped: false,
+    });
+  });
+
   it("leaves a transcript without the phrases untouched", () => {
     expect(
       trimVoiceActivationPhrases(

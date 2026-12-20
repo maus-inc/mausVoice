@@ -102,7 +102,7 @@ vi.mock("../../actions/user-activity.actions", () => ({
   refreshCurrentUser: mocks.refreshCurrentUser,
 }));
 vi.mock("../../actions/voice-activation.actions", () => ({
-  restartVoiceActivationIfEnabled: mocks.restartVoiceActivation,
+  restartVoiceActivationForDeviceChange: mocks.restartVoiceActivation,
 }));
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.showSnackbar,

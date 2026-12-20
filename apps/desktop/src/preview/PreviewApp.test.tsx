@@ -53,6 +53,10 @@ describe("preview router", () => {
       new URL("../router.tsx", import.meta.url),
       "utf8",
     );
+    // The route tree pulls every page, so this half reads the source instead of
+    // importing it. Counting the creation sites catches a second one that the
+    // substring check alone would miss.
+    expect(routerSource.match(/createAppRouter\(\)/g) ?? []).toHaveLength(1);
     expect(routerSource).toContain("desktopRouter ??= createAppRouter()");
 
     const appSource = readFileSync(

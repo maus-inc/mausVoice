@@ -200,6 +200,12 @@ export const restartVoiceActivationIfEnabled = (
   return run;
 };
 
+/** Restarts after an automatic device change. Unlike a settings edit, nobody
+ *  asked for this one, so it neither installs a missing model nor turns the
+ *  saved switch off when the new device cannot start. */
+export const restartVoiceActivationForDeviceChange = (): Promise<boolean> =>
+  restartVoiceActivationIfEnabled(RECOVERY_RESTART);
+
 /** Marks the error a phrase write throws when the restart rolled activation
  *  back. The preference itself was written, so a caller reports the restart
  *  message instead of a save failure. A plain marker keeps the check working
@@ -875,8 +881,10 @@ export const undoVoiceActivationSampleDeletes = async (
   if (pending.length === 0) return false;
   let restored: PendingVoiceSampleDelete[] = [];
   let rejected: PendingVoiceSampleDelete[] = [];
+  let applied = false;
   try {
     await updateUserPreferences((preferences) => {
+      applied = true;
       const current = parseVoiceActivationSamples(
         preferences.voiceActivationSamples,
       );
@@ -903,8 +911,10 @@ export const undoVoiceActivationSampleDeletes = async (
     }, saveError());
   } catch (error) {
     // The descriptors are back out of the list, so the audio must not outlive
-    // them. Rescheduling keeps the files on the normal delete path.
-    for (const entry of [...restored, ...rejected]) {
+    // them. Rescheduling keeps the files on the normal delete path. A write
+    // that failed before its callback ran restored nothing, so every cancelled
+    // timer still owns a file and has to be put back.
+    for (const entry of applied ? [...restored, ...rejected] : pending) {
       scheduleVoiceSampleDelete(entry);
     }
     getLogger().warning(

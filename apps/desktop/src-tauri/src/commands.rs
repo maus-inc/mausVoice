@@ -46,6 +46,11 @@ const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 /// this is twenty ticks for a swap that only locks and clones.
 const VOICE_ACTIVATION_TAP_INSTALL_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Stable identifier for the one wipe failure the renderer translates. The
+/// English detail follows it, so a log still names the step that held the
+/// device.
+pub const CAPTURE_TEARDOWN_UNCONFIRMED: &str = "capture-teardown-unconfirmed";
+
 /// The error a wipe reports when a capture teardown step did not confirm.
 ///
 /// The wipe erases the user's data before this is checked, so the message says
@@ -56,8 +61,10 @@ fn unconfirmed_capture_teardown_message(steps: &[&str]) -> Option<String> {
     if steps.is_empty() {
         return None;
     }
+    // The code leads the message so the renderer can show a translated text to
+    // a user who does not read English. The detail after it is for the log.
     Some(format!(
-        "Local data was cleared, but the microphone could not be released ({steps}). Quit and reopen the app to release it.",
+        "{CAPTURE_TEARDOWN_UNCONFIRMED}: Local data was cleared, but the microphone could not be released ({steps}). Quit and reopen the app to release it.",
         steps = steps.join(", ")
     ))
 }
@@ -13853,7 +13860,9 @@ fn open_sample_file(app: &AppHandle, id: &str) -> Result<std::fs::File, String> 
     let dir = Dir::open_ambient_dir(&dir_path, cap_std::ambient_authority())
         .map_err(|error| format!("failed to open the samples directory: {error}"))?;
     let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    // A saved sample replaced by a FIFO would block this open until a writer
+    // appeared, so the regular-file check below would never run.
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = dir
         .open_with(format!("{id}.wav"), &options)
         .map_err(|error| format!("failed to read the sample: {error}"))?;
@@ -14044,6 +14053,7 @@ mod capture_teardown_tests {
     fn a_step_that_did_not_confirm_fails_the_wipe_and_is_named() {
         let message = unconfirmed_capture_teardown_message(&["warm capture stream"])
             .expect("an unconfirmed step must not report success");
+        assert!(message.starts_with(super::CAPTURE_TEARDOWN_UNCONFIRMED));
         assert!(message.contains("warm capture stream"));
         assert!(message.contains("could not be released"));
 

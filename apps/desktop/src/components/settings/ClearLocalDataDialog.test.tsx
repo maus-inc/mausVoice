@@ -462,9 +462,37 @@ describe("ClearLocalDataDialog", () => {
     }
   });
 
-  it("shows the native message when capture teardown did not confirm", async () => {
+  it("translates a coded capture teardown failure", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(
+            "capture-teardown-unconfirmed: Local data was cleared, but the microphone could not be released (warm capture stream). Quit and reopen the app to release it.",
+          )
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+      );
+    });
+    expect(document.body.textContent).not.toContain(
+      "capture-teardown-unconfirmed",
+    );
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
+  it("shows an uncoded native message unchanged", async () => {
     const nativeMessage =
-      "Local data was cleared, but the microphone could not be released (warm capture stream). Quit and reopen the app to release it.";
+      "Database cleared, but recording or keyboard monitoring could not be stopped";
     mocks.invoke.mockImplementation((command: string) =>
       command === "clear_local_data"
         ? Promise.reject(nativeMessage)
@@ -481,8 +509,6 @@ describe("ClearLocalDataDialog", () => {
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain(nativeMessage);
     });
-    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
-    expect(window.location.reload).not.toHaveBeenCalled();
   });
 
   it("releases the browser latch when the native gate refuses a clear", async () => {

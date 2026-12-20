@@ -66,8 +66,11 @@ app log directory at `~/.local/share/com.mausinc.desktop/logs/`, in a file named
 
 ## Pass criteria
 
-- Both event lines are present, both say `accepted=true`, and the stop sample is
-  larger than the start sample.
+- Both event lines are present and both say `accepted=true`. The stop sample is
+  larger than the start sample only when the two events share one capture
+  origin, which holds while the warm stream stayed open. A cold reopen rebases
+  the sample to the new stream, so compare it with a take recorded after the
+  reopen rather than with the earlier start.
 - The transcript contains the spoken sentence.
 - The transcript does not contain "Hey Maus" or "Stop listening".
 - The chip returns to "Listening".

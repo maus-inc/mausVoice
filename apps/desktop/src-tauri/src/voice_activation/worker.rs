@@ -203,6 +203,10 @@ pub struct WorkerHandle {
     /// `stop` returns this so a disable during a take still reports the take it
     /// owned, instead of the post-reset Disabled.
     retired: Arc<Mutex<Option<RetiredWorker>>>,
+    /// Authoritative take ownership, published with every transition. A worker
+    /// that outlives its retirement grace never reaches `shutdown`, so the
+    /// fallback in `stop` reads this instead of inferring it from the state.
+    owns_take: Arc<AtomicBool>,
 }
 
 impl WorkerHandle {
@@ -244,7 +248,7 @@ impl WorkerHandle {
             let state = *lock_or_recover(&self.state);
             RetiredWorker {
                 state,
-                owns_take: state.owns_take(),
+                owns_take: self.owns_take.load(Ordering::SeqCst),
             }
         })
     }
@@ -268,6 +272,7 @@ impl WorkerHandle {
             join: None,
             state: Arc::new(Mutex::new(state)),
             retired: Arc::new(Mutex::new(None)),
+            owns_take: Arc::new(AtomicBool::new(state.owns_take())),
         }
     }
 }
@@ -306,12 +311,14 @@ pub fn spawn(
     let stop_tx = client.stop_handle();
     let state = Arc::new(Mutex::new(VaState::Initialising));
     let retired = Arc::new(Mutex::new(None));
+    let owns_take = Arc::new(AtomicBool::new(false));
     let (start_tx, start_rx) = sync_channel(1);
     let thread_state = Arc::clone(&state);
     let thread_stop = Arc::clone(&stop);
     let thread_decline = Arc::clone(&decline);
     let thread_abandoned = Arc::clone(&abandoned);
     let thread_retired = Arc::clone(&retired);
+    let thread_owns_take = Arc::clone(&owns_take);
     let join = thread::Builder::new()
         .name("voice-activation".to_owned())
         .spawn(move || {
@@ -340,6 +347,7 @@ pub fn spawn(
                 thread_abandoned,
                 thread_state,
                 thread_retired,
+                thread_owns_take,
                 recorder,
             );
         })
@@ -354,6 +362,7 @@ pub fn spawn(
                 join: Some(join),
                 state,
                 retired,
+                owns_take,
             },
             tap,
         )),
@@ -505,6 +514,7 @@ struct Worker {
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     retired: Arc<Mutex<Option<RetiredWorker>>>,
+    owns_take: Arc<AtomicBool>,
     recorder: Arc<dyn crate::platform::Recorder>,
     start_phrase: String,
     stop_phrase: String,
@@ -539,7 +549,13 @@ impl Worker {
         if self.abandoned.load(Ordering::SeqCst) {
             return;
         }
-        publish(&self.app, &self.state, &mut self.machine, event);
+        publish(
+            &self.app,
+            &self.state,
+            &self.owns_take,
+            &mut self.machine,
+            event,
+        );
     }
 
     /// Release a wake the renderer rejected: return to armed without stopping
@@ -756,6 +772,7 @@ impl Worker {
             let effect = process_segment(
                 &self.app,
                 &self.state,
+                &self.owns_take,
                 &mut self.machine,
                 self.recorder.as_ref(),
                 self.timeline.sample_rate,
@@ -812,6 +829,7 @@ impl Worker {
         let finalised = reconcile_recording(
             &self.app,
             &self.state,
+            &self.owns_take,
             &mut self.machine,
             self.recorder.as_ref(),
             &mut self.wake_since,
@@ -850,6 +868,7 @@ impl Worker {
                         };
                         let effects = reduce_event(
                             &self.state,
+                            &self.owns_take,
                             &mut self.machine,
                             VaEvent::StopDetected {
                                 phrase_start_sample: keep,
@@ -924,6 +943,7 @@ fn run(
     abandoned: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     retired: Arc<Mutex<Option<RetiredWorker>>>,
+    owns_take: Arc<AtomicBool>,
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
     let mut worker = Worker {
@@ -937,6 +957,7 @@ fn run(
         abandoned,
         state,
         retired,
+        owns_take,
         recorder,
         start_phrase,
         stop_phrase,
@@ -1031,6 +1052,7 @@ struct SegmentEffect {
 fn process_segment<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     sample_rate: u32,
@@ -1052,6 +1074,7 @@ fn process_segment<R: tauri::Runtime>(
         VaState::Armed if phrase_detected(&normalized, start_phrase) => handle_wake(
             app,
             state,
+            owns_take,
             machine,
             recorder,
             sample_rate,
@@ -1085,6 +1108,7 @@ fn process_segment<R: tauri::Runtime>(
             handle_stop(
                 app,
                 state,
+                owns_take,
                 machine,
                 recorder,
                 segment,
@@ -1162,6 +1186,7 @@ fn span_to_sample(segment: &VoiceActivationSegment, seconds: f64) -> u64 {
 fn handle_wake<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     sample_rate: u32,
@@ -1195,6 +1220,7 @@ fn handle_wake<R: tauri::Runtime>(
     let seed = ring.slice(phrase_end_device, seed_end);
     let effects = reduce_event(
         state,
+        owns_take,
         machine,
         VaEvent::WakeDetected {
             phrase_end_sample: phrase_end_device,
@@ -1304,6 +1330,7 @@ fn trimmed_stop_boundary(ring: &DetectionRing, phrase_start: u64, guard_samples:
 fn handle_stop<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     segment: &VoiceActivationSegment,
@@ -1331,6 +1358,7 @@ fn handle_stop<R: tauri::Runtime>(
     };
     let effects = reduce_event(
         state,
+        owns_take,
         machine,
         VaEvent::StopDetected {
             phrase_start_sample: stop_boundary,
@@ -1410,6 +1438,7 @@ const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 fn reconcile_recording<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     wake_since: &mut Option<Instant>,
@@ -1420,12 +1449,13 @@ fn reconcile_recording<R: tauri::Runtime>(
             let since = *wake_since.get_or_insert_with(Instant::now);
             if recorder.is_take_confirmed() {
                 *wake_since = None;
-                publish(app, state, machine, VaEvent::Started);
+                publish(app, state, owns_take, machine, VaEvent::Started);
             } else if since.elapsed() >= START_CONFIRM_TIMEOUT {
                 *wake_since = None;
                 publish(
                     app,
                     state,
+                    owns_take,
                     machine,
                     VaEvent::Failed(UnavailableReason::Microphone),
                 );
@@ -1435,7 +1465,7 @@ fn reconcile_recording<R: tauri::Runtime>(
             let since = *wake_since.get_or_insert_with(Instant::now);
             if !recorder.is_recording() {
                 *wake_since = None;
-                publish(app, state, machine, VaEvent::Finalised);
+                publish(app, state, owns_take, machine, VaEvent::Finalised);
                 finalised = true;
             } else if since.elapsed() >= STOP_CONFIRM_TIMEOUT {
                 // The stop event was lost or the recorder refused to stop.
@@ -1447,6 +1477,7 @@ fn reconcile_recording<R: tauri::Runtime>(
                 publish(
                     app,
                     state,
+                    owns_take,
                     machine,
                     VaEvent::Failed(UnavailableReason::StopTimeout),
                 );
@@ -1459,7 +1490,7 @@ fn reconcile_recording<R: tauri::Runtime>(
             // sticking in `Unavailable`. A device fault still surfaces through
             // the renderer's recording result, which carries `capture_failed`.
             if !recorder.is_recording() {
-                publish(app, state, machine, VaEvent::Finalised);
+                publish(app, state, owns_take, machine, VaEvent::Finalised);
                 finalised = true;
             }
         }
@@ -1474,8 +1505,8 @@ fn reconcile_recording<R: tauri::Runtime>(
             // `should_recover`, or the UI would show an armed detector with a
             // dead sidecar and flap between states.
             *wake_since = None;
-            publish(app, state, machine, VaEvent::Recover);
-            publish(app, state, machine, VaEvent::Ready);
+            publish(app, state, owns_take, machine, VaEvent::Recover);
+            publish(app, state, owns_take, machine, VaEvent::Ready);
         }
         VaState::Unavailable if recorder.is_recording() => {
             // Only a take this activation started is halted. A manual recording
@@ -1485,7 +1516,7 @@ fn reconcile_recording<R: tauri::Runtime>(
             if recorder.wake_origin().is_none() {
                 *wake_since = None;
                 if machine.owns_take() {
-                    publish(app, state, machine, VaEvent::TakeReleased);
+                    publish(app, state, owns_take, machine, VaEvent::TakeReleased);
                 }
                 return finalised;
             }
@@ -1507,7 +1538,7 @@ fn reconcile_recording<R: tauri::Runtime>(
             // The halted take has released, so the worker no longer owns it.
             *wake_since = None;
             if machine.owns_take() {
-                publish(app, state, machine, VaEvent::TakeReleased);
+                publish(app, state, owns_take, machine, VaEvent::TakeReleased);
             }
         }
         _ => {
@@ -1576,11 +1607,13 @@ pub fn emit_stop(app: &AppHandle) {
 /// they are emitted. A rejected event yields no effects and changes nothing.
 fn reduce_event(
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     event: VaEvent,
 ) -> Vec<Effect> {
     let effects = machine.reduce(event, Instant::now());
     *lock_or_recover(state) = machine.state();
+    owns_take.store(machine.owns_take(), Ordering::SeqCst);
     effects
 }
 
@@ -1643,10 +1676,11 @@ fn emit_effects<R: tauri::Runtime>(
 fn publish<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &Arc<Mutex<VaState>>,
+    owns_take: &Arc<AtomicBool>,
     machine: &mut VoiceActivationMachine,
     event: VaEvent,
 ) {
-    let effects = reduce_event(state, machine, event);
+    let effects = reduce_event(state, owns_take, machine, event);
     emit_effects(app, machine, &effects);
 }
 
@@ -1657,15 +1691,33 @@ mod tests {
         guard_window_is_silent, map_device, phrase_span_seconds, plan_gap, process_segment,
         prune_maps, quiet_candidate, reconcile_recording, should_recover, CaptureTimeline,
         ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture, Sensitivity, UnavailableReason,
-        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, TARGET_RATE,
+        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, WorkerHandle,
+        TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     fn guard() -> Duration {
         Duration::from_millis(400)
+    }
+
+    #[test]
+    fn a_retirement_fallback_keeps_the_take_the_worker_owned() {
+        // An unavailable worker can still hold a running take. If retirement
+        // times out, the fallback must report that ownership instead of reading
+        // it off `Unavailable`, which says false.
+        let handle = WorkerHandle::for_test(VaState::Unavailable);
+        handle.owns_take.store(true, Ordering::SeqCst);
+        assert!(handle.stop().owns_take);
+    }
+
+    #[test]
+    fn an_idle_worker_retires_without_owning_a_take() {
+        let handle = WorkerHandle::for_test(VaState::Disabled);
+        assert!(!handle.stop().owns_take);
     }
 
     #[test]
@@ -1757,10 +1809,18 @@ mod tests {
         machine.reduce(VaEvent::Enable, origin);
         machine.reduce(VaEvent::Ready, origin);
         let state = Arc::new(Mutex::new(VaState::Armed));
+        let owns_take = Arc::new(AtomicBool::new(false));
         let mut wake_since = None;
         let idle = RecordingState::idle();
         assert!(
-            !reconcile_recording(&handle, &state, &mut machine, &idle, &mut wake_since),
+            !reconcile_recording(
+                &handle,
+                &state,
+                &owns_take,
+                &mut machine,
+                &idle,
+                &mut wake_since
+            ),
             "an armed worker finalises nothing"
         );
 
@@ -1773,11 +1833,25 @@ mod tests {
         machine.reduce(VaEvent::Started, origin);
         let recording = RecordingState::recording();
         assert!(
-            !reconcile_recording(&handle, &state, &mut machine, &recording, &mut wake_since),
+            !reconcile_recording(
+                &handle,
+                &state,
+                &owns_take,
+                &mut machine,
+                &recording,
+                &mut wake_since
+            ),
             "a take that is still recording is not finalised"
         );
         assert!(
-            reconcile_recording(&handle, &state, &mut machine, &idle, &mut wake_since),
+            reconcile_recording(
+                &handle,
+                &state,
+                &owns_take,
+                &mut machine,
+                &idle,
+                &mut wake_since
+            ),
             "the released take finalises"
         );
         assert_eq!(machine.state(), VaState::Armed);
@@ -1802,12 +1876,14 @@ mod tests {
             origin,
         );
         let state = Arc::new(Mutex::new(VaState::WakeDetected));
+        let owns_take = Arc::new(AtomicBool::new(false));
         let mut wake_since = None;
 
         let opening = RecordingState::opening();
         assert!(!reconcile_recording(
             &handle,
             &state,
+            &owns_take,
             &mut machine,
             &opening,
             &mut wake_since
@@ -1822,6 +1898,7 @@ mod tests {
         assert!(!reconcile_recording(
             &handle,
             &state,
+            &owns_take,
             &mut machine,
             &recording,
             &mut wake_since
@@ -2158,6 +2235,7 @@ mod tests {
         machine.reduce(VaEvent::Ready, origin);
         let before = machine.state();
         let state = Arc::new(Mutex::new(before));
+        let owns_take = Arc::new(AtomicBool::new(false));
         let segment = VoiceActivationSegment {
             start_sample: 0,
             end_sample: 16_000,
@@ -2190,6 +2268,7 @@ mod tests {
         process_segment(
             &handle,
             &state,
+            &owns_take,
             &mut machine,
             &recorder,
             TARGET_RATE,

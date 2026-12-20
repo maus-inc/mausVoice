@@ -262,6 +262,19 @@ const phraseDetected = (text: string, phrase: string): boolean => {
   );
 };
 
+/** The CJK state of a phrase's own edges, which decides whether a boundary is
+ *  required. `phrase.rs` matches a CJK edge against any neighbouring character,
+ *  so the text fallback must not demand a word edge there. */
+const phraseEdge = (
+  phrase: string,
+): { startsCjk: boolean; endsCjk: boolean } => {
+  const characters = [...normalizePhrase(phrase)];
+  return {
+    startsCjk: characters.length > 0 && isCjk(characters[0]),
+    endsCjk: characters.length > 0 && isCjk(characters[characters.length - 1]),
+  };
+};
+
 const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
@@ -334,8 +347,13 @@ export const trimVoiceActivationPhrases = (
   let stopped = false;
   const stopPattern = phrasePattern(stopPhrase);
   if (stopPattern) {
+    // `phrase.rs` skips the boundary check on a CJK edge, so `你好draft停止`
+    // matches `停止` there even though `t` is not a word edge. Requiring the
+    // boundary only on a Latin edge keeps the two matchers in step and still
+    // rejects a Latin phrase inside a Latin word.
+    const stopEdge = phraseEdge(stopPhrase);
     const stopRegex = new RegExp(
-      `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))${stopPattern}${NON_WORD}*$`,
+      `${stopEdge.startsCjk ? "" : `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))`}${stopPattern}${NON_WORD}*$`,
       "iu",
     );
     const match = stopRegex.exec(matchText);
@@ -346,8 +364,9 @@ export const trimVoiceActivationPhrases = (
   }
   const startPattern = phrasePattern(startPhrase);
   if (startPattern) {
+    const startEdge = phraseEdge(startPhrase);
     const startRegex = new RegExp(
-      `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|(?=${CJK_ONE})|$)`,
+      `^${NON_WORD}*${startPattern}${startEdge.endsCjk ? "" : `(?:${NON_WORD}+|(?=${CJK_ONE})|$)`}`,
       "iu",
     );
     const match = startRegex.exec(matchText);

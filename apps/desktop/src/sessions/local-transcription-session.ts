@@ -48,7 +48,6 @@ const ASSUMED_STARTUP_SAMPLE_RATE = 48_000;
 type LocalSessionContext = {
   prompt: string;
   hallucinationFilterEnabled: boolean;
-  activationOrigin: boolean;
   /** The language this recording was started in, not the one live at stop. */
   dictationLanguage: string | null;
 };
@@ -144,12 +143,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // Snapshot before anything below can fail, so the whole-recording
       // fallback records the same filter choice and prompt the spans would
       // have used rather than a preference the user may have changed since.
-      const activationOrigin = this.activationOrigin;
       this.context = {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
-        activationOrigin,
         // The caller's value is what the take recorded in; the effective
         // language read above is the fallback for a caller that has none.
         dictationLanguage: options?.dictationLanguage ?? dictationLanguage,

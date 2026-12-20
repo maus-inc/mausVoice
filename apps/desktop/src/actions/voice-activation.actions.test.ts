@@ -600,6 +600,33 @@ describe("voice activation samples", () => {
     );
   });
 
+  it("puts a cancelled delete back on the deletion path when the restore write never runs", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      update(userPrefs() as never);
+      return Promise.resolve();
+    });
+    await deleteVoiceActivationSample("keep");
+
+    // The restore write rejects before its callback runs, so nothing was put
+    // back into the list and the clip still owns its file on disk.
+    vi.mocked(updateUserPreferences).mockRejectedValueOnce(new Error("save"));
+
+    await expect(undoVoiceActivationSampleDeletes(["keep"])).resolves.toBe(
+      false,
+    );
+
+    vi.advanceTimersByTime(VOICE_SAMPLE_UNDO_MS);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "keep" },
+    );
+  });
+
   it("keeps an unrelated clip when undo arrives at a full library", async () => {
     vi.useFakeTimers();
     const ten = Array.from({ length: 10 }, (_, index) =>

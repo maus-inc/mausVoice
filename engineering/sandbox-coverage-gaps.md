@@ -50,7 +50,10 @@ Both steps stay under `/tmp` and outside the repository:
 
 ```
 ln -sfn pulseaudio/libpulsecommon-16.1.so /tmp/sysroot/usr/lib/x86_64-linux-gnu/libpulsecommon-16.1.so
-cd /tmp && curl -sO http://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb
+cd /tmp && curl -fsSLO https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb
+# The test binary loads this library at startup, so verify the download against
+# the digest Debian publishes in its signed bookworm index before unpacking it.
+echo 'd466bbfe011d764d793c1d9d777cad9c7cf65b938e11598f27408171ad95a951  libunistring2_1.0-2_amd64.deb' | sha256sum -c -
 dpkg-deb -x /tmp/libunistring2_1.0-2_amd64.deb /tmp/unistring
 cp -a /tmp/unistring/usr/lib/x86_64-linux-gnu/libunistring.so.2* /tmp/sysroot/usr/lib/x86_64-linux-gnu/
 ```
