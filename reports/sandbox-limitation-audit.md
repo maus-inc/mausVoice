@@ -335,7 +335,7 @@ the new installer from `vendor/sandbox-toolchain` at `3025c92b`.
 | Chromium joins and runs | `Chromium 156.0.8078.79`, 296 MB binary |
 | `xvfb-run` wrapper serves a display | `xdpyinfo` reports `X.Org`, display `:99` |
 | `gitleaks` live history scan | `PASS: secret history-scan integration test succeeded` |
-| Resolver rejects a wrong digest | 6 tests pass in `scripts/ci/gitleaks-resolver.test.mjs` |
+| Resolver rejects a wrong digest | 6 tests pass in the `gitleaks resolver` block of `scripts/ci/gitleaks-policy.test.mjs` |
 | Vendored `tauri-driver` floor | `GLIBC_2.39` via `objdump -T` |
 | Static musl `tauri-driver` | 0 `GLIBC_` references, `--help` runs |
 | Relink against the 2.36 sysroot | Still `GLIBC_2.39`, because `libstd` bakes it |
