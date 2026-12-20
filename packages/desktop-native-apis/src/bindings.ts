@@ -708,9 +708,9 @@ async playAudio(clip: AudioClip) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async purgeStaleTranscriptionAudio() : Promise<Result<string[], string>> {
+async purgeStaleTranscriptionAudio(protectedIds: string[] | null) : Promise<Result<TranscriptionRetentionReport, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("purge_stale_transcription_audio") };
+    return { status: "ok", data: await TAURI_INVOKE("purge_stale_transcription_audio", { protectedIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1273,9 +1273,9 @@ async transcriptionAudioLoad(id: string) : Promise<Result<TranscriptionAudioSamp
     else return { status: "error", error: e  as any };
 }
 },
-async transcriptionCreate(transcription: Transcription) : Promise<Result<Transcription, string>> {
+async transcriptionCreate(transcription: Transcription, protectedIds: string[] | null) : Promise<Result<TranscriptionCreateResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("transcription_create", { transcription }) };
+    return { status: "ok", data: await TAURI_INVOKE("transcription_create", { transcription, protectedIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1750,6 +1750,20 @@ export type TranscriptionAudioData = {
 pcm16Le: number[]; sampleRate: number }
 export type TranscriptionAudioSamplesData = { samples: number[]; sampleRate: number }
 export type TranscriptionAudioSnapshot = { filePath: string; durationMs: number }
+/**
+ * The stored row plus the ids retention evicted in the same transaction, so a
+ * mounted History list can reconcile without waiting for a reload.
+ */
+export type TranscriptionCreateResult = { transcription: Transcription; evictedIds: string[] }
+/**
+ * What the History retention pass did to the persisted rows.
+ * 
+ * The two lists are not interchangeable. An evicted id no longer has a row, so
+ * the renderer drops the record and everything that referenced it. A cleared
+ * audio id still has its transcript and only lost its snapshot, so the row
+ * stays and only its cached audio goes.
+ */
+export type TranscriptionRetentionReport = { evictedIds: string[]; clearedAudioIds: string[] }
 export type TrayLanguageMenuItem = { code: string; label: string; checked: boolean }
 /**
  * Target-safety classification for the sustained-typing voice tip.

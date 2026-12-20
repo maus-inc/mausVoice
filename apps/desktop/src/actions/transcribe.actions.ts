@@ -87,6 +87,8 @@ import {
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
 import { applyLocalStyleToToneAsync } from "../utils/local-style/engine.utils";
+import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
+import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
 import { resolvePostProcessingRoute } from "../utils/post-processing-routing.utils";
 import { isEnglishSanitizeLanguage } from "../utils/sanitize-language.utils";
@@ -1722,17 +1724,24 @@ const persistTranscription = async (
     const stored = await getTranscriptionRepo().createTranscription(
       transcription,
       lease,
+      getPendingTranscriptionDeleteIds(),
     );
     recordDictationLifecycle(lifecycle, "history-row-created");
     produceAppState((draft) => {
-      draft.transcriptionById[stored.id] = stored;
+      draft.transcriptionById[stored.transcription.id] = stored.transcription;
       const existingIds = draft.transcriptions.transcriptionIds.filter(
-        (identifier) => identifier !== stored.id,
+        (identifier) => identifier !== stored.transcription.id,
       );
-      draft.transcriptions.transcriptionIds = [stored.id, ...existingIds];
+      draft.transcriptions.transcriptionIds = [
+        stored.transcription.id,
+        ...existingIds,
+      ];
     }, lease);
+    // After the new row is registered, so an eviction can never take it back
+    // out: the row this call saved is the newest, and it was protected natively.
+    applyTranscriptionRetention(stored.evictedIds, [], lease);
     recordDictationLifecycle(lifecycle, "history-row-registered");
-    return stored;
+    return stored.transcription;
   } catch (error) {
     getLogger().error("Failed to store transcription", error);
     showErrorSnackbar("Unable to save transcription. Please try again.");
@@ -1868,18 +1877,15 @@ const purgeStaleAudioSnapshots = async (
   lease: LocalDataWriteLease,
 ): Promise<void> => {
   try {
-    const purgedIds = await getTranscriptionRepo().purgeStaleAudio(lease);
-    if (purgedIds.length === 0) {
-      return;
-    }
-    produceAppState((draft) => {
-      for (const purgedId of purgedIds) {
-        const purged = draft.transcriptionById[purgedId];
-        if (purged) {
-          delete purged.audio;
-        }
-      }
-    }, lease);
+    const report = await getTranscriptionRepo().purgeStaleAudio(
+      lease,
+      getPendingTranscriptionDeleteIds(),
+    );
+    applyTranscriptionRetention(
+      report.evictedIds,
+      report.clearedAudioIds,
+      lease,
+    );
   } catch (error) {
     getLogger().error("Failed to purge stale audio snapshots", error);
   }
