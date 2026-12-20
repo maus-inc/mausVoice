@@ -782,8 +782,8 @@ const reap = () => {
 // `mouseup` succeeds.
 let heldButton = null;
 
-/// Release a press this process still owns. Synchronous on purpose: it runs inside a
-/// signal handler, where nothing after it is guaranteed to execute.
+// Release a press this process still owns. Synchronous on purpose: it runs inside a
+// signal handler, where nothing after it is guaranteed to execute.
 const releaseHeldButton = () => {
   if (!heldButton) return true;
   const { display, xdo } = heldButton;
