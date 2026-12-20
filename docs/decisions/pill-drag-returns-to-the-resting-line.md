@@ -76,11 +76,14 @@ line and then let it jump inward as the inflate decayed; GTK now places with
 `pill_position_at_rest` once the hand is off. A held drag still measures the pill
 it is drawing.
 
-The floor stays at 6px. A held pill at the floor puts its visible left edge 3px
-inside the boundary, and the grab inflate is what makes that margin matter: at a
-fractional scale factor of 1.25 or 1.5, a floor of 4 rounds to zero on some
-frames and the pill's own edge touches the boundary. A floor of 8 is safe but
-spends the band, leaving the release 4px to travel, which reads as a snap.
+The floor stays at 6px. The floor applies to the at-rest footprint, and the grab
+inflate then grows the drawn pill about its centre by `DRAG_INFLATE_SCALE` 0.18.
+At full inflate an idle 48px pill grows 4.3px per side, so with the footprint at
+the floor its visible left edge sits about 1.7px from the screen edge. That margin
+is what makes the floor matter: at a fractional scale factor of 1.25 or 1.5, a
+floor of 4 rounds to zero on some frames and the pill's own edge touches the
+boundary. A floor of 8 is safe but spends the band, leaving the release 4px to
+travel, which reads as a snap.
 
 ## What covers each claim
 
