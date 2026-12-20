@@ -54,6 +54,14 @@ so the divergence stays visible rather than being quietly rewritten.
    runtimes and the document tools, and raised it again to 3,801,318,435 bytes across 22476
    blobs at tip `3025c92b`, measured on 2026-11-09.
 
+5. **The sysroot and `runtime-libs` trees must store soname links as symlinks.** Measured on
+   2026-12-20 in the Arena agent sandbox. Thirty-three entries under
+   `/tmp/sysroot/usr/lib/x86_64-linux-gnu` and more under `runtime-libs` arrived as small
+   regular files holding the target name, so a runtime lookup of `libgcrypt.so.20` or
+   `libatomic.so.1` failed with `file too short` and killed `Xvfb` and `WebKitWebDriver`.
+   `setup-toolchain.sh` now repairs both trees before `runtime-libs` is copied into the
+   sysroot, and a rebuilt payload should carry real symlinks so the repair has nothing to fix.
+
 None of these change what the payload contains, and none of them invalidate the gates.
 The branch is correct. The spec's arithmetic and two of its command snippets were not.
 

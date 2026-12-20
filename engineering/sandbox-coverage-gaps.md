@@ -224,63 +224,72 @@ runs.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
-### G39 (open). A local WebDriver run needs a display, the X keyboard overlay and a library path
+### G39 (open, partly verified). A local WebDriver run needs a display, four host paths and an embedded frontend
 
-Measured in this Arena agent sandbox on 2026-12-20. The host carries no `Xvfb` and no
-`xvfb-run` (`command -v Xvfb` returns nothing), and the sysroot carries both, so the display
-has to come from the payload. Four things stop the suite, in this order.
+Measured in this Arena agent sandbox on 2026-12-20. The suite now runs here. `app.render.spec.ts`
+passes end to end through `tauri-driver` and `WebKitWebDriver` against a binary built from the
+vendored payload, and `contracts.spec.ts` boots and reports 2 passing and 3 failing. The three
+failures are named at the end and are still open.
 
-1. `Xvfb` from the sysroot needs four inputs before it serves a display. `libaudit.so.1` and
-   `libcap-ng.so.0`, which the payload does not carry. `libunwind.so.8`, which it carries in
-   the sysroot but not on the loader path the bundled runtime uses. The keyboard compiler,
-   because `Xvfb` runs `/usr/bin/xkbcomp` by absolute path. And the keymap data under
-   `/usr/share/X11/xkb`. In the run recorded here the two Debian packages were extracted
-   beside the bundled loader, the sysroot lib directory was added to that one process's
-   library path, and `/usr/bin/xkbcomp` was linked to the sysroot copy, while
-   `/usr/share/X11/xkb` was already present, so that run did not exercise a host without the
-   data. With all four in place `Xvfb :99` starts and creates the socket. Missing the data or
-   the compiler leaves GTK clients unable to activate the virtual core keyboard.
-2. The desktop debug binary does not resolve its libraries. `/tmp/target/debug/mausVoice`
-   exits 127 with `libxdo.so.3: cannot open shared object file`, because the build links the
-   GTK and WebKit libraries from the sysroot and records no run path.
-3. The binary requires `GLIBC_2.39`, which the bundled Debian 12 runtime does not provide.
-   The floor is not a link accident. The vendored Rust `std` carries weak references to
-   `pidfd_spawnp` and `pidfd_getpid` at `GLIBC_2.39`, and `reports/sandbox-limitation-audit.md`
-   records that a `--sysroot` relink produced the same floor. No relink removes it, so the
-   app must run on the host glibc and only its non-glibc libraries may come from the sysroot.
-4. The run path has to reach transitive dependencies. `-Wl,-rpath` writes `DT_RUNPATH`, and
-   `ld.so(8)` states that those directories "are searched only to find those objects required
-   by DT_NEEDED (direct dependencies) entries and do not apply to those objects' children",
-   unlike `DT_RPATH`, which applies to every child in the dependency tree. So the transitive
-   `libwebpmux.so.3` lookup still fails with a plain rpath.
+The earlier four findings stand. `Xvfb` needs `libaudit.so.1`, `libcap-ng.so.0`, the sysroot lib
+directory on its loader path and a working `xkbcomp` with the keymap data. The binary needs
+`GLIBC_2.39`, which only the host glibc provides, so every non-glibc library comes from the
+sysroot on `LD_LIBRARY_PATH`. Six inputs were added to that list by the run recorded here.
 
-The next delivery carries two Debian 12 packages in `runtime-libs/lib/x86_64-linux-gnu`, so
-the bundled loader finds them for `Xvfb` and every other sysroot binary that links audit:
+1. **The payload stores soname symlinks as text files.** Thirty-three entries in the sysroot and
+   more in `runtime-libs` are small regular files that hold the target name, so a lookup of
+   `libgcrypt.so.20` or `libatomic.so.1` fails with `file too short`. That is what killed
+   `Xvfb` (`error while loading shared libraries: .../libgcrypt.so.20: file too short`) and
+   `WebKitWebDriver` (`.../libatomic.so.1: file too short`). `setup-toolchain.sh` now rewrites
+   every such entry back into a symlink, in the sysroot and in `runtime-libs`, before
+   `runtime-libs` is copied into the sysroot. A future payload should store real symlinks.
+2. **WebKit spawns its helper processes by absolute path.** The app dies with
+   `Unable to spawn a new child process: Failed to spawn child process
+"/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess"` unless that path exists on
+   the host. Linking it to the sysroot copy is enough:
+   `sudo ln -sfn /tmp/sysroot/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1`.
+3. **The web process aborts without an EGL vendor config.** With the display up and the helpers
+   present the session is created and then deleted with `session deleted because of page crash or
+hang`, and the app stderr carries `Could not create default EGL display: EGL_BAD_PARAMETER.
+Aborting...`. The host has no `/usr/share/glvnd/egl_vendor.d`, so Mesa is never offered as an
+   EGL vendor. Linking the sysroot copy fixes it, and `LIBGL_ALWAYS_SOFTWARE=1` selects llvmpipe:
+   `sudo mkdir -p /usr/share/glvnd && sudo ln -sfn /tmp/sysroot/usr/share/glvnd/egl_vendor.d /usr/share/glvnd/egl_vendor.d`.
+4. **A `cargo build` binary loads `devUrl`, and two specs navigate to `tauri://localhost/`.**
+   `tauri.conf.json` sets `devUrl` to `http://localhost:1420`, so the binary needs the Vite dev
+   server, and the spec that calls `browser.url("tauri://localhost/")` then gets an empty
+   document, which reads as `static: app boot did not finish` with `rootChildren: 0`. Build the
+   frontend and relink with the asset protocol instead:
+   `node scripts/run-vite-with-flavor.mjs build`, then
+   `TAURI_CONFIG='{"build":{"devUrl":null,"frontendDist":"../dist"},"bundle":{"externalBin":[]}}' cargo rustc --bin mausVoice -- -C "link-arg=-Wl,--disable-new-dtags,-rpath,/tmp/applibs"`.
+   That relink took 1m28s here.
+5. **`tauri-driver` serves one session at a time.** Two spec files in one invocation both post
+   to port 4444, one wins and the other fails with `Maximum number of active sessions`. A
+   leftover `WebKitWebDriver` keeps that state across runs and blocks the next invocation the
+   same way, so a run starts by killing `WebKitWebDriver` processes and runs one spec file per
+   invocation with `--spec`. Root-level `maxInstances: 1` and `maxInstancesPerCapability: 1` did
+   not change the worker count in wdio 9 here, so the config does not carry them.
+6. **The payload source can come from a copy.** `MAUSVOICE_PAYLOAD_SOURCE` now points
+   `setup-toolchain.sh` at an already extracted payload and skips the download, which is what
+   makes a rebuilt payload testable without a push.
+
+The verified command, from `apps/desktop`, with `Xvfb :99` running:
 
 ```
-http://deb.debian.org/debian/pool/main/a/audit/libaudit1_3.0.9-1_amd64.deb
-  sha256 30954df4b5a7c505661ba8ae5e6ea94f5805e408899fb400783bb166eb5ff306
-  lib/x86_64-linux-gnu/libaudit.so.1 -> libaudit.so.1.0.0
-http://deb.debian.org/debian/pool/main/libc/libcap-ng/libcap-ng0_0.8.3-1+b3_amd64.deb
-  sha256 b4b54769c77e4a71c8b33aee4d600ba28a9994a1c6f60d55d4ebe7fc44882e07
-  lib/x86_64-linux-gnu/libcap-ng.so.0 -> libcap-ng.so.0.0.0
+DISPLAY=:99 LD_LIBRARY_PATH=/tmp/applibs LIBGL_ALWAYS_SOFTWARE=1 \
+TAURI_APPLICATION_PATH=/tmp/target/debug/mausVoice \
+TAURI_DRIVER_BIN=/tmp/vend/drivers/tauri-driver/tauri-driver \
+MAUSVOICE_WEBKIT_WEBDRIVER=/tmp/vend/runtime-libs/bin/WebKitWebDriver \
+./node_modules/.bin/wdio run webdriver/wdio.conf.js --spec webdriver/specs/app.render.spec.ts
 ```
 
-The app side needs one directory of symlinks to the sysroot libraries that are not the glibc
-family, meaning no `libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`,
-`libresolv.so.2`, `libutil.so.1` or `ld-linux-x86-64.so.2`, because the host glibc 2.39 is
-what satisfies step 3. That directory then goes either on `LD_LIBRARY_PATH` for the app
-process, which `ld.so(8)` searches at step 2 for every child, or into the link as
-`-Wl,--disable-new-dtags,-rpath,<dir>` so the entry is `DT_RPATH` and applies to the whole
-tree. `cargo rustc --bin mausVoice -- -C "link-arg=..."` applies the flag to the final crate
-alone and relinks in about a minute, because the dependency fingerprints do not change.
-
-Steps 1 and 3 are measured here. Step 4 is read from `ld.so(8)`. The combined recipe is a
-hypothesis this sandbox cannot settle, because the payload and the binary were lost to a
-restart before it could run, and what would settle it is one launch of the app under `Xvfb`
-with that directory in place. Until then a local `test:webdriver` run is not possible here,
-and `ts-unit-tests` covers the configuration load path. Report `G39` for a local WebDriver
-run and name which step failed.
+Results on 2026-12-20. `app.render.spec.ts` passed, 1 spec file, 8s. `contracts.spec.ts` ran 5
+tests in 28s, 2 passing and 3 failing: `r7.3.0.2 #301 prefetches a sidebar route chunk on hover,
+exactly once` and `r7.3.0.2b #301 records before/after route-navigation latency` both fail with
+`hover did not prefetch`, and `k5.9.9.1 #299 renders list rows with a stable, press-safe layout`
+fails a deep-equality assertion on the row layout. Those three are the open part of this gap. The
+candidate causes are the pointer actuation of a W3C action under `Xvfb` with no window manager,
+and font metrics that differ from the runner, and neither is measured yet. A local run is now
+possible here, so `ts-unit-tests` is no longer the only evidence for a WebDriver change.
 
 ## Accepted environment limits
 

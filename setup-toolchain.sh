@@ -61,6 +61,24 @@ _payload_tip() {
   rm -f "$_out"
 }
 
+# The payload stores some soname symlinks as small regular files that hold the
+# target name, in the sysroot and in runtime-libs alike. A runtime lookup of one
+# fails with `file too short`, which is how a missing `libatomic.so.1` reads.
+# Rewriting them before the copy is what makes the copied tree usable.
+_repair_soname_links() {
+  [ -d "$1" ] || return 0
+  find "$1" -type f -size -200c -name '*.so*' 2>/dev/null | while read -r _link; do
+    _target=$(cat "$_link" 2>/dev/null) || continue
+    case "$_target" in
+      */*|'') continue ;;
+      *.so|*.so.*) ;;
+      *) continue ;;
+    esac
+    [ -f "$(dirname "$_link")/$_target" ] || continue
+    ln -sf "$_target" "$_link"
+  done
+}
+
 toolchain_installed() {
   [ -x "$PREFIX/bin/cargo" ] &&
     [ -f "$PREFIX/.install-complete" ] &&
@@ -104,19 +122,42 @@ if ! toolchain_installed; then
   # retired artifact would stay on disk and be picked up by name.
   rm -rf "$SV.staging"
   mkdir -p "$SV.staging"
-  ( git init -q --bare /tmp/vend-repo \
-    && GIT_TERMINAL_PROMPT=0 git -C /tmp/vend-repo fetch --depth=1 \
-         "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
-    && git -C /tmp/vend-repo archive FETCH_HEAD \
-         rust system native drivers models runtime-libs ui node | tar -x -C "$SV.staging" ) || {
-    rm -rf "$SV.staging"
-    _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
-    return 1 2>/dev/null || exit 1
-  }
+  if [ -n "${MAUSVOICE_PAYLOAD_SOURCE:-}" ]; then
+    # A tree that already holds the payload, for a host that cannot fetch the
+    # branch or a session that downloaded only the groups it needs. The tree is
+    # copied rather than used in place, so a partial source cannot satisfy the
+    # install checks and leave a later step reading a missing group.
+    [ -d "$MAUSVOICE_PAYLOAD_SOURCE" ] || {
+      rm -rf "$SV.staging"
+      _fail "MAUSVOICE_PAYLOAD_SOURCE does not name a directory"
+      return 1 2>/dev/null || exit 1
+    }
+    cp -a "$MAUSVOICE_PAYLOAD_SOURCE"/. "$SV.staging"/ || {
+      rm -rf "$SV.staging"
+      _fail "could not copy the vendored payload from MAUSVOICE_PAYLOAD_SOURCE"
+      return 1 2>/dev/null || exit 1
+    }
+  else
+    ( git init -q --bare /tmp/vend-repo \
+      && GIT_TERMINAL_PROMPT=0 git -C /tmp/vend-repo fetch --depth=1 \
+           "$(git -C "$REPO" remote get-url origin)" vendor/sandbox-toolchain >/dev/null 2>&1 \
+      && git -C /tmp/vend-repo archive FETCH_HEAD \
+           rust system native drivers models runtime-libs ui node | tar -x -C "$SV.staging" ) || {
+      rm -rf "$SV.staging"
+      _fail "could not fetch the vendored payload from vendor/sandbox-toolchain"
+      return 1 2>/dev/null || exit 1
+    }
+  fi
   rm -rf "$SV"
   mv "$SV.staging" "$SV"
-  git -C /tmp/vend-repo rev-parse FETCH_HEAD > /tmp/.payload-tip
-  rm -rf /tmp/vend-repo
+  if [ -n "${MAUSVOICE_PAYLOAD_SOURCE:-}" ]; then
+    # The tip probe keeps the fast path from refetching on the next run. It is
+    # empty on a host that cannot reach the remote, and the copy repeats then.
+    _payload_tip > /tmp/.payload-tip
+  else
+    git -C /tmp/vend-repo rev-parse FETCH_HEAD > /tmp/.payload-tip
+    rm -rf /tmp/vend-repo
+  fi
 
   echo "== installing rust 1.88.0 ==" >&2
   mkdir -p "$PREFIX"
@@ -297,6 +338,7 @@ if [ ! -f /tmp/sysroot/.unpack-complete ]; then
     _fail "could not publish the debian sysroot"
     return 1 2>/dev/null || exit 1
   }
+  _repair_soname_links /tmp/sysroot
   : > /tmp/sysroot/.unpack-complete
 fi
 
@@ -308,6 +350,7 @@ fi
 # libc are a mismatched pair. Copied rather than linked so a later payload
 # refresh cannot leave the sysroot pointing at a tree that moved.
 if [ -d "$SV/runtime-libs" ]; then
+  _repair_soname_links "$SV/runtime-libs"
   for d in lib usr/lib; do
     [ -d "$SV/runtime-libs/$d" ] || continue
     cp -an "$SV/runtime-libs/$d/." "/tmp/sysroot/$d/" 2>/dev/null || true
