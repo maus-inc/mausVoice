@@ -2895,10 +2895,12 @@ mod press_dip_tests {
             painted.0 < hit.0 && painted.1 < hit.1,
             "the dip has to be visible in the painted extent: {painted:?} vs {hit:?}"
         );
-        // How much it gives up, measured rather than guessed: 3% off 32px is roughly a
-        // pixel a side on the short axis. That is the boundary case, not a rounded
-        // one -- a release on the last row lands outside the shape the compositor
-        // routed the click through, and the click silently does not happen.
+        // How much it gives up, from the constants rather than a guess. At the expanded
+        // 120x32 size the dip takes 3% off the 32px short axis: 0.48px a side. At the
+        // idle 48px width it takes 0.72px a side on the width, which is the number the
+        // assert below measures. Both are sub-pixel, but the click that the dip must not
+        // lose is the one on the final row, and a sub-pixel shrink is exactly what moves
+        // that row outside the shape the compositor routed the click through.
         let lost = (hit.0 - painted.0) / 2.0;
         assert!(
             lost > 0.5,
