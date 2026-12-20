@@ -81,7 +81,7 @@ impl ClickRegion {
 
     /// The pre-existing rectangular interaction footprint.
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+        rect_contains(px, py, self.x, self.y, self.w, self.h)
     }
 }
 
