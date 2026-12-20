@@ -2862,8 +2862,6 @@ mod boundary_window_tests {
     fn a_fullscreen_application_is_still_a_boundary() {
         // The whole point of identifying the desktop by type rather than extent:
         // a fullscreen window covers the monitor exactly and must still deform.
-        let screen_sized = (0, 0, 1920, 1080);
-        assert!(screen_sized.2 > 0 && screen_sized.3 > 0);
         assert!(is_boundary_window(
             None, 3, VIEWABLE, DRAWS, 1920, 1080, false
         ));

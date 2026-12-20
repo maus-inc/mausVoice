@@ -3634,9 +3634,12 @@ mod geometry_tests {
             width: 200.0 * scale,
             height: 80.0 * scale,
         };
-        // With the old unscaled workarea (2000 wide) this comparison used the
-        // wrong space at any scale != 1. Inequality assertions, so no epsilon
-        // needed here.
+        // The monitor must come back scaled. An unscaled 2000-wide work area would
+        // still satisfy the overflow inequalities below, so pin the width itself.
+        assert_eq!(
+            monitor.width, 4000.0,
+            "the work area must be converted to physical pixels"
+        );
         assert!(pill.x + pill.width > monitor.x + monitor.width);
         assert!(pill.x < monitor.x + monitor.width);
     }
@@ -4048,7 +4051,12 @@ mod painted_deformation_tests {
         });
     }
 
+    /// Manual capture tool, not a check: writes frames only when `PILL_CAPTURE_DIR`
+    /// is set, and asserts nothing. Run with `PILL_CAPTURE_DIR=... cargo test --bins
+    /// -- --ignored dump_the_deformation_states`. Left un-ignored it reported a pass
+    /// on every run without testing anything.
     #[test]
+    #[ignore = "manual capture tool; set PILL_CAPTURE_DIR and run with --ignored"]
     fn dump_the_deformation_states() {
         with_gtk(dump_the_deformation_states_on_owner);
     }
