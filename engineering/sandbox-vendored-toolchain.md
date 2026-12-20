@@ -52,7 +52,8 @@ time from the branch and their SHA-256 compared with `MANIFEST.sha256` before us
 `ui/node_modules/playwright-core/package.json` hashes to `c3cc0e3f...`, the same digest the npm
 install produces here, so the vendored copy is the version the harness expects.
 
-Four things have to be in place, and `setup-toolchain.sh` exports all four:
+Four things have to be in place. `setup-toolchain.sh` exports the first three when the payload
+carries them, and the fourth is the caller's to start:
 
 - `PATH` includes `<vendor>/system/tools/bin`, for `ffmpeg`, `ffprobe`, `gifsicle` and
   `tesseract`.
@@ -62,8 +63,8 @@ Four things have to be in place, and `setup-toolchain.sh` exports all four:
 - `UI_CAPTURE_CHROMIUM_DIR` is `<vendor>/system/tools/bin`, the directory holding the payload's
   launcher. The harness derives its library path from a sibling `lib` when the named directory
   has none, which is the payload's `system/tools/lib`.
-- A simulated desktop is listening on port 1420. `doctor` checks it, because a recording drives
-  the app and not a static page.
+- A simulated desktop is listening on port 1420. The script does not start it. `doctor` checks
+  it, because a recording drives the app and not a static page.
 
 With those in place, `node scripts/verify/ui-harness.mjs doctor` reports every prerequisite in
 place, and `record docs/visual-verification/storyboards/desktop-home-history.json` produced a

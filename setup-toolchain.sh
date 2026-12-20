@@ -566,9 +566,17 @@ export MAUSVOICE_APP_LIBS="$APP_LIBS"
 # The farm is a snapshot of the sysroot, and a new delivery can add libraries to
 # it, so the marker records the payload revision it was built from. A bare
 # existence check kept the previous farm after a refresh and every launcher then
-# missed the new entries.
+# missed the new entries. The revision is empty on a host that cannot read the
+# tip and has no lock hash, so the stamp substitutes a word for it: comparing two
+# empty strings would match a missing marker against an unknown revision and skip
+# the build entirely.
+_applibs_stamp() {
+  _stamp_rev=$(_payload_revision)
+  printf '%s\n' "${_stamp_rev:-no-revision}"
+}
+
 if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] &&
-  [ "$(cat "$APP_LIBS/.built" 2>/dev/null)" != "$(_payload_revision)" ]; then
+  [ "$(cat "$APP_LIBS/.built" 2>/dev/null)" != "$(_applibs_stamp)" ]; then
   rm -rf "$APP_LIBS"
   mkdir -p "$APP_LIBS"
   for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*.so*; do
@@ -580,7 +588,7 @@ if [ -d /tmp/sysroot/usr/lib/x86_64-linux-gnu ] &&
   for _lib in /tmp/sysroot/usr/lib/x86_64-linux-gnu/*/*.so*; do
     [ -e "$_lib" ] && ln -sfn "$_lib" "$APP_LIBS/${_lib##*/}"
   done
-  _payload_revision > "$APP_LIBS/.built"
+  _applibs_stamp > "$APP_LIBS/.built"
 fi
 
 if [ -d "$SV/ui/node_modules/playwright-core" ]; then

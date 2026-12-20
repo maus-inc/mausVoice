@@ -261,11 +261,17 @@ end through `tauri-driver` and `WebKitWebDriver` against a binary built from the
 payload. `app.render.spec.ts` passes 1 of 1 and `contracts.spec.ts` passes 5 of 5, so a
 WebDriver change no longer waits for CI to prove itself.
 
-Three of the nine inputs below were already known. The run added the other six. Items 1, 2, 3
-and 6 are performed by `setup-toolchain.sh`, so a fresh sandbox gets them with no manual step.
-Items 4 and 5 are not: the script does not build the frontend, relink the binary, kill a
-leftover `WebKitWebDriver` or split a run per spec file, so a WebDriver run on a fresh sandbox
-still does those by hand as written below.
+Three of the nine inputs below were already known. The run added the other six. The script and
+the caller split the work like this.
+
+- `setup-toolchain.sh` performs items 1, 2, 3, 7, 8 and 9. It repairs the soname links, links the
+  WebKit helpers, links the EGL vendor config, restores the Chromium executable bit, installs
+  `xkbcomp` with `sudo -n`, and publishes the library farm.
+- The caller still supplies three inputs the script cannot decide. Item 3 also needs
+  `LIBGL_ALWAYS_SOFTWARE=1` in the environment that runs the app. Item 6 needs
+  `MAUSVOICE_PAYLOAD_SOURCE` set to the extracted payload. Items 4 and 5 are not automated at
+  all: the script does not build the frontend, relink the binary, kill a leftover
+  `WebKitWebDriver`, or split a run per spec file.
 
 1. **The payload stores soname symlinks as text files.** Thirty-three entries in the sysroot and
    more in `runtime-libs` are small regular files that hold the target name, so a lookup of
