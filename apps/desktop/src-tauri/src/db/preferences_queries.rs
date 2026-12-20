@@ -626,6 +626,64 @@ mod tests {
         assert!(loaded.eleven_labs_keyterms_enabled);
     }
 
+    /// Migration 104 on a database that already holds a user's row. A row written
+    /// before the column existed must read back with the feature on, which is the
+    /// default every older client relied on, and an explicit "off" written after the
+    /// upgrade must persist as written rather than being reset by the column default.
+    #[tokio::test]
+    async fn boundary_deformation_upgrade_keeps_existing_rows_on_and_round_trips_off() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect to in-memory database");
+        let (before, after): (Vec<_>, Vec<_>) = crate::db::migrations()
+            .into_iter()
+            .partition(|migration| migration.version < 104);
+        for migration in before {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+        sqlx::query("INSERT INTO user_preferences (user_id) VALUES ('upgrade-user')")
+            .execute(&pool)
+            .await
+            .expect("write a row before the column exists");
+        for migration in after {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+
+        let existing = fetch_user_preferences(pool.clone(), "upgrade-user")
+            .await
+            .expect("load the upgraded row")
+            .expect("the pre-upgrade row must still exist");
+        assert!(
+            existing.pill_boundary_deformation,
+            "a row written before migration 104 keeps the feature on"
+        );
+
+        let off: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "upgrade-user",
+            "pillBoundaryDeformation": false,
+        }))
+        .expect("deserialize preferences");
+        upsert_user_preferences(pool.clone(), &off)
+            .await
+            .expect("save the off choice");
+        let reloaded = fetch_user_preferences(pool, "upgrade-user")
+            .await
+            .expect("reload")
+            .expect("saved preferences must exist");
+        assert!(
+            !reloaded.pill_boundary_deformation,
+            "an explicit off written after the upgrade reads back off"
+        );
+    }
+
     /// A per-style override survives a save and a reload.
     ///
     /// The column is nullable, so a profile set on one style and left alone on

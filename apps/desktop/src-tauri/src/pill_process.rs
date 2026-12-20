@@ -281,9 +281,11 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         return false;
     }
 
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        replay_remembered_preferences(&pill);
-    }
+    crate::pill_preferences::with_delivery(|| {
+        if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
+            replay_remembered_preferences(&pill);
+        }
+    });
     start_stdout_reader(app.clone(), reader);
 
     log::info!(
@@ -352,13 +354,15 @@ pub fn notify_pill_boundary_deformation(
     app: &tauri::AppHandle,
     enabled: bool,
 ) -> Result<(), String> {
-    crate::pill_preferences::remember_boundary_deformation(enabled);
-    match app.try_state::<std::sync::Arc<PillProcess>>() {
-        Some(pill) => pill.send(&crate::pill_preferences::boundary_deformation_message(
-            enabled,
-        )),
-        None => Ok(()),
-    }
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_boundary_deformation(enabled);
+        match app.try_state::<std::sync::Arc<PillProcess>>() {
+            Some(pill) => pill.send(&crate::pill_preferences::boundary_deformation_message(
+                enabled,
+            )),
+            None => Ok(()),
+        }
+    })
 }
 
 /// Forwards the user's loading-indicator choice to the native pill without a restart.
@@ -367,11 +371,13 @@ pub fn notify_pill_loading_indicator<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     style: &str,
 ) -> Result<(), String> {
-    crate::pill_preferences::remember_loading_indicator(style);
-    match app.try_state::<std::sync::Arc<PillProcess>>() {
-        Some(pill) => pill.send(&crate::pill_preferences::loading_indicator_message(style)),
-        None => Ok(()),
-    }
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_loading_indicator(style);
+        match app.try_state::<std::sync::Arc<PillProcess>>() {
+            Some(pill) => pill.send(&crate::pill_preferences::loading_indicator_message(style)),
+            None => Ok(()),
+        }
+    })
 }
 
 /// Sends the remembered choices to a pill that has just started, so it shows what the

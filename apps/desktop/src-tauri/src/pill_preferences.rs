@@ -73,9 +73,48 @@ pub fn snapshot() -> PillPreferences {
     with_last_requested(|prefs| prefs.clone())
 }
 
+static DELIVERY: Mutex<()> = Mutex::new(());
+
+/// Runs one choice's remember-and-send, or one pill start's snapshot-and-replay, with
+/// nothing else in between. Without this a choice can be remembered after a starting
+/// pill took its snapshot but be sent before the replay's older value, leaving the pill
+/// on the older value while the app holds the newer one.
+pub fn with_delivery<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = match DELIVERY.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    f()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_waits_for_a_delivery_already_in_progress() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            with_delivery(|| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || with_delivery(|| done_tx.send(()).unwrap()));
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(150)).is_err(),
+            "a second delivery ran while the first was still in progress"
+        );
+        release_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the second delivery runs once the first returns");
+    }
 
     #[test]
     fn nothing_is_replayed_until_the_app_has_asked_for_a_choice() {
