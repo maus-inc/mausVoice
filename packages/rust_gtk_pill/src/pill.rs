@@ -1033,10 +1033,13 @@ fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
 fn cancel_held_press(state: &PillState) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
+    // Only a press that was offered a drag and lost it is a cancelled gesture. A
+    // click-only press (the one that stops a take) was never refused anything, so it
+    // must not flash the cancel ring either.
     if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
         state.drag_cancelled.set(true);
+        state.cancel_flash.set(CANCEL_FLASH_DURATION);
     }
-    state.cancel_flash.set(CANCEL_FLASH_DURATION);
 }
 
 /// While dragging on Wayland, record the newest pointer sample; the frame tick
@@ -3954,6 +3957,38 @@ mod painted_deformation_tests {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).ok();
         std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
+    }
+
+    #[test]
+    fn a_click_only_stop_press_does_not_flash_the_cancel_ring() {
+        with_gtk(|| {
+            // The press that stops a take: on the body, no drag on offer, so it is
+            // click-only. The tick finds the pill undraggable and must neither mark the
+            // click cancelled nor flash the cancel ring at a press that refused nothing.
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::ClickOnly);
+            state.long_press_active.set(true);
+            state.phase.set(Phase::Recording);
+            tick_long_press(&state, 0.016);
+            assert!(!state.long_press_active.get());
+            assert!(
+                !state.drag_cancelled.get(),
+                "the click must still reach the body"
+            );
+            assert_eq!(
+                state.cancel_flash.get(),
+                0.0,
+                "a stop click is not a cancel"
+            );
+
+            // The same frame for an eligible press that lost its offer is a refusal.
+            state.long_press_active.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+            tick_long_press(&state, 0.016);
+            assert!(state.drag_cancelled.get());
+            assert!(state.cancel_flash.get() > 0.0);
+        });
     }
 
     #[test]
