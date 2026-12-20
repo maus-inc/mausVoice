@@ -1016,7 +1016,7 @@ mod tests {
     /// shear. The test was pinning the bug that kept a fast drag across bare desktop
     /// from responding at all.
     #[test]
-    fn a_reduced_motion_frame_is_the_rest_contour() {
+    fn a_zero_depth_press_without_lean_is_the_rest_contour() {
         let calm = pressed(ContourShape {
             toward_x: 1,
             toward_y: -1,
