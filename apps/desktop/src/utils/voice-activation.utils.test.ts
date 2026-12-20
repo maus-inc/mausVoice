@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { TranscriptionMode } from "../types/ai.types";
+import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 import {
   capVoiceActivationSamples,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
@@ -505,14 +507,13 @@ describe("derivePhraseFromTranscripts", () => {
 describe("trimVoiceActivatedResult", () => {
   const phrases = { startPhrase: "Hey Maus", stopPhrase: "Stop listening" };
   const result = (
-    transcriptionMode: "local" | "cloud",
+    transcriptionMode: TranscriptionMode,
     rawTranscript: string,
-  ) =>
-    ({
-      rawTranscript,
-      warnings: [],
-      metadata: { transcriptionMode },
-    }) as never;
+  ): TranscriptionSessionResult => ({
+    rawTranscript,
+    warnings: [],
+    metadata: { transcriptionMode },
+  });
 
   it("keeps a stop phrase in a local transcript, which was sealed out of the audio", () => {
     // The user said the stop phrase as their own words in a sentence; the
@@ -535,35 +536,29 @@ describe("trimVoiceActivatedResult", () => {
       false,
     );
     expect(trimmed).not.toBe(local);
-    expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
-      "Send the report",
-    );
+    expect(trimmed?.rawTranscript).toBe("Send the report");
   });
 
   it("trims a trailing stop phrase from a cloud transcript that heard it live", () => {
-    const cloud = result("cloud", "Send the report. Stop listening");
+    const cloud = result("api", "Send the report. Stop listening");
     const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false, true);
     expect(trimmed).not.toBe(cloud);
-    expect((trimmed as { rawTranscript: string }).rawTranscript).toBe(
-      "Send the report",
-    );
+    expect(trimmed?.rawTranscript).toBe("Send the report");
   });
 
   it("drops processed text so a trimmed take cannot insert the stop phrase", () => {
-    const cloud = {
+    const cloud: TranscriptionSessionResult = {
       rawTranscript: "Send the report. Stop listening",
       processedTranscript: "Send the report. Stop listening",
       warnings: [],
-      metadata: { transcriptionMode: "cloud" },
-    } as never;
+      metadata: { transcriptionMode: "api" },
+    };
     const trimmed = trimVoiceActivatedResult(cloud, phrases, true, false, true);
-    expect(
-      (trimmed as { processedTranscript: string | null }).processedTranscript,
-    ).toBeNull();
+    expect(trimmed?.processedTranscript).toBeNull();
   });
 
   it("leaves the transcript alone when the stop command was not accepted", () => {
-    const cloud = result("cloud", "Send the report. Stop listening");
+    const cloud = result("api", "Send the report. Stop listening");
     expect(trimVoiceActivatedResult(cloud, phrases, false, false, true)).toBe(
       cloud,
     );

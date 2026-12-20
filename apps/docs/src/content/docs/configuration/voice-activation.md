@@ -64,7 +64,7 @@ Turn on **Show a visual cue** to show the dictation pill when a phrase is recogn
 
 ## Turn it off
 
-Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases. If a voice-activated take is running, turning the feature off ends that take. If stopping the worker fails, the app keeps the setting on and shows a warning that the microphone may still be listening.
+Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases. If a voice-activated take is running, turning the feature off ends that take. If stopping fails before the setting is saved, the setting stays on. The app shows a warning that the microphone may still be listening. If stopping fails after the setting is saved off, the setting reads off while the microphone may still be listening. The app shows the same warning.
 
 ## Microphone permissions
 

@@ -64,15 +64,17 @@ is no numbered gap id for them because no vendored payload can close them.
 ## What this means for the wake feature
 
 `grep -c` over the four test bodies finds no reference to `voice_activation`,
-`wake`, `capture_health`, or `clear_local_data`:
+`wake`, `capture_health`, or `clear_local_data`. Run it from the repository
+root:
 
 ```
 $ grep -c "voice_activation\|wake\|capture_health\|clear_local_data" \
-    src/platform/audio_alsa_fault_tests.rs src/platform/linux/audio.rs \
+    apps/desktop/src-tauri/src/platform/audio_alsa_fault_tests.rs \
+    apps/desktop/src-tauri/src/platform/linux/audio.rs \
     packages/rust_transcription/src/audio.rs
-0
-0
-0
+apps/desktop/src-tauri/src/platform/audio_alsa_fault_tests.rs:0
+apps/desktop/src-tauri/src/platform/linux/audio.rs:0
+packages/rust_transcription/src/audio.rs:0
 ```
 
 The ignored set is the recorder's device lifecycle, not the activation feature.

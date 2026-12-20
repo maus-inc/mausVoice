@@ -2433,6 +2433,14 @@ export const DictationSideEffects = () => {
       // act on a recording that is over, and end the dim, so a volume write
       // already in flight cannot apply after this returns.
       invalidateRecordingOperation();
+      // A voice take cancelled before capture starts must release the wake, or
+      // the worker waits out its start timeout, reports unavailable, and blocks
+      // later hands-free starts. The ref is true only while this take owns the
+      // wake, so a manual take or a newer voice take is never declined here.
+      if (takeVoiceActivatedRef.current) {
+        takeVoiceActivatedRef.current = false;
+        declineWake();
+      }
       // The counter this abort invalidated. A start admitted while the teardown
       // below waits takes the next value, and the pill then belongs to that
       // recording: publishing idle afterwards would paint a ready pill over a
@@ -4011,6 +4019,13 @@ export const DictationSideEffects = () => {
           getLogger().warning(
             "Recording start superseded while resolving its language",
           );
+          // A clear of local data can supersede this attempt without an abort.
+          // While no newer take owns the operation, the wake is still this
+          // take's, so release it; a newer take overwrites the ref and keeps
+          // its own wake.
+          if (recordingOperationRef.current === operationId) {
+            releaseVoiceTake(voiceActivated);
+          }
           return;
         }
         produceAppState((draft) => {

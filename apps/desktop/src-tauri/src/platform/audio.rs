@@ -3874,6 +3874,10 @@ mod cpal_impl {
 
     /// Takes the pending instruction only when it was submitted before
     /// `before`. A newer one stays in its slot for a later tick.
+    ///
+    /// Unlike `take_intent`, this waits for the slot: a start that runs while a
+    /// submitter holds the lock would miss an older wake seed, and the accepted
+    /// take would lose the speech that followed the wake phrase.
     fn take_intent_before<T>(
         intent: &std::sync::Mutex<Option<WorkerTask<T>>>,
         before: u64,
@@ -3885,12 +3889,9 @@ mod cpal_impl {
                 None
             }
         };
-        match intent.try_lock() {
+        match intent.lock() {
             Ok(mut guard) => take_if_older(&mut guard),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                take_if_older(&mut poisoned.into_inner())
-            }
-            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(poisoned) => take_if_older(&mut poisoned.into_inner()),
         }
     }
 
@@ -4703,25 +4704,33 @@ mod cpal_impl {
         }
 
         fn finish_capture_teardown(&self, timeout: Duration) -> Result<(), String> {
-            self.worker
-                .call_timeout(
-                    move |recorder| {
-                        recorder.clear_wake_seed();
-                        recorder.close_warm();
-                        // A release can fail and retain the driver. The wipe
-                        // must report that instead of claiming the microphone
-                        // is closed.
-                        recorder.release_pending()
-                    },
-                    timeout,
-                )
-                .and_then(|blocked| {
-                    if blocked {
-                        Err("warm capture stream release is unconfirmed".to_owned())
-                    } else {
-                        Ok(())
+            let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let guard = Arc::clone(&cancelled);
+            let result = self.worker.call_timeout(
+                move |recorder| {
+                    // A teardown whose caller timed out must not close a stream
+                    // a later voice activation start opened on the same worker.
+                    if guard.load(std::sync::atomic::Ordering::SeqCst) {
+                        return false;
                     }
-                })
+                    recorder.clear_wake_seed();
+                    recorder.close_warm();
+                    // A release can fail and retain the driver. The wipe must
+                    // report that instead of claiming the microphone is closed.
+                    recorder.release_pending()
+                },
+                timeout,
+            );
+            if result.is_err() {
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            result.and_then(|blocked| {
+                if blocked {
+                    Err("warm capture stream release is unconfirmed".to_owned())
+                } else {
+                    Ok(())
+                }
+            })
         }
 
         fn clear_wake_seed(&self) {
