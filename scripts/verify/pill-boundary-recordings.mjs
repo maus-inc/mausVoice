@@ -270,16 +270,6 @@ const lzwExtend = (state, previous, entry) => {
 };
 
 /**
- * Decode `lzwCompress` output back to indices, following the GIF spec's decoder.
- *
- * The size assertion alone cannot see a code-width bug: a stream that keeps
- * emitting 9-bit codes after the table has outgrown 9 bits is shorter than raw
- * indices, so `data.length < pixels / 4` still passes while every image decoder
- * in the world reads garbage. This decoder is the independent oracle for that:
- * it reads the width the spec says the decoder will be using, so a mismatch
- * desynchronises the bit stream instead of silently agreeing with the encoder.
- */
-/**
  * The entry for one code: the table's own copy, or the one the encoder only
  * implied. A code past the table is the spec's special case: the previous
  * entry plus its first byte. Anything further is a desynchronised stream.
@@ -292,6 +282,16 @@ const lzwEntry = (state, code, previous) => {
   throw new Error(`bad LZW code ${code} at table size ${state.entries.length}`);
 };
 
+/**
+ * Decode `lzwCompress` output back to indices, following the GIF spec's decoder.
+ *
+ * The size assertion alone cannot see a code-width bug: a stream that keeps
+ * emitting 9-bit codes after the table has outgrown 9 bits is shorter than raw
+ * indices, so `data.length < pixels / 4` still passes while every image decoder
+ * in the world reads garbage. This decoder is the independent oracle for that:
+ * it reads the width the spec says the decoder will be using, so a mismatch
+ * desynchronises the bit stream instead of silently agreeing with the encoder.
+ */
 export const lzwDecompress = (data, minCodeSize = 8, observe = () => {}) => {
   const clearCode = 1 << minCodeSize;
   const endCode = clearCode + 1;
