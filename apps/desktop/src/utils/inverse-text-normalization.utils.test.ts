@@ -438,6 +438,25 @@ describe("spoken URLs and technical identifiers", () => {
     );
   });
 
+  it("joins every separator in a chained identifier", () => {
+    expect(
+      normalizeSpokenForms(
+        "rename the variable user underscore profile underscore id",
+      ),
+    ).toBe("rename the variable user_profile_id");
+    expect(
+      normalizeSpokenForms("the feature flag new dash user dash checkout"),
+    ).toBe("the feature flag new-user-checkout");
+  });
+
+  it("keeps a joined URL path out of the number rules", () => {
+    expect(
+      normalizeSpokenForms(
+        "open https colon slash slash example dot com slash oneam",
+      ),
+    ).toBe("open https://example.com/oneam");
+  });
+
   it("leaves ordinary prose alone", () => {
     expect(normalizeSpokenForms("add a dash of salt")).toBe(
       "add a dash of salt",

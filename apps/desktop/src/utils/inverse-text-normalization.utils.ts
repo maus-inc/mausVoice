@@ -1419,13 +1419,16 @@ const EMAIL_RE = new RegExp(
 const HOST_RE =
   /(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
 
+/** A protocol or `www` URL, including the path that follows the host. */
+const URL_RE = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"']+/giu;
+
 /**
  * Every address as a range, left to right. An email and its own domain both
  * match, so the longest range at a given start wins and a range that starts
  * inside the accepted one is dropped.
  */
 const addressRanges = (text: string): { start: number; end: number }[] => {
-  const candidates = [EMAIL_RE, HOST_RE].flatMap((pattern) =>
+  const candidates = [URL_RE, EMAIL_RE, HOST_RE].flatMap((pattern) =>
     [...text.matchAll(pattern)].map((match) => {
       const start = match.index ?? 0;
       return { start, end: start + match[0].length };
@@ -1679,40 +1682,35 @@ const joinSpokenFileNames = (text: string): string =>
       : `${name}.${extension}`,
   );
 
-const SPOKEN_UNDERSCORE_RE =
-  /\b([\p{L}\p{N}]+)\s+underscore\s+([\p{L}\p{N}]+)\b/giu;
-const SPOKEN_KEBAB_RE =
-  /\b([\p{L}\p{N}]+)\s+(dash|hyphen)\s+([\p{L}\p{N}]+)\b/giu;
+const SPOKEN_SNAKE_CHAIN_RE =
+  /\b[\p{L}\p{N}]+(?:\s+underscore\s+[\p{L}\p{N}]+)+\b/giu;
+const SPOKEN_KEBAB_CHAIN_RE =
+  /\b[\p{L}\p{N}]+(?:\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+)+\b/giu;
 
 const joinSpokenSnake = (text: string): string =>
-  text.replace(SPOKEN_UNDERSCORE_RE, (match, left: string, right: string) =>
-    SPOKEN_ADDRESS_STOPWORDS.has(left.toLowerCase()) ||
-    SPOKEN_ADDRESS_STOPWORDS.has(right.toLowerCase())
+  text.replace(SPOKEN_SNAKE_CHAIN_RE, (match) => {
+    const parts = match.split(/\s+underscore\s+/iu);
+    return parts.some((part) =>
+      SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase()),
+    )
       ? match
-      : `${left}_${right}`,
-  );
+      : parts.join("_");
+  });
 
 const joinSpokenKebab = (text: string): string =>
   text.replace(
-    SPOKEN_KEBAB_RE,
-    (
-      match,
-      left: string,
-      _separator: string,
-      right: string,
-      offset: number,
-      whole: string,
-    ) => {
+    SPOKEN_KEBAB_CHAIN_RE,
+    (match, offset: number, whole: string) => {
+      const parts = match.split(/\s+(?:dash|hyphen)\s+/iu);
       if (
-        SPOKEN_ADDRESS_STOPWORDS.has(left.toLowerCase()) ||
-        SPOKEN_ADDRESS_STOPWORDS.has(right.toLowerCase())
+        parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase()))
       ) {
         return match;
       }
       const cue = wordsBeforeOffset(whole, offset).some((word) =>
         SPOKEN_IDENTIFIER_CUES.has(word),
       );
-      return cue ? `${left}-${right}` : match;
+      return cue ? parts.join("-") : match;
     },
   );
 

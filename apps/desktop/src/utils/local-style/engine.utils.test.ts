@@ -1658,6 +1658,7 @@ describe("tense and pronoun corrections", () => {
     expect(run("he have the key")).toBe("He has the key.");
     expect(run("they has the key")).toBe("They have the key.");
     expect(run("I done the work")).toBe("I did the work.");
+    expect(run("Have I done the work?")).toBe("Have I done the work?");
   });
 
   it("leaves a question and the subjunctive alone", () => {
@@ -1665,6 +1666,9 @@ describe("tense and pronoun corrections", () => {
     const subjunctive = run("if he were here we would start");
     expect(subjunctive).toContain("he were");
     expect(subjunctive).not.toContain("he was");
+    const distant = run("if only he were here we would start");
+    expect(distant).toContain("he were");
+    expect(distant).not.toContain("he was");
   });
 
   it("repairs pronoun case", () => {
@@ -1673,6 +1677,9 @@ describe("tense and pronoun corrections", () => {
     );
     expect(run("me and him went to the store")).toBe(
       "He and I went to the store.",
+    );
+    expect(run("Send it to Alice, him and me.")).toBe(
+      "Send it to Alice, him and me.",
     );
   });
 
@@ -1685,6 +1692,29 @@ describe("tense and pronoun corrections", () => {
 });
 
 describe("clarity and sentence restructuring", () => {
+  it("keeps the perfect tense when shortening a conclusion", () => {
+    expect(
+      run("we have come to the conclusion that it works", {
+        concision: "light",
+      }),
+    ).toBe("We have concluded that it works.");
+    expect(
+      run("we come to the conclusion that it works", { concision: "light" }),
+    ).toBe("We conclude that it works.");
+  });
+
+  it("does not rewrite a run-on seam inside a protected term", () => {
+    const term = "ship it, and we ship it";
+    const input = `this is a long sentence with many words so the run on split applies and it keeps ${term} intact and then it continues with more words to pass the threshold`;
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { concision: "strong" },
+    });
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle(input, profile, { dictionaryTerms: [term] }).text,
+    ).toContain(term);
+  });
+
   it("shortens wordy phrases at light concision", () => {
     expect(
       run("we need to make a decision about the plan", { concision: "light" }),
@@ -1732,6 +1762,15 @@ describe("notes decisions", () => {
     expect(result?.text).toContain("- [ ] Send the announcement");
   });
 
+  it("does not treat a mid-sentence let us go with as a decision", () => {
+    const result = applyLocalStyleToTone(
+      "the team met and let's go with pizza. send the order.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text ?? "").not.toContain("Decisions");
+  });
+
   it("keeps a decision out of the action list", () => {
     const result = applyLocalStyleToTone(
       "we agreed to move the review to monday.",
@@ -1776,6 +1815,20 @@ describe("async local style", () => {
     );
     expect(yields).toBeGreaterThan(0);
     expect(result.text).toContain("Sentence number 399");
+  });
+
+  it("matches the synchronous result at the default chunk size", async () => {
+    const input = `${"x ".repeat(1500)}does he have the key`;
+    const sync = applyLocalStyle(input, profile());
+    const asyncResult = await applyLocalStyleAsync(
+      input,
+      profile(),
+      {},
+      {
+        yieldToEventLoop: async () => {},
+      },
+    );
+    expect(asyncResult.text).toBe(sync.text);
   });
 
   it("matches the synchronous result on a long dictation", async () => {

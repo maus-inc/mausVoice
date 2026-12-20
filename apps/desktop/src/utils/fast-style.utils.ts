@@ -2109,7 +2109,7 @@ const ACTION_SENTENCE_RE = new RegExp(
  * section instead of a checkbox.
  */
 export const DECISION_SENTENCE_RE =
-  /(?:(?:^(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b|\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b)/i;
+  /(?:(?:^(?:(?:we|i)\s+(?:decided|agreed|chose|settled\s+on|went\s+with|are\s+going\s+with|will\s+go\s+with)|(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide))\b)|(?:\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b))/i;
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 /**
  * One note line. A protected token longer than the chunk cap arrives verbatim

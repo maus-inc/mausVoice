@@ -1160,7 +1160,12 @@ const TENSE_RULES: ReadonlyArray<PatternRule> = [
     pattern: /\bI\s+done\b/gu,
     priority: 45,
     confidence: 0.9,
-    replacement: () => "I did",
+    replacement: (match) =>
+      AUXILIARIES_BEFORE_SUBJECT.has(
+        previousWord(match.input ?? "", match.index),
+      )
+        ? null
+        : "I did",
   },
   {
     // "if he were" and "I wish she were" are subjunctive, which is correct.
@@ -1170,17 +1175,12 @@ const TENSE_RULES: ReadonlyArray<PatternRule> = [
     priority: 45,
     confidence: 0.85,
     replacement: (match) => {
-      const before = previousWord(match.input ?? "", match.index);
-      const subjunctive = new Set([
-        "if",
-        "though",
-        "unless",
-        "as",
-        "wish",
-        "suppose",
-        "supposing",
-      ]);
-      return subjunctive.has(before) ? null : `${match[1] ?? ""} was`;
+      const before = (match.input ?? "").slice(0, match.index).toLowerCase();
+      const subjunctive =
+        /\b(?:if|though|unless|as|wish|suppose|supposing)(?:\s+\w+){0,2}\s*$/u.test(
+          before,
+        );
+      return subjunctive ? null : `${match[1] ?? ""} was`;
     },
   },
 ];
@@ -1205,7 +1205,7 @@ const SUBJECT_PRONOUN_RULE: PatternRule = {
   ruleId: "grammar.subject-pronoun",
   category: "grammar",
   pattern:
-    /(^|[.!?]\s+|,\s+)(?:me\s+and\s+(him|her|them)|(him|her|them)\s+and\s+me)\b/gimu,
+    /(^|[.!?]\s+)(?:me\s+and\s+(him|her|them)|(him|her|them)\s+and\s+me)\b/gimu,
   priority: 46,
   confidence: 0.9,
   replacement: (match) => {
@@ -1773,7 +1773,12 @@ const CLARITY_RULES: ReadonlyArray<PatternRule> = [
     pattern: /\bcome\s+to\s+the\s+conclusion\b/giu,
     priority: 35,
     confidence: 0.9,
-    replacement: () => "conclude",
+    replacement: (match) =>
+      AUXILIARIES_BEFORE_SUBJECT.has(
+        previousWord(match.input ?? "", match.index),
+      )
+        ? "concluded"
+        : "conclude",
   },
   {
     ruleId: "concision.wordiness",
@@ -1810,15 +1815,6 @@ const CLARITY_RULES: ReadonlyArray<PatternRule> = [
       const pair = match[0].toLowerCase().split(/\s+/u);
       return pair.at(-1) ?? match[0];
     },
-  },
-  {
-    ruleId: "concision.redundant-acronym",
-    category: "concision",
-    pattern:
-      /\b(ATM|PIN|LCD|HIV|RAM)\s+(?:machine|number|display|virus|memory)\b/giu,
-    priority: 35,
-    confidence: 0.9,
-    replacement: (match) => match[1] ?? match[0],
   },
   {
     ruleId: "concision.wordiness",
@@ -1893,6 +1889,30 @@ const RUN_ON_MIN_WORDS = 24;
 const RUN_ON_SEAM_RE =
   /,\s+(and|so|then)\s+((?:I|we|you|he|she|it|they|there)\b)/giu;
 
+const splitRunOnSeam = (
+  sentence: string,
+  offset: number,
+  protectedSpans: readonly ProtectedSpan[],
+): string => {
+  let out = "";
+  let cursor = 0;
+  for (const match of sentence.matchAll(RUN_ON_SEAM_RE)) {
+    const at = match.index ?? 0;
+    const end = at + match[0].length;
+    if (overlapsProtectedSpan(offset + at, offset + end, protectedSpans)) {
+      continue;
+    }
+    out += sentence.slice(cursor, at);
+    const word = (match[1] ?? "").toLowerCase();
+    out +=
+      word === "and"
+        ? `. ${capitalizeFirst(match[2] ?? "")}`
+        : `. ${capitalizeFirst(word)} ${match[2] ?? ""}`;
+    cursor = end;
+  }
+  return out + sentence.slice(cursor);
+};
+
 const splitRunOnSentences = (
   text: string,
   dictionaryTerms: readonly string[],
@@ -1906,15 +1926,7 @@ const splitRunOnSentences = (
     const words = sentence.trim().split(/\s+/u).filter(Boolean).length;
     out +=
       words >= RUN_ON_MIN_WORDS
-        ? sentence.replace(
-            RUN_ON_SEAM_RE,
-            (_match, conjunction: string, pronoun: string) => {
-              const word = conjunction.toLowerCase();
-              return word === "and"
-                ? `. ${capitalizeFirst(pronoun)}`
-                : `. ${capitalizeFirst(word)} ${pronoun}`;
-            },
-          )
+        ? splitRunOnSeam(sentence, span.start, protectedSpans)
         : sentence;
     cursor = span.end;
   }
@@ -2818,8 +2830,12 @@ const correctChunks = (
   );
 };
 
-/** The chunk size the async pass uses, small enough to keep one slice short. */
-const ASYNC_CHUNK_CHARS = 2_000;
+/**
+ * The chunk size the async pass uses. A realistic dictation fits one chunk, so
+ * the async result matches the synchronous one; only a very long dictation
+ * splits, and the split still yields between slices.
+ */
+const ASYNC_CHUNK_CHARS = 16_000;
 /** How long a slice may run before the pass yields to the event loop. */
 const YIELD_BUDGET_MS = 8;
 
