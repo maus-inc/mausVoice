@@ -269,9 +269,11 @@ const phraseEdge = (
   phrase: string,
 ): { startsCjk: boolean; endsCjk: boolean } => {
   const characters = [...normalizePhrase(phrase)];
+  const first = characters[0];
+  const last = characters.at(-1);
   return {
-    startsCjk: characters.length > 0 && isCjk(characters[0]),
-    endsCjk: characters.length > 0 && isCjk(characters[characters.length - 1]),
+    startsCjk: first !== undefined && isCjk(first),
+    endsCjk: last !== undefined && isCjk(last),
   };
 };
 
@@ -352,8 +354,11 @@ export const trimVoiceActivationPhrases = (
     // boundary only on a Latin edge keeps the two matchers in step and still
     // rejects a Latin phrase inside a Latin word.
     const stopEdge = phraseEdge(stopPhrase);
+    const stopLeading = stopEdge.startsCjk
+      ? `${NON_WORD}*`
+      : `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))`;
     const stopRegex = new RegExp(
-      `${stopEdge.startsCjk ? `${NON_WORD}*` : `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))`}${stopPattern}${NON_WORD}*$`,
+      `${stopLeading}${stopPattern}${NON_WORD}*$`,
       "iu",
     );
     const match = stopRegex.exec(matchText);
@@ -365,8 +370,11 @@ export const trimVoiceActivationPhrases = (
   const startPattern = phrasePattern(startPhrase);
   if (startPattern) {
     const startEdge = phraseEdge(startPhrase);
+    const startTrailing = startEdge.endsCjk
+      ? `${NON_WORD}*`
+      : `(?:${NON_WORD}+|(?=${CJK_ONE})|$)`;
     const startRegex = new RegExp(
-      `^${NON_WORD}*${startPattern}${startEdge.endsCjk ? `${NON_WORD}*` : `(?:${NON_WORD}+|(?=${CJK_ONE})|$)`}`,
+      `^${NON_WORD}*${startPattern}${startTrailing}`,
       "iu",
     );
     const match = startRegex.exec(matchText);
