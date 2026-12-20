@@ -350,6 +350,34 @@ means a frontend build and a full Rust link, and it needs a host whose glibc mat
 sysroot or the G28 closure in place. Both blockers now have a fix, and the remaining step
 is the run itself.
 
+## The WebDriver run, measured on 2026-12-21
+
+The step this report left unverified is done. `pnpm --filter desktop test:webdriver` runs in
+this sandbox against a debug binary built from the payload, one spec file per invocation,
+with `Xvfb :99` up: `app.render.spec.ts` passes 1 of 1 and `contracts.spec.ts` passes 5 of 5.
+
+Three inputs the earlier section did not have. The joined Chromium lost its executable bit,
+because the parts are committed `100644` and the join copied that mode, so the browser was
+present and unrunnable and the capability matrix reported `chromium parts not joined`. The
+`xkbcomp` install needs root, and the script only copied it when `/usr/bin` was writable, so
+`Xvfb` died with `Failed to activate virtual core keyboard`. The app needs a library farm
+that holds the sysroot closure without libc, flattened one level so `libpulsecommon-16.1.so`
+resolves from the `pulseaudio/` subdirectory the loader does not search. All three are now
+steps in `setup-toolchain.sh`.
+
+Two of the three recorded contract failures were product defects rather than sandbox limits.
+`#301` failed everywhere, not only here: `ListTile` rendered its shell with an explicit
+handler list and dropped the four handlers `useIntentWarmup` returns, and TypeScript accepts a
+spread into a narrower props type, so sidebar route prefetch had never run. `#299` compared a
+row's viewport position across a press while asynchronous rows above it settle, which measures
+content change rather than press stability; the assertion now covers size and transform, and
+contract 2 still compares the full rect under a held press. Both are recorded in G39 and in
+`docs/decisions/row-shell-declares-forwarded-handlers.md`.
+
+G35 is closed by decision on the same day. The service half needs a SonarCloud token that
+cannot be issued through the work dashboard, and the project is public, so the check-run
+annotations, the Quality Gate summary and the project page are the substitute.
+
 ## What no artifact can fix
 
 - SonarCloud and DeepSource results, because they need their own hosts. G35 catches a

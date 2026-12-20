@@ -491,9 +491,6 @@ if [ -x "$SV/system/tools/bin/gitleaks" ]; then
   fi
 fi
 
-# Xvfb runs /usr/bin/xkbcomp by absolute path, so the sysroot copy is invisible
-# to it and every GTK test dies with "Failed to activate virtual core keyboard".
-# Copy the two things it needs into place when /usr is writable.
 # Xvfb, WebKit and Mesa each resolve one path by absolute name, so a copy that
 # lives only under the sysroot is invisible to them: Xvfb dies with "Failed to
 # activate virtual core keyboard", WebKit with "Failed to spawn child process
