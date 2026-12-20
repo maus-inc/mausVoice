@@ -1676,7 +1676,6 @@ const STRONG_CONCISION_RULES: ReadonlyArray<PatternRule> = [
  * concision because they remove no meaning: the sentence says the same thing
  * with fewer words.
  */
-/** Keep the second word of a redundant pair. */
 const keepSecondWord = (match: RegExpExecArray): string => {
   const words = match[0].toLowerCase().split(/\s+/u);
   return words.at(-1) ?? match[0];
@@ -2685,9 +2684,15 @@ const questionOpenAfter = (
   protectedSpans: readonly ProtectedSpan[],
 ): boolean => {
   let lastMark = -1;
-  for (const match of chunk.matchAll(/[.!?]/gu)) {
+  for (const match of chunk.matchAll(/[.!?。！？]|…{2}/gu)) {
     const index = match.index ?? 0;
-    if (endsSentenceAt(chunk, index, protectedSpans)) lastMark = index;
+    if (
+      match[0].length > 1 ||
+      /[。！？]/u.test(match[0]) ||
+      endsSentenceAt(chunk, index, protectedSpans)
+    ) {
+      lastMark = index;
+    }
   }
   if (lastMark === -1) return open || opensQuestionText(chunk);
   const tail = chunk.slice(lastMark + 1);
@@ -2899,7 +2904,7 @@ const correctChunks = (
  * the async result matches the synchronous one; only a very long dictation
  * splits, and the split still yields between slices.
  */
-const ASYNC_CHUNK_CHARS = 16_000;
+const ASYNC_CHUNK_CHARS = 15_000;
 /** How long a slice may run before the pass yields to the event loop. */
 const YIELD_BUDGET_MS = 8;
 

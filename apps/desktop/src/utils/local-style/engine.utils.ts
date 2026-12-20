@@ -568,11 +568,15 @@ export const applyLocalStyle = (
   const corrections: string[] = [];
   const corrected = mapAroundCodeFences(trimmed, (segment) => {
     if (!segment.trim()) return "";
-    const result = runLocalCorrections(segment, profile, dictionaryTerms, {
-      language: options.language,
-    });
-    corrections.push(...result.ruleIds);
-    return result.text;
+    try {
+      const result = runLocalCorrections(segment, profile, dictionaryTerms, {
+        language: options.language,
+      });
+      corrections.push(...result.ruleIds);
+      return result.text;
+    } catch {
+      return segment;
+    }
   });
   return finishLocalStyle(corrected, profile, options, corrections);
 };
@@ -613,15 +617,19 @@ export const applyLocalStyleAsync = async (
   const corrections: string[] = [];
   const corrected = await mapAroundCodeFencesAsync(trimmed, async (segment) => {
     if (!segment.trim()) return "";
-    const result = await runLocalCorrectionsAsync(
-      segment,
-      profile,
-      dictionaryTerms,
-      { language: options.language },
-      asyncOptions,
-    );
-    corrections.push(...result.ruleIds);
-    return result.text;
+    try {
+      const result = await runLocalCorrectionsAsync(
+        segment,
+        profile,
+        dictionaryTerms,
+        { language: options.language },
+        asyncOptions,
+      );
+      corrections.push(...result.ruleIds);
+      return result.text;
+    } catch {
+      return segment;
+    }
   });
   return finishLocalStyle(corrected, profile, options, corrections);
 };

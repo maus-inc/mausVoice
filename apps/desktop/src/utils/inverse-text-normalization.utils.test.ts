@@ -438,6 +438,15 @@ describe("spoken URLs and technical identifiers", () => {
     );
   });
 
+  it("keeps a separator word that is also an identifier operand", () => {
+    expect(normalizeSpokenForms("underscore underscore count")).toBe(
+      "underscore_count",
+    );
+    expect(normalizeSpokenForms("field: dash dash count")).toBe(
+      "field: dash-count",
+    );
+  });
+
   it("joins every separator in a chained identifier", () => {
     expect(
       normalizeSpokenForms(

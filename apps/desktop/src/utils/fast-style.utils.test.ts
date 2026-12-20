@@ -5,6 +5,7 @@ import {
   applyFastStyle,
   applyFastStyleFormatting,
   canApplyFastStyle,
+  capitalizeFirst,
   collapseRepeatedWords,
   collapseWhitespaceOutsideSpansWithRanges,
   countFastStyleSentences,
@@ -2558,5 +2559,11 @@ describe("a prepared span keeps its em dash", () => {
     for (const tone of ["default", "email", "formal"]) {
       expect(applyFastStyleFormatting(raw, tone, spans)).toContain("`a—b`");
     }
+  });
+});
+
+describe("capitalizeFirst", () => {
+  it("capitalizes an astral letter as one code point", () => {
+    expect(capitalizeFirst("𐐨 hello")).toBe("𐐀 hello");
   });
 });

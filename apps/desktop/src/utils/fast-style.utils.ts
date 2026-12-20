@@ -888,8 +888,11 @@ export const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
   [/\bfor the purpose of\b/gi, "for"],
 ];
 
-export const capitalizeFirst = (s: string): string =>
-  s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
+export const capitalizeFirst = (s: string): string => {
+  if (s.length === 0) return s;
+  const first = String.fromCodePoint(s.codePointAt(0) ?? 0);
+  return first.toUpperCase() + s.slice(first.length);
+};
 
 /**
  * Deletes a phrase and repairs the capital that went with it. The pattern must
@@ -2110,7 +2113,7 @@ const DECISION_FUTURE_RE =
 const DECISION_SUGGESTION_RE =
   /^(?:let'?s|let\s+us)\s+(?:go\s+with|choose|decide)\b/i;
 const DECISION_STATEMENT_RE =
-  /\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)\b/i;
+  /\b(?:the\s+decision\s+is|final\s+(?:decision|call)\s+is)(?=\s+(?:to|that|final)\b)/i;
 
 /**
  * Sentences that state a decision the speaker made. These are not actions: the

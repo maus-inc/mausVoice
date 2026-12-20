@@ -1776,6 +1776,24 @@ describe("notes decisions", () => {
     expect(result?.text ?? "").not.toContain("Decisions");
   });
 
+  it("does not treat a request about a decision as a recorded decision", () => {
+    const result = applyLocalStyleToTone(
+      "check what the decision is before deployment.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text ?? "").not.toContain("Decisions");
+  });
+
+  it("keeps a stated decision with an outcome in the decision list", () => {
+    const result = applyLocalStyleToTone(
+      "the decision is to postpone deployment.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text ?? "").toContain("Decisions");
+  });
+
   it("keeps a decision out of the action list", () => {
     const result = applyLocalStyleToTone(
       "we agreed to move the review to monday.",
@@ -1832,6 +1850,18 @@ describe("async local style", () => {
       {
         yieldToEventLoop: async () => {},
       },
+    );
+    expect(asyncResult.text).toBe(sync.text);
+  });
+
+  it("matches the synchronous result across the sync chunk cap", async () => {
+    const input = `${"x ".repeat(7500)}does he have the key`;
+    const sync = applyLocalStyle(input, profile());
+    const asyncResult = await applyLocalStyleAsync(
+      input,
+      profile(),
+      {},
+      { yieldToEventLoop: async () => {} },
     );
     expect(asyncResult.text).toBe(sync.text);
   });
