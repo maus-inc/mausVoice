@@ -2485,10 +2485,54 @@ fn begin_wayland_drag(
     );
 }
 
+/// Offset bounds for a drag on plain Wayland. The compositor owns the surface's
+/// absolute position, so the only space the pill can be drawn in is the surface
+/// itself. The offset is clamped so the pill's footprint stays inside the
+/// surface. Without this a drag past the edge moved the pill out of the drawn
+/// area, and it stayed invisible until the process was restarted.
+///
+/// `surface` is the window's logical size. `rest` is the pill's rectangle at
+/// rest, before any drag offset. When the surface size is not yet known, the
+/// bounds stay wide open, as they were before the surface was allocated.
+fn wayland_drag_bounds(
+    surface: (f64, f64),
+    rest: (f64, f64, f64, f64),
+) -> rust_pill_shared::drag::DragBounds {
+    let (ww, wh) = surface;
+    if !(ww > 0.0 && wh > 0.0) {
+        return WAYLAND_DRAG_BOUNDS;
+    }
+    let (x, y, w, h) = rest;
+    rust_pill_shared::drag::DragBounds {
+        min_x: -x,
+        min_y: -y,
+        max_x: ww - x - w,
+        max_y: wh - y - h,
+    }
+}
+
+/// Bounds for this frame: the surface is the window, and the rest rectangle
+/// is the drawn rectangle with the current drag offset taken back out.
+fn current_wayland_drag_bounds(
+    window: &gtk::Window,
+    state: &PillState,
+) -> rust_pill_shared::drag::DragBounds {
+    let surface = (
+        f64::from(window.allocated_width()),
+        f64::from(window.allocated_height()),
+    );
+    let (x, y, w, h) = draw::pill_position_at_rest(state, surface.0, surface.1);
+    let offset = (
+        state.drag_draw_offset_x.get(),
+        state.drag_draw_offset_y.get(),
+    );
+    wayland_drag_bounds(surface, (x - offset.0, y - offset.1, w, h))
+}
+
 /// One frame of Wayland/LayerShell drag motion: the newest motion sample runs
 /// through the shared controller and its output becomes the pill draw offset.
-/// The bounds stay wide open. Without absolute coordinates there is no work
-/// area to clamp to, matching the unclamped event-driven math this replaces.
+/// On plain Wayland the bounds keep the pill inside its surface. LayerShell
+/// keeps the wide-open bounds, since the compositor places that surface.
 fn tick_wayland_drag_frame(window: &gtk::Window, state: &PillState, now: f64, dt: f64) {
     let dragging = state.dragging.get();
     let mut motion = state.drag_motion.borrow_mut();
@@ -2507,14 +2551,19 @@ fn tick_wayland_drag_frame(window: &gtk::Window, state: &PillState, now: f64, dt
         );
     }
     let was_settling = motion.is_settling();
+    let bounds = if state.backend.get() == Backend::PlainWayland {
+        current_wayland_drag_bounds(window, state)
+    } else {
+        WAYLAND_DRAG_BOUNDS
+    };
     let output = motion.advance(&rust_pill_shared::drag::DragFrame {
         pointer_x: state.drag_last_x.get(),
         pointer_y: state.drag_last_y.get(),
         now,
         dt,
-        bounds: WAYLAND_DRAG_BOUNDS,
+        bounds,
         // No work area on this backend: the compositor owns placement, so the
-        // ease stays off and the wide-open clamp above stands.
+        // ease stays off. The bounds above are the only clamp.
         edge_work: None,
         held: dragging,
         reduced_motion: reduced_motion(),
@@ -3550,6 +3599,26 @@ mod geometry_tests {
             &area,
             Some((600.0, 619.0))
         ));
+    }
+
+    #[test]
+    fn plain_wayland_drag_cannot_carry_the_pill_out_of_its_surface() {
+        // 1280x800 surface, pill resting at (600, 760) with a 48x32 footprint.
+        let bounds = wayland_drag_bounds((1280.0, 800.0), (600.0, 760.0, 48.0, 32.0));
+        // Far past the right and bottom edges: the clamp holds the pill flush
+        // with the surface, so its rectangle stays inside.
+        let (x, y) = bounds.clamp_point(5000.0, 5000.0);
+        assert_eq!((x, y), (1280.0 - 600.0 - 48.0, 800.0 - 760.0 - 32.0));
+        let (x, y) = bounds.clamp_point(-5000.0, -5000.0);
+        assert_eq!((x, y), (-600.0, -760.0));
+        // A small move inside the surface is untouched.
+        assert_eq!(bounds.clamp_point(10.0, -4.0), (10.0, -4.0));
+    }
+
+    #[test]
+    fn plain_wayland_drag_bounds_stay_open_until_the_surface_is_allocated() {
+        let bounds = wayland_drag_bounds((0.0, 0.0), (600.0, 760.0, 48.0, 32.0));
+        assert_eq!(bounds.clamp_point(5000.0, -5000.0), (5000.0, -5000.0));
     }
 
     #[test]
