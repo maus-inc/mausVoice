@@ -572,6 +572,9 @@ fi
 
 if [ -d "$SV/ui/node_modules/playwright-core" ]; then
   export NODE_PATH="$SV/ui/node_modules${NODE_PATH:+:$NODE_PATH}"
+  # ui-harness.mjs resolves playwright-core from its own deps directory rather
+  # than from NODE_PATH, so point it at the payload and it skips the npm install.
+  export UI_CAPTURE_DEPS_DIR="$SV/ui"
 fi
 # The vendored Chromium has no rpath, so the launcher is the only form that
 # resolves its codec closure. Playwright takes an executable path and does not
