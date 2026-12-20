@@ -3125,7 +3125,10 @@ mod tests {
             bw < 108.0,
             "the press must narrow past the seam alone: {bw}"
         );
-        assert!(bx > 46.0 || (bx - 46.0).abs() < 1e-9);
+        assert!(
+            bx >= 46.0 - 1e-9,
+            "the far end must not move past the seam's own bound: {bx}"
+        );
     }
 
     /// The monitor edge is a boundary the pill cannot cross, which is why it
@@ -3190,7 +3193,7 @@ mod tests {
         assert_eq!(at_rest, EdgeContact::NONE, "resting must not report");
 
         // Pushing further into the edge is refused travel, and that is the press.
-        let deeper = requested_edge_pressure((gap - gap, 500.0), (0.0, 0.0), half, work);
+        let deeper = requested_edge_pressure((work.x, 500.0), (0.0, 0.0), half, work);
         assert!(
             deeper.depth_min_x > 0.0,
             "a request past the resting line must report: {deeper:?}"
@@ -3415,7 +3418,7 @@ mod tests {
         let pill = MonitorRect::without_id(gap, 500.0, 120.0, 32.0);
         assert_eq!(screen_edge_pressure(pill, work), EdgeContact::NONE);
 
-        let pushed = MonitorRect::without_id(gap - gap, 500.0, 120.0, 32.0);
+        let pushed = MonitorRect::without_id(work.x, 500.0, 120.0, 32.0);
         let measured = screen_edge_pressure(pushed, work);
         assert!(measured.depth_min_x > 0.0, "got {measured:?}");
 
@@ -3925,13 +3928,21 @@ mod tests {
 
     #[test]
     fn the_desktop_shell_is_not_a_window_edge() {
-        // The pill has crossed into a shell that covers the whole monitor, which
-        // every platform reports as an ordinary top-level window.
+        // The shell covers the whole monitor, like the wallpaper does. The pill
+        // straddles the monitor's left edge, so the shell's rectangle has a real
+        // left edge to cross. A pill wholly inside it would relax either way and
+        // prove nothing about identity.
         let shell = rect(0.0, 0.0, 1920.0, 1080.0);
-        let pill = rect(10.0, 700.0, 48.0, 24.0);
+        let pill = rect(-12.0, 700.0, 48.0, 24.0);
         assert_eq!(
             boundary_influence(pill, Some(WindowCover::shell(shell)), MONITOR, false),
-            BoundaryInfluence::at_rest()
+            BoundaryInfluence::at_rest(),
+            "the shell is named, so the same rectangle must not deform"
+        );
+        // The control: the identical rectangle reported as an application does deform.
+        assert!(
+            boundary_influence(pill, Some(WindowCover::of(shell)), MONITOR, false).deformed(),
+            "the control must deform, or the shell answer above proves nothing"
         );
     }
 
@@ -4034,11 +4045,11 @@ mod tests {
 
     #[test]
     fn a_window_on_the_neighbouring_monitor_is_not_a_boundary() {
-        // The window is real and adjacent, but it belongs to the display the pill
-        // is not on. Treating it as an edge would deform across a monitor seam for
-        // a surface the user cannot see under the pill.
+        // The window ends 5px short of the seam, on the left display, and the pill
+        // on the right display straddles that edge. Geometry alone would call it a
+        // crossing, so the only thing that can reject it is the monitor it sits on.
         let right_monitor = rect(1920.0, 0.0, 1920.0, 1080.0);
-        let neighbour_window = rect(500.0, 200.0, 800.0, 600.0);
+        let neighbour_window = rect(1000.0, 200.0, 915.0, 600.0);
         let pill = rect(1900.0, 500.0, 48.0, 24.0);
         assert_eq!(
             boundary_influence(
@@ -4047,7 +4058,20 @@ mod tests {
                 right_monitor,
                 false
             ),
-            BoundaryInfluence::at_rest()
+            BoundaryInfluence::at_rest(),
+            "a window on the other display must not be a boundary"
+        );
+        // The control: the same geometry on the display the window is on does deform.
+        let left_monitor = rect(0.0, 0.0, 1920.0, 1080.0);
+        assert!(
+            boundary_influence(
+                pill,
+                Some(WindowCover::of(neighbour_window)),
+                left_monitor,
+                false
+            )
+            .deformed(),
+            "the control must deform, or the rejection above proves nothing"
         );
     }
 
@@ -4484,7 +4508,7 @@ mod tests {
         let half = (60.0, 16.0);
         // The pointer has pulled the pill a full span past the resting line.
         let pressed = work_area_pressure(
-            (work.x + gap + half.0 - gap, work.y + work.height / 2.0),
+            (work.x + half.0, work.y + work.height / 2.0),
             half,
             work,
             gap,
@@ -4524,14 +4548,6 @@ mod tests {
         assert!(!rig.animating());
     }
 
-    /// Contact must be the same on both horizontal edges.
-    ///
-    /// Both sides report how much of the pill has crossed the edge, saturating at the
-    /// band, so they are exact mirrors while the pill is arriving. They diverge only
-    /// when departing: a pill sliding on past the far edge holds full contact until its
-    /// trailing side enters, then decays. The right-hand arm is not an inverted
-    /// formula -- it measures the trailing overlap -- and this test pins both directions
-    /// so the next reader does not have to re-derive it.
     /// A window the probe caught in a corner cannot shape the pill, and saying so is
     /// what lets the platform walk keep looking behind it.
     #[test]
@@ -4618,6 +4634,14 @@ mod tests {
         }
     }
 
+    /// Contact must be the same on both horizontal edges.
+    ///
+    /// Both sides report how much of the pill has crossed the edge, saturating at the
+    /// band, so they are exact mirrors while the pill is arriving. They diverge only
+    /// when departing: a pill sliding on past the far edge holds full contact until its
+    /// trailing side enters, then decays. The right-hand arm is not an inverted
+    /// formula -- it measures the trailing overlap -- and this test pins both directions
+    /// so the next reader does not have to re-derive it.
     #[test]
     fn both_horizontal_edges_measure_the_same_way() {
         let window = rect(0.0, 0.0, 400.0, 600.0);
@@ -5566,11 +5590,6 @@ mod tests {
         assert!(plan.content.height >= 0.0, "{:?}", plan.content);
     }
 
-    /// A moving pill leans into the move, and the shape only -- never the window.
-    ///
-    /// Issue #428 asks the silhouette to respond to relative movement speed. A depth
-    /// cannot express it: sliding along a window edge never crosses it, so the depth
-    /// holds still while the pill is plainly moving.
     /// The stiffness the three renderers pass to [`BoundaryRig::advance`].
     ///
     /// Written here, not read from a platform crate, so the tests below measure the
@@ -5587,6 +5606,11 @@ mod tests {
         last
     }
 
+    /// A moving pill leans into the move, and the shape only -- never the window.
+    ///
+    /// Issue #428 asks the silhouette to respond to relative movement speed. A depth
+    /// cannot express it: sliding along a window edge never crosses it, so the depth
+    /// holds still while the pill is plainly moving.
     #[test]
     fn the_silhouette_leans_into_movement() {
         let mut rig = BoundaryRig::default();
