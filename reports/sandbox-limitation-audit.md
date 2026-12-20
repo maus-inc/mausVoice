@@ -284,9 +284,14 @@ produce artifacts locally.
 
 ### G38. Small items
 
-- `lefthook` static binary, so the git hooks run (1 PR).
-- An accented English speech sample set of a few MB, CC licensed, so recognition on
-  non-US accents is measured rather than assumed (1 PR, #472).
+- `lefthook` static binary, so the git hooks run (1 PR). Done. `lefthook` 2.2.2 sits at
+  `system/tools/bin/lefthook` on the branch and validates against `lefthook.yml`.
+- An accented English speech sample set, CC licensed, so recognition on non-US accents is
+  measured rather than assumed (1 PR, #472). Recipe measured, artifact deferred. VCTK is
+  unreachable from here and the Hugging Face mirror hosts no audio, so the plan moves to
+  MInDS-14, whose card is CC BY 4.0 and whose `en-AU`, `en-GB` and `en-US` parquet files are
+  37.35 MB, 34.55 MB and 34.20 MB. `engineering/sandbox-coverage-gaps.md` carries the four
+  steps and the 8 kHz caveat.
 
 ## Repository wiring fixes
 

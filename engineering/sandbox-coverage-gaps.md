@@ -202,7 +202,7 @@ never reaches host tools.
 What stays open is the GTK deploy plugin for a full Tauri AppImage and every signature,
 which is `G14`.
 
-### G38 (partial). Stageshow films, `lefthook` and accented speech
+### G38 (open for accented speech). Stageshow films, `lefthook` and accented speech
 
 `stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` no longer blocks, so a
 film gate can run once the store is unpacked. The copied skill resolves `playwright-core`
@@ -214,18 +214,42 @@ into the copy you film from before running the gate: `mkdir -p <copy>/node_modul
 repository's `lefthook.yml`, and `lefthook run pre-commit` runs the hook jobs without
 `lefthook install`.
 
-Accented English audio is not in the payload, and this sandbox could not fetch a corpus
-to add. The canonical CSTR VCTK host (CC BY 4.0) answered HTTP 403 to both the handle page
-and a HEAD on `DS_10283_3443.zip`, and the Hugging Face copy `CSTR-Edinburgh/vctk` serves
-only `README.md`, `vctk.py` and `.gitattributes`, so it downloads the audio from DataShare
-rather than hosting it. A public branch needs a corpus whose per-file licence allows
-redistribution with attribution. The next delivery takes one VCTK speaker per accent group
-the corpus actually labels, which are Scottish, Irish, Indian and Welsh, keeps each
-`pXXX_YYY.txt` transcript beside its wav, records the CC BY 4.0 attribution and the speaker
-ids in the payload README, leaves `MANIFEST.sha256` as digest rows only so `sha256sum -c`
-still parses it, and adds a script that reports word error rate per accent against the
-local model. That script runs by hand, not as a CI gate, because ASR output varies between
-runs.
+Accented English audio is not in the payload. The recipe below was measured on
+2026-12-20 in the Arena agent sandbox and replaces the VCTK plan, because VCTK cannot be
+redistributed from here. The canonical CSTR host (CC BY 4.0) answered HTTP 403 to the handle
+page and to a HEAD on the archive, and the Hugging Face copy `CSTR-Edinburgh/vctk` serves
+only `README.md`, `vctk.py` and `.gitattributes`, so it streams the audio from DataShare
+rather than hosting it.
+
+MInDS-14 (`PolyAI/minds14`) is the replacement. Its card carries `license:cc-by-4.0`, and its
+columns are `path`, `audio`, `transcription`, `english_transcription`, `intent_class` and
+`lang_id`, with audio sampled at 8 kHz. The three English locales are separate parquet
+files, `en-AU` 37.35 MB, `en-GB` 34.55 MB and `en-US` 34.20 MB, so the whole comparison
+costs 106.1 MB against VCTK's 11 GB. Each locale is 563 utterances of the same banking
+intent set, which is what makes a per-accent word error rate comparable rather than three
+unrelated corpora.
+
+The next delivery does this:
+
+1. Fetch the three locale parquets from
+   `https://huggingface.co/datasets/PolyAI/minds14/resolve/main/<locale>/train-00000-of-00001.parquet`
+   and verify each against the digest recorded when it was fetched.
+2. Decode `audio.bytes` to 16 kHz mono WAV with the payload's `ffmpeg`, and write
+   `transcript.txt` beside each `clip-NNNN.wav`, so no parquet reader is needed at run time.
+3. Store them under `speech/accented-english/<locale>/`, record the CC BY 4.0 attribution,
+   the corpus URL and the row count in the payload `README.md`, and keep
+   `MANIFEST.sha256` to digest rows only so `sha256sum -c` still parses it.
+4. Add `scripts/verify/accented-speech.mjs`, which runs the sidecar over each clip and
+   prints word error rate per locale. It runs by hand rather than as a CI gate, because
+   ASR output varies between runs.
+
+The audio is band-limited to 8 kHz, so a number from it is a comparison across accents
+under the same handicap, not a claim about 16 kHz accuracy. Say so wherever the number is
+quoted.
+
+This item is deferred, not closed: publishing it needs a full payload re-publish, and the
+measurement needs a Rust toolchain to build the sidecar. Both were unavailable in the
+session that wrote this recipe.
 
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
