@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createMessageId } from "../../scripts/formatjs-id.mjs";
 import { getIntl } from "./intl";
+import deMessages from "./locales/de.json";
+import enMessages from "./locales/en.json";
 
 describe("getIntl outside React", () => {
   it("returns the default message for an id-less descriptor", () => {
@@ -45,5 +48,21 @@ describe("getIntl outside React", () => {
 
     expect(reported).not.toHaveLength(0);
     expect(formatted).toBe("{kept} of {total} characters kept.");
+  });
+
+  it("finds the catalog entry the extractor keyed by a slug", () => {
+    // The id used to be the whole `defaultMessage`, which matched no key: the
+    // extractor stores `inserting: "Einfuegen"`, so the pill read English in a
+    // German build.
+    expect(getIntl("de").formatMessage({ defaultMessage: "Inserting" })).toBe(
+      deMessages.inserting,
+    );
+    expect(deMessages.inserting).not.toBe("Inserting");
+  });
+
+  it("derives the id the extractor writes for every catalog entry", () => {
+    for (const [id, message] of Object.entries(enMessages)) {
+      expect(createMessageId(message)).toBe(id);
+    }
   });
 });

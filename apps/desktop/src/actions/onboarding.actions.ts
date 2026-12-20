@@ -412,6 +412,7 @@ const createOnboardingPreferences = (
   pillBoundaryDeformation: true,
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: "{}",
   reviewBeforeInsert: null,
   agentEnabledTools: null,
   agentMaxIterations: 20,
