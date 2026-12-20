@@ -219,7 +219,11 @@ fn cjk_compact_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
             break;
         };
         spans.push((begin, last + 1));
-        from = end_byte;
+        from = byte_index
+            + compact[byte_index..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
     }
     spans
 }
@@ -322,7 +326,11 @@ fn timed_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
         if before_ok && after_ok {
             spans.push((text[..start].chars().count(), text[..end].chars().count()));
         }
-        search_from = end;
+        search_from = start
+            + text[start..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
     }
     spans
 }
@@ -452,6 +460,16 @@ mod tests {
     #[test]
     fn cjk_compact_spans_returns_every_occurrence() {
         assert_eq!(cjk_compact_spans("停止停止", "停止"), vec![(0, 2), (2, 4)]);
+    }
+
+    #[test]
+    fn cjk_compact_spans_keeps_overlapping_occurrences() {
+        assert_eq!(cjk_compact_spans("你好好好", "好好"), vec![(1, 3), (2, 4)]);
+    }
+
+    #[test]
+    fn timed_spans_keeps_overlapping_occurrences() {
+        assert_eq!(timed_spans("hey hey hey", "hey hey"), vec![(0, 7), (4, 11)]);
     }
 
     #[test]

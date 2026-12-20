@@ -203,14 +203,16 @@ clears the seed, because it belongs to the device the press is leaving.
 
 ### Cloud and batch activation origin (#431)
 
-`activationOrigin` now reaches every transcription path.
+`activationOrigin` reaches the local transcription session, which trims the
+wake and stop phrases from its own transcript.
 
-- `BatchTranscriptionSession` takes the flag and passes it to the pause
-  pretranscriber and to the whole-recording request.
-- The final transcript is trimmed once at delivery in `DictationSideEffects`,
-  using `trimVoiceActivationTranscript`. That covers cloud live-streaming
-  sessions, which never call `transcribeAudio`. The trim is idempotent, so the
-  local and batch paths that already trimmed keep the same text.
+- `LocalTranscriptionSession` takes the flag and uses it when it builds the raw
+  transcript.
+- Cloud and batch sessions do not receive the flag. The final transcript is
+  trimmed once at delivery in `DictationSideEffects`, using
+  `trimVoiceActivationTranscript`. That covers cloud live-streaming sessions,
+  which never call `transcribeAudio`. The trim is idempotent, so the local path
+  that already trimmed keeps the same text.
 
 ### Stop phrase in live chunks
 

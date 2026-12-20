@@ -781,7 +781,7 @@
   "local_cleanup": "Limpieza local",
   "local_custom": "Personalizado local",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Los datos locales se borraron, pero mausVoice no pudo confirmar que la grabación o la supervisión del teclado se detuvieran. Inténtalo de nuevo para terminar de restablecer este dispositivo.",
-  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "Los datos locales se borraron, pero mausVoice no pudo liberar el micrófono. Sal de mausVoice y vuelve a abrirlo para liberarlo.",
   "local_engine": "Motor local",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Los modelos locales consumen más recursos del sistema y funcionan más lentamente que los modelos basados en API. Puedes añadir tus claves más tarde en Ajustes.",
   "local_professional": "Profesional local",

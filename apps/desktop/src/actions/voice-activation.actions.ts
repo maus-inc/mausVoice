@@ -505,15 +505,14 @@ const startVoiceActivationInner = async (
     // caller rolls back instead of showing voice activation on.
     if (!isVoiceActivationEnabled()) {
       // The disable's stop can run before this start's invoke, so the worker
-      // this start armed is still live. Stop it, then release the sidecar lease
-      // this start acquired; otherwise the sidecar stays pinned with no worker
-      // behind it.
+      // this start armed is still live. Stop it. The stop owns the lease and
+      // releases only after native teardown confirms, so a rejected stop keeps
+      // the sidecar pinned while the worker may still be posting to it.
       await stopVoiceActivation().catch((error: unknown) => {
         getLogger().warning(
           `Voice activation could not stop after a disable: ${String(error)}`,
         );
       });
-      releaseActivationLease();
       return false;
     }
     updateRuntimeState({ sidecarUrl: prepared.sidecarUrl });

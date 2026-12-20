@@ -68,13 +68,12 @@ import { togglePageSetting } from "./toggle-page-setting";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  clampVoiceActivationPhrase,
   derivePhraseFromTranscripts,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
   isVoiceActivationPhraseUsable,
-  MAX_VOICE_ACTIVATION_PHRASE_CHARS,
   MAX_VOICE_ACTIVATION_SAMPLES,
-  MIN_VOICE_ACTIVATION_PHRASE_CHARS,
   parseVoiceActivationSamples,
   sampleMatchesPhrase,
   validateVoiceActivationPhrases,
@@ -427,12 +426,11 @@ const DerivedPhraseField = ({
     <TextField
       label={intl.formatMessage({ defaultMessage: "Phrase" })}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) =>
+        onChange(clampVoiceActivationPhrase(event.target.value))
+      }
       size="small"
       fullWidth
-      slotProps={{
-        htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
-      }}
       helperText={
         <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
       }
@@ -527,10 +525,9 @@ const usePhraseRecording = ({
     setError,
   } = state;
   const trimmedDraft = draftPhrase.trim();
-  const target =
-    trimmedDraft.length >= MIN_VOICE_ACTIVATION_PHRASE_CHARS
-      ? trimmedDraft
-      : defaultPhraseFor(kind);
+  const target = isVoiceActivationPhraseUsable(trimmedDraft)
+    ? trimmedDraft
+    : defaultPhraseFor(kind);
 
   const record = async () => {
     const generation = generationRef.current;
@@ -579,10 +576,7 @@ const usePhraseRecording = ({
 
   const enough = recordings.length >= MIN_PHRASE_SAMPLES;
   const phrase = derived.trim();
-  const canUse =
-    enough &&
-    phrase.length >= MIN_VOICE_ACTIVATION_PHRASE_CHARS &&
-    phrase.length <= MAX_VOICE_ACTIVATION_PHRASE_CHARS;
+  const canUse = enough && isVoiceActivationPhraseUsable(phrase);
 
   const use = async () => {
     if (!canUse) return;
@@ -1296,7 +1290,9 @@ const PhraseInput = ({
     // between them reads as a misalignment rather than as a size difference.
     sx={{ "& .MuiInputBase-root": { height: phraseControlHeight } }}
     value={value}
-    onChange={(event) => onChange(event.target.value)}
+    onChange={(event) =>
+      onChange(clampVoiceActivationPhrase(event.target.value))
+    }
     onBlur={onBlur}
     placeholder={placeholder}
     slotProps={{
@@ -1304,7 +1300,6 @@ const PhraseInput = ({
         "aria-label": ariaLabel,
         "aria-invalid": invalid,
         "aria-describedby": invalid ? PHRASE_ERROR_ID : undefined,
-        maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS,
       },
     }}
   />

@@ -781,7 +781,7 @@
   "local_cleanup": "로컬 정리",
   "local_custom": "로컬 사용자 지정",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "로컬 데이터는 삭제되었지만 mausVoice에서 녹음 또는 키보드 감지가 중지되었는지 확인하지 못했습니다. 다시 시도해 이 기기 초기화를 마쳐 주세요.",
-  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "로컬 데이터를 지웠지만 mausVoice가 마이크를 해제하지 못했습니다. mausVoice를 종료하고 다시 열어 해제하세요.",
   "local_engine": "로컬 엔진",
   "local_models_use_more_system_resources_and_run_slower_than_a": "로컬 모델은 더 많은 시스템 리소스를 사용하며 API 모델보다 느리게 실행됩니다. 나중에 설정에서 키를 추가할 수 있습니다.",
   "local_professional": "로컬 격식",

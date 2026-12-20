@@ -52,13 +52,14 @@ Both steps stay under `/tmp` and outside the repository:
 ln -sfn pulseaudio/libpulsecommon-16.1.so /tmp/sysroot/usr/lib/x86_64-linux-gnu/libpulsecommon-16.1.so
 # The test binary loads this library at startup, so verify the download against
 # the digest Debian publishes in its signed bookworm index before unpacking it.
-cd /tmp && curl -fsSLO https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb \
+( cd /tmp && curl -fsSLO https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb \
   && echo 'd466bbfe011d764d793c1d9d777cad9c7cf65b938e11598f27408171ad95a951  libunistring2_1.0-2_amd64.deb' | sha256sum -c - \
   && dpkg-deb -x /tmp/libunistring2_1.0-2_amd64.deb /tmp/unistring \
-  && cp -a /tmp/unistring/usr/lib/x86_64-linux-gnu/libunistring.so.2* /tmp/sysroot/usr/lib/x86_64-linux-gnu/
+  && cp -a /tmp/unistring/usr/lib/x86_64-linux-gnu/libunistring.so.2* /tmp/sysroot/usr/lib/x86_64-linux-gnu/ )
 ```
 
-After both steps, on head `035f618e`:
+After both steps, on head `035f618e`, run `cargo test --locked --lib` from
+`apps/desktop/src-tauri` and the ALSA runner from the repository root:
 
 ```
 $ cargo test --locked --lib

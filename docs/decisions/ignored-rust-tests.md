@@ -2,7 +2,9 @@
 
 Date: 2026-11-29
 Branch: `feat/415-voice-activation`
-Head when measured: `ca010c9d`
+Head when measured: `ca010c9d`. The count and the 52-test run below are CI
+evidence on `d703665e`, job `150829621804`; the 2026-12-12 section explains why
+they are not local results.
 
 `cargo test --locked --lib` reports 55 ignored tests in
 `apps/desktop/src-tauri`. None of them sits on the wake, take, or wipe path.
@@ -11,10 +13,10 @@ CI through a dedicated runner rather than through `cargo test --lib`.
 
 ## The count
 
+From the CI job `Desktop Rust Unit Tests` on `d703665e`, job `150829621804`:
+
 ```
-$ cd apps/desktop/src-tauri
-$ cargo test --locked --lib -- --list --ignored
-55 tests, 0 benchmarks
+test result: ok. 1151 passed; 0 failed; 55 ignored; 0 measured; 0 filtered out; finished in 18.43s
 ```
 
 Grouped by module:
@@ -34,10 +36,10 @@ is that wiring: it writes an `ALSA_CONFIG_PATH` with a null default PCM, builds
 each shim in `apps/desktop/src-tauri/tests/fixtures/` with `cc`, and runs one
 test per process.
 
-Run on this Linux sandbox, on `ca010c9d`:
+From the CI step `Run ALSA fault-injection tests` of job `150829621804` on
+`d703665e`:
 
 ```
-$ bash scripts/ci/run-alsa-fault-tests.sh
 run-alsa-fault-tests: 52 passed, 0 failed, 0 filtered out
 ```
 

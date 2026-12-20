@@ -5,6 +5,13 @@ export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 /**
+ * Clamps a draft phrase to the shared limit in code points, so a supplementary
+ * character counts once rather than as two UTF-16 units.
+ */
+export const clampVoiceActivationPhrase = (value: string): string =>
+  [...value].slice(0, MAX_VOICE_ACTIVATION_PHRASE_CHARS).join("");
+
+/**
  * Retained sample cap. Each clip is a short WAV on disk, so this bounds both
  * the descriptor list and the total audio the feature keeps. The newest clips
  * win when the cap is reached.

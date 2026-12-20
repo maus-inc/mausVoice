@@ -781,7 +781,7 @@
   "local_cleanup": "本機清理",
   "local_custom": "本機自訂",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "本機資料已清除，但 mausVoice 無法確認錄音或鍵盤監控已停止。請重試以完成重設此裝置。",
-  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+  "local_data_was_cleared_but_mausvoice_could_not_release_the_m": "本機資料已清除，但 mausVoice 無法釋放麥克風。請結束並重新開啟 mausVoice 以釋放它。",
   "local_engine": "本機引擎",
   "local_models_use_more_system_resources_and_run_slower_than_a": "本機模型會使用更多系統資源，執行速度也比 API 模型慢。你稍後可以在設定中加入金鑰。",
   "local_professional": "本機正式",

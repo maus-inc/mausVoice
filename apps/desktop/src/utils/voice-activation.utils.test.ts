@@ -4,6 +4,7 @@ import type { TranscriptionMode } from "../types/ai.types";
 import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 import {
   capVoiceActivationSamples,
+  clampVoiceActivationPhrase,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
   derivePhraseFromTranscripts,
@@ -133,6 +134,18 @@ describe("isVoiceActivationPhraseUsable", () => {
     expect(isVoiceActivationPhraseUsable("a")).toBe(false);
     expect(isVoiceActivationPhraseUsable("---")).toBe(false);
     expect(isVoiceActivationPhraseUsable("a".repeat(65))).toBe(false);
+  });
+});
+
+describe("clampVoiceActivationPhrase", () => {
+  it("counts supplementary characters once and keeps the shared limit", () => {
+    const supplementary = "\u{20000}".repeat(33);
+    expect([...clampVoiceActivationPhrase(supplementary)]).toHaveLength(33);
+    expect(clampVoiceActivationPhrase("a".repeat(70))).toHaveLength(64);
+  });
+
+  it("keeps a phrase of supplementary characters usable", () => {
+    expect(isVoiceActivationPhraseUsable("\u{20000}".repeat(33))).toBe(true);
   });
 });
 

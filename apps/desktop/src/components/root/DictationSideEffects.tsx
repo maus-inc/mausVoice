@@ -3473,11 +3473,7 @@ export const DictationSideEffects = () => {
       // capture so a halt that lands after this take cannot cut the next one.
       const voiceActivated = claimVoiceTakeForStop(takeVoiceActivatedRef);
       const activationPhrases = takeActivationPhrasesRef.current;
-      const stopCommandAccepted = voiceStopCommandRef.current;
       const nativeTrimmedWake = takeNativeTrimmedWakeRef.current;
-      // Whether the worker accepted a known stop boundary. Confirmed against the
-      // capture's own trim below, once the audio is back.
-      const stopBoundaryAccepted = voiceStopSealedRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -3542,6 +3538,12 @@ export const DictationSideEffects = () => {
       // this stop retained is measured against what the provider actually
       // received, and a start still opening has not received it yet.
       const audioIntakeDiscontinuous = captured.sealLiveAudio();
+      // Read the accepted-stop marks after the capture, so a stop the worker
+      // accepts while the audio is being sealed still trims the phrase. No next
+      // take can start while the controller is stopping, so these still belong
+      // to this take.
+      const stopCommandAccepted = voiceStopCommandRef.current;
+      const stopBoundaryAccepted = voiceStopSealedRef.current;
       // A sink rebuilt before the seal drops the boundary, so an accepted
       // boundary alone does not mean the phrase left the audio. The text
       // fallback has to run whenever native did not trim.
