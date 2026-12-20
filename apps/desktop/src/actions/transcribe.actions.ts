@@ -754,9 +754,13 @@ const applyEngineStyle = async ({
 }: LocalStyleAttempt): Promise<{ styled: string | null; failed: boolean }> => {
   // Off runs the fixed built-in transforms, and Local is the mode that applies
   // the profiles a person edited. Reading the saved overrides here let an edit
-  // made for Local change what Off does.
+  // made for Local change what Off does. A custom profile is the tone itself,
+  // so it still reads its definition in Off; a built-in tone keeps the fixed
+  // base.
   const profiles =
-    reason === "off" ? undefined : state.settings.localStyleProfiles;
+    reason === "off" && !customProfileId
+      ? undefined
+      : state.settings.localStyleProfiles;
   try {
     return {
       styled:

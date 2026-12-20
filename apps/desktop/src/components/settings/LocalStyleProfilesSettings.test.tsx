@@ -95,10 +95,17 @@ const must = <T extends Element>(element: T | null, what: string): T => {
 };
 
 /** The preview as it reads, without the struck words the style removed. */
+const visibleText = (node: Node): string => {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (!(node instanceof Element)) return "";
+  if (node.hasAttribute("data-visually-hidden")) return "";
+  return Array.from(node.childNodes).map(visibleText).join("");
+};
+
 const visibleResult = (result: Element): string =>
   Array.from(result.childNodes)
     .filter((node) => node.nodeName !== "DEL")
-    .map((node) => node.textContent ?? "")
+    .map(visibleText)
     .join("");
 
 /** The result paragraph, found by a word the styled sample is expected to hold. */
@@ -505,7 +512,7 @@ describe("LocalStyleProfilesSettings", () => {
     ).toContain("My profile");
   });
 
-  it("confirms before deleting a custom profile", () => {
+  it("confirms before deleting a custom profile", async () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {
         builtIn: {},
@@ -552,6 +559,13 @@ describe("LocalStyleProfilesSettings", () => {
       builtIn: {},
       custom: [],
     });
+
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    expect(document.activeElement?.getAttribute("role")).toBe("combobox");
   });
 
   it("returns to the profile when the delete fails", async () => {
@@ -1199,12 +1213,12 @@ describe("LocalStyleProfilesSettings", () => {
       Array.from(result.querySelectorAll("del")).map(
         (element) => element.textContent,
       ),
-    ).toContain("is");
+    ).toContain("Removed: is");
     expect(
       Array.from(result.querySelectorAll("ins")).map(
         (element) => element.textContent,
       ),
-    ).toContain("are");
+    ).toContain("Added: are");
     // The result reads as the styled text; the struck words are the only
     // thing the reader sees on top of it.
     expect(visibleResult(result)).toBe("There are many reasons to wait.");

@@ -44,6 +44,7 @@ import {
   useState,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
   type SyntheticEvent,
 } from "react";
@@ -338,6 +339,7 @@ const LocalProfileCard = ({
   onCreate,
   onReset,
   onRequestDelete,
+  styleSelectorRef,
 }: {
   intl: ReturnType<typeof useIntl>;
   profileOptions: { value: string; label: string }[];
@@ -353,6 +355,7 @@ const LocalProfileCard = ({
   onCreate: () => void;
   onReset: () => void;
   onRequestDelete: () => void;
+  styleSelectorRef: RefObject<HTMLDivElement | null>;
 }) => (
   <SettingGroup
     flush
@@ -393,14 +396,16 @@ const LocalProfileCard = ({
         />
       }
       control={
-        <SettingSelect
-          value={selectedToneId}
-          options={profileOptions}
-          onChange={onSelectTone}
-          ariaLabel={intl.formatMessage({
-            defaultMessage: "Local style to tune",
-          })}
-        />
+        <Box ref={styleSelectorRef}>
+          <SettingSelect
+            value={selectedToneId}
+            options={profileOptions}
+            onChange={onSelectTone}
+            ariaLabel={intl.formatMessage({
+              defaultMessage: "Local style to tune",
+            })}
+          />
+        </Box>
       }
     />
     {customDefinition && (
@@ -1438,6 +1443,13 @@ const PreviewResult = ({ diff }: { diff: PreviewDiff }) => {
             component={segment.kind === "removed" ? "del" : "ins"}
             sx={segment.kind === "removed" ? removedWordSx : addedWordSx}
           >
+            <Box component="span" sx={visuallyHidden} data-visually-hidden="">
+              {segment.kind === "removed" ? (
+                <FormattedMessage defaultMessage="Removed:" />
+              ) : (
+                <FormattedMessage defaultMessage="Added:" />
+              )}{" "}
+            </Box>
             {segment.text}
           </Box>
         );
@@ -1770,6 +1782,7 @@ export const LocalStyleProfilesSettings = () => {
   } = useLocalProfileEditor();
   const [section, setSection] = useState<LocalSection>("corrections");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const styleSelectorRef = useRef<HTMLDivElement>(null);
 
   if (!profile) return null;
 
@@ -1842,6 +1855,7 @@ export const LocalStyleProfilesSettings = () => {
               onCreate={createProfile}
               onReset={resetProfile}
               onRequestDelete={() => setDeleteConfirmOpen(true)}
+              styleSelectorRef={styleSelectorRef}
             />
             <LocalSectionTabs
               intl={intl}
@@ -1869,6 +1883,11 @@ export const LocalStyleProfilesSettings = () => {
           onConfirm={() => {
             setDeleteConfirmOpen(false);
             deleteProfile();
+            requestAnimationFrame(() => {
+              styleSelectorRef.current
+                ?.querySelector<HTMLElement>('[role="combobox"]')
+                ?.focus();
+            });
           }}
         />
       </Box>

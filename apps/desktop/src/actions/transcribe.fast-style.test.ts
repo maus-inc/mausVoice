@@ -200,3 +200,30 @@ describe("the reason a last-resort local attempt did nothing", () => {
     expect(metadata.postProcessUnsupportedLocalReason).toBe("unavailable");
   });
 });
+describe("Off mode with a custom profile", () => {
+  it("applies the custom profile instead of returning the raw text", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.localStyleProfiles = {
+      builtIn: {},
+      custom: [
+        { id: "p1", name: "My profile", baseToneId: "default", overrides: {} },
+      ],
+    };
+    setAppState(state, true);
+
+    const metadata: PostProcessMetadata = {};
+    const result = await applyFastLocalStyle({
+      rawTranscript: "um so basically we shipped the release today",
+      toneId: "local:p1",
+      metadata,
+      warnings: [],
+      reason: "off",
+      language: "en",
+      reportUnsupported: true,
+    });
+
+    expect(result).not.toBeNull();
+    if (result === null) throw new Error("expected a styled result");
+    expect(result.styled.length).toBeGreaterThan(0);
+  });
+});
