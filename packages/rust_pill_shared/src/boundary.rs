@@ -5772,8 +5772,19 @@ mod tests {
                 lean >= previous,
                 "the lean fell between speeds at {speed}: {lean} after {previous}"
             );
+            assert!(lean <= 1.0, "the lean left its range at {speed}: {lean}");
             previous = lean;
         }
+        // Monotone is also true of a lean that never leaves zero, so pin the ends too:
+        // a fast move must lean, and it must lean in the direction it moves.
+        assert!(
+            lean_for_motion(1200.0, 0.0).0 > 0.0,
+            "a fast move must lean"
+        );
+        assert!(
+            lean_for_motion(-1200.0, 0.0).0 < 0.0,
+            "a leftward move leans left"
+        );
     }
 
     /// A move measured over a real frame leans; a jump across a re-home does not.
@@ -5927,11 +5938,30 @@ mod tests {
 
     /// A broken lean number is dropped, not clamped into a spectacular tilt.
     #[test]
-    fn a_non_finite_lean_is_ignored() {
+    fn a_non_finite_lean_settles_to_rest() {
+        // A non-finite target is treated as "no lean", not as a value to spring toward.
+        // The baseline has to be a real lean first: a rig that starts at rest would pass
+        // whether or not the bad input reached it.
         let mut rig = BoundaryRig::default();
+        rig.point_lean(0.5, -0.25);
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        let (lx, ly) = rig.lean();
+        assert!(
+            lx > 0.4 && ly < -0.2,
+            "the baseline lean did not form: {lx}, {ly}"
+        );
+
         rig.point_lean(f64::NAN, f64::INFINITY);
-        run(&mut rig, RENDERER_STIFFNESS, 30);
-        assert_eq!(rig.lean(), (0.0, 0.0));
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        let (lx, ly) = rig.lean();
+        assert!(
+            lx.is_finite() && ly.is_finite(),
+            "a non-finite lean leaked: {lx}, {ly}"
+        );
+        assert!(
+            lx.abs() < 1e-3 && ly.abs() < 1e-3,
+            "a non-finite target must settle to rest, got {lx}, {ly}"
+        );
     }
 
     #[test]
