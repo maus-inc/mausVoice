@@ -98,7 +98,10 @@ impl MacosPill {
     }
 }
 
-pub fn try_create_native_overlays(app: &tauri::AppHandle) -> bool {
+pub fn try_create_native_overlays(
+    app: &tauri::AppHandle,
+    _timeline: &crate::system::diagnostics::StartupTimeline,
+) -> crate::platform::OverlayStart {
     let (in_tx, in_rx) = mpsc::channel::<InMessage>();
     let (out_tx, out_rx) = mpsc::channel::<OutMessage>();
 
@@ -120,7 +123,23 @@ pub fn try_create_native_overlays(app: &tauri::AppHandle) -> bool {
     start_out_reader(app.clone(), out_rx);
 
     log::info!("Using native macOS pill overlay (embedded)");
-    true
+    crate::platform::OverlayStart::Started
+}
+
+/// The linked pill is available as soon as it is managed, so this does not
+/// wait the way the sidecar platforms do.
+pub fn pill_surface_status(app: &tauri::AppHandle) -> crate::platform::PillSurfaceStatus {
+    if pill_is_running(app) {
+        crate::platform::PillSurfaceStatus {
+            surface: crate::platform::PillSurface::Native,
+            reason: None,
+        }
+    } else {
+        crate::platform::PillSurfaceStatus {
+            surface: crate::platform::PillSurface::Composer,
+            reason: Some("the linked macOS pill is not running".to_string()),
+        }
+    }
 }
 
 pub fn notify_phase(app: &tauri::AppHandle, phase: &OverlayPhase) {

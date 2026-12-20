@@ -1,0 +1,71 @@
+# Native pill startup never blocks setup, and a failed pill settles the surface to the composer
+
+Date: 2026-12-20
+Status: accepted
+
+## Context
+
+Issue #501 reports launches where the process is visible in Task Manager and the
+taskbar, the dashboard stays blank, the pill never appears, and clicking the tray
+or the window does nothing. The native pill's readiness handshake ran inside
+Tauri's `setup` callback on the event-loop thread, and `wait_for_ready` polled for
+up to 30 seconds with no way to distinguish a slow sidecar from a hung one. While
+that wait ran, every window event, tray click and renderer message queued behind
+it, which matches the reported symptoms exactly.
+
+The failure was also silent. `try_spawn_pill` returned `bool`, the caller discarded
+it, and the only trace was a warn line saying the app was falling back to "Tauri
+overlays". No such overlay exists in this tree: the fallback the comment promised
+is the composer review window, reached through `isNativePillAvailable`. That probe
+called `requestPillPosition`, which the desktop holds until the pill is ready, so
+it could answer "available" for a pill that died a moment later.
+
+## Decision
+
+The readiness wait runs on its own thread. `setup_app` spawns the sidecar, records
+an `OverlayStart`, and returns. The outcome is published once to a managed
+`PillStartup` state as `Ready` or `Unavailable(PillFailure)`, and `PillFailure`
+carries the reason, such as a missing binary, a spawn error, an exit before ready,
+or the readiness deadline. Every message the desktop sends to the pill goes through
+one routing function, so a message sent while the pill starts is queued and
+delivered in order rather than dropped, and a message sent after a failure is
+reported as "no pill" instead of vanishing.
+
+`PillFailure` is a first-class value rather than a `bool`. The failure is logged
+once, with the stage that produced it, and the app continues: the dashboard, tray,
+dictation and composer do not depend on the pill.
+
+The renderer's availability answer now comes from a `get_pill_surface_status`
+command that waits for the settled phase and answers `native` or `composer`. The
+composer is the documented fallback, so the answer names the surface that actually
+exists instead of a probe that could succeed on a pill about to die.
+
+Every startup stage in `setup_app` is timed through `StartupTimeline` and logged as
+`startup stage=<name> result=<ok|failed> elapsed_ms=<n> total_ms=<n>`, and the
+window layer logs both ends of its navigation with the query string stripped. A
+stalled launch now names the stage it stopped in from the log alone.
+
+Rejected: hooking WebView2's `ProcessFailed` event for the renderer and browser
+processes. It needs a Windows-only `webview2-com` dependency and unsafe COM wiring
+that no gate in this sandbox compiles, and the navigation lines already separate a
+dead window layer from a stalled native stage. Recorded here as a known gap rather
+than claimed as covered.
+
+Rejected: retrying the pill later in the session. The surface answer is cached for
+the session, so a retry would need to invalidate that cache and the renderer's
+copy of it. A restart picks up a repaired sidecar, and the docs say so.
+
+## Consequences
+
+`setup_app` no longer knows whether the pill started. Anything that assumed the
+native overlay was live once setup returned has to ask `PillStartup`, and
+`pill_is_running` now counts a starting pill as running so a position clear cannot
+be undone by a report from a pill that was already holding a position.
+
+A pill that hangs past the deadline leaves the app fully usable and the log names
+`native-pill-ready` as the stage that failed. A pill that fails to spawn leaves the
+same trail under `native-pill-spawn`.
+
+`PillStartup` is managed before the spawn, so a second startup attempt in one
+launch is rejected rather than overwriting the first. Tauri cannot replace managed
+state, and a second attempt would have nowhere to report into.

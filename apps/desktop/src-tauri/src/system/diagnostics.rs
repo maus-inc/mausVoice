@@ -1,6 +1,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Maximum total size (in bytes) the log directory is allowed to occupy
 /// before `purge_old_logs` starts deleting the oldest files. The file-level
@@ -139,6 +141,123 @@ fn purge_old_logs_in_with_cap(logs_dir: &Path, cap: u64) {
 
     if removed > 0 {
         log::info!("Purged {removed} old log file(s), log dir now at {running_total} bytes");
+    }
+}
+
+/// Structured timing for the startup stages `setup_app` runs.
+///
+/// Every stage logs one line with its name, outcome, its own duration and the
+/// total since the timeline began, so a log can answer "which stage was last
+/// and how long did it take" without a profiler. The lines are machine
+/// readable on purpose: the startup stall this exists to diagnose is a stage
+/// that is slow or never returns, and that is only visible when the stages are
+/// named and timed.
+///
+/// Cloning shares one timeline, so the native pill, which finishes on its own
+/// thread after setup returns, reports into the same total.
+#[derive(Clone)]
+pub struct StartupTimeline {
+    inner: Arc<TimelineInner>,
+}
+
+struct TimelineInner {
+    started: Instant,
+    /// Serialises the lines so two stages finishing together cannot interleave
+    /// their fields. Not held across a stage body.
+    emit: Mutex<()>,
+}
+
+impl Default for StartupTimeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StartupTimeline {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(TimelineInner {
+                started: Instant::now(),
+                emit: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// Time a stage that cannot fail.
+    pub fn stage<T>(&self, name: &'static str, body: impl FnOnce() -> T) -> T {
+        let began = Instant::now();
+        let value = body();
+        self.emit(name, "ok", began.elapsed(), None);
+        value
+    }
+
+    /// Time a stage that can fail. The error is logged with the stage and then
+    /// returned unchanged, so the caller's own handling stays in one place.
+    pub fn try_stage<T, E: std::fmt::Display>(
+        &self,
+        name: &'static str,
+        body: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let began = Instant::now();
+        match body() {
+            Ok(value) => {
+                self.emit(name, "ok", began.elapsed(), None);
+                Ok(value)
+            }
+            Err(error) => {
+                self.emit(name, "failed", began.elapsed(), Some(&error.to_string()));
+                Err(error)
+            }
+        }
+    }
+
+    /// Record a stage that finished outside a `stage` body, such as the native
+    /// pill reporting readiness on its own thread.
+    pub fn record(&self, name: &'static str, outcome: &StageOutcome, elapsed: Duration) {
+        let detail = match outcome {
+            StageOutcome::Ok => None,
+            StageOutcome::Failed(reason) => Some(reason.as_str()),
+        };
+        self.emit(name, outcome.label(), elapsed, detail);
+    }
+
+    fn emit(&self, name: &'static str, result: &str, elapsed: Duration, detail: Option<&str>) {
+        let _guard = self
+            .inner
+            .emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Read inside the guard so the totals of two stages that finish
+        // together cannot appear out of order in the log.
+        let total = self.inner.started.elapsed();
+        match detail {
+            Some(detail) => log::info!(
+                "startup stage={name} result={result} elapsed_ms={} total_ms={} detail={detail}",
+                elapsed.as_millis(),
+                total.as_millis()
+            ),
+            None => log::info!(
+                "startup stage={name} result={result} elapsed_ms={} total_ms={}",
+                elapsed.as_millis(),
+                total.as_millis()
+            ),
+        }
+    }
+}
+
+/// A stage's outcome when it is recorded outside a `stage` body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageOutcome {
+    Ok,
+    Failed(String),
+}
+
+impl StageOutcome {
+    fn label(&self) -> &'static str {
+        match self {
+            StageOutcome::Ok => "ok",
+            StageOutcome::Failed(_) => "failed",
+        }
     }
 }
 
@@ -478,6 +597,42 @@ mod tests {
     // the active log the rotating writer holds open (deletion fails with a
     // sharing violation on Windows), and it ages out through normal
     // rotation.
+    #[test]
+    fn a_timed_stage_returns_its_value() {
+        let timeline = super::StartupTimeline::new();
+        let value = timeline.stage("work", || 7u8);
+        assert_eq!(value, 7);
+    }
+
+    #[test]
+    fn a_failed_stage_returns_the_error_unchanged() {
+        // The caller's own handling must stay the only place that decides what
+        // a failure means, so the error crosses the timeline untouched.
+        let timeline = super::StartupTimeline::new();
+        let result: Result<(), &str> = timeline.try_stage("work", || Err("no database"));
+        assert_eq!(result, Err("no database"));
+    }
+
+    #[test]
+    fn a_timeline_can_be_shared_across_threads() {
+        // The native pill reports into the setup timeline from its own thread.
+        let timeline = super::StartupTimeline::new();
+        let reporter = timeline.clone();
+        let handle = std::thread::spawn(move || {
+            reporter.record(
+                "native-pill-ready",
+                &super::StageOutcome::Ok,
+                Duration::from_millis(5),
+            );
+        });
+        handle.join().expect("the reporting thread must finish");
+        timeline.record(
+            "setup-complete",
+            &super::StageOutcome::Failed("for the log only".to_string()),
+            Duration::from_millis(1),
+        );
+    }
+
     #[test]
     fn purge_single_newest_oversized_file_is_preserved() {
         let dir = unique_tmp_dir("purge-single-huge");

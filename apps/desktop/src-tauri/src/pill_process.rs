@@ -1,12 +1,84 @@
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
 use crate::domain::{OverlayPhase, PillWindowSize};
+use crate::system::diagnostics::{StageOutcome, StartupTimeline};
+
+/// How long the sidecar gets to report ready before it is treated as failed.
+///
+/// The wait is bounded so an unresponsive sidecar cannot leave the overlay
+/// starting forever. It no longer runs on the event-loop thread: see
+/// [`spawn_pill_async`].
+pub const READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Polling interval for the readiness channel and the child's exit state.
+const READY_POLL: Duration = Duration::from_millis(500);
+
+/// Cap on messages held while the pill starts.
+///
+/// The window this covers is short and the messages are the ones the renderer
+/// pushes on mount, so this is a bound on a misbehaving sender rather than a
+/// working limit. A frame that does not fit is dropped and counted.
+const MAX_QUEUED_PILL_MESSAGES: usize = 256;
+
+/// Why the native pill is not available on this launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PillFailure {
+    /// The sidecar binary is in neither the bundle resources nor the dev tree.
+    BinaryMissing,
+    /// `Command::spawn` failed.
+    SpawnFailed(String),
+    /// The child started without the pipe the protocol needs.
+    MissingPipe(&'static str),
+    /// The child exited before it reported ready.
+    ExitedBeforeReady(String),
+    /// The child stayed alive but did not report ready inside the deadline.
+    ReadyTimeout(Duration),
+    /// The child closed its output without reporting ready.
+    ReaderEnded,
+    /// A pill process was already managed, so this attempt was rejected.
+    AlreadyManaged,
+}
+
+impl std::fmt::Display for PillFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BinaryMissing => write!(formatter, "the pill binary is missing"),
+            Self::SpawnFailed(err) => {
+                write!(formatter, "the pill process could not be started: {err}")
+            }
+            Self::MissingPipe(pipe) => write!(formatter, "the pill process has no {pipe}"),
+            Self::ExitedBeforeReady(status) => {
+                write!(formatter, "the pill exited before it was ready ({status})")
+            }
+            Self::ReadyTimeout(deadline) => write!(
+                formatter,
+                "the pill did not report ready within {}s",
+                deadline.as_secs()
+            ),
+            Self::ReaderEnded => {
+                write!(
+                    formatter,
+                    "the pill closed its output before reporting ready"
+                )
+            }
+            Self::AlreadyManaged => write!(formatter, "another pill process is already managed"),
+        }
+    }
+}
+
+/// How long the sidecar took to start and then to report ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PillSpawnTiming {
+    pub spawn: Duration,
+    pub ready: Duration,
+}
 
 /// `child` is behind a `Mutex` so a spawn that `manage` REJECTS can still kill the process
 /// it started. While the state is managed nothing reads it -- it exists to keep the child
@@ -128,16 +200,10 @@ impl PillProcess {
 /// That is a latent hazard rather than a settled design, and it takes TWO things that are not
 /// both true today. A caller has to publish a handle the app may already be managing, which needs
 /// a second caller since `try_spawn_pill` builds a fresh handle every time. AND a caller has to
-/// ACT on `false` by drawing Tauri overlays, which nothing currently does: the only consumer
-/// discards the value -- `app.rs:309` calls `try_create_native_overlays(app_handle);` and ignores
-/// it -- and the chain above only logs "Native overlay not available, falling back to Tauri
-/// overlays". So today a second publish would leave the live native pill alone.
-///
-/// Both halves are one edit away, and `try_spawn_pill`'s own comment at the call site records
-/// that it falls back rather than erroring, so if both landed the app would draw the two together
-/// rather than refusing the second spawn. Stating the two conditions separately is the point:
-/// read as a description of what a second caller does, this paragraph overstates what any second
-/// caller would reach.
+/// ACT on `false` by drawing a Tauri overlay, which nothing currently does: the caller in
+/// `platform/common.rs` turns a rejected publish into `PillFailure::AlreadyManaged`, and there is
+/// no Tauri-drawn pill to fall back to. So today a second publish would leave the live native
+/// pill alone.
 ///
 /// `Manager::manage` is `self.manager().state().set(state)` (tauri-2.10.3/src/lib.rs:694), and
 /// `StateManager::set` returns `!already_set` WITHOUT inserting when the type is already
@@ -214,10 +280,30 @@ fn publish_pill_process<R: tauri::Runtime>(
     false
 }
 
-pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bool {
-    let spawn_time = Instant::now();
-    log::info!("Spawning pill overlay from: {}", pill_path.display());
+/// Kill and reap a child that will not be used.
+///
+/// `Child`'s `Drop` neither kills nor reaps, so every early return after a successful
+/// `spawn` has to do both. `kill` fails once the child has already exited, which is why
+/// `wait` runs on that path too: the process still needs collecting, and a failed launch
+/// that leaves a zombie behind is the leak this exists to prevent.
+fn kill_and_reap(child: &mut Child) {
+    if let Err(err) = child.kill() {
+        log::debug!("Pill process could not be signalled to stop: {err}");
+    }
+    match child.wait() {
+        Ok(status) => log::debug!("Reaped the unused pill process ({status})"),
+        Err(err) => log::warn!("Could not reap the unused pill process: {err}"),
+    }
+}
 
+/// Start the sidecar with the pipes the line protocol needs.
+///
+/// Split from the handshake so the spawn failures, which is where a missing or
+/// unlaunchable binary lands, are reachable without an app handle.
+fn spawn_pill_child(
+    pill_path: &std::path::Path,
+    saved_position: Option<String>,
+) -> Result<(Child, ChildStdin, ChildStdout), PillFailure> {
     let mut command = Command::new(pill_path);
     command
         .stdin(Stdio::piped())
@@ -228,7 +314,7 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
     // frame. The line protocol on stdin is only read once the window exists, so
     // an argument is the only way to place the window correctly rather than
     // moving it after the user has already seen it in the default corner.
-    if let Some(argument) = crate::pill_position::saved_position_argument(app) {
+    if let Some(argument) = saved_position {
         command.arg(argument);
     }
 
@@ -239,105 +325,408 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            log::warn!("Failed to spawn pill overlay: {err}");
-            return false;
-        }
-    };
+    let mut child = command
+        .spawn()
+        .map_err(|err| PillFailure::SpawnFailed(err.to_string()))?;
 
     let stdin = match child.stdin.take() {
         Some(stdin) => stdin,
         None => {
-            log::warn!("Pill overlay process has no stdin");
-            return false;
+            kill_and_reap(&mut child);
+            return Err(PillFailure::MissingPipe("stdin"));
         }
     };
 
     let stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
-            log::warn!("Pill overlay process has no stdout");
-            return false;
+            kill_and_reap(&mut child);
+            return Err(PillFailure::MissingPipe("stdout"));
         }
     };
 
+    Ok((child, stdin, stdout))
+}
+
+pub fn try_spawn_pill(
+    app: &tauri::AppHandle,
+    pill_path: &std::path::Path,
+) -> Result<PillSpawnTiming, PillFailure> {
+    let spawn_started = Instant::now();
+    log::info!("Spawning pill overlay from: {}", pill_path.display());
+
+    let (mut child, stdin, stdout) = spawn_pill_child(
+        pill_path,
+        crate::pill_position::saved_position_argument(app),
+    )?;
+    let spawn = spawn_started.elapsed();
+
+    let ready_started = Instant::now();
     let reader = match wait_for_ready(stdout, &mut child) {
-        Some(reader) => reader,
-        None => {
-            let _ = child.kill();
-            return false;
+        Ok(reader) => reader,
+        Err(failure) => {
+            kill_and_reap(&mut child);
+            return Err(failure);
         }
     };
+    let ready = ready_started.elapsed();
 
-    let process = std::sync::Arc::new(PillProcess {
+    let process = Arc::new(PillProcess {
         _child: Mutex::new(child),
         stdin: Mutex::new(Some(stdin)),
-        reader_running: std::sync::atomic::AtomicBool::new(true),
+        reader_running: AtomicBool::new(true),
     });
 
     if !publish_pill_process(app, process) {
-        return false;
+        return Err(PillFailure::AlreadyManaged);
     }
 
     start_stdout_reader(app.clone(), reader);
 
     log::info!(
-        "Native pill overlay is active (initialized in {:.1}s)",
-        spawn_time.elapsed().as_secs_f64()
+        "Native pill overlay is active (spawned in {:.1}s, ready in {:.1}s)",
+        spawn.as_secs_f64(),
+        ready.as_secs_f64()
     );
-    true
+    Ok(PillSpawnTiming { spawn, ready })
 }
 
-pub fn notify_phase(app: &tauri::AppHandle, phase: &OverlayPhase) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let phase_str = match phase {
-            OverlayPhase::Idle => "idle",
-            OverlayPhase::Recording => "recording",
-            OverlayPhase::Loading => "loading",
-            OverlayPhase::Paused => "paused",
-        };
-        let seq = PHASE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-        let msg = format!(r#"{{"type":"phase","phase":"{phase_str}","seq":{seq}}}"#);
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of phase {phase_str}: {err}");
+// ── Startup phase ───────────────────────────────────────────────────────
+
+/// How the native pill's startup stands on this launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PillPhase {
+    /// The sidecar is spawned and the readiness handshake is still running.
+    Starting,
+    /// The pill reported ready and its process is managed.
+    Ready,
+    /// The pill cannot be used on this launch.
+    Unavailable(PillFailure),
+}
+
+/// Whether a message is a replaceable visualization frame or a control record.
+///
+/// Levels are sent on every capture callback and are skipped rather than
+/// blocked when the pipe is busy, so they take a different write path from the
+/// records the pill interprets as state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PillMessageKind {
+    Control,
+    Levels,
+}
+
+/// What happened to one message handed to the pill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Routed {
+    /// Written to the pill's stdin.
+    Delivered,
+    /// Held until the readiness handshake succeeds.
+    Queued,
+    /// There is no pill on this launch.
+    NoPill,
+    /// A live pill rejected the write.
+    Failed(String),
+}
+
+/// The native pill's startup state, managed before the sidecar is spawned.
+///
+/// Messages sent while the pill is starting are held here and delivered in
+/// order once the readiness handshake succeeds. Without that, everything the
+/// renderer pushes on mount (visibility, placement, loading indicator, the
+/// assistant surface) would be dropped whenever the frontend loaded before the
+/// sidecar reported ready, which is exactly the window this change creates by
+/// moving the readiness wait off the event loop.
+pub struct PillStartup {
+    inner: Mutex<PillStartupInner>,
+    settled: Condvar,
+}
+
+struct PillStartupInner {
+    phase: PillPhase,
+    queued: Vec<(String, PillMessageKind)>,
+    /// Set once the first frame was dropped for lack of room, so a sender that
+    /// floods the queue cannot also flood the log.
+    overflow_reported: bool,
+}
+
+impl PillStartup {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(PillStartupInner {
+                phase: PillPhase::Starting,
+                queued: Vec::new(),
+                overflow_reported: false,
+            }),
+            settled: Condvar::new(),
         }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PillStartupInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn phase(&self) -> PillPhase {
+        self.lock().phase.clone()
+    }
+
+    /// Route one message, holding the state lock so the ready handoff cannot
+    /// interleave a direct send ahead of a queued one.
+    fn deliver<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        message: &str,
+        kind: PillMessageKind,
+    ) -> Routed {
+        // The lock is released before the write. Ordering is still total: a
+        // ready pill only becomes visible after `settle_ready` drained the
+        // queue under this same lock, so a sender that sees `Ready` cannot
+        // overtake a queued frame. Holding the lock across a blocking pipe
+        // write would instead stall the readiness wait behind a full pipe.
+        let pill = {
+            let mut inner = self.lock();
+            match inner.phase.clone() {
+                PillPhase::Starting => {
+                    if inner.queued.len() >= MAX_QUEUED_PILL_MESSAGES {
+                        if !inner.overflow_reported {
+                            inner.overflow_reported = true;
+                            log::warn!(
+                                "Dropping pill messages: more than {MAX_QUEUED_PILL_MESSAGES} \
+                                 were queued before the pill reported ready"
+                            );
+                        }
+                        return Routed::Queued;
+                    }
+                    inner.queued.push((message.to_string(), kind));
+                    return Routed::Queued;
+                }
+                PillPhase::Unavailable(_) => return Routed::NoPill,
+                PillPhase::Ready => app.try_state::<Arc<PillProcess>>(),
+            }
+        };
+        match pill {
+            Some(pill) => match send_to_pill(&pill, message, kind) {
+                Ok(()) => Routed::Delivered,
+                Err(err) => Routed::Failed(err),
+            },
+            None => Routed::NoPill,
+        }
+    }
+
+    /// Mark the pill ready and deliver everything queued while it started.
+    fn settle_ready<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) {
+        let mut inner = self.lock();
+        inner.phase = PillPhase::Ready;
+        let queued = std::mem::take(&mut inner.queued);
+        if let Some(pill) = app.try_state::<Arc<PillProcess>>() {
+            for (message, kind) in &queued {
+                if let Err(err) = send_to_pill(&pill, message, *kind) {
+                    log::error!("Failed to deliver a queued pill message: {err}");
+                }
+            }
+        } else if !queued.is_empty() {
+            log::error!(
+                "The pill reported ready without a managed process; dropped {} queued message(s)",
+                queued.len()
+            );
+        }
+        drop(inner);
+        self.settled.notify_all();
+    }
+
+    /// Mark the pill unavailable and drop everything queued for it.
+    fn settle_unavailable(&self, failure: PillFailure) {
+        let mut inner = self.lock();
+        let dropped = inner.queued.len();
+        inner.queued.clear();
+        inner.phase = PillPhase::Unavailable(failure);
+        drop(inner);
+        self.settled.notify_all();
+        if dropped > 0 {
+            log::warn!("Dropped {dropped} pill message(s) because the native pill did not start");
+        }
+        // A queued forget for a local-data clear will never be delivered, and
+        // the reader that would withdraw it on exit never started. Leaving the
+        // latch closed would discard every saved position for the rest of the
+        // launch.
+        crate::pill_position::withdraw_all_erases();
+    }
+
+    /// Wait until the pill is ready or known to be unavailable, or `timeout`
+    /// passes. A timeout returns `Starting`.
+    fn wait(&self, timeout: Duration) -> PillPhase {
+        let deadline = Instant::now() + timeout;
+        let mut inner = self.lock();
+        while inner.phase == PillPhase::Starting {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let (guard, _) = self
+                .settled
+                .wait_timeout(inner, deadline - now)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner = guard;
+        }
+        inner.phase.clone()
     }
 }
 
-pub fn notify_audio_levels(app: &tauri::AppHandle, levels: &[f32]) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        if let Ok(json) =
-            serde_json::to_string(&serde_json::json!({"type": "levels", "levels": levels}))
-        {
+fn send_to_pill(pill: &PillProcess, message: &str, kind: PillMessageKind) -> Result<(), String> {
+    match kind {
+        PillMessageKind::Control => pill.send(message),
+        PillMessageKind::Levels => {
             #[cfg(target_os = "linux")]
-            let result = pill.try_send_levels(&json);
+            {
+                pill.try_send_levels(message)
+            }
             #[cfg(not(target_os = "linux"))]
-            let result = pill.send(&json);
-            if let Err(err) = result {
-                log::error!("Failed to notify pill of audio levels: {err}");
+            {
+                pill.send(message)
             }
         }
     }
 }
 
-pub fn notify_visibility(app: &tauri::AppHandle, visibility: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg = format!(r#"{{"type":"visibility","visibility":"{visibility}"}}"#);
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of visibility: {err}");
+/// Install the startup state and spawn the readiness wait on its own thread.
+///
+/// `None` means a startup was already recorded for this launch, which is not a
+/// failure to retry: Tauri cannot replace a managed state, so a second attempt
+/// would have nowhere to report into.
+fn begin_pill_startup(app: &tauri::AppHandle) -> Option<Arc<PillStartup>> {
+    let startup = Arc::new(PillStartup::new());
+    app.manage(startup.clone()).then_some(startup)
+}
+
+/// Spawn the pill without blocking the caller.
+///
+/// `try_spawn_pill` waits for the readiness handshake, bounded at
+/// [`READY_TIMEOUT`]. Running that inside Tauri's setup callback meant the wait
+/// happened on the event-loop thread, so window activation, tray events and
+/// the frontend all stalled behind the sidecar. The wait runs here instead, and
+/// the outcome is published to [`PillStartup`].
+pub fn spawn_pill_async(app: &tauri::AppHandle, pill_path: PathBuf, timeline: StartupTimeline) {
+    let Some(startup) = begin_pill_startup(app) else {
+        log::warn!("A native pill startup is already recorded for this launch");
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let began = Instant::now();
+        match try_spawn_pill(&app, &pill_path) {
+            Ok(timing) => {
+                timeline.record("native-pill-spawn", &StageOutcome::Ok, timing.spawn);
+                timeline.record("native-pill-ready", &StageOutcome::Ok, timing.ready);
+                startup.settle_ready(&app);
+            }
+            Err(failure) => {
+                timeline.record(
+                    failure_stage(&failure),
+                    &StageOutcome::Failed(failure.to_string()),
+                    began.elapsed(),
+                );
+                log::error!(
+                    "The native pill overlay is unavailable ({failure}). mausVoice keeps \
+                     running: dictation, the dashboard, the tray and the composer review \
+                     window do not depend on it."
+                );
+                startup.settle_unavailable(failure);
+            }
+        }
+    });
+}
+
+/// The stage a failure belongs to, so the log line names the part that failed.
+fn failure_stage(failure: &PillFailure) -> &'static str {
+    match failure {
+        PillFailure::BinaryMissing
+        | PillFailure::SpawnFailed(_)
+        | PillFailure::MissingPipe(_)
+        | PillFailure::AlreadyManaged => "native-pill-spawn",
+        PillFailure::ExitedBeforeReady(_)
+        | PillFailure::ReadyTimeout(_)
+        | PillFailure::ReaderEnded => "native-pill-ready",
+    }
+}
+
+/// Record that the pill could not even be attempted, such as a missing binary.
+pub fn report_pill_unavailable(app: &tauri::AppHandle, failure: PillFailure) {
+    if let Some(startup) = app.try_state::<Arc<PillStartup>>() {
+        startup.settle_unavailable(failure.clone());
+    }
+    log::error!(
+        "The native pill overlay is unavailable ({failure}). mausVoice keeps running: dictation, \
+         the dashboard, the tray and the composer review window do not depend on it."
+    );
+}
+
+/// The native pill's phase, waiting up to `timeout` for a startup in progress.
+///
+/// `None` means this launch never attempted a native pill, which is the macOS
+/// build: its pill is linked into the process and does not go through this
+/// module's startup state.
+pub fn wait_for_pill_phase(app: &tauri::AppHandle, timeout: Duration) -> Option<PillPhase> {
+    app.try_state::<Arc<PillStartup>>()
+        .map(|startup| startup.wait(timeout))
+}
+
+/// Whether a native pill startup has been recorded for this launch.
+pub fn pill_startup_recorded(app: &tauri::AppHandle) -> bool {
+    app.try_state::<Arc<PillStartup>>().is_some()
+}
+
+fn deliver_message(
+    app: &tauri::AppHandle,
+    message: &str,
+    kind: PillMessageKind,
+) -> Result<Routed, String> {
+    if let Some(startup) = app.try_state::<Arc<PillStartup>>() {
+        return Ok(startup.deliver(app, message, kind));
+    }
+    match app.try_state::<Arc<PillProcess>>() {
+        Some(pill) => send_to_pill(&pill, message, kind).map(|()| Routed::Delivered),
+        None => Ok(Routed::NoPill),
+    }
+}
+
+/// Send a control message, logging the failure the caller has no answer to.
+fn send_control(app: &tauri::AppHandle, message: &str, what: &str) {
+    if let Err(err) = deliver_message(app, message, PillMessageKind::Control) {
+        log::error!("Failed to notify pill of {what}: {err}");
+    }
+}
+
+pub fn notify_phase(app: &tauri::AppHandle, phase: &OverlayPhase) {
+    let phase_str = match phase {
+        OverlayPhase::Idle => "idle",
+        OverlayPhase::Recording => "recording",
+        OverlayPhase::Loading => "loading",
+        OverlayPhase::Paused => "paused",
+    };
+    let seq = PHASE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let msg = format!(r#"{{"type":"phase","phase":"{phase_str}","seq":{seq}}}"#);
+    send_control(app, &msg, &format!("phase {phase_str}"));
+}
+
+pub fn notify_audio_levels(app: &tauri::AppHandle, levels: &[f32]) {
+    if let Ok(json) =
+        serde_json::to_string(&serde_json::json!({"type": "levels", "levels": levels}))
+    {
+        if let Err(err) = deliver_message(app, &json, PillMessageKind::Levels) {
+            log::error!("Failed to notify pill of audio levels: {err}");
         }
     }
 }
 
+pub fn notify_visibility(app: &tauri::AppHandle, visibility: &str) {
+    let msg = format!(r#"{{"type":"visibility","visibility":"{visibility}"}}"#);
+    send_control(app, &msg, "visibility");
+}
+
 pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg = format!(r#"{{"type":"pill_placement","placement":"{placement}"}}"#);
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of placement: {err}");
-        }
-    }
+    let msg = format!(r#"{{"type":"pill_placement","placement":"{placement}"}}"#);
+    send_control(app, &msg, "placement");
 }
 
 /// Forwards the user's loading indicator choice (`verbatim`, `circular`,
@@ -345,43 +734,31 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
 /// applies it on its next frame, so a change never needs a restart and does
 /// not touch transcription.
 pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of loading indicator: {err}");
-        }
-    }
+    let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
+    send_control(app, &msg, "loading indicator");
 }
 
 /// Forwards the active writing-style name and total count to the native
 /// pill so it can render its style indicator.
 pub fn notify_style_info(app: &tauri::AppHandle, count: u32, name: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        if let Ok(json) = serde_json::to_string(&serde_json::json!({
-            "type": "style_info",
-            "count": count,
-            "name": name,
-        })) {
-            if let Err(err) = pill.send(&json) {
-                log::error!("Failed to notify pill of style info: {err}");
-            }
-        }
+    if let Ok(json) = serde_json::to_string(&serde_json::json!({
+        "type": "style_info",
+        "count": count,
+        "name": name,
+    })) {
+        send_control(app, &json, "style info");
     }
 }
 
 pub fn notify_pill_window_size(app: &tauri::AppHandle, size: &PillWindowSize) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        let size_str = match size {
-            PillWindowSize::Dictation => "dictation",
-            PillWindowSize::AssistantCompact => "assistant_compact",
-            PillWindowSize::AssistantExpanded => "assistant_expanded",
-            PillWindowSize::AssistantTyping => "assistant_typing",
-        };
-        let msg = format!(r#"{{"type":"window_size","size":"{size_str}"}}"#);
-        if let Err(err) = pill.send(&msg) {
-            log::error!("Failed to notify pill of window size: {err}");
-        }
-    }
+    let size_str = match size {
+        PillWindowSize::Dictation => "dictation",
+        PillWindowSize::AssistantCompact => "assistant_compact",
+        PillWindowSize::AssistantExpanded => "assistant_expanded",
+        PillWindowSize::AssistantTyping => "assistant_typing",
+    };
+    let msg = format!(r#"{{"type":"window_size","size":"{size_str}"}}"#);
+    send_control(app, &msg, "window size");
 }
 
 /// Whether a report from the pill can still arrive.
@@ -391,31 +768,44 @@ pub fn notify_pill_window_size(app: &tauri::AppHandle, size: &PillWindowSize) {
 /// be a saved-position report. That is the window a local-data clear has to treat
 /// as unsafe.
 ///
-/// False once that reader has returned. The managed state is never removed, so
-/// the presence of `PillProcess` says only that one was spawned at some point; a
-/// pill that crashed earlier would otherwise read as live forever and block every
-/// later clear.
-pub fn pill_is_running(app: &tauri::AppHandle) -> bool {
-    app.try_state::<std::sync::Arc<PillProcess>>()
+/// It is also true while the sidecar is still starting. The pill may already be
+/// running and holding a position it will report, so a clear that treated it as
+/// absent would let that report write the cleared row straight back.
+///
+/// False once that reader has returned, or once startup is known to have failed.
+/// The managed state is never removed, so the presence of `PillProcess` says only
+/// that one was spawned at some point; a pill that crashed earlier would
+/// otherwise read as live forever and block every later clear.
+pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    if let Some(startup) = app.try_state::<Arc<PillStartup>>() {
+        if startup.phase() == PillPhase::Starting {
+            return true;
+        }
+    }
+    app.try_state::<Arc<PillProcess>>()
         .is_some_and(|pill| pill.reader_running.load(Ordering::Acquire))
 }
 
 pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-        if let Err(err) = pill.send(payload) {
-            log::error!("Failed to notify pill of assistant state: {err}");
-        }
-    }
+    send_control(app, payload, "assistant state");
 }
 
 /// Ask the pill to re-publish its geometry so the desktop can anchor windows
 /// to it before the user has ever moved it.
+///
+/// Queued rather than dropped while the pill is still starting, because the
+/// composer asks for the geometry as soon as it opens and the pill can be
+/// behind it. `NoPill` is the only answer that fails: a launch with no native
+/// pill has no geometry to publish, which is what the availability probe reads.
 pub fn notify_request_position(app: &tauri::AppHandle) -> Result<(), String> {
-    match app.try_state::<std::sync::Arc<PillProcess>>() {
-        Some(pill) => pill
-            .send(r#"{"type":"request_position"}"#)
-            .map_err(|err| format!("failed to request pill position: {err}")),
-        None => Err("Pill position requested with no managed pill process".to_string()),
+    match deliver_message(
+        app,
+        r#"{"type":"request_position"}"#,
+        PillMessageKind::Control,
+    )? {
+        Routed::NoPill => Err("Pill position requested with no managed pill process".to_string()),
+        Routed::Delivered | Routed::Queued => Ok(()),
+        Routed::Failed(err) => Err(format!("failed to request pill position: {err}")),
     }
 }
 
@@ -428,11 +818,14 @@ pub fn notify_request_position(app: &tauri::AppHandle) -> Result<(), String> {
 /// clear that never reached the pill cannot close the latch forever.
 pub fn notify_forget_position(app: &tauri::AppHandle, ack: Option<u64>) -> Result<(), String> {
     let ack = ack.map_or_else(String::new, |id| format!(r#","ack":{id}"#));
-    match app.try_state::<std::sync::Arc<PillProcess>>() {
-        Some(pill) => pill
-            .send(&format!(r#"{{"type":"forget_position"{ack}}}"#))
-            .map_err(|err| format!("failed to forget the pill position: {err}")),
-        None => Err("Pill position forgotten with no managed pill process".to_string()),
+    match deliver_message(
+        app,
+        &format!(r#"{{"type":"forget_position"{ack}}}"#),
+        PillMessageKind::Control,
+    )? {
+        Routed::NoPill => Err("Pill position forgotten with no managed pill process".to_string()),
+        Routed::Delivered | Routed::Queued => Ok(()),
+        Routed::Failed(err) => Err(format!("failed to forget the pill position: {err}")),
     }
 }
 
@@ -463,27 +856,27 @@ pub async fn notify_reset_position(app: &tauri::AppHandle, strategy: &str) -> Re
     // starts at the default corner whether or not the pill hears about it. So a
     // delivery failure is logged, not reported as a failed reset, because the user
     // would otherwise be told to retry an action that already took effect.
-    let send_failed = match app.try_state::<std::sync::Arc<PillProcess>>() {
+    // Serialised rather than interpolated: the strategy reaches this function as a
+    // string, and the pill deserialises it into an enum that accepts only `current`
+    // and `cursor`. Building the record by hand meant any other value produced a
+    // message the pill rejected after the row was already gone.
+    let msg = serde_json::json!({
+        "type": "reset_position",
+        "strategy": strategy,
+        "ack": declaration,
+    })
+    .to_string();
+    let send_failed = match deliver_message(app, &msg, PillMessageKind::Control) {
         // No process is the same outcome as a failed send: the row is gone and
         // there is nothing on screen to move.
-        None => {
+        Ok(Routed::NoPill) => {
             log::debug!("Reset the stored pill position with no managed pill process");
             None
         }
-        Some(pill) => {
-            // Serialised rather than interpolated: the strategy reaches this
-            // function as a string, and the pill deserialises it into an enum
-            // that accepts only `current` and `cursor`. Building the record by
-            // hand meant any other value produced a message the pill rejected
-            // after the row was already gone.
-            let msg = serde_json::json!({
-                "type": "reset_position",
-                "strategy": strategy,
-                "ack": declaration,
-            })
-            .to_string();
-            pill.send(&msg).err()
-        }
+        // Queued counts as delivered: the pill is starting and the record will
+        // reach it in order, so the declaration it retires is still live.
+        Ok(Routed::Delivered | Routed::Queued) => None,
+        Ok(Routed::Failed(err)) | Err(err) => Some(err),
     };
     if let Some(err) = send_failed {
         // The pill will never answer this declaration, so it has to go back now.
@@ -539,7 +932,22 @@ fn is_ready_message(line: &str) -> bool {
 fn wait_for_ready(
     stdout: ChildStdout,
     child: &mut Child,
-) -> Option<std::io::BufReader<ChildStdout>> {
+) -> Result<std::io::BufReader<ChildStdout>, PillFailure> {
+    wait_for_ready_with_timeout(stdout, child, READY_TIMEOUT)
+}
+
+/// Wait for the pill's readiness record, up to `timeout`.
+///
+/// The timeout is a parameter so a test can exercise the expiry and the
+/// early-exit paths without waiting thirty seconds. Every failure says which
+/// one it was, because "the sidecar is missing" and "the sidecar started and
+/// never answered" have different causes and the log is the only place a user
+/// can tell them apart.
+fn wait_for_ready_with_timeout(
+    stdout: ChildStdout,
+    child: &mut Child,
+    timeout: Duration,
+) -> Result<std::io::BufReader<ChildStdout>, PillFailure> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(stdout);
@@ -560,25 +968,44 @@ fn wait_for_ready(
         }
     });
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + timeout;
     loop {
-        match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(result) => return result,
-            Err(RecvTimeoutError::Disconnected) => {
-                log::warn!("Pill overlay reader thread died");
-                return None;
-            }
+        match rx.recv_timeout(READY_POLL) {
+            Ok(Some(reader)) => return Ok(reader),
+            // The reader ended without a ready record. The exit status is the
+            // useful half when there is one, and a child that is still alive
+            // means it closed its own output instead.
+            Ok(None) => return Err(ended_before_ready(child)),
+            Err(RecvTimeoutError::Disconnected) => return Err(ended_before_ready(child)),
             Err(RecvTimeoutError::Timeout) => {
                 if let Ok(Some(status)) = child.try_wait() {
-                    log::warn!("Pill overlay exited before ready (status: {status})");
-                    return None;
+                    return Err(PillFailure::ExitedBeforeReady(status.to_string()));
                 }
                 if Instant::now() >= deadline {
-                    log::warn!("Pill overlay did not report ready (timed out after 30s)");
-                    return None;
+                    return Err(PillFailure::ReadyTimeout(timeout));
                 }
             }
         }
+    }
+}
+
+fn ended_before_ready(child: &mut Child) -> PillFailure {
+    // The exit status is the useful half when there is one, so the child gets a
+    // moment to finish exiting: a sidecar that closes its output and exits
+    // immediately is the common shape, and calling that a closed stream would
+    // lose the status the log needs. Bounded, because a child that closed its
+    // own output and stays alive is a different failure and must not hang here.
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return PillFailure::ExitedBeforeReady(status.to_string()),
+            Err(_) => return PillFailure::ReaderEnded,
+            Ok(None) => {}
+        }
+        if Instant::now() >= deadline {
+            return PillFailure::ReaderEnded;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -1814,8 +2241,62 @@ mod control_frame_tests {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
-        assert!(super::wait_for_ready(stdout, &mut child).is_none());
+        // An incomplete record is not readiness, and the child's own exit is
+        // the reason to report: it closed the stream on its way out.
+        assert!(matches!(
+            super::wait_for_ready(stdout, &mut child),
+            Err(super::PillFailure::ExitedBeforeReady(_))
+        ));
         assert!(child.wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_stays_alive_without_reporting_ready_times_out() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let began = Instant::now();
+        let failure =
+            super::wait_for_ready_with_timeout(stdout, &mut child, Duration::from_millis(300))
+                .expect_err("a silent sidecar cannot report ready");
+        assert_eq!(
+            failure,
+            super::PillFailure::ReadyTimeout(Duration::from_millis(300))
+        );
+        // The point of the deadline is that the wait is bounded, so this must
+        // not have run anywhere near the child's own lifetime.
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_exits_before_ready_reports_its_status() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+        let mut child = Command::new("sh")
+            .args(["-c", "exit 3"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let failure =
+            super::wait_for_ready_with_timeout(stdout, &mut child, Duration::from_secs(5))
+                .expect_err("an exited sidecar cannot report ready");
+        match failure {
+            super::PillFailure::ExitedBeforeReady(status) => {
+                assert!(status.contains('3'), "status was {status}")
+            }
+            other => panic!("expected the exit status, got {other:?}"),
+        }
+        let _ = child.wait();
     }
 
     #[test]
@@ -2218,5 +2699,252 @@ mod pill_publish_tests {
              'the pill must not be killed' assertion cannot tell an untouched child from a \
              slow one"
         );
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod pill_startup_tests {
+    // The startup state, driven with a real child process on the other end of
+    // the pipe. `cat` echoes every record it reads, which is what makes the
+    // delivery order observable instead of asserted from the outside.
+    use super::{PillFailure, PillMessageKind, PillPhase, PillProcess, PillStartup, Routed};
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use tauri::Manager;
+
+    /// A managed pill whose stdin reaches an echoing child.
+    fn echo_process() -> (Arc<PillProcess>, impl BufRead) {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the echo child");
+        let echo = std::io::BufReader::new(child.stdout.take().expect("piped stdout"));
+        let stdin = child.stdin.take().expect("piped stdin");
+        let process = Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: AtomicBool::new(true),
+        });
+        (process, echo)
+    }
+
+    /// Kills the echo child when the test ends, panic or not, so a failed
+    /// assertion does not leave a process behind for the rest of the suite.
+    struct ReapOnDrop(Arc<PillProcess>);
+
+    impl Drop for ReapOnDrop {
+        fn drop(&mut self) {
+            let mut child = self
+                .0
+                ._child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn read_line(echo: &mut impl BufRead) -> String {
+        let mut line = String::new();
+        echo.read_line(&mut line).expect("read an echoed record");
+        line
+    }
+
+    #[test]
+    fn messages_are_held_while_starting_and_delivered_in_order() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+        let (process, mut echo) = echo_process();
+        let _reap = ReapOnDrop(process.clone());
+
+        assert_eq!(
+            startup.deliver(&handle, "first", PillMessageKind::Control),
+            Routed::Queued
+        );
+        assert_eq!(
+            startup.deliver(&handle, "second", PillMessageKind::Control),
+            Routed::Queued
+        );
+        assert_eq!(startup.phase(), PillPhase::Starting);
+
+        handle.manage(process);
+        startup.settle_ready(&handle);
+
+        assert_eq!(startup.phase(), PillPhase::Ready);
+        assert_eq!(read_line(&mut echo), "first\n");
+        assert_eq!(read_line(&mut echo), "second\n");
+    }
+
+    #[test]
+    fn a_message_sent_after_readiness_is_delivered_directly() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+        let (process, mut echo) = echo_process();
+        let _reap = ReapOnDrop(process.clone());
+
+        handle.manage(process);
+        startup.settle_ready(&handle);
+
+        assert_eq!(
+            startup.deliver(&handle, "live", PillMessageKind::Control),
+            Routed::Delivered
+        );
+        assert_eq!(read_line(&mut echo), "live\n");
+    }
+
+    #[test]
+    fn a_failed_startup_drops_the_queue_and_reports_no_pill() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        assert_eq!(
+            startup.deliver(&handle, "held", PillMessageKind::Control),
+            Routed::Queued
+        );
+        startup.settle_unavailable(PillFailure::BinaryMissing);
+
+        assert_eq!(
+            startup.phase(),
+            PillPhase::Unavailable(PillFailure::BinaryMissing)
+        );
+        // The pill is gone, so later messages report that rather than queueing
+        // for a process that will never exist.
+        assert_eq!(
+            startup.deliver(&handle, "late", PillMessageKind::Control),
+            Routed::NoPill
+        );
+    }
+}
+
+#[cfg(test)]
+mod pill_startup_state_tests {
+    // The parts of the startup state that need no child process, so they run
+    // on every platform the app ships.
+    use super::{PillFailure, PillMessageKind, PillPhase, PillStartup, Routed};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use tauri::Manager;
+
+    #[test]
+    fn waiting_for_a_startup_that_never_settles_returns_starting() {
+        let startup = PillStartup::new();
+        let began = Instant::now();
+        assert_eq!(startup.wait(Duration::from_millis(50)), PillPhase::Starting);
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_settled_startup_returns_without_waiting_for_the_timeout() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+        startup.settle_unavailable(PillFailure::ReadyTimeout(Duration::from_secs(30)));
+
+        let began = Instant::now();
+        assert_eq!(
+            startup.wait(Duration::from_secs(30)),
+            PillPhase::Unavailable(PillFailure::ReadyTimeout(Duration::from_secs(30)))
+        );
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_queue_is_bounded() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        for index in 0..(super::MAX_QUEUED_PILL_MESSAGES + 10) {
+            assert_eq!(
+                startup.deliver(&handle, &format!("frame {index}"), PillMessageKind::Levels),
+                Routed::Queued
+            );
+        }
+        // The frames that did not fit were dropped, not queued, so the queue is
+        // exactly at its cap.
+        assert_eq!(startup.lock().queued.len(), super::MAX_QUEUED_PILL_MESSAGES);
+    }
+
+    #[test]
+    fn a_starting_pill_counts_as_running() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        assert!(super::pill_is_running(&handle));
+        startup.settle_unavailable(PillFailure::BinaryMissing);
+        assert!(!super::pill_is_running(&handle));
+    }
+
+    #[test]
+    fn a_missing_sidecar_reports_the_spawn_failure() {
+        let failure = super::spawn_pill_child(
+            std::path::Path::new("/nonexistent/mausvoice-pill-for-test"),
+            None,
+        )
+        .expect_err("a path that does not exist cannot be spawned");
+        assert!(
+            matches!(failure, PillFailure::SpawnFailed(_)),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn failure_stages_name_the_part_that_failed() {
+        assert_eq!(
+            super::failure_stage(&PillFailure::BinaryMissing),
+            "native-pill-spawn"
+        );
+        assert_eq!(
+            super::failure_stage(&PillFailure::SpawnFailed("denied".to_string())),
+            "native-pill-spawn"
+        );
+        assert_eq!(
+            super::failure_stage(&PillFailure::ReadyTimeout(Duration::from_secs(30))),
+            "native-pill-ready"
+        );
+        assert_eq!(
+            super::failure_stage(&PillFailure::ExitedBeforeReady(
+                "exit status: 1".to_string()
+            )),
+            "native-pill-ready"
+        );
+    }
+
+    #[test]
+    fn every_failure_explains_itself() {
+        let failures = [
+            PillFailure::BinaryMissing,
+            PillFailure::SpawnFailed("denied".to_string()),
+            PillFailure::MissingPipe("stdin"),
+            PillFailure::ExitedBeforeReady("exit status: 1".to_string()),
+            PillFailure::ReadyTimeout(Duration::from_secs(30)),
+            PillFailure::ReaderEnded,
+            PillFailure::AlreadyManaged,
+        ];
+        for failure in failures {
+            let message = failure.to_string();
+            assert!(!message.is_empty(), "{failure:?} has no message");
+            // The message reaches a user-facing log line, so it says what
+            // failed rather than naming the variant.
+            assert!(
+                !message.contains("PillFailure"),
+                "{failure:?} leaked the type name: {message}"
+            );
+        }
     }
 }

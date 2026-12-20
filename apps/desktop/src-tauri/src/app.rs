@@ -590,6 +590,19 @@ fn handle_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// The navigation URL as a log may record it: scheme, host and path only.
+///
+/// A floating window's URL is validated before it is loaded, but the query is
+/// not part of that validation, so it never reaches the log. Startup
+/// diagnostics should stay shareable without recording what the user was
+/// looking at.
+fn navigation_url_for_log(url: &tauri::Url) -> String {
+    let mut stripped = url.clone();
+    stripped.set_query(None);
+    stripped.set_fragment(None);
+    stripped.to_string()
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Chained rather than replaced. The previous hook wrote only to the log
     // file, and a setup failure exits without a console on Windows and
@@ -601,18 +614,27 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         previous_hook(info);
     }));
 
+    // Every stage below is timed and named, so a launch that stalls can be
+    // attributed to one of them from the log alone. The native pill keeps the
+    // clone and reports its readiness into the same timeline.
+    let timeline = crate::system::diagnostics::StartupTimeline::new();
     log::info!("Starting application setup...");
-    crate::system::backup::cleanup_stale_staging(app.handle());
-    if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
-        log::error!("Could not recover an interrupted profile restore: {error}");
-        return Err(error.into());
-    }
+
+    timeline.stage("backup-staging-cleanup", || {
+        crate::system::backup::cleanup_stale_staging(app.handle())
+    });
+    timeline.try_stage("interrupted-restore-recovery", || {
+        crate::system::backup::recover_interrupted_restore(app.handle()).map_err(|error| {
+            log::error!("Could not recover an interrupted profile restore: {error}");
+            error
+        })
+    })?;
 
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
     // accepting renderer commands; the clear dialog will retry and
     // remove the marker only after both native and browser cleanup.
-    let clear_recovery_pending =
+    let clear_recovery_pending = timeline.stage("local-data-clear-recovery", || {
         match crate::system::local_data_clear_marker::is_pending(app.handle()) {
             Ok(true) => {
                 log::warn!("Recovering an interrupted local-data clear");
@@ -627,13 +649,16 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 // marker confirmed to be pending.
                 true
             }
-        };
+        }
+    });
 
     // Preserve GGML files from the old app-data/models location before
     // the desktop sidecars start using app-data/transcription-models.
-    if let Err(err) = crate::system::paths::migrate_legacy_models(app.handle()) {
-        log::error!("Failed to migrate legacy transcription models: {err}");
-    }
+    timeline.stage("legacy-model-migration", || {
+        if let Err(err) = crate::system::paths::migrate_legacy_models(app.handle()) {
+            log::error!("Failed to migrate legacy transcription models: {err}");
+        }
+    });
 
     // Record the Windows elevation state once. An unelevated low-level
     // keyboard hook cannot observe input delivered to a higher-integrity
@@ -651,20 +676,28 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Purge old log files, keeping the latest 10
-    crate::system::diagnostics::purge_old_logs(app.handle());
+    timeline.stage("log-purge", || {
+        crate::system::diagnostics::purge_old_logs(app.handle())
+    });
 
     // Write startup diagnostics for debugging
-    crate::system::diagnostics::write_startup_diagnostics(app.handle());
+    timeline.stage("startup-diagnostics", || {
+        crate::system::diagnostics::write_startup_diagnostics(app.handle())
+    });
 
     // `database_path` may copy a legacy database, and `open_app_database`
     // runs data-moving SQL migrations. Hold the native write mutex across
     // both. During clear recovery, this special startup lease does not open
     // the gate: it only lets setup reach the retry dialog, while all normal
     // renderer and remote writes remain rejected.
-    let _startup_database_write_guard = tauri::async_runtime::block_on(
-        crate::db::local_data_write_gate::lock_startup_database_migration(clear_recovery_pending),
-    )
-    .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })?;
+    let _startup_database_write_guard = timeline.try_stage("database-write-lease", || {
+        tauri::async_runtime::block_on(
+            crate::db::local_data_write_gate::lock_startup_database_migration(
+                clear_recovery_pending,
+            ),
+        )
+        .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })
+    })?;
 
     // Run staged Voquill migration before opening `mausvoice.db`, unless we are
     // recovering an interrupted local-data clear (which must finish wiping
@@ -672,63 +705,72 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // cannot be resolved so we never initialize a fresh DB that would mask a
     // legacy profile or bypass unrestored pre-retry backup checks.
     if !clear_recovery_pending {
-        let migration_dirs = crate::system::voquill_migration::MigrationDirs::from_app(
-            app.handle(),
-        )
-        .map_err(|err| -> Box<dyn std::error::Error> {
-            log::error!("Failed to resolve Voquill migration directories: {err}");
-            err.into()
-        })?;
-        let report = tauri::async_runtime::block_on(
-            crate::system::voquill_migration::run_startup_migration(&migration_dirs),
-        );
-        if report.legacy_detected {
-            log::info!(
-                "Voquill startup migration completed with status={:?}, db={:?}, attention_keys={}",
-                report.status,
-                report.database_phase,
-                report.counts.providers_needing_attention
+        timeline.try_stage("voquill-migration", || {
+            let migration_dirs = crate::system::voquill_migration::MigrationDirs::from_app(
+                app.handle(),
+            )
+            .map_err(|err| -> Box<dyn std::error::Error> {
+                log::error!("Failed to resolve Voquill migration directories: {err}");
+                err.into()
+            })?;
+            let report = tauri::async_runtime::block_on(
+                crate::system::voquill_migration::run_startup_migration(&migration_dirs),
             );
-        }
-        crate::system::voquill_migration::ensure_no_unrestored_pre_retry_backup(&migration_dirs)
+            if report.legacy_detected {
+                log::info!(
+                    "Voquill startup migration completed with status={:?}, db={:?}, \
+                     attention_keys={}",
+                    report.status,
+                    report.database_phase,
+                    report.counts.providers_needing_attention
+                );
+            }
+            crate::system::voquill_migration::ensure_no_unrestored_pre_retry_backup(
+                &migration_dirs,
+            )
             .map_err(|err| -> Box<dyn std::error::Error> {
                 log::error!("{err}");
                 err.into()
             })?;
-        crate::system::voquill_migration::ensure_no_pending_promotion_recovery(&migration_dirs)
+            crate::system::voquill_migration::ensure_no_pending_promotion_recovery(&migration_dirs)
+                .map_err(|err| -> Box<dyn std::error::Error> {
+                    log::error!("{err}");
+                    err.into()
+                })?;
+            crate::system::voquill_migration::ensure_no_uncheckpointed_initial_migration(
+                &migration_dirs,
+                &report,
+            )
             .map_err(|err| -> Box<dyn std::error::Error> {
                 log::error!("{err}");
                 err.into()
             })?;
-        crate::system::voquill_migration::ensure_no_uncheckpointed_initial_migration(
-            &migration_dirs,
-            &report,
-        )
-        .map_err(|err| -> Box<dyn std::error::Error> {
-            log::error!("{err}");
-            err.into()
+            Ok::<(), Box<dyn std::error::Error>>(())
         })?;
     }
 
-    let db_path = {
+    let db_path = timeline.try_stage("database-path", || {
         let handle = app.handle();
         crate::system::paths::database_path(handle)
-            .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?
-    };
+            .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })
+    })?;
 
     // The path belongs in the failure. A database that cannot be opened leaves the
     // app unable to start, so this error is the only account of what
     // happened, and without the path neither the log nor a crash report
     // says which file to look at.
-    let pool = tauri::async_runtime::block_on(crate::db::open::open_app_database(&db_path))
-        .map_err(|err| -> Box<dyn std::error::Error> {
-            let message = format!(
-                "could not open the database at {}: {err}",
-                db_path.display()
-            );
-            log::error!("{message}");
-            message.into()
-        })?;
+    let pool = timeline.try_stage("database-open", || {
+        tauri::async_runtime::block_on(crate::db::open::open_app_database(&db_path)).map_err(
+            |err| -> Box<dyn std::error::Error> {
+                let message = format!(
+                    "could not open the database at {}: {err}",
+                    db_path.display()
+                );
+                log::error!("{message}");
+                message.into()
+            },
+        )
+    })?;
     drop(_startup_database_write_guard);
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
@@ -738,66 +780,81 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(desktop)]
     {
-        if let Some(main_window) = app.get_webview_window("main") {
-            sanitize_restored_main_window(&main_window);
-            // The preferences are read here rather than from the renderer
-            // because the first show happens before the frontend has loaded. A
-            // launch that needs the dashboard shown keeps exactly the behaviour
-            // it had before either preference existed.
-            let startup = tauri::async_runtime::block_on(
-                crate::db::preferences_queries::fetch_startup_surface_preferences(pool.clone()),
-            )
-            .map_err(|err| err.to_string());
-            // `args_os`, not `args`: `args` panics on an argument that is not
-            // valid Unicode, and on Unix an unrelated argument can be exactly
-            // that. Comparing `OsStr` keeps the marker check byte-exact.
-            let launched_by_autostart =
-                std::env::args_os().any(|arg| arg == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG));
-            let visibility = startup_visibility_after_read(launched_by_autostart, startup);
-            let applied = match visibility {
-                StartupVisibility::Dashboard => {
-                    crate::platform::window::surface_main_window(&main_window)
-                }
-                StartupVisibility::TrayOnly => {
-                    crate::platform::window::hide_main_window(&main_window)
-                }
-            };
-            if let Err(err) = applied {
-                log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
-                // A launch that decided to show the dashboard must not end
-                // hidden because the platform surface call failed: the plain
-                // show is the last thing that can still put it on screen, and
-                // a visible window is the only state the person can act on.
-                if visibility == StartupVisibility::Dashboard {
-                    if let Err(show_err) = main_window.show() {
-                        log::error!("Failed to show the main window directly: {show_err}");
+        timeline.stage("startup-window-visibility", || {
+            if let Some(main_window) = app.get_webview_window("main") {
+                sanitize_restored_main_window(&main_window);
+                // The preferences are read here rather than from the renderer
+                // because the first show happens before the frontend has loaded. A
+                // launch that needs the dashboard shown keeps exactly the behaviour
+                // it had before either preference existed.
+                let startup = tauri::async_runtime::block_on(
+                    crate::db::preferences_queries::fetch_startup_surface_preferences(pool.clone()),
+                )
+                .map_err(|err| err.to_string());
+                // `args_os`, not `args`: `args` panics on an argument that is not
+                // valid Unicode, and on Unix an unrelated argument can be exactly
+                // that. Comparing `OsStr` keeps the marker check byte-exact.
+                let launched_by_autostart = std::env::args_os()
+                    .any(|arg| arg == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG));
+                let visibility = startup_visibility_after_read(launched_by_autostart, startup);
+                let applied = match visibility {
+                    StartupVisibility::Dashboard => {
+                        crate::platform::window::surface_main_window(&main_window)
+                    }
+                    StartupVisibility::TrayOnly => {
+                        crate::platform::window::hide_main_window(&main_window)
+                    }
+                };
+                if let Err(err) = applied {
+                    log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
+                    // A launch that decided to show the dashboard must not end
+                    // hidden because the platform surface call failed: the plain
+                    // show is the last thing that can still put it on screen, and
+                    // a visible window is the only state the person can act on.
+                    if visibility == StartupVisibility::Dashboard {
+                        if let Err(show_err) = main_window.show() {
+                            log::error!("Failed to show the main window directly: {show_err}");
+                        }
                     }
                 }
             }
-        }
+        });
 
         #[cfg(target_os = "windows")]
         crate::platform::window::start_webview_keepalive(app.handle());
 
-        crate::system::tray::setup_tray(app)
-            .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
+        timeline.try_stage("tray", || {
+            crate::system::tray::setup_tray(app)
+                .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })
+        })?;
 
         let app_handle = app.handle();
 
-        // One manager, registered under two capabilities. The press adopts the
-        // held stream inside the recorder's start path, so a second manager
-        // would open a second device and defeat the hold entirely.
-        let (recorder, warm) = crate::platform::audio::new_audio_backends();
-        app.manage(recorder);
-        app.manage(warm);
-        app.manage(std::sync::Arc::new(
-            crate::platform::recording_ownership::RecordingOwnership::default(),
-        ));
+        timeline.stage("audio-backends", || {
+            // One manager, registered under two capabilities. The press adopts the
+            // held stream inside the recorder's start path, so a second manager
+            // would open a second device and defeat the hold entirely.
+            let (recorder, warm) = crate::platform::audio::new_audio_backends();
+            app.manage(recorder);
+            app.manage(warm);
+            app.manage(std::sync::Arc::new(
+                crate::platform::recording_ownership::RecordingOwnership::default(),
+            ));
 
-        // Pre-warm audio output for instant chime playback
-        crate::system::audio_feedback::warm_audio_output();
+            // Pre-warm audio output for instant chime playback
+            crate::system::audio_feedback::warm_audio_output();
+        });
 
-        crate::overlay::try_create_native_overlays(app_handle);
+        // The result is acted on: a pill that cannot even be attempted settles
+        // the pill surface to the composer straight away, and one that fails
+        // later reports through `PillStartup`. Either way setup continues, so a
+        // missing or unresponsive optional sidecar never blocks the dashboard.
+        let overlay_start = timeline.stage("native-pill-attempt", || {
+            crate::overlay::try_create_native_overlays(app_handle, &timeline)
+        });
+        if let crate::platform::OverlayStart::Unavailable(failure) = overlay_start {
+            crate::pill_process::report_pill_unavailable(app_handle, failure);
+        }
     }
 
     if crate::platform::get_hotkey_strategy() == "bridge" {
@@ -816,6 +873,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             main_window.open_devtools();
         }
     }
+
+    // The last line a startup log needs: every stage above reports its own
+    // duration, so this one says setup returned rather than that it stalled.
+    timeline.stage("setup-complete", || {});
 
     Ok(())
 }
@@ -1043,6 +1104,19 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
                 .build(),
         )
         .on_page_load(|webview, payload| {
+            // Navigation is the last thing between a started process and a
+            // painted dashboard, so both ends are logged. A blank window with
+            // no "finished" line names the navigation as the stall instead of
+            // leaving the whole window layer unaccounted for.
+            log::info!(
+                "startup stage=webview-navigation result={} label={} url={}",
+                match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => "started",
+                    tauri::webview::PageLoadEvent::Finished => "finished",
+                },
+                webview.label(),
+                navigation_url_for_log(payload.url())
+            );
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 // Wry emits Started at document commit (WKWebView/WebKitGTK)
                 // or ContentLoading (WebView2), not at provisional navigation.
@@ -1067,6 +1141,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::list_gpus,
             crate::commands::get_system_capabilities,
             crate::commands::get_screen_visible_area,
+            crate::commands::get_pill_surface_status,
             crate::commands::get_monitor_at_cursor,
             crate::commands::check_microphone_permission,
             crate::commands::request_microphone_permission,

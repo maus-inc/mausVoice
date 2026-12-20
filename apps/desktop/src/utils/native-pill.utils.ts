@@ -14,16 +14,20 @@ export const requestPillPosition = async (): Promise<void> => {
 /**
  * Whether this session runs the native pill overlay.
  *
- * Asking the pill for its position is the cheapest honest probe: it only
- * succeeds when a native pill is available, and it fails on the Tauri-overlay
- * fallback. The answer cannot change without restarting the app, so it is
- * resolved once and reused.
+ * The desktop answers from the pill's own readiness handshake, waiting for it
+ * when the sidecar is still starting. Asking the pill for its position cannot
+ * answer this: the desktop holds that request until the pill is ready, so a
+ * pill that fails a moment later would already have been reported as
+ * available and the review would open on a surface that never appears.
+ *
+ * The answer cannot change without restarting the app, so it is resolved once
+ * and reused.
  */
 let availability: Promise<boolean> | null = null;
 
 export const isNativePillAvailable = (): Promise<boolean> => {
-  availability ??= requestPillPosition().then(
-    () => true,
+  availability ??= commands.getPillSurfaceStatus().then(
+    (status) => status.surface === "native",
     () => false,
   );
   return availability;

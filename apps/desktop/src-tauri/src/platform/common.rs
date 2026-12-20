@@ -9,8 +9,19 @@
 //! a fix to the rule from having to be made three times.
 
 use crate::domain::{MonitorAtCursor, OverlayAnchor, PermissionState, PermissionStatus};
-use crate::pill_process;
-use crate::platform::{NativeSetupResult, NativeSetupStatus};
+use crate::pill_process::{self, PillFailure, PillPhase};
+use crate::platform::{
+    NativeSetupResult, NativeSetupStatus, OverlayStart, PillSurface, PillSurfaceStatus,
+};
+use crate::system::diagnostics::StartupTimeline;
+
+/// How long a pill-surface question waits for the readiness handshake.
+///
+/// Slightly longer than the handshake's own deadline, so a pill that fails at
+/// the deadline has already reported and the caller gets the real reason rather
+/// than the "still starting" answer.
+pub const PILL_SURFACE_WAIT: std::time::Duration =
+    crate::pill_process::READY_TIMEOUT.saturating_add(std::time::Duration::from_secs(5));
 
 // ── Overlay placement geometry ──────────────────────────────────────────
 
@@ -223,20 +234,55 @@ pub fn resolve_pill_binary(
     })
 }
 
-/// Spawns the pill subprocess, reporting `false` so the caller can fall back to
-/// the Tauri overlays. A missing binary is logged by name rather than panicking:
-/// a release build that somehow ships without the sidecar should still run.
-pub fn try_spawn_native_overlays(app: &tauri::AppHandle, overlay: &PillOverlay) -> bool {
+/// Spawns the pill subprocess and returns as soon as it has been started.
+///
+/// The readiness handshake runs on its own thread, so this never waits for the
+/// sidecar. The outcome reaches the app through [`crate::pill_process::PillStartup`],
+/// and a failure is reported once there instead of being discarded here. A
+/// missing binary is still detected synchronously: there is nothing to wait for.
+pub fn try_spawn_native_overlays(
+    app: &tauri::AppHandle,
+    overlay: &PillOverlay,
+    timeline: &StartupTimeline,
+) -> OverlayStart {
     let Some(pill_path) = resolve_pill_binary(app, overlay) else {
         log::warn!("{}", overlay.missing_label);
-        return false;
+        return OverlayStart::Unavailable(PillFailure::BinaryMissing);
     };
 
-    if pill_process::try_spawn_pill(app, &pill_path) {
-        log::info!("{}", overlay.active_label);
-        true
-    } else {
-        log::warn!("Native overlay not available, falling back to Tauri overlays");
-        false
+    log::info!(
+        "{} (waiting for the readiness report)",
+        overlay.active_label
+    );
+    crate::pill_process::spawn_pill_async(app, pill_path, timeline.clone());
+    OverlayStart::Started
+}
+
+/// The pill surface for a platform whose pill runs as a child process.
+///
+/// Waits for the readiness handshake to settle, because a caller asking this
+/// question is choosing where to open a review: a "still starting" answer would
+/// send every review to the composer for the rest of the session.
+pub fn process_pill_surface_status(app: &tauri::AppHandle) -> PillSurfaceStatus {
+    match crate::pill_process::wait_for_pill_phase(app, PILL_SURFACE_WAIT) {
+        Some(PillPhase::Ready) => PillSurfaceStatus {
+            surface: PillSurface::Native,
+            reason: None,
+        },
+        Some(PillPhase::Unavailable(failure)) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some(failure.to_string()),
+        },
+        // Only reachable if the readiness thread itself is stuck, which the
+        // deadline in `wait_for_ready_with_timeout` cannot cover. The composer
+        // is the safe answer: it is the surface that always works.
+        Some(PillPhase::Starting) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("the native pill is still starting".to_string()),
+        },
+        None => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("this launch did not start a native pill".to_string()),
+        },
     }
 }
