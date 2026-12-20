@@ -15,7 +15,7 @@ import {
   chromeWash,
 } from "../../styles/palette";
 import { hairline, titleBarShadow } from "../../styles/shadows";
-import { isTauriRuntime } from "../../utils/env.utils";
+import { hasNativeWindow, isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
 import { LogoWithText } from "../common/LogoWithText";
 import { MorphNavIcon } from "../common/MorphNavIcon";
@@ -199,7 +199,7 @@ const useWindowMetrics = (platform: Platform) => {
   }, []);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!hasNativeWindow()) return;
     let canceled = false;
     const win = getCurrentWindow();
 
@@ -269,15 +269,16 @@ const useWindowMetrics = (platform: Platform) => {
     };
   }, [platform]);
 
-  // Browser preview (and any other non-Tauri host) has no native window to
-  // subscribe to: `getCurrentWindow().onResized` is unavailable, so the effect
-  // above exits immediately and `compact`/`hideWordmark` would otherwise stay
-  // at their roomy defaults forever. Measuring the bar's own rendered
-  // container instead keeps `apps/preview`'s demo states — and every other
-  // non-Tauri render of this component — exercising the same thresholds a
-  // real window resize would.
+  // A host without a window has nothing to subscribe to:
+  // `getCurrentWindow().onResized` is unavailable, so the effect above exits
+  // immediately and `compact`/`hideWordmark` would otherwise stay at their
+  // roomy defaults forever. The preview is such a host, because it installs the
+  // invoke seam over a fake internals object. Measuring the bar's own rendered
+  // container instead keeps `apps/preview`'s demo states, and every other
+  // render of this component without a window, exercising the same thresholds
+  // a real window resize would.
   useEffect(() => {
-    if (isTauriRuntime()) return;
+    if (hasNativeWindow()) return;
     const node = containerRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const applyWidth = (width: number) => {
@@ -292,8 +293,15 @@ const useWindowMetrics = (platform: Platform) => {
     const initialWidth = node.getBoundingClientRect().width;
     if (initialWidth > 0) applyWidth(initialWidth);
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
-      if (width !== undefined && width > 0) applyWidth(width);
+      const entry = entries[0];
+      if (!entry) return;
+      // `contentRect` excludes padding, and `compact` narrows the bar's own
+      // horizontal padding, so a content-box read flips the state back at the
+      // width band equal to that difference. The border box is the same in both
+      // states, and it matches the initial read above.
+      const width =
+        entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (width > 0) applyWidth(width);
     });
     observer.observe(node);
     return () => observer.disconnect();

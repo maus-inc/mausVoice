@@ -14,7 +14,7 @@ export const getPostProcessFeedbackToastAction = (
   action === "fix" ? "open_post_processing_settings" : "open_transcriptions";
 
 export type PostProcessFeedback = {
-  kind: "local-fallback" | "failed" | "unusable-response";
+  kind: "local-fallback" | "failed" | "unusable-response" | "unsupported-local";
   severity: "info" | "error";
   message: string;
   action?: PostProcessFeedbackAction;
@@ -25,7 +25,63 @@ export type PostProcessFeedbackMetadata = {
   postProcessFailed?: boolean | null;
   postProcessFallback?: boolean | null;
   postProcessError?: string | null;
+  postProcessUnsupportedLocal?: boolean | null;
+  postProcessUnsupportedLocalReason?: PostProcessUnsupportedReason | null;
 };
+
+import type { PostProcessUnsupportedReason } from "../types/transcription-metadata.types";
+
+export type { PostProcessUnsupportedReason };
+
+// One sentence per reason, shared by the History warning and the live toast so
+// the two surfaces cannot drift. Each stays a literal `defaultMessage` so the
+// extractor ships it.
+const UNSUPPORTED_REASON_MESSAGES: Record<
+  PostProcessUnsupportedReason,
+  MessageDescriptor
+> = {
+  language: defineMessage({
+    defaultMessage:
+      "Local styling supports English only, so this dictation was left unchanged.",
+  }),
+  style: defineMessage({
+    defaultMessage:
+      "This style needs a provider, so the transcript was left unchanged.",
+  }),
+  profile: defineMessage({
+    defaultMessage:
+      "This style is no longer available, so the transcript was left unchanged.",
+  }),
+  // A tone read that failed leaves the registry without the user's styles. The
+  // style may still exist, so the run must not claim it was deleted.
+  unavailable: defineMessage({
+    defaultMessage:
+      "This style could not be loaded, so the transcript was left unchanged.",
+  }),
+  error: defineMessage({
+    defaultMessage:
+      "Local styling failed, so the transcript was left unchanged.",
+  }),
+  empty: defineMessage({
+    defaultMessage:
+      "Local styling removed the whole transcript, so the original text was kept.",
+  }),
+};
+
+// A run recorded as unsupported without a reason is not proof that cleanup
+// removed every word, so it must not borrow the empty-cleanup sentence.
+const UNKNOWN_UNSUPPORTED_MESSAGE = defineMessage({
+  defaultMessage:
+    "Local styling could not be applied, so the transcript was left unchanged.",
+});
+
+/** The sentence that explains an unstyled local run, localized. */
+export const localUnsupportedMessage = (
+  reason: PostProcessUnsupportedReason | null | undefined,
+): string =>
+  getIntl().formatMessage(
+    reason ? UNSUPPORTED_REASON_MESSAGES[reason] : UNKNOWN_UNSUPPORTED_MESSAGE,
+  );
 
 const LOCAL_FALLBACK_MESSAGE = defineMessage({
   defaultMessage:
@@ -85,12 +141,23 @@ const UNUSABLE_IMPORT_MESSAGE = defineMessage({
   defaultMessage:
     "The original transcript was saved because the online styling reply was unusable.",
 });
-// The store rejected the import row while persistence was allowed, so unlike
-// the incognito case there is no session row holding the transcript either
-// and nothing can be promised, in this session or in History.
+// The import row was never stored, either because the store rejected it while
+// persistence was allowed or because the clear gate blocked its memory write.
+// Unlike the incognito case there is no session row holding the transcript, so
+// nothing can be promised in this session or in History.
 const STYLING_FAILED_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
     "Styling failed because {reason}. The transcript could not be saved in History.",
+});
+const UNSUPPORTED_IMPORT_UNSAVED_MESSAGE = defineMessage({
+  defaultMessage: "{reason} The transcript could not be saved in History.",
+});
+// The empty-cleanup sentence promises the original text was kept, which is
+// false when the store rejected the import: cleanup removed every word and
+// neither History nor the session holds a copy.
+const UNSUPPORTED_IMPORT_EMPTY_UNSAVED_MESSAGE = defineMessage({
+  defaultMessage:
+    "Local styling removed the whole transcript, and the store rejected the import, so no copy was kept.",
 });
 const UNUSABLE_IMPORT_UNSAVED_MESSAGE = defineMessage({
   defaultMessage:
@@ -275,7 +342,9 @@ const getLocalFallbackFeedback = (
 const isExceptionalPostProcess = (
   metadata: PostProcessFeedbackMetadata,
 ): boolean =>
-  Boolean(metadata.postProcessFailed) || Boolean(metadata.postProcessFallback);
+  Boolean(metadata.postProcessFailed) ||
+  Boolean(metadata.postProcessFallback) ||
+  Boolean(metadata.postProcessUnsupportedLocal);
 
 /**
  * Describe only exceptional post-processing outcomes. Expected local styling
@@ -292,6 +361,36 @@ export const getPostProcessFeedback = (
 
   if (metadata.postProcessFailed) {
     return getFailedFeedback(metadata, context, options);
+  }
+  if (metadata.postProcessUnsupportedLocal) {
+    // Nothing styled the run, so the person has to hear why. Before this the
+    // explanation lived only in the History row's warnings, and a dictation
+    // with persistence off reached the user as silent raw text. This outranks
+    // the retained provider error, because that error means the online request
+    // failed and no fallback ran: "your local style was applied instead" would
+    // be false for a run that delivered raw text.
+    const unsupported = localUnsupportedMessage(
+      metadata.postProcessUnsupportedLocalReason,
+    );
+    // An import the store rejected left no copy of the transcript anywhere, so
+    // "left unchanged" alone would imply the text is still reachable.
+    const importHasNoCopy =
+      context === "audio-import" &&
+      options.canRecoverFromHistory === false &&
+      options.hasSessionRow === false;
+    const unsavedImportMessage =
+      metadata.postProcessUnsupportedLocalReason === "empty"
+        ? getIntl().formatMessage(UNSUPPORTED_IMPORT_EMPTY_UNSAVED_MESSAGE)
+        : getIntl().formatMessage(UNSUPPORTED_IMPORT_UNSAVED_MESSAGE, {
+            reason: unsupported,
+          });
+    const message = importHasNoCopy ? unsavedImportMessage : unsupported;
+    return {
+      kind: "unsupported-local",
+      severity: "info",
+      message,
+      action: "fix",
+    };
   }
   if (metadata.postProcessError) {
     return getLocalFallbackFeedback(metadata, context, options);

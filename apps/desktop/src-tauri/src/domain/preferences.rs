@@ -16,6 +16,10 @@ pub struct UserPreferences {
     pub transcription_model_size: Option<String>,
     #[serde(default)]
     pub post_processing_mode: Option<String>,
+    /// JSON object of tone id -> local style profile overrides. NULL keeps the
+    /// built-in profile for every style.
+    #[serde(default)]
+    pub local_style_profiles: Option<String>,
     #[serde(default)]
     pub post_processing_api_key_id: Option<String>,
     #[serde(default)]
