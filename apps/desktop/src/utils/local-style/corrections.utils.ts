@@ -2686,13 +2686,11 @@ const questionOpenAfter = (
   let lastMark = -1;
   for (const match of chunk.matchAll(/[.!?。！？]|…{2}/gu)) {
     const index = match.index ?? 0;
-    if (
-      match[0].length > 1 ||
-      /[。！？]/u.test(match[0]) ||
-      endsSentenceAt(chunk, index, protectedSpans)
-    ) {
-      lastMark = index;
-    }
+    const fullWidth = match[0].length > 1 || /[。！？]/u.test(match[0]);
+    const ends = fullWidth
+      ? !isProtectedIndex(protectedSpans, index)
+      : endsSentenceAt(chunk, index, protectedSpans);
+    if (ends) lastMark = index;
   }
   if (lastMark === -1) return open || opensQuestionText(chunk);
   const tail = chunk.slice(lastMark + 1);
