@@ -485,13 +485,6 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
-/// The cursor the pill wants for a point given in client coordinates.
-///
-/// One rule, used by both the move handler and the set-cursor handler: an input
-/// field takes the beam, the body takes the four-way move cursor because it is
-/// the drag handle, a selector takes the hand, and everything else the arrow.
-/// except during a gesture, when the body is still what is being moved and the
-/// pointer routinely leaves it while the window follows.
 /// The cursor for a pointer that has been released, whatever `pointer_down` still says.
 ///
 /// `cursor_at` answers the held gesture first, and that is right while a button is down.
@@ -511,6 +504,13 @@ unsafe fn cursor_at_released(state: &PillState, client_x: f64, client_y: f64) ->
     cursor
 }
 
+/// The cursor the pill wants for a point given in client coordinates.
+///
+/// One rule, used by both the move handler and the set-cursor handler: an input
+/// field takes the beam, the body takes the four-way move cursor because it is
+/// the drag handle, a selector takes the hand, and everything else the arrow.
+/// While a gesture is held, the held drag cursor answers first, because the body is
+/// still what is being moved and the pointer routinely leaves it while the window follows.
 unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
     let (raw_x, raw_y) = state.hit_pointer_to_canvas(client_x, client_y);
     let (ox, oy) = state.hit_content_offset();
@@ -1597,8 +1597,10 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
 /// - the poll clock, which has to be made due again for the new place to be
 ///   measured before that half second is up.
 ///
-/// GTK does all three in its reset and macOS the first two; Windows did none, so
-/// a reset could hand the new position a contact measured somewhere else.
+/// GTK's `clear_stale_window_contact` clears the window reading and the poll clock
+/// when it re-homes the pill, and macOS clears the reading and the poll clock on its
+/// own stale-poll path. Windows cleared none of them, so a reset could hand the new
+/// position a contact measured somewhere else.
 fn forget_boundary(state: &PillState) {
     state
         .boundary_window
