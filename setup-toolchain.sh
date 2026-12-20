@@ -353,7 +353,14 @@ if [ -d "$SV/runtime-libs" ]; then
   _repair_soname_links "$SV/runtime-libs"
   for d in lib usr/lib; do
     [ -d "$SV/runtime-libs/$d" ] || continue
-    cp -an "$SV/runtime-libs/$d/." "/tmp/sysroot/$d/" 2>/dev/null || true
+    # Overwrite rather than skip. The copy runs on every invocation, so a
+    # refreshed payload has to replace the files the previous one left in the
+    # sysroot, and a copy that cannot write has to stop the run instead of
+    # leaving a half refreshed tree behind.
+    cp -a "$SV/runtime-libs/$d/." "/tmp/sysroot/$d/" || {
+      _fail "could not copy runtime-libs/$d into the sysroot"
+      return 1 2>/dev/null || exit 1
+    }
   done
 fi
 
