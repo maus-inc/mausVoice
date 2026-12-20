@@ -3313,11 +3313,11 @@ pub fn advance_ring(anim: &mut RingAnim, tick: RingTick, hold_delay: f64) {
 mod tests {
     use super::*;
 
-    /// A host whose every motion term is switched independently, so a gate that reads
-    /// one of them can be told apart from a gate that reads another.
     /// Flips one term of a [`MotionHost`], so each case below is one line.
     type MotionSetter = fn(&mut MotionHost);
 
+    /// A host whose every motion term is switched independently, so a gate that reads
+    /// one of them can be told apart from a gate that reads another.
     #[derive(Default)]
     struct MotionHost {
         phase_busy: bool,
