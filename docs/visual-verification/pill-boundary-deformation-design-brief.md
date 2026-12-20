@@ -1,5 +1,11 @@
 # Design brief: the pill boundary deformation control
 
+Status: this brief was written before the code changes. The section "What is wrong
+today" records the page as it was measured then. The label has since changed to
+"Give way at window edges" (`apps/desktop/src/i18n/locales/en.json`), which is not the
+wording instruction 1 recommends. Instructions 1 to 7 are not verified as complete
+here. Each needs its own screenshot or check before the PR can claim it.
+
 Instructions for reworking every UI surface this PR touches. Written before the
 code changes. Each instruction names the rule it satisfies so a reviewer can
 check the work against the suite rather than against taste.
