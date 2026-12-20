@@ -106,6 +106,7 @@ The request authorizes work within its stated scope. Assess risk, plan, research
 ### Repository evidence
 
 Read the current source, callers, tests and analogous implementations before making a repository claim. Prior conversations, summaries and remembered paths are leads, not evidence. Cite exact `path:line` references and recheck them after edits. If inspection or verification is unavailable, say what is unknown. Never invent file contents, locations or results.
+
 - A line number you have not looked up in this session is not evidence. Do not derive one by adding an offset to a number from a document, a review comment, an earlier `grep`, or your own count of a block. Look the anchor text up instead, or cite the symbol and the file without a line. A citation that moved reads as verified and is not, which is worse than no citation.
 
 ### Delegation
@@ -565,7 +566,7 @@ Every new control needs a visible focus state, an `aria-label` when it is icon o
 
 UI, UX, motion, typography, copy and visual-design work loads the design set before it touches code, every time. The order is `apps/desktop/DESIGN.md`, then `apps/desktop/docs/design-system-baseline.md`, then the skills routed in `engineering/design-skills.md`. Motion work also reads `engineering/motion-design.md` before editing. The component spec in `apps/preview/specs/` is the fourth input when one covers the surface.
 
-Design recon is mandatory for every change that touches product UI, including a one-line style edit. `## UI design recon (mandatory)` below is the procedure, and listing the references in the PR description is part of it.
+Design recon is mandatory for every change that touches product UI, including a one-line style edit. Read the owning surface's design file and baseline before the first edit. Load the skills the routing table names for the surface. Gather current references from comparable shipped products, and weigh each radius, density, state and label against them and against the committed design docs. The committed design wins over habit. List the references in the PR description.
 
 Deliver UI work through the antislop Delivery Gate in `engineering/design-skills.md`. A FAIL on any item means the work is not shippable.
 
@@ -763,7 +764,6 @@ The two hard constraints, `## Proactive problem solving, hard constraint` and `#
 
 Rule. Do not compress a standing rule into a pointer. Earlier versions of this file did that, and the result was agents that knew a rule existed and not what it said. Compress only measured facts, long evidence and worked examples, and move those to `engineering/` or `docs/decisions/`. Keep this file under 800 lines. If an addition would push it past that, replace a weaker rule rather than appending, and say which rule you replaced.
 
-The last addition replaced the recon paragraph under `## Design work`, which repeated step 1 and step 4 of `## UI design recon (mandatory)` in less detail. That section keeps the procedure, and the paragraph now points at it.
 
 ## What was pruned and why
 
