@@ -74,6 +74,25 @@ export type ListTranscriptionsParams = {
   offset?: number;
 };
 
+/**
+ * What the History retention pass did to the persisted rows.
+ *
+ * The two lists are not interchangeable. An evicted id no longer has a row, so
+ * the caller drops the record and everything that referenced it. A cleared
+ * audio id still has its transcript and only lost its snapshot, so the row
+ * stays and only its cached clip goes.
+ */
+export type TranscriptionRetentionReport = {
+  evictedIds: string[];
+  clearedAudioIds: string[];
+};
+
+/** The stored row plus the ids retention evicted in the same transaction. */
+export type TranscriptionCreateResult = {
+  transcription: Transcription;
+  evictedIds: string[];
+};
+
 export const toLocalTranscription = (
   transcription: Transcription,
 ): LocalTranscription => ({
@@ -164,7 +183,8 @@ export abstract class BaseTranscriptionRepo extends BaseRepo {
   abstract createTranscription(
     transcription: Transcription,
     lease?: LocalDataWriteLease,
-  ): Promise<Transcription>;
+    protectedIds?: readonly string[],
+  ): Promise<TranscriptionCreateResult>;
   abstract listTranscriptions(
     params?: ListTranscriptionsParams,
   ): Promise<Transcription[]>;
@@ -186,25 +206,33 @@ export abstract class BaseTranscriptionRepo extends BaseRepo {
     lease?: LocalDataWriteLease,
   ): Promise<TranscriptionAudioData>;
   abstract importAudioFile(): Promise<ImportedTranscriptionAudioData | null>;
-  abstract purgeStaleAudio(lease?: LocalDataWriteLease): Promise<string[]>;
+  abstract purgeStaleAudio(
+    lease?: LocalDataWriteLease,
+    protectedIds?: readonly string[],
+  ): Promise<TranscriptionRetentionReport>;
 }
 
 export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
   createTranscription(
     transcription: Transcription,
     lease?: LocalDataWriteLease,
-  ): Promise<Transcription> {
+    protectedIds: readonly string[] = [],
+  ): Promise<TranscriptionCreateResult> {
     return withLocalDataWrite(
       () =>
         trackTranscriptionCreation(async () => {
-          const stored = await invoke<LocalTranscription>(
-            "transcription_create",
-            {
-              transcription: toLocalTranscription(transcription),
-            },
-          );
+          const result = await invoke<{
+            transcription: LocalTranscription;
+            evictedIds: string[];
+          }>("transcription_create", {
+            transcription: toLocalTranscription(transcription),
+            protectedIds: [...protectedIds],
+          });
           transcriptionAudioCache.invalidate(transcription.id);
-          return fromLocalTranscription(stored);
+          return {
+            transcription: fromLocalTranscription(result.transcription),
+            evictedIds: result.evictedIds ?? [],
+          };
         }),
       lease,
     );
@@ -295,14 +323,21 @@ export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
     };
   }
 
-  purgeStaleAudio(lease?: LocalDataWriteLease): Promise<string[]> {
+  purgeStaleAudio(
+    lease?: LocalDataWriteLease,
+    protectedIds: readonly string[] = [],
+  ): Promise<TranscriptionRetentionReport> {
     return withLocalDataWrite(async () => {
-      const purged = await invoke<string[] | undefined>(
+      const report = await invoke<Partial<TranscriptionRetentionReport>>(
         "purge_stale_transcription_audio",
+        { protectedIds: [...protectedIds] },
       );
-      const ids = Array.isArray(purged) ? purged : [];
-      for (const id of ids) transcriptionAudioCache.invalidate(id);
-      return ids;
+      const evictedIds = report?.evictedIds ?? [];
+      const clearedAudioIds = report?.clearedAudioIds ?? [];
+      for (const id of [...evictedIds, ...clearedAudioIds]) {
+        transcriptionAudioCache.invalidate(id);
+      }
+      return { evictedIds, clearedAudioIds };
     }, lease);
   }
 }

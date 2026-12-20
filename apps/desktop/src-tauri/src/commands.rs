@@ -856,7 +856,6 @@ pub struct UserPreferencesCompareSetExpansionFlagsArgs {
     pub flags: String,
 }
 
-const MAX_RETAINED_TRANSCRIPTION_AUDIO: usize = 20;
 const MAX_AUDIO_IMPORT_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_AUDIO_IMPORT_DURATION_SECONDS: u64 = 5 * 60;
 const MAX_AUDIO_IMPORT_OUTPUT_SAMPLES: usize = 16_000 * MAX_AUDIO_IMPORT_DURATION_SECONDS as usize;
@@ -881,6 +880,28 @@ pub struct TranscriptionAudioData {
 pub struct TranscriptionAudioSamplesData {
     pub samples: Vec<f32>,
     pub sample_rate: u32,
+}
+
+/// What the History retention pass did to the persisted rows.
+///
+/// The two lists are not interchangeable. An evicted id no longer has a row, so
+/// the renderer drops the record and everything that referenced it. A cleared
+/// audio id still has its transcript and only lost its snapshot, so the row
+/// stays and only its cached audio goes.
+#[derive(Debug, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionRetentionReport {
+    pub evicted_ids: Vec<String>,
+    pub cleared_audio_ids: Vec<String>,
+}
+
+/// The stored row plus the ids retention evicted in the same transaction, so a
+/// mounted History list can reconcile without waiting for a reload.
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionCreateResult {
+    pub transcription: crate::domain::Transcription,
+    pub evicted_ids: Vec<String>,
 }
 
 const MAX_PRIVATE_HTTP_REQUEST_BYTES: usize = 128 * 1024 * 1024;
@@ -2257,21 +2278,16 @@ fn delete_audio_entries_in_dir(
 /// Ids in the slice it is given whose row claims a snapshot that is already gone.
 ///
 /// The slice is the caller's to choose, and the only caller passes the rows
-/// *inside* the retention cap — which is the whole point, because those are the
-/// rows nothing else reaches. A row past the cap is re-selected by the next sweep,
-/// where the `NotFound` arm of `delete_audio_entries_in_dir` clears it; but the
-/// sweep skips the newest `MAX_RETAINED_TRANSCRIPTION_AUDIO` marked rows, so a
-/// stranded row that later moves back inside the window — which happens as soon as
-/// the user deletes newer transcriptions — is never selected again and stays
-/// unexportable for good. That is the case this pass exists for, and the cap
-/// bounds the size of the result rather than its reach.
+/// retention keeps. That is the whole point: a row past the window is deleted
+/// with its snapshot, so the retained rows are the only ones whose marker can
+/// still be stranded, and they are also the ones nothing else reaches. The
+/// window bounds the size of the result rather than its reach.
 ///
-/// `purge_stale_transcription_audio` releases a row's marker before it deletes the
-/// file, so that ordering cannot strand one. Anything else can: an older build's
+/// A row is stranded when its marker survived its snapshot: an older build's
 /// file-then-marker order, a path outside this sweep, a process killed mid-gap.
 /// `export_transcription` hard-fails on that state (a non-empty marker with an
-/// unreadable snapshot is an error, not an absent feature), so such a row cannot be
-/// exported at all while the transcript stays readable in the app.
+/// unreadable snapshot is an error, not an absent feature), so such a row cannot
+/// be exported at all while the transcript stays readable in the app.
 ///
 /// Only `NotFound` counts as absent. Any other error (permissions, a transient
 /// I/O failure, the Windows sharing violation while the file is open for
@@ -2315,21 +2331,14 @@ async fn delete_audio_entries(
     .map_err(|err| err.to_string())?
 }
 
-/// Maximum number of sweeps that will retry one stranded snapshot before its
-/// record is dropped.
+/// How many queued snapshot deletions one sweep attempts.
 ///
-/// Bounded because a record that can never succeed — a name permanently held by
-/// something other than a player — would otherwise be retried on every dictation
-/// forever, which is the same "never stops" shape as the unrepaired row this
-/// replaces. Eight sweeps is far more than the transient case needs: the Windows
-/// sharing violation that causes this resolves when playback stops, which is
-/// seconds, not dictations.
-///
-/// Giving up is logged at error level and the bytes are not hidden by it: a full
-/// local data wipe still sweeps the whole managed directory, so the file is
-/// removed there. What is lost is the automatic retry, deliberately, so the retry
-/// itself cannot become permanent.
-const MAX_PENDING_AUDIO_DELETION_ATTEMPTS: i64 = 8;
+/// The queue is never trimmed: a record whose file cannot be removed keeps its
+/// row so a later sweep can still find the file. What has to stay bounded is the
+/// work each sweep does, or a permanently locked file would make every dictation
+/// probe a growing list. Ordering by `attempts` means the least recently tried
+/// records go first, so every record is reached in turn.
+const PENDING_AUDIO_DELETION_SWEEP_BATCH: i64 = 32;
 
 /// Delete a transcription's row and record every snapshot that outlived it, in one
 /// transaction.
@@ -2782,14 +2791,16 @@ async fn create_transcription_with_reservations(
     pool: sqlx::SqlitePool,
     transcription: &crate::domain::Transcription,
     reservations: &mut AudioSnapshotReservations,
-) -> Result<crate::domain::Transcription, String> {
+    protected_ids: &[String],
+) -> Result<crate::db::transcription_queries::InsertedTranscription, String> {
     if reservations.is_cancelled(&transcription.id) {
         return Err(TRANSCRIPTION_CLEARED_DURING_SAVE.to_string());
     }
 
-    let result = crate::db::transcription_queries::insert_transcription(pool, transcription)
-        .await
-        .map_err(|err| err.to_string());
+    let result =
+        crate::db::transcription_queries::insert_transcription(pool, transcription, protected_ids)
+            .await
+            .map_err(|err| err.to_string());
     reservations.pending.remove(&transcription.id);
     result
 }
@@ -2798,8 +2809,9 @@ async fn create_transcription_with_reservations(
 #[specta::specta]
 pub async fn transcription_create(
     transcription: crate::domain::Transcription,
+    protected_ids: Option<Vec<String>>,
     database: State<'_, crate::state::OptionKeyDatabase>,
-) -> Result<crate::domain::Transcription, String> {
+) -> Result<TranscriptionCreateResult, String> {
     let write_generation = crate::db::local_data_write_gate::current_write_generation()
         .ok_or_else(|| "Local data is being cleared".to_string())?;
     let mut reservations = AUDIO_SNAPSHOT_RESERVATIONS.lock().await;
@@ -2808,7 +2820,19 @@ pub async fn transcription_create(
             .await
             .map_err(|err| err.to_string())?;
     let pool = database.pool();
-    create_transcription_with_reservations(pool, &transcription, &mut reservations).await
+    // The row being saved is always inside its own retention pass. Without
+    // this, a record whose timestamp is older than the window (a clock that
+    // moved backwards, a migrated row) would be deleted by the very insert
+    // that created it, and the renderer would show a row that never existed.
+    let mut protected = protected_ids.unwrap_or_default();
+    protected.push(transcription.id.clone());
+    let inserted =
+        create_transcription_with_reservations(pool, &transcription, &mut reservations, &protected)
+            .await?;
+    Ok(TranscriptionCreateResult {
+        transcription: inserted.transcription,
+        evicted_ids: inserted.evicted_ids,
+    })
 }
 
 #[tauri::command]
@@ -2818,7 +2842,13 @@ pub async fn transcription_list(
     offset: Option<u32>,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<Vec<crate::domain::Transcription>, String> {
-    let limit = limit.unwrap_or(20);
+    // Defaults to the retention window, so the page size cannot ask for more
+    // rows than retention keeps and a History load never renders a count above
+    // the stored limit.
+    let limit = limit.unwrap_or(
+        u32::try_from(crate::db::transcription_queries::MAX_RETAINED_TRANSCRIPTIONS)
+            .unwrap_or(u32::MAX),
+    );
     let offset = offset.unwrap_or(0);
 
     crate::db::transcription_queries::fetch_transcriptions(database.pool(), limit, offset)
@@ -5426,45 +5456,11 @@ pub async fn storage_get_download_url(app: AppHandle, path: String) -> Result<St
 #[specta::specta]
 pub async fn purge_stale_transcription_audio(
     app: AppHandle,
+    protected_ids: Option<Vec<String>>,
     database: State<'_, crate::state::OptionKeyDatabase>,
-) -> Result<Vec<String>, String> {
+) -> Result<TranscriptionRetentionReport, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
     let pool = database.pool();
-
-    let rows = sqlx::query(
-        "SELECT id, audio_path
-         FROM transcriptions
-         WHERE audio_path IS NOT NULL
-         ORDER BY timestamp DESC",
-    )
-    .fetch_all(&pool)
-    .await
-    .map_err(|err| err.to_string())?;
-
-    // `timestamp DESC` puts the newest first, which is the order the retention
-    // cap is defined against.
-    let marked: Vec<(String, bool)> = rows
-        .into_iter()
-        .map(|row| {
-            let audio_path = row.get::<String, _>("audio_path");
-            (
-                row.get::<String, _>("id"),
-                audio_path_has_file_path(Some(&audio_path)),
-            )
-        })
-        .collect();
-
-    // Snapshots stranded by a row deletion are not in `marked` — their row is
-    // gone, so this query can never return them — and they must still be retried,
-    // so the early return has to consider the queue as well.
-    let pending_deletions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pending_audio_deletions")
-        .fetch_one(&pool)
-        .await
-        .map_err(|err| err.to_string())?;
-
-    if marked.is_empty() && pending_deletions == 0 {
-        return Ok(Vec::new());
-    }
 
     let audio_dir = tauri::async_runtime::spawn_blocking(move || {
         crate::system::audio_store::open_managed_audio_dir(&app)
@@ -5473,34 +5469,176 @@ pub async fn purge_stale_transcription_audio(
     .await
     .map_err(|err| err.to_string())??;
 
-    // The retry first: it is the only path that can remove bytes the retention
-    // pass will not look at. It lives inside `purge_transcription_audio_in_dir`
-    // so that this function really is the whole sweep over an open directory and
-    // pool, which is what its own doc claims — and so the decision to keep going
-    // after a drain failure is reachable from a test, which it was not while the
-    // drain sat here in the command that needs an `AppHandle`.
-    purge_transcription_audio_in_dir(&pool, &audio_dir, marked).await
+    purge_transcription_audio_in_dir(&pool, &audio_dir, &protected_ids.unwrap_or_default()).await
 }
 
-/// The whole retention sweep, over an already-open directory and pool.
+/// Delete the rows the retention window pushed out, and record each one's
+/// snapshot for deletion, in one transaction.
 ///
-/// Split out from the command so it is reachable without an `AppHandle`: the
-/// decision that matters — which rows may have their metadata cleared — is the
-/// part worth testing, and it is pure bookkeeping plus two filesystem probes.
+/// Separate from the sweep because it is the half that must happen even when the
+/// managed audio directory cannot be opened. The row limit is a database
+/// invariant, and a filesystem problem must not be able to hold the table above
+/// it. The queue entries it writes are what a later sweep drains.
+async fn evict_transcriptions_beyond_retention(
+    pool: &sqlx::SqlitePool,
+    protected_ids: &[String],
+) -> Result<Vec<String>, String> {
+    // Ordered with the usage meter and the backfill's read-and-insert window, so
+    // a deletion cannot land between a backfill's read and its event insert.
+    let _activity_write_guard = crate::db::daily_activity_queries::lock_activity_writes().await;
+    let mut transaction = pool.begin().await.map_err(|err| err.to_string())?;
+    let evicted = crate::db::transcription_queries::enforce_transcription_retention(
+        &mut transaction,
+        protected_ids,
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    transaction.commit().await.map_err(|err| err.to_string())?;
+    Ok(evicted)
+}
+
+/// Enforce the History limit and clean up managed audio, over an already-open
+/// directory and pool.
 ///
-/// Three things happen, in this order:
-/// 1. Rows past the retention cap release their audio marker and queue the id, in
-///    one transaction, *before* any file is touched. A snapshot that could not be
-///    deleted does not keep its marker; it is retried from the queue instead,
-///    which is what makes the file-then-marker interruption impossible.
-/// 2. Rows past the cap have their snapshots deleted, and rows whose snapshot is
-///    *already* gone are repaired, at any position.
-/// 3. The repair pass's rows have their audio metadata cleared, in one
-///    transaction.
+/// Split out from the command so it is reachable without an `AppHandle`, which
+/// is what lets the startup path run the same sweep and the tests drive it
+/// directly.
 ///
-/// Steps 1 and 2 are not atomic across the filesystem boundary, which is the whole
-/// reason step 1 records the intent first and step 2 exists to catch what earlier
-/// builds — and any other path — can still leave behind.
+/// Four things happen, in this order:
+/// 1. Queued snapshots whose row is already gone are retried. This goes first
+///    because it is the only path that can remove bytes no row points at.
+/// 2. Rows past the retention window are deleted and their snapshots queued, in
+///    one transaction, before any file is touched. A snapshot that cannot be
+///    removed keeps its queue entry and is retried, which is what makes an
+///    interruption between the row and the file recoverable.
+/// 3. Those evicted snapshots are deleted, and the queue is settled from the
+///    outcome: gone means the entry goes, still there means one attempt is spent.
+/// 4. Rows still inside the window whose snapshot is already absent have their
+///    audio metadata cleared, so a stranded row is exportable again.
+///
+/// Step 2 and step 3 are not atomic across the filesystem boundary, which is
+/// why step 2 records the intent first and step 4 exists to catch what earlier
+/// builds and any other path left behind.
+async fn purge_transcription_audio_in_dir(
+    pool: &sqlx::SqlitePool,
+    audio_dir: &Dir,
+    protected_ids: &[String],
+) -> Result<TranscriptionRetentionReport, String> {
+    // Its error is logged rather than propagated: the drain and the retention
+    // pass write independently, so a transient `SQLITE_BUSY` in one must not
+    // cancel the other. A queued id stays queued, so the next sweep retries it.
+    if let Err(err) = drain_pending_audio_deletions(pool, audio_dir).await {
+        log::error!("Failed to drain pending audio deletions; retention sweep continues: {err}");
+    }
+
+    let evicted_ids = evict_transcriptions_beyond_retention(pool, protected_ids).await?;
+
+    // Everything still in the table is inside the window now, so this is a
+    // bounded read. Only rows with a non-null marker can be stranded, and the
+    // repair pass skips the empty ones.
+    let retained_markers: Vec<(String, bool)> = sqlx::query(
+        "SELECT id, audio_path
+         FROM transcriptions
+         WHERE audio_path IS NOT NULL
+         ORDER BY timestamp DESC, id DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|err| err.to_string())?
+    .into_iter()
+    .map(|row| {
+        let audio_path: String = row.get("audio_path");
+        (
+            row.get::<String, _>("id"),
+            audio_path_has_file_path(Some(&audio_path)),
+        )
+    })
+    .collect();
+
+    // The repair pass has to see the deletions made here, so both filesystem
+    // steps share one `spawn_blocking`: `remove_file` and `open` are blocking,
+    // and this runs on a Tauri async worker.
+    let audio_dir = audio_dir
+        .try_clone()
+        .map_err(|err| format!("Unable to clone the managed audio directory: {err}"))?;
+    // Every evicted row is probed by id: the filename is derived from the id, so
+    // a row whose marker was empty and never had a file resolves to `NotFound`
+    // and settles as cleared.
+    let evicted_entries: Vec<(String, bool)> =
+        evicted_ids.iter().map(|id| (id.clone(), true)).collect();
+    let (outcome, repairs) = tauri::async_runtime::spawn_blocking(move || {
+        record_sweep_fs_thread();
+        let outcome = delete_audio_entries_in_dir(&audio_dir, evicted_entries);
+        let repairs = absent_snapshots_within_retention(&audio_dir, retained_markers);
+        (outcome, repairs)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+
+    // The rows are already gone and the files are already deleted, so neither
+    // of these may swallow the report: the renderer has to learn which ids left
+    // even when the bookkeeping that follows the filesystem fails. An unsettled
+    // queue entry keeps its row, and a row whose marker was not cleared keeps
+    // `audio_path`, so both are retried by the next sweep.
+    if let Err(err) =
+        settle_pending_audio_deletions(pool, &outcome.cleared, &outcome.retained).await
+    {
+        log::error!("Failed to settle pending audio deletions; the next sweep retries them: {err}");
+    }
+
+    let mut cleared_audio_ids = Vec::new();
+    if !repairs.is_empty() {
+        match clear_audio_metadata_for_deleted_files(pool, &repairs).await {
+            Ok(()) => cleared_audio_ids = repairs,
+            Err(err) => log::error!(
+                "Failed to clear the audio marker of {} repaired rows; the next sweep retries them: {err}",
+                repairs.len()
+            ),
+        }
+    }
+
+    Ok(TranscriptionRetentionReport {
+        evicted_ids,
+        cleared_audio_ids,
+    })
+}
+
+/// Enforce the History limit once at launch, before the renderer can read it.
+///
+/// An installation upgraded from a build without a hard limit can already hold
+/// more rows than the limit allows, and that cleanup must not wait for the next
+/// dictation. This is also where audio deletions an earlier run queued but never
+/// finished are retried, which is the "restart and it recovers" half of the
+/// filesystem contract.
+///
+/// A managed audio directory that cannot be opened does not stop the row limit.
+/// Deleting the rows is the database invariant, and the queue entries that
+/// accompany them are durable, so the database half runs on its own and the
+/// files stay reachable for the first sweep that can open the directory.
+pub async fn run_startup_transcription_retention(
+    app: AppHandle,
+    pool: sqlx::SqlitePool,
+) -> Result<TranscriptionRetentionReport, String> {
+    let audio_dir = tauri::async_runtime::spawn_blocking(move || {
+        crate::system::audio_store::open_managed_audio_dir(&app)
+            .map_err(|err| format!("Unable to open the managed audio directory: {err}"))
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+
+    match audio_dir {
+        Ok(audio_dir) => purge_transcription_audio_in_dir(&pool, &audio_dir, &[]).await,
+        Err(err) => {
+            log::error!("{err}; enforcing the History row limit without audio cleanup");
+            let evicted_ids = evict_transcriptions_beyond_retention(&pool, &[]).await?;
+            Ok(TranscriptionRetentionReport {
+                evicted_ids,
+                cleared_audio_ids: Vec::new(),
+            })
+        }
+    }
+}
+
 /// Observation point for the thread the sweep's filesystem work runs on.
 ///
 /// The sweep records its own worker thread here so the test claiming the work
@@ -5526,91 +5664,6 @@ fn record_sweep_fs_thread() {
             let _ = sender.send(std::thread::current().id());
         }
     }
-}
-
-async fn purge_transcription_audio_in_dir(
-    pool: &sqlx::SqlitePool,
-    audio_dir: &Dir,
-    marked: Vec<(String, bool)>,
-) -> Result<Vec<String>, String> {
-    // The retry queue goes first: it is the only path that can remove bytes the
-    // retention pass below will not look at. Its error is logged rather than
-    // propagated, because the two halves are independent — the drain writes per
-    // queued id and the retention pass writes per marked id, so a transient
-    // `SQLITE_BUSY` in one must not cancel the other. Before this the drain sat in
-    // the command above with a `?`, which meant one busy write transaction could
-    // skip the whole retention purge for that round and left nothing recording
-    // that it had been skipped. Nothing records it now either, and that is the
-    // property to rely on: a queued id stays queued, so the next sweep retries it.
-    //
-    // What the drain may remove is bounded by something narrower than "the row is
-    // gone": `release_stale_audio_markers_and_queue` also queues retention-capped
-    // ids whose rows still exist, with their markers already NULLed. Those rows are
-    // past the cap either way, so removing their bytes changes nothing a user can
-    // observe — but the drain only ever removes bytes that no row is claiming,
-    // which is the invariant actually worth stating.
-    if let Err(err) = drain_pending_audio_deletions(pool, audio_dir).await {
-        log::error!("Failed to drain pending audio deletions; retention sweep continues: {err}");
-    }
-
-    let mut split = marked.into_iter();
-    let retained: Vec<(String, bool)> = split
-        .by_ref()
-        .take(MAX_RETAINED_TRANSCRIPTION_AUDIO)
-        .collect();
-    let stale_entries: Vec<(String, bool)> = split.collect();
-
-    // Marker first, files second, and the intent recorded in the same
-    // transaction as the marker. The two cannot be made atomic across the
-    // filesystem boundary, so the ordering decides which interrupted state is
-    // possible:
-    //
-    // Deleting the file first and clearing the marker afterwards leaves a row
-    // claiming audio that is gone — the state `export_transcription` treats as an
-    // error and refuses, so one interrupted sweep leaves those rows
-    // unexportable. Clearing first leaves the opposite state, a file whose row no
-    // longer claims it, and that one is recoverable: the id is in
-    // `pending_audio_deletions`, which is exactly the queue
-    // `transcription_delete` uses, and the drain retries it on the next sweep.
-    //
-    // Only rows with a real file path are queued. The empty marker never had a
-    // file, so there is nothing to retry and the historical behaviour (clear the
-    // metadata, touch nothing) still applies to it below.
-    let releasing: Vec<String> = stale_entries
-        .iter()
-        .filter(|(_, has_file_path)| *has_file_path)
-        .map(|(id, _)| id.clone())
-        .collect();
-    release_stale_audio_markers_and_queue(pool, &releasing).await?;
-
-    // Both steps are blocking filesystem work — `remove_file` and `open` — and
-    // this function runs on a Tauri async worker. `delete_audio_entries` sets
-    // the offload convention for exactly this work and is still what
-    // `transcription_delete` uses, so the sweep follows it: one `spawn_blocking`
-    // for the pair, because they share the held directory and the repair pass
-    // has to see the deletions the first one made.
-    let audio_dir = audio_dir
-        .try_clone()
-        .map_err(|err| format!("Unable to clone the managed audio directory: {err}"))?;
-    let (outcome, repairs) = tauri::async_runtime::spawn_blocking(move || {
-        record_sweep_fs_thread();
-        let outcome = delete_audio_entries_in_dir(&audio_dir, stale_entries);
-        let repairs = absent_snapshots_within_retention(&audio_dir, retained);
-        (outcome, repairs)
-    })
-    .await
-    .map_err(|err| err.to_string())?;
-
-    settle_pending_audio_deletions(pool, &outcome.cleared, &outcome.retained).await?;
-
-    let mut cleared = outcome.cleared;
-    cleared.extend(repairs);
-    if cleared.is_empty() {
-        return Ok(cleared);
-    }
-
-    clear_audio_metadata_for_deleted_files(pool, &cleared).await?;
-    Ok(cleared)
 }
 
 /// NULL the audio columns of the rows whose snapshot is confirmed gone.
@@ -5665,28 +5718,30 @@ async fn clear_audio_metadata(
 /// Retry the snapshot deletions that a row deletion could not finish.
 ///
 /// `transcription_delete` removes the row whether or not its `.wav` could be
-/// removed, and once the row is gone nothing else can find what is left: this
-/// sweep's own query is `WHERE audio_path IS NOT NULL`, which a deleted row can
-/// never satisfy, and `sweep_orphaned_wavs` runs only on a full local wipe. So the
-/// ids `delete_transcription_recording_stranded_audio` recorded are drained here,
-/// on the sweep the frontend already runs after every dictation.
+/// removed, and once the row is gone nothing else can find what is left: the
+/// sweep's own repair query is `WHERE audio_path IS NOT NULL`, which a deleted
+/// row can never satisfy, and `sweep_orphaned_wavs` runs only on a full local
+/// wipe. So the ids `delete_transcription_recording_stranded_audio` recorded are
+/// drained here, on the sweep the frontend already runs after every dictation.
 ///
-/// Bounded in both directions, because a retry that is itself unbounded is the
-/// same defect wearing a different hat. One attempt per record per sweep, so a
-/// transient holder — a playing transcript on Windows — is gone on the next
-/// dictation; the primary key means a failure that repeats adds no row; and
-/// `MAX_PENDING_AUDIO_DELETION_ATTEMPTS` stops retrying a record that can never
-/// succeed, which is logged rather than left silent.
+/// A record is never discarded for failing. Dropping it after a fixed number of
+/// attempts deleted the only reference to a file that was still on disk, which
+/// is the permanent orphan this queue exists to prevent. What is bounded instead
+/// is the work one sweep does: at most
+/// [`PENDING_AUDIO_DELETION_SWEEP_BATCH`] records are tried, oldest attempt
+/// count first, so every record is reached and a permanent failure cannot make
+/// each dictation progressively slower.
 ///
-/// A record whose file is already absent is dropped from the table rather than
-/// counted as a failure: there is nothing left to remove, and the same `NotFound`
-/// rule `delete_audio_entries_in_dir` uses applies for the same reason.
+/// A record whose file is already absent is dropped rather than counted as a
+/// failure: there is nothing left to remove, and the same `NotFound` rule
+/// `delete_audio_entries_in_dir` uses applies for the same reason.
 async fn drain_pending_audio_deletions(
     pool: &sqlx::SqlitePool,
     audio_dir: &Dir,
 ) -> Result<(), String> {
     let pending: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM pending_audio_deletions ORDER BY id")
+        sqlx::query_scalar("SELECT id FROM pending_audio_deletions ORDER BY attempts, id LIMIT ?1")
+            .bind(PENDING_AUDIO_DELETION_SWEEP_BATCH)
             .fetch_all(pool)
             .await
             .map_err(|err| err.to_string())?;
@@ -5721,49 +5776,17 @@ async fn drain_pending_audio_deletions(
     settle_pending_audio_deletions(pool, &removed, &retained).await
 }
 
-/// Stop a row claiming a snapshot the retention sweep is about to delete, and
-/// record the id so the deletion can be retried if it does not happen.
-///
-/// One transaction, because the two facts are only consistent together: a queue
-/// entry whose row still claims the file would have the sweep delete a snapshot a
-/// live transcript is using, and a released marker with no queue entry is a file
-/// nothing can find — the same pairing
-/// `delete_transcription_recording_stranded_audio` keeps for a row the *user*
-/// deleted.
-///
-/// `INSERT OR IGNORE` for the reason it is used there: the key is what bounds the
-/// table, and an id already queued from an earlier attempt must keep the count it
-/// has spent.
-async fn release_stale_audio_markers_and_queue(
-    pool: &sqlx::SqlitePool,
-    ids: &[String],
-) -> Result<(), String> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = pool.begin().await.map_err(|err| err.to_string())?;
-    clear_audio_metadata(&mut transaction, ids).await?;
-    for id in ids {
-        sqlx::query("INSERT OR IGNORE INTO pending_audio_deletions (id) VALUES (?1)")
-            .bind(id)
-            .execute(&mut *transaction)
-            .await
-            .map_err(|err| err.to_string())?;
-    }
-    transaction.commit().await.map_err(|err| err.to_string())
-}
-
 /// Apply one round of outcomes to the deletion queue.
 ///
 /// A file that is gone — deleted, or already absent — loses its record: there is
 /// nothing left to retry, and keeping it would make every later sweep re-probe a
-/// file that cannot exist. A file that is still there keeps its record and spends
-/// an attempt, and a record that has spent `MAX_PENDING_AUDIO_DELETION_ATTEMPTS`
-/// of them is dropped with a log line, so a snapshot nothing can ever remove is
-/// not re-probed on every dictation forever.
+/// file that cannot exist. A file that is still there keeps its record and
+/// spends an attempt, which is what orders the next sweep's batch: the records
+/// tried least recently go first, so one undeletable file cannot starve the
+/// rest.
 ///
-/// The counts are read here rather than passed in, so the cap is enforced in one
-/// place for both callers: the drain's retries and the retention sweep's own
+/// The counts are read here rather than passed in, so the accounting lives in
+/// one place for both callers: the drain's retries and the retention sweep's own
 /// deletions.
 async fn settle_pending_audio_deletions(
     pool: &sqlx::SqlitePool,
@@ -5789,28 +5812,15 @@ async fn settle_pending_audio_deletions(
                 .await
                 .map_err(|err| err.to_string())?;
         // No record means another path already resolved this id; there is nothing
-        // to count and nothing to drop.
-        let Some(attempts) = attempts else {
+        // to count.
+        if attempts.is_none() {
             continue;
-        };
-        if attempts + 1 >= MAX_PENDING_AUDIO_DELETION_ATTEMPTS {
-            log::error!(
-                "Giving up on the audio file for transcription {id} after {} attempts; a full \
-                 local data wipe still sweeps it",
-                attempts + 1
-            );
-            sqlx::query("DELETE FROM pending_audio_deletions WHERE id = ?1")
-                .bind(id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|err| err.to_string())?;
-        } else {
-            sqlx::query("UPDATE pending_audio_deletions SET attempts = attempts + 1 WHERE id = ?1")
-                .bind(id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|err| err.to_string())?;
         }
+        sqlx::query("UPDATE pending_audio_deletions SET attempts = attempts + 1 WHERE id = ?1")
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|err| err.to_string())?;
     }
     transaction.commit().await.map_err(|err| err.to_string())
 }
@@ -11633,9 +11643,13 @@ mod tests {
             remote_status: None,
             remote_device_id: None,
         };
-        let create_result =
-            create_transcription_with_reservations(pool.clone(), &transcription, &mut reservations)
-                .await;
+        let create_result = create_transcription_with_reservations(
+            pool.clone(),
+            &transcription,
+            &mut reservations,
+            &[],
+        )
+        .await;
         assert_eq!(
             create_result.expect_err("clear must reject the late transcription insert"),
             TRANSCRIPTION_CLEARED_DURING_SAVE
@@ -11825,30 +11839,16 @@ mod tests {
             "only a marker whose snapshot is genuinely absent may be repaired"
         );
     }
-
     /// The user-visible consequence, end to end, through the sweep itself: the
     /// stranded row cannot be exported, the sweep repairs it, and it exports
     /// again.
     ///
-    /// This is the chain the defect rests on, and the ordering has since changed, so
-    /// read this as history rather than as current behaviour. `purge_stale_transcription_audio`
-    /// used to delete snapshots and clear the rows' metadata afterwards, so
-    /// anything that interrupted that gap left `audio_path` set on a row whose
-    /// `.wav` was gone — and `build_transcription_export` treats a marker it cannot
-    /// read as an error, so the transcript stayed readable in the app but could
-    /// not be exported at all. Nothing in the row recorded that it needed repair.
-    ///
-    /// The sweep now releases the marker and queues the id in one transaction
-    /// *before* touching the filesystem, so that window no longer opens going
-    /// forward. This test is the other half: rows already stranded by a build
-    /// with the old ordering are still on disk in users' databases, and repairing
-    /// them is exactly what the sweep is for.
-    ///
-    /// The stranded row sits *inside* the retention window, because that is
-    /// where the previous sweep could not reach it: the query skipped the newest
-    /// `MAX_RETAINED_TRANSCRIPTION_AUDIO` marked rows, so a stranded row that
-    /// drifted back inside — which happens once the user deletes newer
-    /// transcriptions — was never selected again.
+    /// A row is stranded when its marker survived a snapshot that did not: a
+    /// process killed between a snapshot deletion and the metadata clear, or a
+    /// build that ordered those two the other way. `build_transcription_export`
+    /// treats a marker it cannot read as an error, so such a row stays readable
+    /// in the app but cannot be exported at all, and nothing in the row records
+    /// that it needs repair. The sweep's repair pass is what finds it.
     #[tokio::test]
     async fn the_sweep_repairs_a_stranded_row_inside_the_retention_window() {
         let root = lifecycle_test_root("repair-restores-export");
@@ -11856,37 +11856,16 @@ mod tests {
         let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
             .expect("managed audio directory must be openable");
         let audio_dir = app_data.join("transcription-audio");
-        // The sweep records every id it releases before it deletes, so the fixture
-        // needs that table as well as `transcriptions`.
         let pool = stranded_test_pool().await;
 
-        // Newest first, as the command's `ORDER BY timestamp DESC` produces.
-        // Two more rows than the cap, so the split is actually exercised.
-        let mut ids: Vec<String> = (0..=MAX_RETAINED_TRANSCRIPTION_AUDIO as u16)
-            .map(|index| format!("filler-{index:02}"))
-            .collect();
-        ids[0] = "healthy-live".to_string();
-        ids[1] = "stranded".to_string();
-        ids[MAX_RETAINED_TRANSCRIPTION_AUDIO - 1] = "blocked".to_string();
-        ids[MAX_RETAINED_TRANSCRIPTION_AUDIO] = "collectable".to_string();
-
-        for id in &ids {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
-        // Only two of the marked rows have bytes on disk: one inside the
-        // window and one outside. `blocked` is a directory, so its delete fails
-        // the way an open playback reader does on Windows.
+        // A full window, newest first, with the stranded row inside it. The
+        // repair pass looks at the rows retention keeps, which after eviction is
+        // every row still in the table.
+        let mut ids = vec!["healthy-live".to_string(), "stranded".to_string()];
+        ids.extend(filler_ids(RETENTION_WINDOW - ids.len()));
+        seed_rows(&pool, &ids).await;
         std::fs::write(audio_dir.join("healthy-live.wav"), b"live bytes")
             .expect("managed fixture must be writable");
-        std::fs::write(audio_dir.join("collectable.wav"), b"collectable bytes")
-            .expect("managed fixture must be writable");
-        std::fs::create_dir(audio_dir.join("blocked.wav"))
-            .expect("the blocking fixture must be creatable");
 
         // Before the sweep, the row advertises audio that is not on disk. That
         // is the state the chain rests on, and it has to be shown failing here
@@ -11927,11 +11906,15 @@ mod tests {
             "a refused export must not leave an archive behind that looks complete"
         );
 
-        let marked: Vec<(String, bool)> = ids.iter().map(|id| (id.to_string(), true)).collect();
-        let cleared = purge_transcription_audio_in_dir(&pool, &held_audio_dir, marked)
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
             .await
             .expect("the sweep must succeed");
 
+        assert!(
+            report.evicted_ids.is_empty(),
+            "a full window has nothing to evict, got {:?}",
+            report.evicted_ids
+        );
         assert_eq!(
             marker_of(&pool, "healthy-live").await.as_deref(),
             Some("/audio/healthy-live.m4a"),
@@ -11943,19 +11926,8 @@ mod tests {
             None,
             "a stranded row inside the retention window must be repaired"
         );
-        assert_eq!(
-            marker_of(&pool, "collectable").await,
-            None,
-            "collected audio must have its marker cleared"
-        );
-        assert!(!audio_dir.join("collectable.wav").exists());
-        assert_eq!(
-            marker_of(&pool, "blocked").await.as_deref(),
-            Some("/audio/blocked.m4a"),
-            "an undeletable snapshot must keep its marker so the next sweep retries it"
-        );
         assert!(
-            cleared.contains(&"stranded".to_string()),
+            report.cleared_audio_ids.contains(&"stranded".to_string()),
             "the repaired id must be reported so the frontend drops its cached audio"
         );
 
@@ -12001,6 +11973,279 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The limit is a storage limit, not a list limit: the row past the window
+    /// leaves the database entirely, and its snapshot leaves with it.
+    #[tokio::test]
+    async fn the_sweep_deletes_the_oldest_row_with_its_snapshot() {
+        let root = lifecycle_test_root("retention-evicts-oldest");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let pool = stranded_test_pool().await;
+
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("oldest".to_string());
+        seed_rows(&pool, &ids).await;
+        // Every retained row gets its snapshot, so the repair pass has nothing
+        // to report and the only id in the report is the evicted one.
+        for id in filler_ids(RETENTION_WINDOW) {
+            std::fs::write(audio_dir.join(format!("{id}.wav")), b"retained bytes")
+                .expect("managed fixture must be writable");
+        }
+        std::fs::write(audio_dir.join("oldest.wav"), b"evicted bytes")
+            .expect("managed fixture must be writable");
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("the sweep must succeed");
+
+        assert_eq!(
+            report.evicted_ids,
+            vec!["oldest".to_string()],
+            "only the row past the window may be evicted"
+        );
+        assert!(
+            !audio_dir.join("oldest.wav").exists(),
+            "an evicted row must take its snapshot with it"
+        );
+        assert!(
+            audio_dir.join("filler-00.wav").exists(),
+            "a retained row must keep its snapshot"
+        );
+        assert!(
+            !retained_ids(&pool).await.contains(&"oldest".to_string()),
+            "the evicted row must be gone from the database, not just from the list"
+        );
+        assert_eq!(retained_ids(&pool).await.len(), RETENTION_WINDOW);
+        assert!(
+            pending_rows(&pool).await.is_empty(),
+            "a snapshot that was removed leaves no retry record"
+        );
+        assert!(
+            report.cleared_audio_ids.is_empty(),
+            "an evicted row is not a cleared-audio row: its transcript is gone too"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Protection changes which row leaves, never whether the table settles.
+    /// The pass removes its full excess by reaching further down the list, so a
+    /// pending undo cannot hold the database over the window, and the pending
+    /// row's own delete is what finally takes it out.
+    #[tokio::test]
+    async fn protecting_a_row_shifts_which_row_leaves_and_never_holds_the_table_over_the_window() {
+        let pool = stranded_test_pool().await;
+        let ids = filler_ids(RETENTION_WINDOW + 2);
+        seed_rows(&pool, &ids).await;
+        // The oldest row, which is the first one the pass would take.
+        let protected = ids[RETENTION_WINDOW + 1].clone();
+
+        let evicted =
+            evict_transcriptions_beyond_retention(&pool, std::slice::from_ref(&protected))
+                .await
+                .expect("the retention pass must succeed");
+
+        assert_eq!(
+            evicted,
+            vec![
+                ids[RETENTION_WINDOW].clone(),
+                ids[RETENTION_WINDOW - 1].clone()
+            ],
+            "the pass skips the protected row and takes the next two oldest instead"
+        );
+        let retained = retained_ids(&pool).await;
+        assert_eq!(
+            retained.len(),
+            RETENTION_WINDOW,
+            "a protected row cannot leave the table over the window"
+        );
+        assert!(
+            retained.contains(&protected),
+            "the row the user can still undo must survive the pass"
+        );
+
+        delete_transcription_recording_stranded_audio(&pool, &protected, &[])
+            .await
+            .expect("the manual delete must commit");
+        assert!(
+            !retained_ids(&pool).await.contains(&protected),
+            "the commit of the pending delete is what finally removes the row"
+        );
+    }
+
+    /// The rows and their files are already gone when the queue is settled, so a
+    /// failure in that bookkeeping must not cost the renderer the list of ids it
+    /// has to drop. The queue entry keeps its row and the next sweep retries it.
+    #[tokio::test]
+    async fn a_failed_settlement_still_reports_the_rows_it_already_evicted() {
+        let root = lifecycle_test_root("retention-settle-fails");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let pool = stranded_test_pool().await;
+
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("oldest".to_string());
+        seed_rows(&pool, &ids).await;
+        std::fs::write(audio_dir.join("oldest.wav"), b"evicted bytes")
+            .expect("managed fixture must be writable");
+        // Every settlement writes to the queue, and this refuses those writes
+        // while leaving the eviction's own insert alone.
+        sqlx::query(
+            "CREATE TRIGGER refuse_settlement BEFORE DELETE ON pending_audio_deletions
+             BEGIN SELECT RAISE(ABORT, 'busy'); END",
+        )
+        .execute(&pool)
+        .await
+        .expect("the blocking trigger must be creatable");
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("a settlement failure must not fail the sweep");
+
+        assert_eq!(
+            report.evicted_ids,
+            vec!["oldest".to_string()],
+            "the report must still name the row the sweep removed"
+        );
+        assert!(!audio_dir.join("oldest.wav").exists());
+        assert_eq!(
+            pending_rows(&pool).await,
+            vec![("oldest".to_string(), 0)],
+            "an unsettled entry keeps its row so the next sweep retries it"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An installation that predates the limit can hold a deep backlog, not the
+    /// single row the other tests model. One sweep must bring it down to the
+    /// window with every evicted snapshot removed, and the next launch must find
+    /// the trimmed database rather than the backlog.
+    #[tokio::test]
+    async fn a_backlogged_profile_drops_to_the_window_and_stays_trimmed_after_a_restart() {
+        let root = lifecycle_test_root("retention-backlog");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let database = root.join("backlog.db");
+        let pool = file_test_pool(&database).await;
+
+        let backlog = 15;
+        let ids = filler_ids(RETENTION_WINDOW + backlog);
+        seed_rows(&pool, &ids).await;
+        for id in &ids {
+            std::fs::write(audio_dir.join(format!("{id}.wav")), b"backlog bytes")
+                .expect("managed fixture must be writable");
+        }
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("the sweep must succeed");
+
+        // `filler_ids` is newest first, so the backlog is the tail of the slice
+        // and the survivors are its head.
+        let oldest_first: Vec<String> = ids[RETENTION_WINDOW..].iter().rev().cloned().collect();
+        let survivors: Vec<String> = ids[..RETENTION_WINDOW].to_vec();
+        assert_eq!(
+            report.evicted_ids, oldest_first,
+            "a backlog leaves oldest first, so the surviving window is the newest rows"
+        );
+        assert_eq!(retained_ids(&pool).await, survivors);
+        for id in &oldest_first {
+            assert!(
+                !audio_dir.join(format!("{id}.wav")).exists(),
+                "an evicted row in a backlog must take its snapshot with it"
+            );
+        }
+        assert!(
+            pending_rows(&pool).await.is_empty(),
+            "snapshots that were removed leave no retry records"
+        );
+        pool.close().await;
+
+        let reopened = file_test_pool(&database).await;
+        assert_eq!(
+            retained_ids(&reopened).await,
+            survivors,
+            "a restart must not restore a row the sweep deleted"
+        );
+        assert!(
+            pending_rows(&reopened).await.is_empty(),
+            "a restart must not resurrect a settled queue entry"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A snapshot the sweep cannot remove must not hold its row in History, and
+    /// must not be abandoned on disk either. The row goes, the file stays
+    /// reachable through the queue, and the next sweep that can delete it does.
+    #[tokio::test]
+    async fn an_evicted_rows_snapshot_that_cannot_be_deleted_stays_retryable() {
+        let root = lifecycle_test_root("retention-evicted-blocked");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let pool = stranded_test_pool().await;
+
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("oldest".to_string());
+        seed_rows(&pool, &ids).await;
+        // A directory named like the snapshot, so `remove_file` fails the way an
+        // open playback reader does on Windows.
+        std::fs::create_dir(audio_dir.join("oldest.wav"))
+            .expect("the blocking fixture must be creatable");
+
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
+            .await
+            .expect("the sweep must succeed");
+
+        assert_eq!(report.evicted_ids, vec!["oldest".to_string()]);
+        assert!(
+            !retained_ids(&pool).await.contains(&"oldest".to_string()),
+            "the row must be gone even though its snapshot is not: a filesystem \
+             failure must not keep an evicted transcript in History"
+        );
+        assert!(
+            audio_dir.join("oldest.wav").exists(),
+            "the snapshot could not be deleted, so it must still be there"
+        );
+        assert_eq!(
+            pending_rows(&pool).await,
+            vec![("oldest".to_string(), 1)],
+            "the undeleted snapshot must be queued with the attempt counted, or the \
+             row deletion is what strands it"
+        );
+
+        // Playback stops holding the file: the blocking fixture becomes an ordinary
+        // deletable file, so the assertion below is about the bytes, not the queue.
+        std::fs::remove_dir(audio_dir.join("oldest.wav"))
+            .expect("the blocking fixture must be removable");
+        std::fs::write(audio_dir.join("oldest.wav"), b"recorded words")
+            .expect("managed fixture must be writable");
+
+        drain_pending_audio_deletions(&pool, &held_audio_dir)
+            .await
+            .expect("the retry must succeed");
+
+        assert!(
+            !audio_dir.join("oldest.wav").exists(),
+            "a queued snapshot must be removed once it is deletable"
+        );
+        assert!(
+            pending_rows(&pool).await.is_empty(),
+            "a resolved record must not be left behind"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The batch is one transaction: an id that cannot be cleared leaves the
     /// whole batch unapplied, so a caller can never be left with a sweep that
     /// half-happened and nothing recording which half.
@@ -12032,7 +12277,7 @@ mod tests {
         .await
         .expect("the failure trigger must be creatable");
         for id in ["first", "boom", "last"] {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
+            sqlx::query("INSERT INTO transcriptions (id, audio_path, audio_duration_ms) VALUES (?1, ?2, 4200)")
                 .bind(id)
                 .bind(format!("/audio/{id}.m4a"))
                 .execute(&pool)
@@ -12132,19 +12377,8 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    /// The sweep's filesystem work must not run on a Tauri async worker.
-    ///
-    /// `delete_audio_entries_in_dir` and `absent_snapshots_within_retention` are
-    /// synchronous `remove_file`/`open` calls, and the sweep runs after every
-    /// dictation. Blocking an async worker stalls whatever else the runtime has
-    /// queued behind it, so the offload is the convention — but "this function
-    /// is `async`" and "its blocking work is on a blocking thread" are different
-    /// claims, and only the second is asserted here.
-    ///
-    /// Pinned by where the work lands, not by counting anything: the work
-    /// records the thread it ran on, and the caller is a Tokio test thread, so
-    /// inlining the calls would put both on the same thread and fail.
+    /// The sweep's blocking filesystem work must run on the blocking pool, not
+    /// inline on the async runtime thread, and it must still do the deletion.
     #[tokio::test]
     async fn the_sweep_runs_its_filesystem_work_off_the_async_runtime_thread() {
         let root = lifecycle_test_root("sweep-offloads-fs-work");
@@ -12152,30 +12386,16 @@ mod tests {
         let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
             .expect("managed audio directory must be openable");
         let audio_dir = app_data.join("transcription-audio");
-        // The sweep records every id it releases before it deletes, so the fixture
-        // needs that table as well as `transcriptions`.
         let pool = stranded_test_pool().await;
 
+        // `live` is the oldest row, so the sweep really deletes its snapshot
+        // rather than only probing it. A row inside the window would reach the
+        // repair pass, which is a different call.
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("live".to_string());
+        seed_rows(&pool, &ids).await;
         std::fs::write(audio_dir.join("live.wav"), b"live bytes")
             .expect("managed fixture must be writable");
-
-        // Newest first, as the command's `ORDER BY timestamp DESC` produces, and
-        // more rows than the retention cap so `live` lands in the stale half
-        // that `delete_audio_entries_in_dir` actually deletes from. A row inside
-        // the window would only reach the repair pass, which is a different
-        // call — this test wants the delete.
-        let marked: Vec<(String, bool)> = (0..MAX_RETAINED_TRANSCRIPTION_AUDIO)
-            .map(|index| (format!("filler-{index:02}"), true))
-            .chain(std::iter::once(("live".to_string(), true)))
-            .collect();
-        for (id, _) in &marked {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
 
         let (sender, receiver) = std::sync::mpsc::channel();
         *SWEEP_FS_THREAD_SINK
@@ -12183,8 +12403,8 @@ mod tests {
             .expect("the sink lock must not be poisoned") = Some(sender);
 
         let caller_thread = std::thread::current().id();
-        let sweep = purge_transcription_audio_in_dir(&pool, &held_audio_dir, marked);
-        let cleared = sweep.await.expect("the sweep must succeed");
+        let sweep = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[]);
+        let report = sweep.await.expect("the sweep must succeed");
         let observed_fs_thread = receiver
             .recv_timeout(std::time::Duration::from_secs(5))
             .ok();
@@ -12194,12 +12414,10 @@ mod tests {
 
         // The sweep really did its work: if it had not, this assertion is the
         // one that fails, so the thread assertion below cannot pass vacuously.
-        // `live` and the absent fillers are all reported cleared: `live`'s file
-        // was deleted, and the fillers were already absent so the repair pass
-        // cleared them. Asserted by membership rather than by exact list.
         assert!(
-            cleared.contains(&"live".to_string()),
-            "the sweep must have deleted live's snapshot, got {cleared:?}"
+            report.evicted_ids.contains(&"live".to_string()),
+            "the sweep must have evicted live, got {:?}",
+            report.evicted_ids
         );
         assert!(
             !audio_dir.join("live.wav").exists(),
@@ -12354,12 +12572,14 @@ mod tests {
             .expect("managed audio directory must be openable");
         let audio_dir = app_data.join("transcription-audio");
         let pool = stranded_test_pool().await;
-        sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-            .bind("stranded")
-            .bind("/audio/stranded.m4a")
-            .execute(&pool)
-            .await
-            .expect("fixture row must be insertable");
+        sqlx::query(
+            "INSERT INTO transcriptions (id, audio_path, audio_duration_ms) VALUES (?1, ?2, 4200)",
+        )
+        .bind("stranded")
+        .bind("/audio/stranded.m4a")
+        .execute(&pool)
+        .await
+        .expect("fixture row must be insertable");
         std::fs::create_dir(audio_dir.join("stranded.wav"))
             .expect("the blocking fixture must be creatable");
 
@@ -12458,158 +12678,31 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    /// A stale row releases its marker before the sweep touches the filesystem, so an
-    /// interrupted sweep can never leave a row claiming a file that is already
-    /// gone — the state that makes `export_transcription` refuse outright.
+    /// The interrupted state an older build could produce is still repairable, and
+    /// a row past the window is no longer repaired but removed.
     ///
-    /// Pinned by the observable consequence rather than by ordering: the row's
-    /// marker is gone even though its snapshot is still on disk and undeletable,
-    /// and the id is queued instead. Under the old order (delete, then clear) the
-    /// marker would still be set here, because a failed delete retained it.
+    /// Both halves of the split are covered. A row inside the window whose marker
+    /// survived its snapshot is repaired by the repair pass. A row past the window
+    /// is deleted outright, with its snapshot queued, which is what makes the
+    /// database itself the bounded thing rather than a marker-cleared row that
+    /// stays forever.
     #[tokio::test]
-    async fn a_stale_row_releases_its_marker_and_queues_the_id_before_any_delete() {
-        let root = lifecycle_test_root("sweep-releases-before-delete");
-        let app_data = root.join("app-data");
-        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
-            .expect("managed audio directory must be openable");
-        let audio_dir = app_data.join("transcription-audio");
-        let pool = stranded_test_pool().await;
-
-        // More rows than the cap, newest first as the command's query produces, so
-        // `blocked` is past the cap and is the one the sweep tries to delete.
-        let mut marked: Vec<(String, bool)> = (0..MAX_RETAINED_TRANSCRIPTION_AUDIO)
-            .map(|index| (format!("filler-{index:02}"), true))
-            .collect();
-        marked.push(("blocked".to_string(), true));
-        for (id, _) in &marked {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
-        // A directory named like the snapshot, so `remove_file` fails the way an
-        // open playback reader does on Windows.
-        std::fs::create_dir(audio_dir.join("blocked.wav"))
-            .expect("the blocking fixture must be creatable");
-
-        purge_transcription_audio_in_dir(&pool, &held_audio_dir, marked)
-            .await
-            .expect("the sweep must succeed");
-
-        assert!(
-            audio_dir.join("blocked.wav").exists(),
-            "the snapshot must still be on disk: this is the fixture that could not \
-             be deleted"
-        );
-        assert_eq!(
-            marker_of(&pool, "blocked").await,
-            None,
-            "a row whose snapshot the sweep tried to delete must stop claiming it, \
-             or an interruption between the delete and the clear leaves it \
-             unexportable forever"
-        );
-        assert_eq!(
-            pending_rows(&pool).await,
-            vec![("blocked".to_string(), 1)],
-            "the undeleted snapshot must be queued with the attempt counted, or the \
-             release above is what strands it"
-        );
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The queue entry from the sweep above is not a dead end: once the holder lets
-    /// go, the next sweep removes the bytes.
-    #[tokio::test]
-    async fn the_snapshot_the_sweep_only_queued_is_removed_by_the_next_one() {
-        let root = lifecycle_test_root("sweep-queued-then-removed");
-        let app_data = root.join("app-data");
-        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
-            .expect("managed audio directory must be openable");
-        let audio_dir = app_data.join("transcription-audio");
-        let pool = stranded_test_pool().await;
-
-        let mut marked: Vec<(String, bool)> = (0..MAX_RETAINED_TRANSCRIPTION_AUDIO)
-            .map(|index| (format!("filler-{index:02}"), true))
-            .collect();
-        marked.push(("later".to_string(), true));
-        for (id, _) in &marked {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
-        std::fs::create_dir(audio_dir.join("later.wav"))
-            .expect("the blocking fixture must be creatable");
-
-        purge_transcription_audio_in_dir(&pool, &held_audio_dir, marked.clone())
-            .await
-            .expect("the first sweep must succeed");
-        assert_eq!(
-            pending_rows(&pool).await,
-            vec![("later".to_string(), 1)],
-            "the first sweep can only queue it"
-        );
-
-        // Playback stops holding the file: the blocking fixture becomes an ordinary
-        // deletable file, so the assertion below is about the bytes, not the queue.
-        std::fs::remove_dir(audio_dir.join("later.wav"))
-            .expect("the blocking fixture must be removable");
-        std::fs::write(audio_dir.join("later.wav"), b"recorded words")
-            .expect("managed fixture must be writable");
-
-        drain_pending_audio_deletions(&pool, &held_audio_dir)
-            .await
-            .expect("the retry must succeed");
-
-        assert!(
-            !audio_dir.join("later.wav").exists(),
-            "a queued snapshot must be removed once it is deletable"
-        );
-        assert!(pending_rows(&pool).await.is_empty());
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The interrupted state the old order could produce is still repairable, which
-    /// is why the repair pass exists at all: files gone, markers not yet cleared.
-    ///
-    /// Both halves of the window are covered — a row inside the retention window,
-    /// which only the repair pass can reach, and a row past it, which the next
-    /// sweep re-selects and finds `NotFound`. This is the state an older build, or
-    /// a process killed mid-sweep, can leave behind, so the fix for that ordering
-    /// does not remove the need for this pass.
-    #[tokio::test]
-    async fn an_interrupted_metadata_clear_is_repaired_by_the_next_sweep() {
+    async fn an_interrupted_metadata_clear_is_repaired_and_the_row_past_the_window_is_evicted() {
         let root = lifecycle_test_root("sweep-interrupted-clear");
         let app_data = root.join("app-data");
         let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
             .expect("managed audio directory must be openable");
         let pool = stranded_test_pool().await;
 
-        // `inside` is the newest marked row, so it sits within the retention window;
-        // `outside` is past it. Neither has a file, which is exactly the state a
-        // sweep interrupted between the delete and the clear leaves behind.
-        let mut marked: Vec<(String, bool)> = vec![("inside".to_string(), true)];
-        marked.extend(
-            (0..MAX_RETAINED_TRANSCRIPTION_AUDIO).map(|index| (format!("filler-{index:02}"), true)),
-        );
-        marked.push(("outside".to_string(), true));
-        for (id, _) in &marked {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
+        // `inside` is the newest row, so it sits within the window; `outside` is
+        // past it. Neither has a file, which is exactly the state a sweep
+        // interrupted between the delete and the clear leaves behind.
+        let mut ids = vec!["inside".to_string()];
+        ids.extend(filler_ids(RETENTION_WINDOW - 1));
+        ids.push("outside".to_string());
+        seed_rows(&pool, &ids).await;
 
-        let cleared = purge_transcription_audio_in_dir(&pool, &held_audio_dir, marked)
+        let report = purge_transcription_audio_in_dir(&pool, &held_audio_dir, &[])
             .await
             .expect("the sweep must succeed");
 
@@ -12618,13 +12711,19 @@ mod tests {
             None,
             "a row inside the retention window whose snapshot is gone must be repaired"
         );
-        assert_eq!(
-            marker_of(&pool, "outside").await,
-            None,
-            "a row past the window whose snapshot is gone must be repaired too"
+        assert!(
+            report.cleared_audio_ids.contains(&"inside".to_string()),
+            "the repaired id must be reported so the frontend drops its cached audio"
         );
-        assert!(cleared.contains(&"inside".to_string()));
-        assert!(cleared.contains(&"outside".to_string()));
+        assert_eq!(
+            report.evicted_ids,
+            vec!["outside".to_string()],
+            "the row past the window must be evicted, not marker-cleared"
+        );
+        assert!(
+            !retained_ids(&pool).await.contains(&"outside".to_string()),
+            "an evicted row must be gone from the database"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -12677,13 +12776,12 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    /// The other half of the bound: a record that can never succeed stops being
-    /// retried. The file is still there afterwards, so this asserts the record is
-    /// dropped rather than the failure being hidden.
+    /// A queued record is never dropped for failing, however many attempts it has
+    /// spent. Dropping it deleted the only reference to a file that was still on
+    /// disk, which is the permanent orphan the queue exists to prevent.
     #[tokio::test]
-    async fn a_record_that_cannot_succeed_is_dropped_after_the_attempt_cap() {
-        let root = lifecycle_test_root("stranded-attempt-cap");
+    async fn a_record_that_cannot_succeed_is_never_dropped() {
+        let root = lifecycle_test_root("stranded-never-dropped");
         let app_data = root.join("app-data");
         let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
             .expect("managed audio directory must be openable");
@@ -12692,7 +12790,7 @@ mod tests {
         std::fs::create_dir(audio_dir.join("doomed.wav"))
             .expect("the blocking fixture must be creatable");
         sqlx::query("INSERT INTO pending_audio_deletions (id, attempts) VALUES ('doomed', ?1)")
-            .bind(MAX_PENDING_AUDIO_DELETION_ATTEMPTS - 1)
+            .bind(1_000_i64)
             .execute(&pool)
             .await
             .expect("the queued record must be insertable");
@@ -12701,13 +12799,70 @@ mod tests {
             .await
             .expect("the drain must succeed");
 
-        assert!(
-            pending_rows(&pool).await.is_empty(),
-            "a record past the cap must be dropped, not retried forever"
+        assert_eq!(
+            pending_rows(&pool).await,
+            vec![("doomed".to_string(), 1_001)],
+            "a record that keeps failing must stay queued, or the file becomes \
+             untracked for good"
         );
         assert!(
             audio_dir.join("doomed.wav").exists(),
-            "the file is still there: the record was given up on, not satisfied"
+            "the file is still there, so the record is the only thing that can find it"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// One sweep attempts a bounded batch, and the next sweep reaches the records
+    /// the first did not. That is what keeps a permanently undeletable file from
+    /// making every dictation progressively slower without dropping it.
+    #[tokio::test]
+    async fn one_sweep_attempts_only_one_batch_of_queued_records() {
+        let root = lifecycle_test_root("stranded-batch-bound");
+        let app_data = root.join("app-data");
+        let held_audio_dir = crate::system::audio_store::open_managed_audio_dir_for_test(&app_data)
+            .expect("managed audio directory must be openable");
+        let audio_dir = app_data.join("transcription-audio");
+        let pool = stranded_test_pool().await;
+        let total = PENDING_AUDIO_DELETION_SWEEP_BATCH as usize + 8;
+        for index in 0..total {
+            let id = format!("blocked-{index:02}");
+            std::fs::create_dir(audio_dir.join(format!("{id}.wav")))
+                .expect("the blocking fixture must be creatable");
+            sqlx::query("INSERT INTO pending_audio_deletions (id) VALUES (?1)")
+                .bind(&id)
+                .execute(&pool)
+                .await
+                .expect("the queued record must be insertable");
+        }
+
+        drain_pending_audio_deletions(&pool, &held_audio_dir)
+            .await
+            .expect("the first drain must succeed");
+        let after_first = pending_rows(&pool).await;
+        assert_eq!(
+            after_first.len(),
+            total,
+            "no record may be dropped, however many fail"
+        );
+        assert_eq!(
+            after_first
+                .iter()
+                .filter(|(_, attempts)| *attempts > 0)
+                .count(),
+            PENDING_AUDIO_DELETION_SWEEP_BATCH as usize,
+            "one sweep must attempt at most one batch"
+        );
+
+        drain_pending_audio_deletions(&pool, &held_audio_dir)
+            .await
+            .expect("the second drain must succeed");
+        assert!(
+            pending_rows(&pool)
+                .await
+                .iter()
+                .all(|(_, attempts)| *attempts > 0),
+            "the second sweep must reach the records the first did not"
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -12719,12 +12874,14 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_row_whose_snapshot_went_records_nothing_to_retry() {
         let pool = stranded_test_pool().await;
-        sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-            .bind("ordinary")
-            .bind("/audio/ordinary.m4a")
-            .execute(&pool)
-            .await
-            .expect("fixture row must be insertable");
+        sqlx::query(
+            "INSERT INTO transcriptions (id, audio_path, audio_duration_ms) VALUES (?1, ?2, 4200)",
+        )
+        .bind("ordinary")
+        .bind("/audio/ordinary.m4a")
+        .execute(&pool)
+        .await
+        .expect("fixture row must be insertable");
 
         // The queue is seeded on purpose. Asserting `is_empty()` against a queue
         // that already was empty proves nothing: with nothing stranded the loop
@@ -12755,22 +12912,20 @@ mod tests {
              including the attempt count"
         );
     }
-
     /// A failing drain must not cancel the retention half of the sweep.
     ///
     /// The two halves write to disjoint sets of rows for disjoint reasons: the
-    /// drain retries ids whose rows are already gone, the retention pass retires
-    /// markers for rows that still exist. With the drain in the command above and
-    /// a `?` on it, one `SQLITE_BUSY` in its write transaction returned early and
-    /// skipped the retention purge for that round entirely — and nothing recorded
-    /// the skip.
+    /// drain retries ids whose rows are already gone, the retention pass deletes
+    /// rows past the window. With the drain in the command above and a `?` on it,
+    /// one `SQLITE_BUSY` in its write transaction returned early and skipped the
+    /// retention pass for that round entirely — and nothing recorded the skip.
     ///
     /// The failure is injected with a trigger rather than by dropping the table,
-    /// because dropping it would also break `release_stale_audio_markers_and_queue`
-    /// further down and the test would then be asserting an error path instead of
-    /// this one. The trigger fires on the drain's post-SELECT write, so the SELECT
-    /// that decides there is work to do still succeeds — which is what makes the
-    /// drain genuinely attempt something and genuinely fail.
+    /// because dropping it would also break the retention pass further down and
+    /// the test would then be asserting an error path instead of this one. The
+    /// trigger fires on the drain's post-SELECT write, so the SELECT that decides
+    /// there is work to do still succeeds — which is what makes the drain
+    /// genuinely attempt something and genuinely fail.
     #[tokio::test]
     async fn a_failing_drain_does_not_skip_the_retention_pass() {
         let root = lifecycle_test_root("sweep-survives-a-drain-failure");
@@ -12811,67 +12966,121 @@ mod tests {
             .await
             .expect("the queued row must be insertable");
 
-        // Newest first with one entry past the retention cap, so `live` is in the
-        // stale half that the retention pass deletes and clears metadata for.
-        let marked: Vec<(String, bool)> = (0..MAX_RETAINED_TRANSCRIPTION_AUDIO)
-            .map(|index| (format!("filler-{index:02}"), true))
-            .chain(std::iter::once(("live".to_string(), true)))
-            .collect();
-        for (id, _) in &marked {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
-                .bind(id)
-                .bind(format!("/audio/{id}.m4a"))
-                .execute(&pool)
-                .await
-                .expect("fixture row must be insertable");
-        }
+        // One entry past the retention window, with a snapshot, so the retention
+        // pass has a row to delete after the drain has failed.
+        let mut ids = filler_ids(RETENTION_WINDOW);
+        ids.push("live".to_string());
+        seed_rows(&pool, &ids).await;
         std::fs::write(audio_path_dir.join("live.wav"), b"live bytes")
             .expect("managed fixture must be writable");
 
         // The assertion is the return value *and* the effect: propagating the
         // drain error would satisfy a check on `Err` while silently skipping the
-        // work, so the cleared marker is what actually pins the behaviour.
-        purge_transcription_audio_in_dir(&pool, &audio_dir, marked)
+        // work, so the deleted row is what actually pins the behaviour.
+        let report = purge_transcription_audio_in_dir(&pool, &audio_dir, &[])
             .await
             .expect("a drain failure must not fail the whole sweep");
-
-        let still_claiming_audio: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM transcriptions WHERE id = 'live' AND audio_path IS NOT NULL",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("the transcription table must be readable");
-        assert_eq!(
-            still_claiming_audio, 0,
-            "the retention pass must still retire the stale marker after a drain failure"
+        assert!(
+            report.evicted_ids.contains(&"live".to_string()),
+            "the retention pass must still delete the row past the window after a \
+             drain failure, got {:?}",
+            report.evicted_ids
         );
+
+        let rows_left: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM transcriptions WHERE id = 'live'")
+                .fetch_one(&pool)
+                .await
+                .expect("the transcription table must be readable");
+        assert_eq!(
+            rows_left, 0,
+            "the retention pass must still delete the row past the window after a drain failure"
+        );
+        assert!(
+            !audio_path_dir.join("live.wav").exists(),
+            "the evicted snapshot must still be deleted after a drain failure"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// In-memory pool with the two tables these tests need, at the shapes the
-    /// production code queries them with.
-    async fn stranded_test_pool() -> sqlx::SqlitePool {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+    /// The production retention window, as a `usize` for the fixtures below.
+    const RETENTION_WINDOW: usize =
+        crate::db::transcription_queries::MAX_RETAINED_TRANSCRIPTIONS as usize;
+
+    /// `count` filler ids, newest first.
+    fn filler_ids(count: usize) -> Vec<String> {
+        (0..count)
+            .map(|index| format!("filler-{index:02}"))
+            .collect()
+    }
+
+    /// Insert rows newest first, one millisecond apart, so the retention window
+    /// is unambiguous: the first id in the slice is the newest.
+    async fn seed_rows(pool: &sqlx::SqlitePool, ids: &[String]) {
+        for (index, id) in ids.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO transcriptions (id, audio_path, audio_duration_ms, timestamp)
+                 VALUES (?1, ?2, 4200, ?3)",
+            )
+            .bind(id)
+            .bind(format!("/audio/{id}.m4a"))
+            .bind(10_000_i64 - index as i64)
+            .execute(pool)
             .await
-            .expect("in-memory pool must open");
+            .expect("fixture row must be insertable");
+        }
+    }
+
+    /// The ids still in `transcriptions`, newest first.
+    async fn retained_ids(pool: &sqlx::SqlitePool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM transcriptions ORDER BY timestamp DESC, id DESC")
+            .fetch_all(pool)
+            .await
+            .expect("the transcription table must be readable")
+    }
+
+    /// The two tables these tests need, at the shapes the production code
+    /// queries them with.
+    async fn create_fixture_tables(pool: &sqlx::SqlitePool) {
         sqlx::query(
-            "CREATE TABLE transcriptions (
+            "CREATE TABLE IF NOT EXISTS transcriptions (
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
-                audio_duration_ms INTEGER
+                audio_duration_ms INTEGER,
+                timestamp INTEGER NOT NULL DEFAULT 0
             )",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("fixture table must be creatable");
         sqlx::query(
-            "CREATE TABLE pending_audio_deletions (
+            "CREATE TABLE IF NOT EXISTS pending_audio_deletions (
                 id TEXT PRIMARY KEY NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0
             )",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("fixture table must be creatable");
+    }
+
+    /// In-memory pool with the fixture tables.
+    async fn stranded_test_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory pool must open");
+        create_fixture_tables(&pool).await;
+        pool
+    }
+
+    /// File-backed pool with the fixture tables, so a test can close it and open
+    /// the same database again the way the next launch would.
+    async fn file_test_pool(path: &std::path::Path) -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
+            .await
+            .expect("file-backed pool must open");
+        create_fixture_tables(&pool).await;
         pool
     }
 

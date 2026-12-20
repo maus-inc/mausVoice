@@ -229,4 +229,29 @@ describe("pending transcription delete", () => {
     ]);
     vi.useRealTimers();
   });
+
+  it("reports the ids a retention pass must not delete", async () => {
+    memory.set(
+      "mausvoice.pending-transcription-deletes",
+      JSON.stringify(["t1"]),
+    );
+    const { getPendingTranscriptionDeleteIds, scheduleTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    expect(getPendingTranscriptionDeleteIds()).toEqual(["t1"]);
+
+    scheduleTranscriptionDelete({ ...snapshot, id: "t2" } as never, 5000);
+    expect(getPendingTranscriptionDeleteIds().sort()).toEqual(["t1", "t2"]);
+    vi.useRealTimers();
+  });
+
+  it("bumps the deletion revision when retention removes rows", async () => {
+    const { getTranscriptionDeletionRevision, noteRetentionDeletions } =
+      await import("./pending-transcription-delete");
+    const before = getTranscriptionDeletionRevision();
+
+    noteRetentionDeletions();
+
+    expect(getTranscriptionDeletionRevision()).toBe(before + 1);
+  });
 });
