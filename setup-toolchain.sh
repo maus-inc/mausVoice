@@ -314,6 +314,35 @@ if [ -d "$SV/runtime-libs" ]; then
   done
 fi
 
+# openssl-sys reads $OPENSSL_DIR, and Debian keeps the generated config header in
+# the multiarch include directory, so an include path that only reaches
+# /usr/include cannot find openssl/opensslconf.h. A prefix that links the sysroot
+# include and lib trees and carries the multiarch header is what its build script
+# needs; without it `cargo build` for rust_transcription fails inside openssl-sys.
+if [ -d /tmp/sysroot/usr/include/openssl ]; then
+  cp -an /tmp/sysroot/usr/include/x86_64-linux-gnu/openssl/. \
+    /tmp/sysroot/usr/include/openssl/ 2>/dev/null || true
+  mkdir -p /tmp/openssl
+  [ -e /tmp/openssl/include ] ||
+    ln -s /tmp/sysroot/usr/include /tmp/openssl/include
+  [ -e /tmp/openssl/lib ] ||
+    ln -s /tmp/sysroot/usr/lib/x86_64-linux-gnu /tmp/openssl/lib
+  export OPENSSL_DIR=/tmp/openssl
+fi
+
+# bindgen loads libclang through the host loader, and libclang links libLLVM-14
+# from the multiarch directory, which also carries libc. Copying the LLVM library
+# beside libclang lets one narrow directory go on the loader path instead of the
+# directory that would shadow the host libc.
+if [ -d /tmp/sysroot/usr/lib/llvm-14/lib ]; then
+  for f in /tmp/sysroot/usr/lib/x86_64-linux-gnu/libLLVM-14.so.1*; do
+    [ -e "$f" ] || continue
+    cp -an "$f" /tmp/sysroot/usr/lib/llvm-14/lib/ 2>/dev/null || true
+  done
+  export LIBCLANG_PATH=/tmp/sysroot/usr/lib/llvm-14/lib
+  export LD_LIBRARY_PATH="$LIBCLANG_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 # The ONNX Runtime library, unpacked from the payload archive. Its `build.rs`
 # would download this from a GitHub Release the sandbox cannot reach, and it wants
 # a path to the library file rather than to the archive, so the `.tgz` is opened

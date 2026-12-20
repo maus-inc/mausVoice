@@ -141,6 +141,27 @@ into `/tmp/sysroot` the sysroot carries its own libc, and a host loader that loa
 with `GLIBC_2.38 not found`. Anything that needs the sysroot runs through
 `runtime-libs/bin/run-with-runtime`, which pairs the bundled loader with both trees.
 
+One narrow directory is the exception. `bindgen` loads `libclang` in the host process, and
+`libclang-14.0.6.so` links `libLLVM-14.so.1`, which Debian keeps in the multiarch directory
+that also holds libc. `setup-toolchain.sh` copies `libLLVM-14.so.1` beside `libclang` and puts
+only `/tmp/sysroot/usr/lib/llvm-14/lib` on `LD_LIBRARY_PATH`, so `whisper-rs-sys` can run
+bindgen without the directory that would shadow the host libc. Without that copy bindgen
+fails with `libLLVM-14.so.1: cannot open shared object file`.
+
+`openssl-sys` needs the same kind of wiring. Debian keeps the generated `opensslconf.h` in
+`/tmp/sysroot/usr/include/x86_64-linux-gnu/openssl`, which `--sysroot` alone does not reach,
+so `setup-toolchain.sh` copies the multiarch headers into `/tmp/sysroot/usr/include/openssl`
+and exports `OPENSSL_DIR=/tmp/openssl`, a prefix that links the sysroot include and lib trees.
+Without it the crate fails in `build.rs` with `openssl/opensslconf.h: No such file or
+directory`, before any of the workspace's own code compiles.
+
+With both wired, `cargo build --bins` in `packages/rust_transcription` finished clean on
+2026-12-19 in this sandbox, and `node scripts/prepare-sidecars.mjs` then staged
+`rust-transcription-cpu-x86_64-unknown-linux-gnu`, the GPU alias and
+`binaries/onnxruntime/libonnxruntime.so` for `apps/desktop/src-tauri`, which is what a
+`cargo build` of the desktop crate needs before `tauri-build` accepts its `externalBin`
+entries.
+
 Four details decide whether it works. `system/tools/bin` must come before the sysroot on
 `PATH`, because the payload's `cmake` is the one whose `libunistring` sits in
 `system/tools/lib`. That directory must be on `LD_LIBRARY_PATH` for the same reason. The
