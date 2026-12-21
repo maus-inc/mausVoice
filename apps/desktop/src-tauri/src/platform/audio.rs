@@ -6801,15 +6801,14 @@ mod cpal_impl {
                 callback_chunks.lock().unwrap().push((chunk, offset));
             }));
 
-            let (buffer, count) =
-                sink.start_recording_trimmed(
-                    None,
-                    Some(Arc::clone(&emitter)),
-                    None,
-                    Some(2),
-                    None,
-                    usize::MAX,
-                );
+            let (buffer, count) = sink.start_recording_trimmed(
+                None,
+                Some(Arc::clone(&emitter)),
+                None,
+                Some(2),
+                None,
+                usize::MAX,
+            );
             emitter.flush();
 
             assert_eq!(count, 1, "the trimmed prefix is not part of the take");
@@ -6830,15 +6829,14 @@ mod cpal_impl {
             });
             sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
 
-            let (buffer, count) =
-                sink.start_recording_trimmed(
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some((1, vec![0.2])),
-                    usize::MAX,
-                );
+            let (buffer, count) = sink.start_recording_trimmed(
+                None,
+                None,
+                None,
+                None,
+                Some((1, vec![0.2])),
+                usize::MAX,
+            );
 
             assert_eq!(
                 count, 3,
@@ -6860,15 +6858,14 @@ mod cpal_impl {
             });
             sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
 
-            let (buffer, count) =
-                sink.start_recording_trimmed(
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some((0, vec![0.2])),
-                    usize::MAX,
-                );
+            let (buffer, count) = sink.start_recording_trimmed(
+                None,
+                None,
+                None,
+                None,
+                Some((0, vec![0.2])),
+                usize::MAX,
+            );
 
             assert_eq!(count, 4, "one seed, one silence, two tail samples");
             assert_eq!(sink.recording_origin(), 0);
