@@ -49,4 +49,4 @@ Application targets can override paste keystroke, insertion method, typing delay
 
 ## History retention
 
-History keeps the newest 20 transcriptions. A saved transcription evicts the oldest row past that window together with its audio snapshot, and the cleanup also runs at launch, so a profile that predates the limit drops to 20 rows on its next start. Usage statistics are recorded per dictation and are not reduced when a row leaves History.
+History keeps the newest 20 transcriptions. A saved transcription evicts the oldest row past that window together with its audio snapshot, and the cleanup also runs at launch, so a profile that predates the limit drops to 20 rows on its next start. Up to 10 failed transcriptions whose audio is waiting for a retry stay ahead of the window, so retrying one still has a recording to send. That bound keeps total storage finite when a provider keeps failing. Usage statistics are recorded per dictation and are not reduced when a row leaves History.

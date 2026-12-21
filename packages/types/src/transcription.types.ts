@@ -38,6 +38,12 @@ export type Transcription = {
   warnings?: string[] | null;
   remoteStatus?: "sent" | "received" | null;
   remoteDeviceId?: string | null;
+  /**
+   * True while this row is a failed transcription whose audio is still on disk
+   * waiting for a retry. Audio retention keeps a bounded number of these, so a
+   * provider outage does not cost the recording.
+   */
+  recoveryPending?: boolean | null;
 };
 
 export type TranscriptionAudioSnapshot = {

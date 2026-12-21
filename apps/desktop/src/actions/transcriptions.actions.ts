@@ -621,6 +621,9 @@ const updateStoredTranscription = async (
     // so it is stored even when the styled transcript is left untouched.
     rawTranscript: transcribeResult.rawTranscript || finalTranscript,
     warnings: warnings.length > 0 ? warnings : null,
+    // This run produced text for the recording, so it is no longer waiting for
+    // one. An unstyled run counts too: the words exist, only the styling failed.
+    recoveryPending: null,
   };
   const stored = await persistTranscriptionUpdate(payload, lease);
   return {

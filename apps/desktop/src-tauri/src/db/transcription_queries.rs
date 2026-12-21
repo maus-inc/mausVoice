@@ -10,6 +10,12 @@ use crate::domain::{Transcription, TranscriptionAudioSnapshot};
 /// transcript, dropped the audio" state to drift out of step with it.
 pub const MAX_RETAINED_TRANSCRIPTIONS: i64 = 20;
 
+/// How many failed-transcription rows keep their audio ahead of the retention
+/// window. Each one is a recording the person can still retry, so the number is
+/// generous enough to cover a run of outages and small enough that a permanently
+/// broken provider cannot fill the disk.
+pub const MAX_PENDING_RECOVERY_TRANSCRIPTIONS: i64 = 10;
+
 /// What one insert committed: the stored row plus the ids the retention window
 /// pushed out in the same transaction.
 ///
@@ -62,6 +68,7 @@ const TRANSCRIPTION_COLUMNS: &[&str] = &[
     "post_process_edit_retry_language_code",
     "post_process_edit_retry_claim_count",
     "recording_duration_ms",
+    "recovery_pending",
 ];
 
 fn transcription_column_list() -> String {
@@ -142,6 +149,7 @@ fn bind_transcription_fields<'q>(
         )
         .bind(transcription.post_process_edit_retry_claim_count)
         .bind(transcription.recording_duration_ms)
+        .bind(transcription.recovery_pending)
 }
 
 fn serialize_warnings(warnings: &Option<Vec<String>>) -> Option<String> {
@@ -201,6 +209,7 @@ fn row_to_transcription(row: SqliteRow) -> Result<Transcription, sqlx::Error> {
         warnings,
         remote_status,
         remote_device_id,
+        recovery_pending: row.try_get::<Option<bool>, _>("recovery_pending")?,
     })
 }
 
@@ -228,9 +237,17 @@ fn row_to_transcription(row: SqliteRow) -> Result<Transcription, sqlx::Error> {
 /// the count above the limit until their deletions commit, which is at most a
 /// handful and self-corrects.
 ///
-/// The read is bounded: among the oldest `excess + protected.len()` rows at most
-/// `protected.len()` are protected, so those rows always contain the `excess`
-/// deletions the pass needs.
+/// Pending-recovery rows are protected as a class, not through
+/// `protected_ids`: a failed transcription whose audio is waiting for a retry
+/// must survive the next 20 dictations, or the outage costs the person the
+/// recording. The protection is bounded to the newest
+/// [`MAX_PENDING_RECOVERY_TRANSCRIPTIONS`] of them, so a provider that keeps
+/// failing cannot pin storage forever.
+///
+/// The read is bounded: among the oldest
+/// `excess + protected.len() + pending.len()` rows at most
+/// `protected.len() + pending.len()` are protected, so those rows always contain
+/// the `excess` deletions the pass needs.
 ///
 /// The queue write is in the same transaction as the row deletion, and before
 /// it. A row deleted without its queue entry is a `.wav` nothing can find
@@ -255,7 +272,24 @@ pub async fn enforce_transcription_retention(
         .filter(|id| !id.is_empty())
         .collect();
 
-    let read_limit = excess.saturating_add(i64::try_from(protected.len()).unwrap_or(i64::MAX));
+    // The newest pending rows are the ones a retry is most likely to reach, so
+    // they are the ones kept when the class outgrows its bound. The rest are
+    // ordinary rows again: evictable, and their snapshots queued for removal.
+    let pending: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT id FROM transcriptions
+         WHERE recovery_pending = 1
+         ORDER BY timestamp DESC, id DESC
+         LIMIT ?1",
+    )
+    .bind(MAX_PENDING_RECOVERY_TRANSCRIPTIONS)
+    .fetch_all(&mut **transaction)
+    .await?
+    .into_iter()
+    .collect();
+
+    let read_limit = excess
+        .saturating_add(i64::try_from(protected.len()).unwrap_or(i64::MAX))
+        .saturating_add(i64::try_from(pending.len()).unwrap_or(i64::MAX));
     let oldest_first = sqlx::query(
         "SELECT id, audio_path
          FROM transcriptions
@@ -272,7 +306,7 @@ pub async fn enforce_transcription_retention(
             break;
         }
         let id: String = row.get("id");
-        if protected.contains(id.as_str()) {
+        if protected.contains(id.as_str()) || pending.contains(&id) {
             continue;
         }
         let audio_path: Option<String> = row.try_get("audio_path")?;
@@ -477,7 +511,7 @@ mod tests {
         append_transcription_warnings, bind_transcription_fields, delete_transcription,
         enforce_transcription_retention, fetch_transcriptions, insert_transcription,
         positional_placeholders, transcription_column_list, update_transcription,
-        MAX_RETAINED_TRANSCRIPTIONS,
+        MAX_PENDING_RECOVERY_TRANSCRIPTIONS, MAX_RETAINED_TRANSCRIPTIONS,
     };
     use crate::db::daily_activity_queries::fetch_daily_activity;
     use crate::db::user_queries::{fetch_user, upsert_user};
@@ -504,6 +538,107 @@ mod tests {
         let rows = fetch_transcriptions(pool, 10, 0).await.expect("reload");
         assert_eq!(rows[0].recording_duration_ms, Some(12_345));
         assert!(rows[0].audio.is_none());
+    }
+
+    #[tokio::test]
+    async fn recovery_pending_round_trips_and_clears_when_the_retry_writes_text() {
+        let pool = transcription_pool("pending-round-trip").await;
+        let mut row = transcription("pending", "[Transcription Failed]");
+        row.recovery_pending = Some(true);
+        row.audio = Some(crate::domain::TranscriptionAudioSnapshot {
+            file_path: "/audio/pending.wav".to_string(),
+            duration_ms: 1_500,
+        });
+        insert_transcription(pool.clone(), &row, &[])
+            .await
+            .expect("insert");
+        let reloaded = fetch_transcriptions(pool.clone(), 10, 0)
+            .await
+            .expect("reload");
+        assert_eq!(reloaded[0].recovery_pending, Some(true));
+
+        row.recovery_pending = None;
+        row.transcript = "the words the retry recovered".to_string();
+        update_transcription(pool.clone(), &row)
+            .await
+            .expect("update");
+        let retried = fetch_transcriptions(pool, 10, 0).await.expect("reload");
+        assert_eq!(retried[0].recovery_pending, None);
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_a_pending_recovery_row_it_would_otherwise_evict() {
+        let pool = transcription_pool("pending-retention").await;
+        let mut pending = transcription("pending", "[Transcription Failed]");
+        pending.timestamp = 1;
+        pending.recovery_pending = Some(true);
+        pending.audio = Some(crate::domain::TranscriptionAudioSnapshot {
+            file_path: "/audio/pending.wav".to_string(),
+            duration_ms: 1_500,
+        });
+        insert_transcription(pool.clone(), &pending, &[])
+            .await
+            .expect("insert pending");
+
+        for index in 0..MAX_RETAINED_TRANSCRIPTIONS {
+            let mut row = transcription(&format!("row-{index}"), "text");
+            row.timestamp = 10 + index;
+            insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert filler");
+        }
+
+        let ids: Vec<String> = fetch_transcriptions(pool, 100, 0)
+            .await
+            .expect("reload")
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids.len(), MAX_RETAINED_TRANSCRIPTIONS as usize);
+        assert!(
+            ids.contains(&"pending".to_string()),
+            "the failed recording kept its row: {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn retention_evicts_the_oldest_pending_rows_past_the_protected_bound() {
+        let pool = transcription_pool("pending-bound").await;
+        for index in 1..=MAX_PENDING_RECOVERY_TRANSCRIPTIONS + 2 {
+            let mut row = transcription(&format!("pending-{index}"), "[Transcription Failed]");
+            row.timestamp = index;
+            row.recovery_pending = Some(true);
+            insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert pending");
+        }
+
+        let filler = MAX_RETAINED_TRANSCRIPTIONS - MAX_PENDING_RECOVERY_TRANSCRIPTIONS + 1;
+        for index in 0..filler {
+            let mut row = transcription(&format!("row-{index}"), "text");
+            row.timestamp = 1_000 + index;
+            insert_transcription(pool.clone(), &row, &[])
+                .await
+                .expect("insert filler");
+        }
+
+        let ids: Vec<String> = fetch_transcriptions(pool, 100, 0)
+            .await
+            .expect("reload")
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert!(
+            !ids.contains(&"pending-1".to_string()) && !ids.contains(&"pending-2".to_string()),
+            "the two oldest pending rows fall outside the bound: {ids:?}"
+        );
+        assert!(
+            ids.contains(&format!(
+                "pending-{}",
+                MAX_PENDING_RECOVERY_TRANSCRIPTIONS + 2
+            )),
+            "the newest pending rows stay protected: {ids:?}"
+        );
     }
 
     #[tokio::test]
@@ -601,6 +736,7 @@ mod tests {
             warnings: None,
             remote_status: None,
             remote_device_id: None,
+            recovery_pending: None,
         }
     }
 

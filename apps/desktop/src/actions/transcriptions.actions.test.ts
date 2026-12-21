@@ -921,6 +921,9 @@ describe("retranscribeTranscription persistence gate", () => {
       expect.objectContaining({
         id: "tx-gate",
         transcript: "retranscribed text",
+        // The recording now has words, so it stops being a pending recovery and
+        // retention counts it out of the window again.
+        recoveryPending: null,
       }),
       expect.any(Object),
     );

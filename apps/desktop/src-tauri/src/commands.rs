@@ -5582,6 +5582,10 @@ async fn clear_audio_metadata_for_deleted_files(
 
 /// The one statement that retires a row's claim on a snapshot that is really gone.
 ///
+/// A row that was waiting for a retry stops waiting in the same update: with no
+/// snapshot there is nothing to send, so leaving `recovery_pending` set would
+/// pin a retention slot for a retry that cannot run.
+///
 /// Both the repair pass and the marker-release pass need this exact update, each
 /// inside its own transaction, and they were written out separately — same SQL,
 /// same bind, same error mapping. That is a redundant write per row per sweep, and
@@ -5595,7 +5599,8 @@ async fn clear_audio_metadata(
         sqlx::query(
             "UPDATE transcriptions
              SET audio_path = NULL,
-                 audio_duration_ms = NULL
+                 audio_duration_ms = NULL,
+                 recovery_pending = NULL
              WHERE id = ?1",
         )
         .bind(id)
@@ -11502,6 +11507,7 @@ mod tests {
             warnings: None,
             remote_status: None,
             remote_device_id: None,
+            recovery_pending: None,
         };
         let create_result = create_transcription_with_reservations(
             pool.clone(),
