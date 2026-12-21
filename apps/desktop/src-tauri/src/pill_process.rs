@@ -3109,6 +3109,8 @@ mod pill_startup_state_tests {
         );
     }
 
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
     #[test]
     fn a_queued_forget_the_managed_pill_missed_keeps_its_declaration() {
         // The pill is still the managed process, so it may already have a
