@@ -143,14 +143,15 @@ const clampDuration = (durationMs: number | undefined): number => {
  * recording can start while an earlier banner is still queued, so the check has
  * to be repeated at delivery or the outcome lands over the new recording.
  *
- * The promise settles when the message reaches the pill, and rejects when the
- * pill cannot be reached, so the caller can put the same text somewhere the
- * user can see it instead of losing the outcome.
+ * The promise resolves `true` when the message reached the pill, resolves
+ * `false` when `shouldShow` dropped it before delivery, and rejects when the
+ * pill cannot be reached. A caller that has another surface to show the text on
+ * uses both of the non-delivered results.
  */
 export const sendPillOutcome = (
   { text, tone = "info", durationMs }: PillOutcome,
   shouldShow?: () => boolean,
-): Promise<void> =>
+): Promise<boolean> =>
   enqueuePillBannerCommand(
     {
       type: "outcome",
@@ -174,12 +175,25 @@ export const sendPillOutcome = (
  */
 let pillVisibilitySent: DictationPillVisibility = "while_active";
 
-/** Sends a visibility change and remembers the value the pill accepted. */
+/**
+ * Sends a visibility change and remembers the value the pill was told.
+ *
+ * The value is recorded before the round trip. An outcome can arrive while the
+ * change is still in flight, and routing it by the previous value would send
+ * it to a pill that has already been told to hide. A failed write restores the
+ * previous value so routing keeps matching what the pill is drawing.
+ */
 export const syncPillVisibility = async (
   visibility: DictationPillVisibility,
 ): Promise<void> => {
-  await invoke("set_pill_visibility", { visibility });
+  const previous = pillVisibilitySent;
   pillVisibilitySent = visibility;
+  try {
+    await invoke("set_pill_visibility", { visibility });
+  } catch (error) {
+    pillVisibilitySent = previous;
+    throw error;
+  }
 };
 
 /** The visibility the native pill was last told, for outcome routing. */

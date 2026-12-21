@@ -22,10 +22,11 @@ export type TerminalOutcomeRoute = {
   /** False once a newer recording owns the pill. */
   ownsPill: () => boolean;
   visibilitySentToNative: () => DictationPillVisibility;
+  /** Resolves false when the pill dropped the message before delivery. */
   sendToPill: (
     outcome: PillOutcome,
     shouldShow: () => boolean,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   /**
    * Bring the window that owns the snackbar on screen. The window can be
    * hidden in the tray while the user watches the pill, and a snackbar in a
@@ -42,6 +43,10 @@ const showOnWindow = (route: TerminalOutcomeRoute): void => {
   route.showSnackbar(route.outcome);
 };
 
+/** True while the pill is the surface that draws the outcome. */
+const pillDrawsOutcome = (route: TerminalOutcomeRoute): boolean =>
+  outcomeSurfaceFor(route.visibilitySentToNative()) === "pill";
+
 /**
  * Routes one terminal outcome to the surface that can show it.
  *
@@ -49,15 +54,24 @@ const showOnWindow = (route: TerminalOutcomeRoute): void => {
  * lost the pill is dropped instead of landing over the next recording. A pill
  * that rejects the message (no process, no window) is answered on the snackbar:
  * a toast travels the same IPC, so it would be lost the same way.
+ *
+ * A pill hidden while the message waits in the queue is answered there too.
+ * The surface is read once when the outcome is produced and again at delivery,
+ * because the user can hide the pill in between, and a send that succeeded to a
+ * pill that is no longer drawing is still a lost message.
  */
 export const routeTerminalOutcome = (route: TerminalOutcomeRoute): void => {
   if (!route.ownsPill()) return;
-  if (outcomeSurfaceFor(route.visibilitySentToNative()) === "snackbar") {
+  if (!pillDrawsOutcome(route)) {
     showOnWindow(route);
     return;
   }
+  const stillOurs = (): boolean => route.ownsPill() && pillDrawsOutcome(route);
   void route
-    .sendToPill(route.outcome, route.ownsPill)
+    .sendToPill(route.outcome, stillOurs)
+    .then((delivered) => {
+      if (!delivered && route.ownsPill()) showOnWindow(route);
+    })
     .catch((error: unknown) => {
       route.onPillError(error);
       if (route.ownsPill()) showOnWindow(route);

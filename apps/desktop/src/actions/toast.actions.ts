@@ -70,30 +70,36 @@ export type ShowToastOptions = {
 };
 
 /**
- * Serializes native toast IPC. Each call to `sync_native_pill_assistant` is a
- * separate round trip, so concurrent show/dismiss calls can arrive at the pill
- * out of order and leave a dismissed toast on screen for its full duration.
- * Chaining keeps the pill's view of the sequence identical to call order.
+ * Serializes native pill IPC. Every call is a separate round trip, so
+ * concurrent show, dismiss and outcome calls can arrive at the pill out of
+ * order and leave a dismissed toast on screen for its full duration. Chaining
+ * keeps the pill's view of the sequence identical to call order.
  */
 let toastQueue: Promise<void> = Promise.resolve();
 
+type PillCommand = "sync_native_pill_assistant" | "deliver_pill_outcome";
+
+/**
+ * Queues one pill command.
+ *
+ * Resolves `true` when the command ran and `false` when `shouldRun` dropped it
+ * at the head of the queue, so a caller with another surface can show the
+ * message when the pill did not receive it.
+ */
 const enqueueToastCommand = (
   payload: Record<string, unknown>,
   onDelivered?: () => void,
   shouldRun?: () => boolean,
-  /** Report a delivery failure to the caller instead of only logging it. */
-  reportFailure = false,
-): Promise<void> => {
+  command: PillCommand = "sync_native_pill_assistant",
+): Promise<boolean> => {
   const next = toastQueue.then(async () => {
     // A conditional command re-checks its precondition when it reaches the
     // head of the queue, not when it was enqueued. This lets a dismissal
     // scheduled behind a newer show become a no-op once that show lands.
-    if (shouldRun && !shouldRun()) return;
-    await invoke<void>(
-      reportFailure ? "deliver_pill_outcome" : "sync_native_pill_assistant",
-      { payload: JSON.stringify(payload) },
-    );
+    if (shouldRun && !shouldRun()) return false;
+    await invoke<void>(command, { payload: JSON.stringify(payload) });
     onDelivered?.();
+    return true;
   });
   // Keep the chain alive after a rejection so one failed toast cannot wedge
   // every later one, while still surfacing the error to this caller.
@@ -150,14 +156,14 @@ const enqueueShowToast = async (options: ShowToastOptions): Promise<number> => {
 export const enqueuePillBannerCommand = (
   payload: Record<string, unknown>,
   shouldShow?: () => boolean,
-): Promise<void> =>
+): Promise<boolean> =>
   enqueueToastCommand(
     payload,
     () => {
       advanceNativeToastGeneration();
     },
     shouldShow,
-    true,
+    "deliver_pill_outcome",
   );
 
 export async function showToast(options: ShowToastOptions): Promise<void> {
@@ -167,7 +173,7 @@ export async function showToast(options: ShowToastOptions): Promise<void> {
 /** Show a toast and return the generation assigned after native delivery. */
 export const showToastWithGeneration = enqueueShowToast;
 
-const enqueueDismissToast = (shouldRun?: () => boolean): Promise<void> =>
+const enqueueDismissToast = (shouldRun?: () => boolean): Promise<boolean> =>
   enqueueToastCommand(
     { type: "dismiss_toast" },
     () => {

@@ -147,6 +147,19 @@ describe("sendPillOutcome", () => {
     expect(lastPayload().text).toBe("Saved for retry");
   });
 
+  it("reports a dropped outcome so the caller can use another surface", async () => {
+    const sent = sendPillOutcome({ text: "Saved for retry" }, () => false);
+    await flushPillQueue();
+
+    await expect(sent).resolves.toBe(false);
+  });
+
+  it("reports a delivered outcome as delivered", async () => {
+    const sent = sendPillOutcome({ text: "Saved for retry" }, () => true);
+
+    await expect(sent).resolves.toBe(true);
+  });
+
   it("hands a failed IPC to the caller instead of swallowing it", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("no pill window"));
     const sent = sendPillOutcome({ text: "Saved for retry" });
@@ -171,6 +184,23 @@ describe("syncPillVisibility", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("set_pill_visibility", {
       visibility: "hidden",
     });
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+  });
+
+  it("records the value before the write lands, so routing sees the new one", async () => {
+    let resolveWrite: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveWrite = resolve;
+        }),
+    );
+
+    const writing = syncPillVisibility("hidden");
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+
+    resolveWrite();
+    await writing;
     expect(getPillVisibilitySentToNative()).toBe("hidden");
   });
 
