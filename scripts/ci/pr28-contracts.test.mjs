@@ -7079,9 +7079,18 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("edge-maps the settle target once rather than each spring output", () => {
+    // The target is resolved by two helpers, each run only when a target is set or
+    // reset, and `track_settle` dispatches to them. The per-frame spring work stays
+    // in `track_settle` itself, after both helpers.
     const settle = source.sharedDrag
-      .split("fn track_settle(")[1]
+      .split("fn remap_settle_target(")[1]
       .split("fn estimate_velocity(")[0];
+    assert.match(settle, /fn start_settle\(/);
+    assert.match(
+      settle,
+      /None => self\.start_settle\(frame, speed\)/,
+    );
+    assert.match(settle, /Some\(raw\) => self\.remap_settle_target\(frame, raw\)/);
     // Mapping the target is not the same as mapping each spring output. The target
     // is resolved once per gesture, in the arm that has no target yet; every frame
     // after that clamps to it and never re-maps. Two `rest_point` calls are expected
