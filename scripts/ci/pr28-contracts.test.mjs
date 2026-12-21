@@ -68,6 +68,46 @@ function rustCode(text) {
   return chunks.join("") + text.slice(end);
 }
 
+// Removes Rust line and nested block comments, keeping string and char literal
+// contents. The result still holds every string the guards match against.
+function stripRustComments(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      const nl = text.indexOf("\n", i);
+      i = nl === -1 ? text.length : nl;
+    } else if (c === "/" && next === "*") {
+      let depth = 1;
+      i += 2;
+      while (depth && i < text.length) {
+        if (text[i] === "/" && text[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (text[i] === "*" && text[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      assert.equal(depth, 0, "unclosed Rust block comment");
+      out += " ";
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i += 1;
+    }
+  }
+  return out;
+}
+
 function routesPhase(raw, owner, bannerOwner) {
   const code = raw.replace(/\s+/gu, "");
   const arms = code.split("InMessage::Phase{phase,seq}=>");
@@ -345,18 +385,10 @@ const codeOf = (name, marker) => {
   const closes = new RegExp(`^ {${indent}}\\}`);
   let end = start + 1;
   while (end < lines.length && !closes.test(lines[end])) end += 1;
-  // Strip per line, not after joining: a `//` that runs to the end of a collapsed
-  // body takes the rest of the function with it, which is why the joined-text
-  // version still left comment prose behind. A `//` inside a string literal is
-  // kept, so the stripper only fires where the first quote is not before it.
-  const stripped = lines.slice(start, end + 1).map((line) => {
-    const at = line.indexOf("//");
-    const quote = line.indexOf('"');
-    if (at === -1) return line;
-    if (quote !== -1 && quote < at) return line;
-    return line.slice(0, at);
-  });
-  return collapse(stripped.join("\n"));
+  // Comments are removed by a tokenizer, not a per-line `//` cut: a `//` after a
+  // closed string literal, and a `/* ... */` block, are both comments, and a `//`
+  // inside a string is not. String contents stay, so string-sensitive guards still work.
+  return collapse(stripRustComments(lines.slice(start, end + 1).join("\n")));
 };
 
 // The `jobs:` table of a workflow as { name, body } records. A guard that has to
@@ -656,6 +688,35 @@ const assertGlobReexportCarriesReset = () => {
     "the shared notifier module must re-export the reset command to the platforms that glob-import it",
   );
 };
+
+describe("codeOf strips comments and keeps string literals", () => {
+  it("removes a line comment that follows a closed string and a block comment", () => {
+    const sample = [
+      'log::debug!("motion"); // arm_drag_if_moved(hwnd, state, screen);',
+      "/* arm_drag_if_moved(hwnd, state, screen); */",
+      'let label = "http://example.test"; arm_drag_if_moved(hwnd, state, screen);',
+    ].join("\n");
+    const code = collapse(stripRustComments(sample));
+    assert.doesNotMatch(
+      code,
+      /arm_drag_if_moved\(hwnd, state, screen\);\s*\/\/|\/\*/u,
+    );
+    assert.equal(
+      (code.match(/arm_drag_if_moved\(hwnd, state, screen\)/gu) ?? []).length,
+      1,
+    );
+    assert.match(code, /"http:\/\/example\.test"/u);
+  });
+
+  it("keeps a // inside a string and removes nested block comments", () => {
+    const sample =
+      'let u = "a//b"; /* outer /* inner */ still comment */ call();';
+    const code = collapse(stripRustComments(sample));
+    assert.match(code, /"a\/\/b"/u);
+    assert.doesNotMatch(code, /still comment|inner/u);
+    assert.match(code, /call\(\);/u);
+  });
+});
 
 describe("PR28 native reset contracts", () => {
   it("routes the reset command through every platform overlay", () => {
@@ -6758,13 +6819,19 @@ describe("native gesture adapter contracts", () => {
       /refuse_lost_drag_offer\(state\);/,
       "windowsPill: end_drag must run the lost-offer refusal",
     );
-    const windowsFallback = codeOf("windowsPill", "fn tick_drag_release_fallback(");
+    const windowsFallback = codeOf(
+      "windowsPill",
+      "fn tick_drag_release_fallback(",
+    );
     assert.match(
       windowsFallback,
       /refuse_lost_drag_offer\(state\); state\.pointer_down\.set\(false\);/,
       "windowsPill: the release fallback must refuse before it clears pointer_down",
     );
-    const windowsCapture = codeOf("windowsPill", "unsafe fn on_wm_capturechanged(");
+    const windowsCapture = codeOf(
+      "windowsPill",
+      "unsafe fn on_wm_capturechanged(",
+    );
     assert.match(
       windowsCapture,
       /refuse_lost_drag_offer\(state\); state\.pointer_down\.set\(false\);/,
@@ -7106,11 +7173,11 @@ describe("native gesture adapter contracts", () => {
       .split("fn remap_settle_target(")[1]
       .split("fn estimate_velocity(")[0];
     assert.match(settle, /fn start_settle\(/);
+    assert.match(settle, /None => self\.start_settle\(frame, speed\)/);
     assert.match(
       settle,
-      /None => self\.start_settle\(frame, speed\)/,
+      /Some\(raw\) => self\.remap_settle_target\(frame, raw\)/,
     );
-    assert.match(settle, /Some\(raw\) => self\.remap_settle_target\(frame, raw\)/);
     // Mapping the target is not the same as mapping each spring output. The target
     // is resolved once per gesture, in the arm that has no target yet; every frame
     // after that clamps to it and never re-maps. Two `rest_point` calls are expected
@@ -7131,10 +7198,17 @@ describe("native gesture adapter contracts", () => {
     // And the cap covers the glide alone. Applying it to the sum scaled the edge
     // correction too, which left a drop resting inside the gap `rest_point` had just
     // put it outside of -- and the settle saves whatever position it completes on.
+    // The cap lives in one helper that both the release and the retarget call, so a
+    // remap cannot skip it. The helper is read from the file, not from the arm above.
+    const helper = source.sharedDrag
+      .split("fn capped_settle_target(")[1]
+      .split("\nfn ")[0];
     assert.match(
-      settle,
+      helper,
       /let correction = \(mapped\.0 - raw\.0, mapped\.1 - raw\.1\)/,
     );
+    assert.match(settle.split("fn start_settle(")[1], /capped_settle_target\(/);
+    assert.match(settle.split("fn start_settle(")[0], /capped_settle_target\(/);
   });
 
   it("refreshes GTK hover after a missed release flushes the last drag move", () => {

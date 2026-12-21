@@ -284,8 +284,11 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
     let published = crate::pill_preferences::with_delivery(|| {
         if let Err(err) = replay_remembered_preferences(&process) {
             log::warn!("Failed to replay saved pill preferences; the pill was not started: {err}");
+            // Reap the child as the duplicate-publication cleanup does, so it does not
+            // linger as a zombie until the app exits.
             if let Ok(mut child) = process._child.lock() {
                 let _ = child.kill();
+                let _ = child.wait();
             }
             return false;
         }

@@ -203,13 +203,47 @@ describe("pull-request workflows", () => {
 // This recognizes the direct, single-line `node --test` commands used by these
 // workflows. A command can contain more than one test, including tests outside
 // scripts/ci; inspect every argument before any shell operator or comment.
+// Strips a shell comment from one logical line. A `#` starts a comment only at the
+// start of the line or after whitespace, and only outside single or double quotes.
+const stripShellComment = (line) => {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+};
+
+// Joins backslash-continued physical lines into logical lines, so a command split
+// across lines is read as one command.
+const logicalLines = (source) => {
+  const out = [];
+  let pending = "";
+  for (const raw of source.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/\\\s*$/.test(raw)) {
+      pending += raw.replace(/\\\s*$/, " ");
+      continue;
+    }
+    out.push(pending + raw);
+    pending = "";
+  }
+  if (pending) out.push(pending);
+  return out;
+};
+
 const directCiTests = (source) => {
   const tests = new Set();
-  for (const line of source.split("\n")) {
-    if (/^\s*#/.test(line)) continue;
-    const code = line.split(/\s+#/)[0];
+  for (const logical of logicalLines(source)) {
+    const code = stripShellComment(logical);
     for (const command of code.matchAll(/(?:^|\s)node --test\s+([^;&|\n]+)/g)) {
-      for (const arg of command[1].trim().split(/\s+/)) {
+      for (const raw of command[1].trim().split(/\s+/)) {
+        const arg = raw.replace(/^["']|["']$/g, "");
         if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(arg)) tests.add(arg);
       }
     }
@@ -237,6 +271,22 @@ describe("path filters include the guards they run", () => {
         "scripts/ci/fourth.test.mjs",
       ],
     );
+  });
+
+  it("reads quoted paths, quoted-comment hashes and backslash-continued commands", () => {
+    const source = [
+      '        run: node --test "scripts/ci/quoted.test.mjs" echo "a # b" && node --test scripts/ci/after-quote.test.mjs',
+      "        run: node --test \\",
+      "          scripts/ci/continued.test.mjs \\",
+      "          scripts/ci/continued-two.test.mjs",
+      "        run: echo done # node --test scripts/ci/commented.test.mjs",
+    ].join("\n");
+    assert.deepEqual([...directCiTests(source)].sort(), [
+      "scripts/ci/after-quote.test.mjs",
+      "scripts/ci/continued-two.test.mjs",
+      "scripts/ci/continued.test.mjs",
+      "scripts/ci/quoted.test.mjs",
+    ]);
   });
 
   it("lists every scripts/ci test a workflow executes", () => {

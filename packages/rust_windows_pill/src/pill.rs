@@ -731,7 +731,10 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 // The scale this grab was measured at. The canvas follows the display
                 // scale, so a DPI change before the arm would otherwise hand the
                 // controller an offset describing a different number of canvas pixels.
-                state.drag_grab_scale.set(state.content_scale.get());
+                // Record the scale the press was classified at, which is the presented
+                // hit mapping's, not the live one: the two differ after a resize whose
+                // upload was refused, and the arm-time conversion needs the true ratio.
+                state.drag_grab_scale.set(state.hit_scale());
                 // The origin the press point is relative to, read once and kept.
                 // `tick_long_press` compares a live `GetCursorPos` reading against
                 // this press point, and re-reading the origin there meant a window

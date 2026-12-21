@@ -21,8 +21,12 @@ Per-instruction status at the head of this PR:
 
 Scope decision: issue #428's acceptance criteria cover the pill behaviour and do not
 include the settings card rework, and the issue asks for a focused change. Instructions
-3, 5, 6 and 7 are therefore outside this pull request. They would need their own issue
-or a follow-up branch. This pull request does not claim them.
+3 and 5, and the settings-card parts of 6 and 7, are outside this pull request. They
+would need their own issue or a follow-up branch. This pull request does not claim them.
+The pill control this pull request changes keeps the checks that apply to it from
+instructions 6 and 7: default, hover, focus-visible, active, disabled and loading where
+relevant, and either a recording for moving changes or a disclosed real-surface
+inspection when capture cannot run.
 
 Instructions for reworking every UI surface this PR touches. Written before the
 code changes. Each instruction names the rule it satisfies so a reviewer can

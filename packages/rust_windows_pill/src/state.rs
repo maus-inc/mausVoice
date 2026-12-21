@@ -533,6 +533,12 @@ impl PillState {
         self.hit_mapping.borrow().presented().canvas_point(x, y)
     }
 
+    /// The scale of the presented hit mapping. A press is measured in this scale,
+    /// which can differ from `content_scale` after a resize whose upload was refused.
+    pub(crate) fn hit_scale(&self) -> f64 {
+        self.hit_mapping.borrow().presented().scale()
+    }
+
     pub(crate) fn hit_content_offset(&self) -> (f64, f64) {
         self.hit_mapping.borrow().presented().offset()
     }

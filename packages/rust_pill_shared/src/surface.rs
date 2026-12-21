@@ -51,6 +51,12 @@ impl HitMapping {
     pub fn offset(self) -> (f64, f64) {
         self.offset
     }
+
+    /// The scale this mapping divides window pixels by. A press records it so a
+    /// later scale change can be converted against the scale the press was measured at.
+    pub fn scale(self) -> f64 {
+        self.scale
+    }
 }
 
 impl Default for HitMapping {

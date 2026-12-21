@@ -326,6 +326,8 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     // make the row unfindable. The aliases carry the plainer words a person searches
     // with instead.
     show_pill_position_with_modifier_double_tap: [
+      "pill position",
+      "modifier",
       "find pill",
       "locate pill",
       "point pill",

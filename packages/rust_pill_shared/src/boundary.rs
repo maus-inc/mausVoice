@@ -454,6 +454,8 @@ impl BoundaryInfluence {
             && self.toward_y == other.toward_y
             && (self.depth_x - other.depth_x).abs() < EPSILON
             && (self.depth_y - other.depth_y).abs() < EPSILON
+            && (self.press_x - other.press_x).abs() < EPSILON
+            && (self.press_y - other.press_y).abs() < EPSILON
     }
 }
 
@@ -2848,6 +2850,7 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
     // `clamp` passes NaN straight through, so a non-finite influence would reach
     // the renderer and poison every point it multiplies. Rest is the only safe
     // reading of "no measurement".
+    let finite_or_rest = |v: f64| if v.is_finite() { v } else { 0.0 };
     let lift = if window.lift.is_finite() {
         window.lift
     } else {
@@ -2876,10 +2879,12 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
         // no motion input here to lean from.
         lean_x: 0.0,
         lean_y: 0.0,
-        depth_x: window.depth_x.clamp(0.0, 1.0),
-        depth_y: window.depth_y.clamp(0.0, 1.0),
-        press_x: window.press_x.clamp(0.0, 1.0),
-        press_y: window.press_y.clamp(0.0, 1.0),
+        // Every field gets the finite-to-rest rule, not only the scales. A NaN press on
+        // one axis would otherwise survive `clamp` and empty the contour on the other.
+        depth_x: finite_or_rest(window.depth_x).clamp(0.0, 1.0),
+        depth_y: finite_or_rest(window.depth_y).clamp(0.0, 1.0),
+        press_x: finite_or_rest(window.press_x).clamp(0.0, 1.0),
+        press_y: finite_or_rest(window.press_y).clamp(0.0, 1.0),
         crossing_x: cx,
         crossing_y: cy,
     }
@@ -2969,6 +2974,22 @@ mod on_monitor_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_non_finite_press_does_not_empty_the_contour_on_the_other_axis() {
+        let window = BoundaryInfluence {
+            press_x: f64::NAN,
+            press_y: 0.3,
+            depth_x: 0.3,
+            depth_y: 0.3,
+            ..BoundaryInfluence::at_rest()
+        };
+        let transform = pill_transform((1.0, 1.0), window);
+        assert_eq!(transform.press_x, 0.0);
+        assert!(transform.press_y > 0.0);
+        assert!(transform.depth_x.is_finite());
+        assert!(transform.has_deformed_contour());
+    }
 
     #[test]
     fn balanced_corner_press_still_dents_the_contour() {

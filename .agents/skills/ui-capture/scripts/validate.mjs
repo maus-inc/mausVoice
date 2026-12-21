@@ -285,9 +285,11 @@ if (haveTesseract && manifest) {
   const subs = steps
     .map((s, i) => ({ s, i }))
     .filter(({ s }) => s.action === "subtitle" && String(s.text ?? "").trim());
-  const totalFrames = gifFramesCurrent && Number.isFinite(tl.gif?.sampledFrames)
-    ? tl.gif.sampledFrames
-    : stats.frames;
+  // Raw frames are clamped against the raw capture count. `stats.frames` counts the
+  // delivered GIF, so using it for raw frames would clamp a late subtitle too early.
+  const totalFrames = gifFramesCurrent
+    ? (Number.isFinite(tl.gif?.sampledFrames) ? tl.gif.sampledFrames : stats.frames)
+    : (Number.isFinite(tl.capturedFrames) ? tl.capturedFrames : stats.frames);
   const results = [];
   for (let k = 0; k < subs.length; k++) {
     const { s } = subs[k];
