@@ -126,6 +126,14 @@ describe("validateVoiceActivationPhrases overlap", () => {
     expect(validateVoiceActivationPhrases("hey maus", "they stop")).toBeNull();
   });
 
+  it("finds an overlapping occurrence after a rejected boundary match", () => {
+    // The first `hey hey` starts inside `they`, so the boundary check rejects
+    // it; the occurrence at index 5 still overlaps and must be found.
+    expect(validateVoiceActivationPhrases("they hey hey", "hey hey")).toBe(
+      "overlap",
+    );
+  });
+
   it("does not treat a compact CJK match inside a longer Latin word as overlap", () => {
     // Native matching keeps the Latin edge, so `你好go` is not inside
     // `你好good`, and Settings must agree or it refuses a valid pair.

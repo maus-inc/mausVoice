@@ -343,7 +343,10 @@ const phraseDetected = (text: string, phrase: string): boolean => {
     ) {
       return true;
     }
-    from = end;
+    // Advance one code point, not the whole match, so an overlapping
+    // occurrence after a rejected boundary still counts.
+    const step = (text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
+    from = start + step;
   }
   if (![...phrase].some(isCjk)) return false;
   return cjkCompactDetected(text, phrase);
