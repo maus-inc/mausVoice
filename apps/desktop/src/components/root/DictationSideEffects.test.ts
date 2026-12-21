@@ -46,11 +46,16 @@ vi.mock("../../utils/log.utils", () => ({
 
 import {
   createStartupCompletionBarrier,
+  claimVoiceTakeForStop,
+  consumeVoiceTake,
   createPhaseBookkeeper,
+  endVoiceTake,
   orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
+  releaseCancelledWake,
+  releaseWakeOnAbort,
   runCurrentRecordingControl,
   surfacePersistedReviewInHistory,
 } from "./DictationSideEffects";
@@ -1633,5 +1638,213 @@ describe("postProcessFinalizedTranscript", () => {
       "store",
       "refresh",
     ]);
+  });
+});
+
+describe("consumeVoiceTake", () => {
+  it("returns the wake values and clears them from the refs", () => {
+    const origin = { current: true };
+    const keepFromSample = { current: 4_800 };
+    const cue = { current: "start" as "start" | "stop" | null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: true,
+      keepFromSample: 4_800,
+      cue: "start",
+    });
+    expect(origin.current).toBe(false);
+    expect(keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+  });
+
+  it("reports a manual take with no wake values", () => {
+    const origin = { current: false };
+    const keepFromSample = { current: null };
+    const cue = { current: null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: false,
+      keepFromSample: undefined,
+      cue: null,
+    });
+  });
+});
+
+describe("releaseCancelledWake", () => {
+  const refsFor = (generation: number) => ({
+    generation: { current: generation },
+    origin: { current: true },
+    keepFromSample: { current: 4_800 },
+  });
+
+  it("clears and declines the attempt that set the refs", () => {
+    const refs = refsFor(3);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(false);
+    expect(refs.keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+    expect(decline).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a newer wake's refs and worker wake alone", () => {
+    const refs = refsFor(4);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(true);
+    expect(refs.keepFromSample.current).toBe(4_800);
+    expect(cue.current).toBe("start");
+    expect(decline).not.toHaveBeenCalled();
+  });
+});
+
+describe("releaseWakeOnAbort", () => {
+  it("declines the wake and clears the ref when the take owns it", () => {
+    const take = { current: true };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).toHaveBeenCalledTimes(1);
+    expect(take.current).toBe(false);
+  });
+
+  it("leaves a manual take alone", () => {
+    const take = { current: false };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).not.toHaveBeenCalled();
+    expect(take.current).toBe(false);
+  });
+});
+
+describe("endVoiceTake", () => {
+  const stop = (accepted: boolean) => ({ kind: "stop", cue: "stop", accepted });
+  const setup = () => ({
+    cue: { current: null as "start" | "stop" | null },
+    refs: {
+      origin: { current: true },
+      takeActivated: { current: true },
+      keepFromSample: { current: null },
+      stopCommand: { current: false },
+      stopSealed: { current: false },
+      generation: { current: 0 },
+    },
+  });
+  const noController = { current: null };
+
+  it("marks the take when the stop phrase was accepted", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+    expect(cue.current).toBe("stop");
+  });
+
+  it("keeps the mark when a retire halt follows an accepted stop", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+  });
+
+  it("records whether native capture sealed the accepted stop phrase", () => {
+    const known = setup();
+    endVoiceTake(
+      { kind: "stop", cue: "stop", accepted: true, phraseStartSample: 8_000 },
+      known.cue,
+      noController,
+      known.refs,
+    );
+    expect(known.refs.stopSealed.current).toBe(true);
+
+    // A rebuilt sink sends u64::MAX, so the capture kept the phrase and the
+    // text fallback still has to remove it.
+    const kept = setup();
+    endVoiceTake(
+      {
+        kind: "stop",
+        cue: "stop",
+        accepted: true,
+        phraseStartSample: 18_446_744_073_709_552_000,
+      },
+      kept.cue,
+      noController,
+      kept.refs,
+    );
+    expect(kept.refs.stopSealed.current).toBe(false);
+  });
+
+  it("does not mark the take for a halt alone", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(false);
+  });
+
+  it("leaves a manual take and its cue alone when a halt arrives", () => {
+    const { cue, refs } = setup();
+    refs.origin.current = false;
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).not.toHaveBeenCalled();
+    expect(cue.current).toBeNull();
+  });
+
+  it("cancels a voice start that is still waiting for the pill", () => {
+    // `beginVoiceTake` sets origin before the controller resolves its start.
+    // A halt in that window must reach the controller, or the pending start
+    // opens a recording after the worker that hears the stop phrase is gone.
+    const { cue, refs } = setup();
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(cue.current).toBeNull();
+  });
+
+  it("ends a voice take when the halt reaches it", () => {
+    // Rust only declines to emit a stop when the retired worker does not own
+    // the take, and that is never a voice take: ownership survives every
+    // dictating state. So a halt that arrives for a voice take must reach the
+    // controller, or the recording and its listening indicator never end.
+    const { cue, refs } = setup();
+    const controller = {
+      current: {
+        isActive: true,
+        isStopping: false,
+        toggle: vi.fn(() => {
+          // The controller goes idle once the take's stop runs.
+          controller.current.isActive = false;
+          return 0;
+        }),
+      },
+    };
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
+    // The take's own stop path drops ownership, so a second halt cannot cut
+    // whatever records next.
+    expect(claimVoiceTakeForStop(refs.takeActivated)).toBe(true);
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the voice ownership when the take stops", () => {
+    const ref = { current: true };
+    expect(claimVoiceTakeForStop(ref)).toBe(true);
+    expect(ref.current).toBe(false);
+    // A second stop for the same take finds nothing to cut.
+    expect(claimVoiceTakeForStop(ref)).toBe(false);
   });
 });

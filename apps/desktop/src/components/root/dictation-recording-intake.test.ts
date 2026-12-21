@@ -230,7 +230,11 @@ describe("sealAndCheckLiveAudioDiscontinuity", () => {
         audio,
       ),
     ).toBe(false);
-    expect(sealLiveAudio).toHaveBeenCalledWith(audio.samples, audio.sampleRate);
+    expect(sealLiveAudio).toHaveBeenCalledWith(
+      audio.samples,
+      audio.sampleRate,
+      0,
+    );
     sealLiveAudio.mockReturnValue(false);
     expect(
       sealAndCheckLiveAudioDiscontinuity(
@@ -239,6 +243,27 @@ describe("sealAndCheckLiveAudioDiscontinuity", () => {
         audio,
       ),
     ).toBe(true);
+  });
+
+  it("passes the intentional voice trim through to the live seal", () => {
+    const audio = {
+      samples: new Float32Array([0.25]),
+      sampleRate: 16_000,
+      trimmedSamples: 3,
+    };
+    const sealLiveAudio = vi.fn().mockReturnValue(true);
+    expect(
+      sealAndCheckLiveAudioDiscontinuity(
+        "live-streaming",
+        { sealLiveAudio },
+        audio,
+      ),
+    ).toBe(false);
+    expect(sealLiveAudio).toHaveBeenCalledWith(
+      audio.samples,
+      audio.sampleRate,
+      3,
+    );
   });
 });
 
@@ -357,6 +382,21 @@ describe("audio intake ownership", () => {
     emitChunk([0.25, 0.5], 0);
     expect(intake.sealLiveAudio(new Float32Array(1), 16_000)).toBe(false);
     expect(intake.hasDiscontinuity()).toBe(true);
+  });
+
+  it("allows the intentional voice trim to seal a shorter final waveform", async () => {
+    const write = vi.fn();
+    const intake = await attachSessionAudioIntake(
+      sessionWith(write),
+      () => true,
+      () => true,
+      noOverflow,
+    );
+    emitChunk([0.25, 0.5, 0.75], 0);
+    expect(intake.sealLiveAudio(new Float32Array([0.25]), 16_000, 2)).toBe(
+      true,
+    );
+    expect(intake.hasDiscontinuity()).toBe(false);
   });
 
   it("replays a short missing tail in bounded chunks", async () => {

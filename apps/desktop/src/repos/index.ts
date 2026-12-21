@@ -60,6 +60,10 @@ import {
   OpenRouterGenerateTextRepo,
 } from "./generate-text.repo";
 import { BaseHotkeyRepo, LocalHotkeyRepo } from "./hotkey.repo";
+import {
+  BaseVoiceActivationRepo,
+  LocalVoiceActivationRepo,
+} from "./voice-activation.repo";
 import { BaseMemberRepo, LocalMemberRepo } from "./member.repo";
 import { BaseNativeRepo, LocalNativeRepo } from "./native.repo";
 import {
@@ -171,6 +175,10 @@ export const getTermRepo = (): BaseTermRepo => {
 
 export const getHotkeyRepo = (): BaseHotkeyRepo => {
   return new LocalHotkeyRepo();
+};
+
+export const getVoiceActivationRepo = (): BaseVoiceActivationRepo => {
+  return new LocalVoiceActivationRepo();
 };
 
 export const getApiKeyRepo = (): BaseApiKeyRepo => {

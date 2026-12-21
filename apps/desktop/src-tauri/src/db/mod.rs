@@ -28,7 +28,9 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
 pub const API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL: &str =
-    include_str!("migrations/104_api_key_custom_streaming_config.sql");
+    include_str!("migrations/105_api_key_custom_streaming_config.sql");
+pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
+    include_str!("migrations/104_voice_activation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -750,9 +752,15 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
+            version: 104,
+            description: "voice_activation",
+            sql: VOICE_ACTIVATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
             // The custom streaming config migration was not released before this
             // base update, so reserve the next version rather than colliding.
-            version: 104,
+            version: 105,
             description: "add_api_key_custom_streaming_config",
             sql: API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,

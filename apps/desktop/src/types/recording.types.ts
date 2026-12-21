@@ -1,6 +1,8 @@
 export type StopRecordingResponse = {
   samples: number[] | Float32Array;
   sampleRate?: number;
+  /** Samples the native voice stop removed from the tail. */
+  trimmedSamples?: number;
   /**
    * The capture failed partway through, so `samples` is what was recorded
    * before it did. Native reports this in the top bit of the sample-rate

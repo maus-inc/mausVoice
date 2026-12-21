@@ -2,10 +2,15 @@ const TAP_THRESHOLD_MS = 500;
 
 type ActivationPhase = "idle" | "starting" | "active" | "stopping";
 
+/** The generation identifies one activation attempt, so a callback that resumes
+ *  after a newer attempt started can tell that the attempt is not its own. */
+type ActivationCallback = (generation: number) => void | Promise<void>;
+
 /** Keep synchronous callback compatibility while adopting promises returned by async callbacks. */
 const invokeActivationCallback = (
-  callback: (() => void) | null,
-): Promise<void> => Promise.resolve(callback?.());
+  callback: ActivationCallback | null,
+  generation: number,
+): Promise<void> => Promise.resolve(callback?.(generation));
 
 export class ActivationController {
   private _isActive = false;
@@ -17,13 +22,13 @@ export class ActivationController {
   private phase: ActivationPhase = "idle";
   private stopRequested = false;
   private operationGeneration = 0;
-  private onActivateRef: (() => void) | null = null;
+  private onActivateRef: ActivationCallback | null = null;
   private onDeactivateRef: (() => void) | null = null;
   private readonly holdToTalk: boolean;
   private opChain: Promise<void> = Promise.resolve();
 
   constructor(
-    onActivate: () => void,
+    onActivate: ActivationCallback,
     onDeactivate: () => void,
     holdToTalk = false,
   ) {
@@ -32,7 +37,7 @@ export class ActivationController {
     this.holdToTalk = holdToTalk;
   }
 
-  setCallbacks(onActivate: () => void, onDeactivate: () => void): void {
+  setCallbacks(onActivate: ActivationCallback, onDeactivate: () => void): void {
     this.onActivateRef = onActivate;
     this.onDeactivateRef = onDeactivate;
   }
@@ -43,6 +48,13 @@ export class ActivationController {
 
   get isLocked(): boolean {
     return this._isLocked;
+  }
+
+  get isStopping(): boolean {
+    // A stop that arrives while the take is still starting is pending, not
+    // finished. Reporting it as stopping keeps a wake that lands now from
+    // setting origin and cue state that no path will clear.
+    return this.phase === "stopping" || this.stopRequested;
   }
 
   get shouldIgnoreActivation(): boolean {
@@ -80,7 +92,7 @@ export class ActivationController {
     this.enqueue(async () => {
       if (generation !== this.operationGeneration) return;
       try {
-        await invokeActivationCallback(this.onDeactivateRef);
+        await invokeActivationCallback(this.onDeactivateRef, generation);
       } finally {
         if (generation === this.operationGeneration) {
           this.phase = "idle";
@@ -89,8 +101,8 @@ export class ActivationController {
     });
   }
 
-  private doActivate(timestamp: number): void {
-    if (this.phase !== "idle") return;
+  private doActivate(timestamp: number): number {
+    if (this.phase !== "idle") return this.operationGeneration;
 
     this.clearPendingDeactivation();
     this.phase = "starting";
@@ -101,7 +113,7 @@ export class ActivationController {
     this.enqueue(async () => {
       if (generation !== this.operationGeneration) return;
       try {
-        await invokeActivationCallback(this.onActivateRef);
+        await invokeActivationCallback(this.onActivateRef, generation);
       } catch {
         if (generation === this.operationGeneration) {
           this.resetActiveState();
@@ -118,6 +130,8 @@ export class ActivationController {
         this.phase = "active";
       }
     });
+
+    return generation;
   }
 
   private doDeactivate(): void {
@@ -179,21 +193,21 @@ export class ActivationController {
     }
   }
 
-  toggle(): void {
+  toggle(): number {
     if (this.phase === "starting") {
       this.doDeactivate();
-      return;
+      return this.operationGeneration;
     }
-    if (this.phase === "stopping") return;
+    if (this.phase === "stopping") return this.operationGeneration;
 
     if (this.phase === "active") {
       this.doDeactivate();
-      return;
+      return this.operationGeneration;
     }
 
     this._isLocked = true;
     this.lastReleaseTimestamp = Date.now();
-    this.doActivate(Date.now());
+    return this.doActivate(Date.now());
   }
 
   reset(): void {

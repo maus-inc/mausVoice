@@ -32,6 +32,21 @@ import {
 
 const CONFIRMATION_PHRASE = "clear";
 
+/** The code `commands.rs` puts in front of a wipe failure the renderer owns the
+ *  text for, so a non-English user does not read the native English detail. */
+const CAPTURE_TEARDOWN_UNCONFIRMED = "capture-teardown-unconfirmed:";
+
+const localizeClearFailureCode = (
+  message: string,
+  intl: IntlShape,
+): string | null => {
+  if (!message.startsWith(CAPTURE_TEARDOWN_UNCONFIRMED)) return null;
+  return intl.formatMessage({
+    defaultMessage:
+      "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+  });
+};
+
 /**
  * What to tell someone whose clear failed.
  *
@@ -52,7 +67,22 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
     });
   }
   if (error instanceof Error) {
-    return localizeLocalDataGateMessage(error.message) ?? error.message;
+    return (
+      localizeClearFailureCode(error.message, intl) ??
+      localizeLocalDataGateMessage(error.message) ??
+      error.message
+    );
+  }
+  // Tauri rejects a `Result<_, String>` command with the string itself, so the
+  // native message arrives here unwrapped. A coded failure is translated, and
+  // an uncoded one is shown as the native command wrote it rather than replaced
+  // with a generic line that names no step.
+  if (typeof error === "string" && error.trim().length > 0) {
+    return (
+      localizeClearFailureCode(error, intl) ??
+      localizeLocalDataGateMessage(error) ??
+      error
+    );
   }
   return intl.formatMessage({
     defaultMessage: "Failed to clear local data.",

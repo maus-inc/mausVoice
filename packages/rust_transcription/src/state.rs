@@ -11,6 +11,7 @@ use crate::downloads::DownloadRegistry;
 use crate::models::WhisperModel;
 use crate::streaming_sessions::TranscriptionSessionRegistry;
 use crate::transcription::TranscriptionEngine;
+use crate::voice_activation::VoiceActivationRegistry;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,6 +19,7 @@ pub struct AppState {
     pub downloads: DownloadRegistry,
     model_download_locks: Arc<Mutex<HashMap<WhisperModel, Arc<Mutex<()>>>>>,
     pub transcription_sessions: TranscriptionSessionRegistry,
+    pub voice_activation_sessions: VoiceActivationRegistry,
     pub http_client: reqwest::Client,
     pub transcriber: TranscriptionEngine,
 }
@@ -36,6 +38,7 @@ impl AppState {
             downloads: DownloadRegistry::default(),
             model_download_locks: Arc::new(Mutex::new(HashMap::new())),
             transcription_sessions: TranscriptionSessionRegistry::default(),
+            voice_activation_sessions: VoiceActivationRegistry::default(),
             http_client,
         })
     }
