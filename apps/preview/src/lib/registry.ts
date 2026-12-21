@@ -1092,7 +1092,6 @@ export const REGISTRY: RegistryEntry[] = [
     usedIn: [
       `${D}components/chats/ConversationListItem.tsx`,
       `${D}components/common/ContextMenu.tsx`,
-      `${D}components/root/Header.tsx`,
       `${D}components/styling/AppStylingRow.tsx`,
       `${D}components/styling/ManualAddStyle.tsx`,
       `${D}components/styling/ManualStylingRow.tsx`,
