@@ -1725,7 +1725,7 @@ postProcessError?: string | null;
  * stored transcript instead. Persisted so the row still reads as
  * degraded after a save/load cycle.
  */
-postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null;
+postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null; 
 /**
  * True while a failed transcription's audio is still waiting for a retry.
  */
