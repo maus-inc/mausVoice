@@ -230,6 +230,11 @@ pub(crate) struct PillState {
     /// same flag; see `VisibleMotion::extra_motion`.
     pub(crate) stale: Cell<bool>,
 
+    /// Which panel owner the presented frame was drawn for. A button recorded in
+    /// the presented hit regions acts only while this still names the current owner,
+    /// so a frame that failed after a review was replaced cannot send for the old one.
+    pub(crate) presented_owner: RefCell<rust_pill_shared::surface::PresentedOwner>,
+
     // Broadcast transcript (live text above the pill)
     pub(crate) transcript_text: RefCell<String>,
     pub(crate) transcript_time_since_update: Cell<f64>,
@@ -437,6 +442,17 @@ impl PillState {
     }
 
     /// The transcript waiting for a review decision, if there is one.
+    /// Session, mode, conversation and pending review. A change to any of these
+    /// makes buttons drawn before it stale.
+    pub(crate) fn panel_identity(&self) -> (bool, String, Option<String>, Option<String>) {
+        (
+            self.assistant_active.get(),
+            self.assistant_input_mode.borrow().clone(),
+            self.assistant_conversation_id.borrow().clone(),
+            self.pending_review_id(),
+        )
+    }
+
     pub(crate) fn pending_review_id(&self) -> Option<String> {
         self.assistant_review
             .borrow()

@@ -19,6 +19,7 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
     cr.set_operator(cairo::Operator::Over);
 
     state.click_regions_staging.borrow_mut().clear();
+    state.presented_owner.borrow_mut().stage();
 
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();

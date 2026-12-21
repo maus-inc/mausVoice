@@ -231,6 +231,7 @@ fn on_assistant_state(msg: InMessage, state_tick: &Rc<PillState>, entry_tick: &g
     else {
         return;
     };
+    let previous_owner = state_tick.panel_identity();
     let was_active = state_tick.assistant_active.get();
     state_tick.assistant_active.set(active);
     *state_tick.assistant_input_mode.borrow_mut() = input_mode;
@@ -248,6 +249,12 @@ fn on_assistant_state(msg: InMessage, state_tick: &Rc<PillState>, entry_tick: &g
     let review_id = review.as_ref().map(|r| r.id.clone());
     let review_text = review.as_ref().map(|r| r.text.clone());
     *state_tick.assistant_review.borrow_mut() = review.map(|review| *review);
+    // A new owner invalidates every button drawn for the old one. They stay in the
+    // presented regions until a frame for the new owner lands, so the gate must
+    // refuse them in the meantime.
+    if state_tick.panel_identity() != previous_owner {
+        state_tick.presented_owner.borrow_mut().changed();
+    }
 
     // The entry is the review surface: a new transcript loads
     // into it for editing, and answering the review empties it
@@ -779,6 +786,8 @@ fn record_draw_outcome(
             // its input target had already moved. Retiring on success means a failed
             // paint keeps the reason standing and the next tick asks again.
             state.selector_placement.borrow().note_drawn();
+            // The owner the regions were staged for is now on the surface.
+            state.presented_owner.borrow_mut().publish();
             Ok(())
         }
         Err(error) => {
@@ -1441,6 +1450,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         flash_blue_active: Cell::new(false),
         flash_blue_elapsed: Cell::new(0.0),
         stale: Cell::new(false),
+        presented_owner: RefCell::new(Default::default()),
         transcript_text: RefCell::default(),
         transcript_time_since_update: Cell::new(0.0),
         transcript_opacity: Cell::new(0.0),
@@ -5512,6 +5522,9 @@ mod painted_deformation_tests {
                 (false, false, (20.0, 20.0), (20.0, 20.0), true),
             ] {
                 let state = initial_state(Backend::X11, None);
+                // The regions stand in for a presented frame, so its owner is presented too.
+                state.presented_owner.borrow_mut().stage();
+                state.presented_owner.borrow_mut().publish();
                 state.flash_visible.set(true);
                 *state.flash_action.borrow_mut() = Some("accept".to_string());
                 state
@@ -5570,6 +5583,9 @@ mod painted_deformation_tests {
 
             for (region_generation_offset, should_dismiss) in [(1u64, false), (0u64, true)] {
                 let state = initial_state(Backend::X11, None);
+                // The regions stand in for a presented frame, so its owner is presented too.
+                state.presented_owner.borrow_mut().stage();
+                state.presented_owner.borrow_mut().publish();
                 let current = state.flash_generation.get().wrapping_add(5);
                 state.flash_generation.set(current);
                 state.flash_visible.set(true);
@@ -6786,6 +6802,45 @@ mod painted_deformation_tests {
             assert!(!crate::input::drawn_for_pending(&state, Some("A")));
             assert!(crate::input::drawn_for_pending(&state, Some("B")));
             assert!(!crate::input::drawn_for_pending(&state, None));
+        });
+    }
+
+    /// A review that replaces A must make A's presented buttons stale at once, and a
+    /// failed frame for B must leave them stale. Only a frame for B may restore them.
+    #[test]
+    fn replaced_review_stales_presented_buttons_until_its_own_frame_lands() {
+        with_gtk(|| {
+            let state = recording_state();
+            let entry = gtk::Entry::new();
+            let assistant = |id: &str| -> crate::ipc::InMessage {
+                serde_json::from_str(&format!(
+                    r#"{{"type":"assistant_state","active":true,"input_mode":"type","compact":false,"conversation_id":null,"user_prompt":null,"messages":[],"streaming":null,"permissions":[],"review":{{"id":"{id}","text":"hello"}}}}"#
+                ))
+                .unwrap()
+            };
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+
+            on_assistant_state(assistant("A"), &state, &entry);
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            assert!(state.presented_owner.borrow().is_current());
+
+            on_assistant_state(assistant("B"), &state, &entry);
+            assert!(
+                !state.presented_owner.borrow().is_current(),
+                "a replaced review must stale the buttons presented for the old one"
+            );
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            assert!(
+                !state.presented_owner.borrow().is_current(),
+                "a failed frame for the new review must keep the old buttons stale"
+            );
+
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            assert!(state.presented_owner.borrow().is_current());
         });
     }
 

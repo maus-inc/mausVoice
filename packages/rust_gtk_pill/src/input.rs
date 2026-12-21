@@ -364,6 +364,11 @@ pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<S
 /// in the entry: the pipe it would be re-sent on is the one that just failed,
 /// so the entry is the only remaining copy.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
+    // Enter and the Send button both come here. A review replaced since the last
+    // presented frame is not on screen yet, so its text must not go out.
+    if !state.presented_owner.borrow().is_current() {
+        return false;
+    }
     submit_entry_inner(
         &state.entry_text,
         state.pending_review_id().as_deref(),
@@ -421,6 +426,11 @@ fn submit_entry_inner(
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+    // The presented regions may belong to a panel owner that has since changed. Such
+    // a button was drawn for something no longer on screen, so it acts on nothing.
+    if !state.presented_owner.borrow().is_current() {
+        return;
+    }
     let (ox, oy) = state.presented_content_offset.get();
     let x = x - ox;
     let y = y - oy;

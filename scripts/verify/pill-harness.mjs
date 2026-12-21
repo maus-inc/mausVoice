@@ -701,6 +701,9 @@ const children = new Set();
 // The output and display locks this run holds, released with the children.
 let heldLock = null;
 let displayLock = null;
+// True when `awaitDisplay` adopted a server this process did not start. Our child
+// exiting then says nothing about the display, which is still running.
+let displayReused = false;
 
 const track = (child) => {
   children.add(child);
@@ -756,8 +759,11 @@ const reap = () => {
   // A display this process started and has now stopped cannot keep a button held,
   // so a failed release there needs no quarantine. A display that still answers, or
   // one whose ownership is unknown, keeps the quarantine so the next run skips it.
+  // A reused display is not ours to stop, so its exit tells us nothing: keep the quarantine.
   const displayGone =
-    server !== null && (server.exitCode !== null || server.signalCode !== null);
+    !displayReused &&
+    server !== null &&
+    (server.exitCode !== null || server.signalCode !== null);
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
@@ -862,6 +868,7 @@ const awaitDisplay = async (stderr) => {
     if (xvfb?.exitCode !== null) {
       if (/already active|in use/i.test(stderr()) && displayUp()) {
         say(`display ${DISPLAY} was started concurrently, reusing it`);
+        displayReused = true;
         return;
       }
       fail(
@@ -921,6 +928,7 @@ const startDisplay = async (width, height) => {
         `display ${DISPLAY} is ${size.width}x${size.height} and is not this harness's Xvfb. Stop it, or record with PILL_DISPLAY=101.`,
       );
   }
+  displayReused = false;
   const stderr = spawnXvfb(width, height);
   await awaitDisplay(stderr);
   say(`display ${DISPLAY} up at ${width}x${height}`);
@@ -1759,9 +1767,7 @@ const record = async () => {
   // number: an odd `--width` fails the encode after the GIF is already written.
   // It is resolved before the captions are drawn, because the type has to be
   // authored at the size the resize leaves it.
-  const gifWidth = String(
-    Math.max(2, Math.round(Number(widthArg) / 2) * 2),
-  );
+  const gifWidth = String(Math.max(2, Math.round(Number(widthArg) / 2) * 2));
   const band = renderCaptions({
     framesRaw,
     framesDir,
