@@ -1700,10 +1700,10 @@ mod tests {
     use super::{
         accepted_stop_boundary, block_belongs_to_voice_take, capture_is_excluded, classify_quiet,
         guard_window_is_silent, map_device, phrase_span_seconds, plan_gap, process_segment,
-        prune_maps, quiet_candidate, reconcile_recording, should_recover, CaptureTimeline,
-        ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture, Sensitivity, UnavailableReason,
-        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, WorkerHandle,
-        TARGET_RATE,
+        prune_maps, quiet_candidate, reconcile_recording, should_recover, APPEND_BATCH_SAMPLES,
+        CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan, MAX_SIDECAR_CHUNK_SAMPLES,
+        QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
+        VoiceActivationSegment, WorkerHandle, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
