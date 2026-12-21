@@ -32,8 +32,6 @@
       "pointer": [
         {
           "action": "move",
-          "dx": 0,
-          "dy": 26,
           "after": 350,
           "x": 320,
           "y": 375
