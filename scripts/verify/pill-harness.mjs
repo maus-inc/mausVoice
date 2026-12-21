@@ -19,6 +19,7 @@
  * need a `cargo build` of Tauri and WebKit.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -1163,6 +1164,22 @@ const PAINT_MS = 250;
  */
 const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
 
+/** The xdotool arguments one pointer action needs, or null for an unknown one. */
+const pointerCommand = (action, window) => {
+  if (action.action === "move") {
+    const { x, y, dx = 0, dy = 0 } = action;
+    const absolute = Number.isFinite(x) && Number.isFinite(y);
+    const cx = window.X + window.WIDTH / 2;
+    const cy = window.Y + window.HEIGHT / 2;
+    const px = absolute ? x : cx + dx;
+    const py = absolute ? y : cy + dy;
+    return ["mousemove", "--sync", String(Math.round(px)), String(Math.round(py))];
+  }
+  if (action.action === "down") return ["mousedown", "1"];
+  if (action.action === "up") return ["mouseup", "1"];
+  return null;
+};
+
 /**
  * Drive the real pointer over the pill with xdotool, the way a hand would.
  *
@@ -1194,18 +1211,9 @@ const runPointer = async (actions) => {
     }
     const window = pillWindow();
     if (!window) fail("the pill has no window to point at", 1);
-    if (action.action === "move") {
-      const absolute = Number.isFinite(action.x) && Number.isFinite(action.y);
-      const x = absolute ? action.x : window.X + window.WIDTH / 2 + (action.dx ?? 0);
-      const y = absolute ? action.y : window.Y + window.HEIGHT / 2 + (action.dy ?? 0);
-      run(["mousemove", "--sync", String(Math.round(x)), String(Math.round(y))]);
-    } else if (action.action === "down") {
-      run(["mousedown", "1"]);
-    } else if (action.action === "up") {
-      run(["mouseup", "1"]);
-    } else {
-      fail(`unknown pointer action ${action.action}`, 1);
-    }
+    const args = pointerCommand(action, window);
+    if (!args) fail(`unknown pointer action ${action.action}`, 1);
+    run(args);
     // One frame for GTK to deliver and paint the event before whatever comes
     // next, unless the action asks for its own pause.
     await sleep(action.after ?? 30);
