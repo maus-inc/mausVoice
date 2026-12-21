@@ -91,6 +91,14 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
       container.querySelector('[data-testid="history-list-skeleton"]'),
     ).toBeNull();
     expect(container.textContent).toContain("No transcriptions yet.");
+    expect(container.textContent).toContain(
+      "Dictate something, and it will appear here.",
+    );
+
+    const openHistory = Array.from(container.querySelectorAll("*")).find(
+      (node) => node.textContent?.trim() === "Open history",
+    );
+    expect(openHistory).toBeDefined();
   });
 
   it("renders error copy and retries refreshVisibleTranscriptions when status is error", async () => {

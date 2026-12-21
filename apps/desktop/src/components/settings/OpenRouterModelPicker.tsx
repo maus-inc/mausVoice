@@ -536,7 +536,11 @@ export const OpenRouterModelPicker = ({
                   color: "text.secondary",
                 }}
               >
-                <FormattedMessage defaultMessage="No models found" />
+                {searchQuery.trim() ? (
+                  <FormattedMessage defaultMessage="No models match that search." />
+                ) : (
+                  <FormattedMessage defaultMessage="No models found" />
+                )}
               </Typography>
             </Box>
           )}

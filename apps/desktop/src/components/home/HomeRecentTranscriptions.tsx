@@ -20,6 +20,7 @@ const retryRecentTranscriptions = async (isCurrent: () => boolean) => {
 const renderZeroRecentState = (
   status: TranscriptionsState["status"],
   onRetry: () => void,
+  onViewHistory: () => void,
 ): ReactNode => {
   if (status === "idle" || status === "loading") {
     return <HistoryListSkeleton rows={2} />;
@@ -42,9 +43,21 @@ const renderZeroRecentState = (
     );
   }
   return (
-    <Typography variant="body2" sx={{ color: "text.secondary", mt: 1 }}>
-      <FormattedMessage defaultMessage="No transcriptions yet." />
-    </Typography>
+    <Stack spacing={1} sx={{ alignItems: "flex-start", mt: 1 }}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        <FormattedMessage defaultMessage="No transcriptions yet." />
+      </Typography>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        <FormattedMessage defaultMessage="Dictate something, and it will appear here." />
+      </Typography>
+      <Chip
+        label={<FormattedMessage defaultMessage="Open history" />}
+        variant="outlined"
+        clickable
+        onClick={onViewHistory}
+        sx={{ border: "none" }}
+      />
+    </Stack>
   );
 };
 
@@ -97,7 +110,7 @@ export const HomeRecentTranscriptions = () => {
           </Box>
         </>
       ) : (
-        renderZeroRecentState(status, handleRetry)
+        renderZeroRecentState(status, handleRetry, handleViewAll)
       )}
     </Box>
   );
