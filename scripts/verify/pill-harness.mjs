@@ -729,19 +729,9 @@ const waitChildren = (pending) => {
 };
 
 const reap = () => {
-  // Release while a display we started is still alive. A failed release is
-  // quarantined before the lock can be reclaimed by another recording.
+  // Release while a display we started is still alive. Whether a failed release
+  // needs a quarantine depends on what happens to that display below.
   const released = releaseHeldButton();
-  if (!released && displayLock) {
-    try {
-      writeFileSync(
-        displayLock,
-        `QUARANTINED: mouse button release failed on ${DISPLAY}`,
-      );
-    } catch (error) {
-      say(`could not quarantine display ${DISPLAY}: ${error.message}`);
-    }
-  }
   const server = xvfb;
   for (const child of children) {
     try {
@@ -763,10 +753,24 @@ const reap = () => {
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
+  // A display this process started and has now stopped cannot keep a button held,
+  // so a failed release there needs no quarantine. A display that still answers, or
+  // one whose ownership is unknown, keeps the quarantine so the next run skips it.
+  const displayGone =
+    server !== null && (server.exitCode !== null || server.signalCode !== null);
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
-  if (released) {
+  if (displayLock && !released && !displayGone) {
+    try {
+      writeFileSync(
+        displayLock,
+        `QUARANTINED: mouse button release failed on ${DISPLAY}`,
+      );
+    } catch (error) {
+      say(`could not quarantine display ${DISPLAY}: ${error.message}`);
+    }
+  } else if (displayLock) {
     releaseArtifactDir(displayLock, { log: say });
     displayLock = null;
   }
@@ -1642,6 +1646,13 @@ const record = async () => {
   const scenarioPath = requireRecordInputs();
   const { scenario, name, screen, focus, fps, bandHeight } =
     parseScenario(scenarioPath);
+  // Checked before the display starts, so a bad value fails before the capture
+  // is paid for rather than after the GIF is written.
+  const outWidth = Math.round(focus.width * focus.scale);
+  const widthArg = opt("--width", String(Math.min(outWidth, 640)));
+  if (!Number.isFinite(Number(widthArg))) {
+    fail(`--width must be a number, got "${widthArg}"`);
+  }
   const outDir = artifactDir(opt("--out", null), name);
   const framesRaw = join(outDir, "frames-raw");
   const framesDir = join(outDir, "frames");
@@ -1743,18 +1754,13 @@ const record = async () => {
   const measuredFps =
     span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
 
-  const outWidth = Math.round(focus.width * focus.scale);
   const outHeight = Math.round(focus.height * focus.scale);
   // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
   // number: an odd `--width` fails the encode after the GIF is already written.
   // It is resolved before the captions are drawn, because the type has to be
   // authored at the size the resize leaves it.
   const gifWidth = String(
-    Math.max(
-      2,
-      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
-        2,
-    ),
+    Math.max(2, Math.round(Number(widthArg) / 2) * 2),
   );
   const band = renderCaptions({
     framesRaw,

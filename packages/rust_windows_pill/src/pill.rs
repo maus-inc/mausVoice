@@ -854,6 +854,9 @@ unsafe fn on_wm_capturechanged(hwnd: HWND) -> LRESULT {
         if let Some(ref state) = *s.borrow() {
             state.long_press_active.set(false);
             state.long_press_elapsed.set(0.0);
+            // Refuse the press before the hold ends, or the queued button-up
+            // reads it as a click. See `refuse_lost_drag_offer`.
+            refuse_lost_drag_offer(state);
             // The gesture is over, so hover stops being pinned.
             state.pointer_down.set(false);
             // The capture is already gone, so only persist the position.
@@ -4511,10 +4514,11 @@ fn cancel_drag_gesture(hwnd: HWND, state: &PillState) {
 ///
 /// Every drag must end through this function so the capture is always
 /// released — a leaked capture would swallow mouse input system-wide.
-fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
-    // A pending eligible press can lose its drag offer between the last tick
-    // and the button-up or capture backstop. An originally click-only press
-    // remains valid, including the click that stops a take.
+/// Refuses an eligible press whose drag offer was lost while the hold ran, so its
+/// release is not classified as a body click. An originally click-only press stays
+/// valid, including the click that stops a take. Must run while `pointer_down` is
+/// still set, because that is what marks the press as held.
+fn refuse_lost_drag_offer(state: &PillState) {
     if state.pointer_down.get()
         && !state.dragging.get()
         && rust_pill_shared::refuses_the_click(state.press_arm.get())
@@ -4522,6 +4526,13 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
     {
         state.drag_cancelled.set(true);
     }
+}
+
+fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
+    // A pending eligible press can lose its drag offer between the last tick
+    // and the button-up or capture backstop. The backstops that clear
+    // `pointer_down` first call this too, so the refusal is not skipped there.
+    refuse_lost_drag_offer(state);
     let was_dragging = state.dragging.get();
     // Recorded before anything clears it. The frame tick's release backstop can reach
     // here before the queued `WM_LBUTTONUP` is dispatched, and that message would then
@@ -4826,6 +4837,7 @@ fn tick_drag_release_fallback(hwnd: HWND, state: &PillState) {
     // what consumes it -- clearing it here is exactly the bug it exists to prevent.
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
+    refuse_lost_drag_offer(state);
     state.pointer_down.set(false);
     let _ = end_drag(hwnd, state, true);
     // Recompute hover against the real cursor position, so a gesture that ended

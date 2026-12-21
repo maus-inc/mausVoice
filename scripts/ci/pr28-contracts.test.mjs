@@ -6744,11 +6744,31 @@ describe("native gesture adapter contracts", () => {
       /if !drag_available\(state\) \{ [\s\S]*?state\.drag_cancelled\.set\(true\); return; \}/,
       "windowsPill: refuse an offer withdrawn before the movement arm",
     );
+    // The refusal lives in one helper. `end_drag` runs it, and both backstops that
+    // clear `pointer_down` run it first, so the queued button-up still sees it.
+    const windowsRefuse = codeOf("windowsPill", "fn refuse_lost_drag_offer(");
+    assert.match(
+      windowsRefuse,
+      /if state\.pointer_down\.get\(\) && !state\.dragging\.get\(\) && rust_pill_shared::refuses_the_click\(state\.press_arm\.get\(\)\) && !drag_available\(state\) \{ state\.drag_cancelled\.set\(true\); \}/,
+      "windowsPill: release must notice a lost offer without cancelling click-only presses",
+    );
     const windowsEnd = codeOf("windowsPill", "fn end_drag(");
     assert.match(
       windowsEnd,
-      /if state\.pointer_down\.get\(\) && !state\.dragging\.get\(\) && rust_pill_shared::refuses_the_click\(state\.press_arm\.get\(\)\) && !drag_available\(state\) \{ state\.drag_cancelled\.set\(true\); \}/,
-      "windowsPill: release must notice a lost offer without cancelling click-only presses",
+      /refuse_lost_drag_offer\(state\);/,
+      "windowsPill: end_drag must run the lost-offer refusal",
+    );
+    const windowsFallback = codeOf("windowsPill", "fn tick_drag_release_fallback(");
+    assert.match(
+      windowsFallback,
+      /refuse_lost_drag_offer\(state\); state\.pointer_down\.set\(false\);/,
+      "windowsPill: the release fallback must refuse before it clears pointer_down",
+    );
+    const windowsCapture = codeOf("windowsPill", "unsafe fn on_wm_capturechanged(");
+    assert.match(
+      windowsCapture,
+      /refuse_lost_drag_offer\(state\); state\.pointer_down\.set\(false\);/,
+      "windowsPill: the capture-change backstop must refuse before it clears pointer_down",
     );
 
     // macOS has the same tick/release split, and its move handler only set the

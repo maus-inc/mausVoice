@@ -297,8 +297,10 @@ impl WindowContact {
             toward_y: self.toward_y.clamp(-1, 1),
             depth_x: x,
             depth_y: y,
-            press_x: px,
-            press_y: py,
+            // Reduced motion keeps the cue depths for the border and ring but reports
+            // no press, so the contour stays the rest capsule.
+            press_x: 0.0,
+            press_y: 0.0,
         }
     }
 }
@@ -2667,9 +2669,11 @@ impl PillTransform {
     /// reduced-motion frame painted a capsule dented by up to `CONTOUR_DENT` while the
     /// painted body rectangle had not moved at all.
     fn engaged_depths(&self) -> (f64, f64) {
+        // Gate on the presses, not the scales. Equal presses of 1/7 on both axes
+        // give scales of exactly 1.0, because the taper cancels the squeeze, so a
+        // scale test would report no dent for a pill that is pressed on both axes.
         let engaged = self.press_x > 0.0 || self.press_y > 0.0;
-        let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
-        if !deforming {
+        if !engaged {
             return (0.0, 0.0);
         }
         (self.press_x.clamp(0.0, 1.0), self.press_y.clamp(0.0, 1.0))
@@ -2967,6 +2971,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn balanced_corner_press_still_dents_the_contour() {
+        // Presses of 1/7 on both axes are the balance point where the taper cancels
+        // the squeeze, so both scales are exactly 1.0. The dent must still show.
+        let press = 1.0 / 7.0;
+        let (sx, sy) = directional_scales(press, press, true);
+        let mut transform = PillTransform::IDENTITY;
+        transform.scale_x = sx;
+        transform.scale_y = sy;
+        transform.press_x = press;
+        transform.press_y = press;
+        transform.depth_x = press;
+        transform.depth_y = press;
+        assert!(transform.has_deformed_contour());
+    }
+
+    #[test]
     fn attached_contour_detection_matches_the_body_shape_gate() {
         let rest = PillTransform::IDENTITY;
         assert!(!rest.has_deformed_contour());
@@ -2990,13 +3010,13 @@ mod tests {
         );
         assert!(
             !PillTransform {
-                press_x: 1.0,
-                scale_x: 1.0,
-                scale_y: 1.0,
+                depth_x: 1.0,
+                press_x: 0.0,
+                press_y: 0.0,
                 ..rest
             }
             .has_deformed_contour(),
-            "calm pressure does not change shape"
+            "calm reports no press, so the shape stays at rest"
         );
         assert!(PillTransform {
             press_x: 1.0,

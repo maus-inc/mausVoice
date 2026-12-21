@@ -311,6 +311,16 @@ impl DragController {
         self.phase == DragPhase::Settling
     }
 
+    /// The point a release settle is moving toward, while one is running. A frame
+    /// that has no live pointer reading can keep the settle going from this point.
+    pub fn release_point(&self) -> Option<(f64, f64)> {
+        if self.is_settling() {
+            self.release_anchor
+        } else {
+            None
+        }
+    }
+
     /// Select the live pointer while held, but keep the drop monitor stable
     /// during settling even if the pointer moves to another screen.
     pub fn monitor_anchor(&self, pointer: (f64, f64), held: bool) -> (f64, f64) {

@@ -277,15 +277,23 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         reader_running: std::sync::atomic::AtomicBool::new(true),
     });
 
-    if !publish_pill_process(app, process) {
+    // Replay and publish share one delivery section. A choice made after the snapshot
+    // cannot reach the pill ahead of the older replayed value, and a pill that could
+    // not take its saved choices is never published as the active overlay. The next
+    // start replays them again.
+    let published = crate::pill_preferences::with_delivery(|| {
+        if let Err(err) = replay_remembered_preferences(&process) {
+            log::warn!("Failed to replay saved pill preferences; the pill was not started: {err}");
+            if let Ok(mut child) = process._child.lock() {
+                let _ = child.kill();
+            }
+            return false;
+        }
+        publish_pill_process(app, process.clone())
+    });
+    if !published {
         return false;
     }
-
-    crate::pill_preferences::with_delivery(|| {
-        if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-            replay_remembered_preferences(&pill);
-        }
-    });
     start_stdout_reader(app.clone(), reader);
 
     log::info!(
@@ -381,14 +389,13 @@ pub fn notify_pill_loading_indicator<R: tauri::Runtime>(
 }
 
 /// Sends the remembered choices to a pill that has just started, so it shows what the
-/// user chose rather than its defaults. A failed write is logged: the pill still runs,
-/// and the next change sends the value again.
-fn replay_remembered_preferences(pill: &PillProcess) {
+/// user chose rather than its defaults. The first failed write stops the replay and is
+/// returned: a failed write closes the pipe, so the rest could not be delivered either.
+fn replay_remembered_preferences(pill: &PillProcess) -> Result<(), String> {
     for message in crate::pill_preferences::snapshot().replay_messages() {
-        if let Err(err) = pill.send(&message) {
-            log::warn!("Failed to replay a saved pill preference: {err}");
-        }
+        pill.send(&message)?;
     }
+    Ok(())
 }
 
 /// Forwards the active writing-style name and total count to the native

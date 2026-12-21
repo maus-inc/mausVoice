@@ -321,9 +321,10 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "activity",
       "transcribing",
     ],
-    // The key is this row's message id, so the title keeps its wording: a
-    // rename here would make the row unfindable. The aliases carry the plainer
-    // words a person searches with instead.
+    // The setting key is this row's stable identity. Its title is the message id
+    // from SETTING_TITLE_KEYS, so the title keeps its wording: a rename there would
+    // make the row unfindable. The aliases carry the plainer words a person searches
+    // with instead.
     show_pill_position_with_modifier_double_tap: [
       "find pill",
       "locate pill",

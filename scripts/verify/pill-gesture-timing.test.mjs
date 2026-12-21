@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   claimLock,
   dragSegments,
@@ -336,10 +337,12 @@ it("refuses wrong, missing and stale caption samples at the validator entry poin
       spawnSync(
         process.execPath,
         [
-          new URL(
-            "../../.agents/skills/ui-capture/scripts/validate.mjs",
-            import.meta.url,
-          ).pathname,
+          fileURLToPath(
+            new URL(
+              "../../.agents/skills/ui-capture/scripts/validate.mjs",
+              import.meta.url,
+            ),
+          ),
           capture,
         ],
         {

@@ -1794,8 +1794,14 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     let display = window.display();
     let scale = x11_root_scale(window);
     // Without a pointer reading the frame is skipped, not placed at the origin.
-    // The next tick asks again, so a transient failure costs one frame.
-    let Some((cx, cy)) = root_pointer(window) else {
+    // The next tick asks again, so a transient failure costs one frame. A release
+    // settle has its own point to move toward, so it keeps going without a reading
+    // and still reaches its completed-settle save.
+    let settle_point = (!dragging)
+        .then(|| state.drag_motion.borrow().release_point())
+        .flatten()
+        .map(|(x, y)| (x.round() as i32, y.round() as i32));
+    let Some((cx, cy)) = root_pointer(window).or(settle_point) else {
         return;
     };
     let (anchor_x, anchor_y) = state
@@ -3091,8 +3097,14 @@ mod client_identity_tests {
             "the drop path must propagate a failed reading"
         );
         assert!(
-            production.contains("let Some((cx, cy)) = root_pointer(window) else"),
+            production.contains("let Some((cx, cy)) = root_pointer(window).or(settle_point) else"),
             "the drag tick must skip the frame on a failed reading"
+        );
+        assert!(
+            production.contains(
+                "(!dragging)\n        .then(|| state.drag_motion.borrow().release_point())"
+            ),
+            "only a release settle, never a held drag, may fall back to its own point"
         );
         let cursor = source
             .split("let cursor_pos = move ||")

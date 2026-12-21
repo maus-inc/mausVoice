@@ -2521,12 +2521,18 @@ fn current_wayland_drag_bounds(
         f64::from(window.allocated_width()),
         f64::from(window.allocated_height()),
     );
-    let (x, y, w, h) = draw::pill_position_at_rest(state, surface.0, surface.1);
+    // The pill paints at the content offset inside the draw canvas, so the rest
+    // rectangle is measured in that canvas and shifted by the same offset. Measuring
+    // it in the allocated surface would move the clamp off the painted pill when the
+    // two sizes differ.
+    let (x, y, w, h) =
+        draw::pill_position_at_rest(state, state.draw_width.get(), state.draw_height.get());
+    let (ox, oy) = state.content_offset();
     let offset = (
         state.drag_draw_offset_x.get(),
         state.drag_draw_offset_y.get(),
     );
-    wayland_drag_bounds(surface, (x - offset.0, y - offset.1, w, h))
+    wayland_drag_bounds(surface, (x + ox - offset.0, y + oy - offset.1, w, h))
 }
 
 /// One frame of Wayland/LayerShell drag motion: the newest motion sample runs
