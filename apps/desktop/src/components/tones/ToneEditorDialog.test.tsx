@@ -751,6 +751,64 @@ describe("ToneEditorDialog edit mode", () => {
     expect(closeToneEditorDialogMock).toHaveBeenCalled();
   });
 
+  it.each(["success", "cleanup rejection"] as const)(
+    "restores keyboard focus after the editor unmounts: %s",
+    async (outcome) => {
+      let finish!: () => void;
+      deleteToneMock.mockReturnValueOnce(
+        new Promise<void>((resolve, reject) => {
+          finish =
+            outcome === "success"
+              ? resolve
+              : () => reject(new Error("cleanup failed"));
+        }),
+      );
+      let frame: FrameRequestCallback | undefined;
+      const frameSpy = vi
+        .spyOn(window, "requestAnimationFrame")
+        .mockImplementation((callback) => {
+          frame = callback;
+          return 1;
+        });
+      const page = document.createElement("div");
+      page.dataset.scrollListPage = "";
+      page.innerHTML =
+        '<div data-manual-style-row="tone1"><button data-manual-style-more>Deleted</button></div><div data-manual-style-row="tone2"><button data-manual-style-more>Next</button></div>';
+      document.body.append(page);
+      try {
+        seedEdit();
+        renderDialog();
+        act(() => requiredButton("Delete").click());
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        const confirmDialog = dialogs[dialogs.length - 1];
+        const confirm = [...confirmDialog.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Delete",
+        )!;
+        vi.spyOn(confirm, "matches").mockReturnValue(true);
+        act(() => {
+          confirm.focus();
+          confirm.click();
+        });
+        expect(deleteToneMock).toHaveBeenCalledOnce();
+        expect(frame).toBeUndefined();
+        await act(async () => {
+          const state = structuredClone(getAppState());
+          state.toneEditor.open = false;
+          delete state.toneById.tone1;
+          setAppState(state, true);
+          page.querySelector('[data-manual-style-row="tone1"]')!.remove();
+        });
+        await act(async () => finish());
+        expect(frame).toBeDefined();
+        act(() => frame!(0));
+        expect(document.activeElement?.textContent).toBe("Next");
+      } finally {
+        frameSpy.mockRestore();
+        page.remove();
+      }
+    },
+  );
+
   it("resets state when switching between create and edit", () => {
     seedCreate();
     renderDialog();

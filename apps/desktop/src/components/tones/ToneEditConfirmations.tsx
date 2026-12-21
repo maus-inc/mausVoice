@@ -20,6 +20,8 @@ export const ToneEditConfirmations = ({
 }) => (
   <>
     <ConfirmDialog
+      compactViewport
+      focusContentOnOpen
       isOpen={deleteOpen}
       title={<FormattedMessage defaultMessage="Delete style" />}
       content={
@@ -28,7 +30,6 @@ export const ToneEditConfirmations = ({
       onCancel={onCancelDelete}
       onConfirm={onDelete}
       busy={isBusy}
-      cancelButtonProps={{ autoFocus: true }}
       confirmLabel={<FormattedMessage defaultMessage="Delete" />}
       confirmButtonProps={{ color: "error" }}
     />

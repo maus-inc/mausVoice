@@ -100,14 +100,11 @@ it.each(["delete", "discard"] as const)(
       const cancel = [...dialog.querySelectorAll("button")].find(
         (button) => button.textContent === "Cancel",
       )!;
-      if (kind === "discard") {
-        const explanation =
-          dialog.querySelector<HTMLElement>('[role="region"]')!;
-        expect(document.activeElement).toBe(explanation);
-        expect(explanation.textContent).toContain("unsaved changes");
-      } else {
-        expect(document.activeElement).toBe(cancel);
-      }
+      const explanation = dialog.querySelector<HTMLElement>('[role="region"]')!;
+      expect(document.activeElement).toBe(explanation);
+      expect(explanation.textContent).toContain(
+        kind === "discard" ? "unsaved changes" : "delete this style",
+      );
       // JSDOM does not dispatch the browser's synthesized click on Enter.
       await act(async () => cancel.click());
       expect(

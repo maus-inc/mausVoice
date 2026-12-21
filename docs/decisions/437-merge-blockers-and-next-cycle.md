@@ -1264,3 +1264,49 @@ The forced serial uncached Turbo run for staged tree
 `a58f914` and conflicting PR head `e69cb5a`. This documentation-only addition
 does not establish native validation, a full-diff review, hosted checks, or
 completion of the remaining overlay audit.
+
+### Style deletion confirmations and focus after removal
+
+The style row's Delete action and the editor's Delete button open separate
+confirmations. In the actual Chromium desktop preview with synthetic styles,
+both reproduced clipped warnings and actions at 360 × 380 with CSS zoom 2;
+the parent bounds alone would not catch this. Each now uses compact scrolling
+and initially focuses its named warning. The confirmation's busy/duplicate
+and Escape guards remain in place. The smallest layout requires scrolling.
+
+For each route, keyboard checks in both schemes at 360 × 380 and 800 × 600,
+zoom 1 and 2, reached the end of the warning, canceled, preserved the row or
+editor draft, and restored focus to the opener. In a separate component fixture,
+all ten catalogs and both schemes at 360 × 380 zoom 2 reached the localized
+warning end and canceled; the editor fixture wraps the actual confirmation in
+a synthetic parent, whereas the row fixture renders the actual row and records
+mock `tone_delete` invocations. These checks do not establish native scaling,
+WebKit, screen-reader announcements, human translation quality or durable
+storage. [Before/after screenshots](../assets/437-style-delete-zoom/) are from
+the preview; its mock success toast and eye overlay obscure portions of some
+captures. The eye is not a claim about packaged Tauri.
+
+A separate synthetic keyboard-confirmation path exposed that deleting from the
+editor removed the row and editor but left focus on `body`; deleting from the
+row already chose a neighbouring style. The editor now captures the same
+keyboard-only fallback before starting the delete and schedules it when the
+operation settles, including when subsequent cleanup rejects after removal.
+The helper refuses to move focus if the row remains or reappears, the page has
+left, a user has moved focus, or a candidate is hidden/inert. The helper is a
+no-op where the Styles list is not mounted. In mocked-preview light and dark
+at zoom 2, confirming deletion of a synthetic style from either route removed
+its row and returned keyboard focus to the adjacent Polished action. No real
+user styles were deleted. Five focused suites passed 57 tests; a deliberate
+removal of the restoration call made the dedicated integration test fail.
+The integration uses a deferred mock for both successful completion and cleanup
+rejection after the row disappears; other tests cover moved focus, failed or
+reappearing rows and hidden/inert targets. This is a renderer focus fix, not
+proof that a rejected native mutation has a known durable outcome. TypeScript,
+targeted oxlint and Fallow passed (Fallow warning verdict).
+
+The forced serial uncached Turbo run on staged tree
+`5cb0d2f6194c55912a6fb4e6862f2c35883523e3` passed 22/22 tasks, including
+6,905 desktop tests passed and 54 skipped. The next check still showed remote
+base `a58f914` and conflicting PR head `e69cb5a`. This documentation-only
+addition does not resolve the remaining audit, native verification, full-diff
+review, or hosted check blockers.

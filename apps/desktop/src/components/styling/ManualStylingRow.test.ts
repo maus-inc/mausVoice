@@ -141,7 +141,7 @@ describe("ManualStylingRow destructive delete", () => {
     expect(deleteToneMock).not.toHaveBeenCalled();
   });
 
-  it("focuses Cancel and locks dismissal and duplicate deletes while pending", async () => {
+  it("focuses the warning and locks dismissal and duplicate deletes while pending", async () => {
     let reject!: (reason: Error) => void;
     deleteToneMock.mockReturnValueOnce(
       new Promise((_resolve, fail) => {
@@ -158,7 +158,13 @@ describe("ManualStylingRow destructive delete", () => {
     const buttons = Array.from(dialog.querySelectorAll("button"));
     const cancel = buttons.find((el) => el.textContent?.trim() === "Cancel")!;
     const confirm = buttons.find((el) => el.textContent?.trim() === "Delete")!;
-    expect(document.activeElement).toBe(cancel);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const warning = dialog.querySelector<HTMLElement>('[role="region"]')!;
+    expect(document.activeElement).toBe(warning);
+    expect(warning.textContent).toContain("delete this style");
+    expect(deleteToneMock).not.toHaveBeenCalled();
     act(() => {
       confirm.focus();
       confirm.click();

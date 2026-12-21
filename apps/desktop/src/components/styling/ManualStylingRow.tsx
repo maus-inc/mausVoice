@@ -217,6 +217,8 @@ const ToneDeleteDialog = ({
   onConfirm: () => void;
 }) => (
   <ConfirmDialog
+    compactViewport
+    focusContentOnOpen
     isOpen={isOpen}
     title={<FormattedMessage defaultMessage="Delete style" />}
     content={
@@ -225,7 +227,6 @@ const ToneDeleteDialog = ({
     onCancel={onCancel}
     onConfirm={onConfirm}
     confirmLabel={<FormattedMessage defaultMessage="Delete" />}
-    cancelButtonProps={{ autoFocus: true }}
     confirmButtonProps={{ color: "error" }}
     busy={isDeleting}
   />

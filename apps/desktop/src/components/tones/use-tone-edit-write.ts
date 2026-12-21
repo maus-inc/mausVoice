@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tone } from "@maus-inc/types";
 import { deleteTone, upsertTone } from "../../actions/tone.actions";
 import { getAppState } from "../../store";
+import { prepareStyleDeleteFocus } from "../styling/style-delete-focus";
 import { sameToneDraft } from "./tone-form.utils";
 import type { ToneEditDraft } from "./use-tone-edit-draft";
 
@@ -90,6 +91,7 @@ export const useToneEditWrite = ({
       return;
     }
     writePending.current = true;
+    const restoreFocus = prepareStyleDeleteFocus(tone.id);
     setIsDeleting(true);
     try {
       await deleteTone(tone.id);
@@ -101,6 +103,10 @@ export const useToneEditWrite = ({
       // deleteTone already surfaced an error snackbar; swallow the rethrow
       // so the confirm-dialog callback does not create an unhandled rejection.
     } finally {
+      // A later cleanup can fail after the record and editor were removed.
+      // The focus helper only acts when the row is actually gone and focus
+      // has not moved elsewhere; a rejected delete with its row intact is safe.
+      restoreFocus();
       writePending.current = false;
       setIsDeleting(false);
     }
