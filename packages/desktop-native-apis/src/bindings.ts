@@ -1180,7 +1180,6 @@ async syncNativePillAssistant(payload: string) : Promise<void> {
 },
 /**
  * Deliver a terminal outcome to the pill and report whether it arrived.
- *
  * Separate from `sync_native_pill_assistant` because the two have different
  * contracts. A toast or an assistant-state update has no other surface, so it
  * is sent and forgotten. An outcome has the app window behind it, so its
