@@ -2085,11 +2085,10 @@ export const DictationSideEffects = () => {
    * Shows a terminal outcome for the recording that owns the pill.
    *
    * The session number is captured when a take is made, so a take that
-   * finishes after the next recording started is refused. That is the whole
-   * guard: the pill clears the banner when a recording phase arrives, so a
-   * result can never paint over a newer recording's Connecting, Recording or
-   * Loading state, and an outcome from the session that still owns the pill is
-   * always allowed.
+   * finishes after the next recording started is refused. The native pill
+   * clears its banner when a recording starts, and this gate is what stops a
+   * stale outcome from painting over the pill again once that recording is
+   * live, so only the session that still owns the pill may publish.
    */
   const publishTerminalOutcome = useCallback(
     (session: number, outcome: PillOutcome): void => {
