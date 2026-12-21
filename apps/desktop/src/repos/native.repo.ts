@@ -7,7 +7,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { BaseRepo } from "./base.repo";
 
-export abstract class BaseNativeRepo extends BaseRepo {
+abstract class BaseNativeRepo extends BaseRepo {
   abstract requestAdminRelaunch(): Promise<NativeSetupResult>;
   abstract prepareMicrophone(preferred: string | null): Promise<string>;
   abstract quitApp(): Promise<void>;
@@ -61,3 +61,5 @@ export class LocalNativeRepo extends BaseNativeRepo {
     return commands.captureStartupTiming();
   }
 }
+
+export const getNativeRepo = (): BaseNativeRepo => new LocalNativeRepo();

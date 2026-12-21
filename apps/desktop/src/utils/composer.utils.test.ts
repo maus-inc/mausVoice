@@ -181,7 +181,7 @@ vi.mock("../actions/toast.actions", async () => ({
 }));
 // The pill probes go through the native repo, so the geometry request is
 // asserted here rather than on the IPC call it used to make.
-vi.mock("../repos", () => ({
+vi.mock("../repos/native.repo", () => ({
   getNativeRepo: () => ({
     requestPillPosition: () => mocks.requestPillPosition(),
   }),

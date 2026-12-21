@@ -1,4 +1,4 @@
-import { getNativeRepo } from "../repos";
+import { getNativeRepo } from "../repos/native.repo";
 
 /**
  * Ask the native pill to publish its current geometry on

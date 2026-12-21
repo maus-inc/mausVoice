@@ -56,7 +56,6 @@ import {
 } from "./generate-text.repo";
 import { BaseHotkeyRepo, LocalHotkeyRepo } from "./hotkey.repo";
 import { BaseMemberRepo, LocalMemberRepo } from "./member.repo";
-import { BaseNativeRepo, LocalNativeRepo } from "./native.repo";
 import {
   AldeaModelProviderRepo,
   AssemblyAIModelProviderRepo,
@@ -191,9 +190,7 @@ export const getToolRepo = (): ToolRepo => {
   return new ToolRepo();
 };
 
-export const getNativeRepo = (): BaseNativeRepo => {
-  return new LocalNativeRepo();
-};
+export { getNativeRepo } from "./native.repo";
 
 export type GenerateTextRepoOutput = {
   repo: Nullable<BaseGenerateTextRepo>;

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getPillSurfaceStatus = vi.fn();
 
-vi.mock("../repos", () => ({
+vi.mock("../repos/native.repo", () => ({
   getNativeRepo: () => ({
     pillSurfaceStatus: getPillSurfaceStatus,
     requestPillPosition: vi.fn(),

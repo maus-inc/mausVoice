@@ -26,7 +26,7 @@ vi.mock("./log.utils", () => ({
 }));
 // The pill probes go through the native repo. This test drives the composer
 // window, so the repo answers as it does in a session without a native pill.
-vi.mock("../repos", () => ({
+vi.mock("../repos/native.repo", () => ({
   getNativeRepo: () => ({
     requestPillPosition: () => Promise.reject(new Error("no native pill")),
   }),
