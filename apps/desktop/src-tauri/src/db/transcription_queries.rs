@@ -234,8 +234,10 @@ fn row_to_transcription(row: SqliteRow) -> Result<Transcription, sqlx::Error> {
 /// restore a row the next refresh then drops. The row being inserted is passed
 /// by its own caller, so a record with an older timestamp than the window is
 /// never discarded in the same transaction that saved it. Protected rows keep
-/// the count above the limit until their deletions commit, which is at most a
-/// handful and self-corrects.
+/// the count above the limit until their deletions commit. The overage is
+/// bounded by the size of that set, which is the ids a user deleted inside their
+/// undo window plus the row being inserted, and the next pass brings the table
+/// back once the timers expire.
 ///
 /// Pending-recovery rows are protected as a class, not through
 /// `protected_ids`: a failed transcription whose audio is waiting for a retry

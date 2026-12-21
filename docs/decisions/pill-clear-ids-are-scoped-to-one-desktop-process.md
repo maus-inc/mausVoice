@@ -31,13 +31,15 @@ stops.
 
 Keep the counter process-local and keep the pill a child process of the desktop.
 State the coupling where the counter is defined, in the doc comment on
-`EraseState::declare`, and pin it with two tests in `pill_position.rs`.
+`EraseState`, and pin the hazard with a test in `pill_position.rs`.
 
-`clear_ids_restart_at_one_and_only_the_pills_lifetime_keeps_them_unique` drives a
-fresh `EraseState` and asserts that numbering starts at zero, that the first
-declaration is 1, and that an `ack` above every declaration retires them all.
-`an_ack_from_before_a_restart_would_spend_a_new_declaration` drives the same
-shape through `note_report`.
+`mark_position_erased` increments `EraseState::next_id` and pushes the result
+onto `outstanding`, so the first declaration of a launch is 1 and a restart
+mints the same ids again. `an_ack_from_before_a_restart_would_spend_a_new_declaration`
+takes a declaration, hands `note_report` an `ack` four above it, and asserts the
+declaration is retired. That is the hazard, not a guarantee: the test never
+starts a pill or checks how long one lives, and giving the pill an independent
+lifetime would leave it passing while a stale `ack` opened the latch.
 
 The alternative considered was seeding the counter from the wall clock so ids
 never repeat across launches. It was rejected for two reasons. It changes the
@@ -48,9 +50,11 @@ that can move backwards.
 
 ## Consequences
 
-The invariant is now written down and enforced by tests, so a change that gives
-the pill a lifetime independent of the desktop fails in `pill_position.rs`
-instead of silently restoring a cleared position.
+The invariant is now written down, and the hazard has a test that names it. A
+change that gives the pill a lifetime independent of the desktop does not fail
+that test, because the test drives `note_report` directly. Such a change has to
+add the session identity described below before the comparison is sound again,
+and this record is where that requirement is written.
 
 The dependency stays implicit in the process model rather than in the protocol.
 A future design that detaches the pill, for example a daemon shared by several
