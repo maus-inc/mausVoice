@@ -162,7 +162,7 @@ describe("SettingRow", () => {
     expect(getComputedStyle(card).borderTopStyle).toBe("solid");
   });
 
-  it("keeps a described row's glyph on the title line", () => {
+  it("centres every row's glyph against the full row height", () => {
     render(
       <ThemeProvider theme={theme}>
         <SettingGroup title="Rows">
@@ -188,14 +188,17 @@ describe("SettingRow", () => {
         </SettingGroup>
       </ThemeProvider>,
     );
+    const rowOf = (key: string) =>
+      requireElement(container.querySelector(`#setting-${key}`), `${key} row`);
     const slotOf = (key: string) =>
-      requireElement(
-        container.querySelector(`#setting-${key}`)?.firstElementChild,
-        `${key} leading slot`,
-      );
-    expect(getComputedStyle(slotOf("described")).alignSelf).toBe("flex-start");
-    expect(getComputedStyle(slotOf("toggle")).alignSelf).toBe("flex-start");
-    expect(getComputedStyle(slotOf("plain")).alignSelf).toBe("auto");
+      requireElement(rowOf(key).firstElementChild, `${key} leading slot`);
+    for (const key of ["described", "plain", "toggle"]) {
+      // The row centres its flex items and the slot carries no per-row
+      // override, so every glyph sits on the row's vertical axis. A described
+      // row and a single-line row therefore put their glyphs on one axis.
+      expect(getComputedStyle(rowOf(key)).alignItems).toBe("center");
+      expect(getComputedStyle(slotOf(key)).alignSelf).toBe("auto");
+    }
   });
 
   it("insets and rounds a highlighted search target inside its group", () => {

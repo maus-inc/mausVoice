@@ -46,6 +46,11 @@ import { useSettingHighlight } from "./settings-highlight";
  * group is a list of rows and no row should have to know what its neighbours
  * look like to be laid out.
  *
+ * The slot takes the row's centre alignment, so a glyph is centred against the
+ * full row height whether or not the label carries a description. The mark
+ * names the row, not its first line, and every row kind puts its glyph on the
+ * same axis.
+ *
  * A `span`, not a `div`: the slot is a child of a row that is sometimes a
  * button, and a button may only contain phrasing content.
  */
@@ -68,21 +73,6 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
 
 /** A destructive row's glyph, in the palette's destructive colour. */
 const dangerSlotSx: SystemStyleObject<Theme> = { color: "error.main" };
-
-/**
- * The leading slot for one row.
- *
- * A glyph names the row's subject, so it belongs on the title's line. Centred
- * through a label that carries a description, the mark lands between the two
- * lines and reads as belonging to neither; a single-line label has nothing to
- * choose between, so it keeps the slot centred.
- */
-const leadingSlotForRow = (
-  hasDescription: boolean,
-): SystemStyleObject<Theme> =>
-  hasDescription
-    ? { ...leadingSlotSx, alignSelf: "flex-start" }
-    : leadingSlotSx;
 
 const highlightSx: SxProps<Theme> = {
   outline: "2px solid",
@@ -356,10 +346,7 @@ export const SettingRow = ({
       <Box
         component="span"
         aria-hidden
-        sx={[
-          leadingSlotForRow(Boolean(description)),
-          ...(iconTone === "danger" ? [dangerSlotSx] : []),
-        ]}
+        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
       >
         {icon}
       </Box>
@@ -533,10 +520,7 @@ export const SettingToggleRow = ({
       <Box
         component="span"
         aria-hidden
-        sx={[
-          leadingSlotForRow(Boolean(description)),
-          ...(iconTone === "danger" ? [dangerSlotSx] : []),
-        ]}
+        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
       >
         {icon}
       </Box>

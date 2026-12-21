@@ -42,13 +42,14 @@ two never drift apart.
   every imported lucide element in the folder to catch one.
 - **Settings rows all lead with a glyph**, on `SettingRow` and
   `SettingToggleRow` alike, in one lane whose width has a floor of the glyph
-  size, so titles align. Two marks are identity rather than icon and are the
-  standing exceptions: a provider's own artwork via `ProviderLogo`, and the
-  person's avatar. A wider mark widens its own lane rather than being centred
-  through its neighbours; centring it in a fixed 22px lane left a 48px avatar
-  3px from the card edge and 3px from its title. Glyphs are `aria-hidden`, and
-  so is a mark inside an action pill; the accessible name is the title plus,
-  for a pill, its verb. Colour is `text.secondary`, lifted to `error.main` only
+  size, so titles align and every glyph centres vertically against the full
+  row height. Two marks are identity rather than icon and are the standing
+  exceptions: a provider's own artwork via `ProviderLogo`, and the person's
+  avatar. A wider mark widens its own lane rather than being centred through
+  its neighbours; centring it in a fixed 22px lane left a 48px avatar 3px
+  from the card edge and 3px from its title. Glyphs are `aria-hidden`, and so
+  is a mark inside an action pill; the accessible name is the title plus, for
+  a pill, its verb. Colour is `text.secondary`, lifted to `error.main` only
   for a destructive row.
 - **No icon tiles.** A neutral glyph never sits on a filled square, and no
   glyph is tinted to carry emphasis that belongs to the title or the control.
