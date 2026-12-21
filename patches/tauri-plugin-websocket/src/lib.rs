@@ -488,11 +488,7 @@ async fn send(
         let Some(writer) = writer_guard.as_mut() else {
             return Err(Error::ConnectionNotFound(id));
         };
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            writer.send(message),
-        )
-        .await
+        tokio::time::timeout(std::time::Duration::from_secs(10), writer.send(message)).await
     };
     match sent {
         Ok(Ok(())) => Ok(()),
