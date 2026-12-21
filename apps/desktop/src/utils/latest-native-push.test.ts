@@ -631,13 +631,18 @@ describe("createLatestNativePush", () => {
         resolve: () => void;
         reject: (error: Error) => void;
       }> = [];
+      let peakOutstanding = 0;
       const push = createLatestNativePush(
         (value: string) =>
           new Promise<void>((resolve, reject) => {
             pending.push({ value, done: false, resolve, reject });
-            expect(
+            // Record the peak here and assert it in the test body: an expect that
+            // throws inside this executor becomes a rejected send, which the push
+            // reports to a mock nobody checks.
+            peakOutstanding = Math.max(
+              peakOutstanding,
               pending.filter((item) => !item.done).length,
-            ).toBeLessThanOrEqual(2);
+            );
           }),
         vi.fn(),
         5000,
@@ -683,6 +688,7 @@ describe("createLatestNativePush", () => {
       ).toEqual([]);
       expect(vi.getTimerCount(), `scenario ${scenario}`).toBe(0);
       expect(applied, `scenario ${scenario}`).toBe(desired);
+      expect(peakOutstanding, `scenario ${scenario}`).toBeLessThanOrEqual(2);
     }
   });
 
@@ -706,13 +712,16 @@ describe("createLatestNativePush", () => {
         resolve: () => void;
         reject: (error: Error) => void;
       }> = [];
+      let peakOutstanding = 0;
       const push = createLatestNativePush(
         (value: string) =>
           new Promise<void>((resolve, reject) => {
             calls.push({ value, effect: false, done: false, resolve, reject });
-            expect(
+            // Asserted in the test body; see the note in the converges test above.
+            peakOutstanding = Math.max(
+              peakOutstanding,
               calls.filter((call) => !call.done).length,
-            ).toBeLessThanOrEqual(2);
+            );
           }),
         vi.fn(),
         5000,
@@ -759,6 +768,7 @@ describe("createLatestNativePush", () => {
       ).toEqual([]);
       expect(vi.getTimerCount(), `scenario ${scenario}`).toBe(0);
       expect(applied, `scenario ${scenario}`).toBe(desired);
+      expect(peakOutstanding, `scenario ${scenario}`).toBeLessThanOrEqual(2);
     }
   });
 

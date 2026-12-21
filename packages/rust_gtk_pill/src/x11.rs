@@ -1537,20 +1537,31 @@ fn settle_unrecorded_drop(
     // A refusal from the save guard is temporary, so the net has to stay armed
     // for it: clearing the marker here is what used to lose the drop, because
     // nothing else would come back for it.
-    let allowed = state
-        .save_guard
-        .borrow()
-        .allows_save(crate::pill::drag_clock_now());
-    if let Some(pos) = persist_drop_position(window, state) {
-        state.x11_drag_applied.set(pos);
-        was_dragging.set(false);
-        drop_recorded.set(false);
-    } else if allowed {
-        // The guard allowed it, so no monitor could be resolved: that is not
-        // something a retry can fix.
-        was_dragging.set(false);
-        drop_recorded.set(false);
+    match persist_drop_position(window, state) {
+        DropPersist::Saved(pos) => {
+            state.x11_drag_applied.set(pos);
+            was_dragging.set(false);
+            drop_recorded.set(false);
+        }
+        // The drop is still owed. Keep both markers so the next pass retries it.
+        DropPersist::Retry => {}
+        // The pointer is on no monitor the layout knows. A retry reads the same
+        // layout, so the drop is abandoned here, as it was before.
+        DropPersist::Unresolved => {
+            was_dragging.set(false);
+            drop_recorded.set(false);
+        }
     }
+}
+
+/// The outcome of one attempt to persist the X11 drop.
+pub(crate) enum DropPersist {
+    Saved((c_int, c_int)),
+    /// Temporary: the save guard refused, or the pointer could not be read. Both
+    /// can change on a later pass, so the drop stays owed.
+    Retry,
+    /// The pointer was read, but it is on no monitor the layout knows.
+    Unresolved,
 }
 
 /// Persists the X11 drop position derived from the live pointer.
@@ -1560,10 +1571,7 @@ fn settle_unrecorded_drop(
 /// the controller before release).
 /// Normal releases persist the settled window position instead, so the saved
 /// point matches where the pill landed rather than where the pointer is.
-pub(crate) fn persist_drop_position(
-    window: &gtk::Window,
-    state: &PillState,
-) -> Option<(c_int, c_int)> {
+pub(crate) fn persist_drop_position(window: &gtk::Window, state: &PillState) -> DropPersist {
     // This path publishes a position like any other, so it takes the same guard.
     // It runs from the slow timer for a drag that ended without arming a settle,
     // and a display change can land in that window too: publishing then would
@@ -1582,19 +1590,23 @@ pub(crate) fn persist_drop_position(
         // outcome for it.
         let due = state.save_guard.borrow().save_due_at(now);
         state.drag_save_due.set(due);
-        return None;
+        return DropPersist::Retry;
     }
     // No pointer reading means no drop point. Persisting the origin here would
     // save the pill at the screen corner, so the save waits for a real reading.
-    let (root_x, root_y) = root_pointer(window)?;
-    let (drop_x, drop_y) = pill_pos_on_monitor(
+    let Some((root_x, root_y)) = root_pointer(window) else {
+        return DropPersist::Retry;
+    };
+    let Some((drop_x, drop_y)) = pill_pos_on_monitor(
         root_x as f64,
         root_y as f64,
         true,
         &window.display(),
         window,
         state,
-    )?;
+    ) else {
+        return DropPersist::Unresolved;
+    };
 
     move_toplevel(window, drop_x, drop_y);
     // Publish the origin before building the geometry: pill_geometry resolves
@@ -1615,7 +1627,7 @@ pub(crate) fn persist_drop_position(
             state.saved_display_id.get(),
         ),
     });
-    Some((drop_x, drop_y))
+    DropPersist::Saved((drop_x, drop_y))
 }
 
 /// Persists an explicit window position as the X11 drop point (the frame tick
@@ -3093,7 +3105,7 @@ mod client_identity_tests {
         let read_sites = production.matches("root_pointer(window)").count();
         assert_eq!(read_sites, 2, "two callers read the root pointer");
         assert!(
-            production.contains("root_pointer(window)?;"),
+            production.contains("let Some((root_x, root_y)) = root_pointer(window) else"),
             "the drop path must propagate a failed reading"
         );
         assert!(

@@ -77,7 +77,8 @@ const tabSx = (theme: {
     content: '""',
     position: "absolute",
     inset: 0,
-    borderRadius: 1.5,
+    // Follows the tab's own radius, so the ring cannot drift from it.
+    borderRadius: "inherit",
     border: "2px solid",
     // The chrome accent, the same tint `theme.ts` gives every other focus ring.
     // It is a literal rather than a token key because the accent is the one

@@ -1189,11 +1189,19 @@ const runDrag = async (drag) => {
   // milliseconds. Anything else fails with the field named: a coerced `NaN`
   // reaches `setTimeout` as zero, so the gesture would run with a stage missing
   // and the clip would be evidence for a drag that never happened.
+  // The bound keeps a scenario from holding the button down for days: a finite
+  // value is still a hold, and `pressHoldMs`, `moveMs` and `dwellMs` run with the
+  // button down. `settleMs` is capped the same way for consistency.
+  const MAX_DRAG_DURATION_MS = 60_000;
   const duration = (value, fallback, label) => {
     if (value === undefined) return fallback;
     const ms = Number(value);
     if (!Number.isFinite(ms) || ms < 0)
       fail(`drag.${label} must be a number of milliseconds`);
+    if (ms > MAX_DRAG_DURATION_MS)
+      fail(
+        `drag.${label} must be at most ${MAX_DRAG_DURATION_MS} milliseconds`,
+      );
     return ms;
   };
   const pressHoldMs = duration(drag.pressHoldMs, 700, "pressHoldMs");

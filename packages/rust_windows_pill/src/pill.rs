@@ -3649,10 +3649,11 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64, elapsed: f64) {
     // `note_travel` measures lean from `travel_from` and does not set `origin`, so a
     // frame that skipped this line would leave `origin` pointing at an older position
     // than the lean it just measured.
-    state
-        .boundary
-        .borrow()
-        .note_origin(pill_rect.x, pill_rect.y);
+    // The host window's origin, not the pill's: the re-home test asks whether the
+    // window was moved by the system. The pill's own rectangle moves inside the
+    // window whenever its draw size changes (hover expansion shifts the left corner
+    // by half the growth), which is not a relocation and must not reset contact.
+    state.boundary.borrow().note_origin(rect.x, rect.y);
     // A drag counts as a reason to look now, not only a moving shape: a pill
     // travelling inside a window measures no contact, so no spring moves and the
     // parked interval would apply to a pill crossing a window at speed.
@@ -3675,14 +3676,11 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64, elapsed: f64) {
         // *before* this point, which is why the call now sits above the gate rather than
         // after it. `note_travel` does not set `origin` either; it measures lean from
         // `travel_from`.
-        // Passed, not snapshotted: `pill_rect` is the rectangle this measurement was
-        // taken against, and it is the same value `note_origin` recorded above, so this
-        // is equivalent here -- but the signature is what keeps a caller that measures a
+        // Passed, not snapshotted: `rect` is the window this measurement was taken
+        // against, and it is the same value `note_origin` recorded above, so this is
+        // equivalent here -- but the signature is what keeps a caller that measures a
         // different frame from stamping the wrong origin, as the macOS path did.
-        state
-            .boundary
-            .borrow()
-            .note_measured_origin(pill_rect.x, pill_rect.y);
+        state.boundary.borrow().note_measured_origin(rect.x, rect.y);
         // The probe is the pill widened by the approach band, not the centre point
         // it used to pass -- see `window_probe`. A point only ever returns a window
         // the pill already sits inside, and the shared crate's approach response is

@@ -423,12 +423,14 @@ export function buildSheet(captureDir, manifest) {
       );
     }
     // Names are single components, and O_NOFOLLOW refuses a file symlink even
-    // if it is swapped after validation. Check size before reading an untrusted file.
+    // if it is swapped after validation. O_NONBLOCK keeps a FIFO with no writer
+    // from blocking the open before the descriptor-based type check rejects it.
+    // Check size before reading an untrusted file.
     if (constants.O_NOFOLLOW === undefined)
       throw new Error("frame reads require O_NOFOLLOW");
     const fd = openSync(
       resolve(root, entry.file),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     let bytes;
     try {

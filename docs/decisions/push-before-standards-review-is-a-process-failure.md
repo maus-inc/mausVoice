@@ -26,4 +26,5 @@ user did not ask to skip the review protocol, and `AGENTS.md` requires it before
 2. Run `node scripts/ci/standards-review.mjs pre-push origin` with the outgoing ref line on stdin.
    Restore `receipt.md` from `last-review.md` if it was renamed, before the real hook runs.
 3. Run the verification gate on the exact head.
-4. Paste `last-review.md` into the PR description, then push.
+4. Push.
+5. After the push, once the PR exists (including after a first push), paste `last-review.md` into the PR description's verification gate.

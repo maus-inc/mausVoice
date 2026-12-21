@@ -104,21 +104,29 @@ it("brackets the real button commands and stores the measured hold in the timeli
     source.indexOf("const runDrag ="),
     source.indexOf("const runStep ="),
   );
-  const start = drag.indexOf("const pressedAt = performance.now()");
-  const down = drag.indexOf('run("mousedown", "1")');
-  const up = drag.indexOf('run("mouseup", "1")');
-  const end = drag.indexOf("const heldMs = performance.now() - pressedAt");
-  const check = drag.indexOf("validateHeldDuration(heldMs, drag.maxHeldMs)");
-  assert.ok(start >= 0 && start < down && down < up && up < end && end < check);
-  assert.ok(drag.indexOf("heldButton = { display: DISPLAY, xdo }") < down);
-  assert.ok(drag.indexOf("dragSegments(drag.steps)") < down);
+  // indexOf answers -1 for an absent operation, and -1 orders before everything,
+  // so every position must be found before any ordering is compared.
+  const found = (text, needle) => {
+    const at = text.indexOf(needle);
+    assert.ok(at >= 0, `expected ${needle} in the drag path`);
+    return at;
+  };
+  const start = found(drag, "const pressedAt = performance.now()");
+  const down = found(drag, 'run("mousedown", "1")');
+  const up = found(drag, 'run("mouseup", "1")');
+  const end = found(drag, "const heldMs = performance.now() - pressedAt");
+  const check = found(drag, "validateHeldDuration(heldMs, drag.maxHeldMs)");
+  assert.ok(start < down && down < up && up < end && end < check);
+  const press = found(drag, "heldButton = { display: DISPLAY, xdo }");
+  const segments = found(drag, "dragSegments(drag.steps)");
+  assert.ok(press < down && segments < down);
   const reap = source.slice(
     source.indexOf("const reap ="),
     source.indexOf("// The button this process pressed"),
   );
-  assert.ok(
-    reap.indexOf("releaseHeldButton()") < reap.indexOf('child.kill("SIGTERM")'),
-  );
+  const cleanup = found(reap, "releaseHeldButton()");
+  const kill = found(reap, 'child.kill("SIGTERM")');
+  assert.ok(cleanup < kill);
   assert.match(reap, /QUARANTINED: mouse button release failed/);
   const release = source.slice(
     source.indexOf("const releaseHeldButton ="),
