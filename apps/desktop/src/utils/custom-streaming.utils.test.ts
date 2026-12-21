@@ -181,6 +181,23 @@ describe("custom streaming configuration", () => {
         "Configure authentication query parameters through the Authentication section.",
       );
     }
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        endpointUrl:
+          "wss://speech.example.test/listen?access_key=plaintext-secret",
+      }),
+    ).toContain(
+      "Use a valid wss:// endpoint. ws:// is allowed only for localhost.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        initialization: { payload: { accessKey: "plaintext-secret" } },
+      }),
+    ).toContain(
+      "Initialization must be valid JSON no larger than 64 KiB and 12 levels deep, and must not contain credentials.",
+    );
   });
 
   it("builds bearer and query auth only at connect time", () => {
