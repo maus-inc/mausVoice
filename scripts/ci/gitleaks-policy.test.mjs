@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+
+import {
+  GITLEAKS_ENV_VAR,
+  GITLEAKS_VENDORED_SHA256,
+  GitleaksResolutionError,
+  resolveGitleaks,
+} from "./gitleaks-resolver.mjs";
 
 // Guards the secret-scan policy itself, not the secrets it finds.
 //
@@ -173,5 +182,83 @@ describe("gitleaks baseline", () => {
         `baseline entry ${line} contains a glob`,
       );
     }
+  });
+});
+
+const scratch = mkdtempSync(join(tmpdir(), "gitleaks-resolver-"));
+const fileWith = (name, contents) => {
+  const path = join(scratch, name);
+  writeFileSync(path, contents);
+  return path;
+};
+
+describe("gitleaks resolver", () => {
+  it("returns null when no trusted path and no variable is set", () => {
+    assert.equal(resolveGitleaks({ candidates: [], env: {} }), null);
+  });
+
+  it("prefers a trusted path over the variable", () => {
+    // The variable must not be able to displace an installed scanner, or a
+    // stale /tmp copy would silently replace the one CI pins.
+    const runs = [];
+    const resolved = resolveGitleaks({
+      candidates: ["/usr/local/bin/gitleaks"],
+      env: { [GITLEAKS_ENV_VAR]: "/tmp/attacker/gitleaks" },
+      run: (path) => {
+        runs.push(path);
+      },
+    });
+    assert.equal(resolved, "/usr/local/bin/gitleaks");
+    assert.deepEqual(runs, ["/usr/local/bin/gitleaks"]);
+  });
+
+  it("rejects a relative path", () => {
+    assert.throws(
+      () =>
+        resolveGitleaks({
+          candidates: [],
+          env: { [GITLEAKS_ENV_VAR]: "gitleaks" },
+          run: () => {},
+        }),
+      (err) =>
+        err instanceof GitleaksResolutionError &&
+        /must be an absolute path/.test(err.message),
+    );
+  });
+
+  it("rejects a path it cannot read", () => {
+    assert.throws(
+      () =>
+        resolveGitleaks({
+          candidates: [],
+          env: { [GITLEAKS_ENV_VAR]: join(scratch, "absent") },
+          run: () => {},
+        }),
+      (err) =>
+        err instanceof GitleaksResolutionError &&
+        /is not readable/.test(err.message),
+    );
+  });
+
+  it("rejects a binary whose digest does not match the pin", () => {
+    const impostor = fileWith("impostor", "#!/bin/sh\nexit 0\n");
+    assert.throws(
+      () =>
+        resolveGitleaks({
+          candidates: [],
+          env: { [GITLEAKS_ENV_VAR]: impostor },
+          run: () => {},
+        }),
+      (err) => {
+        assert.ok(err instanceof GitleaksResolutionError);
+        assert.match(err.message, /does not match the pinned digest/);
+        assert.ok(err.message.includes(GITLEAKS_VENDORED_SHA256));
+        return true;
+      },
+    );
+  });
+
+  it("pins a 64-hex digest", () => {
+    assert.match(GITLEAKS_VENDORED_SHA256, /^[0-9a-f]{64}$/);
   });
 });

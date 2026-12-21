@@ -126,6 +126,23 @@ struct DevicesResponse {
     devices: Vec<DeviceDetails>,
 }
 
+/// Copies a bundle into the sidecar's private directory. A link would not do:
+/// the tests rewrite and delete model paths, and a write through a link lands in
+/// the seeded tree.
+fn copy_tree(source: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = dest.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 struct RunningSidecar {
     child: Child,
     client: Client,
@@ -141,12 +158,45 @@ impl RunningSidecar {
     async fn start_cpu_with_env(
         extra_env: &[(&str, &str)],
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-cpu"), extra_env).await
+        Self::spawn(
+            env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+            extra_env,
+            None,
+        )
+        .await
+    }
+
+    /// For the ONNX end-to-end tests, which need real weights and must not
+    /// download. `RUST_TRANSCRIPTION_TEST_MODELS_DIR` names a root holding one
+    /// directory per model slug, seeded from vendor/sandbox-toolchain. Only the
+    /// requested bundle is copied, into a private directory, so the seeded tree
+    /// stays untouched and parallel tests never share a file.
+    async fn start_cpu_seeded(
+        slug: &str,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let root = match std::env::var("RUST_TRANSCRIPTION_TEST_MODELS_DIR") {
+            Ok(dir) if !dir.trim().is_empty() => dir.trim().to_string(),
+            _ => return Self::start_cpu().await,
+        };
+        let source = std::fs::canonicalize(&root)?.join(slug);
+        if !source.is_dir() {
+            return Err(format!(
+                "{} is missing; seed {slug} from vendor/sandbox-toolchain",
+                source.display()
+            )
+            .into());
+        }
+        Self::spawn(
+            env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+            &[],
+            Some((&source, slug)),
+        )
+        .await
     }
 
     #[cfg(feature = "gpu")]
     async fn start_gpu() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[]).await
+        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[], None).await
     }
 
     // Both CPU and GPU sidecars share the same spawn + health-ready lifecycle;
@@ -157,8 +207,12 @@ impl RunningSidecar {
     async fn spawn(
         binary_path: &str,
         extra_env: &[(&str, &str)],
+        seed: Option<(&Path, &str)>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let models_dir = tempfile::tempdir()?;
+        if let Some((source, slug)) = seed {
+            copy_tree(source, &models_dir.path().join(slug))?;
+        }
         let mut command = Command::new(binary_path);
         command
             .env("RUST_TRANSCRIPTION_HOST", "127.0.0.1")
@@ -808,7 +862,7 @@ async fn cpu_sidecar_parakeet_ctc_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("parakeet-ctc-0.6b").await?;
     run_model_end_to_end(&sidecar, "parakeet-ctc-0.6b").await
 }
 
@@ -822,7 +876,7 @@ async fn cpu_sidecar_parakeet_tdt_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("parakeet-tdt-0.6b").await?;
     run_model_end_to_end(&sidecar, "parakeet-tdt-0.6b").await
 }
 
@@ -834,7 +888,7 @@ async fn cpu_sidecar_canary_end_to_end() -> Result<(), Box<dyn std::error::Error
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("canary-1b").await?;
     run_model_end_to_end(&sidecar, "canary-1b").await
 }
 

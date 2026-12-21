@@ -139,17 +139,17 @@ impl WhisperModel {
                 ]
             }
             Self::ParakeetTdt06B => {
-                let root = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/";
+                let root = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/12905fe4f1766394867ef901b8ef4673a1f4fe2b/";
                 vec![
                     (
                         "encoder-model.int8.onnx",
                         format!("{root}encoder-model.int8.onnx"),
-                        Some("6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09"),
+                        Some("e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642"),
                     ),
                     (
                         "decoder_joint-model.int8.onnx",
                         format!("{root}decoder_joint-model.int8.onnx"),
-                        Some("eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70"),
+                        Some("f47653b884df8e3ff8fb8153140398c2e3cbc76ef90d1265e2051041e6822c2c"),
                     ),
                     (
                         "vocab.txt",
@@ -159,17 +159,17 @@ impl WhisperModel {
                 ]
             }
             Self::Canary1B => {
-                let root = "https://huggingface.co/istupakov/canary-1b-v2-onnx/resolve/5ebc1520cef7b6b318b3526ad17adbfe00bc1bfc/";
+                let root = "https://huggingface.co/istupakov/canary-1b-v2-onnx/resolve/dde2d9c2f15edb274b8751790c1437e361594838/";
                 vec![
                     (
                         "encoder-model.int8.onnx",
                         format!("{root}encoder-model.int8.onnx"),
-                        Some("6d96e9945898e5ace48f4efecd459ca1df81859730be27b8af6b197639403ee1"),
+                        Some("4d3fe1b34237036de8d59f22376a2f769b17db968eb5852b189987fe9e02f436"),
                     ),
                     (
                         "decoder-model.int8.onnx",
                         format!("{root}decoder-model.int8.onnx"),
-                        Some("52d83aa7aad41fbbe4f9dfcd341d784735a6eb4c6eb0d3290fc27a0d8ac39abf"),
+                        Some("feb2cf414fd7f791cc54d5921adea8121aa1cf07f1114de604b0ce186891d427"),
                     ),
                     (
                         "vocab.txt",
