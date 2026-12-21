@@ -129,6 +129,17 @@ const enqueueShowToast = async (options: ShowToastOptions): Promise<number> => {
   return generation;
 };
 
+/**
+ * Enqueue any pill message that writes the banner.
+ *
+ * A terminal outcome writes the same banner a toast does, so it joins this
+ * queue rather than racing it: two separate round trips can arrive in either
+ * order, and the pill would then show the older message.
+ */
+export const enqueuePillBannerCommand = (
+  payload: Record<string, unknown>,
+): Promise<void> => enqueueToastCommand(payload);
+
 export async function showToast(options: ShowToastOptions): Promise<void> {
   await enqueueShowToast(options);
 }

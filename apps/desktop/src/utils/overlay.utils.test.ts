@@ -1,0 +1,104 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+  warningMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("./log.utils", () => ({
+  getLogger: () => ({
+    info: vi.fn(),
+    warning: mocks.warningMock,
+    error: vi.fn(),
+    verbose: vi.fn(),
+    stopwatch: vi.fn(),
+  }),
+}));
+
+import {
+  PILL_OUTCOME_DEFAULT_MS,
+  PILL_OUTCOME_MAX_MS,
+  PILL_OUTCOME_MIN_MS,
+  resetPillOutcomeSequenceForTest,
+  sendPillOutcome,
+} from "./overlay.utils";
+
+/** Lets the pill command queue reach the IPC call it chains onto. */
+const flushPillQueue = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+const lastPayload = (): Record<string, unknown> => {
+  const call = mocks.invoke.mock.calls.at(-1);
+  expect(call?.[0]).toBe("sync_native_pill_assistant");
+  return JSON.parse(String(call?.[1]?.payload)) as Record<string, unknown>;
+};
+
+describe("sendPillOutcome", () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear();
+    mocks.warningMock.mockClear();
+    mocks.invoke.mockResolvedValue(undefined);
+    resetPillOutcomeSequenceForTest();
+  });
+
+  it("sends an outcome message the native pill parses", async () => {
+    sendPillOutcome({ text: "Saved for retry", tone: "success" });
+    await flushPillQueue();
+
+    expect(lastPayload()).toEqual({
+      type: "outcome",
+      text: "Saved for retry",
+      tone: "success",
+      duration_ms: PILL_OUTCOME_DEFAULT_MS,
+      seq: 1,
+    });
+  });
+
+  it("defaults the tone to info so a caller can omit it", async () => {
+    sendPillOutcome({ text: "Connection unavailable" });
+    await flushPillQueue();
+    expect(lastPayload().tone).toBe("info");
+  });
+
+  it("caps the duration at the window the pill enforces", async () => {
+    sendPillOutcome({
+      text: "Audio not saved",
+      tone: "error",
+      durationMs: 60_000,
+    });
+    await flushPillQueue();
+    expect(lastPayload().duration_ms).toBe(PILL_OUTCOME_MAX_MS);
+  });
+
+  it("floors the duration at the window the pill enforces", async () => {
+    sendPillOutcome({ text: "Saved for retry", durationMs: 10 });
+    await flushPillQueue();
+    expect(lastPayload().duration_ms).toBe(PILL_OUTCOME_MIN_MS);
+  });
+
+  it("falls back to the default duration when the value is not finite", async () => {
+    sendPillOutcome({ text: "Audio not saved", durationMs: Number.NaN });
+    await flushPillQueue();
+    expect(lastPayload().duration_ms).toBe(PILL_OUTCOME_DEFAULT_MS);
+  });
+
+  it("numbers each outcome so a late one can be dropped", async () => {
+    sendPillOutcome({ text: "first" });
+    sendPillOutcome({ text: "second" });
+    await flushPillQueue();
+    expect(lastPayload().seq).toBe(2);
+  });
+
+  it("logs a failed IPC without throwing into the recording path", async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error("no pill window"));
+    expect(() => sendPillOutcome({ text: "Saved for retry" })).not.toThrow();
+    await flushPillQueue();
+    await flushPillQueue();
+    expect(mocks.warningMock).toHaveBeenCalledWith(
+      expect.stringContaining("Failed to show pill outcome"),
+    );
+  });
+});

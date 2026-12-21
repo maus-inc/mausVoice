@@ -35,11 +35,14 @@ const HOLD_FAILURE_MESSAGES = [
 // These user-facing controls and feedback messages must not fall back to
 // English in any supported locale.
 const FAILURE_AUDIO_MESSAGES = [
-  "incomplete_transcription_recording_audio_not_saved_some_text",
-  "incomplete_transcription_recording_saved_for_retry_some_text",
+  "audio_not_saved",
+  "connection_unavailable_recording_continues_locally",
   "keeps_the_audio_of_a_failed_transcription_so_you_can_replay",
+  "no_audio_captured",
+  "partial_result_audio_not_saved",
+  "partial_result_saved",
   "preserve_audio_on_failure",
-  "transcription_failed_the_recording_audio_was_not_saved",
+  "saved_for_retry",
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [

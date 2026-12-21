@@ -36,6 +36,14 @@ export type SessionAudioIntake = {
   ) => boolean;
   /** Forward replayed startup audio while tracking synchronous write failures. */
   forward: (chunk: Float32Array, offset: number) => void;
+  /**
+   * Stop sending live audio to the session. Later chunks are dropped without
+   * touching the discontinuity flag, because they are not lost: the native
+   * recorder keeps the full waveform for the stop path. This is what a live
+   * provider that could not start calls, so its dead socket is never fed and
+   * no buffer grows behind it.
+   */
+  stopForwarding: () => void;
 };
 
 /**
@@ -127,11 +135,13 @@ export const attachSessionAudioIntake = async (
   let sealed = false;
   let sealResult = false;
   let nextOffset = 0;
+  let forwarding = true;
   const buffer = createAudioChunkStartupBuffer((droppedSamples) => {
     discontinuity = true;
     onOverflow(droppedSamples);
   });
   const forward = (chunk: Float32Array, offset: number) => {
+    if (!forwarding) return;
     if (!forwardAudioChunk(session, chunk, offset)) discontinuity = true;
   };
   const fillMissingTail = (
@@ -165,6 +175,9 @@ export const attachSessionAudioIntake = async (
     buffer,
     hasDiscontinuity: () => discontinuity,
     forward,
+    stopForwarding: () => {
+      forwarding = false;
+    },
     sealLiveAudio: (
       samples: number[] | Float32Array,
       sampleRate?: number,
