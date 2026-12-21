@@ -156,12 +156,23 @@ const applyPersonalTranscriptionDefault = async (
   let updated = false;
 
   await updateUserPreferences((preferences) => {
+    const currentApiKeyId = preferences.transcriptionApiKeyId ?? null;
+    const state = getAppState();
+    const currentApiKey = currentApiKeyId
+      ? (state.apiKeyById[currentApiKeyId] ??
+        state.settings.apiKeys.find(
+          (apiKey) => apiKey.id === currentApiKeyId,
+        ) ??
+        null)
+      : null;
+
     const target = resolvePersonalTranscriptionTarget({
       deepgramKeyId,
       groqKeyId,
       ownedPersonalKeyIds,
       currentMode: preferences.transcriptionMode ?? null,
-      currentApiKeyId: preferences.transcriptionApiKeyId ?? null,
+      currentApiKeyId,
+      currentApiKeyUsable: isApiKeyUsable(currentApiKey),
     });
 
     if (!target) {

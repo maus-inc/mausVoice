@@ -483,31 +483,104 @@ const bailOnStaleSession = (lease?: LocalDataWriteLease): null => {
   return null;
 };
 
-export const submitOnboarding = async () => {
-  const state = getAppState();
+const resolveValidOnboardingName = (
+  state: ReturnType<typeof getAppState>,
+): string | null => {
   if (state.auth && !state.initialized) return null;
-  const initiatingAuthSessionNonce = state.authSessionNonce;
   const trimmedName = resolveOnboardingName(
     state.onboarding,
     state.local.onboardingNameDraft,
   );
-  const nameDraftBelongsToUser =
-    !state.auth ||
-    isOnboardingNameDraftOwnedByAuth(
-      state.local.onboardingNameDraftUserId,
-      state.auth.uid,
-    );
-  if (
-    state.auth &&
-    (!nameDraftBelongsToUser ||
-      !state.onboarding.firstName.trim() ||
-      !trimmedName)
-  ) {
-    // Defensive: the Continue button is already disabled when firstName is
-    // empty, so return silently instead of surfacing an unlocalized message
-    // (this action module cannot import react-intl).
+  if (!state.auth) return trimmedName;
+  const owned = isOnboardingNameDraftOwnedByAuth(
+    state.local.onboardingNameDraftUserId,
+    state.auth.uid,
+  );
+  if (!owned || !state.onboarding.firstName.trim() || !trimmedName) {
+    // Defensive: Continue is disabled when firstName is empty, so return silently
+    // rather than surfacing an unlocalized message from this action module.
     return null;
   }
+  return trimmedName;
+};
+
+const syncDraftOnboardingName = (
+  draft: ReturnType<typeof getAppState>,
+  name: string,
+  submitting: boolean,
+) => {
+  draft.onboarding.submitting = submitting;
+  draft.onboarding.name = name;
+  draft.local.onboardingNameDraft = name;
+  if (draft.auth?.uid) {
+    draft.local.onboardingNameDraftUserId = draft.auth.uid;
+    draft.local.onboardingSessionUserId = draft.auth.uid;
+  }
+};
+
+const stripUndefinedFields = <T extends Record<string, unknown>>(
+  obj: T | null | undefined,
+): Partial<T> => {
+  if (!obj) return {};
+  return Object.fromEntries(
+    Object.entries(obj).filter(([, value]) => value !== undefined),
+  ) as Partial<T>;
+};
+
+const createDefaultUserFields = (userId: string, now: string) => ({
+  id: userId,
+  createdAt: now,
+  updatedAt: now,
+  bio: null as string | null,
+  onboarded: false,
+  onboardedAt: null as string | null,
+  timezone: null as string | null,
+  preferredMicrophone: null as string | null,
+  preferredLanguage: detectLocale(),
+  wordsThisMonth: 0,
+  wordsThisMonthMonth: null as string | null,
+  wordsTotal: 0,
+  playInteractionChime: true,
+  hasFinishedTutorial: false,
+  hasMigratedPreferredMicrophone: true,
+  cohort: CURRENT_COHORT,
+  stylingMode: "manual" as const,
+  activeToneIds: [POLISHED_TONE_ID, EMAIL_TONE_ID, VERBATIM_TONE_ID],
+  selectedToneId: POLISHED_TONE_ID,
+});
+
+const buildOnboardingUserPayload = (
+  currentState: ReturnType<typeof getAppState>,
+  userId: string,
+  existingUser: User | null | undefined,
+  trimmedName: string,
+  now: string,
+): User => {
+  const onboarding = currentState.onboarding;
+  const base = createDefaultUserFields(userId, now);
+  const merged = {
+    ...base,
+    ...stripUndefinedFields(existingUser as Record<string, unknown> | null),
+  };
+  return {
+    ...merged,
+    id: userId,
+    updatedAt: now,
+    name: trimmedName,
+    title: getOptionalText(onboarding.title),
+    company: getOptionalText(onboarding.company),
+    hasMigratedPreferredMicrophone: true,
+    preferredLanguage: merged.preferredLanguage ?? detectLocale(),
+    referralSource:
+      onboarding.referralSource || existingUser?.referralSource || null,
+  } as User;
+};
+
+export const submitOnboarding = async () => {
+  const state = getAppState();
+  const trimmedName = resolveValidOnboardingName(state);
+  if (trimmedName === null) return null;
+  const initiatingAuthSessionNonce = state.authSessionNonce;
 
   const write = beginLocalDataWrite();
   if (!write) return null;
@@ -515,66 +588,23 @@ export const submitOnboarding = async () => {
 
   try {
     produceAppState((draft) => {
-      draft.onboarding.submitting = true;
-      draft.onboarding.name = trimmedName;
-      draft.local.onboardingNameDraft = trimmedName;
-      if (draft.auth?.uid) {
-        draft.local.onboardingNameDraftUserId = draft.auth.uid;
-        draft.local.onboardingSessionUserId = draft.auth.uid;
-      }
+      syncDraftOnboardingName(draft, trimmedName, true);
     }, lease);
 
-    const repo = getUserRepo();
-    const preferencesRepo = getUserPreferencesRepo();
-    const now = new Date().toISOString();
-
     // Re-read state immediately before issuing writes so a stale completion
-    // from session A cannot write into account B's record after an auth
-    // handoff — even one that cycles A→B→A. userId and the User/Preferences
-    // payloads are derived from live state, not the entry snapshot.
+    // from session A cannot write into account B's record after an auth handoff.
     if (getAppState().authSessionNonce !== initiatingAuthSessionNonce) {
       return bailOnStaleSession(lease);
     }
     const currentState = getAppState();
     const userId = getMyEffectiveUserId(currentState);
-    const existingUser = getMyUser(currentState);
-
-    const user: User = {
-      id: userId,
-      createdAt: existingUser?.createdAt ?? now,
-      updatedAt: now,
-      name: trimmedName,
-      title: getOptionalText(currentState.onboarding.title),
-      company: getOptionalText(currentState.onboarding.company),
-      bio: existingUser?.bio ?? null,
-      onboarded: existingUser?.onboarded ?? false,
-      onboardedAt: existingUser?.onboardedAt ?? null,
-      timezone: existingUser?.timezone ?? null,
-      preferredMicrophone: existingUser?.preferredMicrophone ?? null,
-      preferredLanguage: existingUser?.preferredLanguage ?? detectLocale(),
-      wordsThisMonth: existingUser?.wordsThisMonth ?? 0,
-      wordsThisMonthMonth: existingUser?.wordsThisMonthMonth ?? null,
-      wordsTotal: existingUser?.wordsTotal ?? 0,
-      playInteractionChime: existingUser?.playInteractionChime ?? true,
-      interactionFeedbackVolume: existingUser?.interactionFeedbackVolume,
-      hasFinishedTutorial: existingUser?.hasFinishedTutorial ?? false,
-      hasMigratedPreferredMicrophone: true,
-      cohort: existingUser?.cohort ?? CURRENT_COHORT,
-      stylingMode: existingUser?.stylingMode ?? "manual",
-      activeToneIds: existingUser?.activeToneIds ?? [
-        POLISHED_TONE_ID,
-        EMAIL_TONE_ID,
-        VERBATIM_TONE_ID,
-      ],
-      selectedToneId: existingUser?.selectedToneId ?? POLISHED_TONE_ID,
-      streak: existingUser?.streak,
-      streakRecordedAt: existingUser?.streakRecordedAt,
-      referralSource:
-        currentState.onboarding.referralSource ||
-        existingUser?.referralSource ||
-        null,
-    };
-
+    const user = buildOnboardingUserPayload(
+      currentState,
+      userId,
+      getMyUser(currentState),
+      trimmedName,
+      new Date().toISOString(),
+    );
     const preferences = createOnboardingPreferences(
       userId,
       getOptionalText(currentState.onboarding.preferredMicrophone),
@@ -583,25 +613,12 @@ export const submitOnboarding = async () => {
       getAgentModePrefs(currentState),
     );
 
-    // Re-read state BEFORE writing, for the reason `finishOnboarding` gives below: an auth
-    // handoff mid-await must not clobber the wrong account's record.
-    //
-    // It matters more here than it does there, because both of these writes resolve their
-    // target from the CURRENT session when the command is invoked -- `user_set_one` takes
-    // `State<OptionKeyDatabase>`, so the pool is chosen at call time. An account switch
-    // between this guard and the write therefore lands the previous account's onboarding data
-    // in the NEW account's database, not merely in the wrong row of the same one.
-    //
-    // The check that follows the await cannot undo that. It stops the stale result reaching
-    // the store; it does not un-write the row. What this guard does is close the window
-    // between building the payload and issuing the write. It cannot close the remainder --
-    // a handoff during the write itself is not observable from here.
     if (getAppState().authSessionNonce !== initiatingAuthSessionNonce) {
       return bailOnStaleSession(lease);
     }
     const [savedUser, savedPreferences] = await Promise.all([
-      repo.setMyUser(user, lease),
-      preferencesRepo.setUserPreferences(preferences, lease),
+      getUserRepo().setMyUser(user, lease),
+      getUserPreferencesRepo().setUserPreferences(preferences, lease),
     ]);
     if (getAppState().authSessionNonce !== initiatingAuthSessionNonce) {
       return bailOnStaleSession(lease);
@@ -609,19 +626,11 @@ export const submitOnboarding = async () => {
     produceAppState((draft) => {
       setCurrentUser(draft, savedUser);
       setUserPreferences(draft, savedPreferences);
-      draft.onboarding.submitting = false;
-      draft.onboarding.name = savedUser.name;
-      draft.local.onboardingNameDraft = savedUser.name;
-      if (draft.auth?.uid) {
-        draft.local.onboardingNameDraftUserId = draft.auth.uid;
-        draft.local.onboardingSessionUserId = draft.auth.uid;
-      }
+      syncDraftOnboardingName(draft, savedUser.name, false);
     }, lease);
 
     await refreshMember(lease);
     if (getAppState().authSessionNonce !== initiatingAuthSessionNonce) {
-      // No `bailOnStaleSession()` here, unlike the four guards above: the success
-      // path at 522 has already cleared `submitting`, so there is no flag to strand.
       return null;
     }
     return savedUser;

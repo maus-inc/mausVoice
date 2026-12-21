@@ -167,6 +167,8 @@ export const refreshLocalTranscriptionModelStatuses = async ({
 
   produceAppState((draft) => {
     draft.settings.aiTranscription.localModelManagement.modelStatusesLoading = true;
+    draft.settings.aiTranscription.localModelManagement.modelStatusesError =
+      null;
   });
 
   try {
@@ -198,6 +200,7 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       !applyModelStatusRefresh(refreshGeneration, (management) => {
         management.modelStatuses = statuses;
         management.modelStatusesLoaded = true;
+        management.modelStatusesError = null;
       })
     ) {
       return null;
@@ -205,9 +208,11 @@ export const refreshLocalTranscriptionModelStatuses = async ({
 
     return statuses;
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     const current = applyModelStatusRefresh(refreshGeneration, (management) => {
       management.modelStatuses = createEmptyLocalTranscriptionModelStatusMap();
       management.modelStatusesLoaded = false;
+      management.modelStatusesError = message;
     });
     if (current) {
       notifyModelStatusError(error, showErrors);

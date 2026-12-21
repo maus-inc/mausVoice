@@ -85,6 +85,12 @@ export default defineConfig(async ({ mode }) => {
   const isBrowserPreview = mode === "preview";
   const previewAlias = (name: string) =>
     fileURLToPath(new URL(`./src/preview/tauri/${name}.ts`, import.meta.url));
+  const realSidecarEntry = fileURLToPath(
+    new URL("./src/sidecars/index.ts", import.meta.url),
+  );
+  const previewSidecarEntry = fileURLToPath(
+    new URL("./src/preview/preview-sidecar.ts", import.meta.url),
+  );
 
   return {
     // Absolute base so asset URLs resolve from any route path. The app uses
@@ -121,6 +127,27 @@ export default defineConfig(async ({ mode }) => {
         : undefined,
     },
     plugins: [
+      ...(isBrowserPreview
+        ? [
+            {
+              name: "browser-preview-sidecar",
+              enforce: "pre" as const,
+              async resolveId(source: string, importer: string | undefined) {
+                if (!importer) return null;
+                if (!source.endsWith("/sidecars") && !source.endsWith("/sidecars/index") && !source.endsWith("/sidecars/index.ts")) {
+                  return null;
+                }
+                const resolved = await this.resolve(source, importer, {
+                  skipSelf: true,
+                });
+                if (resolved?.id === realSidecarEntry) {
+                  return previewSidecarEntry;
+                }
+                return null;
+              },
+            },
+          ]
+        : []),
       // Vite's dev server normally serves index.html at /. Keep preview.html
       // as the explicit entry file while routing the live-preview root there.
       {

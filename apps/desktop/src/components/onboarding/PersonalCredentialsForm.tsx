@@ -1,18 +1,21 @@
+import { RADIUS_INPUT } from "../../styles/radii";
 import { Check, ExternalLink, Lock, TriangleAlert } from "lucide-react";
 import {
   Alert,
   Box,
   Button,
-  Chip,
+  InputLabel,
   Link,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { loadApiKeys } from "../../actions/api-key.actions";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import {
+  configurePersonalDefaults,
   savePersonalDeepgramApiKey,
   savePersonalGroqApiKey,
 } from "../../actions/personal-use.actions";
@@ -32,7 +35,6 @@ import {
   OnboardingContinueButton,
   OnboardingFormHeader,
   OnboardingFormLayout,
-  OnboardingStageCard,
 } from "./OnboardingCommon";
 
 const ConsoleLink = ({
@@ -46,17 +48,22 @@ const ConsoleLink = ({
     component="button"
     type="button"
     variant="caption"
+    underline="hover"
     onClick={() => openExternalUrl(url, "the provider console")}
-    sx={{ alignSelf: "flex-start" }}
+    sx={{
+      alignSelf: "flex-start",
+      color: "text.secondary",
+      "&:hover": { color: "text.primary" },
+    }}
   >
     <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-      {children}
-      <ExternalLink size={12} strokeWidth={1.9} aria-hidden="true" />
+      <span>{children}</span>
+      <ExternalLink size={11} strokeWidth={1.85} aria-hidden="true" />
     </Stack>
   </Link>
 );
 
-const ProviderKeyStatusChip = ({
+const ProviderKeyStatus = ({
   usable,
   needsReentry,
   suffix,
@@ -67,43 +74,54 @@ const ProviderKeyStatusChip = ({
 }) => {
   if (usable) {
     return (
-      <Chip
-        size="small"
-        color="success"
-        icon={<Check size={12} strokeWidth={2.2} />}
-        label={
-          suffix ? (
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{ alignItems: "center", color: "success.main" }}
+      >
+        <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+        <Typography
+          variant="caption"
+          sx={{
+            fontWeight: 540,
+            fontFamily: "var(--font-data)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {suffix ? (
             <FormattedMessage
               defaultMessage="Connected ({suffix})"
               values={{ suffix }}
             />
           ) : (
             <FormattedMessage defaultMessage="Connected" />
-          )
-        }
-      />
+          )}
+        </Typography>
+      </Stack>
     );
   }
   if (needsReentry) {
     return (
-      <Chip
-        size="small"
-        color="warning"
-        icon={<TriangleAlert size={12} strokeWidth={2} />}
-        label={<FormattedMessage defaultMessage="Re-enter key" />}
-      />
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{ alignItems: "center", color: "warning.main" }}
+      >
+        <TriangleAlert size={13} strokeWidth={2} aria-hidden="true" />
+        <Typography variant="caption" sx={{ fontWeight: 540 }}>
+          <FormattedMessage defaultMessage="Re-enter key" />
+        </Typography>
+      </Stack>
     );
   }
   return (
-    <Chip
-      size="small"
-      variant="outlined"
-      label={<FormattedMessage defaultMessage="Not configured" />}
-    />
+    <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      <FormattedMessage defaultMessage="Not added" />
+    </Typography>
   );
 };
 
-type ProviderKeyCardProps = {
+type ProviderKeySectionProps = {
   provider: "deepgram" | "groq";
   providerName: React.ReactNode;
   fieldLabel: React.ReactNode;
@@ -116,9 +134,10 @@ type ProviderKeyCardProps = {
   consoleUrl: string;
   consoleLinkLabel: React.ReactNode;
   isDark: boolean;
+  hasTopBorder?: boolean;
 };
 
-const ProviderKeyCard = ({
+const ProviderKeySection = ({
   provider,
   providerName,
   fieldLabel,
@@ -131,112 +150,252 @@ const ProviderKeyCard = ({
   consoleUrl,
   consoleLinkLabel,
   isDark,
-}: ProviderKeyCardProps) => (
-  <Stack
-    spacing={1}
-    sx={{
-      p: 2,
-      borderRadius: 2.5,
-      bgcolor: "level1",
-      border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
-    }}
-  >
+  hasTopBorder = false,
+}: ProviderKeySectionProps) => {
+  const inputId = useId();
+  return (
     <Stack
-      direction="row"
-      spacing={1}
-      sx={{ alignItems: "center", justifyContent: "space-between" }}
-    >
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <ProviderLogo provider={provider} size={16} />
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {providerName}
-        </Typography>
-      </Stack>
-      <ProviderKeyStatusChip
-        usable={usable}
-        needsReentry={needsReentry}
-        suffix={suffix}
-      />
-    </Stack>
-    <TextField
-      variant="outlined"
-      size="small"
-      type="password"
-      label={fieldLabel}
-      placeholder={placeholder}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      autoComplete="off"
-      slotProps={{
-        inputLabel: { shrink: true },
-        htmlInput: {
-          "data-mausvoice-ignore": "true",
-        },
+      spacing={1.25}
+      sx={{
+        pt: hasTopBorder ? 2.5 : 0,
+        borderTop: hasTopBorder
+          ? isDark
+            ? hairline.dark(0.08)
+            : hairline.light(0.08)
+          : "none",
       }}
-    />
-    <ConsoleLink url={consoleUrl}>{consoleLinkLabel}</ConsoleLink>
-  </Stack>
-);
+    >
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ alignItems: "center", justifyContent: "space-between" }}
+      >
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <ProviderLogo provider={provider} size={16} />
+          <InputLabel
+            htmlFor={inputId}
+            sx={{
+              fontSize: "0.84rem",
+              fontWeight: 560,
+              color: "text.primary",
+            }}
+          >
+            {providerName}
+          </InputLabel>
+        </Stack>
+        <ProviderKeyStatus
+          usable={usable}
+          needsReentry={needsReentry}
+          suffix={suffix}
+        />
+      </Stack>
+
+      <TextField
+        id={inputId}
+        variant="outlined"
+        size="small"
+        type="password"
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoComplete="off"
+        sx={{
+          "& .MuiOutlinedInput-root": {
+            borderRadius: RADIUS_INPUT,
+          },
+          "& input::placeholder": {
+            fontFamily: "var(--font-data)",
+            fontSize: "0.82rem",
+            letterSpacing: "0.01em",
+          },
+        }}
+        slotProps={{
+          htmlInput: {
+            "aria-label":
+              typeof fieldLabel === "string" ? fieldLabel : providerName,
+            "data-mausvoice-ignore": "true",
+          },
+        }}
+      />
+
+      <Stack
+        direction="row"
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1.5,
+        }}
+      >
+        <ConsoleLink url={consoleUrl}>{consoleLinkLabel}</ConsoleLink>
+      </Stack>
+    </Stack>
+  );
+};
 
 const CredentialsPreviewStage = () => {
   const isDark = useIsDarkMode();
   return (
-    <OnboardingStageCard>
-      <Stack spacing={2}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <Lock size={16} strokeWidth={1.9} aria-hidden="true" />
-          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            <FormattedMessage defaultMessage="Stored only on this device" />
-          </Typography>
-        </Stack>
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="API keys are encrypted in local storage and sent directly to the provider you choose. mausVoice never proxies your audio or keys." />
-        </Typography>
-        <Stack
-          spacing={1.25}
+    <Stack spacing={3} sx={{ width: "100%", maxWidth: 340 }}>
+      <Stack spacing={1.25}>
+        <Box
+          aria-hidden="true"
+          sx={{ color: "text.secondary", display: "inline-flex" }}
+        >
+          <Lock size={20} strokeWidth={1.6} />
+        </Box>
+        <Typography
           sx={{
-            pt: 1.5,
-            borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
+            fontSize: "1.05rem",
+            fontWeight: 560,
+            letterSpacing: "-0.02em",
+            color: "text.primary",
           }}
         >
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+          <FormattedMessage defaultMessage="Stored only on this device" />
+        </Typography>
+        <Typography
+          variant="caption"
+          sx={{ color: "text.secondary", lineHeight: 1.55 }}
+        >
+          <FormattedMessage defaultMessage="API keys stay in local encrypted storage and connect directly from your computer to the provider. mausVoice never proxies your audio or keys." />
+        </Typography>
+      </Stack>
+
+      <Stack
+        spacing={2}
+        sx={{
+          pt: 2.5,
+          borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+        }}
+      >
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
+          <Box sx={{ mt: 0.25, flexShrink: 0 }}>
             <ProviderLogo provider="deepgram" size={18} />
-            <Box>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                <FormattedMessage defaultMessage="Deepgram" />
-              </Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                <FormattedMessage defaultMessage="Streams audio as you speak for fast live results." />
-              </Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 560 }}>
+              <FormattedMessage defaultMessage="Deepgram" />
+            </Typography>
+            <Typography
+              variant="caption"
+              sx={{ color: "text.secondary", lineHeight: 1.45 }}
+            >
+              <FormattedMessage defaultMessage="Streams audio live as you speak. Requires API credits, separate from consumer apps." />
+            </Typography>
+          </Box>
+        </Stack>
+
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
+          <Box sx={{ mt: 0.25, flexShrink: 0 }}>
             <ProviderLogo provider="groq" size={18} />
-            <Box>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                <FormattedMessage defaultMessage="Groq" />
-              </Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                <FormattedMessage defaultMessage="Handles batch transcription, AI post-processing, and Assistant Mode." />
-              </Typography>
-            </Box>
-          </Stack>
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 560 }}>
+              <FormattedMessage defaultMessage="Groq" />
+            </Typography>
+            <Typography
+              variant="caption"
+              sx={{ color: "text.secondary", lineHeight: 1.45 }}
+            >
+              <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+            </Typography>
+          </Box>
         </Stack>
       </Stack>
-    </OnboardingStageCard>
+    </Stack>
   );
 };
 
-export const PersonalCredentialsForm = () => {
-  const intl = useIntl();
-  const isDark = useIsDarkMode();
-  const apiKeyById = useAppStore((state) => state.apiKeyById);
+const applyExistingApiKeys = async (
+  nextPage: "micPerms" | "keybindings",
+  intl: ReturnType<typeof useIntl>,
+  setSaving: (v: boolean) => void,
+  setError: (v: string | null) => void,
+) => {
+  trackButtonClick("onboarding_personal_credentials_reuse_existing");
+  setSaving(true);
+  setError(null);
+  try {
+    await configurePersonalDefaults();
+    goToOnboardingPage(nextPage);
+  } catch (err) {
+    setError(
+      err instanceof Error
+        ? err.message
+        : intl.formatMessage({
+            defaultMessage: "Unable to apply your saved API keys.",
+          }),
+    );
+  } finally {
+    setSaving(false);
+  }
+};
 
+const persistEnteredApiKeys = async (
+  trimmedGroq: string,
+  trimmedDeepgram: string,
+  nextPage: "micPerms" | "keybindings",
+  intl: ReturnType<typeof useIntl>,
+  setSaving: (v: boolean) => void,
+  setError: (v: string | null) => void,
+) => {
+  trackButtonClick("onboarding_personal_credentials_save");
+  setSaving(true);
+  setError(null);
+  try {
+    if (trimmedGroq) await savePersonalGroqApiKey(trimmedGroq);
+    if (trimmedDeepgram) await savePersonalDeepgramApiKey(trimmedDeepgram);
+    goToOnboardingPage(nextPage);
+  } catch (err) {
+    setError(
+      err instanceof Error
+        ? err.message
+        : intl.formatMessage({
+            defaultMessage: "Unable to save these API keys.",
+          }),
+    );
+  } finally {
+    setSaving(false);
+  }
+};
+
+const resolveCredentialsFlags = (
+  existingDeepgram: ReturnType<typeof findPersonalApiKey>,
+  existingGroq: ReturnType<typeof findPersonalApiKey>,
+  groqKey: string,
+  deepgramKey: string,
+  saving: boolean,
+) => {
+  const deepgramUsable = isApiKeyUsable(existingDeepgram);
+  const groqUsable = isApiKeyUsable(existingGroq);
+  const hasExistingUsable = deepgramUsable || groqUsable;
+  const trimmedGroq = groqKey.trim();
+  const trimmedDeepgram = deepgramKey.trim();
+  const hasUnsavedInput = Boolean(trimmedGroq || trimmedDeepgram);
+  return {
+    deepgramUsable,
+    groqUsable,
+    hasExistingUsable,
+    trimmedGroq,
+    trimmedDeepgram,
+    hasUnsavedInput,
+    canContinue: (hasUnsavedInput || hasExistingUsable) && !saving,
+  };
+};
+
+const usePersonalCredentialsState = () => {
+  const intl = useIntl();
+  const apiKeyById = useAppStore((state) => state.apiKeyById);
+  const apiKeysStatus = useAppStore((state) => state.settings.apiKeysStatus);
   const [groqKey, setGroqKey] = useState("");
   const [deepgramKey, setDeepgramKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (apiKeysStatus === "idle") void loadApiKeys();
+  }, [apiKeysStatus]);
 
   const allKeys = useMemo(() => Object.values(apiKeyById), [apiKeyById]);
   const existingDeepgram = useMemo(
@@ -247,158 +406,182 @@ export const PersonalCredentialsForm = () => {
     () => findPersonalApiKey(allKeys, "groq"),
     [allKeys],
   );
-
-  const deepgramUsable = isApiKeyUsable(existingDeepgram);
-  const groqUsable = isApiKeyUsable(existingGroq);
-  const hasExistingUsable = deepgramUsable || groqUsable;
-
-  const trimmedGroq = groqKey.trim();
-  const trimmedDeepgram = deepgramKey.trim();
-  const hasUnsavedInput = Boolean(trimmedGroq || trimmedDeepgram);
-  const canContinue = (hasUnsavedInput || hasExistingUsable) && !saving;
-
-  const nextPage = isMacOS() ? "micPerms" : "keybindings";
+  const flags = resolveCredentialsFlags(
+    existingDeepgram,
+    existingGroq,
+    groqKey,
+    deepgramKey,
+    saving,
+  );
+  const nextPage: "micPerms" | "keybindings" = isMacOS()
+    ? "micPerms"
+    : "keybindings";
 
   const handleSubmit = async () => {
-    if (!canContinue) return;
-
-    // If the user already has valid saved keys and left both fields blank,
-    // reuse them without re-saving.
-    if (!hasUnsavedInput && hasExistingUsable) {
-      trackButtonClick("onboarding_personal_credentials_reuse_existing");
-      goToOnboardingPage(nextPage);
+    if (!flags.canContinue) return;
+    if (!flags.hasUnsavedInput && flags.hasExistingUsable) {
+      await applyExistingApiKeys(nextPage, intl, setSaving, setError);
       return;
     }
-
-    trackButtonClick("onboarding_personal_credentials_save");
-    setSaving(true);
-    setError(null);
-
-    try {
-      if (trimmedGroq) {
-        await savePersonalGroqApiKey(trimmedGroq);
-      }
-      if (trimmedDeepgram) {
-        await savePersonalDeepgramApiKey(trimmedDeepgram);
-      }
-      goToOnboardingPage(nextPage);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : intl.formatMessage({
-              defaultMessage: "Unable to save these API keys.",
-            }),
-      );
-    } finally {
-      setSaving(false);
-    }
+    await persistEnteredApiKeys(
+      flags.trimmedGroq,
+      flags.trimmedDeepgram,
+      nextPage,
+      intl,
+      setSaving,
+      setError,
+    );
   };
 
+  return {
+    intl,
+    groqKey,
+    setGroqKey,
+    deepgramKey,
+    setDeepgramKey,
+    saving,
+    error,
+    discardDialogOpen,
+    setDiscardDialogOpen,
+    existingDeepgram,
+    existingGroq,
+    ...flags,
+    nextPage,
+    handleSubmit,
+  };
+};
+
+const CredentialsKeyFields = ({
+  state,
+  isDark,
+}: {
+  state: ReturnType<typeof usePersonalCredentialsState>;
+  isDark: boolean;
+}) => {
+  const { intl, existingDeepgram, existingGroq, deepgramUsable, groqUsable } =
+    state;
+  const deepgramPlaceholder = deepgramUsable
+    ? intl.formatMessage({ defaultMessage: "Leave blank to keep existing key" })
+    : intl.formatMessage({ defaultMessage: "Paste Deepgram API key" });
+  const groqPlaceholder = groqUsable
+    ? intl.formatMessage({ defaultMessage: "Leave blank to keep existing key" })
+    : intl.formatMessage({ defaultMessage: "gsk_..." });
+
+  return (
+    <>
+      <ProviderKeySection
+        provider="deepgram"
+        providerName={<FormattedMessage defaultMessage="Deepgram" />}
+        fieldLabel={intl.formatMessage({ defaultMessage: "Deepgram API key" })}
+        usable={deepgramUsable}
+        needsReentry={apiKeyNeedsReentry(existingDeepgram)}
+        suffix={existingDeepgram?.keySuffix}
+        value={state.deepgramKey}
+        onChange={state.setDeepgramKey}
+        placeholder={deepgramPlaceholder}
+        consoleUrl="https://console.deepgram.com/"
+        consoleLinkLabel={
+          <FormattedMessage defaultMessage="Open Deepgram console" />
+        }
+        isDark={isDark}
+      />
+      <ProviderKeySection
+        provider="groq"
+        providerName={<FormattedMessage defaultMessage="Groq" />}
+        fieldLabel={intl.formatMessage({ defaultMessage: "Groq API key" })}
+        usable={groqUsable}
+        needsReentry={apiKeyNeedsReentry(existingGroq)}
+        suffix={existingGroq?.keySuffix}
+        value={state.groqKey}
+        onChange={state.setGroqKey}
+        placeholder={groqPlaceholder}
+        consoleUrl="https://console.groq.com/keys"
+        consoleLinkLabel={
+          <FormattedMessage defaultMessage="Open Groq console" />
+        }
+        isDark={isDark}
+        hasTopBorder
+      />
+    </>
+  );
+};
+
+export const PersonalCredentialsForm = () => {
+  const isDark = useIsDarkMode();
+  const state = usePersonalCredentialsState();
+  const reusingExisting = !state.hasUnsavedInput && state.hasExistingUsable;
+
   const handleSkip = () => {
-    if (hasUnsavedInput) {
+    if (state.hasUnsavedInput) {
       trackButtonClick("onboarding_open_skip_api_key_confirmation");
-      setDiscardDialogOpen(true);
+      state.setDiscardDialogOpen(true);
       return;
     }
     trackButtonClick("onboarding_personal_credentials_skip");
-    goToOnboardingPage(nextPage, "skip");
+    goToOnboardingPage(state.nextPage, "skip");
   };
 
   const handleCancelSkip = () => {
     trackButtonClick("onboarding_cancel_skip_api_key_confirmation");
-    setDiscardDialogOpen(false);
+    state.setDiscardDialogOpen(false);
   };
 
   const handleConfirmSkip = () => {
     trackButtonClick("onboarding_personal_credentials_skip");
-    setDiscardDialogOpen(false);
-    goToOnboardingPage(nextPage, "skip");
+    state.setDiscardDialogOpen(false);
+    goToOnboardingPage(state.nextPage, "skip");
   };
+
+  const continueLabel = reusingExisting ? (
+    <FormattedMessage defaultMessage="Keep existing keys" />
+  ) : (
+    <FormattedMessage defaultMessage="Save and continue" />
+  );
 
   const form = (
     <OnboardingFormLayout
       back={<BackButton />}
       actions={
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <Button onClick={handleSkip} disabled={saving}>
+          <Button
+            onClick={handleSkip}
+            disabled={state.saving}
+            sx={{ color: "text.secondary" }}
+          >
             <FormattedMessage defaultMessage="Skip for now" />
           </Button>
           <OnboardingContinueButton
-            onClick={() => void handleSubmit()}
-            disabled={!canContinue}
-            loading={saving}
-            label={
-              !hasUnsavedInput && hasExistingUsable ? (
-                <FormattedMessage defaultMessage="Keep existing keys" />
-              ) : (
-                <FormattedMessage defaultMessage="Save and continue" />
-              )
-            }
+            onClick={() => void state.handleSubmit()}
+            disabled={!state.canContinue}
+            loading={state.saving}
+            label={continueLabel}
           />
         </Stack>
       }
     >
-      <Stack spacing={2.25}>
+      <Stack spacing={2.75}>
         <OnboardingFormHeader
           title={<FormattedMessage defaultMessage="Connect your API keys" />}
           subtitle={
-            <FormattedMessage defaultMessage="Add a Deepgram key for live streaming transcription, a Groq key for batch transcription, AI post-processing, and Assistant Mode, or both. You can also skip and use local models." />
+            <FormattedMessage defaultMessage="Add a Deepgram key for live streaming, a Groq key for fast chunks and post-processing, or both." />
           }
         />
 
-        {error && <Alert severity="error">{error}</Alert>}
+        {state.error && <Alert severity="error">{state.error}</Alert>}
 
-        <ProviderKeyCard
-          provider="deepgram"
-          providerName={<FormattedMessage defaultMessage="Deepgram" />}
-          fieldLabel={<FormattedMessage defaultMessage="Deepgram API key" />}
-          usable={deepgramUsable}
-          needsReentry={apiKeyNeedsReentry(existingDeepgram)}
-          suffix={existingDeepgram?.keySuffix}
-          value={deepgramKey}
-          onChange={setDeepgramKey}
-          placeholder={
-            deepgramUsable
-              ? intl.formatMessage({
-                  defaultMessage: "Leave blank to keep existing key",
-                })
-              : intl.formatMessage({
-                  defaultMessage: "Paste your Deepgram API key",
-                })
-          }
-          consoleUrl="https://console.deepgram.com/"
-          consoleLinkLabel={
-            <FormattedMessage defaultMessage="Grab your Deepgram API key" />
-          }
-          isDark={isDark}
-        />
+        <CredentialsKeyFields state={state} isDark={isDark} />
 
-        <ProviderKeyCard
-          provider="groq"
-          providerName={<FormattedMessage defaultMessage="Groq" />}
-          fieldLabel={<FormattedMessage defaultMessage="Groq API key" />}
-          usable={groqUsable}
-          needsReentry={apiKeyNeedsReentry(existingGroq)}
-          suffix={existingGroq?.keySuffix}
-          value={groqKey}
-          onChange={setGroqKey}
-          placeholder={
-            groqUsable
-              ? intl.formatMessage({
-                  defaultMessage: "Leave blank to keep existing key",
-                })
-              : intl.formatMessage({ defaultMessage: "gsk_..." })
-          }
-          consoleUrl="https://console.groq.com/keys"
-          consoleLinkLabel={
-            <FormattedMessage defaultMessage="Grab your Groq API key" />
-          }
-          isDark={isDark}
-        />
+        {!state.hasUnsavedInput && !state.hasExistingUsable && (
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Enter at least one key to save, or choose Skip for now to use a local model." />
+          </Typography>
+        )}
 
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="When Deepgram is selected, audio streams to Deepgram as you speak. When Groq is selected, audio uploads in chunks as you pause and when you stop. Transcripts sent through Groq post-processing or Assistant Mode leave your device." />
+        <Typography
+          variant="caption"
+          sx={{ color: "text.secondary", lineHeight: 1.5 }}
+        >
+          <FormattedMessage defaultMessage="When Deepgram is selected, audio streams as you speak. When Groq is selected, audio uploads in chunks when you pause or stop." />
         </Typography>
       </Stack>
     </OnboardingFormLayout>
@@ -407,7 +590,7 @@ export const PersonalCredentialsForm = () => {
   return (
     <>
       <ConfirmDialog
-        isOpen={discardDialogOpen}
+        isOpen={state.discardDialogOpen}
         title={<FormattedMessage defaultMessage="Skip without saving?" />}
         content={
           <FormattedMessage defaultMessage="You entered an API key that has not been saved yet. Continuing will discard this input and you can add your keys later in Settings." />

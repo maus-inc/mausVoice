@@ -10,10 +10,15 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
 const mocks = vi.hoisted(() => ({
   goToOnboardingPage: vi.fn(),
+  loadApiKeys: vi.fn(async () => undefined),
   trackButtonClick: vi.fn(),
   refreshLocalTranscriptionDevices: vi.fn(async () => undefined),
   refreshLocalTranscriptionModelStatuses: vi.fn(async () => undefined),
   selectValidLocalTranscriptionFallbackModel: vi.fn(async () => undefined),
+}));
+
+vi.mock("../../actions/api-key.actions", () => ({
+  loadApiKeys: mocks.loadApiKeys,
 }));
 
 vi.mock("../../actions/onboarding.actions", () => ({
@@ -70,8 +75,6 @@ vi.mock("./OnboardingCommon", async () => {
       children?: ReactNode;
       actions?: ReactNode;
     }) => create("div", null, children, actions),
-    OnboardingStageCard: ({ children }: { children?: ReactNode }) =>
-      create("div", null, children),
   };
 });
 

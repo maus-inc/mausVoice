@@ -1,5 +1,6 @@
-import { Box, Stack, TextField, Typography } from "@mui/material";
-import { useEffect, useRef } from "react";
+import { RADIUS_INPUT } from "../../styles/radii";
+import { Box, InputLabel, Stack, TextField, Typography } from "@mui/material";
+import { useEffect, useId, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   goToOnboardingPage,
@@ -18,6 +19,7 @@ import { trackButtonClick } from "../../utils/analytics.utils";
 import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import {
   OnboardingContinueButton,
+  OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
 
@@ -55,9 +57,6 @@ const decideNamePrefill = (
     : `provider:${auth.uid}:${providerName}`;
 
   const apply = (draft: OnboardingDraft) => {
-    // Foreign (different-UID) draft: clear it and either fall back to the
-    // provider name or reset to empty. Clears editable fields together with the
-    // persisted draft.
     if (draftValue && !draftBelongsToUser) {
       const foreignDraftName = providerName.length > 0 ? providerName : "";
       applyOnboardingNameDraft(
@@ -86,6 +85,8 @@ const decideNamePrefill = (
 
 export const SignInNameStep = () => {
   const intl = useIntl();
+  const firstId = useId();
+  const lastId = useId();
   const prefilledNameSource = useRef<string | null>(null);
   const firstNameRef = useRef<HTMLInputElement | null>(null);
 
@@ -194,31 +195,21 @@ export const SignInNameStep = () => {
       }
     >
       <Box component="form" onSubmit={handleSubmit} noValidate>
-        <Stack spacing={2.5}>
-          <Box>
-            <Typography
-              component="h1"
-              variant="h4"
-              sx={{
-                fontWeight: 500,
-                pb: 0.75,
-                fontFamily: "var(--font-display)",
-                letterSpacing: "0.01em",
-              }}
-            >
+        <Stack spacing={3.25}>
+          <OnboardingFormHeader
+            title={
               <FormattedMessage
-                defaultMessage="Welcome"
-                description="Welcome screen title after sign-in, greets the user"
+                defaultMessage="What should we call you?"
+                description="Welcome screen title prompting for the user's name"
               />
-            </Typography>
-
-            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            }
+            subtitle={
               <FormattedMessage
-                defaultMessage="What should we call you? This stays on your computer and is used in your profile."
-                description="Welcome screen subtitle prompting for the user's name"
+                defaultMessage="Used only for your local profile on this computer."
+                description="Welcome screen subtitle explaining local profile name usage"
               />
-            </Typography>
-          </Box>
+            }
+          />
 
           <Box
             sx={{
@@ -230,47 +221,85 @@ export const SignInNameStep = () => {
               gap: 2,
             }}
           >
-            <TextField
-              variant="outlined"
-              size="small"
-              label={<FormattedMessage defaultMessage="First name" />}
-              placeholder={intl.formatMessage({ defaultMessage: "First name" })}
-              value={firstName}
-              onChange={handleFirstNameChange}
-              onBlur={handleFirstNameBlur}
-              required
-              inputRef={firstNameRef}
-              autoComplete="given-name"
-              fullWidth
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: {
-                  "data-mausvoice-ignore": "true",
-                  maxLength: 80,
-                },
-              }}
-            />
-            <TextField
-              variant="outlined"
-              size="small"
-              label={<FormattedMessage defaultMessage="Last name" />}
-              placeholder={intl.formatMessage({
-                defaultMessage: "Optional last name",
-              })}
-              value={lastName}
-              onChange={handleLastNameChange}
-              onBlur={handleLastNameBlur}
-              autoComplete="family-name"
-              fullWidth
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: {
-                  "data-mausvoice-ignore": "true",
-                  maxLength: 80,
-                },
-              }}
-            />
+            <Stack spacing={0.75}>
+              <InputLabel
+                htmlFor={firstId}
+                sx={{
+                  fontSize: "0.78rem",
+                  fontWeight: 560,
+                  color: "text.primary",
+                }}
+              >
+                <FormattedMessage defaultMessage="First name" />
+              </InputLabel>
+              <TextField
+                id={firstId}
+                variant="outlined"
+                size="small"
+                placeholder={intl.formatMessage({ defaultMessage: "Ada" })}
+                value={firstName}
+                onChange={handleFirstNameChange}
+                onBlur={handleFirstNameBlur}
+                required
+                inputRef={firstNameRef}
+                autoComplete="given-name"
+                fullWidth
+                sx={{
+                  "& .MuiOutlinedInput-root": { borderRadius: RADIUS_INPUT },
+                }}
+                slotProps={{
+                  htmlInput: {
+                    "data-mausvoice-ignore": "true",
+                    maxLength: 80,
+                  },
+                }}
+              />
+            </Stack>
+
+            <Stack spacing={0.75}>
+              <InputLabel
+                htmlFor={lastId}
+                sx={{
+                  fontSize: "0.78rem",
+                  fontWeight: 560,
+                  color: "text.primary",
+                }}
+              >
+                <FormattedMessage defaultMessage="Last name" />{" "}
+                <Typography
+                  component="span"
+                  variant="caption"
+                  sx={{ color: "text.secondary", fontWeight: 400 }}
+                >
+                  <FormattedMessage defaultMessage="(optional)" />
+                </Typography>
+              </InputLabel>
+              <TextField
+                id={lastId}
+                variant="outlined"
+                size="small"
+                placeholder={intl.formatMessage({ defaultMessage: "Lovelace" })}
+                value={lastName}
+                onChange={handleLastNameChange}
+                onBlur={handleLastNameBlur}
+                autoComplete="family-name"
+                fullWidth
+                sx={{
+                  "& .MuiOutlinedInput-root": { borderRadius: RADIUS_INPUT },
+                }}
+                slotProps={{
+                  htmlInput: {
+                    "data-mausvoice-ignore": "true",
+                    maxLength: 80,
+                  },
+                }}
+              />
+            </Stack>
           </Box>
+
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Press Enter to continue." />
+          </Typography>
 
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </Stack>

@@ -12,97 +12,126 @@ import {
   createOnboardingNameDraft,
 } from "../../state/onboarding.state";
 import { produceAppState, useAppStore } from "../../store";
+import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import { getMyUser } from "../../utils/user.utils";
-import { DualPaneLayout, OnboardingStageCard } from "./OnboardingCommon";
+import { DualPaneLayout } from "./OnboardingCommon";
 import { SignInAccountStep } from "./SignInAccountStep";
 import { SignInNameStep } from "./SignInNameStep";
 
-const ProfilePreviewStage = () => {
-  const isDark = useIsDarkMode();
-  const firstName = useAppStore((state) => state.onboarding.firstName.trim());
-  const fullName = useAppStore((state) => state.onboarding.name.trim());
-  const greetingName = firstName || null;
-  const initials = (fullName || firstName || "M")
+const getInitials = (name: string): string =>
+  name
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
 
-  return (
-    <OnboardingStageCard>
-      <Stack spacing={2.5}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-          <Box
-            aria-hidden="true"
-            sx={{
-              width: 40,
-              height: 40,
-              borderRadius: 999,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              bgcolor: "action.selected",
-              color: "text.primary",
-              fontWeight: 600,
-              fontSize: "0.9rem",
-              flexShrink: 0,
-            }}
-          >
-            {fullName || firstName ? (
-              initials
-            ) : (
-              <User size={18} strokeWidth={1.9} />
-            )}
-          </Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography
-              variant="h6"
-              noWrap
-              sx={{
-                fontFamily: "var(--font-display)",
-                fontWeight: 500,
-                lineHeight: 1.2,
-              }}
-            >
-              {greetingName ? (
-                <FormattedMessage
-                  defaultMessage="Welcome, {name}"
-                  values={{ name: greetingName }}
-                />
-              ) : (
-                <FormattedMessage defaultMessage="Welcome" />
-              )}
-            </Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              <FormattedMessage defaultMessage="Local profile on this computer" />
-            </Typography>
-          </Box>
-        </Stack>
+const ProfileAvatar = ({
+  displayName,
+  isDark,
+}: {
+  displayName: string;
+  isDark: boolean;
+}) => (
+  <Box
+    aria-hidden="true"
+    sx={{
+      width: 68,
+      height: 68,
+      borderRadius: 999,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      bgcolor: isDark ? highlight(0.08) : highlight(0.92),
+      border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+      boxShadow: isDark
+        ? `0 12px 28px -12px ${ink(0.65)}`
+        : `0 10px 24px -12px ${ink(0.16)}`,
+      color: "text.primary",
+      fontWeight: 560,
+      fontSize: "1.15rem",
+      letterSpacing: "0.02em",
+    }}
+  >
+    {displayName ? (
+      getInitials(displayName)
+    ) : (
+      <User size={24} strokeWidth={1.65} />
+    )}
+  </Box>
+);
 
-        <Stack
-          spacing={1.25}
+const ProfilePreviewStage = () => {
+  const isDark = useIsDarkMode();
+  const firstName = useAppStore((state) => state.onboarding.firstName.trim());
+  const fullName = useAppStore((state) => state.onboarding.name.trim());
+  const displayName = fullName || firstName;
+
+  return (
+    <Stack
+      spacing={3.5}
+      sx={{
+        alignItems: "center",
+        textAlign: "center",
+        width: "100%",
+        maxWidth: 340,
+      }}
+    >
+      <ProfileAvatar displayName={displayName} isDark={isDark} />
+
+      <Stack
+        spacing={0.75}
+        sx={{ alignItems: "center", minWidth: 0, width: "100%" }}
+      >
+        <Typography
           sx={{
-            pt: 2,
-            borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+            fontFamily: "var(--font-display)",
+            fontSize: { xs: "1.65rem", md: "2rem" },
+            fontWeight: 500,
+            lineHeight: 1.15,
+            color: "text.primary",
+            maxWidth: "100%",
+            overflowWrap: "anywhere",
           }}
         >
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-            <Monitor size={15} strokeWidth={1.9} aria-hidden="true" />
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              <FormattedMessage defaultMessage="Settings and dictation history stay on this device." />
-            </Typography>
-          </Stack>
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-            <Lock size={15} strokeWidth={1.9} aria-hidden="true" />
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              <FormattedMessage defaultMessage="No mausVoice account or password is required." />
-            </Typography>
-          </Stack>
+          {firstName ? (
+            <FormattedMessage
+              defaultMessage="Welcome, {name}"
+              values={{ name: firstName }}
+            />
+          ) : (
+            <FormattedMessage defaultMessage="Welcome" />
+          )}
+        </Typography>
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="Local profile on this computer" />
+        </Typography>
+      </Stack>
+
+      <Stack
+        spacing={1.25}
+        sx={{
+          pt: 2.5,
+          width: "100%",
+          borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
+          alignItems: "center",
+        }}
+      >
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Monitor size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Settings and history stay on this device." />
+          </Typography>
+        </Stack>
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="No mausVoice account or password required." />
+          </Typography>
         </Stack>
       </Stack>
-    </OnboardingStageCard>
+    </Stack>
   );
 };
 

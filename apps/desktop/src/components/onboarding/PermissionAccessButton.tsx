@@ -1,3 +1,4 @@
+import { RADIUS_INPUT } from "../../styles/radii";
 import { Check, ExternalLink } from "lucide-react";
 import { Button } from "@mui/material";
 import { FormattedMessage } from "react-intl";
@@ -48,12 +49,15 @@ export const PermissionAccessButton = ({
       onClick={onAllow}
       disabled={requesting}
       endIcon={<ExternalLink size={15} strokeWidth={1.9} />}
-      sx={{ alignSelf: "flex-start" }}
+      sx={{
+        alignSelf: "flex-start",
+        borderRadius: RADIUS_INPUT,
+      }}
     >
       {isDenied ? (
         <FormattedMessage defaultMessage="Open System Settings" />
       ) : (
-        <FormattedMessage defaultMessage="Allow access" />
+        <FormattedMessage defaultMessage="Request permission" />
       )}
     </Button>
   );

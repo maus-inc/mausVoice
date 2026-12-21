@@ -369,12 +369,17 @@ describe("detached finalize", () => {
     // The pill is idle while the transcript is produced, so the shortcut has no
     // recording left to abort. Without this, the words the user cancelled would
     // still be inserted.
+    const abortHelper = bodyBetween(
+      "const abortAndNotify = useCallback(",
+      "    [abortRecording],",
+    );
     const handler = bodyBetween(
       "const cancelDictationNow = useCallback(",
-      "    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],",
+      "    [abortAndNotify, cancelInFlightTakes, cancelTakesOfUtterance],",
     );
     expect(handler).toContain("cancelInFlightTakes()");
-    expect(handler).toContain("activeRecordingMode !== null");
+    expect(handler).toContain("abortAndNotify(");
+    expect(abortHelper).toContain("activeRecordingMode !== null");
 
     // Cancelling the take is not enough for text that is already being typed:
     // that is a native session of its own.

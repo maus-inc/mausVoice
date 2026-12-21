@@ -1144,6 +1144,14 @@ const generateApiKeyId = () =>
 const isPendingApiKeysStatus = (status: string): boolean =>
   status === "idle" || status === "loading";
 
+const useLoadApiKeysWhenIdle = (status: string) => {
+  useEffect(() => {
+    if (status === "idle") {
+      void loadApiKeys();
+    }
+  }, [status]);
+};
+
 export const ApiKeyList = ({
   selectedApiKeyId,
   onChange,
@@ -1163,6 +1171,8 @@ export const ApiKeyList = ({
     null,
   );
   const [deletingApiKeyId, setDeletingApiKeyId] = useState<string | null>(null);
+
+  useLoadApiKeysWhenIdle(status);
 
   useEffect(() => {
     if (apiKeys.length === 0) {

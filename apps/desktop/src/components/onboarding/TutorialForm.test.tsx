@@ -35,6 +35,10 @@ vi.mock("../../actions/settings-local-transcription.actions", () => ({
     mocks.refreshLocalTranscriptionModelStatuses,
 }));
 
+vi.mock("../../actions/api-key.actions", () => ({
+  loadApiKeys: vi.fn(async () => undefined),
+}));
+
 vi.mock("../../utils/platform.utils", () => ({
   getPlatform: () => "macos",
 }));

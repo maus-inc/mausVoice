@@ -10,9 +10,15 @@ import { produceAppState, setAppState } from "../../store";
 const mocks = vi.hoisted(() => ({
   goToOnboardingPage: vi.fn(),
   openUrl: vi.fn(async () => undefined),
+  loadApiKeys: vi.fn(async () => undefined),
+  configurePersonalDefaults: vi.fn(async () => undefined),
   savePersonalDeepgramApiKey: vi.fn(async () => undefined),
   savePersonalGroqApiKey: vi.fn(async () => undefined),
   trackButtonClick: vi.fn(),
+}));
+
+vi.mock("../../actions/api-key.actions", () => ({
+  loadApiKeys: mocks.loadApiKeys,
 }));
 
 vi.mock("../../actions/onboarding.actions", () => ({
@@ -20,6 +26,7 @@ vi.mock("../../actions/onboarding.actions", () => ({
 }));
 
 vi.mock("../../actions/personal-use.actions", () => ({
+  configurePersonalDefaults: mocks.configurePersonalDefaults,
   savePersonalDeepgramApiKey: mocks.savePersonalDeepgramApiKey,
   savePersonalGroqApiKey: mocks.savePersonalGroqApiKey,
 }));
@@ -49,8 +56,6 @@ vi.mock("./OnboardingCommon", async (importOriginal) => {
 
   return {
     OnboardingFormHeader: actual.OnboardingFormHeader,
-    OnboardingStageCard: ({ children }: { children?: ReactNode }) =>
-      create("div", null, children),
     OnboardingContinueButton: ({
       onClick,
       disabled,
@@ -162,8 +167,8 @@ describe("PersonalCredentialsForm", () => {
       "Connect your API keys",
     );
     expect(container.textContent).toContain("batch transcription");
-    expect(findButton("Grab your Deepgram API key")).toBeDefined();
-    expect(findButton("Grab your Groq API key")).toBeDefined();
+    expect(findButton("Open Deepgram console")).toBeDefined();
+    expect(findButton("Open Groq console")).toBeDefined();
   });
 
   it("skips directly without a confirmation dialog when no unsaved key was entered", async () => {
@@ -221,6 +226,7 @@ describe("PersonalCredentialsForm", () => {
     await click(findButton("Keep existing keys"));
 
     expect(mocks.savePersonalGroqApiKey).not.toHaveBeenCalled();
+    expect(mocks.configurePersonalDefaults).toHaveBeenCalledTimes(1);
     expect(mocks.goToOnboardingPage).toHaveBeenCalledWith("keybindings");
   });
 });

@@ -1,3 +1,4 @@
+import { RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   ChevronRight,
@@ -17,6 +18,8 @@ import {
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { OnboardingPageKey } from "../../state/onboarding.state";
 import { produceAppState, useAppStore } from "../../store";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import { ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import type { PermissionStatus } from "../../types/permission.types";
@@ -27,7 +30,6 @@ import {
   OnboardingContinueButton,
   OnboardingFormHeader,
   OnboardingFormLayout,
-  OnboardingStageCard,
 } from "./OnboardingCommon";
 import { PermissionAccessButton } from "./PermissionAccessButton";
 
@@ -71,93 +73,111 @@ const PermissionSettingsPreview = ({
 }) => {
   const isDark = useIsDarkMode();
   return (
-    <OnboardingStageCard>
-      <Stack spacing={2}>
-        <Stack
-          direction="row"
-          spacing={0.5}
-          sx={{ alignItems: "center", color: "text.secondary" }}
+    <Stack spacing={2.5} sx={{ width: "100%", maxWidth: 360 }}>
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{
+          alignItems: "center",
+          justifyContent: "center",
+          color: "text.secondary",
+          flexWrap: "wrap",
+        }}
+      >
+        <Typography variant="caption">
+          <FormattedMessage defaultMessage="System Settings" />
+        </Typography>
+        <ChevronRight size={12} strokeWidth={1.85} aria-hidden="true" />
+        <Typography variant="caption">
+          <FormattedMessage defaultMessage="Privacy & Security" />
+        </Typography>
+        <ChevronRight size={12} strokeWidth={1.85} aria-hidden="true" />
+        <Typography
+          variant="caption"
+          sx={{ color: "text.primary", fontWeight: 560 }}
         >
-          <Typography variant="caption">
-            <FormattedMessage defaultMessage="System Settings" />
-          </Typography>
-          <ChevronRight size={12} strokeWidth={1.9} aria-hidden="true" />
-          <Typography variant="caption">
-            <FormattedMessage defaultMessage="Privacy & Security" />
-          </Typography>
-          <ChevronRight size={12} strokeWidth={1.9} aria-hidden="true" />
-          <Typography
-            variant="caption"
-            sx={{ color: "text.primary", fontWeight: 600 }}
-          >
-            {sectionLabel}
-          </Typography>
-        </Stack>
+          {sectionLabel}
+        </Typography>
+      </Stack>
 
-        <Stack
-          direction="row"
-          spacing={1.5}
-          sx={{
-            alignItems: "center",
-            justifyContent: "space-between",
-            p: 1.75,
-            borderRadius: 2.5,
-            bgcolor: "level1",
-            border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
-          }}
-        >
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-            <Box
-              aria-hidden="true"
-              sx={{
-                width: 32,
-                height: 32,
-                borderRadius: 1.75,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                bgcolor: "action.selected",
-                color: "text.primary",
-              }}
-            >
-              <Icon size={16} strokeWidth={1.9} />
-            </Box>
-            <Box>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                mausVoice
-              </Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                {authorized ? enabledLabel : waitingLabel}
-              </Typography>
-            </Box>
-          </Stack>
-
+      <Stack
+        direction="row"
+        spacing={1.75}
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          px: 2.25,
+          py: 2,
+          borderRadius: RADIUS_CARD,
+          bgcolor: isDark ? "level1" : "background.paper",
+          border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
+          boxShadow: isDark
+            ? `0 18px 40px -20px ${ink(0.72)}`
+            : `0 18px 42px -22px ${ink(0.16)}`,
+        }}
+      >
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
           <Box
             aria-hidden="true"
             sx={{
-              width: 38,
-              height: 22,
-              borderRadius: 999,
-              bgcolor: authorized ? "success.main" : "action.selected",
-              position: "relative",
-              flexShrink: 0,
+              width: 36,
+              height: 36,
+              borderRadius: RADIUS_CONTROL,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: "action.selected",
+              color: "text.primary",
             }}
           >
-            <Box
-              sx={{
-                position: "absolute",
-                top: 3,
-                left: authorized ? 19 : 3,
-                width: 16,
-                height: 16,
-                borderRadius: 999,
-                bgcolor: "background.paper",
-              }}
-            />
+            <Icon size={17} strokeWidth={1.8} />
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 560 }}>
+              mausVoice
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              {authorized ? enabledLabel : waitingLabel}
+            </Typography>
           </Box>
         </Stack>
+
+        <Box
+          aria-hidden="true"
+          sx={{
+            width: 40,
+            height: 24,
+            borderRadius: RADIUS_PILL,
+            bgcolor: authorized ? "success.main" : "action.selected",
+            position: "relative",
+            flexShrink: 0,
+            transition: cssTransition(
+              "background-color",
+              duration.base,
+              easeOutQuint,
+            ),
+          }}
+        >
+          <Box
+            sx={{
+              position: "absolute",
+              top: 3,
+              left: 3,
+              width: 18,
+              height: 18,
+              borderRadius: RADIUS_PILL,
+              bgcolor: "background.paper",
+              transform: authorized ? "translateX(16px)" : "translateX(0)",
+              transition: cssTransition(
+                "transform",
+                duration.base,
+                easeOutQuint,
+              ),
+            }}
+          />
+        </Box>
       </Stack>
-    </OnboardingStageCard>
+    </Stack>
   );
 };
 
@@ -165,10 +185,12 @@ const PermissionStatusChip = ({
   isAuthorized,
   isRestricted,
   isDenied,
+  isUnavailable,
 }: {
   isAuthorized: boolean;
   isRestricted: boolean;
   isDenied: boolean;
+  isUnavailable: boolean;
 }) => {
   if (isAuthorized) {
     return (
@@ -200,6 +222,15 @@ const PermissionStatusChip = ({
       />
     );
   }
+  if (isUnavailable) {
+    return (
+      <Chip
+        size="small"
+        variant="outlined"
+        label={<FormattedMessage defaultMessage="Status unavailable" />}
+      />
+    );
+  }
   return (
     <Chip
       size="small"
@@ -209,47 +240,76 @@ const PermissionStatusChip = ({
   );
 };
 
-export const PermissionOnboardingStep = ({
-  permissionKey,
-  pageKey,
-  nextPage,
-  icon,
-  sectionLabel,
-  previewEnabledLabel,
-  previewWaitingLabel,
-  title,
-  subtitle,
-  skipLabel,
+const PermissionFeedbackAlerts = ({
+  isDenied,
+  isRestricted,
+  isUnavailable,
   deniedMessage,
   restrictedMessage,
+  requestError,
   errorLabel,
+  extraAlert,
+}: {
+  isDenied: boolean;
+  isRestricted: boolean;
+  isUnavailable: boolean;
+  deniedMessage: React.ReactNode;
+  restrictedMessage: React.ReactNode;
+  requestError: string | null;
+  errorLabel: (error: string) => React.ReactNode;
+  extraAlert?: React.ReactNode;
+}) => (
+  <>
+    {isDenied && (
+      <Alert severity="warning" sx={{ boxShadow: "none" }}>
+        {deniedMessage}
+      </Alert>
+    )}
+    {isRestricted && (
+      <Alert severity="error" sx={{ boxShadow: "none" }}>
+        {restrictedMessage}
+      </Alert>
+    )}
+    {isUnavailable && !requestError && (
+      <Alert severity="info" sx={{ boxShadow: "none" }}>
+        <FormattedMessage defaultMessage="Permission status could not be checked right now. Use Check again or continue and configure it later in System Settings." />
+      </Alert>
+    )}
+    {extraAlert}
+    {requestError && (
+      <Alert severity="error" sx={{ boxShadow: "none" }}>
+        {errorLabel(requestError)}
+      </Alert>
+    )}
+  </>
+);
+
+const usePermissionStepActions = ({
+  permissionKey,
   analyticsPrefix,
+  isAuthorized,
+  isRestricted,
   requestPermission,
   checkPermission,
-  extraAlert,
-}: PermissionOnboardingStepProps) => {
+}: {
+  permissionKey: PermissionOnboardingStepProps["permissionKey"];
+  analyticsPrefix: string;
+  isAuthorized: boolean;
+  isRestricted: boolean;
+  requestPermission: () => Promise<PermissionStatus>;
+  checkPermission: () => Promise<PermissionStatus>;
+}) => {
   const [requesting, setRequesting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const isResuming = useAppStore((state) => state.onboarding.isResuming);
-  const permission = useAppStore((state) => state.permissions[permissionKey]);
-  const state = permission?.state;
-  const isAuthorized = isPermissionAuthorized(state);
-  const isDenied = state === "denied";
-  const isRestricted = state === "restricted";
 
-  const runPermissionAction = useCallback(
-    async ({
-      action,
-      setPending,
-      eventName,
-      failureVerb,
-    }: {
-      action: () => Promise<PermissionStatus>;
-      setPending: (pending: boolean) => void;
-      eventName: string;
-      failureVerb: string;
-    }) => {
+  const runAction = useCallback(
+    async (
+      action: () => Promise<PermissionStatus>,
+      setPending: (pending: boolean) => void,
+      eventName: string,
+      failureVerb: string,
+    ) => {
       trackButtonClick(eventName);
       setPending(true);
       setRequestError(null);
@@ -272,131 +332,187 @@ export const PermissionOnboardingStep = ({
   );
 
   const handleAllow = useCallback(() => {
-    if (requesting || isAuthorized || isRestricted) {
-      return;
-    }
-    return runPermissionAction({
-      action: requestPermission,
-      setPending: setRequesting,
-      eventName: `${analyticsPrefix}_allow_access`,
-      failureVerb: "request",
-    });
+    if (requesting || isAuthorized || isRestricted) return;
+    return runAction(
+      requestPermission,
+      setRequesting,
+      `${analyticsPrefix}_allow_access`,
+      "request",
+    );
   }, [
     analyticsPrefix,
     isAuthorized,
     isRestricted,
     requestPermission,
     requesting,
-    runPermissionAction,
+    runAction,
   ]);
 
   const handleCheckAgain = useCallback(() => {
     if (checking) return;
-    return runPermissionAction({
-      action: checkPermission,
-      setPending: setChecking,
-      eventName: `${analyticsPrefix}_check_again`,
-      failureVerb: "re-check",
-    });
-  }, [analyticsPrefix, checkPermission, checking, runPermissionAction]);
+    return runAction(
+      checkPermission,
+      setChecking,
+      `${analyticsPrefix}_check_again`,
+      "re-check",
+    );
+  }, [analyticsPrefix, checkPermission, checking, runAction]);
+
+  return {
+    requesting,
+    checking,
+    requestError,
+    setRequestError,
+    handleAllow,
+    handleCheckAgain,
+  };
+};
+
+const PermissionStepActionsBar = ({
+  isAuthorized,
+  skipLabel,
+  onSkip,
+  onContinue,
+}: {
+  isAuthorized: boolean;
+  skipLabel: React.ReactNode;
+  onSkip: () => void;
+  onContinue: () => void;
+}) => (
+  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+    {/* Onboarding must never dead-end; Skip records a skip outcome distinctly. */}
+    {!isAuthorized && (
+      <Button onClick={onSkip} sx={{ color: "text.secondary" }}>
+        {skipLabel}
+      </Button>
+    )}
+    <OnboardingContinueButton onClick={onContinue} disabled={!isAuthorized} />
+  </Stack>
+);
+
+const PermissionControlsRow = ({
+  isAuthorized,
+  requesting,
+  checking,
+  isDenied,
+  isRestricted,
+  onAllow,
+  onCheckAgain,
+}: {
+  isAuthorized: boolean;
+  requesting: boolean;
+  checking: boolean;
+  isDenied: boolean;
+  isRestricted: boolean;
+  onAllow: () => void;
+  onCheckAgain: () => void;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.25}
+    useFlexGap
+    sx={{ flexWrap: "wrap", alignItems: "center" }}
+  >
+    <PermissionAccessButton
+      isAuthorized={isAuthorized}
+      requesting={requesting}
+      isDenied={isDenied}
+      isRestricted={isRestricted}
+      onAllow={onAllow}
+    />
+    {!isAuthorized && (
+      <Button
+        size="small"
+        variant="text"
+        disabled={checking}
+        startIcon={<RefreshCw size={14} strokeWidth={1.9} />}
+        onClick={onCheckAgain}
+      >
+        <FormattedMessage defaultMessage="Check again" />
+      </Button>
+    )}
+  </Stack>
+);
+
+export const PermissionOnboardingStep = (
+  props: PermissionOnboardingStepProps,
+) => {
+  const isResuming = useAppStore((state) => state.onboarding.isResuming);
+  const permission = useAppStore(
+    (state) => state.permissions[props.permissionKey],
+  );
+  const state = permission?.state;
+  const isAuthorized = isPermissionAuthorized(state);
+  const isDenied = state === "denied";
+  const isRestricted = state === "restricted";
+  const isUnavailable = permission === null;
+  const actions = usePermissionStepActions({
+    permissionKey: props.permissionKey,
+    analyticsPrefix: props.analyticsPrefix,
+    isAuthorized,
+    isRestricted,
+    requestPermission: props.requestPermission,
+    checkPermission: props.checkPermission,
+  });
+
+  useEffect(() => {
+    if (isAuthorized && isResuming) advanceResumedPermissionPage(props.pageKey);
+  }, [isAuthorized, isResuming, props.pageKey]);
 
   const handleContinue = () => {
-    trackButtonClick(`${analyticsPrefix}_perms_continue`);
-    markPrerequisite(permissionKey);
-    goToOnboardingPage(nextPage);
+    trackButtonClick(`${props.analyticsPrefix}_perms_continue`);
+    markPrerequisite(props.permissionKey);
+    goToOnboardingPage(props.nextPage);
   };
-
   const handleSkip = () => {
-    trackButtonClick(`${analyticsPrefix}_perms_skip`);
-    goToOnboardingPage(nextPage, "skip");
+    trackButtonClick(`${props.analyticsPrefix}_perms_skip`);
+    goToOnboardingPage(props.nextPage, "skip");
   };
-
-  // A restored flow may skip granted permissions; Back must still revisit them.
-  useEffect(() => {
-    if (isAuthorized && isResuming) {
-      advanceResumedPermissionPage(pageKey);
-    }
-  }, [isAuthorized, isResuming, pageKey]);
 
   const form = (
     <OnboardingFormLayout
       back={<BackButton />}
       actions={
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          {/*
-            Onboarding must never dead-end. When permission is not yet granted,
-            Skip records a skip outcome distinctly from authorized Continue, and
-            PermissionSideEffects keeps polling so access granted later applies
-            without restarting.
-          */}
-          {!isAuthorized && (
-            <Button onClick={handleSkip} sx={{ color: "text.secondary" }}>
-              {skipLabel}
-            </Button>
-          )}
-          <OnboardingContinueButton
-            onClick={handleContinue}
-            disabled={!isAuthorized}
-          />
-        </Stack>
+        <PermissionStepActionsBar
+          isAuthorized={isAuthorized}
+          skipLabel={props.skipLabel}
+          onSkip={handleSkip}
+          onContinue={handleContinue}
+        />
       }
     >
       <Stack spacing={2.5}>
-        <OnboardingFormHeader title={title} subtitle={subtitle} />
-
+        <OnboardingFormHeader title={props.title} subtitle={props.subtitle} />
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <PermissionStatusChip
             isAuthorized={isAuthorized}
             isRestricted={isRestricted}
             isDenied={isDenied}
+            isUnavailable={isUnavailable}
           />
         </Stack>
-
-        <Stack
-          direction="row"
-          spacing={1.25}
-          useFlexGap
-          sx={{ flexWrap: "wrap", alignItems: "center" }}
-        >
-          <PermissionAccessButton
-            isAuthorized={isAuthorized}
-            requesting={requesting}
-            isDenied={isDenied}
-            isRestricted={isRestricted}
-            onAllow={() => void handleAllow()}
-          />
-          {!isAuthorized && (
-            <Button
-              size="small"
-              variant="text"
-              disabled={checking}
-              startIcon={<RefreshCw size={14} strokeWidth={1.9} />}
-              onClick={() => void handleCheckAgain()}
-            >
-              <FormattedMessage defaultMessage="Check again" />
-            </Button>
-          )}
-        </Stack>
-
-        {isDenied && (
-          <Alert severity="warning" sx={{ boxShadow: "none" }}>
-            {deniedMessage}
-          </Alert>
-        )}
-
-        {isRestricted && (
-          <Alert severity="error" sx={{ boxShadow: "none" }}>
-            {restrictedMessage}
-          </Alert>
-        )}
-
-        {extraAlert?.({ isAuthorized, reportError: setRequestError })}
-
-        {requestError && (
-          <Alert severity="error" sx={{ boxShadow: "none" }}>
-            {errorLabel(requestError)}
-          </Alert>
-        )}
+        <PermissionControlsRow
+          isAuthorized={isAuthorized}
+          requesting={actions.requesting}
+          checking={actions.checking}
+          isDenied={isDenied}
+          isRestricted={isRestricted}
+          onAllow={() => void actions.handleAllow()}
+          onCheckAgain={() => void actions.handleCheckAgain()}
+        />
+        <PermissionFeedbackAlerts
+          isDenied={isDenied}
+          isRestricted={isRestricted}
+          isUnavailable={isUnavailable}
+          deniedMessage={props.deniedMessage}
+          restrictedMessage={props.restrictedMessage}
+          requestError={actions.requestError}
+          errorLabel={props.errorLabel}
+          extraAlert={props.extraAlert?.({
+            isAuthorized,
+            reportError: actions.setRequestError,
+          })}
+        />
       </Stack>
     </OnboardingFormLayout>
   );
@@ -406,11 +522,11 @@ export const PermissionOnboardingStep = ({
       left={form}
       right={
         <PermissionSettingsPreview
-          icon={icon}
-          sectionLabel={sectionLabel}
+          icon={props.icon}
+          sectionLabel={props.sectionLabel}
           authorized={isAuthorized}
-          enabledLabel={previewEnabledLabel}
-          waitingLabel={previewWaitingLabel}
+          enabledLabel={props.previewEnabledLabel}
+          waitingLabel={props.previewWaitingLabel}
         />
       }
     />

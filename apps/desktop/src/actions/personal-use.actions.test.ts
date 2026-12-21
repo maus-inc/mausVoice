@@ -206,4 +206,85 @@ describe("configurePersonalDefaults", () => {
       PERSONAL_DEEPGRAM_TRANSCRIPTION_MODEL,
     );
   });
+
+  it("preserves an unrelated usable API key when configuring defaults", async () => {
+    const unrelatedKey = {
+      id: "user-openai",
+      name: "My OpenAI",
+      provider: "openai",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      key: "sk-user...",
+      keyFull: "sk-user-real",
+      credentialStatus: "usable",
+    } as ApiKey;
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.apiKeys = [deepgramKey(), unrelatedKey];
+    state.apiKeyById = {
+      [PERSONAL_DEEPGRAM_API_KEY_ID]: deepgramKey(),
+      [unrelatedKey.id]: unrelatedKey,
+    };
+    setAppState(state, true);
+    const capturedPrefs = {
+      transcriptionMode: "api" as const,
+      transcriptionApiKeyId: "user-openai" as string | null,
+      postProcessingMode: null as string | null,
+      postProcessingApiKeyId: null as string | null,
+      agentMode: null as string | null,
+      agentModeApiKeyId: null as string | null,
+    };
+    userActionsMock.updateUserPreferences.mockImplementation(
+      (mutator: (prefs: typeof capturedPrefs) => boolean | void) => {
+        mutator(capturedPrefs);
+        return Promise.resolve();
+      },
+    );
+
+    await configurePersonalDefaults();
+
+    expect(capturedPrefs.transcriptionApiKeyId).toBe("user-openai");
+  });
+
+  it("upgrades a missing or unusable unrelated API key to a usable personal key", async () => {
+    const staleKey = {
+      id: "stale-openai",
+      name: "Old OpenAI",
+      provider: "openai",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      key: "sk-old...",
+      keyFull: null,
+      credentialStatus: "needs_reentry",
+    } as ApiKey;
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.apiKeys = [deepgramKey(), staleKey];
+    state.apiKeyById = {
+      [PERSONAL_DEEPGRAM_API_KEY_ID]: deepgramKey(),
+      [staleKey.id]: staleKey,
+    };
+    setAppState(state, true);
+    const capturedPrefs = {
+      transcriptionMode: "api" as const,
+      transcriptionApiKeyId: "stale-openai" as string | null,
+      postProcessingMode: null as string | null,
+      postProcessingApiKeyId: null as string | null,
+      agentMode: null as string | null,
+      agentModeApiKeyId: null as string | null,
+    };
+    userActionsMock.updateUserPreferences.mockImplementation(
+      (mutator: (prefs: typeof capturedPrefs) => boolean | void) => {
+        mutator(capturedPrefs);
+        return Promise.resolve();
+      },
+    );
+
+    await configurePersonalDefaults();
+    expect(capturedPrefs.transcriptionApiKeyId).toBe(
+      PERSONAL_DEEPGRAM_API_KEY_ID,
+    );
+
+    capturedPrefs.transcriptionApiKeyId = "deleted-key-id";
+    await configurePersonalDefaults();
+    expect(capturedPrefs.transcriptionApiKeyId).toBe(
+      PERSONAL_DEEPGRAM_API_KEY_ID,
+    );
+  });
 });

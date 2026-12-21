@@ -40,6 +40,7 @@ export type LocalTranscriptionModelManagementState = {
   modelStatuses: LocalTranscriptionModelStatusMap;
   modelStatusesLoading: boolean;
   modelStatusesLoaded: boolean;
+  modelStatusesError: string | null;
   modelDownloads: Partial<
     Record<LocalWhisperModel, LocalSidecarDownloadSnapshot>
   >;
@@ -200,6 +201,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
       modelStatuses: createEmptyLocalTranscriptionModelStatusMap(),
       modelStatusesLoading: false,
       modelStatusesLoaded: false,
+      modelStatusesError: null,
       modelDownloads: {},
       modelDeletes: {},
     },

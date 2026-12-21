@@ -1,4 +1,5 @@
-import { ArrowRight, Lock, Mic, Sparkles } from "lucide-react";
+import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
+import { HardDrive, Lock, Mic } from "lucide-react";
 import { Box, Button, Stack, Typography, useMediaQuery } from "@mui/material";
 import { motion } from "framer-motion";
 import { useEffect } from "react";
@@ -9,13 +10,14 @@ import { clearGotStartedAt } from "../../actions/user.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
 import {
+  cssTransition,
   duration,
   easeOutQuint,
   fadeVariants,
   reducedMotionQuery,
 } from "../../styles/motion";
-import { surfaceAlpha, surfaces } from "../../styles/palette";
-import { hairline, premiumSurface } from "../../styles/shadows";
+import { highlight, ink } from "../../styles/palette";
+import { hairline } from "../../styles/shadows";
 import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import { getShouldGoToOnboarding } from "../../utils/user.utils";
 import { Logo } from "../common/Logo";
@@ -25,7 +27,7 @@ const HIGHLIGHTS = [
   {
     key: "local",
     icon: Lock,
-    title: <FormattedMessage defaultMessage="On-device or your API key" />,
+    title: <FormattedMessage defaultMessage="On-device or your own key" />,
     detail: (
       <FormattedMessage defaultMessage="Run Whisper or Parakeet locally, or connect Deepgram and Groq." />
     ),
@@ -40,13 +42,72 @@ const HIGHLIGHTS = [
   },
   {
     key: "private",
-    icon: Sparkles,
+    icon: HardDrive,
     title: <FormattedMessage defaultMessage="No account required" />,
     detail: (
-      <FormattedMessage defaultMessage="Your settings and history live locally on this computer." />
+      <FormattedMessage defaultMessage="Settings and history stay locally on this computer." />
     ),
   },
 ] as const;
+
+const WelcomeHighlights = ({ isDark }: { isDark: boolean }) => (
+  <Stack
+    spacing={0}
+    sx={{
+      width: "100%",
+      maxWidth: 440,
+      borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+    }}
+  >
+    {HIGHLIGHTS.map(({ key, icon: Icon, title, detail }) => (
+      <Stack
+        key={key}
+        direction="row"
+        spacing={2}
+        sx={{
+          alignItems: "flex-start",
+          py: 1.75,
+          borderBottom: isDark ? hairline.dark(0.06) : hairline.light(0.06),
+        }}
+      >
+        <Box
+          aria-hidden="true"
+          sx={{
+            mt: 0.35,
+            color: "text.secondary",
+            display: "inline-flex",
+            flexShrink: 0,
+          }}
+        >
+          <Icon size={16} strokeWidth={1.75} />
+        </Box>
+        <Box sx={{ minWidth: 0, textAlign: "left" }}>
+          <Typography
+            variant="body2"
+            sx={{
+              fontWeight: 560,
+              letterSpacing: "-0.01em",
+              color: "text.primary",
+            }}
+          >
+            {title}
+          </Typography>
+          <Typography
+            variant="caption"
+            sx={{
+              color: "text.secondary",
+              display: "block",
+              lineHeight: 1.45,
+              mt: 0.25,
+            }}
+          >
+            {detail}
+          </Typography>
+        </Box>
+      </Stack>
+    ))}
+  </Stack>
+);
 
 export default function WelcomePage() {
   const nav = useNavigate();
@@ -72,9 +133,11 @@ export default function WelcomePage() {
     }
   }, [shouldGotoOnboarding, nav]);
 
-  const cardSurface = isDark
-    ? surfaceAlpha(surfaces.dark.level1, 0.88)
-    : surfaceAlpha(surfaces.light.level1, 0.9);
+  const enterInitial = reducedMotion ? "hidden" : { opacity: 0, y: 10 };
+  const enterAnimate = reducedMotion ? "shown" : { opacity: 1, y: 0 };
+  const enterTransition = reducedMotion
+    ? { duration: duration.fast }
+    : { duration: duration.enter, ease: easeOutQuint };
 
   return (
     <Box
@@ -84,6 +147,7 @@ export default function WelcomePage() {
         width: "100%",
         height: "100%",
         overflow: "hidden",
+        bgcolor: "background.default",
       }}
     >
       <VectorField />
@@ -96,132 +160,87 @@ export default function WelcomePage() {
           height: "100%",
           width: "100%",
           overflowY: "auto",
-          px: { xs: 2, sm: 4 },
-          py: { xs: 3, sm: 5 },
+          px: { xs: 3, sm: 5 },
+          py: { xs: 4, sm: 6 },
         }}
       >
         <motion.div
           variants={reducedMotion ? fadeVariants : undefined}
-          initial={
-            reducedMotion ? "hidden" : { opacity: 0, y: 12, scale: 0.985 }
-          }
-          animate={reducedMotion ? "shown" : { opacity: 1, y: 0, scale: 1 }}
-          transition={
-            reducedMotion
-              ? { duration: duration.fast }
-              : { duration: duration.enter, ease: easeOutQuint }
-          }
+          initial={enterInitial}
+          animate={enterAnimate}
+          transition={enterTransition}
           style={{ width: "100%", maxWidth: 460 }}
         >
           <Stack
-            spacing={3.5}
+            spacing={4}
             sx={{
-              alignItems: "stretch",
+              alignItems: "center",
+              textAlign: "center",
               width: "100%",
-              bgcolor: cardSurface,
-              border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
-              boxShadow: isDark
-                ? premiumSurface.dark.rest
-                : premiumSurface.light.rest,
-              borderRadius: 4,
-              p: { xs: 3, sm: 4.5 },
             }}
           >
-            <Stack
-              spacing={1.5}
-              sx={{ alignItems: "center", textAlign: "center" }}
-            >
-              <Stack
-                direction="row"
-                spacing={1.25}
-                sx={{ alignItems: "center" }}
+            <Stack spacing={2} sx={{ alignItems: "center" }}>
+              <Box
+                sx={{
+                  display: "inline-flex",
+                  borderRadius: RADIUS_CARD,
+                  boxShadow: isDark
+                    ? `0 16px 40px -12px ${ink(0.75)}, inset 0 1px 0 ${highlight(0.14)}`
+                    : `0 14px 36px -14px ${ink(0.24)}`,
+                }}
               >
-                <Logo width="2.75rem" height="2.75rem" />
+                <Logo width="3.5rem" height="3.5rem" />
+              </Box>
+              <Stack spacing={1} sx={{ alignItems: "center" }}>
                 <Typography
                   component="h1"
-                  variant="h4"
                   sx={{
                     fontFamily: "var(--font-display)",
+                    fontSize: { xs: "2.35rem", sm: "2.85rem" },
                     fontWeight: 500,
-                    letterSpacing: "-0.01em",
+                    letterSpacing: "-0.02em",
+                    lineHeight: 1.04,
+                    color: "text.primary",
                   }}
                 >
                   mausVoice
                 </Typography>
-              </Stack>
-              <Typography
-                variant="body1"
-                sx={{
-                  color: "text.secondary",
-                  maxWidth: 360,
-                  textWrap: "balance",
-                }}
-              >
-                <FormattedMessage defaultMessage="Fast voice dictation that runs on your device or with your own API keys." />
-              </Typography>
-            </Stack>
-
-            <Stack
-              spacing={0}
-              sx={{
-                borderRadius: 2.5,
-                border: isDark ? hairline.dark(0.07) : hairline.light(0.07),
-                bgcolor: isDark
-                  ? surfaceAlpha(surfaces.dark.level0, 0.55)
-                  : surfaceAlpha(surfaces.light.level0, 0.7),
-                overflow: "hidden",
-              }}
-            >
-              {HIGHLIGHTS.map(({ key, icon: Icon, title, detail }, index) => (
-                <Stack
-                  key={key}
-                  direction="row"
-                  spacing={1.75}
+                <Typography
+                  variant="body1"
                   sx={{
-                    alignItems: "flex-start",
-                    px: 2,
-                    py: 1.5,
-                    borderTop:
-                      index === 0
-                        ? "none"
-                        : isDark
-                          ? hairline.dark(0.06)
-                          : hairline.light(0.06),
+                    color: "text.secondary",
+                    fontSize: "0.98rem",
+                    lineHeight: 1.5,
+                    maxWidth: 340,
+                    textWrap: "balance",
                   }}
                 >
-                  <Box
-                    aria-hidden="true"
-                    sx={{
-                      mt: 0.25,
-                      color: "text.primary",
-                      display: "inline-flex",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon size={17} strokeWidth={1.9} />
-                  </Box>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {title}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      sx={{ color: "text.secondary", display: "block" }}
-                    >
-                      {detail}
-                    </Typography>
-                  </Box>
-                </Stack>
-              ))}
+                  <FormattedMessage defaultMessage="Speak anywhere. Your words land right where your cursor is." />
+                </Typography>
+              </Stack>
             </Stack>
 
-            <Stack spacing={1.25}>
+            <WelcomeHighlights isDark={isDark} />
+
+            <Stack spacing={1.5} sx={{ width: "100%", maxWidth: 340 }}>
               <Button
                 variant="contained"
                 size="large"
                 fullWidth
-                endIcon={<ArrowRight size={18} strokeWidth={1.9} />}
                 onClick={handleGetStarted}
+                sx={{
+                  borderRadius: RADIUS_INPUT,
+                  py: 1.35,
+                  fontSize: "0.95rem",
+                  fontWeight: 560,
+                  letterSpacing: "-0.01em",
+                  boxShadow: "none",
+                  transition: cssTransition("transform", duration.instant),
+                  "&:hover": { boxShadow: "none" },
+                  "&:active": {
+                    transform: "scale(0.975)",
+                  },
+                }}
               >
                 <FormattedMessage defaultMessage="Start setup" />
               </Button>
@@ -230,9 +249,11 @@ export default function WelcomePage() {
                 sx={{
                   color: "text.secondary",
                   textAlign: "center",
+                  lineHeight: 1.45,
+                  textWrap: "balance",
                 }}
               >
-                <FormattedMessage defaultMessage="Takes about two minutes. You can change everything later in Settings." />
+                <FormattedMessage defaultMessage="A few quick steps. Change anything later in Settings." />
               </Typography>
               {!personalUse && (
                 <Button
@@ -240,6 +261,7 @@ export default function WelcomePage() {
                   size="small"
                   fullWidth
                   onClick={handleLogin}
+                  sx={{ color: "text.secondary" }}
                 >
                   <FormattedMessage defaultMessage="I already have an account" />
                 </Button>

@@ -50,6 +50,24 @@ const PAGE_FORMS: Record<OnboardingPageKey, ComponentType> = {
   tutorial: TutorialForm,
 };
 
+const shouldIncludePersonalCredentials = (
+  transcriptionMode: ReturnType<typeof getEffectiveTranscriptionMode>,
+  currentPage: OnboardingPageKey,
+  history: OnboardingPageKey[],
+): boolean =>
+  transcriptionMode === "api" ||
+  currentPage === "personalCredentials" ||
+  history.includes("personalCredentials");
+
+const isOnboardingReady = (
+  resumeCheckedNonce: number | null,
+  authSessionNonce: number,
+  authUid: string | undefined,
+  initialized: boolean,
+): boolean =>
+  resumeCheckedNonce === authSessionNonce &&
+  (authUid === undefined || initialized);
+
 export default function OnboardingPage() {
   const currentPage = useAppStore((state) => state.onboarding.currentPage);
   const history = useAppStore((state) => state.onboarding.history);
@@ -73,10 +91,11 @@ export default function OnboardingPage() {
     trackOnboardingStep(`v4_${currentPage}`);
   }, [currentPage]);
 
-  const includePersonalCredentials =
-    transcriptionMode === "api" ||
-    currentPage === "personalCredentials" ||
-    history.includes("personalCredentials");
+  const includePersonalCredentials = shouldIncludePersonalCredentials(
+    transcriptionMode,
+    currentPage,
+    history,
+  );
 
   const activeSteps = useMemo(
     () =>
@@ -88,8 +107,12 @@ export default function OnboardingPage() {
   );
 
   if (
-    resumeCheckedNonce !== authSessionNonce ||
-    (authUid !== undefined && !initialized)
+    !isOnboardingReady(
+      resumeCheckedNonce,
+      authSessionNonce,
+      authUid,
+      initialized,
+    )
   )
     return null;
 

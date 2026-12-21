@@ -96,13 +96,16 @@ type PersonalTranscriptionTargetArgs = {
   ownedPersonalKeyIds?: readonly (string | null | undefined)[];
   currentMode: TranscriptionMode | null;
   currentApiKeyId: string | null;
+  currentApiKeyUsable?: boolean;
 };
 
 /**
  * Decides which personal API key transcription should point at. Deepgram (live
  * streaming) is preferred over Groq (batch). Returns null when no change should
  * be made: when no personal key exists, when the desired key is already
- * selected, or when the user has explicitly selected an unrelated key.
+ * selected, or when the user has explicitly selected an unrelated usable key.
+ * A missing or unusable unrelated key is allowed to be upgraded to a usable
+ * personal key.
  */
 export const resolvePersonalTranscriptionTarget = ({
   deepgramKeyId,
@@ -110,6 +113,7 @@ export const resolvePersonalTranscriptionTarget = ({
   ownedPersonalKeyIds,
   currentMode,
   currentApiKeyId,
+  currentApiKeyUsable = true,
 }: PersonalTranscriptionTargetArgs): {
   mode: "api";
   apiKeyId: string;
@@ -131,6 +135,7 @@ export const resolvePersonalTranscriptionTarget = ({
     currentMode === null ||
     currentMode === "local" ||
     currentApiKeyId === null ||
+    !currentApiKeyUsable ||
     ownedKeyIds.includes(currentApiKeyId);
 
   if (!isOwnedOrUnset) {

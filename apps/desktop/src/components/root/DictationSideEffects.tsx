@@ -3187,46 +3187,60 @@ export const DictationSideEffects = () => {
    * recording, which no longer exists once the pill has gone idle; the words the
    * user cancelled would still be transcribed and inserted.
    */
-  const cancelDictationNow = useCallback(
-    async (options?: { utterance?: number }): Promise<void> => {
-      // A finalizing take and a live recording can coexist, because the take
-      // outlives the recording that produced it. The takes are cancelled first so
-      // a live recording's abort cannot hide one, and the abort still runs when
-      // there is a surface left to tear down.
-      //
-      // Scoped to one utterance, both halves narrow: only that utterance's takes
-      // are cancelled, so an older take still finalizing keeps its words, and the
-      // recording is aborted only if it is that utterance's own -- a newer
-      // recording is someone else's work.
-      const utterance = options?.utterance;
-      const cancelledTake =
-        utterance === undefined
-          ? cancelInFlightTakes()
-          : cancelTakesOfUtterance(utterance);
-      const abortsLiveRecording =
-        utterance === undefined || utterance === utteranceRef.current;
-      const hadActiveRecording =
-        abortsLiveRecording && getAppState().activeRecordingMode !== null;
-      if (abortsLiveRecording && (hadActiveRecording || !cancelledTake)) {
-        await abortRecording();
-      }
+  const cleanupTakeSurface = useCallback(async (take: DictationTake) => {
+    if (!take.retiresSurface) return;
+    try {
+      take.session.cleanup();
+    } catch (error) {
+      getLogger().warning(`Session cleanup failed after stop: ${error}`);
+    }
+    try {
+      await take.strategy.cleanup();
+    } catch (error) {
+      getLogger().warning(`Strategy cleanup failed after stop: ${error}`);
+    }
+  }, []);
+
+  const recordOnboardingFailure = useCallback((error: unknown) => {
+    if (!getAppState().onboarding.dictationOverrideEnabled) return;
+    recordOnboardingDictationOutcome({
+      status: "failed",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }, []);
+
+  const abortAndNotify = useCallback(
+    async (cancelledTake: boolean, abortsLive: boolean): Promise<void> => {
+      const activeLive =
+        abortsLive && getAppState().activeRecordingMode !== null;
+      if (abortsLive && (activeLive || !cancelledTake)) await abortRecording();
       if (
-        (cancelledTake || hadActiveRecording) &&
+        (cancelledTake || activeLive) &&
         getAppState().onboarding.dictationOverrideEnabled
       ) {
         recordOnboardingDictationOutcome({ status: "cancelled" });
       }
     },
-    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],
+    [abortRecording],
+  );
+
+  const cancelDictationNow = useCallback(
+    async (options?: { utterance?: number }): Promise<void> => {
+      const utterance = options?.utterance;
+      const cancelledTake =
+        utterance === undefined
+          ? cancelInFlightTakes()
+          : cancelTakesOfUtterance(utterance);
+      const abortsLive =
+        utterance === undefined || utterance === utteranceRef.current;
+      await abortAndNotify(cancelledTake, abortsLive);
+    },
+    [abortAndNotify, cancelInFlightTakes, cancelTakesOfUtterance],
   );
 
   /**
    * Run the detached part of a stop: wait for the utterance in front of this
    * one, finalize, deliver, and give back everything the take owns.
-   *
-   * The slot is released here, in `finally`, so a take that fails still lets the
-   * next one deliver, and the session and strategy are cleaned up only after the
-   * delivery they belong to has finished.
    */
   const runDictationTake = useCallback(
     async (take: DictationTake): Promise<RawStopResp> => {
@@ -3235,9 +3249,6 @@ export const DictationSideEffects = () => {
       takeRegistryRef.current.add(take);
       try {
         await take.slot.barrier;
-        // From here this take may type, so a cancel must not hand its place in
-        // the insertion order to the next take: this take's `finally` gives the
-        // slot back after `settleBeforeRelease`.
         take.delivering = true;
         if (take.cancelled) return res;
         recordDictationLifecycle(
@@ -3245,10 +3256,6 @@ export const DictationSideEffects = () => {
           "delivery-barrier-open",
           `waited=${Math.round(performance.now() - waitedFrom)}ms`,
         );
-        // Only a take that owns the pill labels it: the pill draws stage text
-        // inside its loading presentation, and a detached take released that
-        // phase at stop. Writing the label anyway would either be invisible or
-        // land on the next recording's pill.
         if (!take.detached) {
           sendPillStageText(
             intl.formatMessage({ defaultMessage: "Transcribing" }),
@@ -3260,44 +3267,12 @@ export const DictationSideEffects = () => {
         getLogger().error(
           `Error during dictation finalization: ${error}${errorName}`,
         );
-        if (getAppState().onboarding.dictationOverrideEnabled) {
-          recordOnboardingDictationOutcome({
-            status: "failed",
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        recordOnboardingFailure(error);
         res = { shouldContinue: false, abortMessage: String(error) };
       } finally {
-        // Kept registered until its typing has settled: a cancel that arrives
-        // while this take is still being typed into the field has to find it,
-        // or the cancel path has nothing to send `cancel_typing` at.
         try {
-          if (take.retiresSurface) {
-            try {
-              take.session.cleanup();
-            } catch (error) {
-              getLogger().warning(
-                `Session cleanup failed after stop: ${error}`,
-              );
-            }
-            try {
-              await take.strategy.cleanup();
-            } catch (error) {
-              getLogger().warning(
-                `Strategy cleanup failed after stop: ${error}`,
-              );
-            }
-          }
-          // A timed-out take can still be typing into the field. Its slot is the
-          // next take's place in the insertion order, so it is given back only
-          // once that has stopped, and it is given back even if the wait fails.
+          await cleanupTakeSurface(take);
           await settleBeforeRelease(res.settles);
-          // That wait is bounded, so a hung handler can outlive it with the
-          // session still typing. Closing delivery is what keeps it out of the
-          // field -- the next take's words are already queued behind this
-          // slot -- while its answer still reaches History: the user did not
-          // cancel, and a transcript that arrived too late to be typed is still
-          // one they spoke.
           take.deliveryClosed = true;
           take.slot.release();
         } finally {
@@ -3309,7 +3284,7 @@ export const DictationSideEffects = () => {
       );
       return res;
     },
-    [finalizeCapturedTake, intl],
+    [cleanupTakeSurface, finalizeCapturedTake, intl, recordOnboardingFailure],
   );
 
   /**
