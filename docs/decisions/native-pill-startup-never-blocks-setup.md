@@ -70,11 +70,22 @@ same trail under `native-pill-spawn`.
 launch is rejected rather than overwriting the first. Tauri cannot replace managed
 state, and a second attempt would have nowhere to report into.
 
-A clear that was queued while the pill started and then could not be delivered
-withdraws its own declaration. The caller was already told the clear was on its
-way, so the drain in `PillStartup::settle_ready` is the last place that can take
-the declaration back. Left behind, the saved-position latch stays closed for the
-rest of the launch and every later drag is discarded. The withdrawal is keyed on
-the frame's `ack` field, so a level frame that is dropped cannot withdraw a
-declaration it does not own, and the tests that drive the latch take one
-process-wide turn so a concurrent test cannot clear the state they read.
+A clear that was queued while the pill started is withdrawn only when the queue
+is drained with no managed process left to deliver to. That reader has stopped,
+so no report can answer the declaration and nothing can recreate the cleared row.
+
+A write that fails while the pill is still managed keeps its declaration. That
+pill may already have a saved-position report buffered on its stdout describing
+the position the clear deleted, and withdrawing the declaration is how that
+report puts the row back on the next launch. `forget_running_pill_position`
+already makes this trade for a direct send that failed, and the reader withdraws
+every declaration when it stops, so the latch cannot stay closed for the rest of
+the process. A reviewer proposed withdrawing on the drain failure too. That
+proposal was corrected here after a second review showed it reopens the exact
+resurrection window the latch exists to close, and the drain now matches the
+direct path.
+
+The withdrawal is keyed on the frame's `ack` field, so a level frame that is
+dropped cannot withdraw a declaration it does not own, and the tests that drive
+the latch take one process-wide turn so a concurrent test cannot clear the state
+they read.

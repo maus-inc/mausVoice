@@ -421,12 +421,20 @@ fn queued_erase_declaration(message: &str) -> Option<u64> {
         .as_u64()
 }
 
-/// Withdraw the erase a queued frame declared, when that frame cannot arrive.
+/// Withdraw the erase a queued frame declared, for the case where the queue is
+/// drained with no process to deliver to.
 ///
-/// A queued `forget_position` or `reset_position` already returned success to
-/// its caller, which is what keeps the declaration live, so a frame dropped
-/// here has nobody left to withdraw it. Without this the latch stays closed and
-/// every later drag is discarded for the rest of the launch.
+/// The caller of a queued `forget_position` or `reset_position` was told the
+/// frame is on its way, so it cannot withdraw the declaration itself, and with
+/// no managed reader no report can ever answer it. Without this the latch stays
+/// closed and every later drag is discarded for the rest of the launch.
+///
+/// A failed write to a pill that is still managed does not reach here. That pill
+/// may already have a report buffered on its stdout that describes the position
+/// the clear deleted, and the latch is what stops that report being stored, the
+/// same trade [`crate::pill_position::forget_running_pill_position`] makes for a
+/// direct send that failed. The reader withdraws every declaration when it
+/// stops, so the latch cannot close for the rest of the process either.
 fn withdraw_queued_erase(message: &str) {
     if let Some(declaration) = queued_erase_declaration(message) {
         crate::pill_position::withdraw_erase(declaration);
@@ -531,8 +539,11 @@ impl PillStartup {
                 Some(pill) => {
                     for (message, kind) in &batch {
                         if let Err(err) = send_to_pill(&pill, message, *kind) {
+                            // The pill is still managed, so a saved-position
+                            // report may be on its way that predates the clear
+                            // this frame carried. Its declaration stays until
+                            // the pill answers or the reader stops.
                             log::error!("Failed to deliver a queued pill message: {err}");
-                            withdraw_queued_erase(message);
                         }
                     }
                 }
@@ -3096,5 +3107,54 @@ mod pill_startup_state_tests {
             crate::pill_position::outstanding_erases().contains(&declaration),
             "a frame with no ack withdrew a declaration it does not own"
         );
+    }
+
+    #[test]
+    fn a_queued_forget_the_managed_pill_missed_keeps_its_declaration() {
+        // The pill is still the managed process, so it may already have a
+        // saved-position report on its stdout that describes the row the clear
+        // deleted. Withdrawing the declaration here is how that report put the
+        // row back, so the drain leaves it for the pill's answer or the
+        // reader's exit.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = PillStartup::new();
+        let declaration = crate::pill_position::declare_erase_for_test();
+        let child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the child the drain writes to");
+        let process = Arc::new(super::PillProcess {
+            _child: std::sync::Mutex::new(child),
+            // No writer, so the drain's write fails the way a broken pipe does.
+            stdin: std::sync::Mutex::new(None),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+        });
+
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
+                PillMessageKind::Control,
+            ),
+            Routed::Queued
+        );
+        handle.manage(process.clone());
+
+        startup.settle_ready(&handle);
+
+        assert!(
+            crate::pill_position::outstanding_erases().contains(&declaration),
+            "a clear the running pill never received lost its latch protection"
+        );
+        let mut child = process
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

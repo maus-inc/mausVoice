@@ -670,7 +670,9 @@ describe("ensurePillGeometry", () => {
 
   it("keeps the OS placement when the pill cannot answer", async () => {
     mocks.listen.mockResolvedValue(vi.fn());
-    mocks.invoke.mockRejectedValue(new Error("no managed pill process"));
+    mocks.requestPillPosition.mockRejectedValue(
+      new Error("no managed pill process"),
+    );
 
     await expect(ensurePillGeometry()).resolves.toBe(false);
     expect(getComposerWindowPosition({ width: 560, height: 420 })).toBeNull();
@@ -681,17 +683,14 @@ describe("ensurePillGeometry", () => {
       { x: 300, y: 200, width: 120, height: 40 },
       { x: 0, y: 0, width: 1920, height: 1080 },
     );
-    mocks.invoke.mockImplementation(() => Promise.resolve());
-
     await expect(ensurePillGeometry()).resolves.toBe(true);
-    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.requestPillPosition).not.toHaveBeenCalled();
   });
 
   it("gives up on the anchor when the pill never replies", async () => {
     vi.useFakeTimers();
     try {
       installPerEventListener();
-      mocks.invoke.mockImplementation(() => Promise.resolve());
 
       const pending = ensurePillGeometry();
       for (let i = 0; i < 10; i += 1) {
