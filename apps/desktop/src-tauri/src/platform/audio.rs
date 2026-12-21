@@ -3428,7 +3428,7 @@ mod cpal_impl {
                     // collected by this take; do not hand old PCM to its successor.
                     samples.clear();
                 }
-                samples.resize(preroll_capacity(self.preroll_requested(), rate));
+                samples.resize(warm_ring_capacity(self.preroll_requested(), rate));
             }
             Some(ring)
         }
@@ -5141,7 +5141,7 @@ mod cpal_impl {
         // Size the ring from the real device rate, not a guess: the ring holds a
         // sample count, so the same duration is a different count per device.
         if let Ok(mut ring) = ring.lock() {
-            ring.cap = preroll_capacity(preroll, sample_rate);
+            ring.cap = warm_ring_capacity(preroll, sample_rate);
             ring.clear();
         }
 
@@ -6100,7 +6100,10 @@ mod cpal_impl {
             let ring = manager
                 .ring_for_handoff(16_000, manager.linger_millis(), None)
                 .unwrap();
-            assert_eq!(ring.lock().unwrap().cap, 8000);
+            assert_eq!(
+                ring.lock().unwrap().cap,
+                super::warm_ring_capacity(Duration::from_millis(500), 16_000)
+            );
             assert!(manager.ring_for_handoff(16_000, 0, None).is_none());
             manager.set_linger_policy(Duration::ZERO);
             assert!(manager
@@ -6109,7 +6112,7 @@ mod cpal_impl {
         }
 
         #[test]
-        fn handoff_resizes_an_existing_ring_and_preserves_its_newest_samples() {
+        fn a_handoff_ring_keeps_the_window_and_a_manual_start_trims_it() {
             let manager = LocalRecordingManager::default();
             manager.set_linger_policy(Duration::from_secs(1));
             let collected = Arc::clone(&manager.preroll);
@@ -6120,7 +6123,10 @@ mod cpal_impl {
                 .ring_for_handoff(1000, manager.linger_millis(), Some(Arc::clone(&collected)))
                 .unwrap();
             assert!(Arc::ptr_eq(&held, &collected));
-            assert_eq!(held.lock().unwrap().cap, 4);
+            assert_eq!(
+                held.lock().unwrap().cap,
+                super::warm_ring_capacity(Duration::from_millis(4), 1000)
+            );
             held.lock().unwrap().push(&[1.0, 2.0, 3.0, 4.0]);
             manager
                 .preroll_micros
@@ -6131,8 +6137,18 @@ mod cpal_impl {
             let held = manager
                 .ring_for_handoff(1000, manager.linger_millis(), Some(held))
                 .unwrap();
-            assert_eq!(held.lock().unwrap().cap, 2);
-            assert_eq!(held.lock().unwrap().drain(), vec![3.0, 4.0]);
+            assert_eq!(
+                held.lock().unwrap().cap,
+                super::warm_ring_capacity(Duration::from_millis(2), 1000)
+            );
+
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&held),
+            });
+            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None, 2);
+
+            assert_eq!(count, 2);
+            assert_eq!(*buffer.lock().unwrap(), vec![3.0, 4.0]);
         }
 
         #[test]
@@ -6155,7 +6171,15 @@ mod cpal_impl {
             manager.set_preroll(Duration::from_millis(4));
             manager.preroll.lock().unwrap().push(&[1.0, 2.0, 3.0, 4.0]);
             manager.set_preroll(Duration::from_millis(2));
-            assert_eq!(manager.preroll.lock().unwrap().drain(), vec![3.0, 4.0]);
+
+            // The ring keeps the wake handoff window; a manual press trims it.
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&manager.preroll),
+            });
+            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None, 2);
+
+            assert_eq!(count, 2);
+            assert_eq!(*buffer.lock().unwrap(), vec![3.0, 4.0]);
         }
 
         #[test]
@@ -7981,33 +8005,38 @@ mod cpal_impl {
             manager.set_preroll(Duration::from_millis(500));
 
             // What a cold start does before its stream starts capturing.
-            let sample_rate = 48_000;
+            let sample_rate = 1_000;
             {
                 let mut ring = manager.preroll.lock().unwrap();
-                ring.cap = preroll_capacity(manager.preroll_requested(), sample_rate);
+                ring.cap = super::warm_ring_capacity(manager.preroll_requested(), sample_rate);
                 ring.clear();
             }
 
-            // Half a second at 48 kHz is 24 000 samples, and the ring accepts
-            // them: with capacity zero `push` drops everything and the count
-            // stays at zero.
-            manager.preroll.lock().unwrap().push(&vec![0.1; 24_000]);
-            assert_eq!(manager.preroll.lock().unwrap().len(), 24_000);
+            // The handoff window at 1 kHz is 34 000 samples, and the ring
+            // accepts them: with capacity zero `push` drops everything and the
+            // count stays at zero.
+            manager.preroll.lock().unwrap().push(&vec![0.1; 34_000]);
+            assert_eq!(manager.preroll.lock().unwrap().len(), 34_000);
 
             // Past the cap the oldest samples go, not the whole ring.
             manager.preroll.lock().unwrap().push(&vec![0.2; 1_000]);
-            assert_eq!(manager.preroll.lock().unwrap().len(), 24_000);
+            assert_eq!(manager.preroll.lock().unwrap().len(), 34_000);
         }
 
         #[test]
         fn a_zero_pre_roll_keeps_nothing_even_after_a_cold_start() {
             let manager = LocalRecordingManager::new();
             manager.set_preroll(Duration::ZERO);
+            manager.preroll.lock().unwrap().cap = 100;
 
-            let mut ring = manager.preroll.lock().unwrap();
-            ring.cap = preroll_capacity(manager.preroll_requested(), 48_000);
-            ring.push(&[0.1; 100]);
-            assert_eq!(ring.len(), 0);
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&manager.preroll),
+            });
+            sink.deliver(&[0.1; 100]);
+            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None, 0);
+
+            assert_eq!(count, 0);
+            assert!(buffer.lock().unwrap().is_empty());
         }
 
         #[test]
