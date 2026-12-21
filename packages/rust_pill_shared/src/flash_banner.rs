@@ -1429,7 +1429,11 @@ pub trait FlashHost {
         if seq != 0 && seq < self.outcome_sequence().get() {
             return;
         }
-        self.outcome_sequence().set(seq);
+        // An unnumbered sender leaves the high-water mark alone. Lowering it to
+        // zero would let the next stale numbered outcome through.
+        if seq != 0 {
+            self.outcome_sequence().set(seq);
+        }
         *self.flash_message().borrow_mut() = text.to_string();
         self.flash_is_error().set(tone.is_error());
         *self.flash_action().borrow_mut() = None;
@@ -2055,6 +2059,15 @@ mod tests {
         state.show_outcome("older", OutcomeTone::Error, 4_000, 3);
         assert_eq!(*state.flash_message.borrow(), "newer");
         assert!(!state.flash_is_error.get());
+    }
+
+    #[test]
+    fn an_unnumbered_outcome_does_not_lower_the_high_water_mark() {
+        let state = StubState::default();
+        state.show_outcome("numbered", OutcomeTone::Info, 4_000, 7);
+        state.show_outcome("unnumbered", OutcomeTone::Info, 4_000, 0);
+        state.show_outcome("stale", OutcomeTone::Error, 4_000, 3);
+        assert_eq!(*state.flash_message.borrow(), "unnumbered");
     }
 
     #[test]
