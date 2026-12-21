@@ -476,9 +476,11 @@ export const TutorialForm = () => {
                   tabRefs.current[index] = el;
                 }}
                 key={key}
+                id={`tutorial-tab-${key}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="tutorial-practice-panel"
                 tabIndex={active ? 0 : -1}
                 onClick={() => setTemplate(key)}
                 onKeyDown={(event) => handleTemplateKeyDown(event, index)}
@@ -513,6 +515,9 @@ export const TutorialForm = () => {
       </Stack>
 
       <Box
+        id="tutorial-practice-panel"
+        role="tabpanel"
+        aria-labelledby={`tutorial-tab-${template}`}
         sx={{
           borderRadius: 2.5,
           bgcolor: "level1",

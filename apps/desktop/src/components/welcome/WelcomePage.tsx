@@ -119,7 +119,6 @@ export default function WelcomePage() {
               alignItems: "stretch",
               width: "100%",
               bgcolor: cardSurface,
-              backdropFilter: "blur(18px)",
               border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
               boxShadow: isDark
                 ? premiumSurface.dark.rest

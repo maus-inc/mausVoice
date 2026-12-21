@@ -23,11 +23,6 @@ export type OnboardingDictationOutcome = {
   error?: string;
 };
 
-export type OnboardingStepDefinition = {
-  page: OnboardingPageKey;
-  optional: boolean;
-};
-
 export const getActiveOnboardingSteps = ({
   isMac,
   includePersonalCredentials,

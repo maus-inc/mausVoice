@@ -70,7 +70,7 @@ export const clearOnboardingDictationOutcome = (): void => {
   });
 };
 
-export const postPermissionsPage = (): OnboardingPageKey =>
+const postPermissionsPage = (): OnboardingPageKey =>
   isMacOS() ? "micPerms" : "keybindings";
 
 const stepEnteredAt = new Map<OnboardingPageKey, number>();

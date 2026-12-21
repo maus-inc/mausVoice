@@ -35,7 +35,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import {
@@ -356,6 +356,7 @@ const DataFlowStage = () => {
 export const ChooseTranscriptionForm = () => {
   const intl = useIntl();
   const isDark = useIsDarkMode();
+  const modeRadioRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [showAllModels, setShowAllModels] = useState(false);
 
   const transcription = useAppStore((state) => state.settings.aiTranscription);
@@ -831,14 +832,41 @@ export const ChooseTranscriptionForm = () => {
             gap: 1.5,
           }}
         >
-          {modeCards.map(({ mode, icon: Icon, title, detail, meta }) => {
+          {modeCards.map(({ mode, icon: Icon, title, detail, meta }, index) => {
             const selected = effectiveMode === mode;
+            const handleKeyDown = (
+              event: React.KeyboardEvent<HTMLButtonElement>,
+            ) => {
+              if (
+                event.key !== "ArrowRight" &&
+                event.key !== "ArrowDown" &&
+                event.key !== "ArrowLeft" &&
+                event.key !== "ArrowUp"
+              ) {
+                return;
+              }
+              event.preventDefault();
+              const delta =
+                event.key === "ArrowRight" || event.key === "ArrowDown"
+                  ? 1
+                  : -1;
+              const nextIndex =
+                (index + delta + modeCards.length) % modeCards.length;
+              const nextMode = modeCards[nextIndex].mode;
+              handleModeChange(nextMode);
+              modeRadioRefs.current[nextIndex]?.focus();
+            };
             return (
               <ButtonBase
                 key={mode}
+                ref={(el: HTMLButtonElement | null) => {
+                  modeRadioRefs.current[index] = el;
+                }}
                 role="radio"
                 aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => handleModeChange(mode)}
+                onKeyDown={handleKeyDown}
                 sx={(theme) => ({
                   display: "flex",
                   flexDirection: "column",

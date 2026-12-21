@@ -5,20 +5,23 @@ import { FormattedMessage } from "react-intl";
 type PermissionAccessButtonProps = {
   isAuthorized: boolean;
   requesting: boolean;
-  isDeniedOrRestricted?: boolean;
+  isDenied?: boolean;
+  isRestricted?: boolean;
   onAllow: () => void;
 };
 
 /**
  * Shared grant/denied state button for the permission onboarding steps. When
  * the permission is already granted the button is a disabled confirmation;
- * when denied/restricted it guides the user to System Settings; otherwise it
- * opens the system permission dialog.
+ * when restricted by device policy no actionable Settings navigation is shown;
+ * when denied it guides the user to System Settings; otherwise it opens the
+ * system permission dialog.
  */
 export const PermissionAccessButton = ({
   isAuthorized,
   requesting,
-  isDeniedOrRestricted = false,
+  isDenied = false,
+  isRestricted = false,
   onAllow,
 }: PermissionAccessButtonProps) => {
   if (isAuthorized) {
@@ -35,6 +38,10 @@ export const PermissionAccessButton = ({
     );
   }
 
+  if (isRestricted) {
+    return null;
+  }
+
   return (
     <Button
       variant="outlined"
@@ -43,7 +50,7 @@ export const PermissionAccessButton = ({
       endIcon={<ExternalLink size={15} strokeWidth={1.9} />}
       sx={{ alignSelf: "flex-start" }}
     >
-      {isDeniedOrRestricted ? (
+      {isDenied ? (
         <FormattedMessage defaultMessage="Open System Settings" />
       ) : (
         <FormattedMessage defaultMessage="Allow access" />

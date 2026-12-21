@@ -23,6 +23,7 @@ import {
   reducedMotionQuery,
   springSoft,
 } from "../../styles/motion";
+import { ink, onDark } from "../../styles/palette";
 import { hairline, insetRim, premiumSurface } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 
@@ -530,9 +531,7 @@ export const OnboardingProgress = ({
             width: "100%",
             height: 3,
             borderRadius: 999,
-            bgcolor: isDark
-              ? "rgba(242, 241, 238, 0.1)"
-              : "rgba(28, 29, 32, 0.1)",
+            bgcolor: isDark ? onDark(0.1) : ink(0.1),
             overflow: "hidden",
           }}
         >

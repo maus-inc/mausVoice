@@ -103,6 +103,81 @@ const ProviderKeyStatusChip = ({
   );
 };
 
+type ProviderKeyCardProps = {
+  provider: "deepgram" | "groq";
+  providerName: React.ReactNode;
+  fieldLabel: React.ReactNode;
+  usable: boolean;
+  needsReentry: boolean;
+  suffix?: string | null;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  consoleUrl: string;
+  consoleLinkLabel: React.ReactNode;
+  isDark: boolean;
+};
+
+const ProviderKeyCard = ({
+  provider,
+  providerName,
+  fieldLabel,
+  usable,
+  needsReentry,
+  suffix,
+  value,
+  onChange,
+  placeholder,
+  consoleUrl,
+  consoleLinkLabel,
+  isDark,
+}: ProviderKeyCardProps) => (
+  <Stack
+    spacing={1}
+    sx={{
+      p: 2,
+      borderRadius: 2.5,
+      bgcolor: "level1",
+      border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+    }}
+  >
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{ alignItems: "center", justifyContent: "space-between" }}
+    >
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <ProviderLogo provider={provider} size={16} />
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {providerName}
+        </Typography>
+      </Stack>
+      <ProviderKeyStatusChip
+        usable={usable}
+        needsReentry={needsReentry}
+        suffix={suffix}
+      />
+    </Stack>
+    <TextField
+      variant="outlined"
+      size="small"
+      type="password"
+      label={fieldLabel}
+      placeholder={placeholder}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      autoComplete="off"
+      slotProps={{
+        inputLabel: { shrink: true },
+        htmlInput: {
+          "data-mausvoice-ignore": "true",
+        },
+      }}
+    />
+    <ConsoleLink url={consoleUrl}>{consoleLinkLabel}</ConsoleLink>
+  </Stack>
+);
+
 const CredentialsPreviewStage = () => {
   const isDark = useIsDarkMode();
   return (
@@ -274,113 +349,53 @@ export const PersonalCredentialsForm = () => {
 
         {error && <Alert severity="error">{error}</Alert>}
 
-        <Stack
-          spacing={1}
-          sx={{
-            p: 2,
-            borderRadius: 2.5,
-            bgcolor: "level1",
-            border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
-          }}
-        >
-          <Stack
-            direction="row"
-            spacing={1}
-            sx={{ alignItems: "center", justifyContent: "space-between" }}
-          >
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-              <ProviderLogo provider="deepgram" size={16} />
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                <FormattedMessage defaultMessage="Deepgram" />
-              </Typography>
-            </Stack>
-            <ProviderKeyStatusChip
-              usable={deepgramUsable}
-              needsReentry={apiKeyNeedsReentry(existingDeepgram)}
-              suffix={existingDeepgram?.keySuffix}
-            />
-          </Stack>
-          <TextField
-            variant="outlined"
-            size="small"
-            type="password"
-            label={<FormattedMessage defaultMessage="Deepgram API key" />}
-            placeholder={
-              deepgramUsable
-                ? intl.formatMessage({
-                    defaultMessage: "Leave blank to keep existing key",
-                  })
-                : intl.formatMessage({
-                    defaultMessage: "Paste your Deepgram API key",
-                  })
-            }
-            value={deepgramKey}
-            onChange={(event) => setDeepgramKey(event.target.value)}
-            autoComplete="off"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: {
-                "data-mausvoice-ignore": "true",
-              },
-            }}
-          />
-          <ConsoleLink url="https://console.deepgram.com/">
+        <ProviderKeyCard
+          provider="deepgram"
+          providerName={<FormattedMessage defaultMessage="Deepgram" />}
+          fieldLabel={<FormattedMessage defaultMessage="Deepgram API key" />}
+          usable={deepgramUsable}
+          needsReentry={apiKeyNeedsReentry(existingDeepgram)}
+          suffix={existingDeepgram?.keySuffix}
+          value={deepgramKey}
+          onChange={setDeepgramKey}
+          placeholder={
+            deepgramUsable
+              ? intl.formatMessage({
+                  defaultMessage: "Leave blank to keep existing key",
+                })
+              : intl.formatMessage({
+                  defaultMessage: "Paste your Deepgram API key",
+                })
+          }
+          consoleUrl="https://console.deepgram.com/"
+          consoleLinkLabel={
             <FormattedMessage defaultMessage="Grab your Deepgram API key" />
-          </ConsoleLink>
-        </Stack>
+          }
+          isDark={isDark}
+        />
 
-        <Stack
-          spacing={1}
-          sx={{
-            p: 2,
-            borderRadius: 2.5,
-            bgcolor: "level1",
-            border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
-          }}
-        >
-          <Stack
-            direction="row"
-            spacing={1}
-            sx={{ alignItems: "center", justifyContent: "space-between" }}
-          >
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-              <ProviderLogo provider="groq" size={16} />
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                <FormattedMessage defaultMessage="Groq" />
-              </Typography>
-            </Stack>
-            <ProviderKeyStatusChip
-              usable={groqUsable}
-              needsReentry={apiKeyNeedsReentry(existingGroq)}
-              suffix={existingGroq?.keySuffix}
-            />
-          </Stack>
-          <TextField
-            variant="outlined"
-            size="small"
-            type="password"
-            label={<FormattedMessage defaultMessage="Groq API key" />}
-            placeholder={
-              groqUsable
-                ? intl.formatMessage({
-                    defaultMessage: "Leave blank to keep existing key",
-                  })
-                : intl.formatMessage({ defaultMessage: "gsk_..." })
-            }
-            value={groqKey}
-            onChange={(event) => setGroqKey(event.target.value)}
-            autoComplete="off"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: {
-                "data-mausvoice-ignore": "true",
-              },
-            }}
-          />
-          <ConsoleLink url="https://console.groq.com/keys">
+        <ProviderKeyCard
+          provider="groq"
+          providerName={<FormattedMessage defaultMessage="Groq" />}
+          fieldLabel={<FormattedMessage defaultMessage="Groq API key" />}
+          usable={groqUsable}
+          needsReentry={apiKeyNeedsReentry(existingGroq)}
+          suffix={existingGroq?.keySuffix}
+          value={groqKey}
+          onChange={setGroqKey}
+          placeholder={
+            groqUsable
+              ? intl.formatMessage({
+                  defaultMessage: "Leave blank to keep existing key",
+                })
+              : intl.formatMessage({ defaultMessage: "gsk_..." })
+          }
+          consoleUrl="https://console.groq.com/keys"
+          consoleLinkLabel={
             <FormattedMessage defaultMessage="Grab your Groq API key" />
-          </ConsoleLink>
-        </Stack>
+          }
+          isDark={isDark}
+        />
 
         <Typography variant="caption" sx={{ color: "text.secondary" }}>
           <FormattedMessage defaultMessage="When Deepgram is selected, audio streams to Deepgram as you speak. When Groq is selected, audio uploads in chunks as you pause and when you stop. Transcripts sent through Groq post-processing or Assistant Mode leave your device." />
