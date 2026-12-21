@@ -429,6 +429,22 @@ mod cpal_impl {
         samples.min(u32::MAX as f64) as usize
     }
 
+    /// The warm ring keeps the audio that arrives while the worker waits for the
+    /// sidecar, so a wake handoff can append it without a hole. The sidecar
+    /// accepts a segment of up to 30 s and the worker is blocked for that
+    /// request, so a ring sized only to the user's pre-roll would overwrite the
+    /// audio between the wake seed and the live head. The extra samples are
+    /// bounded, and a manual press trims the ring back to the configured
+    /// pre-roll.
+    const WARM_HANDOFF_SECONDS: f32 =
+        crate::voice_activation::SIDECAR_HARD_MAX_SEGMENT_SECONDS + 4.0;
+
+    fn warm_ring_capacity(preroll: Duration, sample_rate: u32) -> usize {
+        let requested = preroll_capacity(preroll, sample_rate);
+        let handoff = preroll_capacity(Duration::from_secs_f32(WARM_HANDOFF_SECONDS), sample_rate);
+        requested.max(handoff)
+    }
+
     /// The ring a stopping recording should leave its own samples in, if any.
     ///
     /// `None` returns the stream to discarding, which is what a stop with no
@@ -910,10 +926,11 @@ mod cpal_impl {
                                 seed.extend_from_slice(&tail[skip..]);
                             }
                         } else {
-                            // The ring starts after the seed end, so the audio
-                            // between them is gone. Pad the gap with silence so
-                            // later stop positions still map to the live stream;
-                            // joining the ranges would shift every one of them.
+                            // The ring is sized to the handoff window, so this is
+                            // the fallback for a stream that stalled or has not
+                            // filled yet. Pad the gap with silence so later stop
+                            // positions still map to the live stream; joining the
+                            // ranges would shift every one of them.
                             seed.resize(seed.len() + (tail_start - seed_end) as usize, 0.0);
                             seed.extend_from_slice(&tail);
                         }
@@ -921,7 +938,7 @@ mod cpal_impl {
                     (seed, origin)
                 }
                 None => {
-                    let seed = match &*state {
+                    let mut seed = match &*state {
                         SinkMode::Warm {
                             preroll: warm_preroll,
                         } => warm_preroll
@@ -930,6 +947,12 @@ mod cpal_impl {
                             .drain(),
                         _ => Vec::new(),
                     };
+                    // The ring holds the wake handoff window, so a manual press
+                    // takes only the pre-roll the user configured.
+                    let keep = self.manual_preroll_capacity();
+                    if seed.len() > keep {
+                        seed.drain(..seed.len() - keep);
+                    }
                     let origin = self
                         .delivered_samples
                         .load(Ordering::Acquire)
@@ -979,6 +1002,22 @@ mod cpal_impl {
                 chunk.dispatch_if_due();
             }
             (buffer, seed_len)
+        }
+
+        /// The pre-roll the user asked for, in samples at the current rate.
+        ///
+        /// The warm ring is larger so a wake handoff can keep the audio from
+        /// while the sidecar ran. A manual press still starts with only this
+        /// much audio from before the press. An unknown rate keeps everything,
+        /// which is the pre-handoff behaviour and what a test sink without a
+        /// device sees.
+        fn manual_preroll_capacity(&self) -> usize {
+            let rate = self.sample_rate.load(Ordering::Acquire);
+            if rate == 0 {
+                return usize::MAX;
+            }
+            let requested = Duration::from_micros(self.preroll_micros.load(Ordering::Acquire));
+            preroll_capacity(requested, rate)
         }
 
         /// Absolute index, on this stream's timeline, of the buffer's first
@@ -2204,7 +2243,7 @@ mod cpal_impl {
             // empty. Preserve that tail when the setting changes mid-take.
             let capacity = warm_rate
                 .or_else(|| self.current_sample_rate())
-                .map_or(0, |rate| preroll_capacity(preroll, rate));
+                .map_or(0, |rate| warm_ring_capacity(preroll, rate));
             if let Ok(mut ring) = self.preroll.lock() {
                 ring.resize(capacity);
             }
@@ -2996,7 +3035,7 @@ mod cpal_impl {
                 // real rate; `open_warm_stream` sizes it.
                 let warm = self.open_warm_stream(preferred_trimmed.clone(), preroll)?;
                 if let Ok(mut ring) = self.preroll.lock() {
-                    ring.cap = preroll_capacity(preroll, warm.sample_rate);
+                    ring.cap = warm_ring_capacity(preroll, warm.sample_rate);
                     ring.clear();
                 }
                 // Any timer armed before this stream existed is now stale, and it has
@@ -6821,6 +6860,47 @@ mod cpal_impl {
             assert_eq!(count, 4, "one seed, one silence, two tail samples");
             assert_eq!(sink.recording_origin(), 0);
             assert_eq!(*buffer.lock().unwrap(), vec![0.2, 0.0, 0.3, 0.4]);
+        }
+
+        #[test]
+        fn a_warm_ring_covers_the_wake_handoff_window() {
+            let rate = 48_000;
+            let requested = Duration::from_millis(500);
+            let cap = super::warm_ring_capacity(requested, rate);
+
+            assert_eq!(
+                cap,
+                preroll_capacity(Duration::from_secs_f32(super::WARM_HANDOFF_SECONDS), rate),
+                "the warm ring keeps the audio from while the sidecar runs"
+            );
+            assert!(
+                cap > preroll_capacity(requested, rate),
+                "the handoff window is larger than the configured pre-roll"
+            );
+
+            let larger = Duration::from_secs(40);
+            assert_eq!(
+                super::warm_ring_capacity(larger, rate),
+                preroll_capacity(larger, rate),
+                "a pre-roll larger than the handoff window is not truncated"
+            );
+        }
+
+        #[test]
+        fn a_manual_start_trims_the_larger_ring_to_the_configured_preroll() {
+            let ring = Arc::new(Mutex::new(Preroll::new(100)));
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&ring),
+            });
+            sink.set_sample_rate(48_000);
+            sink.preroll_micros.store(1_000, Ordering::SeqCst);
+            sink.deliver(&vec![0.5; 100]);
+
+            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None);
+
+            assert_eq!(count, 48, "1 ms at 48 kHz is 48 samples");
+            assert_eq!(sink.recording_origin(), 52);
+            assert_eq!(buffer.lock().unwrap().len(), 48);
         }
 
         #[test]

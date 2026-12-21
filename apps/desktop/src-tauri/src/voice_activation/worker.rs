@@ -162,14 +162,10 @@ const APPEND_BATCH_SAMPLES: usize = 1_600;
 /// The sidecar rejects a body above `32_000` f32 samples, and a gap fill can
 /// push one batch past it (two seconds of silence plus the current block).
 const MAX_SIDECAR_CHUNK_SAMPLES: usize = 32_000;
-/// The sidecar closes a segment at 30 s even mid-speech
-/// (`packages/rust_transcription/src/voice_activation.rs`), so the ring must
-/// cover that whole segment plus a batching margin. A shorter ring evicts the
-/// head of a long utterance before the segment that carries the wake returns.
-const SIDECAR_HARD_MAX_SEGMENT_SECONDS: f32 = 30.0;
 /// How much capture-rate audio the detection ring retains. Longer than the
 /// sidecar's maximum speech segment so the same-breath seed is always present.
-const DETECTION_RING_SECONDS: f32 = SIDECAR_HARD_MAX_SEGMENT_SECONDS + 4.0;
+const DETECTION_RING_SECONDS: f32 =
+    crate::voice_activation::SIDECAR_HARD_MAX_SEGMENT_SECONDS + 4.0;
 /// How much of the sidecar timeline the chunk map keeps.
 const MAP_HISTORY_SECONDS: u64 = 30;
 /// The longest dropped-block gap filled with silence in the sidecar input. A

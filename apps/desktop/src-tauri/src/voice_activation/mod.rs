@@ -29,6 +29,11 @@ pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::Mute
     }
 }
 
+/// The sidecar closes a segment at 30 s even mid-speech
+/// (`packages/rust_transcription/src/voice_activation.rs`), so any ring that
+/// must hold a whole utterance is sized from this.
+pub(crate) const SIDECAR_HARD_MAX_SEGMENT_SECONDS: f32 = 30.0;
+
 pub mod boundary;
 pub mod client;
 pub mod phrase;
