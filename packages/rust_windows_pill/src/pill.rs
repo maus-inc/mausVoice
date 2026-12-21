@@ -3860,6 +3860,31 @@ mod tests {
         assert!(!advance_crossing(&mut crossing, &frame).1);
     }
 
+    /// The click's press clock decays with no spring velocity for
+    /// `needs_redraw` to notice, so the restore after release needs its own
+    /// liveness check: frames keep coming while the eased-back size is still
+    /// moving, and the idle pill stops asking for them once it rests.
+    #[test]
+    fn the_press_clock_keeps_repainting_until_the_restore_rests() {
+        let state = initial_state(None, None, None, None);
+        state.dirty.set(false);
+        assert!(!state.needs_redraw());
+
+        // The first frame of a press compresses the body: the surface must
+        // repaint even though no spring reports motion.
+        state.press_feedback.tick(true, 1.0 / 60.0);
+        assert!(state.press_feedback.dip(0.0) > 1e-5);
+        assert!(state.needs_redraw());
+
+        // After the release the clock decays on its own; once it passes the
+        // readable threshold the idle pill culls frames again.
+        for _ in 0..120 {
+            state.press_feedback.tick(false, 1.0 / 60.0);
+        }
+        assert!(state.press_feedback.dip(0.0) < 1e-5);
+        assert!(!state.needs_redraw());
+    }
+
     #[test]
     fn failed_animation_query_preserves_the_last_successful_preference() {
         let cache = Cell::new(false);

@@ -277,7 +277,7 @@ pub(crate) struct PillState {
     // The long-press outline and the locate replay. Owned by the shared crate so
     // the field list and the tick exist once for all three platforms.
     pub(crate) ring: rust_pill_shared::RingState,
-    /// The click's own press clock, kept beside the ring because the frame
+    /// The click's own press clock, kept beside the ring because the Win32 frame
     /// tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
@@ -436,6 +436,14 @@ impl PillState {
             return true;
         }
         if self.inflate_velocity.get() != 0.0 {
+            return true;
+        }
+        // The click's press clock decays on its own schedule with no spring
+        // velocity to report here, so without this check the restore after
+        // release would freeze at the last painted frame. The threshold is
+        // below anything the eye can read: 1e-5 of scale, reached well before
+        // the curve's tail would otherwise keep an idle pill repainting.
+        if self.press_feedback.dip(0.0) > 1e-5 {
             return true;
         }
 
