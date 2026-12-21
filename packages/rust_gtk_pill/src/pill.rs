@@ -3099,7 +3099,7 @@ fn application_window_contact(
     let probe = rust_pill_shared::boundary::window_probe(pill);
     Some(rust_pill_shared::boundary::window_contact(
         pill,
-        x11::application_window_at(window, probe, pill),
+        x11::application_window_at(window, probe, pill, work),
         work,
     ))
 }
@@ -6703,6 +6703,46 @@ mod painted_deformation_tests {
         let (_, _, w_rm, h_rm) = painted_silhouette(&state);
         assert!((w_rm - w).abs() <= 1.0 && (h_rm - h).abs() <= 1.0);
         assert!((w_rm - pw).abs() <= 2.0 && (h_rm - ph).abs() <= 2.0);
+    }
+
+    /// A Close or Send drawn while review A is pending must not act once B has
+    /// replaced it: the click would otherwise cancel or submit the newer review.
+    #[test]
+    fn owned_assistant_buttons_record_their_review_and_go_stale() {
+        with_gtk(|| {
+            use crate::state::ClickAction;
+            let state = recording_state();
+            state.assistant_active.set(true);
+            state.panel_open_t.set(1.0);
+            let review = |id: &str| -> rust_pill_shared::messages::PillReview {
+                serde_json::from_str(&format!(r#"{{"id":"{id}","text":"hello"}}"#)).unwrap()
+            };
+            *state.assistant_review.borrow_mut() = Some(review("A"));
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            let owners: Vec<Option<String>> = state
+                .click_regions_staging
+                .borrow()
+                .iter()
+                .filter_map(|r| match &r.action {
+                    ClickAction::AssistantClose { review } => Some(review.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                owners,
+                vec![Some("A".to_string())],
+                "Close must carry review A"
+            );
+            assert!(crate::input::drawn_for_pending(&state, Some("A")));
+            // B replaces A and its frame fails: A's Close remains presented, but it is
+            // no longer the pending review and must be refused.
+            *state.assistant_review.borrow_mut() = Some(review("B"));
+            assert!(!crate::input::drawn_for_pending(&state, Some("A")));
+            assert!(crate::input::drawn_for_pending(&state, Some("B")));
+            assert!(!crate::input::drawn_for_pending(&state, None));
+        });
     }
 
     #[test]

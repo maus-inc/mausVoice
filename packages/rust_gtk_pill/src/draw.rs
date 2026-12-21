@@ -1715,7 +1715,9 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
                         send_y,
                         send_btn_size,
                         send_btn_size,
-                        ClickAction::SendButton,
+                        ClickAction::SendButton {
+                            review: state.pending_review_id(),
+                        },
                     ));
             }
         }
@@ -1738,7 +1740,9 @@ fn draw_assistant_panel(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
             py + PANEL_HEADER_OFFSET_TOP,
             HEADER_BUTTON_SIZE,
             HEADER_BUTTON_SIZE,
-            ClickAction::AssistantClose,
+            ClickAction::AssistantClose {
+                review: state.pending_review_id(),
+            },
         ));
 }
 

@@ -462,7 +462,7 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         }
         ClickAction::StyleForward => switch_style("forward"),
         ClickAction::StyleBackward => switch_style("backward"),
-        ClickAction::AssistantClose => close_assistant(state),
+        ClickAction::AssistantClose { review } => close_assistant(state, review.as_deref()),
         ClickAction::ReviewInsert(id) => insert_review(state, id),
         ClickAction::ReviewCopy(id) => {
             send_review_decision(id, "copy", Some(entry_text(state)));
@@ -490,7 +490,11 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAllow(id) => resolve_permission(id, "allowed", false),
         ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
-        ClickAction::SendButton => submit_send_button(state),
+        ClickAction::SendButton { review } => {
+            if drawn_for_pending(state, review.as_deref()) {
+                submit_send_button(state);
+            }
+        }
         ClickAction::FlashAction { token, generation } => {
             dismiss_flash(state, token, *generation, false)
         }
@@ -511,7 +515,18 @@ fn switch_style(direction: &str) {
     });
 }
 
-fn close_assistant(state: &PillState) {
+/// Whether a button drawn for `drawn_for` still belongs to what is on screen:
+/// the pending review it was drawn for, or no review at all for both.
+pub(crate) fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> bool {
+    drawn_for == pending_review_id(state).as_deref()
+}
+
+fn close_assistant(state: &PillState, drawn_for: Option<&str>) {
+    // A Close drawn for an earlier review must not cancel the one that replaced
+    // it. The click is dropped and the next frame offers the current button.
+    if !drawn_for_pending(state, drawn_for) {
+        return;
+    }
     // Closing the panel while a transcript is under review is a cancel
     // decision, not a silent dismissal: the desktop needs an answer to release
     // the queued reviews.
@@ -940,12 +955,13 @@ mod entry_submit_tests {
         let source =
             std::fs::read_to_string(format!("{}/src/input.rs", env!("CARGO_MANIFEST_DIR")))
                 .expect("read this module's own source");
-        let arm = source
-            .find("ClickAction::SendButton => {")
-            .expect("the Send-button arm must exist");
+        // Search for the definition, not a call site, so the window is the body.
+        let body = source
+            .find("fn submit_send_button(state: &PillState) {")
+            .expect("submit_send_button must exist");
         assert!(
-            source[arm..arm + 1600].contains("clear_entry()"),
-            "the Send-button arm must call clear_entry(), or a sent message stays on \
+            source[body..body + 1600].contains("clear_entry()"),
+            "submit_send_button must call clear_entry(), or a sent message stays on \
              screen: submit_entry clears state.entry_text, which is the mirror, and \
              nothing else empties the gtk::Entry"
         );

@@ -14,7 +14,11 @@ pub(crate) enum ClickAction {
     Pill,
     StyleForward,
     StyleBackward,
-    AssistantClose,
+    /// The review the button was drawn for (`None` when drawn without one). A
+    /// click applies only while that is still the pending review.
+    AssistantClose {
+        review: Option<String>,
+    },
     OpenInNew,
     KeyboardButton,
     CancelDictation,
@@ -29,7 +33,11 @@ pub(crate) enum ClickAction {
     ReviewCopy(String),
     ReviewEdit(String),
     ReviewCancel(String),
-    SendButton,
+    /// Owned like `AssistantClose`: a Send drawn for one review must not submit
+    /// the text of a review that replaced it.
+    SendButton {
+        review: Option<String>,
+    },
     /// The token and generation name the toast the button was drawn for, so a
     /// region left from a replaced toast cannot dismiss the one on screen.
     FlashAction {

@@ -598,10 +598,18 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 /// are relative to its frame and usually zero. Both rectangles are converted into
 /// root space with `XTranslateCoordinates`, which keeps the answer correct on a
 /// monitor with a negative origin.
+/// A monitor that contains every window a unit test can place, for callers that do not
+/// exercise the monitor check.
+#[cfg(test)]
+fn unbounded_monitor() -> rust_pill_shared::edge::MonitorRect {
+    rust_pill_shared::edge::MonitorRect::without_id(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
+}
+
 pub(crate) fn application_window_at(
     window: &gtk::Window,
     probe: (f64, f64, f64, f64),
     pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
 ) -> Option<WindowCover> {
     // Every number has to be real: a NaN extent would make `rect_meets` answer
     // false for every window, which is silence rather than a wrong boundary.
@@ -642,6 +650,7 @@ pub(crate) fn application_window_at(
             root,
             probe,
             pill: (pill.x, pill.y, pill.width, pill.height),
+            monitor,
             own,
             own_frame,
             desktop_atom,
@@ -1223,6 +1232,9 @@ struct CandidateQuery {
     /// probe caught in a corner -- overlapping on neither axis -- cannot shape the
     /// pill, so the walk needs the pill to tell it from a real approach.
     pill: (f64, f64, f64, f64),
+    /// The monitor the pill is on. A window wholly outside it is not a boundary,
+    /// and the walk must keep looking past it.
+    monitor: rust_pill_shared::edge::MonitorRect,
     own: Option<XWindow>,
     own_frame: XWindow,
     desktop_atom: XAtom,
@@ -1374,6 +1386,7 @@ impl CandidateQuery {
                 self.pill,
                 is_desktop,
             )
+            .filter(|cover| rust_pill_shared::boundary::on_monitor(cover.rect, self.monitor))
         }
     }
 }
@@ -3400,6 +3413,7 @@ mod cover_verdict_tests {
                 root,
                 probe,
                 pill: probe,
+                monitor: unbounded_monitor(),
                 own: None,
                 own_frame: 0,
                 desktop_atom: 0,
@@ -3587,7 +3601,7 @@ mod cover_verdict_tests {
                 rust_pill_shared::edge::MonitorRect::without_id(800.0, 650.0, 300.0, 200.0);
             let front_rect =
                 rust_pill_shared::edge::MonitorRect::without_id(850.0, 700.0, 140.0, 100.0);
-            let query = || application_window_at(&own, probe, pill);
+            let query = || application_window_at(&own, probe, pill, unbounded_monitor());
             assert_eq!(
                 query(),
                 Some(WindowCover::of(lower_rect)),
@@ -3751,7 +3765,7 @@ mod cover_verdict_tests {
             let expect_cover = |label, expected_cover| {
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 loop {
-                    let actual = application_window_at(&own, probe, pill);
+                    let actual = application_window_at(&own, probe, pill, unbounded_monitor());
                     if actual == expected_cover {
                         break;
                     }
@@ -3792,7 +3806,7 @@ mod cover_verdict_tests {
                 as_rect(lower_frame)
             ));
             wait_for("out-of-reach front frame exposes lower titlebar", || {
-                (application_window_at(&own, reach_probe, reach_pill)
+                (application_window_at(&own, reach_probe, reach_pill, unbounded_monitor())
                     == Some(expected(lower_frame)))
                 .then_some(())
             });
@@ -3802,7 +3816,7 @@ mod cover_verdict_tests {
                 as_rect(nearer_frame)
             ));
             wait_for("in-reach front frame wins", || {
-                (application_window_at(&own, reach_probe, reach_pill)
+                (application_window_at(&own, reach_probe, reach_pill, unbounded_monitor())
                     == Some(expected(nearer_frame)))
                 .then_some(())
             });

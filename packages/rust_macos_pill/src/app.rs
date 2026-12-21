@@ -2282,6 +2282,7 @@ fn probe_meets_bounds(probe: (f64, f64, f64, f64), bounds: CGRect) -> bool {
 unsafe fn foreground_window_at(
     probe: (f64, f64, f64, f64),
     pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
     own_window: i32,
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
     let (probe_x, probe_y, probe_w, probe_h) = probe;
@@ -2340,6 +2341,11 @@ unsafe fn foreground_window_at(
         // contact on both. Stopping there would hide a window behind it that really does
         // cross the pill's edge -- see `reaches_pill`.
         if !rust_pill_shared::boundary::reaches_pill(pill, rect) {
+            continue;
+        }
+        // A window wholly on a neighbouring monitor is not this pill's boundary, and
+        // stopping on it hides the window behind it. Skip it before the search stops.
+        if !rust_pill_shared::boundary::on_monitor(rect, monitor) {
             continue;
         }
         // Whether this is the desktop is asked of the owner process, not of the
@@ -2572,7 +2578,7 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, n
             let own_window: i32 = msg_send![window, windowNumber];
             let contact = rust_pill_shared::boundary::window_contact(
                 pill_rect,
-                foreground_window_at(probe, pill_rect, own_window),
+                foreground_window_at(probe, pill_rect, monitor, own_window),
                 monitor,
             );
             // Recorded from the rect the walk actually measured against, not read from

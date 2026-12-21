@@ -2912,6 +2912,56 @@ pub const PILL_TRANSFORM_MIN: f64 = 0.5;
 /// Largest paint scale a transform may carry, for the same reason.
 pub const PILL_TRANSFORM_MAX: f64 = 1.5;
 
+/// Whether a window shares any extent with the monitor the pill is on.
+///
+/// A window wholly on a neighbouring monitor is not a boundary this pill can be
+/// against, and a walk that stops on one hides the window behind it. Platforms
+/// test this before they stop searching, so the walk keeps looking.
+pub fn on_monitor(window: MonitorRect, monitor: MonitorRect) -> bool {
+    !(window.right() <= monitor.x
+        || window.x >= monitor.right()
+        || window.bottom() <= monitor.y
+        || window.y >= monitor.bottom())
+}
+
+#[cfg(test)]
+mod on_monitor_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_on_the_neighbouring_monitor_is_not_on_this_one() {
+        let left = MonitorRect::without_id(0.0, 0.0, 1000.0, 800.0);
+        let right = MonitorRect::without_id(1000.0, 0.0, 1000.0, 800.0);
+        // Straddling the seam counts: it shares extent with this monitor.
+        assert!(on_monitor(
+            MonitorRect::without_id(950.0, 100.0, 100.0, 50.0),
+            left
+        ));
+        // Wholly on the other side, touching the seam, is not.
+        assert!(!on_monitor(
+            MonitorRect::without_id(1000.0, 100.0, 100.0, 50.0),
+            left
+        ));
+        assert!(on_monitor(
+            MonitorRect::without_id(1000.0, 100.0, 100.0, 50.0),
+            right
+        ));
+        assert!(!on_monitor(
+            MonitorRect::without_id(0.0, 800.0, 100.0, 50.0),
+            left
+        ));
+        // Each side on its own: wholly left of, or wholly above, the monitor is off it.
+        assert!(!on_monitor(
+            MonitorRect::without_id(0.0, 100.0, 100.0, 50.0),
+            right
+        ));
+        assert!(!on_monitor(
+            MonitorRect::without_id(100.0, -100.0, 100.0, 50.0),
+            left
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
