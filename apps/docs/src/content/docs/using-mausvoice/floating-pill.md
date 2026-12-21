@@ -7,6 +7,19 @@ sidebar:
 
 The pill is the small always-on-top recording indicator implemented separately for macOS, Windows, and GTK/Linux. It reports recording state and gives quick spatial feedback. With **Review before insert** enabled it also hosts the editable review panel, so a transcript can be corrected in the same surface you were watching while you spoke. [The review guide](../guides/transcript-review/) shows every decision and the expiry.
 
+## Read the outcome message
+
+When a dictation finishes in a way you should know about, the pill shows a short message instead of dropping straight to idle. The message names what happened to the recording:
+
+- **Saved for retry** when the audio was stored and the transcript can be produced later from History.
+- **Audio not saved** when the recording could not be stored, so it cannot be retried.
+- **Partial result saved** or **Partial result. Audio not saved** when only part of the audio reached the provider.
+- **No audio captured** when the microphone delivered nothing usable.
+- **Recording failed** when capture stopped with an error.
+- **Connection unavailable. Recording continues locally.** when the streaming provider could not connect while the microphone kept recording.
+
+The message stays for up to five seconds and never blocks the next recording. Starting a new dictation takes over the pill immediately, and a message from an earlier recording cannot replace it.
+
 ## Reposition it
 
 1. Press and hold the idle pill until its outline indicates that dragging is armed.
