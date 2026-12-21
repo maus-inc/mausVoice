@@ -10,6 +10,7 @@ import {
   TranscriptionMode,
   UpdateChannel,
   UserPreferences,
+  VoiceActivationSensitivity,
 } from "@maus-inc/types";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -100,6 +101,14 @@ type LocalUserPreferences = {
   keepMicrophoneReady?: boolean;
   microphonePrerollSeconds?: Nullable<number>;
   microphoneLingerMs?: Nullable<number>;
+  voiceActivationEnabled?: boolean;
+  voiceActivationStartPhrase?: Nullable<string>;
+  voiceActivationStopPhrase?: Nullable<string>;
+  voiceActivationSensitivity?: Nullable<string>;
+  voiceActivationVisualFeedback?: boolean;
+  voiceActivationAudibleFeedback?: boolean;
+  voiceActivationRetainSamples?: boolean;
+  voiceActivationSamples?: Nullable<string>;
 };
 
 const normalizePillResetMonitorStrategy = (
@@ -128,6 +137,11 @@ const normalizePillPlacement = (
 const normalizeUpdateChannel = (
   value: Nullable<string> | undefined,
 ): UpdateChannel => (value === "beta" ? "beta" : "stable");
+
+const normalizeVoiceActivationSensitivity = (
+  value: Nullable<string> | undefined,
+): VoiceActivationSensitivity =>
+  value === "low" || value === "high" ? value : "balanced";
 
 export const normalizeAgentMaxIterations = (
   value: number | null | undefined,
@@ -303,6 +317,22 @@ const fromLocalFeaturePreferences = (preferences: LocalUserPreferences) => ({
   microphonePrerollSeconds: normalizeMicrophonePrerollSeconds(
     preferences.microphonePrerollSeconds,
   ),
+  voiceActivationEnabled: orFalse(preferences.voiceActivationEnabled),
+  voiceActivationStartPhrase: orNull(preferences.voiceActivationStartPhrase),
+  voiceActivationStopPhrase: orNull(preferences.voiceActivationStopPhrase),
+  voiceActivationSensitivity: normalizeVoiceActivationSensitivity(
+    preferences.voiceActivationSensitivity,
+  ),
+  voiceActivationVisualFeedback: orTrue(
+    preferences.voiceActivationVisualFeedback,
+  ),
+  voiceActivationAudibleFeedback: orTrue(
+    preferences.voiceActivationAudibleFeedback,
+  ),
+  voiceActivationRetainSamples: orTrue(
+    preferences.voiceActivationRetainSamples,
+  ),
+  voiceActivationSamples: preferences.voiceActivationSamples ?? "[]",
 });
 
 export const fromLocalPreferences = (
@@ -378,6 +408,14 @@ const toLocalFeaturePreferences = (preferences: UserPreferences) => ({
   keepMicrophoneReady: preferences.keepMicrophoneReady,
   microphoneLingerMs: preferences.microphoneLingerMs,
   microphonePrerollSeconds: preferences.microphonePrerollSeconds,
+  voiceActivationEnabled: preferences.voiceActivationEnabled,
+  voiceActivationStartPhrase: orNull(preferences.voiceActivationStartPhrase),
+  voiceActivationStopPhrase: orNull(preferences.voiceActivationStopPhrase),
+  voiceActivationSensitivity: preferences.voiceActivationSensitivity,
+  voiceActivationVisualFeedback: preferences.voiceActivationVisualFeedback,
+  voiceActivationAudibleFeedback: preferences.voiceActivationAudibleFeedback,
+  voiceActivationRetainSamples: preferences.voiceActivationRetainSamples,
+  voiceActivationSamples: preferences.voiceActivationSamples,
 });
 
 export const toLocalPreferences = (

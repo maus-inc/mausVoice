@@ -45,6 +45,16 @@ impl ApiError {
         }
     }
 
+    /// The sidecar is at capacity for this resource. 503 rather than 500 so the
+    /// caller can tell a full server from a broken one and retry later.
+    pub fn unavailable(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code,
+            message: message.into(),
+        }
+    }
+
     /// The client went away before inference finished. 499 is the de facto
     /// client-closed-request code; 408 would claim the server timed out.
     pub fn client_closed(code: &'static str, message: impl Into<String>) -> Self {

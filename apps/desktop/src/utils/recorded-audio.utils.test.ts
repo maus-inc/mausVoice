@@ -60,6 +60,22 @@ describe("decodeStopRecordingPayload", () => {
     expect(Array.from(decoded.samples)).toEqual([0.5, -0.25, 1]);
   });
 
+  it("reads the voice-trim trailer and keeps the sample bytes", () => {
+    const body = new Uint8Array(encode(16_000, [0.5, -0.25]));
+    const withTrim = new Uint8Array(body.byteLength + 16);
+    withTrim.set(body, 0);
+    const view = new DataView(withTrim.buffer);
+    view.setUint32(body.byteLength, 2, true);
+    view.setUint32(body.byteLength + 4, 0, true);
+    view.setUint32(body.byteLength + 8, 0, true);
+    view.setUint32(body.byteLength + 12, 0x5452_494d, true);
+
+    const decoded = decodeStopRecordingPayload(withTrim);
+    expect(decoded.sampleRate).toBe(16_000);
+    expect(Array.from(decoded.samples)).toEqual([0.5, -0.25]);
+    expect(decoded.trimmedSamples).toBe(2);
+  });
+
   it("decodes a byte view that starts at an unaligned offset", () => {
     const body = new Uint8Array(encode(16_000, [0.125, -0.5]));
     const padded = new Uint8Array(body.byteLength + 1);

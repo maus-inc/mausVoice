@@ -31,20 +31,9 @@ const activeIndicatorSx = {
   inset: 0,
   borderRadius: 1.5,
   bgcolor: "background.paper",
-  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.7)",
   zIndex: 0,
   pointerEvents: "none",
 } as const;
-
-const activeIndicatorDarkSx = (theme: {
-  applyStyles: (
-    scheme: "dark",
-    styles: { boxShadow: string },
-  ) => Record<string, unknown>;
-}) =>
-  theme.applyStyles("dark", {
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.06)",
-  });
 
 const tabSx = (theme: {
   applyStyles: (
@@ -145,7 +134,7 @@ export const SegmentedControl = <Value extends string>({
 
     // Static fallback for reduced motion, matching the sidebar implementation.
     if (reduceMotion) {
-      return <Box sx={[activeIndicatorSx, activeIndicatorDarkSx]} />;
+      return <Box sx={activeIndicatorSx} />;
     }
 
     // Shared-layout highlight: the selected-tab background slides between
@@ -155,7 +144,7 @@ export const SegmentedControl = <Value extends string>({
         component={motion.div}
         layoutId={layoutId}
         transition={springSnappy}
-        sx={[activeIndicatorSx, activeIndicatorDarkSx]}
+        sx={activeIndicatorSx}
       />
     );
   };

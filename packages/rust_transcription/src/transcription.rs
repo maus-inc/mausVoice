@@ -14,7 +14,7 @@ use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperError,
 };
 
-const SILENCE_RMS_THRESHOLD: f32 = 0.0025;
+pub(crate) const SILENCE_RMS_THRESHOLD: f32 = 0.0025;
 const SILENCE_WINDOW_SECONDS: f64 = 0.3;
 
 /// Deadline for device resolution, state creation and native inference.
@@ -1220,7 +1220,7 @@ const MIN_SPEECH_WINDOWS: u64 = 2;
 /// A window of only non-finite samples counts as quiet, so a clip the filter in
 /// `transcribe` has already emptied is reported as silence rather than panicking
 /// on a zero count.
-fn is_near_silent(samples: &[f32], sample_rate: NonZeroU32, threshold: f32) -> bool {
+pub(crate) fn is_near_silent(samples: &[f32], sample_rate: NonZeroU32, threshold: f32) -> bool {
     let window = ((f64::from(sample_rate.get()) * SILENCE_WINDOW_SECONDS) as usize).max(1);
     let threshold_squared = f64::from(threshold) * f64::from(threshold);
     let mut window_count = 0_u64;
