@@ -375,7 +375,6 @@ const buildApiTranscriptionPrefs = (
   apiKeyId,
   apiKeyValue: selectedApiKey.keyFull ?? "",
   baseUrl: selectedApiKey.baseUrl ?? null,
-  azureRegion: selectedApiKey.azureRegion ?? null,
   includeV1Path: selectedApiKey.includeV1Path ?? null,
   transcriptionPath: selectedApiKey.transcriptionPath ?? null,
   transcriptionModel: selectedApiKey.transcriptionModel ?? null,
