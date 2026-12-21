@@ -27,6 +27,7 @@ export const SnackbarEmitter = () => {
         snackbarDuration: request.duration,
         snackbarMode: request.mode,
         snackbarAction: request.action,
+        compactScrollable: request.compactScrollable,
       });
     }
   }, [snackbarCounter]);

@@ -68,9 +68,14 @@ describe("theme mode toggle", () => {
     const trigger = mounted.container.querySelector("button")!;
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
     openMenu();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(trigger.id).not.toBe("");
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(menu.id).not.toBe("");
+    expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
     const paper = menu.closest<HTMLElement>(".MuiPaper-root")!;
     expect(emittedBorderRadius(paper)).toBe("12px");
     const items = [
@@ -81,6 +86,37 @@ describe("theme mode toggle", () => {
       items.filter((item) => item.getAttribute("aria-checked") === "true"),
     ).toHaveLength(1);
     for (const item of items) expect(emittedBorderRadius(item)).toBe("12px");
+  });
+
+  it("moves focus between radio items and returns it to the trigger on Escape", async () => {
+    mounted = renderToggle();
+    const trigger = mounted.container.querySelector("button")!;
+    act(() => trigger.focus());
+    openMenu();
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    const items = [
+      ...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ];
+    const focused = document.activeElement;
+    expect(items).toContain(focused);
+    const index = items.indexOf(focused as HTMLElement);
+    act(() => {
+      focused!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(items[(index + 1) % items.length]);
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await vi.waitFor(() =>
+      expect(trigger.getAttribute("aria-expanded")).toBe("false"),
+    );
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
+    expect(changeSpy).not.toHaveBeenCalled();
   });
 
   it("crossfades a pointer-chosen scheme", () => {
@@ -107,5 +143,6 @@ describe("theme mode toggle", () => {
       ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
     ].find((item) => item.textContent?.includes("Dark"));
     expect(dark?.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(dark);
   });
 });

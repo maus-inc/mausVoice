@@ -602,6 +602,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     log::info!("Starting application setup...");
+    crate::system::backup::cleanup_stale_staging(app.handle());
+    if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
+        log::error!("Could not recover an interrupted profile restore: {error}");
+        return Err(error.into());
+    }
 
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
@@ -724,6 +729,25 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             log::error!("{message}");
             message.into()
         })?;
+
+    // History has a hard limit, and an installation that predates it can hold
+    // more rows than the limit allows. This runs while the startup write guard
+    // is still held, so the cleanup finishes before the renderer can read
+    // History or admit a new row, and it never runs over a clear that is still
+    // being recovered: that database is about to be wiped.
+    if !clear_recovery_pending {
+        match tauri::async_runtime::block_on(crate::commands::run_startup_transcription_retention(
+            app.handle().clone(),
+            pool.clone(),
+        )) {
+            Ok(report) => log::info!(
+                "History retention at startup evicted {} rows and cleared {} audio snapshots",
+                report.evicted_ids.len(),
+                report.cleared_audio_ids.len()
+            ),
+            Err(err) => log::error!("Failed to enforce the History retention limit: {err}"),
+        }
+    }
     drop(_startup_database_write_guard);
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
@@ -1143,6 +1167,17 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::tone_get,
             crate::commands::tone_delete,
             crate::commands::clear_local_data,
+            crate::commands::backup_pick_destination,
+            crate::commands::backup_pick_archive,
+            crate::commands::backup_create,
+            crate::commands::backup_inspect,
+            crate::commands::backup_restore,
+            crate::commands::backup_abort_restore,
+            crate::commands::backup_recover_restore,
+            crate::commands::backup_acknowledge_restore_rollback,
+            crate::commands::backup_mark_restore_applied,
+            crate::commands::backup_complete_restore,
+            crate::commands::backup_cancel,
             crate::commands::complete_local_data_clear,
             crate::commands::set_phase,
             crate::commands::set_pill_visibility,

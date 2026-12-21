@@ -26,7 +26,7 @@ import {
   type MenuPopoverItem,
 } from "../common/MenuPopover";
 import { toneNeedsLlm } from "../../utils/post-processing.utils";
-import { getSortedToneIds } from "../../utils/tone.utils";
+import { getSortedToneIds, isToneReadOnly } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
 
 const ADD_TONE_MENU_VALUE = "__add_tone_option__";
@@ -200,9 +200,7 @@ const ToneEditMenu = ({
   const editLabelId = useId();
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const editRef = useRef<HTMLButtonElement>(null);
-  const editableTones = tones.filter(
-    (tone) => !tone.isGlobal && !tone.isSystem,
-  );
+  const editableTones = tones.filter((tone) => !isToneReadOnly(tone));
   const editItems: MenuPopoverItem[] = editableTones.map((tone) => ({
     id: tone.id,
     kind: "listItem",

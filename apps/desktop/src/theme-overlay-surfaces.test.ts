@@ -31,8 +31,10 @@ const radiusOf = (component: unknown): unknown => {
 
 describe("overlay surface corners", () => {
   it("puts dialog paper on the shared shape token", () => {
+    // The shared helper is also used as `sx`, where a numeric length would
+    // be multiplied by MUI's shape scale. It intentionally emits CSS pixels.
     expect(radiusOf(theme.components?.MuiDialog)).toBe(
-      theme.shape.borderRadius,
+      `${theme.shape.borderRadius}px`,
     );
   });
 

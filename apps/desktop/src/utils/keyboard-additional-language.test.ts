@@ -21,3 +21,32 @@ it("retains each shortcut when multiple rows use the same language", () => {
     getAdditionalLanguageEntries(state).map((entry) => entry.hotkeyCombos),
   ).toEqual([[["KeyA"]], [["KeyB"]], []]);
 });
+
+it("ignores unrelated and empty language actions while preserving the public helper", async () => {
+  const {
+    getAdditionalLanguageEntries: direct,
+    getAdditionalLanguageActionName,
+  } = await import("./additional-language-hotkeys");
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {
+    invalid: {
+      id: "invalid",
+      actionName: "additional-language:",
+      keys: ["KeyA"],
+    },
+    other: { id: "other", actionName: "dictate", keys: ["KeyB"] },
+    valid: {
+      id: "valid",
+      actionName: getAdditionalLanguageActionName("pt-BR"),
+      keys: ["KeyC"],
+    },
+  };
+  expect(getAdditionalLanguageEntries).toBe(direct);
+  expect(getAdditionalLanguageEntries(state)).toEqual([
+    {
+      actionName: "additional-language:pt-BR",
+      language: "pt-BR",
+      hotkeyCombos: [["KeyC"]],
+    },
+  ]);
+});

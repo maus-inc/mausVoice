@@ -30,7 +30,7 @@ export const ToneEditConfirmations = ({
       busy={isBusy}
       cancelButtonProps={{ autoFocus: true }}
       confirmLabel={<FormattedMessage defaultMessage="Delete" />}
-      confirmButtonProps={{ color: "error", disabled: isBusy }}
+      confirmButtonProps={{ color: "error" }}
     />
     <ConfirmDialog
       isOpen={discardOpen}
@@ -43,7 +43,7 @@ export const ToneEditConfirmations = ({
       onConfirm={onDiscard}
       cancelButtonProps={{ autoFocus: true }}
       confirmLabel={<FormattedMessage defaultMessage="Discard" />}
-      confirmButtonProps={{ color: "warning", disabled: isBusy }}
+      confirmButtonProps={{ color: "warning" }}
     />
   </>
 );

@@ -4,7 +4,7 @@ import CheckBoxIcon from "@mui/icons-material/CheckBox";
 import CheckBoxOutlineBlankIcon from "@mui/icons-material/CheckBoxOutlineBlank";
 import { Button, IconButton, Tooltip, Typography } from "@mui/material";
 import type { Tone } from "@maus-inc/types";
-import { useCallback, useMemo } from "react";
+import { useCallback, useId, useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { toggleActiveTone } from "../../actions/user.actions";
@@ -13,6 +13,7 @@ import { useAppStore } from "../../store";
 import {
   getActiveManualToneIds,
   getSortedToneIds,
+  isToneReadOnly,
 } from "../../utils/tone.utils";
 import {
   MenuPopoverBuilder,
@@ -44,6 +45,7 @@ const StyleSelectionIcon = ({
 
 export function ManualAddStyle() {
   const intl = useIntl();
+  const triggerId = useId();
   const toneById = useAppStore((state) => state.toneById);
   const sortedToneIds = useAppStore((state) => getSortedToneIds(state));
   const activeToneIds = useAppStore((state) => getActiveManualToneIds(state));
@@ -85,8 +87,7 @@ export function ManualAddStyle() {
       ...allTones.map((tone): MenuPopoverItem => {
         const isActive = activeSet.has(tone.id);
         const isGlobal = tone.isGlobal === true;
-        const isSystem = tone.isSystem === true;
-        const canEdit = !isGlobal && !isSystem;
+        const canEdit = !isToneReadOnly(tone);
         const canDeselect = isActive && activeSet.size > 1;
         const isLastActive = isActive && !canDeselect;
 
@@ -152,9 +153,14 @@ export function ManualAddStyle() {
   }, [allTones, activeSet, handleToggle, intl, openEditorAfterMenu]);
 
   return (
-    <MenuPopoverBuilder items={menuItems}>
+    <MenuPopoverBuilder
+      items={menuItems}
+      menuAriaLabelledBy={triggerId}
+      compactViewportFallback
+    >
       {({ ref, open, isOpen }) => (
         <Button
+          id={triggerId}
           ref={ref}
           aria-haspopup="menu"
           aria-expanded={isOpen}

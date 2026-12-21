@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { platformState, windowMocks, focusHandlers, showError } = vi.hoisted(
   () => ({
     showError: vi.fn(),
-    platformState: { value: "windows", native: true },
+    platformState: { value: "windows", native: true, window: true },
     windowMocks: {
       // Each of these stands in for a `@tauri-apps/api/window` method, which
       // returns a Promise that `TitleBar` consumes with `.then()`/`.catch()`.
@@ -70,6 +70,7 @@ vi.mock("../../utils/platform.utils", () => ({
 
 vi.mock("../../utils/env.utils", () => ({
   isTauriRuntime: () => platformState.native,
+  hasNativeWindow: () => platformState.native && platformState.window,
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -97,6 +98,7 @@ import {
   isCompactWidth,
   isWordmarkHidden,
   MIN_TARGET_SIZE,
+  TITLE_BAR_HEIGHT,
   TRAFFIC_DOT_SIZE,
   TRAFFIC_HIT_SIZE,
   wordmarkHideThreshold,
@@ -127,6 +129,7 @@ beforeEach(() => {
   });
   platformState.value = "windows";
   platformState.native = true;
+  platformState.window = true;
   setMatchMedia(false);
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -765,6 +768,26 @@ it("keeps the wordmark and roomy controls at 800px window width", async () => {
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
 });
 
+it("measures its own container when the host has no native window", async () => {
+  // The preview installs the invoke seam over a fake internals object, so the
+  // runtime looks native while there is no window to measure or subscribe to.
+  // The bar then reads its own container, which is what makes a narrow demo go
+  // compact instead of staying roomy forever.
+  platformState.window = false;
+  const width = compactChromeThreshold("windows") - 1;
+  const original = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = () =>
+    ({ width, height: TITLE_BAR_HEIGHT }) as DOMRect;
+  try {
+    await renderBar();
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(
+      COMPACT_CAPTION_BUTTON_SIZE,
+    );
+  } finally {
+    Element.prototype.getBoundingClientRect = original;
+  }
+});
+
 it("does not clip the theme toggle's focus ring on the left cluster", async () => {
   // The global `:focus-visible` outline (theme.ts) is a 2px ring with a 2px
   // offset, extending 4px past a control's own border. `overflow: "hidden"`
@@ -969,12 +992,13 @@ it("measures its own rendered container in browser preview, so compact and hideW
   // since jsdom's own ResizeObserver stub (see jsdom-ui-harness.ts) never
   // invokes its callback.
   platformState.native = false;
-  let resizeCallback:
-    ((entries: Array<{ contentRect: { width: number } }>) => void) | undefined;
+  type FakeEntry = {
+    contentRect: { width: number };
+    borderBoxSize?: Array<{ inlineSize: number }>;
+  };
+  let resizeCallback: ((entries: FakeEntry[]) => void) | undefined;
   class FakeResizeObserver {
-    constructor(
-      callback: (entries: Array<{ contentRect: { width: number } }>) => void,
-    ) {
+    constructor(callback: (entries: FakeEntry[]) => void) {
       resizeCallback = callback;
     }
     observe() {
@@ -1013,6 +1037,21 @@ it("measures its own rendered container in browser preview, so compact and hideW
       (node) => node.textContent === "mausVoice",
     );
     expect(getComputedStyle(wordmark!).display).not.toBe("none");
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(
+      captionButtonSize(false),
+    );
+
+    // `compact` narrows the bar's own padding, so a content-box read flips back
+    // at the width band equal to that difference. The border box is the same in
+    // both states, and the observer must read it.
+    await act(async () => {
+      resizeCallback?.([
+        {
+          contentRect: { width: compactChromeThreshold("unknown") },
+          borderBoxSize: [{ inlineSize: 800 }],
+        },
+      ]);
+    });
     expect(pxOf(requireByLabel("Close"), "width")).toBe(
       captionButtonSize(false),
     );

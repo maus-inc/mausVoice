@@ -219,9 +219,34 @@ actual `ConfirmDialog` and `GpuMigrationDialog`. In light and dark at 360 × 380
 and 800 × 600, both papers stayed inside the viewport without horizontal paper
 overflow. Enter opened each from a focused button. Escape closed it and returned
 focus to that button. With the confirmation callback held busy, both actions were
-disabled, the Confirm label remained present with `aria-busy`, a progress bar was
+unavailable, the Confirm label remained present with `aria-busy`, a progress bar was
 present, and Escape did not dismiss the dialog. This tests the shared component,
 not every caller or a real GPU migration. The external download link was not opened.
+
+A later Chromium preview check of the actual style-row confirmation held a
+synthetic delete request, then rejected it without executing a delete. Previously,
+native disabling moved keyboard focus to the unnamed dialog container. The shared
+confirmation now keeps busy actions focusable with `aria-disabled`, guards their
+handlers, retains Escape blocking, and provides a visible focus outline; the tone
+editor no longer independently disables its busy confirmation action. At 360 × 380
+and 800 × 600 in both themes, focus remained on Delete, repeat Enter did not start
+another request, Escape did not close the dialog, and focus remained on Delete
+after the simulated failure. At the small size, Chromium computed a 2px focus
+outline in both themes. Seven focused suites passed 72 tests, including caller
+handlers and an independently disabled action. This is a mocked preview check,
+not native, screen-reader, persistence, or exhaustive caller verification.
+
+A separate temporary fixture rendered the actual shared confirmation and theme
+in Linux MiniBrowser/WebKitGTK 2.50.6 at a 447 × 442 content viewport. With the
+window genuinely focused, Tab then Enter held a synthetic action busy in both
+themes at CSS zoom 1 and 2. Focus stayed on Delete with `aria-disabled` and
+`aria-busy`, a computed 2px focus outline was visible, repeat Enter did not
+invoke a second action, Escape did not close the dialog, and focus remained on
+Delete when the synthetic action settled. An initial outline check failed
+because the headless X window itself was not focused (`document.hasFocus()` was
+false); focusing the automation window restored the `:focus-visible` state.
+This is a component fixture, not a production caller, native WKWebView, OS
+scaling, screen-reader or durable-operation test.
 
 The conditional header entry was also checked in the desktop preview by
 intercepting the preview Tauri app shim's identifier and returning a synthetic
@@ -2059,3 +2084,215 @@ Lifecycle tests cover rejection before close, while closed, and after switching 
 A follow-up lifecycle test exposed another warning gap: if the editor hook unmounted while a save was pending, its `open` ref remained true and a later success or unconfirmed rejection was sent to an unmounted component rather than the global snackbar. The layout-effect cleanup now marks that session closed and advances its identity. Red/green tests cover both outcomes and an open React StrictMode editor; the latter still receives its own result. The global notification is transient and can be replaced, and the ID guard and draft still do not survive unmount; this is not recovery or native-transport evidence.
 
 The same audit found two auto-learn action log statements interpolating raw rejected errors, which can contain transcript text or learned terms. They now log only generic event descriptions. Injected error tests failed before and pass after, while the unconfirmed error retains its cause for existing callers. This covers those two log calls only, not every possible downstream error sink or a complete privacy review. Five focused suites passed 126 tests; TypeScript, targeted lint and Fallow new-only passed with inherited warnings. A first format check failed on the lifecycle test; formatting and a repeat check passed. No visible UI change was made by this follow-up.
+
+### Backup and restore dialogs: synthetic preview scroll and compact layout
+
+The newly integrated dialogs expose a title-labelled, keyboard-focusable body in
+every phase. At narrow widths the footer hint wraps above the buttons; a compact
+short-screen frame reduces the title, rail, and outer margins. Restore's typed
+confirmation now follows its warnings inside the scrolling review body instead
+of consuming fixed footer height. This retains the confirmation requirement.
+
+In the Chromium synthetic preview, English create and restore initial and
+second steps were tested in both themes at 360×380, at 360×380 with CSS zoom
+1.25, and at 800×600: 24 phase checks. The checks exercised End scrolling,
+body and footer geometry, and enabled footer hit testing. Restore review also
+accepted the confirmation and enabled its action; it did not execute restore.
+A light-theme pass at 360×380 and zoom 1.25 exercised the same two steps in all
+10 locales (40 phase checks), including confirmation entry. At 360×380 before
+these changes the initial bodies measured 51px and 32px, and Portuguese review
+at 1.25 zoom shrank to 42px; the latter measured about 109px after compaction.
+At 360×380 and zoom 1.25, an English synthetic create operation was also
+cancelled and completed in both themes; busy close was disabled, the result
+body scrolled, and Done closed the dialog. A synthetic restore cancellation in
+both themes reloaded the preview and left the cancellation message in session
+storage; it was not visibly displayed by the preview, which does not mount the
+normal desktop side effects. This does not verify native cancellation or its
+notice. A keyboard-focused body showed a visible outline in a light-theme check. The preview eye can overlay parts of
+the UI; browser hit checks are limited to the tested points and do not
+represent the native shell. Dialog tests cover
+region naming, keyboard focus and placement of confirmation in review. Neither
+these checks nor the synthetic picker prove screen-reader, OS picker, encrypted
+backup, real Tauri, all zoom/viewport combinations, restore operation/result phases, or
+translation quality.
+
+At 360×380 with CSS zoom 2, the fixed title, rail, body and footer initially
+extended past the visible dialog, with actions offscreen. A narrow-container
+fallback now lets the whole paper scroll and stacks the buttons. Chromium
+checks covered both initial and second steps in English light/dark and
+Portuguese light; End and Home reached the bottom and top of the paper in an
+additional English keyboard check. This depends on CSS container-query support;
+older system WebViews and actual browser zoom were not tested. The fallback
+changes the scrolling container, so screen-reader and native-WebView checks
+remain important.
+
+Synthetic screenshots (not native, with the preview control visible):
+[create light](../assets/437/backup-create-review-light-360x380.png),
+[create dark](../assets/437/backup-create-review-dark-360x380.png),
+[restore light](../assets/437/backup-restore-review-light-360x380.png), and
+[restore dark](../assets/437/backup-restore-review-dark-360x380.png).
+
+The preview runtime additionally rejects clear while a restore owns its gate,
+and invalidates an in-flight restore when a scenario reset advances the
+synthetic generation. A regression tests that a superseded restore cannot
+release the next restore's gate; removing its generation-conditional cleanup
+made that test fail. This is preview isolation only, not durable native fencing.
+
+### Diagnostics dialog: scroll and in-flight export
+
+In the synthetic Chromium preview, the Diagnostics dialog's long content had
+no keyboard tab stop and End did not scroll from initial dialog focus. At
+360×380 the Processing rows were below the visible body; at CSS zoom 2 the
+footer was clipped. The body now has a title-labelled keyboard focus target;
+the compact frame and narrow-container fallback expose the footer and allow
+the whole paper to scroll when needed. Home/End and the Close button were
+checked in both themes at 360×380 with CSS zoom 1, 1.25 and 2; a light-mode
+1.25 pass also covered all ten locales. The page trigger was invoked
+programmatically because an unrelated preview tip intercepted pointer clicks,
+so these runs do not verify reaching the dialog by pointer. The preview eye
+also obscures part of the lower-right area at high zoom. Container-query support
+in older native WebViews and real screen readers remain unverified.
+
+Two synchronous Download activations previously entered the export twice
+before React committed the disabled state. A mounted-instance ref now gates the
+operation immediately. The Close button remains usable while export continues,
+matching Escape and avoiding trapping a person if the native operation hangs;
+reopening that mounted instance keeps Download disabled until settlement. Focus
+moves to the named content region when Download becomes disabled. Tests cover
+same-turn duplication, Escape/reopen, and error/retry; removing the synchronous
+guard makes the duplicate test fail. A synthetic delayed-preview operation in
+both themes also checked dismissal, reopen while pending, and re-enabling.
+Closing does **not** cancel the export; an unmount/restart is not covered by the
+in-memory guard. Actual export, the log-folder action, success/error delivery,
+real OS picker and any sensitive data in a support bundle were not verified.
+The title action now says “Open logs folder”; mock tests cover its path and
+error feedback. The new translations need independent language review.
+
+Source inspection found that the exported diagnostics text includes a name,
+email and user ID, and that the ZIP includes log-directory files. UTF-8 logs
+are passed through a targeted sanitizer. A follow-up replaces each non-UTF-8
+log's contents with an omission marker instead of copying unsanitized bytes;
+the dialog also warns about this omission. The account/log warning does not
+establish complete sanitization or prevent sensitive data from appearing in the
+archive. A standalone Rust harness compiled the actual extracted archive writer
+and sanitizer and checked a synthetic ZIP with valid and invalid UTF-8 logs:
+37 tests passed; a mutation that copied lossy unredacted content failed the ZIP
+test. This is not a packaged Tauri or OS-picker test.
+
+A further change holds the logs directory capability and opens regular-file
+leaves no-follow, validates archive entry names, fails rather than silently
+reporting success when directory enumeration fails, and stages the ZIP next to
+its destination before replacing it. It refuses a destination in the logs
+directory, including an ordinary symlink alias, so the exporter cannot collect
+its own staging file. A standalone harness compiled the actual writer and
+sanitizer: 54 tests passed, including a simulated enumeration/open leaf swap,
+unsafe filenames, destination symlinks, partial-write/publish failures and a
+real synthetic ZIP; changing no-follow to follow failed the swap test. The
+harness also passed Clippy with warnings denied. The reproducible
+[isolated harness](../prototypes/diagnostics-export-harness/README.md) imports
+the production source and uses a separate lockfile. Its registry package
+versions and checksums now match entries in the desktop lock. The offline
+`zlib-rs 0.6.9` source was recovered from a third-party vendor tree: its
+manifest claims the locked package checksum and 50 source/license files match
+Git blobs in upstream tag `v0.6.9`, but the complete original `.crate` archive
+checksum was not independently verified. Cross-target `cargo check --tests` of the isolated source passed for Windows
+MSVC and Apple Silicon macOS using the locally supplied Rust 1.88 standard
+libraries; these are compilation checks, not runtime or packaged-app tests,
+and reconstructed toolchain provenance is not independently verified. The staging file can remain after process death,
+may contain account details, and replacement has not been proven durable under
+power loss. Root-directory replacement races, hard links, complete redaction,
+real log rotation and platform-specific filesystem behavior need further
+review. A follow-up also treats the full `Received transcript:` payload as sensitive:
+the former preview-only rule leaked other text fields and a truncated preview
+in synthetic tests. This intentionally removes length metadata from those
+legacy records. The standalone tests cover those cases and a synthetic ZIP;
+removing the block label makes the ZIP regression fail. Record-boundary
+spoofing and unrecognized log formats are not solved by these targeted rules.
+A substantive privacy review of the export remains open.
+In an English keyboard check, Escape returned focus to the trigger at CSS zoom
+1 and 2.
+
+After the omission notice, synthetic Chromium at 360×380 passed Home/End,
+close hit testing and Escape in both schemes at CSS zoom 1, 1.25 and 2. All ten
+locales passed the 1.25 layout and translated-notice horizontal-geometry checks.
+Translation quality, screen readers, actual zoom and native WebViews remain
+unverified.
+
+Synthetic before and after captures (preview data only):
+[before light](../assets/437/diagnostics-before-light-360x380.png),
+[after light](../assets/437/diagnostics-after-light-360x380.png),
+[before dark](../assets/437/diagnostics-before-dark-360x380.png), and
+[after dark](../assets/437/diagnostics-after-dark-360x380.png).
+
+### Model-picker placeholder localization
+
+Source inspection found that the OpenAI-compatible and generic provider model
+inputs still hard-coded the English “Select or type a model” placeholder, even
+though the shared picker already used a translated catalog entry. Both now use
+the existing message. A German-provider component test and a generic-picker
+translation-double test failed before the change and pass afterward; the
+catalog completeness test requires that entry in every supported locale. This
+covers the placeholder only, not a live provider, every picker state, or the
+quality of the translations.
+
+### Delete account: pending focus and failure feedback
+
+A request-intercepted Chromium preview reproduced two problems without carrying out deletion. When the action became natively disabled, keyboard focus moved outside the dialog paper; on failure, the global toast covered the destructive action at 360 × 380. The [before](../assets/437-delete-account/before-error-dark-360.png) and [after](../assets/437-delete-account/after-error-dark-360.png) dark narrow stills were inspected. The action now retains focus and exposes busy/disabled semantics while the synchronous guard rejects duplicate activation. Errors remain in a dialog alert, with a named keyboard-focusable content region; an old session's failure falls back to a global notification rather than contaminating a reopened dialog. An incomplete cleanup now reports an unconfirmed outcome and possible partial removal instead of asserting success or encouraging blind retry.
+
+Intercepted pending and pre-deletion error paths were checked at 360 × 380 and 800 × 600 in both themes: focus stayed inside when pending, Enter/Escape did not dismiss, the error was visible and the action hit-testable; Home/End scrolled the named region at the narrow size. The interceptor blocked the flow before acquiring a lease or invoking deletion; neither real deletion nor successful cleanup was exercised in Chromium. Focused component and locale suites passed 63 tests, including old-session failure and recovery-marker cases; tests for the new alert and region failed before their fixes. New translations need human review. Native behavior, screen-reader announcements, non-English geometry, failures after native cleanup begins and safe reconciliation of ambiguous cleanup remain unverified. This is not a complete audit or merge clearance.
+
+### Manual style menu and short-window onboarding tips
+
+The manual Add Style menu had no accessible name. It now references the localized trigger, and a regression fails without that relationship. With populated preview data, Chromium keyboard Home/End, arrow navigation to the separate edit action, Escape focus return and opening (but not saving) the custom-style editor passed in both themes at 360 × 380 and 800 × 600. Pointer toggling of the synthetic custom style off/on and editing it also passed in those four combinations. These use preview data, not native persistence.
+
+The pointer check initially found an independent obstruction: the writing-styles onboarding tip covered the center of Add Style at 360 × 380 and 800 × 380. At 360 × 380 its 356px paper also extended 12px off the left edge. The [recreated before still](../assets/437-tip-compact/recreated-before-dark-360.png) uses temporary CSS overrides on the current preview to restore the old dimensions; its pointer hit test reproduced the obstruction. The [after still](../assets/437-tip-compact/after-dark-360.png) was inspected. Live onboarding tips now cap width, shorten the decorative header and cap height on short windows; their title-labelled region can be keyboard-scrolled. The compact design does hide part of the body until scrolled, a deliberate tradeoff that needs design and assistive-technology review.
+
+In synthetic Chromium at 360 × 380, the five onboarding-tip routes in both themes fitted the viewport, accepted Home/End (scrolling where content overflowed), and allowed pointer dismissal. The writing-styles tip additionally passed these checks in all ten shipped locales in light mode, plus dark English; its Add Style center was hit-testable. These are preview, not Tauri, screen-reader, real OS scaling or all-page collision tests; a floating tip can still cover other content. Eight focused suites passed 64 tests, TypeScript, targeted oxlint/format and Fallow new-only passed with inherited warnings. Regressions fail if the compact-stack height cap or menu fallback is removed.
+
+**Scaling follow-up:** Chromium with `html { zoom: 2 }` at 360 × 380 initially placed the tip and its dismiss button partly outside the viewport, and the manual menu overflowed. The tip stack now constrains its size relative to its available area. The manual menu opts into a small-container fallback, giving its paper viewport-relative bounds rather than relying on the anchor's unadjusted coordinates. In Chromium preview, CSS zoom 1.25 and 2 tip checks passed in both themes; CSS zoom 2 menu keyboard edit and scroll checks passed at 360 × 380 and 800 × 600 in both themes, and pointer toggle/edit passed at 360 × 380. All ten locales passed a light 360 × 380 CSS-zoom-2 tip-scroll and menu-End/Escape check. The inspected [tip](../assets/437-tip-compact/zoom-200-dark-360.png) shows only part of its title before scrolling, and the [menu](../assets/437-tip-compact/menu-zoom-200-dark-360.png) includes a preview-only eye overlay; these are usability limitations, not evidence of an ideal layout. CSS zoom is only a surrogate, not native browser or OS scaling. Container-query support in target WebViews, screen readers, native voice-prompt behavior and other menus remain unverified; this does not complete the audit.
+
+#### Simultaneous tip follow-up
+
+A synthetic coexistence probe exposed another narrow-zoom failure: a forced voice-typing prompt and onboarding tip could squeeze the onboarding card to 4px, making its dismiss control unreachable. The preview probe temporarily replaced the voice-tip side-effect module and injected a prompt into preview state; it did not prove that the real eligibility/typing path produces this state. The right-hand stack now becomes a named, keyboard-scrollable region while a voice prompt is present, without replacing or moving focus from an existing onboarding card. Its label uses a new `Tips` message in all catalogs; non-English translations need human review. The voice card alone uses the same scrollable stack. A left-docked voice card is itself scrollable, retains Escape handling, and ignores focus/scroll within its dock when deciding whether to re-dock.
+
+With that synthetic injection, Chromium at 360 × 380 in both themes and CSS zoom 1 and 2 passed keyboard Home/End, Tab, mouse-wheel scrolling, and hit tests for both dismiss controls; closing the voice card left the onboarding tip present. All ten locales passed a light CSS-zoom-2 stack and onboarding-dismiss hit test with focus retained when the prompt joined. A separate injected bottom-right editor test checked left-dock scrolling, No thanks hit testing, Escape and editor focus return in both themes at CSS zoom 1 and 2. It is not a native typing, eligibility, screen-reader, OS zoom or all-geometry test; at very narrow sizes the left dock can still overlap the editor. Nine focused suites passed 117 tests, desktop TypeScript, targeted oxlint and Fallow new-only passed with inherited warnings; deleting the outer scroll rule failed the coexistence regression. The previous 22/22 Turbo run predates this follow-up.
+
+### Microphone refresh pending focus
+
+An intercepted Chromium preview held microphone enumeration pending and reproduced focus leaving the dialog paper when the focused refresh button became natively disabled. The refresh action now stays focusable with `aria-disabled` and `aria-busy`; a synchronous ref rejects duplicate manual activations, while device-change requests retain their existing latest-generation ownership. Native disabled behavior remains for an externally disabled selector and supplied device lists. The busy button remains pointer hit-testable rather than passing clicks through to whatever is underneath.
+
+The intercepted pending state was checked at 360 × 380 and 800 × 600 in both themes: focus remained on refresh, its center hit-tested to the button, and moving focus to Close was not reversed. An injected enumeration failure followed by keyboard retry was also checked in those four cases. The narrow failure screenshot showed that the bottom of the error message can be clipped in the scrollable content; this remains a usability issue requiring further work, not evidence of complete feedback visibility. Six focused suites passed 48 tests, including same-tick duplicate activation, rejection/retry and out-of-order device-change completion; TypeScript, targeted oxlint and formatting passed. These checks use synthetic preview interception, not real hardware, native WebViews, assistive technology or OS scaling.
+
+A subsequent forced serial Turbo run on staged tree `6b4bc2095402d5153137f325b4171e5ca0d13f33` completed 22/22 tasks uncached; desktop reported 521 files and 6,021 tests passed, with 2 files and 54 tests skipped. The run does not cover the blocked native binding generation. A separate delayed synthetic failure at 360 × 380 in both themes left focus on Close when the user had moved it there before completion.
+
+#### Microphone refresh feedback and short-window follow-up
+
+The clipped narrow error above is improved for an explicit manual refresh: if focus remains on Refresh and the focused action and alert can fit together, the alert is scrolled into view without changing focus. Background device-change errors and a failure after focus moves elsewhere do not trigger that scroll. If the focused action and alert cannot fit together in the viewport or an enclosing scrollport, the code preserves the focused action instead; the alert can still be partially or entirely below the visible area. Focused tests exercise these branches, and removing the short-scrollport check makes its regression fail. A manual refresh failure in intercepted Chromium preview at 360 × 380 and 800 × 600 in both themes retained focus, exposed a hit-testable retry and allowed keyboard retry; the inspected [dark narrow still](../assets/437-microphone-refresh/failure-dark-360.png) shows the complete error. A delayed failure after focus moved to Close did not pull focus back.
+
+The dialog now has a title-labelled, focusable content region. At small effective widths its paper becomes the scrollport and actions stack; short windows use smaller margins and title spacing. In preview Chromium, both themes at 360 × 380 and 800 × 600 with CSS zoom 1 and 2 passed region Home/End, a Close center hit test after scrolling, Escape and focus return. All ten locales passed a light 360 × 380 CSS-zoom-2 region-End/Close hit test and Escape, with zoom applied **after** opening the dialog. The inspected [dark zoom still](../assets/437-microphone-refresh/failure-dark-360-zoom-2.png) shows that the failure remains only partly visible when the focused button and error cannot fit together; the eye control is preview-only. At 360 × 380 with CSS zoom 2 applied **before** opening, the settings navigation rail intercepted the microphone opener in this preview; that separate settings-layout problem remains open. CSS zoom is a surrogate, not native OS scaling, and these checks do not establish native WebView, real device, assistive-technology, all-controls or all-locales failure behavior. This is not a completed overlay audit.
+
+Six focused microphone/dialog suites passed 52 tests before a subsequent refactor and added scrollport regression; four of those suites then passed 40 tests, with TypeScript and targeted oxlint clean. Fallow new-only passed with inherited warnings. The 22/22 Turbo run above predates this follow-up.
+
+The follow-up's staged tree `5e30b31b3b13ebffac82153db875cac19b862be2` subsequently passed a forced serial Turbo run: 22/22 tasks uncached, 521 desktop test files and 6,026 tests passed, with 2 files and 54 tests skipped. This still excludes the blocked native binding generation and is not merge clearance.
+
+#### Microphone save feedback follow-up
+
+The compact save-failure reproduction recorded in the audit queue led to a change in placement: the dialog now renders a single inline save result beside its actions rather than inside the distant preferred-microphone section. The alert/status is keyboard-focusable so a longer message can be read by scrolling without moving focus automatically. When focus is still on Save after a failure, or is restored to Close after success, adjacent feedback is brought into view without scrolling the focused action away. If both cannot fit, the helper reveals as much as it can while keeping the action visible; it does not scroll back to an already clipped action or follow the user after focus has moved. The refresh path uses the same helper. A pending Save remains pointer hit-testable and the existing synchronous guard rejects duplicate activation.
+
+An intercepted Chromium preview forced rejection before invoking the real preference action, or simulated success, at 360 × 380 in both themes with CSS zoom 1 and 2 applied after opening. Save retained focus on failure; Close received focus on success when Save still held it; Tab reached the result and Shift+Tab returned. The [dark zoom-2 error still](../assets/437-microphone-refresh/save-error-dark-360-zoom-2-after.png) was inspected; the eye overlay is preview-only. Separate held-write probes checked duplicate activation, pending Escape, pointer hit testing and moving focus to Record before success or failure in both themes at zoom 1 and 2. The focused Record remained at the same screen position; the browser's paper scroll offset changed on zoom-2 success as content above it changed.
+
+All ten locales were checked in light preview at 360 × 380 and CSS zoom 2 with injected rejection: the beginning of the error became visible and Tab reached it. The German alert was taller than the available paper, so it could not fit all at once; ArrowDown/ArrowUp on the focused alert exposed its bottom and top in a separate probe. These are not real native writes, target-WebView, actual OS scaling or screen-reader tests. A short content area remains a tradeoff when result feedback occupies the footer, and the preview-only eye overlay can cover text. Seven focused suites passed 56 tests plus three hook tests; desktop TypeScript and targeted oxlint passed. A partial-scroll mutation was rejected by its unit regression. These changes postdate the 22/22 Turbo run immediately above and do not resolve broader ambiguous-write reconciliation.
+
+### Clear-dialog native string errors
+
+The Tauri clear command returns `Result<(), String>`, so an IPC failure can
+arrive at the renderer as a string rather than an `Error`. A mocked rejection
+with actionable text previously rendered only “Failed to clear local data.”
+The clear dialog now preserves a nonempty string in the same way it preserves an
+`Error.message`, including the existing gate-message localization; an empty or
+unknown rejection retains the generic fallback. Focused tests cover a native-like
+string rejection and a blank rejection, and verify neither completes the clear or
+removes the browser marker. They do not establish the outcome of a rejected IPC,
+safe retry, native error provenance, or durable cleanup. No actual clear ran.
+
+The forced serial Turbo log for staged code tree `8d34945d746932c1d81a65f4ff37e796adfae0de` reports 22 of 22 tasks successful and desktop 6,046 tests passed with 54 skipped; the enclosing shell reached its 1,200-second limit as Turbo printed its summary, so a successful process exit was not observed. The subsequent staged changes are this documentation only. Focused clear-dialog tests (20), TypeScript, targeted oxlint, and the Fallow audit completed successfully; Fallow still reported inherited complexity warnings. Native binding generation and packaged runtime remain outside this run.

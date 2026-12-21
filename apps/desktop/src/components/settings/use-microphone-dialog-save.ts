@@ -12,24 +12,16 @@ import { setPreferredMicrophone } from "../../actions/user.actions";
 import { getAppState, produceAppState } from "../../store";
 import type { Nullable } from "@maus-inc/types";
 
-import { revealFeedback } from "./reveal-feedback";
-
 /** Feedback and session ownership for a preference write. */
 const useMicrophoneSaveFeedback = (open: boolean) => {
   const [saveError, setSaveError] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const session = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
-  const feedbackRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     session.current += 1;
   }, [open]);
-  useLayoutEffect(() => {
-    if (saveError || saveSuccess) {
-      revealFeedback(contentRef.current, feedbackRef.current);
-    }
-  }, [saveError, saveSuccess]);
 
   const beginSessionCheck = () => {
     const startedSession = session.current;
@@ -43,7 +35,6 @@ const useMicrophoneSaveFeedback = (open: boolean) => {
     saveSuccess,
     setSaveSuccess,
     contentRef,
-    feedbackRef,
     beginSessionCheck,
   };
 };
@@ -83,7 +74,6 @@ export const useMicrophoneDialogSave = ({
     saveSuccess,
     setSaveSuccess,
     contentRef,
-    feedbackRef,
     beginSessionCheck,
   } = useMicrophoneSaveFeedback(open);
   // A ref, not the `saving` state: `setSaving(true)` is not visible to a second
@@ -122,14 +112,12 @@ export const useMicrophoneDialogSave = ({
     }
     setSelected(savedPreference);
     setHasChanges(false);
-    setSaveError(false);
   }, [open, savedPreference, hasChanges]);
 
   const selectDevice = useCallback(
     (next: Nullable<string>) => {
       setSelected(next ?? null);
       setHasChanges((next ?? null) !== (savedPreference ?? null));
-      setSaveError(false);
       setSaveSuccess(false);
     },
     [savedPreference],
@@ -143,32 +131,34 @@ export const useMicrophoneDialogSave = ({
     saveInFlight.current = true;
     const isCurrent = beginSessionCheck();
     setSaving(true);
-    setSaveError(false);
     setSaveSuccess(false);
+    const unconfirmedMessage = () =>
+      intl.formatMessage({
+        defaultMessage:
+          "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
+      });
 
     try {
       await setPreferredMicrophone(selected ?? null);
       if (isCurrent()) {
         onSaved();
         setHasChanges(false);
-        setSaveSuccess(true);
+        // An acknowledged later write cannot prove an earlier detached write
+        // has settled. Keep the warning for this mounted dialog lifetime.
+        if (!saveError) setSaveSuccess(true);
+      } else if (saveError) {
+        toast.error(unconfirmedMessage());
       } else {
         toast.success(
           intl.formatMessage({ defaultMessage: "Preference saved." }),
-          {
-            duration: 5000,
-          },
+          { duration: 5000 },
         );
       }
     } catch {
-      if (isCurrent()) setSaveError(true);
-      else
-        toast.error(
-          intl.formatMessage({
-            defaultMessage:
-              "Failed to save microphone preference. Please try again.",
-          }),
-        );
+      // A rejection may outlive a closed/reopened dialog and still affect the
+      // same preference, so it is relevant to the current dialog as well.
+      setSaveError(true);
+      if (!isCurrent()) toast.error(unconfirmedMessage());
     } finally {
       saveInFlight.current = false;
       setSaving(false);
@@ -180,6 +170,7 @@ export const useMicrophoneDialogSave = ({
     onSaved,
     saving,
     selected,
+    saveError,
     setSaveError,
     setSaveSuccess,
   ]);
@@ -203,6 +194,5 @@ export const useMicrophoneDialogSave = ({
     save,
     requestClose,
     contentRef,
-    feedbackRef,
   };
 };

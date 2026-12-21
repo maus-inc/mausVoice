@@ -59,6 +59,79 @@ async appTargetUpsert(args: AppTargetUpsertArgs) : Promise<Result<AppTarget, str
     else return { status: "error", error: e  as any };
 }
 },
+async backupAbortRestore() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_abort_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupAcknowledgeRestoreRollback() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_acknowledge_restore_rollback") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCancel() : Promise<boolean> {
+    return await TAURI_INVOKE("backup_cancel");
+},
+async backupRecoverRestore() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_recover_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCompleteRestore() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_complete_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupCreate(request: CreateBackupRequest) : Promise<Result<BackupCreateResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_create", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupMarkRestoreApplied() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_mark_restore_applied") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupInspect(archive: string, password: string) : Promise<Result<BackupPreview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_inspect", { archive, password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupPickArchive() : Promise<string | null> {
+    return await TAURI_INVOKE("backup_pick_archive");
+},
+async backupPickDestination() : Promise<PickedBackupDestination | null> {
+    return await TAURI_INVOKE("backup_pick_destination");
+},
+async backupRestore(archive: string, password: string, expectedArchiveSize: number | null, expectedArchiveModifiedMs: number | null, expectedArchiveSha256: string | null) : Promise<Result<BackupRestoreResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_restore", { archive, password, expectedArchiveSize, expectedArchiveModifiedMs, expectedArchiveSha256 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async cancelPrivateHttpRequest(requestId: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_private_http_request", { requestId }) };
@@ -635,9 +708,9 @@ async playAudio(clip: AudioClip) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async purgeStaleTranscriptionAudio() : Promise<Result<string[], string>> {
+async purgeStaleTranscriptionAudio(protectedIds: string[] | null) : Promise<Result<TranscriptionRetentionReport, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("purge_stale_transcription_audio") };
+    return { status: "ok", data: await TAURI_INVOKE("purge_stale_transcription_audio", { protectedIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1208,9 +1281,9 @@ async transcriptionAudioLoad(id: string) : Promise<Result<TranscriptionAudioSamp
     else return { status: "error", error: e  as any };
 }
 },
-async transcriptionCreate(transcription: Transcription) : Promise<Result<Transcription, string>> {
+async transcriptionCreate(transcription: Transcription, protectedIds: string[] | null) : Promise<Result<TranscriptionCreateResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("transcription_create", { transcription }) };
+    return { status: "ok", data: await TAURI_INVOKE("transcription_create", { transcription, protectedIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1459,6 +1532,11 @@ export type AppProcessMatch = { pid: number; exePath: string | null; appName: st
 export type AppTarget = { id: string; name: string; createdAt: string; toneId: string | null; iconPath: string | null; pasteKeybind?: string | null; insertionMethod?: string | null; typingSpeedMs?: number | null }
 export type AppTargetUpsertArgs = { id: string; name: string; toneId?: string | null; iconPath?: string | null; pasteKeybind?: string | null; insertionMethod?: string | null; typingSpeedMs?: number | null }
 export type AudioClip = "start_recording_clip" | "stop_recording_clip" | "alert_macos_clip" | "alert_windows_10_clip" | "alert_windows_11_clip"
+export type BackupCountsView = { transcriptions: number; recordings: number; missingRecordings: number; dictionaryTerms: number; tones: number; apiKeys: number; conversations: number; chatMessages: number; pairedDevices: number; appTargets: number; hotkeys: number; dailyActivityDays: number }
+export type BackupCreateResult = { path: string; sizeBytes: number; counts: BackupCountsView; included: BackupIncludedView; warnings: string[] }
+export type BackupIncludedView = { database: boolean; frontend: boolean; recordings: boolean; assets: boolean; models: boolean; credentials: boolean }
+export type BackupPreview = { formatVersion: number; appVersion: string; sourcePlatform: string; createdAt: string; included: BackupIncludedView; counts: BackupCountsView; databaseSchemaVersion: number; databaseSchemaSupported: boolean; archiveSizeBytes: number; archiveModifiedMs: number; archiveSha256: string; compatibilityWarnings: string[]; credentialIssues: string[] }
+export type BackupRestoreResult = { counts: BackupCountsView; credentialsRestored: number; credentialIssues: string[]; orphanRecordings: number; frontendIncluded: boolean; frontendState: string | null; applicationStorage: string | null }
 /**
  * One stage of a capture start, as the UI reads it.
  */
@@ -1473,6 +1551,7 @@ export type ChannelUpdateMetadata = { rid: number; currentVersion: string; versi
 export type ChatMessage = { id: string; conversationId: string; role: string; content: string; createdAt: number; metadata: string | null }
 export type CompositorBinding = { actionName: string; keys: string[] }
 export type Conversation = { id: string; title: string; createdAt: number; updatedAt: number }
+export type CreateBackupRequest = { destination: string; password: string; includeModels?: boolean; replaceExisting?: boolean; frontendState: string | null; applicationStorage: string | null }
 export type CreateFloatingWindowArgs = { url: string; 
 /**
  * When set, load a local app route instead of an external URL. This is
@@ -1582,6 +1661,7 @@ export type PasteTargetState = "editable" | "not_editable" | "unknown"
 export type PermissionKind = "microphone" | "accessibility"
 export type PermissionState = "authorized" | "denied" | "restricted" | "not-determined"
 export type PermissionStatus = { kind: PermissionKind; state: PermissionState; promptShown: boolean }
+export type PickedBackupDestination = { path: string; replaceExisting: boolean }
 export type PillWindowSize = "dictation" | "assistant_compact" | "assistant_expanded" | "assistant_typing"
 export type PrivateHttpRequest = { requestId: string; url: string; method: string; redirect?: HttpRedirectMode | null; headers: Partial<{ [key in string]: string }>; 
 /**
@@ -1678,6 +1758,20 @@ export type TranscriptionAudioData = {
 pcm16Le: number[]; sampleRate: number }
 export type TranscriptionAudioSamplesData = { samples: number[]; sampleRate: number }
 export type TranscriptionAudioSnapshot = { filePath: string; durationMs: number }
+/**
+ * The stored row plus the ids retention evicted in the same transaction, so a
+ * mounted History list can reconcile without waiting for a reload.
+ */
+export type TranscriptionCreateResult = { transcription: Transcription; evictedIds: string[] }
+/**
+ * What the History retention pass did to the persisted rows.
+ * 
+ * The two lists are not interchangeable. An evicted id no longer has a row, so
+ * the renderer drops the record and everything that referenced it. A cleared
+ * audio id still has its transcript and only lost its snapshot, so the row
+ * stays and only its cached audio goes.
+ */
+export type TranscriptionRetentionReport = { evictedIds: string[]; clearedAudioIds: string[] }
 export type TrayLanguageMenuItem = { code: string; label: string; checked: boolean }
 /**
  * Target-safety classification for the sustained-typing voice tip.
@@ -1701,7 +1795,12 @@ createdAt?: string | null;
  * profile is created on the first name step, onboarding finishes later.
  */
 onboardedAt?: string | null }
-export type UserPreferences = { userId: string; transcriptionMode?: string | null; transcriptionApiKeyId?: string | null; transcriptionDevice?: string | null; transcriptionModelSize?: string | null; postProcessingMode?: string | null; postProcessingApiKeyId?: string | null; postProcessingOllamaUrl?: string | null; postProcessingOllamaModel?: string | null; agentMode?: string | null; agentModeApiKeyId?: string | null; openclawGatewayUrl?: string | null; openclawToken?: string | null; activeToneId?: string | null; gotStartedAt?: number | null; gpuEnumerationEnabled?: boolean; pasteKeybind?: string | null; lastSeenFeature?: string | null; languageSwitchEnabled?: boolean; secondaryDictationLanguage?: string | null; activeDictationLanguage?: string | null; additionalDictationLanguages?: string[] | null; preferredMicrophone?: string | null; ignoreUpdateDialog?: boolean; incognitoModeEnabled?: boolean; incognitoModeIncludeInStats?: boolean; preserveAudioOnFailure?: boolean; dictationLimitMinutes?: number; dictationPillVisibility?: string; useNewBackend?: boolean; realtimeOutputEnabled?: boolean; remoteOutputEnabled?: boolean; remoteTargetDeviceId?: string | null; remoteReceiverPort?: number | null; remoteReceiverAutoStart?: boolean; dictationAudioDim?: number; menuBarIconHidden?: boolean; insertionMethod?: string | null; typingSpeedMs?: number | null; 
+export type UserPreferences = { userId: string; transcriptionMode?: string | null; transcriptionApiKeyId?: string | null; transcriptionDevice?: string | null; transcriptionModelSize?: string | null; postProcessingMode?: string | null; 
+/**
+ * JSON object of tone id -> local style profile overrides. NULL keeps the
+ * built-in profile for every style.
+ */
+localStyleProfiles?: string | null; postProcessingApiKeyId?: string | null; postProcessingOllamaUrl?: string | null; postProcessingOllamaModel?: string | null; agentMode?: string | null; agentModeApiKeyId?: string | null; openclawGatewayUrl?: string | null; openclawToken?: string | null; activeToneId?: string | null; gotStartedAt?: number | null; gpuEnumerationEnabled?: boolean; pasteKeybind?: string | null; lastSeenFeature?: string | null; languageSwitchEnabled?: boolean; secondaryDictationLanguage?: string | null; activeDictationLanguage?: string | null; additionalDictationLanguages?: string[] | null; preferredMicrophone?: string | null; ignoreUpdateDialog?: boolean; incognitoModeEnabled?: boolean; incognitoModeIncludeInStats?: boolean; preserveAudioOnFailure?: boolean; dictationLimitMinutes?: number; dictationPillVisibility?: string; useNewBackend?: boolean; realtimeOutputEnabled?: boolean; remoteOutputEnabled?: boolean; remoteTargetDeviceId?: string | null; remoteReceiverPort?: number | null; remoteReceiverAutoStart?: boolean; dictationAudioDim?: number; menuBarIconHidden?: boolean; insertionMethod?: string | null; typingSpeedMs?: number | null; 
 /**
  * Which monitor "Reset Pill Position" re-homes the pill onto:
  * "current" (the monitor the pill lives on) or "cursor".

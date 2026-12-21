@@ -13,6 +13,8 @@ import {
 import { getLogger } from "../utils/log.utils";
 import { insertLocalTranscriptOutputViaPaste } from "../utils/output-routing.utils";
 import { getMyEffectiveUserId } from "../utils/user.utils";
+import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
+import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { showSnackbar } from "./app.actions";
 
 export type RemoteFinalTextReceivedPayload = {
@@ -67,14 +69,18 @@ const storeRemoteTranscription = async (
   const stored = await getTranscriptionRepo().createTranscription(
     transcription,
     lease,
+    getPendingTranscriptionDeleteIds(),
   );
   produceAppState((draft) => {
-    draft.transcriptionById[stored.id] = stored;
+    draft.transcriptionById[stored.transcription.id] = stored.transcription;
     draft.transcriptions.transcriptionIds = [
-      stored.id,
-      ...draft.transcriptions.transcriptionIds.filter((id) => id !== stored.id),
+      stored.transcription.id,
+      ...draft.transcriptions.transcriptionIds.filter(
+        (id) => id !== stored.transcription.id,
+      ),
     ];
   }, lease);
+  applyTranscriptionRetention(stored.evictedIds, [], lease);
 };
 
 export const handleRemoteFinalTextReceived = async (

@@ -35,11 +35,12 @@ import {
   SwitchDemo,
   TextFieldDemo,
 } from "./forms";
+import { BackupFlowDemo } from "./backup";
 import { ButtonDemo, FabDemo, IconButtonDemo } from "./buttons";
 import { HomeHeatmapDemo, RollingNumberDemo } from "./guides";
 import { Keycap3dDemo } from "./keycap";
 import { LayoutDemo, TitlebarDemo } from "./layout";
-import { SettingsRowDemo } from "./settings";
+import { LocalStyleDemo, SettingsRowDemo } from "./settings";
 import { DashboardMenuDemo, MorphIconDemo } from "./navigation";
 import {
   AssistantPanelDemo,
@@ -51,6 +52,7 @@ import {
 } from "./pill";
 
 export const DEMOS: Record<string, ComponentType> = {
+  "backup-flow": BackupFlowDemo,
   "home-heatmap": HomeHeatmapDemo,
   "rolling-number": RollingNumberDemo,
   color: ColorDemo,
@@ -88,6 +90,7 @@ export const DEMOS: Record<string, ComponentType> = {
   "morph-icon": MorphIconDemo,
   layout: LayoutDemo,
   "settings-row": SettingsRowDemo,
+  "local-style": LocalStyleDemo,
   titlebar: TitlebarDemo,
   "native-pill": NativePillDemo,
   "assistant-panel": AssistantPanelDemo,

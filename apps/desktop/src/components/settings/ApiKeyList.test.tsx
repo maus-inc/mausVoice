@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   getTranscriptionModels: vi.fn(() => Promise.resolve([] as string[])),
   getGenerativeTextModels: vi.fn(() => Promise.resolve([] as string[])),
   onChange: vi.fn(),
+  translatedModelPlaceholder: false,
   holdTest: false,
   releaseTest: null as null | (() => void),
 }));
@@ -51,7 +52,10 @@ vi.mock("react-intl", async (importOriginal) => {
       defaultMessage,
     useIntl: () => ({
       formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-        defaultMessage,
+        defaultMessage === "Select or type a model" &&
+        mocks.translatedModelPlaceholder
+          ? "Modell auswählen oder eingeben"
+          : defaultMessage,
     }),
   };
 });
@@ -1015,6 +1019,22 @@ describe("ApiKeyList", () => {
       'input[aria-label="Transcription model"]',
     );
     expect(input).not.toBeNull();
+  });
+
+  it("uses the translated generic model input placeholder", async () => {
+    mocks.translatedModelPlaceholder = true;
+    try {
+      mocks.getTranscriptionModels.mockResolvedValue(["whisper-large-v3"]);
+      seedApiKeys([groqKey]);
+      await renderList("transcription", "key-groq");
+      expect(
+        document.querySelector<HTMLInputElement>(
+          'input[aria-label="Transcription model"]',
+        )?.placeholder,
+      ).toBe("Modell auswählen oder eingeben");
+    } finally {
+      mocks.translatedModelPlaceholder = false;
+    }
   });
 
   it("hides the generic picker section entirely when no models are available", async () => {

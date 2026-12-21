@@ -19,7 +19,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { theme } from "../../theme";
 import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
 import {
   transcriptionCardSx,
@@ -594,6 +594,26 @@ describe("TranscriptionRow Options chevron menu", () => {
     });
 
     expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+  });
+
+  it("reports a blocked delete without announcing an undo window", async () => {
+    mocks.scheduleTranscriptionDelete.mockImplementationOnce(() => {
+      throw new Error("write blocked");
+    });
+    root = await renderRow(container);
+    const { menu } = await openOptionsMenu(container);
+    await act(() => {
+      menuItem(menu, "Delete")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    const requests = getAppState().snackbarRequests;
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      message: "Failed to schedule delete.",
+      mode: "error",
+    });
+    expect(getAppState().transcriptionById["row-1"]).toBeDefined();
   });
 
   it("deletes the transcription from the menu and closes the menu", async () => {

@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { isToneReadOnly } from "../../utils/tone.utils";
 import { StatusTooltip } from "../common/StatusTooltip";
 
 const closeStylingDialog = () => {
@@ -39,7 +40,7 @@ export const StylingDialog = () => {
   }, [isOpen]);
 
   const isGlobal = tone?.isGlobal === true;
-  const isSystem = tone?.isSystem === true;
+  const readOnly = tone ? isToneReadOnly(tone) : false;
 
   const handleEdit = () => {
     if (!viewingToneId) return;
@@ -80,7 +81,7 @@ export const StylingDialog = () => {
                 <PublicOutlined fontSize="small" aria-hidden />
               </StatusTooltip>
             )}
-            {!isGlobal && !isSystem && (
+            {!readOnly && (
               <Tooltip
                 disableInteractive
                 title={<FormattedMessage defaultMessage="Edit style" />}

@@ -160,12 +160,19 @@ describe("ManualStylingRow destructive delete", () => {
     const confirm = buttons.find((el) => el.textContent?.trim() === "Delete")!;
     expect(document.activeElement).toBe(cancel);
     act(() => {
+      confirm.focus();
       confirm.click();
       confirm.click();
     });
     expect(deleteToneMock).toHaveBeenCalledTimes(1);
-    expect(cancel.disabled).toBe(true);
-    expect(confirm.disabled).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+    expect(cancel.getAttribute("aria-disabled")).toBe("true");
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      cancel.click();
+      confirm.click();
+    });
+    expect(deleteToneMock).toHaveBeenCalledTimes(1);
     await act(async () => {
       dialog.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

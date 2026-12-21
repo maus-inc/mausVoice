@@ -808,7 +808,9 @@ const GenericModelPicker = ({
         renderInput={(params) => (
           <TextField
             {...params}
-            placeholder="Select or type a model"
+            placeholder={intl.formatMessage({
+              defaultMessage: "Select or type a model",
+            })}
             slotProps={{
               ...params.slotProps,
               htmlInput: {

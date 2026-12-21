@@ -43,6 +43,14 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "the_microphone_preference_could_not_be_confirmed_and_may_cha",
+  "the_style_change_could_not_be_confirmed_and_may_apply_later",
+  "open_logs_folder",
+  "tips",
+  "deletion_was_not_confirmed_some_local_data_may_already_have",
+  "logs_that_are_not_valid_utf_8_are_omitted_from_the_bundle",
+  "select_or_type_a_model",
+  "the_support_bundle_includes_account_details_and_logs_review",
   "dismiss_notification",
   "earlier_transcript_save_result",
   "could_not_change_the_receiver_port_previous_settings_were_re",
@@ -71,7 +79,10 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "fast_styling_left_the_last_droppedchars_characters_of_that_d",
   "fast_styling_left_the_last_droppedchars_characters_of_the_au",
   "fast_styling_left_the_last_droppedchars_characters_unstyled",
+  "balanced_applies_every_rule_conservative_keeps_a_phrase_unle",
+  "local_styling_removed_the_whole_transcript_and_the_store_rej",
   "online_styling_could_not_be_used_for_this_dictation",
+  "option_expands_contractions_in_formal_and_contracts_them_in",
   "online_styling_failed_because_reason_your_local_style_was_ap",
   "styling_failed_because_reason",
   "styling_failed_because_reason_the_app_did_not_insert_the_tra",
@@ -106,6 +117,17 @@ const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
   simulated_typing_speed_for_app: ["app"],
   use_default_typing_speed_for_app: ["app"],
   writing_style_for_appname: ["appName"],
+  // A description that names option labels loses one when a translator drops
+  // the placeholder, and the sentence then points at nothing.
+  balanced_applies_every_rule_conservative_keeps_a_phrase_unle: [
+    "balanced",
+    "conservative",
+  ],
+  option_expands_contractions_in_formal_and_contracts_them_in: [
+    "option",
+    "formal",
+    "casual",
+  ],
   fast_styling_left_the_last_droppedchars_characters_of_that_d: [
     "droppedChars",
   ],

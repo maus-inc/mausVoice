@@ -5,7 +5,9 @@ sidebar:
   order: 4
 ---
 
-Normal operation stores transcription rows and attempts to save their audio snapshots. Audio uses the `transcription-audio/` directory under the app data root; metadata and text live in `mausvoice.db` in the app config directory. Automatic cleanup retains managed audio for only the 20 newest transcription rows that have audio.
+Normal operation stores transcription rows and attempts to save their audio snapshots. Audio uses the `transcription-audio/` directory under the app data root; metadata and text live in `mausvoice.db` in the app config directory.
+
+History keeps the newest 20 transcriptions. Saving a new transcription deletes the oldest row past that window, and the row's audio snapshot is recorded for deletion in that same transaction and then removed. The same cleanup runs at launch, so a profile that predates the limit drops to 20 rows on its next start. The window is the same for rows and audio: a row past it is gone rather than kept without its recording. Word counts, the streak, and daily activity are recorded per dictation and are not reduced when a row leaves History.
 
 **Incognito mode** prevents new transcription history and audio snapshots from being saved, and prevents glossary terms from being learned from a correction. Learned terms are proper nouns copied out of dictated text, so they are suppressed on the same grounds as the transcript they came from; the confirmation toast reports that the dictionary was left alone rather than staying silent. A separate **Include incognito in stats** option decides whether words dictated in Incognito contribute to usage statistics. When enabled, mausVoice records a random event ID, local date, word count, and source label for an eligible incognito dictation. It stores no transcript or audio for that event. Ephemeral sessions, failed dictations, and transcriptions received from another device do not add usage statistics.
 

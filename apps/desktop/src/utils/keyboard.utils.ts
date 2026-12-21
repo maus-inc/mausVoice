@@ -14,6 +14,13 @@ import {
 } from "./local-data-write-gate";
 import { getIsDictationUnlocked } from "./user.utils";
 
+import { ADDITIONAL_LANGUAGE_HOTKEY_PREFIX } from "./additional-language-hotkeys";
+export {
+  ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
+  getAdditionalLanguageActionName,
+  getAdditionalLanguageEntries,
+} from "./additional-language-hotkeys";
+
 export const DICTATE_HOTKEY = "dictate";
 export const AGENT_DICTATE_HOTKEY = "agent-dictate";
 export const SWITCH_WRITING_STYLE_FORWARD_HOTKEY =
@@ -23,7 +30,6 @@ export const SWITCH_WRITING_STYLE_BACKWARD_HOTKEY =
 export const CANCEL_TRANSCRIPTION_HOTKEY = "cancel-transcription";
 export const OPEN_CHAT_HOTKEY = "open-chat";
 export const ADD_TO_DICTIONARY_HOTKEY = "add-to-dictionary";
-export const ADDITIONAL_LANGUAGE_HOTKEY_PREFIX = "additional-language:";
 export const SWITCH_TO_STYLE_HOTKEY_PREFIX = "switch-to-style:";
 
 type CompositorBinding = {
@@ -44,18 +50,6 @@ const isCompositorTriggerAction = (actionName: string): boolean =>
   STATIC_COMPOSITOR_TRIGGER_ACTIONS.includes(actionName) ||
   actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX) ||
   actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
-
-export const getAdditionalLanguageActionName = (language: string): string =>
-  `${ADDITIONAL_LANGUAGE_HOTKEY_PREFIX}${language}`;
-
-const getAdditionalLanguageCode = (actionName: string): string | null => {
-  if (!actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX)) {
-    return null;
-  }
-
-  const raw = actionName.slice(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX.length);
-  return raw.length > 0 ? raw : null;
-};
 
 export const getSwitchToStyleActionName = (toneId: string): string =>
   `${SWITCH_TO_STYLE_HOTKEY_PREFIX}${toneId}`;
@@ -424,38 +418,6 @@ export const getKeycapLegend = (key: string): KeycapLegend => {
     label: keycapLabel(base),
     sublabel: side.charAt(0).toUpperCase() + side.slice(1).toLowerCase(),
   };
-};
-
-export type AdditionalLanguageEntry = {
-  actionName: string;
-  language: string;
-  hotkeyCombos: string[][];
-};
-
-export const getAdditionalLanguageEntries = (
-  state: AppState,
-): AdditionalLanguageEntry[] => {
-  return Object.values(state.hotkeyById)
-    .filter(
-      (hotkey) =>
-        hotkey &&
-        hotkey.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX),
-    )
-    .map((hotkey) => {
-      const language = getAdditionalLanguageCode(hotkey.actionName);
-      if (!language) {
-        return null;
-      }
-      return {
-        actionName: hotkey.actionName,
-        language,
-        // Rows represent individual bindings, even when several use the same
-        // language. Looking up all combos by action would give each row the
-        // first binding and silently overwrite the others on the next save.
-        hotkeyCombos: hotkey.keys.length > 0 ? [hotkey.keys] : [],
-      };
-    })
-    .filter((entry): entry is AdditionalLanguageEntry => Boolean(entry));
 };
 
 /**

@@ -49,6 +49,21 @@ it("shows the managed and last-selected explanations within their menu items", a
       trigger.focus();
       trigger.click();
     });
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(trigger.id).not.toBe("");
+    const popover = menu.closest<HTMLElement>(".MuiPopover-root")!;
+    expect(getComputedStyle(popover).containerType).toBe("size");
+    const rules = [...document.styleSheets].flatMap((sheet) => [
+      ...sheet.cssRules,
+    ]);
+    expect(
+      rules.some(
+        (rule) =>
+          rule.cssText.includes("max-width:320px") &&
+          rule.cssText.includes("max-height:320px"),
+      ),
+    ).toBe(true);
     const row = [
       ...document.querySelectorAll('[role="menuitemcheckbox"]'),
     ].find((e) => e.textContent?.includes("Only style"))!;
@@ -58,6 +73,7 @@ it("shows the managed and last-selected explanations within their menu items", a
     expect(row.textContent).toContain("At least one style must be selected.");
     expect(row.getAttribute("aria-checked")).toBe("true");
     expect(row.querySelector("button")).toBeNull();
+    expect(row.querySelector('[role="button"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

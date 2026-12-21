@@ -11,14 +11,15 @@ import {
   Switch,
   Typography,
 } from "@mui/material";
-import { ChangeEvent, useState } from "react";
+import { ChangeEvent, useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { produceAppState, useAppStore } from "../../store";
+import { getAppState, produceAppState, useAppStore } from "../../store";
 import {
   getIsAssistantModeEnabled,
   getIsPowerModeEnabled,
 } from "../../utils/assistant-mode.utils";
 import { AGENT_DICTATE_HOTKEY } from "../../utils/keyboard.utils";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   DialogTitleWithClose,
   useDialogTitleId,
@@ -69,9 +70,24 @@ export const AIAgentModeDialog = () => {
   const intl = useIntl();
   const open = useAppStore((state) => state.settings.agentModeDialogOpen);
   const titleId = useDialogTitleId();
+  const warningTitleId = useId();
+  const warningDescriptionId = useId();
   const assistantModeEnabled = useAppStore(getIsAssistantModeEnabled);
   const powerModeEnabled = useAppStore(getIsPowerModeEnabled);
+  const [powerModeWarningOpen, setPowerModeWarningOpen] = useState(false);
+  const warningOpenRef = useRef(false);
+  const closePowerWarning = () => {
+    warningOpenRef.current = false;
+    setPowerModeWarningOpen(false);
+  };
+  useEffect(() => {
+    if (!open) {
+      warningOpenRef.current = false;
+      setPowerModeWarningOpen(false);
+    }
+  }, [open]);
   const handleClose = () => {
+    closePowerWarning();
     produceAppState((draft) => {
       draft.settings.agentModeDialogOpen = false;
     });
@@ -83,10 +99,9 @@ export const AIAgentModeDialog = () => {
     });
   };
 
-  const [powerModeWarningOpen, setPowerModeWarningOpen] = useState(false);
-
   const handlePowerModeToggle = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.checked) {
+      warningOpenRef.current = true;
       setPowerModeWarningOpen(true);
     } else {
       produceAppState((draft) => {
@@ -96,21 +111,67 @@ export const AIAgentModeDialog = () => {
   };
 
   const handleConfirmPowerMode = () => {
+    // The enclosing settings dialog can close from outside this component.
+    // A stale confirmation event must not enable power mode after it closes.
+    if (
+      !warningOpenRef.current ||
+      !getAppState().settings.agentModeDialogOpen
+    ) {
+      closePowerWarning();
+      return;
+    }
+    closePowerWarning();
     produceAppState((draft) => {
       draft.local.powerModeEnabled = true;
     });
-    setPowerModeWarningOpen(false);
   };
 
   return (
     <>
       <Dialog
-        open={powerModeWarningOpen}
-        onClose={() => setPowerModeWarningOpen(false)}
+        open={open && powerModeWarningOpen}
+        onClose={closePowerWarning}
         maxWidth="xs"
         fullWidth
+        aria-labelledby={warningTitleId}
+        aria-describedby={warningDescriptionId}
+        slotProps={{
+          paper: {
+            sx: {
+              containerType: "inline-size",
+              "@container (max-width: 220px)": {
+                "& .MuiDialogContent-root": {
+                  flex: "0 0 auto",
+                  overflow: "visible",
+                  px: 1.5,
+                  overflowWrap: "anywhere",
+                },
+                "& .MuiDialogActions-root": {
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 1,
+                  px: 1.5,
+                  "& > :not(style) ~ :not(style)": { ml: 0 },
+                  "& .MuiButton-root": {
+                    minWidth: 0,
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  },
+                },
+              },
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+            },
+          },
+        }}
       >
-        <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <DialogTitle
+          id={warningTitleId}
+          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+        >
           <TriangleAlert
             size={20}
             strokeWidth={1.9}
@@ -118,7 +179,19 @@ export const AIAgentModeDialog = () => {
           />
           <FormattedMessage defaultMessage="Enable power mode?" />
         </DialogTitle>
-        <DialogContent>
+        <DialogContent
+          id={warningDescriptionId}
+          role="region"
+          aria-labelledby={warningTitleId}
+          tabIndex={0}
+          sx={{
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          }}
+        >
           <Typography
             variant="body2"
             sx={{
@@ -148,7 +221,7 @@ export const AIAgentModeDialog = () => {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPowerModeWarningOpen(false)}>
+          <Button onClick={closePowerWarning}>
             <FormattedMessage defaultMessage="Cancel" />
           </Button>
           <Button

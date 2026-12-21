@@ -64,7 +64,7 @@ const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
   }),
 });
 
-export const chromeMenuPaperSx: SxProps<Theme> = chromeMenuPaperStyles;
+export const chromeMenuPaperSx = chromeMenuPaperStyles;
 
 const chromeStyleSelectMenuPaperSx: SxProps<Theme> = (theme) => ({
   ...chromeMenuPaperStyles(theme),

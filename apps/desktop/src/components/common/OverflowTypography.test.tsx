@@ -33,6 +33,7 @@ it("makes clipped standalone text focusable without nesting a tab stop in a row"
         <ThemeProvider theme={theme}>
           <OverflowTypography>Long standalone text</OverflowTypography>
           <ListTile title="Long row text" onClick={() => undefined} />
+          <ListTile title="Long non-action row text" />
         </ThemeProvider>,
       );
     });
@@ -50,6 +51,10 @@ it("makes clipped standalone text focusable without nesting a tab stop in a row"
     const row = host.querySelector<HTMLElement>('[role="button"]')!;
     expect(standalone.textContent).toContain("Long standalone text");
     expect(row.querySelector('[tabindex="0"]')).toBeNull();
+    const nonActionRow = host.lastElementChild as HTMLElement;
+    expect(nonActionRow.querySelector('[tabindex="0"]')?.textContent).toContain(
+      "Long non-action row text",
+    );
     await act(async () => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),

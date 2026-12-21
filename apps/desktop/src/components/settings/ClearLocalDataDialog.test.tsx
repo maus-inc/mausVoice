@@ -32,6 +32,7 @@ import {
 } from "../../utils/local-storage.utils";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
+import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "../../utils/local-data-write-gate";
 import { ClearLocalDataDialog } from "./ClearLocalDataDialog";
 
 ensureUiHarness();
@@ -160,6 +161,107 @@ describe("ClearLocalDataDialog", () => {
     });
     expect(confirmButton()?.hasAttribute("disabled")).toBe(false);
   });
+
+  it("keeps the pending clear action focused and guards repeat activation", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data" ? pending : Promise.resolve(),
+    );
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    const confirm = confirmButton()!;
+    act(() => {
+      confirm.focus();
+      confirm.click();
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data"),
+      );
+      expect(document.activeElement).toBe(confirm);
+      expect(confirm.disabled).toBe(false);
+      expect(confirm.getAttribute("aria-disabled")).toBe("true");
+      expect(confirm.getAttribute("aria-busy")).toBe("true");
+      act(() => {
+        confirm.click();
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      });
+      expect(
+        mocks.invoke.mock.calls.filter(
+          ([command]) => command === "clear_local_data",
+        ),
+      ).toHaveLength(1);
+      expect(getAppState().settings.clearLocalDataDialogOpen).toBe(true);
+    } finally {
+      await act(async () => {
+        finish();
+        await pending;
+      });
+    }
+  });
+
+  it.each([
+    { focused: true, clipped: true },
+    { focused: false, clipped: true },
+    { focused: true, clipped: false },
+  ])(
+    "reveals the busy action only if focused and clipped ($focused, $clipped)",
+    async ({ focused, clipped }) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      mocks.invoke.mockImplementation((command: string) =>
+        command === "clear_local_data" ? pending : Promise.resolve(),
+      );
+      openDialog();
+      render();
+      typeConfirmation("clear");
+      const confirm = confirmButton()!;
+      const scroll = vi.fn();
+      Object.defineProperty(confirm, "scrollIntoView", {
+        configurable: true,
+        value: scroll,
+      });
+      vi.spyOn(confirm, "getBoundingClientRect").mockReturnValue({
+        top: clipped ? 5 : 15,
+        left: 10,
+        right: 30,
+        bottom: 30,
+      } as DOMRect);
+      vi.spyOn(
+        confirm.closest('[role="dialog"]')!,
+        "getBoundingClientRect",
+      ).mockReturnValue({
+        top: 10,
+        left: 0,
+        right: 100,
+        bottom: 100,
+      } as DOMRect);
+      act(() => {
+        if (focused) confirm.focus();
+        else document.querySelector<HTMLInputElement>("input")?.focus();
+        confirm.click();
+      });
+      try {
+        await vi.waitFor(() =>
+          expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data"),
+        );
+        expect(scroll).toHaveBeenCalledTimes(focused && clipped ? 1 : 0);
+      } finally {
+        await act(async () => {
+          finish();
+          await pending;
+        });
+      }
+    },
+  );
 
   it("wipes local data even when a subsystem stop fails and keeps recovery pending without exposing native error details", async () => {
     await startLiveRecording();
@@ -459,6 +561,143 @@ describe("ClearLocalDataDialog", () => {
           .scrollIntoView;
       }
     }
+  });
+
+  it("keeps recovery protected when a subsystem reports a gate error after the wipe", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "stop_key_listener"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => confirmButton()?.click());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data was cleared, but mausVoice could not confirm",
+      );
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(getAppState().settings.clearLocalDataDialogOpen).toBe(true);
+  });
+
+  it("keeps the browser latch when the native gate refuses a clear", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    });
+    await vi.waitFor(() => {
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBe("1");
+    });
+    // A rejected invocation cannot establish the outcome of other native work.
+    expect(reload).not.toHaveBeenCalled();
+    expect(document.querySelector("input")).not.toBeNull();
+    expect(getAppState().settings.clearLocalDataDialogOpen).toBe(true);
+  });
+
+  it("keeps a marker another clear wrote when the native gate refuses", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(new Error("Local data is already being cleared."))
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    window.localStorage.setItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY, "1");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data is already being cleared.",
+      );
+    });
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
+  });
+
+  it("reports a native string rejection without discarding its recovery instructions", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject("The native clear could not stop the running pill.")
+        : Promise.resolve(),
+    );
+    openDialog();
+    render();
+    typeConfirmation("clear");
+
+    await act(async () => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "The native clear could not stop the running pill.",
+      );
+    });
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
+  });
+
+  it("uses a useful fallback for an empty native rejection", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data" ? Promise.reject("  ") : Promise.resolve(),
+    );
+    openDialog();
+    render();
+    typeConfirmation("clear");
+
+    await act(async () => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Failed to clear local data.",
+      );
+    });
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(
+      window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+    ).toBe("1");
   });
 
   it("keeps the dialog open and reports the failure when the wipe fails", async () => {

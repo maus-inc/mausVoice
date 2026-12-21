@@ -83,6 +83,7 @@ type LocalUserPreferences = {
   pillLoadingIndicator?: Nullable<string>;
   hallucinationFilterEnabled?: boolean;
   fastStyleShortDictationsEnabled?: boolean;
+  localStyleProfiles?: Nullable<string>;
   reviewBeforeInsert?: Nullable<boolean>;
   // Contract: `null` (the persisted default) means "follow the tool registry's
   // per-tool enablement"; an empty list `[]` is an *explicit* deny-all the user
@@ -182,7 +183,7 @@ const normalizePostProcessingMode = (
   mode: Nullable<string>,
 ): Nullable<PostProcessingMode> => {
   if (!mode) return null;
-  if (mode === "api" || mode === "none") {
+  if (mode === "api" || mode === "none" || mode === "local") {
     return mode;
   }
   return "none";
@@ -210,6 +211,7 @@ const fromLocalAiPreferences = (preferences: LocalUserPreferences) => ({
   postProcessingApiKeyId: orNull(preferences.postProcessingApiKeyId),
   postProcessingOllamaUrl: orNull(preferences.postProcessingOllamaUrl),
   postProcessingOllamaModel: orNull(preferences.postProcessingOllamaModel),
+  localStyleProfiles: orNull(preferences.localStyleProfiles),
   activeToneId: orNull(preferences.activeToneId),
   gpuEnumerationEnabled: orFalse(preferences.gpuEnumerationEnabled),
   agentMode: normalizeAgentMode(preferences.agentMode),
@@ -317,6 +319,7 @@ const toLocalAiPreferences = (preferences: UserPreferences) => ({
   postProcessingApiKeyId: orNull(preferences.postProcessingApiKeyId),
   postProcessingOllamaUrl: orNull(preferences.postProcessingOllamaUrl),
   postProcessingOllamaModel: orNull(preferences.postProcessingOllamaModel),
+  localStyleProfiles: orNull(preferences.localStyleProfiles),
   activeToneId: orNull(preferences.activeToneId),
   gotStartedAt: orNull(preferences.gotStartedAt),
   gpuEnumerationEnabled: preferences.gpuEnumerationEnabled,

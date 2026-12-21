@@ -7,6 +7,7 @@ import {
   applyPreviewScenario,
   getActivePreviewScenario,
   invokePreviewCommand,
+  PREVIEW_RETENTION_WINDOW,
   PreviewOperationError,
   simulateDictation,
 } from "./runtime";
@@ -349,6 +350,67 @@ describe("browser preview transport", () => {
     ).resolves.toMatchObject(after);
   });
 
+  it("evicts the row SQLite would evict when two timestamps tie", async () => {
+    applyPreviewScenario("empty");
+    const tied = Date.UTC(2026, 0, 1, 12, 0, 0);
+
+    // Binary collation puts "A2" (0x41) before "a1" (0x61), while a locale-aware
+    // order puts "a1" first and would evict the other row. The row being saved
+    // is protected, so the pass that has to choose is triggered by a newer row.
+    for (const id of ["a1", "A2"]) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id,
+          transcript: "one",
+          timestamp: tied,
+          remoteStatus: null,
+        },
+      });
+    }
+    for (let i = 0; i < PREVIEW_RETENTION_WINDOW - 1; i += 1) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id: `filler-${String(i).padStart(2, "0")}`,
+          transcript: "one",
+          timestamp: tied + 1_000 + i,
+          remoteStatus: null,
+        },
+      });
+    }
+
+    const listed = await invokePreviewCommand<{ id: string }[]>(
+      "transcription_list",
+      { limit: PREVIEW_RETENTION_WINDOW * 2, offset: 0 },
+    );
+    const ids = listed.map((row) => row.id);
+    expect(ids).toContain("a1");
+    expect(ids).not.toContain("A2");
+    expect(ids).toHaveLength(PREVIEW_RETENTION_WINDOW);
+  });
+
+  it("lists tied timestamps in the order SQLite returns them", async () => {
+    applyPreviewScenario("empty");
+    const tied = Date.UTC(2026, 0, 1, 12, 0, 0);
+    for (const id of ["A2", "a1"]) {
+      await invokePreviewCommand("transcription_create", {
+        transcription: {
+          id,
+          transcript: "one",
+          timestamp: tied,
+          remoteStatus: null,
+        },
+      });
+    }
+
+    // Native order is `timestamp DESC, id DESC` under binary collation, so "a1"
+    // (0x61) comes before "A2" (0x41).
+    const listed = await invokePreviewCommand<{ id: string }[]>(
+      "transcription_list",
+      { limit: 20, offset: 0 },
+    );
+    expect(listed.map((row) => row.id)).toEqual(["a1", "A2"]);
+  });
+
   it("does not count malformed preview transcripts through object stringification", async () => {
     applyPreviewScenario("empty");
     const today = new Date();
@@ -668,6 +730,103 @@ describe("browser preview transport", () => {
       invokePreviewCommand("term_update", { term: updated, generation: fresh }),
     ).rejects.toThrow();
     expect(await invokePreviewCommand("term_list")).toEqual([]);
+  });
+
+  it("invalidates pre-restore dictionary generations in the preview", async () => {
+    const stale = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const term = {
+      id: "restore-stale-term",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "synthetic",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    const restoring = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await expect(invokePreviewCommand("clear_local_data")).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("backup_complete_restore"),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("backup_abort_restore"),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await restoring;
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await invokePreviewCommand("backup_complete_restore");
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(stale);
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: fresh }),
+    ).resolves.toEqual(term);
+  });
+
+  it("reopens preview writes after a cancelled restore without reviving the old generation", async () => {
+    const stale = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const restoring = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    await invokePreviewCommand("backup_cancel");
+    await expect(restoring).rejects.toThrow("cancelled");
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(stale);
+    const term = {
+      id: "restore-cancelled",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "synthetic",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: fresh }),
+    ).resolves.toEqual(term);
+  });
+
+  it("does not let a restore from a reset scenario reopen or seize a later restore gate", async () => {
+    const old = invokePreviewCommand("backup_restore").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await Promise.resolve();
+    applyPreviewScenario("empty");
+    const next = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    expect(await old).toBeInstanceOf(Error);
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await next;
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await invokePreviewCommand("backup_complete_restore");
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).resolves.toBeTypeOf("number");
   });
 
   it("persists supported dictionary mutations until the scenario is reset", async () => {

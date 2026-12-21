@@ -43,7 +43,7 @@ import { getAppState, produceAppState, setAppState } from "../../store";
 import { MicrophoneDialog } from "./MicrophoneDialog";
 
 ensureUiHarness();
-it("locks a pending preference write against duplicate saves and dismissal, then permits retry", async () => {
+it("keeps an unconfirmed warning across later edits and acknowledgements", async () => {
   let reject!: (error: Error) => void;
   mocks.save.mockReset().mockImplementationOnce(
     () =>
@@ -112,11 +112,17 @@ it("locks a pending preference write against duplicate saves and dismissal, then
     await act(async () => {
       reject(new Error("failed"));
     });
-    expect(content.scrollTop).toBe(78);
+    expect(content.scrollTop).toBe(0);
     bounds.mockRestore();
     expect(document.body.textContent).toContain(
-      "Failed to save microphone preference",
+      "The microphone preference could not be confirmed",
     );
+    const saveAlert = requireElement(
+      document.querySelector<HTMLElement>('[role="alert"]'),
+      "save error",
+    );
+    expect(saveAlert.closest(".MuiDialogActions-root")).not.toBeNull();
+    expect(saveAlert.tabIndex).toBe(0);
     expect(document.activeElement).toBe(saveButton);
     expect(saveButton.getAttribute("aria-disabled")).toBeNull();
     let resolve!: () => void;
@@ -143,12 +149,11 @@ it("locks a pending preference write against duplicate saves and dismissal, then
     expect(document.activeElement).toBe(button("Finish test"));
     movedBounds.mockRestore();
     expect(mocks.save).toHaveBeenCalledTimes(2);
-    // A successful save leaves the dialog's own content alone: the error is gone
-    // and the view has not moved. The confirmation is sonner's toast, which this
-    // tree does not mount -- and which is why nothing here can shift the scroll.
+    // Result feedback lives beside the action; it must not scroll the content
+    // while the user is working in the tester.
     expect(button("Save changes").getAttribute("aria-busy")).toBeNull();
-    expect(document.body.textContent).not.toContain(
-      "Failed to save microphone preference",
+    expect(document.body.textContent).toContain(
+      "The microphone preference could not be confirmed",
     );
     expect(content.scrollTop).toBe(10);
 
@@ -167,10 +172,41 @@ it("locks a pending preference write against duplicate saves and dismissal, then
     await act(async () => finish());
     expect(saveButton.disabled).toBe(true);
     expect(document.activeElement).toBe(button("Close"));
-    expect(document.querySelector('[role="status"]')?.textContent).toContain(
-      "Preference saved.",
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "The microphone preference could not be confirmed",
     );
     act(() => button("Select microphone").click());
+    expect(document.querySelector('[role="status"]')).toBeNull();
+
+    let failAfterMove!: (error: Error) => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, fail) => {
+          failAfterMove = fail;
+        }),
+    );
+    act(() => button("Save changes").click());
+    act(() => button("Finish test").focus());
+    content.scrollTop = 10;
+    await act(async () => failAfterMove(new Error("failed")));
+    expect(document.activeElement).toBe(button("Finish test"));
+    expect(content.scrollTop).toBe(10);
+    expect(
+      document
+        .querySelector('[role="alert"]')
+        ?.closest(".MuiDialogActions-root"),
+    ).not.toBeNull();
+    act(() => button("Close").click());
+    expect(getAppState().settings.microphoneDialogOpen).toBe(false);
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.microphoneDialogOpen = true;
+      }),
+    );
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "The microphone preference could not be confirmed",
+    );
     expect(document.querySelector('[role="status"]')).toBeNull();
   } finally {
     act(() => root.unmount());
@@ -237,7 +273,13 @@ it.each(["success", "failure"] as const)(
       expect(notify).toHaveBeenCalledOnce();
       const dialog = document.querySelector('[role="dialog"]')!;
       expect(dialog.querySelector('[role="status"]')).toBeNull();
-      expect(dialog.querySelector('[role="alert"]')).toBeNull();
+      if (result === "failure") {
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+          "The microphone preference could not be confirmed",
+        );
+      } else {
+        expect(dialog.querySelector('[role="alert"]')).toBeNull();
+      }
       expect(getAppState().settings.microphoneDialogOpen).toBe(true);
     } finally {
       act(() => root.unmount());

@@ -337,6 +337,37 @@ describe("ToneSelect off-state labels", () => {
     expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
   });
 
+  it("keeps a local-profile style selectable but out of the separate edit menu", () => {
+    setAppState((state) => ({
+      ...state,
+      toneById: {
+        ...state.toneById,
+        local: makeTone("local", "Local profile", {
+          localProfileId: "profile-one",
+        }),
+      },
+    }));
+    render(false);
+    openMenu();
+    expect(option("Local profile")).toContain("Local profile");
+    const localOption = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((item) => item.textContent?.startsWith("Local profile"))!;
+    act(() => localOption.click());
+    expect(mocks.onToneChange).toHaveBeenCalledWith("local");
+    const edit = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    )!;
+    act(() => edit.click());
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+      "Project update",
+    );
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain(
+      "Local profile",
+    );
+    expect(mocks.openEditor).not.toHaveBeenCalled();
+  });
+
   it("leaves every option unlabelled once post-processing is on", () => {
     render(false);
     openMenu();

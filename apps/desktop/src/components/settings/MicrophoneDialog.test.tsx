@@ -154,6 +154,20 @@ describe("MicrophoneDialog save feedback", () => {
     resetState();
   });
 
+  it("names its keyboard-scrollable settings content from the dialog title", async () => {
+    openDialog();
+    await renderDialog();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    const region = dialog.querySelector('[role="region"]')!;
+    expect(region).not.toBeNull();
+    expect(region.getAttribute("tabindex")).toBe("0");
+    const label = region.getAttribute("aria-labelledby");
+    expect(label).toBeTruthy();
+    expect(document.getElementById(label!)?.textContent).toContain(
+      "Microphone settings",
+    );
+  });
+
   it("announces a persisted success once inside the open dialog", async () => {
     let resolveSave!: () => void;
     const save = new Promise<void>((resolve) => {
@@ -241,14 +255,14 @@ describe("MicrophoneDialog save feedback", () => {
         document.body
           .querySelector('[role="dialog"]')
           ?.textContent?.includes(
-            "Failed to save microphone preference. Please try again.",
+            "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
           ),
       )
       .toBe(true);
 
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain(
-      "Failed to save microphone preference. Please try again.",
+      "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
     );
     // A failed save announces itself through the `role="alert"` the Alert
     // carries; there is no status region to be empty, and none to duplicate it.

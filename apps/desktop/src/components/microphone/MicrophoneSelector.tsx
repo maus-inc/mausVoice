@@ -14,10 +14,18 @@ import {
   Typography,
 } from "@mui/material";
 import { Nullable } from "@maus-inc/types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage } from "react-intl";
 import { commands } from "@maus-inc/desktop-native-apis";
 import { subscribeDeviceChange } from "../../utils/device-change.utils";
+import { revealAdjacentFeedback } from "../common/reveal-adjacent-feedback";
 
 const AUTO_OPTION_VALUE = "__microphone_auto__";
 
@@ -54,16 +62,38 @@ export type MicrophoneSelectorProps = {
   onDevicesKnown?: (devices: MicrophoneOption[]) => void;
 };
 
+function useRefreshErrorVisibility(error: "manual" | "background" | null) {
+  const refreshRef = useRef<HTMLButtonElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  // Reveal feedback only for an explicit refresh whose initiator is still
+  // focused. A device-change failure or a user who moved on must not scroll
+  // their workspace out from underneath them.
+  useLayoutEffect(() => {
+    if (
+      error === "manual" &&
+      refreshRef.current &&
+      errorRef.current &&
+      document.activeElement === refreshRef.current
+    ) {
+      revealAdjacentFeedback(refreshRef.current, errorRef.current);
+    }
+  }, [error]);
+
+  return { refreshRef, errorRef };
+}
+
 function useMicrophoneOptions(microphones: MicrophoneOption[] | undefined) {
   const [devices, setDevices] = useState<MicrophoneOption[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"manual" | "background" | null>(null);
   const requestGeneration = useRef(0);
+  const loadingRef = useRef(false);
 
-  const loadDevices = useCallback(async () => {
+  const loadDevices = useCallback(async (manual = false) => {
     const generation = ++requestGeneration.current;
+    loadingRef.current = true;
     setLoading(true);
-    setError(false);
+    setError(null);
     try {
       // The backend disambiguates names; labels are persisted preference keys.
       const result = await commands.listMicrophones();
@@ -80,9 +110,12 @@ function useMicrophoneOptions(microphones: MicrophoneOption[] | undefined) {
     } catch {
       if (generation !== requestGeneration.current) return;
       // Native errors may contain device names or local user paths.
-      setError(true);
+      setError(manual ? "manual" : "background");
     } finally {
-      if (generation === requestGeneration.current) setLoading(false);
+      if (generation === requestGeneration.current) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -90,8 +123,9 @@ function useMicrophoneOptions(microphones: MicrophoneOption[] | undefined) {
     let unsubscribe: (() => void) | undefined;
     if (microphones !== undefined) {
       setDevices(microphones);
+      loadingRef.current = false;
       setLoading(false);
-      setError(false);
+      setError(null);
     } else {
       void loadDevices();
       if (typeof navigator !== "undefined") {
@@ -103,11 +137,12 @@ function useMicrophoneOptions(microphones: MicrophoneOption[] | undefined) {
     return () => {
       // Invalidate native requests on unmount, mode changes and StrictMode replay.
       ++requestGeneration.current;
+      loadingRef.current = false;
       unsubscribe?.();
     };
   }, [loadDevices, microphones]);
 
-  return { devices, loading, error, loadDevices };
+  return { devices, loading, loadingRef, error, loadDevices };
 }
 
 export const MicrophoneSelector = ({
@@ -117,7 +152,7 @@ export const MicrophoneSelector = ({
   disabled = false,
   onDevicesKnown,
 }: MicrophoneSelectorProps) => {
-  const { devices, loading, error, loadDevices } =
+  const { devices, loading, loadingRef, error, loadDevices } =
     useMicrophoneOptions(microphones);
 
   // Reported from an effect rather than from inside `loadDevices`, so the owner
@@ -126,6 +161,8 @@ export const MicrophoneSelector = ({
   useEffect(() => {
     onDevicesKnown?.(devices);
   }, [devices, onDevicesKnown]);
+
+  const { refreshRef, errorRef } = useRefreshErrorVisibility(error);
 
   const selectValue = value ?? AUTO_OPTION_VALUE;
 
@@ -152,10 +189,10 @@ export const MicrophoneSelector = ({
   );
 
   const handleRefresh = useCallback(() => {
-    if (!loading && !disabled && microphones === undefined) {
-      void loadDevices();
+    if (!loadingRef.current && !disabled && microphones === undefined) {
+      void loadDevices(true);
     }
-  }, [loadDevices, loading, disabled, microphones]);
+  }, [loadDevices, loadingRef, disabled, microphones]);
 
   return (
     <Stack spacing={1.5}>
@@ -281,11 +318,18 @@ export const MicrophoneSelector = ({
         }}
       >
         <Button
+          ref={refreshRef}
           variant="text"
           onClick={handleRefresh}
           size="small"
-          disabled={disabled || loading || microphones !== undefined}
-          aria-busy={loading}
+          disabled={disabled || microphones !== undefined}
+          aria-disabled={loading || undefined}
+          aria-busy={loading || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+            },
+          }}
         >
           <FormattedMessage defaultMessage="Refresh devices" />
         </Button>
@@ -293,7 +337,7 @@ export const MicrophoneSelector = ({
       </Stack>
 
       {error && (
-        <Alert severity="error">
+        <Alert ref={errorRef} severity="error">
           <FormattedMessage defaultMessage="Unable to fetch microphones. Please try again." />
         </Alert>
       )}

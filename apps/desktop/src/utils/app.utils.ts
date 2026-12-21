@@ -32,6 +32,7 @@ export type ShowSnackbarOpts = {
   transitionDuration?: number;
   mode?: SnackbarMode;
   action?: SnackbarAction;
+  compactScrollable?: boolean;
 };
 
 export const setSnackbar = (
@@ -49,6 +50,7 @@ export const setSnackbar = (
     duration,
     transitionDuration: opts?.transitionDuration,
     action: opts?.action,
+    compactScrollable: opts?.compactScrollable,
   });
   // Bounded, because entries are only ever removed by this line: the emitter
   // reads the queue and never trims it. A long session raises hundreds of these

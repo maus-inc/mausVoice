@@ -98,6 +98,29 @@ describe("pending transcription delete", () => {
     expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
   });
 
+  it.each(["clear", "restore"] as const)(
+    "rejects scheduling during %s instead of reporting a delete",
+    async (operation) => {
+      vi.useFakeTimers();
+      const { beginLocalDataClear, beginLocalDataRestore } =
+        await import("./local-data-write-gate");
+      const { scheduleTranscriptionDelete, isTranscriptionPendingDelete } =
+        await import("./pending-transcription-delete");
+      const release = await (operation === "clear"
+        ? beginLocalDataClear()
+        : beginLocalDataRestore());
+      try {
+        expect(() => scheduleTranscriptionDelete(snapshot, 5000)).toThrow();
+        expect(isTranscriptionPendingDelete(snapshot.id)).toBe(false);
+        expect(deleteTranscription).not.toHaveBeenCalled();
+        expect(produceCalls).toHaveLength(0);
+      } finally {
+        window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+        release();
+      }
+    },
+  );
+
   it("does not restore a pending snapshot into memory after clear starts", async () => {
     vi.useFakeTimers();
     const { beginLocalDataClear } = await import("./local-data-write-gate");
@@ -228,5 +251,30 @@ describe("pending transcription delete", () => {
       "oldest",
     ]);
     vi.useRealTimers();
+  });
+
+  it("reports the ids a retention pass must not delete", async () => {
+    memory.set(
+      "mausvoice.pending-transcription-deletes",
+      JSON.stringify(["t1"]),
+    );
+    const { getPendingTranscriptionDeleteIds, scheduleTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    expect(getPendingTranscriptionDeleteIds()).toEqual(["t1"]);
+
+    scheduleTranscriptionDelete({ ...snapshot, id: "t2" } as never, 5000);
+    expect(getPendingTranscriptionDeleteIds().sort()).toEqual(["t1", "t2"]);
+    vi.useRealTimers();
+  });
+
+  it("bumps the deletion revision when retention removes rows", async () => {
+    const { getTranscriptionDeletionRevision, noteRetentionDeletions } =
+      await import("./pending-transcription-delete");
+    const before = getTranscriptionDeletionRevision();
+
+    noteRetentionDeletions();
+
+    expect(getTranscriptionDeletionRevision()).toBe(before + 1);
   });
 });

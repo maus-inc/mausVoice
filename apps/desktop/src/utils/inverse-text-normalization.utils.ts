@@ -21,12 +21,382 @@
  *   write ("zero point five percent"), and a scale word on its own in front of
  *   an attributive currency name is not a quantity ("the million dollar
  *   question"), so both keep the words the speaker used.
+ * - A spoken address is only joined when a frame word promises one ("go to
+ *   example dot com", "send it to mike at example dot org"), so "the dot com
+ *   bubble" keeps its words.
  *
  * Only English number words are handled. Every other input passes through
  * unchanged, which is what keeps the pass safe for the other dictation
  * languages the app supports.
  */
 import { stripTrailingCharacters } from "@maus-inc/utilities";
+const ATEXT_SOURCE = String.raw`\p{L}\p{N}\p{M}!#$%&'*+/=?^_` + "`" + `{|}~-`;
+
+/**
+ * The RFC 5322 `atext` set plus the dot, as a character-class source. A local
+ * part is a dot-atom: a run of these characters that does not start or end on a
+ * dot and holds no two dots in a row. The protected-span scanner and the
+ * spoken-form pass both read addresses, so both build their alphabet here
+ * rather than drifting apart on the next address that carries a sign.
+ */
+const EMAIL_LOCAL_CHARS_SOURCE = `.${ATEXT_SOURCE}`;
+
+export const EMAIL_LOCAL_CHAR = new RegExp(
+  `[${EMAIL_LOCAL_CHARS_SOURCE}]`,
+  "u",
+);
+
+/** A local part opens on any `atext` character; a leading dot stays outside. */
+export const EMAIL_LOCAL_START_CHAR = new RegExp(`[${ATEXT_SOURCE}]`, "u");
+
+const SPOKEN_TLD_SOURCE = "com|org|net|io|ai|co|dev|app";
+
+// Grammar rather than content. In front of "dot" these words make a phrase
+// ("the dot com bubble"), not a domain, and as the local part of a spoken
+// address they are what "at" already said ("look at example.com"), so both
+// address rules refuse them.
+const SPOKEN_ADDRESS_STOPWORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "our",
+  "their",
+  "its",
+  "his",
+  "her",
+  "him",
+  "them",
+  "me",
+  "it",
+  "us",
+  "you",
+  "i",
+  "we",
+  "they",
+  "he",
+  "she",
+  "there",
+  "here",
+  "now",
+  "then",
+  "look",
+  "back",
+  "no",
+  "not",
+  "each",
+  "every",
+  "one",
+  "all",
+  "some",
+  "any",
+]);
+
+// A spoken domain is "<host> dot <tld>". The host is what keeps the space in
+// "example dot com" from becoming "example .com", and it has to be introduced
+// the way an address is: "to", "at", "is", a preposition, or one of the words
+// that name a site. Without that, the host is whatever noun sat in front of
+// "dot" -- the earlier rule that joined the pair on its own wrote
+// "The.com bubble" and "in the.com folder", and matching any two words wrote
+// "we use.com". "dot" is as common as "at", so the frame is the evidence that
+// separates an address from a phrase, exactly as it does for the email rule. A
+// dictation that is only a domain ("example dot com" on its own) therefore keeps
+// its words, which is the price of never inventing one.
+const SPOKEN_DOMAIN_FRAME_SOURCE = "to|is|at|on|from|via|visit|called|named";
+const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
+  SPOKEN_DOMAIN_FRAME_SOURCE.split("|"),
+);
+// The left boundary is a lookbehind rather than \b, because \b is defined on
+// ASCII word characters: before "ecole" with an accent it finds no boundary and
+// the match starts at the first ASCII letter, inside the label.
+// A hyphen is part of the host, so it is part of the left boundary too. Left
+// out, every label in "a-a-a-a" opened a start whose host ran to the end of the
+// text before the " dot " it wanted failed, which is quadratic.
+// The right edge rejects a character that can continue the label. `\b` accepted
+// one before a hyphen, so "example dot com-archive" joined as a domain although
+// "com-archive" is not a top-level domain. A sentence period still ends the match.
+const SPOKEN_DOMAIN_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}-])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})(?![\p{L}\p{N}\p{M}-])`,
+  "giu",
+);
+
+// A spoken email address: "<local part> at <domain>.<tld>". "at" is one of the
+// commonest words in English, so the local part must be introduced by a frame
+// that promises an address ("to", "is", "contact"...) and must not itself be a
+// function word, otherwise "look at example.com" would lose its verb.
+const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
+const SPOKEN_EMAIL_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}\p{M}._%+-]{2,})\s+at\s+([\p{L}\p{N}\p{M}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
+  "giu",
+);
+/**
+ * The frames that promise an address on their own. "is" needs its noun: "the
+ * event is happening at example.com" has the shape of an address and is not
+ * one, so "is" only counts when the word before it names what the address is.
+ */
+const ADDRESS_FRAMES_WITHOUT_NOUN: ReadonlySet<string> = new Set([
+  "to",
+  "contact",
+  "reach",
+]);
+/**
+ * "to" is the commonest preposition in English, so on its own it promises
+ * nothing: "we plan to meet at example.com" has the shape of an address and is
+ * not one. It only introduces an address after a verb that delivers something.
+ */
+const DELIVERY_VERBS: ReadonlySet<string> = new Set([
+  "send",
+  "sent",
+  "mail",
+  "mailed",
+  "email",
+  "emailed",
+  "forward",
+  "forwarded",
+  "reply",
+  "respond",
+  "write",
+  "cc",
+  "bcc",
+  "copy",
+  "share",
+  "give",
+  "hand",
+  "pass",
+  "drop",
+  "ping",
+  "message",
+]);
+
+/**
+ * A clause ends at a sentence break or a coordinator, so a verb in an earlier
+ * clause ("we sent the report and plan to meet at example.com") does not turn
+ * the later address-shaped phrase into an address.
+ */
+const CLAUSE_BREAK_RE =
+  /[.!?…。！？]\s|[,;]\s|\b(?:and|but|so|then|because|while|when|if)\s/giu;
+
+/** The words of the clause that contains `offset`, before that offset. */
+const wordsBeforeOffset = (whole: string, offset: number): string[] => {
+  const head = whole.slice(0, offset);
+  let cut = 0;
+  for (const match of head.matchAll(CLAUSE_BREAK_RE)) {
+    cut = (match.index ?? 0) + match[0].length;
+  }
+  return head
+    .slice(cut)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+};
+/** Words that can sit between a delivery verb and the recipient it introduces. */
+const RECIPIENT_WORDS: ReadonlySet<string> = new Set([
+  "it",
+  "them",
+  "him",
+  "her",
+  "me",
+  "us",
+  "you",
+  "this",
+  "that",
+  "these",
+  "those",
+]);
+
+/**
+ * Verbs that follow "to" as an infinitive. "send the team to work at
+ * example dot com" has an address shape and is a plan, not a recipient, so the
+ * local part is checked against them before "to" introduces anything.
+ */
+const INFINITIVE_VERBS: ReadonlySet<string> = new Set([
+  "work",
+  "meet",
+  "arrive",
+  "start",
+  "finish",
+  "look",
+  "talk",
+  "stay",
+  "eat",
+  "go",
+  "come",
+  "see",
+  "call",
+  "join",
+  "visit",
+  "check",
+  "find",
+  "leave",
+  "take",
+  "make",
+  "keep",
+  "sit",
+  "stand",
+  "wait",
+  "play",
+  "read",
+  "run",
+  "walk",
+  "drive",
+  "fly",
+  "travel",
+  "sleep",
+  "shop",
+  "study",
+  "learn",
+  "teach",
+  "pay",
+  "book",
+  "order",
+]);
+
+/** Determiners that turn the word before them into a noun phrase. */
+const DETERMINERS: ReadonlySet<string> = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "his",
+  "her",
+  "its",
+  "our",
+  "their",
+  "some",
+  "any",
+  "each",
+  "every",
+  "no",
+  "another",
+]);
+
+/** How far the determiner that opens a noun phrase may sit from its head. */
+const DETERMINER_WINDOW = 3;
+
+/** A word that ends the noun phrase a determiner opened, so the scan stops. */
+const PHRASE_BREAKERS: ReadonlySet<string> = new Set([
+  "to",
+  "at",
+  "on",
+  "in",
+  "for",
+  "from",
+  "with",
+  "by",
+  "into",
+  "onto",
+  "of",
+  "about",
+  "over",
+  "under",
+  "after",
+  "before",
+  "near",
+  "and",
+  "but",
+  "or",
+]);
+
+/**
+ * Whether the words before the frame introduce the recipient rather than an
+ * infinitive verb. "the email says to meet at example.com" has the shape of an
+ * address, and "says" is a verb, so only a delivery verb, a pronoun object or a
+ * noun phrase after a determiner can introduce one. The determiner is read from
+ * a short window, because modifiers sit between it and the noun: "send the final
+ * report to mike at example dot com" delivers the report, not a "final".
+ */
+const introducesRecipient = (words: readonly string[]): boolean => {
+  const last = words.at(-1);
+  if (!last) return false;
+  if (DELIVERY_VERBS.has(last) || RECIPIENT_WORDS.has(last)) return true;
+  const from = Math.max(0, words.length - DETERMINER_WINDOW - 1);
+  for (let index = words.length - 2; index >= from; index -= 1) {
+    const word = words[index] ?? "";
+    if (DETERMINERS.has(word)) return true;
+    if (PHRASE_BREAKERS.has(word)) return false;
+  }
+  return false;
+};
+
+const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
+  "address",
+  "email",
+  "mail",
+]);
+
+/**
+ * The last word that ends before `offset`, requiring whitespace between it and
+ * the offset. Replaces `/(\S+)\s+$/`, whose greedy capture backtracks
+ * super-linearly on a long run of spaces.
+ */
+const wordBeforeOffset = (whole: string, offset: number): string => {
+  const head = whole.slice(0, offset);
+  let end = head.length;
+  while (end > 0 && /\s/.test(head.charAt(end - 1))) end -= 1;
+  if (end === head.length) return "";
+  let start = end;
+  while (start > 0 && !/\s/.test(head.charAt(start - 1))) start -= 1;
+  return head.slice(start, end);
+};
+
+const joinSpokenDomains = (text: string): string =>
+  text.replace(
+    SPOKEN_DOMAIN_RE,
+    (
+      match,
+      host: string,
+      tld: string,
+      offset: number,
+      whole: string,
+    ): string => {
+      if (SPOKEN_ADDRESS_STOPWORDS.has(host.toLowerCase())) return match;
+      const frame = wordBeforeOffset(whole, offset)
+        .toLowerCase()
+        .replace(/[^a-z]/g, "");
+      return SPOKEN_DOMAIN_FRAMES.has(frame) ? `${host}.${tld}` : match;
+    },
+  );
+
+const joinSpokenEmails = (text: string): string =>
+  text.replace(
+    SPOKEN_EMAIL_RE,
+    (
+      match,
+      frame: string,
+      localPart: string,
+      domain: string,
+      offset: number,
+      whole: string,
+    ) => {
+      if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
+      const frameWord = frame.toLowerCase();
+      if (frameWord === "to") {
+        if (INFINITIVE_VERBS.has(localPart.toLowerCase())) return match;
+        const before = wordsBeforeOffset(whole, offset);
+        const delivered = before.some((word) => DELIVERY_VERBS.has(word));
+        if (!delivered || !introducesRecipient(before)) return match;
+      }
+      if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frameWord)) {
+        const noun = wordBeforeOffset(whole, offset).toLowerCase();
+        if (!ADDRESS_NOUNS.has(noun)) return match;
+      }
+      return `${frame} ${localPart}@${domain}`;
+    },
+  );
+
+/** Spoken domains and addresses, joined into the written form. */
+const joinSpokenAddresses = (text: string): string =>
+  joinSpokenEmails(joinSpokenDomains(text));
 
 const SMALL_NUMBERS: Readonly<Record<string, number>> = {
   zero: 0,
@@ -140,6 +510,15 @@ const CURRENCY_SYMBOLS: Readonly<Record<string, string>> = {
   pounds: "£",
 };
 
+/**
+ * A plain-object lookup answers for inherited names too, and a spoken word is
+ * untrusted: `twenty constructor` would otherwise read as a currency and write
+ * the `Object` constructor into the text. Every currency read goes through this
+ * own-key test.
+ */
+const currencySymbolForWord = (word: string): string | undefined =>
+  Object.hasOwn(CURRENCY_SYMBOLS, word) ? CURRENCY_SYMBOLS[word] : undefined;
+
 const NUMBER_WORDS: ReadonlySet<string> = new Set([
   ...Object.keys(SMALL_NUMBERS),
   ...Object.keys(TENS),
@@ -202,6 +581,64 @@ const isNumberToken = (word: string): boolean => {
 
 /** "and" joins a scale to its remainder, and is never a run on its own. */
 const isJoiningToken = (word: string): boolean => word.toLowerCase() === "and";
+
+/** A whitespace or non-whitespace segment with its offset in the text. */
+type OffsetSegment = Segment & { start: number };
+
+const offsetSegments = (text: string): OffsetSegment[] =>
+  [...text.matchAll(/\S+|\s+/g)].map((match) => ({
+    text: match[0],
+    isSpace: /^\s+$/.test(match[0]),
+    start: match.index ?? 0,
+  }));
+
+/**
+ * Ranges of adjacent spoken number words, which the cardinal rules read as one
+ * number. A chunk boundary inside a run splits it: "twenty" becomes "20" in one
+ * chunk and "three" stays a word in the next, and no later pass can join them
+ * because a number already written is not read again.
+ *
+ * The run is read with `collectNumberRun`, the same reader the cardinal rules
+ * use, so a separator the parser accepts is a separator the chunker protects.
+ * Read with a plain number-word test instead, "one hundred, twenty items" ended
+ * its run at "hundred," and a cut there wrote "100, 20 items".
+ */
+export const spokenNumberRuns = (
+  text: string,
+): Array<{ start: number; end: number }> => {
+  const segments = offsetSegments(text);
+  const runs: Array<{ start: number; end: number }> = [];
+  let index = 0;
+  while (index < segments.length) {
+    if (segments[index].isSpace) {
+      index += 1;
+      continue;
+    }
+    const run = collectNumberRun(segments, index);
+    if (run.words.length === 0) {
+      index += 1;
+      continue;
+    }
+    const first = segments[index];
+    const last = segments[run.lastTokenIndex];
+    let end = last.start + numberTokenText(last.text).length;
+    let next = run.lastTokenIndex + 1;
+    // A currency name right after the run is part of the amount. The rule writes
+    // "twenty dollars" as "$20", and a cut between the two words leaves the
+    // number written and the unit as a word, which no later pass rejoins.
+    if (next + 1 < segments.length && segments[next].isSpace) {
+      const unit = segments[next + 1];
+      const word = numberTokenText(unit.text).toLowerCase();
+      if (currencySymbolForWord(word) !== undefined) {
+        end = unit.start + numberTokenText(unit.text).length;
+        next += 2;
+      }
+    }
+    runs.push({ start: first.start, end });
+    index = next;
+  }
+  return runs;
+};
 
 const formatCardinal = (value: number): string =>
   value.toString().replace(/\d+/g, (run) => {
@@ -781,7 +1218,7 @@ const currencySymbolFor = (
 ): string | undefined =>
   isWeightPound(segments, nextIndex, runStart, lowered)
     ? undefined
-    : CURRENCY_SYMBOLS[lowered];
+    : currencySymbolForWord(lowered);
 
 /** "per cent" and "per cents", where the space and the second word are the unit. */
 const readPerCentUnit = (
@@ -966,13 +1403,362 @@ const applyCardinalRules = (text: string): string => {
  * forms the API styles write. Text with none of those shapes is returned
  * unchanged, character for character.
  */
+/**
+ * A joined address, or an email, as it reads after the address pass. The last
+ * label is letters only, so a decimal such as `3.5` is not mistaken for a host
+ * and keeps its number rules. The label alphabet matches the one the address
+ * pass accepts, combining marks included, and the boundaries are lookarounds
+ * for the same reason `SPOKEN_DOMAIN_RE` uses them: `\b` is ASCII-only and
+ * would start the match inside an accented label.
+ */
+const EMAIL_LOCAL = `[${EMAIL_LOCAL_CHARS_SOURCE}]`;
+const EMAIL_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}\p{M}${EMAIL_LOCAL_CHARS_SOURCE}])${EMAIL_LOCAL}+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])`,
+  "gu",
+);
+const HOST_RE =
+  /(?<![\p{L}\p{N}\p{M}.-])[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*\.[\p{L}\p{M}]{2,}(?![\p{L}\p{N}\p{M}])/gu;
+
+/** A protocol or `www` URL, including the path that follows the host. */
+const URL_RE = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"']+/giu;
+
+/**
+ * Every address as a range, left to right. An email and its own domain both
+ * match, so the longest range at a given start wins and a range that starts
+ * inside the accepted one is dropped.
+ */
+const addressRanges = (text: string): { start: number; end: number }[] => {
+  const candidates = [URL_RE, EMAIL_RE, HOST_RE].flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match) => {
+      const start = match.index ?? 0;
+      return { start, end: start + match[0].length };
+    }),
+  );
+  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const range of candidates) {
+    if (range.start < cursor) continue;
+    kept.push(range);
+    cursor = range.end;
+  }
+  return kept;
+};
+
+/**
+ * Applies `rewrite` to the prose only. A host or an email is not a number, a
+ * time or a date, and "oneam dot com" became "1 AM.com" when the later passes
+ * read the address it had just built.
+ */
+const rewriteOutsideAddresses = (
+  text: string,
+  rewrite: (part: string) => string,
+): string => {
+  let out = "";
+  let cursor = 0;
+  for (const range of addressRanges(text)) {
+    out += rewrite(text.slice(cursor, range.start));
+    out += text.slice(range.start, range.end);
+    cursor = range.end;
+  }
+  return out + rewrite(text.slice(cursor));
+};
+
+/**
+ * The words that join a spoken URL path or a spoken technical identifier. Each
+ * is an ordinary English word, so the pass that reads them only runs where the
+ * text already looks technical: after a protocol or `www`, or next to a cue
+ * word such as "file", "variable" or "endpoint".
+ */
+const SPOKEN_JOIN_MARKER: Readonly<Record<string, string>> = {
+  dot: ".",
+  slash: "/",
+  dash: "-",
+  hyphen: "-",
+  underscore: "_",
+  colon: ":",
+};
+
+/** Extensions that make a spoken "dot <word>" a file name. */
+const SPOKEN_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json",
+  "js",
+  "ts",
+  "tsx",
+  "jsx",
+  "md",
+  "txt",
+  "yml",
+  "yaml",
+  "csv",
+  "html",
+  "css",
+  "py",
+  "rs",
+  "sh",
+  "toml",
+  "lock",
+  "env",
+  "sql",
+  "xml",
+  "pdf",
+  "png",
+  "jpg",
+  "jpeg",
+  "svg",
+  "gif",
+  "zip",
+  "gz",
+  "log",
+  "ini",
+  "conf",
+  "cfg",
+  "go",
+  "java",
+  "rb",
+  "php",
+  "cpp",
+  "hpp",
+]);
+
+const SPOKEN_FILE_EXTENSION_ALTERNATION = [...SPOKEN_FILE_EXTENSIONS]
+  .sort((left, right) => right.length - left.length)
+  .join("|");
+
+/** Words that promise a technical identifier rather than an ordinary phrase. */
+const SPOKEN_IDENTIFIER_CUES: ReadonlySet<string> = new Set([
+  "variable",
+  "function",
+  "field",
+  "column",
+  "key",
+  "flag",
+  "option",
+  "parameter",
+  "argument",
+  "identifier",
+  "id",
+  "name",
+  "file",
+  "filename",
+  "path",
+  "route",
+  "endpoint",
+  "class",
+  "method",
+  "command",
+  "branch",
+  "tag",
+  "header",
+  "env",
+  "config",
+  "property",
+  "attribute",
+  "table",
+  "schema",
+  "called",
+  "named",
+]);
+
+const SPOKEN_PROTOCOL_RE =
+  /\b((?:h\s{0,4}t\s{0,4}t\s{0,4}p\s{0,4}s?|https?|ftp))\s{1,4}colon\s{1,4}slash\s{1,4}slash\b/giu;
+const SPOKEN_WWW_RE = /\bw\s{0,4}w\s{0,4}w\s{1,4}dot\b/giu;
+const SPOKEN_JOIN_SEPARATOR_RE =
+  /\s{1,4}(dot|slash|dash|hyphen|underscore|colon)\s{1,4}/iu;
+const SPOKEN_JOIN_TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}._~%+-]*/u;
+const SPOKEN_SLASH_RE = /\s{1,4}slash\s{1,4}/iu;
+
+const startsAtCursor = (
+  match: RegExpExecArray | null,
+): match is RegExpExecArray => match?.index === 0;
+
+const joinSpokenProtocols = (text: string): string =>
+  text.replace(
+    SPOKEN_PROTOCOL_RE,
+    (_match, protocol: string) =>
+      `${protocol.replace(/\s+/gu, "").toLowerCase()}://`,
+  );
+
+const joinSpokenWww = (text: string): string =>
+  text.replace(SPOKEN_WWW_RE, "www.");
+
+/**
+ * Join the spoken separators that continue a URL or identifier. Returns the
+ * joined suffix and the offset after it, so the caller copies the original
+ * text and never rebuilds the part it did not touch.
+ */
+const consumeSpokenJoin = (
+  text: string,
+  start: number,
+  allowed: ReadonlySet<string>,
+): { joined: string; end: number } => {
+  let scan = start;
+  while (scan < text.length && /\s/u.test(text.charAt(scan))) scan += 1;
+  const first = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(scan));
+  if (!startsAtCursor(first)) return { joined: "", end: start };
+  let joined = first[0];
+  scan += first[0].length;
+  for (;;) {
+    const rest = text.slice(scan);
+    const separator = SPOKEN_JOIN_SEPARATOR_RE.exec(rest);
+    if (!startsAtCursor(separator)) break;
+    const marker = separator[1].toLowerCase();
+    if (!allowed.has(marker)) break;
+    const afterSeparator = scan + separator[0].length;
+    const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSeparator));
+    if (!startsAtCursor(token)) break;
+    joined += `${SPOKEN_JOIN_MARKER[marker] ?? ""}${token[0]}`;
+    scan = afterSeparator + token[0].length;
+  }
+  return { joined, end: scan };
+};
+
+const URL_PATH_SEPARATORS: ReadonlySet<string> = new Set([
+  "dot",
+  "slash",
+  "dash",
+  "hyphen",
+  "underscore",
+  "colon",
+]);
+/** Join the spoken path after a protocol or `www`. */
+const joinSpokenUrlPaths = (text: string): string => {
+  let out = "";
+  let cursor = 0;
+  for (const start of text.matchAll(/:\/\/|www\./giu)) {
+    const at = (start.index ?? 0) + start[0].length;
+    if (at < cursor) continue;
+    const { joined, end } = consumeSpokenJoin(text, at, URL_PATH_SEPARATORS);
+    if (!joined) continue;
+    out += text.slice(cursor, at) + joined;
+    cursor = end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+};
+
+/** Join the spoken `slash` segments that follow `start`, or null when none. */
+const joinSpokenPathTail = (
+  text: string,
+  start: number,
+): { joined: string; end: number } | null => {
+  let scan = start;
+  let joined = "";
+  for (;;) {
+    const slash = SPOKEN_SLASH_RE.exec(text.slice(scan));
+    if (!startsAtCursor(slash)) break;
+    const afterSlash = scan + slash[0].length;
+    const token = SPOKEN_JOIN_TOKEN_RE.exec(text.slice(afterSlash));
+    if (!startsAtCursor(token)) break;
+    joined += `/${token[0]}`;
+    scan = afterSlash + token[0].length;
+  }
+  return joined ? { joined, end: scan } : null;
+};
+
+/** Join a spoken `slash` path after a host that is already written. */
+const joinSpokenPathAfterHost = (text: string): string => {
+  let out = "";
+  let cursor = 0;
+  for (const host of text.matchAll(HOST_RE)) {
+    const end = (host.index ?? 0) + host[0].length;
+    if (end < cursor) continue;
+    const tail = joinSpokenPathTail(text, end);
+    if (tail === null) continue;
+    out += text.slice(cursor, end) + tail.joined;
+    cursor = tail.end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+};
+
+const SPOKEN_FILE_RE = new RegExp(
+  String.raw`\b([\p{L}\p{N}_-]+)\s+dot\s+(${SPOKEN_FILE_EXTENSION_ALTERNATION})\b`,
+  "giu",
+);
+
+const joinSpokenFileNames = (text: string): string =>
+  text.replace(SPOKEN_FILE_RE, (match, name: string, extension: string) =>
+    SPOKEN_ADDRESS_STOPWORDS.has(name.toLowerCase())
+      ? match
+      : `${name}.${extension}`,
+  );
+
+const SPOKEN_SNAKE_PAIR_RE =
+  /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+underscore\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
+const SPOKEN_KEBAB_PAIR_RE =
+  /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\s+(?:dash|hyphen)\s+[\p{L}\p{N}]+(?![\p{L}\p{N}])/giu;
+const splitPair = (match: string): string[] => {
+  const parts = match.split(/\s+/u);
+  return parts.length === 3 ? [parts[0], parts[2]] : parts;
+};
+
+const joinSpokenPairs = (
+  text: string,
+  pattern: RegExp,
+  joiner: string,
+  shouldJoin: (
+    offset: number,
+    parts: readonly string[],
+    whole: string,
+  ) => boolean,
+): string => {
+  let current = text;
+  for (let pass = 0; pass < 16; pass += 1) {
+    let changed = false;
+    current = current.replace(
+      pattern,
+      (match: string, offset: number, whole: string) => {
+        const parts = splitPair(match);
+        if (!shouldJoin(offset, parts, whole)) return match;
+        changed = true;
+        return parts.join(joiner);
+      },
+    );
+    if (!changed) break;
+  }
+  return current;
+};
+
+const joinSpokenSnake = (text: string): string =>
+  joinSpokenPairs(
+    text,
+    SPOKEN_SNAKE_PAIR_RE,
+    "_",
+    (_offset, parts) =>
+      !parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase())),
+  );
+
+const joinSpokenKebab = (text: string): string =>
+  joinSpokenPairs(text, SPOKEN_KEBAB_PAIR_RE, "-", (offset, parts, whole) => {
+    if (
+      parts.some((part) => SPOKEN_ADDRESS_STOPWORDS.has(part.toLowerCase()))
+    ) {
+      return false;
+    }
+    return wordsBeforeOffset(whole, offset).some((word) =>
+      SPOKEN_IDENTIFIER_CUES.has(word),
+    );
+  });
+
 export const normalizeSpokenForms = (text: string): string => {
   if (!text || !/[a-z]/i.test(text)) return text;
   try {
-    let out = applyTimeRules(text);
-    out = applyDateRules(out);
-    out = applyCardinalRules(out);
-    return out;
+    // Protocols and `www` go first, because the path after them is joined
+    // before the domain rule sees a bare host. Addresses then go before the
+    // number rules, because "dot" and "at" are ordinary words, and a number
+    // word beside them ("three dot com") must be read as an address before the
+    // cardinal rules could claim it.
+    const withProtocols = joinSpokenWww(joinSpokenProtocols(text));
+    const withPaths = joinSpokenUrlPaths(withProtocols);
+    const withHostPaths = joinSpokenPathAfterHost(
+      joinSpokenAddresses(withPaths),
+    );
+    const withFiles = joinSpokenFileNames(withHostPaths);
+    const withIdentifiers = joinSpokenKebab(joinSpokenSnake(withFiles));
+    return rewriteOutsideAddresses(withIdentifiers, (part) => {
+      let styled = applyTimeRules(part);
+      styled = applyDateRules(styled);
+      return applyCardinalRules(styled);
+    });
   } catch {
     // A rewrite that fails must never cost the speaker their text.
     return text;

@@ -1701,10 +1701,30 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // `native/`, so setup has to carry them and point the two env vars at them,
     // or a transcription build fails on the download instead of using the payload.
     const script = read("setup-toolchain.sh");
-    assert.match(
-      script,
-      /git archive FETCH_HEAD rust system native/,
-      "the payload fetch omits native/, so the archives are never present",
+    // The pathspec moved onto its own line when the fetch started going through a
+    // bare repository under /tmp, so the assertion reads the archive call rather
+    // than one exact line. It still has to name every group the setup consumes.
+    const archive =
+      /git -C \/tmp\/vend-repo archive FETCH_HEAD[\s\\]+([\w\s-]+)/.exec(
+        script,
+      );
+    assert.ok(
+      archive,
+      "the payload fetch no longer archives from the bare repo",
+    );
+    assert.deepEqual(
+      archive[1].split(/\s+/).filter(Boolean).sort(),
+      [
+        "drivers",
+        "models",
+        "native",
+        "node",
+        "runtime-libs",
+        "rust",
+        "system",
+        "ui",
+      ],
+      "the payload fetch must name every group the setup consumes and nothing else",
     );
     assert.match(
       script,

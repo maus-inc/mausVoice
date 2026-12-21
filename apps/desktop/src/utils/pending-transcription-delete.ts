@@ -8,6 +8,7 @@ import {
   isLocalDataClearRequested,
   isMainLocalDataWindow,
   withLocalDataWriteSync,
+  withRequiredLocalDataWriteSync,
 } from "./local-data-write-gate";
 import { getLocalStorage } from "./local-storage.utils";
 import { unmarkTranscriptionSessionOnly } from "./session-only-transcriptions";
@@ -58,6 +59,30 @@ export const getTranscriptionDeletionRevision = (): number => {
 export const isTranscriptionPendingDelete = (id: string): boolean => {
   hydrateQueuedIds();
   return queuedIds.has(id);
+};
+
+/**
+ * The ids a retention pass must not delete.
+ *
+ * A scheduled delete is undoable until its timer fires, and undo restores the
+ * row. If the retention window removed that row first, the undo would restore a
+ * record the next refresh drops, so the pass is told to leave these ids alone.
+ */
+export const getPendingTranscriptionDeleteIds = (): string[] => {
+  hydrateQueuedIds();
+  return [...queuedIds];
+};
+
+/**
+ * Record that rows left History for a reason other than a scheduled delete, so
+ * an in-flight list load cannot put them back.
+ *
+ * `refreshVisibleTranscriptions` captures this revision before it reads and
+ * retries when it changed, which is how a committed delete already stops a
+ * stale list from resurrecting a row. Retention evictions are deletes too.
+ */
+export const noteRetentionDeletions = (): void => {
+  deletionRevision += 1;
 };
 
 const writeQueuedIds = (lease?: LocalDataWriteLease): void => {
@@ -170,7 +195,9 @@ export const scheduleTranscriptionDelete = (
   snapshot: Transcription,
   delayMs: number,
 ): void => {
-  withLocalDataWriteSync((lease) => {
+  // The caller announces an undo window only after scheduling succeeds.
+  // A blocked write must throw rather than silently produce false success.
+  withRequiredLocalDataWriteSync((lease) => {
     const existing = pendingById.get(snapshot.id);
     if (existing) clearTimeout(existing.timer);
 
@@ -197,6 +224,25 @@ export const undoTranscriptionDelete = (id: string): boolean =>
     restoreInStore(pending.snapshot, lease);
     return true;
   }) ?? false;
+
+/**
+ * Drop a pending delete whose row retention evicted while its undo window was
+ * open. The snapshot no longer describes a stored row, so restoring it would
+ * put a record in History that the next refresh removes, and the queued id
+ * would ask the database to delete nothing.
+ */
+export const forgetPendingTranscriptionDelete = (
+  id: string,
+  lease?: LocalDataWriteLease,
+): void => {
+  const pending = pendingById.get(id);
+  if (pending) clearTimeout(pending.timer);
+  pendingById.delete(id);
+  const wasQueued = queuedIds.delete(id);
+  if (!pending && !wasQueued) return;
+  deletionRevision += 1;
+  writeQueuedIds(lease);
+};
 
 export const flushPendingTranscriptionDeletes = (): void => {
   if (!hasResumed || !isMainLocalDataWindow()) return;

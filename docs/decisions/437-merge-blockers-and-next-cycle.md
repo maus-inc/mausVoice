@@ -304,3 +304,865 @@ The local branch includes base `d07e71d` (merge `3b4408f`), including the silver
 At local code head `db8f069`, a forced serial Turbo run under Node 24 passed 22/22 uncached tasks; desktop reported 508 files and 5,898 tests passed, with two files and 54 tests skipped. This does not run the standalone settlement model, establish native/SQLCipher/IPC behavior, refresh hosted checks or reviews, or complete the individual overlay audit. The model was tested separately as described in the [proposal](437-durable-write-reconciliation-proposal.md), including clear-ordering counterexamples and an unguarded-settle hole.
 
 The transcript UI now keeps an ID-only unconfirmed guard across close/reopen for the lifetime of the mounted editor, and reports a pending result globally after unmount. This intentionally trades availability for caution in that one editor; it does not survive unmount or restart, recover a closed draft, stop retranscription or other writers, or establish the outcome. It must not be presented as durable reconciliation. The open-PR head and hosted review status remain separate from the local commits. The decision remains **do not merge** until the unresolved acceptance criteria, trusted native validation and latest-head review are addressed and explicit authorization is given.
+
+### Base refresh in progress: backup/restore
+
+The base advanced from `d07e71d` to `07faa74`, introducing encrypted full-profile backup and restore, new dialogs, and a restore lease in the shared native write gate. The base is integrated in the local working tree for validation, but the merge commit is pending; locale conflicts were resolved by a three-way key merge with no divergent values, the preview kept both the dictionary generation and backup state, and the global dialog surface uses the base's shared helper, which retains the 14px standard radius. The new backup/restore surfaces and their interaction with the overlay audit, security, draft recovery, and durable reconciliation require their own review; prior base and full-suite results do not cover them.
+
+An actual-source plaintext in-memory SQLite harness now exercises the real dictionary command helpers against the base's restore gate with a synthetic same-ID replacement. It checks pre-restore create, batch, update and delete tokens are rejected while restore is pending and after frontend completion, while fresh update/delete work. Removing the restore generation bump makes the stale-create assertion fail. The harness passes 25 tests with one ignored child invoked by its parent. This is not a packaged restore, SQLCipher, process restart, real IPC or proof that all other producers are fenced. The browser preview's synthetic restore now invalidates dictionary generations and blocks those mutations during the modeled restore/pending phase; its success/cancel tests do not exercise a real archive or native gate.
+
+The first post-refresh TypeScript invocation read stale built declarations for `desktop-native-apis` and failed on backup exports; rebuilding that workspace package fixed it. Eight focused TypeScript suites passed 142 tests, TypeScript then passed, and Fallow new-only passed with inherited warnings. The reconstructed offline native vendor tree does not contain the new `age` dependency (and is missing other new locked crates), so full native build and bindings regeneration cannot currently run in this environment. Do not bypass the bindings hook or describe the base refresh as native-verified. Resolve dependencies from a trusted source and run the actual generator, full native tests and integration review before treating the merge as complete.
+
+The first forced post-refresh serial Turbo run completed 21/22 tasks; desktop had 6,001 tests pass, one fail, and 54 skipped. The failure was an outdated assertion expecting numeric `14` from the dialog style override; the base helper returns the equivalent CSS length `14px`, which is also necessary when the helper is used through MUI's `sx` path. The assertion now checks the token-derived CSS length, and a temporary `18px` mutation fails. The targeted radius/preview suites pass 58 tests. A clean-cache i18n extract/sync left the staged catalogs unchanged at 1,566 keys per locale. The normal merge commit hook was attempted: staged Prettier, oxlint and Rust formatting passed, but bindings regeneration failed on the missing offline `age` crate. No hook was bypassed; the merge remains uncommitted.
+
+After correcting that assertion, a second forced serial Turbo run on the staged integration tree `403a68f056145de9cbdfff7cb43376d254d0f0f4` passed 22/22 uncached tasks under Node 24; desktop reported 520 files and 6,002 tests passed, with two files and 54 tests skipped. This paragraph is a subsequent documentation-only change and the merge remains uncommitted. The preview restoration is a simplified fake: it does not replace a database, prove archive behavior, model every cancellation/recovery race, or establish native parity. The missing locked native dependencies, generator verification, current hosted checks/reviews and the substantive blockers above remain open.
+
+### Backup compact-layout follow-up verification
+
+The backup dialog bodies now provide named keyboard-scroll regions, narrow
+footers wrap, and the restore confirmation is in the scrollable review body.
+Focused backup and preview suites passed 80 tests; removing the region tab stop
+made both dialog regression tests fail, and restoring it passed. See the
+[interaction evidence](overlay-interaction-evidence.md) for the synthetic
+Chromium cases, screenshots and limitations. An uncached serial Turbo run passed
+22/22 tasks, with desktop 520 files / 6,005 tests passed and 2 files / 54 tests
+skipped. Two responsive-style declarations were rearranged while the run was
+starting, before desktop build and tests; therefore this is not an immutable
+final-tree certification. Targeted formatting, TypeScript, oxlint and Fallow
+new-only checks passed (Fallow reported inherited warnings), as did 890 CI
+policy tests. A subsequent 200% zoom fix changes the dialog CSS and has targeted, not
+full-run, verification. Screenshots and this documentation were added
+afterward. The merge remains uncommitted; missing offline native dependencies, real restore,
+packaged IPC, accessibility review, uncertain-write recovery and current hosted
+review/check blockers are not resolved by these results.
+
+### Further discovery and diagnostics follow-up
+
+A TypeScript JSX opening-tag scan is recorded in
+[the supplemental discovery snapshot](437-overlay-jsx-discovery.md). It adds
+candidates including selects, autocompletes, backup dialogs and floating tips
+that the older textual queue did not enumerate. Its bounded name list does not
+prove a complete inventory or inspection.
+
+Diagnostics now has a keyboard-scrollable body, compact narrow layout,
+explicit logs-folder action, support-bundle privacy notice and a mounted-instance
+guard against duplicate export. The user can close it while an export continues.
+See the interaction evidence for synthetic checks and the unresolved export
+privacy review. The two model input placeholders that were hard-coded English
+now use the existing translation. The newest strings were translated in the
+catalogs but need independent language review.
+
+The base advanced again to `eabacacac6f7e855cc50cf9172ae8ff5a832de23` while
+the `07faa74` integration is still uncommitted. Its only diff from that base is
+`.coderabbit.yaml`; it has not been merged into this working tree. Hosted PR
+state and checks still describe the old remote head. The normal merge commit is
+still blocked by unavailable locked native dependencies, and the broader
+native, privacy, accessibility, audit and review blockers remain open.
+
+A forced serial repository run against staged tree
+`58e5ab3e53679236a73ac0564b47974e23e8c3b3` completed 22/22 Turbo tasks
+with no cache (build, lint, test and typecheck); desktop reported 521 passing
+files, 6,012 passing tests and 54 skipped tests. The evidence-document update
+recording that result is not itself part of the tested tree. This does not run
+the native bindings generator or validate the skipped integrations, packaged
+IPC, SQLCipher, accessibility technology, translations, or the outstanding
+reviews.
+
+The support-bundle writer no longer copies non-UTF-8 logs as raw bytes: it
+writes an omission marker and the Diagnostics dialog explains the omission.
+Synthetic ZIP tests exercise the extracted production writer and sanitizer.
+A follow-up rejects linked log leaves and unsafe archive names, reports logs
+directory failures, stages output before replacement, and refuses a destination
+inside the log directory. Isolated Linux tests and Windows/macOS cross-target
+checks do not prove packaged command behavior, real OS destination-picker or
+filesystem behavior, full redaction, root-directory race safety, crash cleanup,
+or translation quality. Human privacy and language review remain outstanding. A
+subsequent forced serial 22/22 Turbo run against tree
+`cd479c454fed55885a51d06202af23f83b699a12` passed with 6,012 desktop tests
+and 54 skipped; the documentation update recording this result is outside that
+tree. It does not validate the native Tauri command or skipped integrations.
+
+A subsequent forced run against staged tree
+`19ab307fb8a141c92da0f5e66f20ad51729f3301` completed 22/22 Turbo tasks,
+with 6,012 desktop tests passed and 54 skipped. The documentation and isolated
+harness added to record and reproduce this evidence are outside that tree.
+The native command still cannot be built locally with the locked offline
+dependency set; isolated writer checks are not a substitute for the bindings
+hook or packaged build. The standalone harness uses a separate lockfile. Its locked registry versions
+and checksums now match the desktop lock, but the local `zlib-rs 0.6.9` source
+was recovered from a vendor tree and its original package archive was not
+independently checksum-verified; see the harness README.
+
+After the `19ab307f` Turbo run, the log sanitizer changed again: legacy
+`Received transcript:` records now redact the whole payload rather than just
+a well-formed preview field. This closes reproduced truncated-preview and
+extra-field leaks at the cost of dropping that record's length metadata. The
+54-test isolated harness, Clippy, and Windows/macOS cross-target checks passed;
+this still does not establish complete redaction or a packaged native build.
+
+A subsequent dependency-recovery attempt retrieved eight missing registry
+archives from GitHub-hosted Cargo caches and verified each complete archive's
+SHA-256 against the desktop lock before unpacking into a temporary vendor
+cache. They are not added to the repository. Forty-three locked registry
+packages, including `age 0.11.5`, remain absent from that cache. This recovery
+does not validate the reconstructed toolchain or remove the native build,
+bindings, review, or platform blockers.
+
+Five additional locked archives (`curve25519-dalek 4.1.3`,
+`curve25519-dalek-derive 0.1.1`, `x25519-dalek 2.0.1`, `self_cell 1.3.0`
+and `hybrid-array 0.4.10`) were subsequently recovered and checked against
+the lock's SHA-256 values. Thirty-eight locked packages remain missing,
+including `age`; the native generator and integration blockers persist.
+
+Delete-account feedback no longer claims success when cleanup is uncertain or
+recommends blind retry. This copy change does not reconcile an ambiguous native
+clear, prove safe retry, or validate native account deletion; those remain open.
+
+A later forced Turbo attempt was interrupted after 21/22 tasks while the
+worktree was being refactored, so it is not a complete verification of the
+current tree. The focused Delete Account suites, TypeScript and targeted
+oxlint passed after that refactor; Fallow new-only also passed with inherited
+warnings. A fresh full run and the native and review blockers remain necessary.
+
+A fresh forced serial Turbo run subsequently passed 22/22 uncached tasks against
+staged tree `adbf4241fa0b8387a11886d2c0302bea832c0d4e`: desktop reported 521
+files and 6,015 tests passed, with two files and 54 tests skipped. This note
+is outside that tree. The run does not include the native generator or resolve
+any of the native, reconciliation, accessibility-review or hosted-check
+blockers above.
+
+A follow-up manual-style audit found that at 360 × 380 a live onboarding tip
+covered Add Style. Its short-window size and keyboard scrolling are improved,
+and the menu is named; see the interaction evidence. A further bounded-stack
+and menu fallback addressed the reproduced CSS `zoom: 2` geometry in synthetic
+Chromium. That surrogate does not establish native scaling, WebView container
+query support, screen-reader behavior, or complete collision coverage; these
+remain open before sign-off.
+
+After the tip and manual-menu work, a forced serial Turbo run on staged tree
+`9048b365d7085874645e236f12fe14f0d1d230a6` passed 22/22 uncached tasks.
+Desktop reported 521 files and 6,018 tests passed, with two files and 54 tests
+skipped. This documentation note is outside that tree; the native generator,
+packaged integration, reconciliation and review blockers are unchanged.
+
+Subsequent synthetic coexistence checks exposed and addressed squeezed or
+offscreen onboarding and voice tips with scrollable stacks, including a
+left-dock focus/scroll case. The forced 22/22 run above predates these changes;
+the real prompt eligibility path, native scaling, assistive technology,
+translations and potential editor overlap are still unverified.
+
+A fresh forced serial Turbo run after the coexistence changes passed 22/22
+uncached tasks on staged tree `65666327df0ab0863845d00300a35b0cea7ee6f6`.
+Desktop reported 521 files and 6,019 tests passed, with two files and 54 tests
+skipped. This documentation note is outside the verified tree. Native
+bindings, packaged integration, reconciliation, current hosted checks and
+human review remain open.
+
+The upstream base advanced again to `b1aab5582b79554d8dee434a9e686e987e670d77` (after `eabacac`), adding the on-device writing engine and Local post-processing mode. Compared with the `07faa740` base currently being merged, it changes 153 paths, with 20 paths overlapping this staged patch, including all locale catalogs, Manual Add Style, settings state, and generated bindings. It has **not** been incorporated into the in-progress merge, and earlier verification does not cover its functionality or interactions. Finish the current merge with normal hooks, then integrate the actual latest base and revalidate the combined changes; do not infer a clean merge from the path comparison. The normal native generator remains blocked by missing locked crate archives. Hosted PR #454 still points to the old remote head `e69cb5a`; a fresh `gh pr view` returned mergeability `UNKNOWN`, and the historical two full-diff standards checks still failed. No approval or check is treated as current for the unpushed tree.
+
+### Microphone preference rejection is not a settlement receipt
+
+Synthetic action tests demonstrate both commit-then-reject and a detached late
+commit that lands after an immediate recovery read and a later acknowledged save.
+The latter is an adversarial mock, **not proof that packaged Tauri IPC can do
+this**. Investigate the actual command/task lifetime and implement an ordered,
+durable settlement protocol before treating a read or later success as proof of
+settlement. Do not retry automatically. The dialog now warns that the result is
+unconfirmed and later edits could be overwritten, and retains that warning for
+its mounted lifetime across subsequent edits, successful saves, and close/reopen.
+An older dialog session's rejection also warns the currently open session. This
+is a limited disclosure, not reconciliation: restart/remount, other preference
+writers and windows, durable state, and native task lifetime remain uncovered.
+
+The focused suite passed 85 tests across nine files; TypeScript and targeted
+oxlint passed. Synthetic Chromium at 360×380 and zoom 2 showed the beginning of
+the new warning in all ten locales; the longer warning exceeds the dialog height
+in several locales. In a German keyboard probe both ends were scrollable. This
+does not establish native accessibility, actual device behavior or human
+translation quality. A later acknowledged write intentionally does not clear
+the warning or show an unqualified success in that dialog lifetime.
+
+### Compact settings navigation and large zoom
+
+The previous compact rail could occupy the entire available height at 360×380
+and CSS zoom 1.5–2, leaving the settings reading pane with zero height. Merely
+making the rail non-sticky did not fix the zero-height pane. Capping the rail
+created a clipped nested navigation, so that prototype was not adopted.
+
+The compact layout now lets the entire rail scroll above a full-height reading
+pane; the wide layout retains its side rail. The pane height uses the named
+size container's `cqh` units. Synthetic Chromium checks clicked the microphone
+opener at zoom 1, 1.5 and 2 and checked all eight rail links could receive focus
+and intersect the scrollport at zoom 2 for all ten browser locales. A search
+result on another page navigated to and focused the microphone row at zoom 2.
+A wide 1280×900 check confirmed the side-by-side layout and opener. Both themes
+were checked at the three zoom levels. These are browser-preview observations,
+not packaged Tauri, native WebKit, operating-system scaling or assistive
+technology validation; the locale check does not assess translation quality.
+
+Seven targeted suites passed 74 tests, TypeScript and targeted oxlint passed,
+and the Fallow new-only gate passed against the older merged base `07faa740`.
+The current upstream base, native bindings/build, and full verification of the
+new tree remain outstanding.
+
+The forced serial Turbo build, typecheck, lint and test run on staged tree
+`08659a676ba490aaf04c7b1915fcbd9439ea0ae3` completed with 22/22 tasks. Desktop
+reported 523 files and 6,031 tests passed, with two files and 54 tests skipped.
+That tree precedes this documentation-only note and does not include the newer
+base. It does not replace native or accessibility validation.
+
+A normal merge-commit attempt ran the installed pre-commit hooks: staged
+Prettier, oxlint and Rust formatting passed, but bindings generation failed
+because the locked `age` crate was unavailable from the configured offline
+vendor source. The merge remains uncommitted; the hooks were not bypassed.
+
+A subsequent wheel probe found the inner collapsing-header scroller contained
+overscroll, preventing a person using a wheel from returning to the compact
+rail. The compact settings override now lets vertical scroll chain to the outer
+rail; the wide layout retains containment. In synthetic Chromium at zoom 2,
+upward wheel input at the page's top moved the outer scroll position from 276.5
+to 26.5; before the override it stayed at 276.5. A wide Chromium check observed
+containment still enabled. The settings and shared header suites passed 45
+tests after this follow-up. Native touch and WebKit remain unverified. The full
+Turbo result above predates this code change and must not be attributed to the
+final tree.
+
+The forced serial Turbo suite was repeated after the wheel follow-up on staged
+tree `ae3cdb791c3e531fcc989abc8067eecb1e7e35c0`: 22/22 tasks passed, including
+523 desktop test files and 6,031 passing tests; two files and 54 tests were
+skipped. This note is documentation-only and not part of that tree. Preview
+navigation also opened each of the eight settings pages at zoom 1 and 2 with a
+nonzero reading scrollport; that observation does not cover all controls.
+
+A later forced serial Turbo run on staged tree
+`382f8c9c232be772f6648d083724bf7fa3df422f`, including the new discovery script,
+passed 22/22 tasks. Desktop reported 524 files and 6,034 tests passed; two files
+and 54 tests were skipped. The subsequent discovery documentation updates are
+not part of that tree. The installed native bindings hook remains blocked and
+the newer base remains unmerged.
+
+### WebKitGTK compact-settings follow-up
+
+The local WebKitWebDriver was recovered by providing an X display, software
+rendering and the sandbox's missing schema/MIME data. On the current staged app
+code, the checked-in [probe](../prototypes/webkit-settings-rail-probe.py) ran
+against MiniBrowser/WebKitGTK 2.50.6 on Linux. Its requested 360×480 outer window
+was clamped by MiniBrowser to 447×480 (the content viewport was 447×442). In
+both themes, CSS zoom 1 and 2, each of the eight focused rail links intersected
+the frame and Enter navigated to its corresponding page. At CSS zoom 2, a real
+WebDriver wheel action over the inner scroller at its top moved the outer frame
+from 243 to 43 in both themes. A keyboard-entered `microphone` search selected
+the result, navigated from Account to Dictation, focused the microphone row,
+and Enter opened the named dialog with focus inside. The search and opener
+check ran once in the dark theme. The earlier failure to focus the result before
+smooth scrolling settled was corrected by waiting before measuring; no assertion
+was removed. These are preview results with synthetic CSS zoom and programmatic
+initial focus, not touch, native Tauri/WKWebView, real OS scaling, screen reader,
+or a test of every route's controls.
+
+For compatibility context, the pinned MDN browser-compat data for
+[container query length units](https://github.com/mdn/browser-compat-data/blob/69c382b1903d966b089004cf7b97a02b61c82a47/css/types/length.json)
+records Safari support from version 16. The same dataset reports
+[overscroll-behavior](https://github.com/mdn/browser-compat-data/blob/main/css/properties/overscroll-behavior.json)
+from Safari 16 with a partial-implementation caveat for non-scrollable
+containers. These tables do not establish behavior in the actual macOS 13.4
+WKWebView, nor substitute for testing that minimum OS. The native/platform and
+merge blockers remain open.
+
+### Clear recovery marker and error-source ambiguity
+
+A focused mocked test exposed a separate premature-release path in Clear local
+data: if stopping a subsystem produced `Local data is already being cleared`,
+the code first completed its mocked native wipe, then classified that later
+error by its text as a native clear refusal. It removed the browser recovery
+marker and released its clear owner even though subsystem cleanup remained
+unconfirmed. The same text was also used to release the latch on a rejected
+native clear call, without distinguishing another active operation. Both
+regressions failed before the change.
+
+The dialog no longer removes its marker or releases its clear lease based on
+error text; once acquired, they remain in place through the failure. The two
+cases and the pre-existing-marker case pass alongside clear, delete-account,
+restore and gate tests (five files, 58 tests after the focus follow-up). TypeScript
+and targeted oxlint passed. This is a conservative browser-side improvement: the real native command,
+packaged IPC, process death, competing clear/restore and marker durability were
+not exercised by these mocks. The current retry/restart path is **not** proven to
+settle a detached or late original clear, and a retained marker is not a native
+receipt. In particular, do not infer that a retry, a WebView reload, or an error
+string proves prior destructive work has ended. A real cross-process settlement
+and recovery design remains a blocker. No real clear or account deletion was run.
+
+The same dialog's focused Clear action previously became natively disabled
+while pending. It now remains focusable and `aria-disabled`, with the existing
+synchronous in-flight guard rejecting duplicate activation. The compact footer
+uses the backup shell's stacked-button fallback, and a focused action that is
+clipped by the viewport or dialog paper is revealed after the busy stage replaces the form;
+this does not move focus or scroll if focus was elsewhere. In intercepted
+Chromium preview, the clear lease, subsystem stop and destructive invocation
+were replaced by explicit fixture code before activation, and the invocation
+was held then rejected. At 360 × 380 and 800 × 600, both themes and CSS zoom
+1 and 2, the action kept focus and a computed 2px outline, blocked duplicate
+Enter and Escape, and its center was hit-testable. In a 360 × 380 light/zoom-2
+check of ten locales the center was hit-testable; a French check could scroll
+with PageUp from the focused button to the progress status. The long French
+button occupied 229.5 physical pixels vertically, so this is not an ideal compact
+layout. The inspected [dark still](../assets/437-clear-focus/pending-dark-360-zoom2.png)
+shows the preview-only eye control obscuring part of the action; the progress
+status is above the visible area until scrolled. The checks are browser fixtures, not native clear, native scaling,
+translated-copy review or assistive-technology validation.
+
+### Latest remote state
+
+The pull-request REST response reported historical base SHA `5efdb22f` while
+`git ls-remote` and the branch API both reported the current base branch at
+`b1aab558`; the branch ref, not the stale PR field, is the integration target.
+The current staged merge still has `07faa740` as its only merge parent, and
+`b1aab558` remains unintegrated. A read-only `merge-tree` of the committed HEAD
+against that branch continued to report 15 conflicted paths; it does not include
+the staged merge and is not a substitute for merging and revalidating it.
+
+A subsequent forced serial Turbo build, typecheck, lint and test run completed
+22/22 uncached tasks on staged tree `185fac3ed8345104598d14027429490606d4076f`.
+Desktop reported 524 test files and 6,044 tests passed, with two files and 54
+tests skipped. This documentation note is later than that tree; the run does
+not include native binding generation, the unmerged newer base, packaged
+behavior or screen-reader verification.
+
+### Actual native-gate call-order counterexamples
+
+A new [isolated harness](../prototypes/clear-gate-counterexample/) imports the
+actual Rust local-data gate source. It models, but does not exercise Tauri
+delivery of, two call orders: a delayed completion for clear A arriving after
+clear B has marked itself ready, and a delayed clear arriving after a later
+clear completed. In the first, the actual unparameterized completion consumed
+B's readiness, invoked a synthetic marker-retirement closure and reopened native
+writes; in the second, the actual gate accepted the later-arriving clear. These
+are concrete properties of the current gate under the modeled call orders, not
+proof those orders occur in the packaged transport or that real files were
+removed.
+
+An in-memory operation-ID/settlement sketch in that harness blocks those narrow
+orders but exposes another modeled problem: a delayed old acknowledgement can
+still cause an unscoped frontend to remove a later operation's shared browser
+marker. The sketch is not wired into production and cannot survive restart or
+coordinate multiple processes. A third direct gate test models a delayed duplicate completion for restore A
+consuming restore B's pending flag and reopening writes; the surrounding backup
+command's serialization and marker behavior, and reachability through it, are
+not tested. Twenty-two tests passed (including 13 imported gate tests, three
+actual-source counterexamples and six model tests), plus
+Clippy and formatting under the reconstructed offline toolchain. A 64-pair race
+passed ten extra repetitions; removing the model's completion identity check made
+its corresponding test fail. This reinforces, rather than removes, the clear
+reconciliation blocker: native and browser markers, completion ownership,
+transport lifetime, recovery after restart, and all clear/restore producers need
+a single verified protocol before safe retry can be claimed.
+
+### Newer-base content integration in the staged worktree
+
+The upstream change from `07faa74044d41c0600616aa3f5b73f6728436332` through
+`b1aab5582b79554d8dee434a9e686e987e670d77` has been applied to the staged
+worktree using a three-way patch. This is **content integration, not a completed
+Git merge**: the in-progress merge still records `07faa740` as `MERGE_HEAD`, no
+merge commit was created, and the remote PR remains conflicting. After the
+current merge can be committed normally, incorporate the latest base as an
+actual Git merge and recheck the result and ancestry.
+
+The 153-path upstream change touched 18 paths already different in the staged
+tree, including ten catalogs. The 135 previously untouched paths were checked
+byte-for-byte and mode-for-mode against the incoming tree. The ten catalog
+conflicts were resolved as key-wise three-way merges: there were no keys changed
+incompatibly by both sides, and all ten resulting catalogs contain 1,690 keys.
+The styles dialog keeps both the managed-status tooltip and the newer read-only
+rule. The style picker retains its separate accessible edit menu while using
+`isToneReadOnly`, so newly added local profiles stay selectable but cannot be
+opened in the prompt editor. A regression test covers that combination.
+
+After rebuilding the shared types and utilities packages, TypeScript passed.
+Eleven focused desktop suites passed 265 tests, including local-profile settings,
+style editor, selection, clear, preview and translation completeness. These
+checks do not prove the new native migration, encrypted backup compatibility,
+new local-style durability or native accessibility. The new feature adds more
+surfaces and behavior to the outstanding individual audit; it does not retire any
+of the earlier blockers. The normal commit hook still requires offline-unavailable
+native crates, and generated bindings have not been independently regenerated.
+
+The forced serial Turbo run on staged tree `b5b970484d42fad270b407c0a0186f510c264696` completed successfully: 22/22 tasks uncached, with 6,808 desktop tests passing and 54 skipped. This includes the newer-base content and the profile edit-menu regression, but not native binding generation. A separate [preferences integration experiment](../prototypes/preferences-integration/) subsequently exercised the actual Rust preferences model, queries, and migration SQL on synthetic in-memory SQLite. Its 17 tests, Clippy and formatting passed; a mutation of the local-profile bind failed its round-trip test. The harness does not exercise SQLCipher, the production migration ledger or strict-open path, disk reopen, IPC, backups, crashes, or packaged execution. These additional results do not remove the native or durable-recovery blockers.
+
+### Local-style save uncertainty and compact feedback
+
+A rejected local-profile preference write now leaves an accessible warning for
+the lifetime of the renderer, including across editor unmount and subsequent
+successful saves. It explicitly does not promise that a failed response means
+no write occurred, or that a later write could not still arrive. When the
+editor is hidden by closing the dialog or changing mode before rejection, a
+snackbar also reports the uncertainty. Neither the warning nor its state is
+cross-window or restart durable; this does not implement settlement or justify
+a retry. Modeled tests exercise commit-then-reject and late completion, without
+claiming the native transport exhibits either ordering.
+
+Seven focused suites passed 136 tests after the hidden-editor change, with
+TypeScript and targeted oxlint passing. Mutating the warning flag to false made
+its persistence regression fail; restoring the implementation passed. Synthetic
+Chromium tests exercised light/dark themes, compact sizes and CSS zoom, and all
+ten locales at 360 × 380 with zoom 2: the alert received keyboard focus with a
+2px outline and its containing dialog scrolled with PageDown. Several translated
+warnings exceed the viewport height, and the preview eye overlay can cover part
+of the content. This is not native scaling, screen reader, production WebKit or
+translation-quality verification; translations require human review. React
+`act` warnings are still present in the test logs.
+
+A subsequent Fallow audit against `07faa74044d4` failed on two circular
+imports among `user.utils`, `keyboard.utils` and `feature.utils`. All three
+reported import edges are already present in that baseline; no conclusion about
+runtime safety follows. The audit also reports inherited complexity and clone
+findings and added suppression warnings. This run must not be reported as a pass.
+
+The forced, uncached serial Turbo build, type checks, lint and tests completed
+on staged tree `6e36f2fa043cf5faf4d1f61672a984ebc0fc63d1`: 22/22 tasks,
+6,813 desktop tests passed and 54 skipped. This verification does not include
+native binding generation, packaged execution, or the documentation-only
+addition recording the result. The upstream branch still pointed to `b1aab558`
+at the subsequent check; content integration remains distinct from Git ancestry.
+
+### Breaking inherited shortcut utility cycles
+
+The additional-language shortcut parsing and row projection now live in a
+small module with only a type import of app state. `user.utils` imports it
+directly; `keyboard.utils` re-exports the existing runtime helpers for their
+callers. This removes the two circular-dependency findings rather than merely
+suppressing them. A regression checks malformed/empty action names, row
+projection and re-export identity. Six focused suites passed 148 tests; desktop
+TypeScript and targeted oxlint passed. Fallow against both `07faa74044d4` and
+`b1aab558` no longer reports dead-code/circular-dependency findings, but still
+exits nonzero for complexity, duplication and diff-risk findings. Touching
+`keyboard.utils` brings its existing `getPrettyKeyName` complexity into the
+changed-file audit; this is not a new behavioral change or an audit pass.
+
+The forced uncached serial Turbo build, type checks, lint and tests completed
+on staged tree `274e0e7f8e51ebaa02cb4e8a31d62077ee753ed5`: 22/22 tasks,
+6,814 desktop tests passed and 54 skipped. The tree does not include this
+documentation-only result. Native build/bindings, production persistence and
+accessibility, current-base Git ancestry, and required review remain open.
+
+### Quality gate and later upstream retention change
+
+The local-style card now shares one conditional around its custom fields and
+delete action. The OpenAI-compatible picker uses the already-shared free-solo
+model component, with an interaction test for typing, clearing, option
+selection, disabled state and the existing German placeholder test. The slider
+queue uses one shared state type rather than two duplicate declarations. Seven
+focused suites passed 89 tests, TypeScript and targeted oxlint passed, and the
+synthetic Chromium local-style warning matrix passed again. Fallow's default
+new-only audit against `b1aab558` exited zero **with warnings**, not a clean
+report: 63 complexity findings, seven clone groups and three suppression-risk
+warnings remained. A forced uncached serial Turbo run of staged tree
+`48bef9e6cfe0f1810cbfdb47c7c3e6b0a3151630` completed 22/22 tasks, with 6,815
+desktop tests passed and 54 skipped.
+
+During that verification the upstream branch advanced from `b1aab558` to
+`b159328bbe1e0b44f39509b276327b2b3334a414`, adding a write-enforced History
+retention window. Its 25-path content diff was applied using a three-way patch,
+without conflicts. Twenty paths previously untouched by our staged tree match
+the incoming blobs and modes; five overlap our work. This is **not Git ancestry
+integration**, and the retained `MERGE_HEAD` is still the older base. Desktop
+TypeScript and nine focused suites (167 tests) passed after the patch. Fallow
+against the newer base exited zero with warnings. A forced uncached serial Turbo
+run on content-integrated tree `f93705b287b09e8311ad478e1460a9ad4b4dfa8c`
+completed 22/22 tasks, 6,831 desktop tests passed and 54 skipped. It does not
+verify native binding generation, SQLite/SQLCipher behavior, actual file
+removal, Tauri transport or packaging.
+
+The retention change has a further undo/report ordering that needs a real
+settlement design. The renderer captures protection IDs before the native write;
+if a delete is scheduled afterward, undo can return true and restore its
+snapshot before a delayed eviction report arrives, then the report removes that
+row. An additional passing renderer-state test models this order explicitly; it
+is a counterexample, **not a fix** and not proof that native IPC schedules the
+order in production. The report-after-pending case covered upstream does not
+cover undo-before-report. Preventing a misleading successful undo requires
+coordinating retention ownership and settlement across all writers, undo,
+transport errors and restart, rather than assuming a late report cannot happen.
+No real History deletion or audio deletion was executed during verification.
+
+A separate [retention source experiment](../prototypes/transcription-retention-integration/)
+now extracts the actual native retention function and checked limit constant
+into an in-memory SQLite harness with minimal stand-in tables. Seven tests and
+Clippy pass. The tests exercise queue/row rollback, ordering, protection, existing
+queue attempt counts and a stale captured protection list; mutating away the
+queue insertion made the corresponding assertion fail, and the restored source
+passed again. The stale-list test and the renderer undo/report model do not
+establish actual IPC scheduling, production schema/SQLCipher behavior, audio
+cleanup, crash durability, or a fix. All-protected rows can leave more than 20
+rows until a subsequent unprotected pass, as explicitly exercised. The last
+full Turbo run predates this test-only/documentation addition.
+
+The same experiment now includes a separate native-reservation design sketch,
+not a production implementation. Two serial-order tests and 20 competing
+file-backed SQLite transaction pairs passed; five additional race runs passed
+(100 more pairs). Removing the model's protection argument made its protection
+test fail. Counterexamples also show that a replayed reservation is
+indistinguishable from a missing row and an abandoned reservation persists
+without cleanup. In total, 12 harness tests, Clippy and rustfmt passed. This
+sketch does not solve operation identity, timeout/recovery, clear/restore,
+late reports, IPC or UI settlement, and it is not evidence of packaged behavior.
+A thirteenth harness test closes and reopens the model's file-backed database
+normally and confirms an abandoned reservation survives and continues to
+protect the row. This is not a process-crash or power-loss test.
+
+A second test-only operation-identity model adds row/operation/epoch ownership,
+terminal outcomes and serialized reservation/undo/delete. It demonstrates
+idempotent replay, generation fencing and the two outcomes of competing undo
+and modeled deletion; five additional 20-pair SQLite race runs passed. It also
+shows two remaining counterexamples: prematurely collecting terminal records
+allows a delayed duplicate to restart, and a later ordinary retention pass can
+evict an undone row. Native fencing alone does not prevent a UI from accepting
+a stale response if correlation ignores the epoch. Mutating away the epoch guard
+fails its test. The full isolated harness now has 21 passing tests, Clippy and
+formatting. It uses synthetic tables and delete operations, not the production
+commands, audio queue, transport, recovery, clock or packaged database; it is
+not a production solution or a durability proof.
+
+### Assistant power-mode confirmation
+
+The nested power-mode warning now explicitly associates its heading and the
+full warning description with the dialog, and gives its scrollable text a
+keyboard-focusable named region. A source-level audit found that an externally
+closed parent could leave the warning open; the warning now closes with its
+parent, and stale confirmation events after cancellation or parent closure are
+rejected. This is a UI guard, not a claim that native tool permissions or command
+execution were tested. The confirmation was not activated in browser testing.
+
+At synthetic Chromium CSS zoom 2, the original 360 × 380 warning's actions
+were below the 252px-tall paper, with only 20 CSS pixels of content height.
+A compact container layout makes the whole warning scrollable. Eight light/dark,
+size and zoom cases passed keyboard region scrolling, focus return on Escape,
+a visible focus outline, and confirmation-button center hit-testing. At
+360 × 380 and zoom 2, ten locales passed keyboard scrolling/focus and center
+hit-testing; French's confirmation button was approximately 295px tall in a
+332px paper. Text still requires scrolling and the preview eye overlay can
+obscure content. These synthetic results do not prove native scaling, production
+WebKit, touch, screen-reader behavior or translation quality.
+
+Six focused suites passed 121 tests; TypeScript and targeted oxlint passed.
+Mutation of either stale-event guard failed its regression, and the restored
+implementation passed. A React TouchRipple `act` warning and jsdom canvas
+warning remain in the test logs. Fallow against `b159328` returned zero with
+warnings, not a clean report. The forced uncached serial Turbo run on staged tree
+`ea9c681f07bb75fde0d5a4b8912ef2134c19120b` completed 22/22 tasks, with 6,836
+desktop tests passing and 54 skipped. This documentation-only addition was not
+part of that tree. All earlier native, durability, review and Git ancestry
+blockers remain.
+
+### Later base movement
+
+The base advanced to `a58f914e1f6a8b0a55dfb3cf37f60761fbca9871` after the
+run above. Its content delta from `b159328` was applied with a three-way index
+patch, without conflicts; this is **not a merge or ancestry integration**. Of
+28 incoming paths, 27 had been untouched and their staged content and modes
+match the new base. The one overlap is `ListTile.tsx`: its existing focus and
+hover behavior remains alongside the upstream intent-handler forwarding. A
+new jsdom test exercises forwarding plus hover/focus affordances; together
+with the confirmation and intent hook suites, 17 tests pass. Desktop
+TypeScript, 27 WebDriver-tooling unit tests, 189 CI-script checks and seven
+voice-AI API-root tests also pass. React act warnings remain. The full Turbo
+run above predates this base-content patch; Rust/native behavior and actual
+WebDriver operation were not verified by these unit checks.
+
+### Blocked History delete feedback and a58f914 verification
+
+A focused audit found that `scheduleTranscriptionDelete` used the optional
+synchronous write gate: if clear or restore blocked the lease, it returned
+normally without scheduling anything, and its caller announced removal and an
+undo window. Scheduling now requires a lease and throws on refusal, so the
+existing error path reports that scheduling failed instead of reporting success.
+A red test first reproduced the silent refusal; tests now cover both modeled
+clear and restore refusal, no queued/delete/state side effects, and the menu's
+error instead of a success snackbar. Seven related suites passed 92 tests;
+desktop TypeScript, targeted Prettier and oxlint passed. These tests do not
+execute real destructive operations and do not fix the separate delayed
+retention-report/undo race, ambiguous native delete outcomes, or prove durable
+queue storage.
+
+The upstream ListTile handler-forwarding change and this branch's clipped-title
+focus behavior jointly exceeded Fallow's introduced-complexity gate. The content
+component now chooses whether it owns a tab stop, preserving the distinct plain
+and actionable row semantics. A jsdom test covers clipped plain text, actionable
+row focus and forwarded hover/focus handlers; removing the plain-row condition
+failed its regression. Fallow against `a58f914` then exited zero with warnings,
+not a clean report. The first attempted full run on the new base content failed
+on formatting in the new test; after formatting, an uncached serial Turbo run
+on staged tree `13bdf299705339df1ed6357dd9207f63b41ca80d` passed 22/22 tasks
+(6,863 desktop tests passed; 54 skipped). The delete and ListTile follow-up
+changes above were made after that run. The base content remains applied by
+patch, not ancestry; all native and merge blockers remain.
+
+A subsequent forced, uncached serial Turbo run on staged tree
+`e46568a98930ccd8f6862c42dd2ed5bd735a5b7e` included both follow-ups and
+passed 22/22 tasks: 6,866 desktop tests passed and 54 were skipped. This
+paragraph is documentation-only and was added after that run. A fresh base
+check still identified `a58f914`, while PR #454's remote head remained
+`e69cb5a` and GitHub reported `DIRTY`/`CONFLICTING`; GitHub's aggregate approval
+is not evidence of current-head specialist reviews. No merge was performed.
+
+### Audio-cache uncertainty at History write boundaries
+
+A mocked IPC ordering exposed stale cached audio after a rejected create,
+update, delete or retention purge: a read could complete while the mutation was
+pending, and the rejection path left that entry cached. The repository now
+invalidates the relevant ID in `finally` for update/delete and clears the cache
+on an uncertain create/purge response, whose retention-affected IDs are not
+available. A successful create also invalidates each reported eviction before
+returning. Errors are still propagated unchanged. These are conservative cache
+changes, not a determination of whether a native mutation committed.
+
+Tests first failed on all four rejected-write orderings and on successful-create
+retention eviction, then passed after the changes. They cover cached and pending
+reads, original rejection identity, and preservation of unrelated cache entries
+for single-row mutations. Eight related mocked suites passed 106 tests; desktop
+TypeScript, targeted oxlint/Prettier and Fallow against `a58f914` passed (Fallow
+still reports warnings). A separate mock counterexample shows the boundary of
+this mitigation: a new read after rejection can cache old audio before a
+hypothetical detached native mutation completes. It is unknown whether the real
+Tauri transport permits that ordering. Cache invalidation does not settle writes,
+repair the retention/undo race, prove deletion or provide durability/privacy
+proof; no native or real audio deletion was executed.
+
+### Unconfirmed History-create feedback
+
+The create failure path advised “Please try again”, although a rejected response
+cannot establish whether the native insert committed or is still running. Each
+new dictation gets a new ID, so repetition could duplicate it. The UI now says
+that saving could not be confirmed, the save may complete later, and repeating it
+could create a duplicate. It does **not** claim a reread settles the operation.
+The notice remains until dismissed in the current renderer; it does not survive a
+reload and is not a durable recovery mechanism. Tests model rejection and a
+later detached completion, assert no automatic retry, and check catalog lookup in
+all ten locales. The translations are machine-authored and need human review.
+
+A synthetic Chromium fixture using the real snackbar emitter and theme showed
+the long notice overflowing above a 360 × 380 CSS-zoom-2 viewport. An opt-in
+compact, keyboard-scrollable layout keeps this notice within the observed window
+without changing ordinary snackbars; it remains open until closed. Light/dark,
+360 × 380 and 800 × 600 at CSS zoom 1 and 2 passed focused scrolling, close
+hit-testing, and an ordinary Undo action in the fixture. All ten locales in both
+schemes at 360 × 380 zoom 2 fit the warning container and reached the text end
+with End when scrolling was required. The [light before](../assets/437-history-warning-before-light-360-zoom2.png),
+[light after](../assets/437-history-warning-after-light-360-zoom2.png),
+[dark before](../assets/437-history-warning-before-dark-360-zoom2.png),
+[dark after](../assets/437-history-warning-after-dark-360-zoom2.png) and
+[keyboard recording](../assets/437-history-warning-keyboard-360-zoom2.gif)
+show a fixture, not an actual failed native write. “Before” removes only the
+compact-layout class from the new warning to expose the geometry, rather than
+showing the old message. The fixture was removed after capture.
+
+Limitations: the warning covers much of a short, zoomed window until dismissed;
+text must be scrolled. In a synthetic two-toast stack, expanding the stack at
+zoom 2 placed the older warning above the viewport while the newer toast was
+present; it returned after the newer one was dismissed. This is not a complete
+multi-toast, touch, screen-reader, OS scaling or native-WebKit audit. No Tauri
+transport ordering or persistence was proven, and the warning cannot substitute
+for a durable create/settlement protocol. The full forced Turbo run on staged
+tree `5bb86cb3ab6efdbceeade328d5adaee8e8f89e5a` passed 22/22 tasks with
+6,876 desktop tests passing and 54 skipped, before this warning change.
+
+The subsequent forced, uncached serial Turbo run on staged tree
+`6126369a01aee3b0a5b0c60ef25309595e7ad837` included the notice and passed 22/22
+tasks: 6,889 desktop tests passed and 54 skipped. This documentation-only
+paragraph was added afterward. Base `a58f914` remained unchanged at the next
+remote check; PR #454 remained `DIRTY`/`CONFLICTING` at remote head `e69cb5a`.
+
+### Theme-mode menu follow-up
+
+The theme trigger now supplies a unique accessible name reference to its menu
+and an `aria-controls` relationship while open. The tooltip interpolates the
+localized choice rather than the English internal value; a French-catalog test
+checks it against the selected menu item. Existing translations, including the
+French translation of “Light”, were not independently reviewed. Two focused
+suites passed five tests; desktop TypeScript and targeted oxlint passed.
+
+An actual-component Chromium fixture with mocked native bridge, at 360 × 380
+and 800 × 600 in both schemes and CSS zoom 1, verified the named menu, checked
+radio, Home/ArrowDown/Enter selection, Escape, and trigger focus restoration.
+The fixture was removed. At 360 × 380 with CSS zoom 2 applied to the document,
+the menu measured x=322..598 and y=182..518, outside the viewport. This is an
+unfixed synthetic CSS-zoom positioning problem, not evidence that OS scaling or
+native WebView zoom behaves identically. A safe general MUI popover positioning
+solution and validation on supported native environments remain open; no
+screen-reader or native accessibility conclusion follows from this fixture.
+
+The forced serial uncached Turbo run on staged tree
+`0b8965e3989aebe3a37287caf03e629d2c45a02c` passed all 22 tasks; desktop
+reported 6,891 passed and 54 skipped. The base remained `a58f914` at the
+subsequent remote check, and PR #454 remained conflicting at head `e69cb5a`.
+This verification does not establish native build, persistence or target-WebView
+behavior and does not make the content-only base integration Git ancestry.
+
+### Profile menu and compact editor
+
+Individual inspection of `AppHeader` found that its only profile-dialog entry
+point was hidden below the `sm` breakpoint. The header now retains a compact,
+40 CSS-pixel avatar button there, with the existing localized “My profile”
+label and title; larger widths retain the name and plan. The menu references
+its trigger as its accessible name, opts into the existing compact menu fallback,
+and waits for its closing transition before opening the profile dialog. A jsdom
+regression checks the named relationship and focus handoff to a dialog fixture;
+restoring the old immediate handoff fails that check.
+
+At 360 × 380 and document CSS zoom 2, the actual profile editor's footer and the
+nested discard confirmation were previously clipped or unreachable. The editor
+now uses a scrollable compact layout with wrapping photo controls and stacked
+footer actions. Its discard confirmation opts into a compact layout without
+changing other confirmation dialogs. This is a tradeoff: in a very short window
+only a portion of the editor is visible at once and users must scroll. It is not
+a general solution for all popovers or nested dialogs.
+
+An isolated Chromium fixture used the actual header, profile editor and shared
+confirmation with a mocked native bridge and seeded account. In both schemes,
+keyboard opening, Escape, profile Cancel and focus return passed at 360 × 380,
+640 × 400 and 800 × 600 at CSS zoom 1; the 360 × 380 and 800 × 600 cases
+also passed at CSS zoom 2. Eight editor cases covered entering a draft,
+cancelling discard while retaining it, then discarding and returning focus.
+All ten locale catalogs in both schemes passed that draft/discard flow at
+360 × 380 and zoom 2. A separate synthetic PNG pick/remove check passed in both
+schemes without saving. Seven focused suites passed 37 tests; desktop TypeScript
+and targeted oxlint passed. These checks did not save a real profile or establish
+native image-picker behavior, persistence, OS scaling, WebKit or screen-reader
+behavior. Existing translations were not human-reviewed.
+
+The isolated fixture's [light header before](../assets/437-profile-menu/before-light-360.png)
+and [after](../assets/437-profile-menu/after-light-360.png),
+[dark before](../assets/437-profile-menu/before-dark-360.png) and
+[after](../assets/437-profile-menu/after-dark-360.png), and its
+[light editor before](../assets/437-profile-menu/profile-before-light-360-zoom2.png),
+[after](../assets/437-profile-menu/profile-after-light-360-zoom2.png) and
+[scrolled footer](../assets/437-profile-menu/profile-footer-light-360-zoom2.png)
+show simulated account state, not the full application. Dark editor stills and
+menu stills are alongside them. The [keyboard recording](../assets/437-profile-menu/profile-keyboard-360-zoom2.gif)
+shows an unsaved draft and discard in the fixture; it begins with programmatic
+focus on the trigger and thereafter uses keyboard input. No real write ran.
+
+The subsequent forced serial uncached Turbo run on staged tree
+`2d95052e9c598f37fd61c3746abaf60e23f89206` passed all 22 tasks, including
+6,892 desktop tests passed and 54 skipped. At the next remote check the base
+remained `a58f914` and PR #454 was still conflicting at `e69cb5a`. This
+paragraph is documentation-only; native and acceptance limitations above remain.
+
+### Theme-menu compact follow-up
+
+The synthetic CSS-zoom positioning failure recorded above has since been
+addressed for this menu with the same bounded compact-viewport approach used
+by selected shared menus; it is not a global MUI fix. At 360 × 380 and CSS
+zoom 2 the paper is bounded but must scroll to reveal the last choice. In a
+mock-bridge actual-component Chromium fixture, both themes at 360 × 380 and
+800 × 600, zoom 1 and 2, passed focus, Home/ArrowDown/End, selection, Escape,
+and focus return; a pointer-wheel check selected System in both themes at
+360 × 380 zoom 2. All ten locale catalogs in both schemes passed the named
+menu, End-to-System, selection and focus-return flow at that small size and
+zoom. Two focused suites passed five tests; desktop TypeScript and targeted
+oxlint passed. These are browser-fixture results, not native OS scaling,
+WebKit, screen-reader, or theme-persistence verification.
+
+The fixture's [light before](../assets/437-theme-menu/before-light-360-zoom2.png)
+and [after](../assets/437-theme-menu/after-light-360-zoom2.png),
+[dark before](../assets/437-theme-menu/before-dark-360-zoom2.png) and
+[after](../assets/437-theme-menu/after-dark-360-zoom2.png), and the
+[keyboard recording](../assets/437-theme-menu/keyboard-360-zoom2.gif) show the
+same simulated viewport. The recording starts with programmatic trigger focus;
+subsequent actions use the keyboard. The menu can cover neighboring controls
+while open, and the scrollbar/last item is not fully visible until navigation.
+
+The forced serial uncached Turbo run for staged tree
+`8a6db7c9291221018fcde040ea2bf37886617b3d` passed all 22 tasks; desktop
+reported 6,892 passed and 54 skipped. Base remained `a58f914`, and PR #454
+remained conflicting at `e69cb5a` at the next remote check. This final paragraph
+is documentation only; it does not establish native behavior or close the audit.
+
+### Beta-channel confirmation and update-in-progress handoff
+
+The beta opt-in confirmation was inspected separately from the generic
+confirmation. In a 360 × 380 CSS-zoom-2 Chromium fixture its title, explanation
+and actions were clipped. It now opts into the bounded, scrollable confirmation
+layout. The explanation becomes the initial named focus region without scrolling
+the title out of view; a user who already moved focus during entry is not
+repositioned. The shared confirmation's new focus behavior is opt-in.
+
+A second modeled state change exposed an unrelated lock-in: if an update began
+downloading while the confirmation was open, `busy` blocked both Join and
+Cancel, preventing dismissal for the duration. Join remains unavailable during
+the update, the existing localized downloading/installing status is shown, and
+Cancel and Escape remain available. The handler reads the current updater state
+as well as using the synchronous pending-write guard, so a stale pre-render
+click cannot start a channel change after an install begins. If the opener has
+become disabled, focus falls back to the selected channel after the dialog
+unmounts, unless the user has moved focus elsewhere. The same fallback covers
+a pending confirmed save. This does not cancel, modify or restart an update.
+
+With mocked native transport, Chromium checks covered light/dark, 360 × 380 and
+800 × 600 at CSS zoom 1 and 2: keyboard reading, cancel, focus return, a held
+preference write, and simulated download starting while the dialog was open.
+The latter covered both Escape and pointer Cancel. All ten catalogs in both
+schemes reached the end of the explanation with PageDown and cancelled at
+360 × 380 zoom 2. Nine focused suites passed 92 tests, TypeScript and targeted
+oxlint passed; Fallow against `a58f914` exited 0 with warnings (75 complexity
+findings, nine clone groups, no dead-code findings). These are synthetic UI and
+state checks, not evidence of real updater installation, durable channel saves,
+network, native WebView, OS scaling or assistive technology. A rejected native
+preference write can still have an uncertain outcome; this work does not solve
+its settlement protocol.
+
+The isolated fixture's [light before](../assets/437-update-channel/before-light-360-zoom2.png)
+and [after](../assets/437-update-channel/after-light-360-zoom2.png),
+[dark before](../assets/437-update-channel/before-dark-360-zoom2.png) and
+[after](../assets/437-update-channel/after-dark-360-zoom2.png), and the
+[keyboard recording](../assets/437-update-channel/keyboard-360-zoom2.gif) use
+mocked state; the recording starts with programmatic focus and then uses the
+keyboard, and cancels without changing the channel. Very small windows still
+require scrolling to read and act. The current translations were not human
+reviewed.
+
+A subsequent forced serial uncached Turbo run on staged tree
+`32e631423b16b944ae80b4966a90386f2e070d1e` passed all 22 tasks: 6,898 desktop
+tests passed and 54 were skipped. The remote base remained `a58f914` and PR
+#454 remained conflicting at `e69cb5a` on the following check. This paragraph
+is documentation-only; native, ancestry, review and audit blockers remain.
+
+### ElevenLabs keyterms consent at compact size
+
+The provider-gated consent in Privacy & Data was checked on its actual page,
+not inferred from the shared confirmation. At 360 × 380 with document CSS zoom
+2, its title filled the paper and the 20% surcharge explanation and actions
+were clipped. It now opts into the same bounded, whole-paper scrolling layout;
+its existing independently focusable explanation and explicit consent behavior
+are unchanged. At this size the content and actions do not fit at once and must
+be scrolled.
+
+A mocked-native Chromium fixture seeded a synthetic ElevenLabs provider and
+opened the real page. In light/dark at 360 × 380 and 800 × 600, zoom 1 and 2,
+keyboard navigation reached the explanation's end, Cancel returned focus to
+the unchecked switch, and no preference write occurred. In separate confirmation
+cases the fixture performed exactly one mocked preference write and displayed
+the checked switch. At 360 × 380 zoom 2, all ten catalogs in both schemes
+passed the read/cancel path and pointer hit-testing of the confirmation with a
+single mocked write. The first synthetic confirmation attempt removed the row
+because the fixture had seeded provider UI and preferences inconsistently; the
+fixture was corrected to seed both, and no inference was made from that failure.
+Five focused suites passed 33 tests; desktop TypeScript, targeted oxlint and
+Fallow (warning verdict) passed. This does not demonstrate real ElevenLabs calls,
+a native preference write or its durable/ambiguous outcome, real billing,
+WebKit, OS scaling or screen-reader behavior. Translations were not human reviewed.
+
+The fixture's [light before](../assets/437-keyterms-compact/before-light-360-zoom2.png)
+and [after](../assets/437-keyterms-compact/after-light-360-zoom2.png),
+[dark before](../assets/437-keyterms-compact/before-dark-360-zoom2.png) and
+[after](../assets/437-keyterms-compact/after-dark-360-zoom2.png) show the actual
+page with synthetic data. The [keyboard recording](../assets/437-keyterms-compact/keyboard-360-zoom2.gif)
+starts with programmatic focus, then uses keyboard input and cancels; it makes
+no preference write. This is a new capture, not a retroactive pass of the older
+GIF whose OCR validation failed.
+
+The forced serial uncached Turbo run on staged tree
+`546f8d177eacd77693da4fbceb7a5b0c6f1b9f6b` passed all 22 tasks, including
+6,899 desktop tests passed and 54 skipped. Base remained `a58f914` and PR #454
+was still conflicting at `e69cb5a` on the following remote check. This paragraph
+is documentation only; it does not close the native, ancestry, review or audit
+blockers.

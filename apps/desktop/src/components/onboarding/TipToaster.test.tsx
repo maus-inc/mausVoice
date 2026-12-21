@@ -85,8 +85,32 @@ vi.mock("framer-motion", async () => {
     useReducedMotion: () => true,
     AnimatePresence,
     motion: {
-      div: ({ children }: { children: ReactNode }) =>
-        React.createElement("div", null, children),
+      div: ({
+        children,
+        style,
+        role,
+        tabIndex,
+        "aria-label": label,
+        "data-voice-typing-tip": dataTip,
+      }: {
+        children: ReactNode;
+        style?: React.CSSProperties;
+        role?: string;
+        tabIndex?: number;
+        "aria-label"?: string;
+        "data-voice-typing-tip"?: string;
+      }) =>
+        React.createElement(
+          "div",
+          {
+            style,
+            role,
+            tabIndex,
+            "aria-label": label,
+            "data-voice-typing-tip": dataTip,
+          },
+          children,
+        ),
     },
   };
 });
@@ -217,6 +241,60 @@ describe("TipToaster", () => {
     );
   });
 
+  it("bounds the compact tip through its motion wrapper without blocking the page", async () => {
+    await renderToaster("/dashboard/styling");
+    const card = document.querySelector<HTMLElement>('[data-tip-card="true"]')!;
+    const motion = card.parentElement!;
+    const wrapper = motion.parentElement!;
+    expect(motion.style.height).toBe("100%");
+    expect(getComputedStyle(stack()).pointerEvents).toBe("none");
+    const mediaRules = [...document.styleSheets].flatMap((sheet) =>
+      [...sheet.cssRules].flatMap((rule) =>
+        rule instanceof CSSMediaRule &&
+        rule.conditionText === "(max-height: 500px)"
+          ? [...rule.cssRules].filter(
+              (child): child is CSSStyleRule =>
+                child instanceof CSSStyleRule &&
+                wrapper.matches(child.selectorText),
+            )
+          : [],
+      ),
+    );
+    expect(mediaRules.some((rule) => rule.style.maxHeight === "60%")).toBe(
+      true,
+    );
+  });
+
+  it("keeps the existing tip focused while a voice prompt joins a scrollable stack", async () => {
+    await renderToaster("/dashboard/styling");
+    const card = document.querySelector<HTMLElement>('[data-tip-card="true"]')!;
+    card.focus();
+    mocks.state.voiceTypingTipPrompt = {
+      id: 11,
+      variantIndex: 0,
+      ctaKind: "try",
+      shortcutCombo: null,
+      shownAtMs: 1,
+      noThanksRevealAtMs: 2,
+      noThanksVisible: true,
+      mirroredOnPill: false,
+    };
+    await renderToaster("/dashboard/styling");
+    const region = document.querySelector<HTMLElement>(
+      '[role="region"][aria-label="Tips"]',
+    )!;
+    expect(region.getAttribute("tabindex")).toBe("0");
+    expect(getComputedStyle(region).overflowY).toBe("auto");
+    expect(region.contains(card)).toBe(true);
+    expect(document.activeElement).toBe(card);
+    expect(region.textContent).toContain("Try voice typing");
+    mocks.state.voiceTypingTipPrompt = null;
+    await renderToaster("/dashboard/styling");
+    expect(document.querySelector('[aria-label="Tips"]')).toBeNull();
+    expect(document.querySelector('[data-tip-card="true"]')).toBe(card);
+    expect(document.activeElement).toBe(card);
+  });
+
   it("matches the route even with a trailing slash", async () => {
     // React Router renders existing routes with a trailing slash and keeps
     // it in `pathname`; the match must still hold or the tip hides there.
@@ -313,9 +391,24 @@ describe("TipToaster", () => {
       input.dispatchEvent(new Event("scroll"));
     });
 
+    const leftDock = document.querySelector<HTMLElement>(
+      '[data-voice-typing-tip-dock="bottom-left"]',
+    )!;
+    expect(leftDock).not.toBeNull();
+    const scrollRegion = leftDock.querySelector<HTMLElement>(
+      '[role="region"][aria-label="Voice typing tip"]',
+    )!;
+    expect(scrollRegion.getAttribute("tabindex")).toBe("0");
+    await act(async () => {
+      scrollRegion.focus();
+    });
+    expect(document.activeElement).toBe(scrollRegion);
+    await act(async () => {
+      scrollRegion.dispatchEvent(new Event("scroll"));
+    });
     expect(
       document.querySelector('[data-voice-typing-tip-dock="bottom-left"]'),
-    ).not.toBeNull();
+    ).toBe(leftDock);
     input.remove();
   });
 

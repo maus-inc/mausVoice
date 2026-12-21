@@ -251,6 +251,8 @@ type MenuPopoverProps = {
   onClose: () => void;
   items: MenuPopoverItem[];
   menuAriaLabelledBy?: string;
+  /** Use a viewport-bounded surface when the available space is very small. */
+  compactViewportFallback?: boolean;
   sx?: SxProps;
   anchorOrigin?: PopoverOrigin;
   transformOrigin?: PopoverOrigin;
@@ -267,6 +269,7 @@ export const MenuPopover = ({
   onClose,
   items,
   menuAriaLabelledBy,
+  compactViewportFallback = false,
   sx,
   anchorOrigin,
   transformOrigin,
@@ -311,7 +314,30 @@ export const MenuPopover = ({
         }
       }
       slotProps={{
-        paper: { sx: chromeMenuPaperSx },
+        root: compactViewportFallback
+          ? { sx: { containerType: "size" } }
+          : undefined,
+        paper: {
+          sx: [
+            chromeMenuPaperSx,
+            ...(compactViewportFallback
+              ? [
+                  {
+                    // MUI positions the paper using viewport coordinates; in a
+                    // tiny zoomed viewport that can place it outside the window.
+                    // A bounded surface is preferable to an unreachable menu.
+                    "@container (max-width:320px) or (max-height:320px)": {
+                      top: "24px !important",
+                      left: "16px !important",
+                      right: "16px !important",
+                      maxWidth: "calc(100% - 32px) !important",
+                      maxHeight: "calc(100% - 48px) !important",
+                    },
+                  },
+                ]
+              : []),
+          ],
+        },
         transition: {
           onExited: () => {
             const action = afterClose.current;

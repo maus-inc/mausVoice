@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import en from "../../i18n/locales/en.json";
+import de from "../../i18n/locales/de.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
@@ -25,12 +28,9 @@ const {
 });
 
 vi.mock("react-intl", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react-intl")>();
-  return {
-    ...actual,
-    FormattedMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-      defaultMessage,
-  };
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
 });
 
 vi.mock("../../repos/ollama.repo", () => ({
@@ -62,17 +62,27 @@ ensureUiHarness();
 let container: HTMLDivElement;
 let root: Root;
 
-const renderPicker = (baseUrl: string | null) => {
+const renderPicker = (
+  baseUrl: string | null,
+  locale: "en" | "de" = "en",
+  onModelSelect = vi.fn(),
+  disabled = false,
+) => {
   act(() => {
     root.render(
-      createElement(OpenAICompatibleModelPicker, {
-        apiKeyId: "key-1",
-        baseUrl,
-        apiKey: null,
-        includeV1Path: true,
-        selectedModel: null,
-        onModelSelect: vi.fn(),
-      }),
+      createElement(
+        IntlProvider,
+        { locale, messages: locale === "de" ? de : en },
+        createElement(OpenAICompatibleModelPicker, {
+          apiKeyId: "key-1",
+          baseUrl,
+          apiKey: null,
+          includeV1Path: true,
+          selectedModel: null,
+          onModelSelect,
+          disabled,
+        }),
+      ),
     );
   });
 };
@@ -96,6 +106,56 @@ afterEach(() => {
 });
 
 describe("OpenAICompatibleModelPicker polling", () => {
+  it("localizes the available model input placeholder", async () => {
+    renderPicker("http://127.0.0.1:8080", "de");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector("input")).not.toBeNull();
+    expect(container.querySelector("input")?.getAttribute("placeholder")).toBe(
+      de.select_or_type_a_model,
+    );
+  });
+
+  it("forwards typed and selected models and respects disabled state", async () => {
+    const onModelSelect = vi.fn();
+    renderPicker("http://127.0.0.1:8080", "en", onModelSelect);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const input = container.querySelector("input");
+    expect(input).not.toBeNull();
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      input!.focus();
+      setValue.call(input, "custom-model");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onModelSelect).toHaveBeenCalledWith("custom-model");
+    await act(async () => {
+      setValue.call(input, "");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(onModelSelect).toHaveBeenCalledWith(null);
+    const option = Array.from(
+      document.querySelectorAll('[role="option"]'),
+    ).find((element) => element.textContent === "model-a") as
+      HTMLElement | undefined;
+    expect(option).toBeDefined();
+    act(() => option!.click());
+    expect(onModelSelect).toHaveBeenCalledWith("model-a");
+    renderPicker("http://127.0.0.1:8080", "en", onModelSelect, true);
+    expect(container.querySelector("input")?.disabled).toBe(true);
+  });
+
   it("does not start a second probe while one is still in flight", async () => {
     vi.useFakeTimers();
     try {

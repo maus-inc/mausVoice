@@ -7,9 +7,10 @@
 //   1. Offline (always): asserts the configured [[rules]] regex would match a
 //      A real key file and a base64-wrapped one. This validates
 //      the gitleaks.toml wiring without any network or binary.
-//   2. Live (with gitleaks at a trusted install path): builds a throwaway git repo with an
-//      add-then-delete key, runs `gitleaks detect` over its history, and
-//      asserts the scan FAILS (i.e. catches the deleted secret). It also
+//   2. Live (with gitleaks at a trusted install path, or a digest-verified
+//      binary named by MAUSVOICE_GITLEAKS_BIN): builds a throwaway git repo
+//      with an add-then-delete key, runs `gitleaks detect` over its history,
+//      and asserts the scan FAILS (i.e. catches the deleted secret). It also
 //      asserts a clean final tree alone would PASS, proving history scanning
 //      is what catches the add-then-delete case.
 //
@@ -27,6 +28,11 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  GITLEAKS_CANDIDATES,
+  GITLEAKS_ENV_VAR,
+  resolveGitleaks,
+} from "./gitleaks-resolver.mjs";
 import {
   rulesSection,
   stripTomlComments,
@@ -113,25 +119,19 @@ console.log(
 
 // ---- Phase 2: live add-then-delete history scan (requires `gitleaks`) ----
 // Gitleaks and git are invoked via absolute paths so neither binary is ever
-// resolved through a possibly-attacker-controlled PATH (S4036).
-const GITLEAKS_CANDIDATES = [
-  "/usr/local/bin/gitleaks",
-  "/usr/bin/gitleaks",
-  "/opt/homebrew/bin/gitleaks",
-];
+// resolved through a possibly-attacker-controlled PATH (S4036). See
+// `gitleaks-resolver.mjs` for the trusted paths and the digest-verified
+// vendored alternative.
 const GIT_BIN = "/usr/bin/git";
-let gitleaks = null;
-for (const candidate of GITLEAKS_CANDIDATES) {
-  try {
-    execFileSync(candidate, ["version"]);
-    gitleaks = candidate;
-    break;
-  } catch {
-    // try the next allowlisted absolute path
-  }
+
+let gitleaks;
+try {
+  gitleaks = resolveGitleaks();
+} catch (err) {
+  fail(err.message);
 }
 if (!gitleaks) {
-  const missing = `No runnable gitleaks at ${GITLEAKS_CANDIDATES.join(", ")}.`;
+  const missing = `No runnable gitleaks at ${GITLEAKS_CANDIDATES.join(", ")} and no ${GITLEAKS_ENV_VAR}.`;
   if (process.argv.includes("--require-live")) fail(missing);
   console.log(`SKIP (live): ${missing} Only the offline assertions ran.`);
   process.exit(0);

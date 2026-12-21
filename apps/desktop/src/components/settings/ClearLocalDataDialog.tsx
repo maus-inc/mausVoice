@@ -1,20 +1,17 @@
+import { Button, DialogActions, DialogContent, Stack } from "@mui/material";
 import {
-  Alert,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  Typography,
-} from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { invoke } from "@tauri-apps/api/core";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
 import { StorageUnavailableError } from "../../utils/local-storage.utils";
 import { ConfirmationField } from "./ConfirmationField";
-import { ConsequenceList } from "./ConsequenceList";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { resetAutoLearnSessionState } from "../../actions/edit-watch.actions";
 import { resetVoiceTypingTipSessionState } from "../../actions/voice-typing-tip.actions";
@@ -30,6 +27,15 @@ import { getLogger } from "../../utils/log.utils";
 import { disableAnalyticsPersistenceForLocalDataClear } from "../../utils/analytics-persistence.utils";
 import { resetPendingTranscriptionDeletes } from "../../utils/pending-transcription-delete";
 import { stopLocalDataSubsystems } from "../../utils/stop-local-data-subsystems";
+import { localizeLocalDataGateMessage } from "./backup-dialog.utils";
+import { BackupDialogShell } from "./BackupDialogShell";
+import {
+  BackupFlowHeader,
+  BackupFooterHint,
+  BackupNotice,
+  BackupNoticeList,
+  BackupOperationStage,
+} from "./BackupFlow";
 
 const CONFIRMATION_PHRASE = "clear";
 
@@ -49,11 +55,15 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
     // removed would send someone looking for data that is already gone.
     return intl.formatMessage({
       defaultMessage:
-        "Your saved recordings and history were removed, but mausVoice could not reach this computer\u2019s storage, so some preferences may remain. Check that the app is allowed to store data, then try again.",
+        "Your saved recordings and history were removed, but mausVoice could not reach this computer's storage, so some preferences may remain. Check that the app is allowed to store data, then try again.",
     });
   }
-  if (error instanceof Error) {
-    return error.message;
+  // Tauri commands reject with their serialized `Result::Err(String)`, not
+  // necessarily an Error instance. Preserve actionable native instructions in
+  // both forms; an empty or unknown rejection still gets a useful fallback.
+  const message = error instanceof Error ? error.message : error;
+  if (typeof message === "string" && message.trim()) {
+    return localizeLocalDataGateMessage(message) ?? message;
   }
   return intl.formatMessage({
     defaultMessage: "Failed to clear local data.",
@@ -74,6 +84,15 @@ const describeClearCleanupError = (
   const message =
     error instanceof Error ? error.message : "Failed to clear local data.";
   return describeClearFailure(error, intl) || message;
+};
+
+const stopSubsystemsOrError = async (): Promise<unknown> => {
+  try {
+    await stopLocalDataSubsystems();
+    return null;
+  } catch (error) {
+    return error;
+  }
 };
 
 const useLocalDataClearState = () => {
@@ -110,6 +129,202 @@ const useLocalDataClearState = () => {
     clearStartedRef,
     releaseClearRef,
   };
+};
+
+const clearFooterHint = (
+  isClearing: boolean,
+  recoveryRequired: boolean,
+  errorMessage: string | null,
+  intl: IntlShape,
+): string | null => {
+  if (isClearing) {
+    return intl.formatMessage({ defaultMessage: "Keep mausVoice open." });
+  }
+  if (recoveryRequired && !errorMessage) {
+    return intl.formatMessage({
+      defaultMessage: "Retry to finish the interrupted clear.",
+    });
+  }
+  return null;
+};
+
+const ClearLocalDataBody = ({
+  isClearing,
+  recoveryRequired,
+  errorMessage,
+  confirmationValue,
+  setConfirmationValue,
+  confirmationRef,
+  errorRef,
+}: {
+  isClearing: boolean;
+  recoveryRequired: boolean;
+  errorMessage: string | null;
+  confirmationValue: string;
+  setConfirmationValue: (value: string) => void;
+  confirmationRef: RefObject<HTMLInputElement | null>;
+  errorRef: RefObject<HTMLDivElement | null>;
+}) => (
+  <DialogContent dividers>
+    {isClearing ? (
+      <BackupOperationStage
+        title={<FormattedMessage defaultMessage="Clearing this device" />}
+        description={
+          <FormattedMessage defaultMessage="mausVoice is removing your local data. The app restarts when this finishes." />
+        }
+        indeterminateLabel={
+          <FormattedMessage defaultMessage="Removing your data" />
+        }
+      />
+    ) : (
+      <Stack spacing={3} sx={{ pt: 0.5 }}>
+        <BackupFlowHeader
+          title={<FormattedMessage defaultMessage="Reset this device" />}
+          description={
+            <FormattedMessage defaultMessage="This cannot be undone. Your account and sign-in stay as they are." />
+          }
+        />
+        <BackupNotice
+          tone="warning"
+          title={<FormattedMessage defaultMessage="This removes" />}
+        >
+          <BackupNoticeList
+            items={[
+              <FormattedMessage
+                key="preferences"
+                defaultMessage="Preferences and settings"
+              />,
+              // The name and the photo are two stores. The name is a column
+              // on `user_profiles`, which the native wipe deletes, and the
+              // photo is this device's own file. To the person reading the
+              // list they are one thing.
+              <FormattedMessage
+                key="profile"
+                defaultMessage="Your profile name and photo"
+              />,
+              <FormattedMessage
+                key="dictionary"
+                defaultMessage="Dictionary entries"
+              />,
+              <FormattedMessage
+                key="transcriptions"
+                defaultMessage="Saved transcriptions and audio"
+              />,
+            ]}
+          />
+        </BackupNotice>
+        <ConfirmationField
+          phrase={CONFIRMATION_PHRASE}
+          value={confirmationValue}
+          onChange={setConfirmationValue}
+          disabled={isClearing}
+          inputRef={confirmationRef}
+        />
+        {recoveryRequired && !errorMessage ? (
+          <BackupNotice tone="warning">
+            <FormattedMessage defaultMessage="A previous clear was interrupted. Retry to finish deleting local data." />
+          </BackupNotice>
+        ) : null}
+        {errorMessage ? (
+          <div ref={errorRef}>
+            <BackupNotice tone="error">{errorMessage}</BackupNotice>
+          </div>
+        ) : null}
+      </Stack>
+    )}
+  </DialogContent>
+);
+
+const ClearLocalDataActions = ({
+  isClearing,
+  clearStarted,
+  confirmationMatches,
+  hint,
+  close,
+  handleClear,
+}: {
+  isClearing: boolean;
+  clearStarted: boolean;
+  confirmationMatches: boolean;
+  hint: string | null;
+  close: () => void;
+  handleClear: () => Promise<void>;
+}) => {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = confirmRef.current;
+    if (!isClearing || !button || document.activeElement !== button) return;
+    const rect = button.getBoundingClientRect();
+    const paper = button.closest('[role="dialog"]')?.getBoundingClientRect();
+    if (
+      rect.top < Math.max(0, paper?.top ?? 0) ||
+      rect.left < Math.max(0, paper?.left ?? 0) ||
+      rect.bottom > Math.min(window.innerHeight, paper?.bottom ?? Infinity) ||
+      rect.right > Math.min(window.innerWidth, paper?.right ?? Infinity)
+    ) {
+      button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [isClearing]);
+
+  return (
+    <DialogActions
+      sx={{
+        justifyContent: "space-between",
+        gap: 2,
+        "@container (max-width: 220px)": { flexWrap: "wrap" },
+      }}
+    >
+      <BackupFooterHint>{hint}</BackupFooterHint>
+      <Stack
+        data-backup-buttons
+        direction="row"
+        spacing={1}
+        sx={{ flexShrink: 0 }}
+      >
+        <Button onClick={close} disabled={isClearing || clearStarted}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+        <Button
+          ref={confirmRef}
+          color="error"
+          variant="contained"
+          onClick={() => void handleClear()}
+          disabled={!confirmationMatches}
+          aria-disabled={isClearing || undefined}
+          aria-busy={isClearing || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              "&:hover": { backgroundColor: "action.disabledBackground" },
+            },
+            '&[aria-disabled="true"]:focus-visible, &[aria-disabled="true"].Mui-focusVisible':
+              {
+                outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+                outlineColor: "primary.main",
+                // Keep the ring inside a scrolled paper at very large zoom.
+                outlineOffset: -2,
+              },
+            "@container (max-width: 220px)": {
+              "& .MuiStack-root": {
+                flexDirection: "column",
+                "& > :not(style) ~ :not(style)": { ml: 0, mt: 0.5 },
+              },
+            },
+          }}
+        >
+          {isClearing ? (
+            <BusyButtonLabel>
+              <FormattedMessage defaultMessage="Clear local data" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Clear local data" />
+          )}
+        </Button>
+      </Stack>
+    </DialogActions>
+  );
 };
 
 export const ClearLocalDataDialog = () => {
@@ -165,6 +380,19 @@ export const ClearLocalDataDialog = () => {
   const confirmationMatches =
     confirmationValue.trim().toLowerCase() === CONFIRMATION_PHRASE;
 
+  const reportClearFailure = (error: unknown, stoppingSubsystems: boolean) => {
+    // An error message cannot establish which native operation produced it or
+    // whether another operation is still running. Once a clear lease exists,
+    // keep its recovery marker and browser gate until completion or restart.
+    getLogger().error(
+      "Failed to clear local data",
+      typeof error === "string" ? new Error(error) : error,
+    );
+    setErrorMessage(describeClearCleanupError(error, stoppingSubsystems, intl));
+    clearInFlight.current = false;
+    setIsClearing(false);
+  };
+
   const handleClear = async () => {
     if (!confirmationMatches || isClearing || clearInFlight.current) {
       return;
@@ -183,14 +411,7 @@ export const ClearLocalDataDialog = () => {
         setClearStarted(true);
       }
 
-      let subsystemStopError: unknown;
-      let subsystemStopFailed = false;
-      try {
-        await stopLocalDataSubsystems();
-      } catch (stopError) {
-        subsystemStopFailed = true;
-        subsystemStopError = stopError;
-      }
+      const subsystemStopError = await stopSubsystemsOrError();
 
       await invoke("clear_local_data");
       resetPendingTranscriptionDeletes();
@@ -198,7 +419,7 @@ export const ClearLocalDataDialog = () => {
       resetVoiceTypingTipSessionState();
       clearAppLocalStorage();
 
-      if (subsystemStopFailed) {
+      if (subsystemStopError !== null) {
         stoppingSubsystems = true;
         throw subsystemStopError;
       }
@@ -208,94 +429,41 @@ export const ClearLocalDataDialog = () => {
       // Keep the browser-side gate closed until this reload resets the stores.
       window.location.reload();
     } catch (error) {
-      getLogger().error(
-        "Failed to clear local data",
-        typeof error === "string" ? new Error(error) : error,
-      );
-      setErrorMessage(
-        describeClearCleanupError(error, stoppingSubsystems, intl),
-      );
-      clearInFlight.current = false;
-      setIsClearing(false);
+      reportClearFailure(error, stoppingSubsystems);
     }
   };
 
+  const hint = clearFooterHint(
+    isClearing,
+    recoveryRequired,
+    errorMessage,
+    intl,
+  );
+
   return (
-    <Dialog open={open} onClose={handleDismiss} fullWidth maxWidth="sm">
-      <DialogTitle>
-        <FormattedMessage defaultMessage="Clear local data" />
-      </DialogTitle>
-      <DialogContent>
-        <Stack spacing={2.5} sx={{ mt: 1 }}>
-          <ConsequenceList
-            label={<FormattedMessage defaultMessage="This removes" />}
-            items={[
-              <FormattedMessage
-                key="preferences"
-                defaultMessage="Preferences and settings"
-              />,
-              // The name and the photo are two stores — the name is a column
-              // on `user_profiles`, which the native wipe deletes, and the
-              // photo is this device's own file — but they are one thing to
-              // the person reading this list.
-              <FormattedMessage
-                key="profile"
-                defaultMessage="Your profile name and photo"
-              />,
-              <FormattedMessage
-                key="dictionary"
-                defaultMessage="Dictionary entries"
-              />,
-              <FormattedMessage
-                key="transcriptions"
-                defaultMessage="Saved transcriptions and audio"
-              />,
-            ]}
-          />
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            <FormattedMessage defaultMessage="This cannot be undone. Your account and sign-in stay as they are." />
-          </Typography>
-          <ConfirmationField
-            phrase={CONFIRMATION_PHRASE}
-            value={confirmationValue}
-            onChange={setConfirmationValue}
-            disabled={isClearing}
-            inputRef={confirmationRef}
-          />
-          {recoveryRequired && !errorMessage && (
-            <Alert severity="warning" variant="outlined">
-              <FormattedMessage defaultMessage="A previous clear was interrupted. Retry to finish deleting local data." />
-            </Alert>
-          )}
-          {errorMessage && (
-            <Alert ref={errorRef} severity="error" variant="outlined">
-              {errorMessage}
-            </Alert>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={close} disabled={isClearing || clearStarted}>
-          <FormattedMessage defaultMessage="Cancel" />
-        </Button>
-        <Button
-          color="error"
-          variant="contained"
-          onClick={() => void handleClear()}
-          disabled={!confirmationMatches || isClearing}
-          // The label stays while the button is busy, so the control never
-          // loses its name during the one action that empties the device.
-          aria-busy={isClearing || undefined}
-        >
-          {isClearing ? (
-            <BusyButtonLabel>
-              <FormattedMessage defaultMessage="Clear local data" />
-            </BusyButtonLabel>
-          ) : (
-            <FormattedMessage defaultMessage="Clear local data" />
-          )}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <BackupDialogShell
+      open={open}
+      onClose={handleDismiss}
+      closeDisabled={isClearing || clearStarted}
+      title={<FormattedMessage defaultMessage="Clear local data" />}
+    >
+      <ClearLocalDataBody
+        isClearing={isClearing}
+        recoveryRequired={recoveryRequired}
+        errorMessage={errorMessage}
+        confirmationValue={confirmationValue}
+        setConfirmationValue={setConfirmationValue}
+        confirmationRef={confirmationRef}
+        errorRef={errorRef}
+      />
+      <ClearLocalDataActions
+        isClearing={isClearing}
+        clearStarted={clearStarted}
+        confirmationMatches={confirmationMatches}
+        hint={hint}
+        close={close}
+        handleClear={handleClear}
+      />
+    </BackupDialogShell>
   );
 };

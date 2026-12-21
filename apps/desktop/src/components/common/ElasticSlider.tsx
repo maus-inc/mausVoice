@@ -354,6 +354,16 @@ const inputAccessibilityProps = ({
 const sliderValueOf = (next: number | number[], fallback: number): number =>
   typeof next === "number" ? next : (next[0] ?? fallback);
 
+type SliderQueueState = {
+  mountedRef: React.RefObject<boolean>;
+  draggingRef: React.RefObject<boolean>;
+  savedValueRef: React.RefObject<number>;
+  onCommitRef: React.RefObject<(value: number) => void | Promise<void>>;
+  onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
+  setDragValue: (value: number) => void;
+  setSettled: React.Dispatch<React.SetStateAction<number>>;
+};
+
 /**
  * The queue's handlers, built outside the hook.
  *
@@ -372,16 +382,7 @@ const queueHandlers = ({
   setDragValue,
   setSettled,
   interactionRef,
-}: {
-  mountedRef: React.RefObject<boolean>;
-  draggingRef: React.RefObject<boolean>;
-  savedValueRef: React.RefObject<number>;
-  onCommitRef: React.RefObject<(value: number) => void | Promise<void>>;
-  onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
-  setDragValue: (value: number) => void;
-  setSettled: React.Dispatch<React.SetStateAction<number>>;
-  interactionRef: React.RefObject<number>;
-}) => ({
+}: SliderQueueState & { interactionRef: React.RefObject<number> }) => ({
   runCommit: (nextValue: number) => onCommitRef.current(nextValue),
   onRollback: (interaction: number) => {
     // A rollback only applies if nothing has moved since: the slider is still
@@ -415,16 +416,7 @@ const useSliderCommitQueue = ({
   onChangeDisplayRef,
   setDragValue,
   setSettled,
-}: {
-  value: number;
-  mountedRef: React.RefObject<boolean>;
-  draggingRef: React.RefObject<boolean>;
-  savedValueRef: React.RefObject<number>;
-  onCommitRef: React.RefObject<(value: number) => void | Promise<void>>;
-  onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
-  setDragValue: (value: number) => void;
-  setSettled: React.Dispatch<React.SetStateAction<number>>;
-}) => {
+}: SliderQueueState & { value: number }) => {
   const interactionRef = useRef(0);
   const commitQueueRef = useRef<SliderCommitQueue | null>(null);
 

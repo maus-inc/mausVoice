@@ -189,8 +189,41 @@ The default and per-app style selectors lacked purpose-specific accessible names
 
 #### Style picker create and edit audit
 
-“New style” did not respond in the per-app Chromium fixture because a wrapper swallowed MUI Select's injected props. The direct-child fix and limited keyboard/pointer evidence are recorded in `overlay-interaction-evidence.md`. Separately, the edit button nested inside a listbox option was not reached by Tab in the same preview: Tab closed the list. This remains an unresolved accessibility finding, not a completed picker audit. Select a semantically valid and independently keyboard-operable edit interaction, and verify focus restoration, selected value, target, pointer behavior and screen readers before closing it.
+“New style” did not respond in the per-app Chromium fixture because a wrapper swallowed MUI Select's injected props. The direct-child fix and limited keyboard/pointer evidence are recorded in `overlay-interaction-evidence.md`. Separately, a nested edit button was not reached by Tab. The later independent-edit-menu follow-up removed the nested button and checked keyboard and pointer flows, focus return and unchanged selection in synthetic preview. See “Independent editing action for writing styles” in the interaction evidence. Native WebKit, screen-reader announcements, real persistence and localized/duplicate names remain unverified, so this is not a completed picker audit.
 
 #### Partial-save mitigation and remaining design work
 
 The Add term producer now stops on an unconfirmed item, and the dialog awaits it and retains a copyable draft with a warning instead of silently closing. This is intentionally **not** the atomic/stable-identity design above and does not clear the merge blocker. The new jsdom tests include a fake commit followed by a rejected response and a simulated clear between writes; the preview fault injection rejects before the second write. See `overlay-interaction-evidence.md` for exact coverage and limits, including an indefinitely pending save and the in-memory-only draft. Next, resolve stable operation identity, duplicate lines, ambiguous commit, deletion/edit races, durable outcome reconciliation and native transaction/clear tests; do not offer blind retry or mark the issue complete based on this mitigation.
+
+#### Microphone settings at extreme effective zoom
+
+The microphone dialog's limited compact and focusable-scroll-region follow-up is documented in `overlay-interaction-evidence.md`. The refresh error deliberately remains partly hidden if revealing it would scroll its focused action away. At 360 × 380 with CSS zoom 2 applied before opening, Chromium preview's settings navigation rail intercepted the microphone opener. Investigate the settings layout and a usable focus/feedback design at extreme effective sizes; verify actual target WebViews, native scaling and assistive technology. The post-open zoom checks are not proof that the user can reach this dialog at that scale.
+
+A preview-only CSS experiment capped the settings rail at 35% of the split height and made the microphone opener clickable at this size, but the inspected result showed only part of the search field and a very small reading area. It was not shipped or accepted as a fix; navigation discoverability, keyboard focus visibility and an actual compact-layout design need evaluation across routes and locales.
+
+A further request-intercepted preview probe selected a draft microphone and forced the preference write to reject before calling the real action. At 360 × 380 with CSS zoom 2 applied after opening, the save error was far outside the visible paper in both themes, while focus remained on Save. In the light case the paper was scrolled to the footer and the alert was above it; in the dark case the paper was at the top and the focused Save and alert were outside its visible portion. The [light screenshot](../assets/437-microphone-refresh/save-error-light-360-zoom-2.png) records one run. At zoom 1 the same injected error was inside the content viewport in both themes. At that point this compact-save feedback/focus issue was **not fixed** by the refresh-error change: the save feedback helper assumes the content itself is the scrollport, whereas the narrow fallback makes the paper the scrollport. Design and test a solution that keeps the action and feedback discoverable without stealing focus or blindly retrying an uncertain write. Verify pending, rejection, success, moved focus, device changes, locales, scaling and target WebViews; the synthetic rejection is not evidence about native persistence.
+
+A subsequent save-feedback follow-up moved the single result beside the actions and added focus-preserving, bounded reveal behavior. See `overlay-interaction-evidence.md` for the synthetic English and ten-locale checks and limitations. German feedback at zoom 2 still requires scrolling; real persistence, assistive technology, native scaling and the separate settings-opener problem remain unverified.
+
+A later compact-layout follow-up replaces the rail-cap prototype: the compact
+rail scrolls above a full-height reading pane, and inner-wheel scroll chains back
+to it. In Chromium preview the microphone opener worked at zoom 1, 1.5 and 2 at
+360 × 380; all eight navigation links could be focused at zoom 2 in ten locales,
+and all eight settings pages had nonzero reading scrollports at zoom 1 and 2.
+This resolves only that synthetic reachability reproduction. Native WebViews,
+OS scaling, screen readers, touch, and complete individual overlay audits remain
+open; see `437-merge-blockers-and-next-cycle.md` for the limits and test run.
+
+#### Expanded source discovery
+
+The reproducible TypeScript parser at `apps/desktop/scripts/overlay-discovery.mjs`
+now scans `.ts` and `.tsx`, recognizes named import aliases and MUI namespaces,
+recognizes React `createElement` and literal dialog roles, and includes selected
+custom wrapper names. The [expanded snapshot](437-overlay-expanded-discovery.md)
+contains 160 syntactic candidates in 83 files. It includes false positives and
+multiple layers of some surfaces, and still misses dynamic or differently named
+overlays. It is a triage aid, not the complete inventory required by the issue or
+proof of individual inspection. The desktop scripts suite passed 92 tests in
+11 files, including the scanner's fixtures; targeted oxlint and the Fallow
+new-only gate passed. A subsequent full Turbo run included the scanner; the
+exact tested tree and skips are recorded in `437-merge-blockers-and-next-cycle.md`.

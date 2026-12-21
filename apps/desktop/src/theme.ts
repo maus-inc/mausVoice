@@ -30,6 +30,7 @@ import {
   switchThumb,
   switchTrack,
 } from "./styles/shadows";
+import { dialogPaperSx } from "./styles/dialog-paper";
 import {
   cssEase,
   easeInOutCubic,
@@ -460,21 +461,8 @@ export const theme = createTheme({
 
     MuiDialog: {
       styleOverrides: {
-        // Every dialog sits on the recorded radius ladder: 14 for a standard
-        // dialog, 28 for a large one (`chromeDialogPaperSx`). A literal here
-        // drifted to 18, a value the ladder does not have, so a dialog corner
-        // disagreed with the cards and inputs inside it.
-        paper: ({ theme }) => ({
-          backgroundColor: theme.vars.palette.level1,
-          backgroundImage: "none",
-          borderRadius: theme.shape.borderRadius,
-          boxShadow: premiumSurface.light.hover,
-          border: hairline.light(),
-          ...theme.applyStyles("dark", {
-            boxShadow: premiumSurface.dark.hover,
-            border: hairline.dark(),
-          }),
-        }),
+        // The shared surface keeps regular dialogs on the radius ladder.
+        paper: ({ theme }) => dialogPaperSx(theme),
       },
     },
 

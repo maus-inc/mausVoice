@@ -128,13 +128,21 @@ const useVoiceTypingTipDockLeft = (
       return;
     }
     const updateDock = () => {
+      // Scrolling or focusing within the dock must not re-dock and unmount
+      // the region the user is actively navigating.
+      if (document.activeElement?.closest("[data-voice-typing-tip-dock]"))
+        return;
       setDockBottomLeft(shouldShiftVoiceTipToLeft());
     };
     // Tabbing within the card is not a new editor focus: reflowing here would
     // unmount the dock and destroy the control the user just reached.
     const handleFocusIn = (event: FocusEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[data-voice-typing-tip="true"]')) {
+      if (
+        target?.closest(
+          '[data-voice-typing-tip="true"], [data-voice-typing-tip-dock]',
+        )
+      ) {
         return;
       }
       updateDock();
@@ -155,6 +163,69 @@ const useVoiceTypingTipDockLeft = (
   return dockBottomLeft;
 };
 
+const RightTipStack = ({
+  tips,
+  scrollable,
+  dockBottomLeft,
+  label,
+}: {
+  tips: readonly OnboardingTip[];
+  scrollable: boolean;
+  dockBottomLeft: boolean;
+  label: string;
+}) => (
+  <Box
+    role={scrollable ? "region" : undefined}
+    aria-label={scrollable ? label : undefined}
+    tabIndex={scrollable ? 0 : undefined}
+    sx={{
+      width: "100%",
+      height: "100%",
+      minHeight: 0,
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "flex-end",
+      gap: 2,
+      overflowY: scrollable ? "auto" : "visible",
+      pointerEvents: "none",
+      ...(scrollable
+        ? { "& > :first-of-type": { mt: "auto" } }
+        : { justifyContent: "flex-end" }),
+    }}
+  >
+    {!dockBottomLeft && (
+      <Box
+        data-voice-typing-tip-dock="bottom-right"
+        sx={{
+          pointerEvents: "auto",
+          width: "100%",
+          display: "flex",
+          justifyContent: "flex-end",
+          flexShrink: scrollable ? 0 : 1,
+        }}
+      >
+        <VoiceTypingTipCard />
+      </Box>
+    )}
+    {tips.map((tip) => (
+      <Box
+        key={tip.id}
+        sx={{
+          width: "100%",
+          minHeight: 0,
+          flexShrink: scrollable ? 0 : 1,
+          pointerEvents: "auto",
+          ...(!scrollable && {
+            "@media (max-height: 500px)": { maxHeight: "60%" },
+          }),
+        }}
+      >
+        <TipCard id={tip.id} />
+      </Box>
+    ))}
+  </Box>
+);
+
 /**
  * The floating tip stack: live onboarding tips and the sustained-typing voice
  * tip render here, bottom-right in the app's toast corner (shifting the voice
@@ -173,6 +244,7 @@ export const TipToaster = () => {
   const announcement = useTipLiveAnnouncement(tips, voiceTypingTipPrompt, intl);
   const dockBottomLeft = useVoiceTypingTipDockLeft(voiceTypingTipPrompt);
   const rightStackBottom = import.meta.env.MODE === "preview" ? 68 : 16;
+  const scrollable = Boolean(voiceTypingTipPrompt && !dockBottomLeft);
 
   return (
     <Portal>
@@ -193,7 +265,14 @@ export const TipToaster = () => {
         sx={{
           position: "fixed",
           right: 16,
+          // A definite available height lets the compact tip use a percentage
+          // cap that still fits when the document is CSS-zoomed. The transparent
+          // stack itself must never intercept page input.
+          top: 40,
           bottom: rightStackBottom,
+          width: "calc(100% - 32px)",
+          maxWidth: 356,
+          justifyContent: "flex-end",
           zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
           display: "flex",
           flexDirection: "column",
@@ -202,19 +281,12 @@ export const TipToaster = () => {
           pointerEvents: "none",
         }}
       >
-        {!dockBottomLeft && (
-          <Box
-            data-voice-typing-tip-dock="bottom-right"
-            sx={{ pointerEvents: "auto" }}
-          >
-            <VoiceTypingTipCard />
-          </Box>
-        )}
-        {tips.map((tip) => (
-          <Box key={tip.id} sx={{ pointerEvents: "auto" }}>
-            <TipCard id={tip.id} />
-          </Box>
-        ))}
+        <RightTipStack
+          tips={tips}
+          scrollable={scrollable}
+          dockBottomLeft={dockBottomLeft}
+          label={intl.formatMessage({ defaultMessage: "Tips" })}
+        />
       </Box>
       {dockBottomLeft && (
         <Box
@@ -222,12 +294,18 @@ export const TipToaster = () => {
           sx={{
             position: "fixed",
             left: 16,
+            top: 40,
             bottom: 16,
+            width: "calc(100% - 32px)",
+            maxWidth: 340,
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "flex-end",
             zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
-            pointerEvents: "auto",
+            pointerEvents: "none",
           }}
         >
-          <VoiceTypingTipCard />
+          <VoiceTypingTipCard scrollable />
         </Box>
       )}
     </Portal>

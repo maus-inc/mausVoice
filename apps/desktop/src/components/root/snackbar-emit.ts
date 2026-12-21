@@ -16,6 +16,7 @@ export type SnackbarEmitPayload = {
   snackbarDuration?: number;
   snackbarMode?: SnackbarMode;
   snackbarAction?: SnackbarAction;
+  compactScrollable?: boolean;
 };
 
 export const emitSnackbarIfNew = (payload: SnackbarEmitPayload): boolean => {
@@ -69,6 +70,9 @@ export const emitSnackbarIfNew = (payload: SnackbarEmitPayload): boolean => {
   const opts = {
     id: toastId,
     duration: payload.snackbarDuration,
+    className: payload.compactScrollable
+      ? "toast-compact-scrollable"
+      : undefined,
     onDismiss: () => {
       const toastElement = actionElement?.closest("[data-sonner-toast]");
       if (toastElement?.contains(document.activeElement)) returnFocus(false);
