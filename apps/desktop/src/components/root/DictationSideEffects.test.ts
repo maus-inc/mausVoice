@@ -393,7 +393,7 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     });
   });
 
-  it("names only the saved audio when a discontinuous live recording was retained", async () => {
+  it("says the result was incomplete when a discontinuous live recording was retained", async () => {
     const showOutcome = outcomeSink();
     await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
@@ -408,11 +408,12 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       refreshMember: vi.fn(),
     });
     await flushHistoryPersist();
-    // The failed-transcription row keeps the waveform and every transcript
-    // field is null, so the pill promises a retry rather than a saved result.
+    // The waveform is kept, but the transcript is missing the words the
+    // stream dropped and some of them may already be inserted. Reporting a
+    // clean save would hide both facts.
     expect(showOutcome).toHaveBeenCalledWith({
-      text: "Saved for retry",
-      tone: "success",
+      text: "Incomplete result saved for retry",
+      tone: "info",
     });
   });
 

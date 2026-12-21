@@ -230,4 +230,43 @@ describe("syncPillVisibility", () => {
     await expect(older).rejects.toThrow("no overlay");
     expect(getPillVisibilitySentToNative()).toBe("hidden");
   });
+
+  it("keeps the newest accepted value when an older write resolves late", async () => {
+    let resolveOlder: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveOlder = resolve;
+        }),
+    );
+
+    const older = syncPillVisibility("persistent");
+    await syncPillVisibility("hidden");
+    resolveOlder();
+    await older;
+
+    mocks.invoke.mockRejectedValueOnce(new Error("no overlay"));
+    await expect(syncPillVisibility("while_active")).rejects.toThrow(
+      "no overlay",
+    );
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+  });
+
+  it("restores an older success that lands after the newest write fails", async () => {
+    let resolveOlder: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveOlder = resolve;
+        }),
+    );
+
+    const older = syncPillVisibility("persistent");
+    mocks.invoke.mockRejectedValueOnce(new Error("no overlay"));
+    await expect(syncPillVisibility("hidden")).rejects.toThrow("no overlay");
+
+    resolveOlder();
+    await older;
+    expect(getPillVisibilitySentToNative()).toBe("persistent");
+  });
 });

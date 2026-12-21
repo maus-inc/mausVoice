@@ -472,10 +472,23 @@ const showEmptyTranscriptionOutcome = ({
     return;
   }
   if (recordingAudioSaved) {
-    showOutcome({
-      text: formatMessage({ defaultMessage: "Saved for retry" }),
-      tone: "success",
-    });
+    // A partial live result is not a clean save: some text may already have
+    // been inserted, and the words the provider lost are what the retry will
+    // recover. The audio half is kept, so this is informational rather than an
+    // error.
+    showOutcome(
+      incompleteLiveAudio
+        ? {
+            text: formatMessage({
+              defaultMessage: "Incomplete result saved for retry",
+            }),
+            tone: "info",
+          }
+        : {
+            text: formatMessage({ defaultMessage: "Saved for retry" }),
+            tone: "success",
+          },
+    );
     return;
   }
   // A partial result outranks the suppression: the words the provider lost are
