@@ -213,6 +213,10 @@ describe("settings registry", () => {
     expect(searchSettings("locate").map((hit) => hit.entry.key)).toContain(
       "show_pill_position_with_modifier_double_tap",
     );
+    // A query of two words only matches an alias written with both words.
+    expect(searchSettings("pill edge").map((hit) => hit.entry.key)).toContain(
+      "pill_boundary_deformation",
+    );
     expect(searchSettings("   ")).toEqual([]);
     expect(
       searchSettings("privacy and data").map((hit) => hit.entry.key),

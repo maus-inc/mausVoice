@@ -223,6 +223,9 @@ pub struct DragController {
     settle_target: Option<(f64, f64)>,
     /// Unmapped glide destination and geometry used for the cached target.
     settle_raw_target: Option<(f64, f64)>,
+    /// Where the glide started: the release origin. The 160 px cap is measured from
+    /// here, not from the spring, so a remap mid-glide cannot renew the budget.
+    settle_glide_origin: (f64, f64),
     settle_geometry: Option<(DragBounds, Option<EdgeMask>)>,
     settle_elapsed: f64,
     seam_tracker: SeamTracker,
@@ -239,7 +242,7 @@ pub struct DragController {
 /// so both paths honour the same cap. Returns the raw destination the search kept
 /// and the displayed target.
 fn capped_settle_target(
-    settle: (f64, f64),
+    origin: (f64, f64),
     frame: &DragFrame,
     raw: (f64, f64),
     mapped: (f64, f64),
@@ -247,7 +250,11 @@ fn capped_settle_target(
     let bounds = frame.bounds;
     let correction = (mapped.0 - raw.0, mapped.1 - raw.1);
     let budget = (SETTLE_MAX_GLIDE - correction.0.hypot(correction.1)).max(0.0);
-    let glide = (raw.0 - settle.0, raw.1 - settle.1);
+    // The cap is measured from the glide origin, which is fixed for the settle.
+    // Measuring from `settle` (the spring, which moves) renewed the budget on every
+    // remap, so an exposed edge that moved mid-glide could push the target past 160 px
+    // from release.
+    let glide = (raw.0 - origin.0, raw.1 - origin.1);
     let glide_distance = glide.0.hypot(glide.1);
     let glide = if glide_distance > budget {
         let scale = if glide_distance > 0.0 {
@@ -263,7 +270,7 @@ fn capped_settle_target(
     // capped glide can cross into a different edge's transition, and the
     // map is the answer, not the delta it happened to apply this time.
     let map_target = |fraction: f64| {
-        let raw = (settle.0 + glide.0 * fraction, settle.1 + glide.1 * fraction);
+        let raw = (origin.0 + glide.0 * fraction, origin.1 + glide.1 * fraction);
         let mapped = rest_point(
             raw.0,
             raw.1,
@@ -273,7 +280,7 @@ fn capped_settle_target(
         (raw, frame.bounds.clamp_point(mapped.0, mapped.1))
     };
     let (mut raw_target, mut clamped) = map_target(1.0);
-    if (clamped.0 - settle.0).hypot(clamped.1 - settle.1) > SETTLE_MAX_GLIDE {
+    if (clamped.0 - origin.0).hypot(clamped.1 - origin.1) > SETTLE_MAX_GLIDE {
         // Mapping a shortened glide can introduce a *new* edge
         // correction. Search for a raw point whose mapped destination
         // is within the cap, rather than scaling the mandatory resting
@@ -281,11 +288,11 @@ fn capped_settle_target(
         // the combined distance is needed to preserve the cap.
         let (mut low, mut high) = (0.0, 1.0);
         (raw_target, clamped) = map_target(low);
-        if (clamped.0 - settle.0).hypot(clamped.1 - settle.1) <= SETTLE_MAX_GLIDE {
+        if (clamped.0 - origin.0).hypot(clamped.1 - origin.1) <= SETTLE_MAX_GLIDE {
             for _ in 0..48 {
                 let middle = (low + high) / 2.0;
                 let candidate = map_target(middle);
-                if (candidate.1 .0 - settle.0).hypot(candidate.1 .1 - settle.1) <= SETTLE_MAX_GLIDE
+                if (candidate.1 .0 - origin.0).hypot(candidate.1 .1 - origin.1) <= SETTLE_MAX_GLIDE
                 {
                     low = middle;
                     (raw_target, clamped) = candidate;
@@ -356,6 +363,7 @@ impl DragController {
             settle_vy: 0.0,
             settle_target: None,
             settle_raw_target: None,
+            settle_glide_origin: (0.0, 0.0),
             settle_geometry: None,
             settle_elapsed: 0.0,
             seam_tracker: SeamTracker::default(),
@@ -557,6 +565,7 @@ impl DragController {
         self.launch_vy = vy;
         self.settle_x = self.window_x;
         self.settle_y = self.window_y;
+        self.settle_glide_origin = (self.window_x, self.window_y);
         self.settle_vx = vx;
         self.settle_vy = vy;
         self.settle_target = None;
@@ -688,7 +697,7 @@ impl DragController {
         );
         // The stored raw destination stays the original one, so a later remap still
         // starts from it. Only the displayed target is capped here.
-        let (_, target) = capped_settle_target((self.settle_x, self.settle_y), frame, raw, mapped);
+        let (_, target) = capped_settle_target(self.settle_glide_origin, frame, raw, mapped);
         self.settle_target = Some(target);
         self.settle_geometry = Some(settle_geometry(frame));
         // Keep the current trajectory, but bound its velocity to the new
@@ -738,7 +747,7 @@ impl DragController {
         // edge map moved it -- so the correction is measured off the vector
         // and only what is left over is capped.
         let (raw_target, clamped) =
-            capped_settle_target((self.settle_x, self.settle_y), frame, raw, mapped);
+            capped_settle_target(self.settle_glide_origin, frame, raw, mapped);
         self.settle_target = Some(clamped);
         self.settle_raw_target = Some(raw_target);
         self.settle_geometry = Some(settle_geometry(frame));
@@ -1665,6 +1674,33 @@ mod tests {
             assert_eq!(drag.settle_target.unwrap().0, expected);
             assert_eq!(out.x, 5.0, "retargeting alone must not move the spring");
         }
+    }
+
+    #[test]
+    fn the_glide_cap_is_measured_from_the_release_not_the_moving_spring() {
+        // The 160 px budget is measured from the release origin. A budget measured from
+        // the moving spring renewed on every remap, so an edge that moved mid-glide could
+        // carry the target past the cap from release. This glide wants 300 px from
+        // release, so the capped target must stop at exactly 160 px from release.
+        // `capped_settle_target` takes no spring position, so a spring-relative budget
+        // cannot be written against it.
+        let frame = free_frame(0.0, FRAME_DT);
+        let origin = (0.0, 0.0);
+        let raw = (300.0, 0.0);
+        let (raw_target, target) = capped_settle_target(origin, &frame, raw, raw);
+        let from_release = (target.0 - origin.0).hypot(target.1 - origin.1);
+        assert!(
+            from_release <= SETTLE_MAX_GLIDE + 1e-6,
+            "target {target:?} is {from_release} px from release, cap {SETTLE_MAX_GLIDE}"
+        );
+        assert!(
+            (from_release - SETTLE_MAX_GLIDE).abs() <= 1e-6,
+            "the glide should use the whole budget: {target:?}"
+        );
+        assert!(
+            (raw_target.0 - origin.0).hypot(raw_target.1 - origin.1) <= SETTLE_MAX_GLIDE + 1e-6,
+            "the stored raw destination must also respect the cap: {raw_target:?}"
+        );
     }
 
     #[test]

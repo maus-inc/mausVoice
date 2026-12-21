@@ -1595,6 +1595,11 @@ pub(crate) fn persist_drop_position(window: &gtk::Window, state: &PillState) -> 
     // No pointer reading means no drop point. Persisting the origin here would
     // save the pill at the screen corner, so the save waits for a real reading.
     let Some((root_x, root_y)) = root_pointer(window) else {
+        // The drop is owed now, so the save deadline has to say so. The slow timer's
+        // idle parking reads only this deadline; without it the window is moved back
+        // to the pre-drop position on this pass, and the pill jumps before the retry
+        // stores the drop.
+        state.drag_save_due.set(Some(now));
         return DropPersist::Retry;
     };
     let Some((drop_x, drop_y)) = pill_pos_on_monitor(
@@ -3107,6 +3112,20 @@ mod client_identity_tests {
         assert!(
             production.contains("let Some((root_x, root_y)) = root_pointer(window) else"),
             "the drop path must propagate a failed reading"
+        );
+        // A failed reading keeps the drop owed. The deadline is what keeps the slow
+        // timer's idle parking from moving the window back before the retry saves it.
+        // Check the branch body up to its return, not its comments.
+        let failed_branch = production
+            .split("let Some((root_x, root_y)) = root_pointer(window) else {")
+            .nth(1)
+            .unwrap()
+            .split("return DropPersist::Retry;")
+            .next()
+            .unwrap();
+        assert!(
+            failed_branch.contains("state.drag_save_due.set(Some(now));"),
+            "a failed pointer read must arm the save deadline before retrying"
         );
         assert!(
             production.contains("let Some((cx, cy)) = root_pointer(window).or(settle_point) else"),

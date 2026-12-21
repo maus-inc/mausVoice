@@ -523,7 +523,7 @@ jobs:
         # colour while the header still read correctly. The suite is a plain
         # `node --test` with no workspace dependency, and this step is what keeps
         # the script reachable rather than dead code.
-        run: node --test scripts/verify/pill-boundary-recordings.test.mjs scripts/verify/pill-gesture-timing.test.mjs
+        run: node --test scripts/verify/pill-boundary-recordings.test.mjs scripts/verify/pill-gesture-timing.test.mjs scripts/verify/pill-display-lock.test.mjs
       - name: Test workspace hygiene guards
         # This suite reads the repository rather than a build output. It rejects
         # captured transcripts, stale DeepSource exclusions, and a JavaScript

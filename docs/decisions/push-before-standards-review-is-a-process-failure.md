@@ -1,30 +1,38 @@
-# Pushing a head before the standards receipt is a process failure
+# Push a head only after its standards receipt and verification gate pass
 
-## What happened
+Date: 2026-12-01
+Status: accepted
 
-A head was pushed to `origin` without:
+## Context
 
-- the pre-push standards receipt (`node scripts/ci/standards-review.mjs prepare` and `pre-push`),
-- the complete verification gate on the final tree,
-- the PR body check against the new head.
+A head was pushed to `origin` before the pre-push standards receipt existed, before the
+complete verification gate ran on the final tree, and before the PR body was checked
+against the new head. The push was treated as a transport step, not as a gated release
+action. The cause was that the lefthook pre-push job, which runs the standards review,
+was not installed in the working copy. Installing lefthook would have replaced the
+repository's `commit-msg` hook, so the install was skipped, and nothing else stopped the
+push.
 
-The push was made because the user asked to get the local work to the remote. The
-user did not ask to skip the review protocol, and `AGENTS.md` requires it before every push.
+## Decision
 
-## Root cause
+Before any push, in this order:
 
-- The lefthook pre-push job, which runs the standards review, was not installed in the
-  working copy. `.git/hooks` held only the repository's `commit-msg` script.
-- Installing lefthook would have replaced that `commit-msg` script, so the install was skipped.
-  Nothing else stopped the push.
-- The push was treated as a transport step rather than as a gated release action.
-
-## What the next agent should do
-
-1. Before any push, run `node scripts/ci/standards-review.mjs prepare <base>` and fill every
-   CS row in `receipt.md` from evidence, or report the gap.
-2. Run `node scripts/ci/standards-review.mjs pre-push origin` with the outgoing ref line on stdin.
-   Restore `receipt.md` from `last-review.md` if it was renamed, before the real hook runs.
+1. Run `node scripts/ci/standards-review.mjs prepare <base>` and fill every CS row in
+   `receipt.md` from evidence, or report the gap.
+2. Run `node scripts/ci/standards-review.mjs pre-push origin` with the outgoing ref line
+   on stdin. If it renamed `receipt.md` to `last-review.md`, restore it before the real
+   hook runs.
 3. Run the verification gate on the exact head.
 4. Push.
-5. After the push, once the PR exists (including after a first push), paste `last-review.md` into the PR description's verification gate.
+5. After the push, once the PR exists (including after a first push), paste
+   `last-review.md` into the PR description's verification gate.
+
+Steps 1 to 3 gate the push. Step 5 records the result after it, and cannot be done
+before a PR exists.
+
+## Consequences
+
+The receipt and the gate are checked against the exact head that is pushed, so a
+reviewer can trust the recorded evidence. The cost is a longer pre-push run, and a head
+cannot be sent to a shared branch as a quick sync. Any tool that pushes on the agent's
+behalf must go through the same gate.

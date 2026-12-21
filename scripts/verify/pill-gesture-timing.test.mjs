@@ -127,7 +127,14 @@ it("brackets the real button commands and stores the measured hold in the timeli
   const cleanup = found(reap, "releaseHeldButton()");
   const kill = found(reap, 'child.kill("SIGTERM")');
   assert.ok(cleanup < kill);
-  assert.match(reap, /QUARANTINED: mouse button release failed/);
+  // The quarantine is written and cleared by one helper, so the run's own quarantine
+  // is removed by the exit retry that releases the button.
+  assert.match(reap, /finishDisplayLock\(/);
+  const lib = readFileSync(
+    new URL("./lib/harness.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(lib, /QUARANTINED: mouse button release failed/);
   const release = source.slice(
     source.indexOf("const releaseHeldButton ="),
     source.indexOf("for (const [signal, code]"),
@@ -269,7 +276,10 @@ it("samples the delivered GIF over time instead of compressed frame numbers", as
     ),
     "utf8",
   );
-  assert.match(validator, /fps=\$\{samplingFps\},select=/);
+  // Source frames, not a grid re-timed at the average fps: a short final state can
+  // fall between two of that grid's ticks.
+  assert.match(validator, /select='\$\{sampleSelect\}'/);
+  assert.doesNotMatch(validator, /fps=\$\{samplingFps\}/);
   assert.match(validator, /caption-frames-stale/);
   assert.match(validator, /caption-frame-missing/);
 });
@@ -365,7 +375,9 @@ it("refuses wrong, missing and stale caption samples at the validator entry poin
 
     const valid = validate();
     assert.equal(valid.status, 0, valid.stderr + valid.stdout);
-    assert.match(readFileSync(calls, "utf8"), /fps=30,select=/);
+    const recorded = readFileSync(calls, "utf8");
+    assert.match(recorded, /select='eq\(n/);
+    assert.doesNotMatch(recorded, /fps=30,select=/);
     writeFileSync(sample, "Wrong caption");
     const wrong = validate();
     assert.equal(wrong.status, 1, wrong.stderr + wrong.stdout);

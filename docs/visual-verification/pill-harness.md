@@ -269,9 +269,12 @@ differ, and a reviewer should know them before reading a frame:
   regenerated it, which meant a re-record was a redraw and the image could go stale
   with no gate to notice. To reproduce:
 
+  The recorder draws on a display, and `cargo test` does not start one, so each
+  command runs under `xvfb-run`:
+
   ```
   PILL_CAPTURE_DIR=$PWD/target/lean \
-    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_lean
+    xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_lean
   node scripts/verify/pill-capture-sheet.mjs target/lean \
     docs/visual-verification/pill-sheets/lean.json \
     docs/assets/pill-window-boundary-deformation.png
@@ -286,9 +289,9 @@ differ, and a reviewer should know them before reading a frame:
 
   ```
   PILL_CAPTURE_DIR=$PWD/target/deform \
-    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_deformation
+    xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_deformation
   PILL_CAPTURE_DIR=$PWD/target/edge \
-    cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_screen_edge_press
+    xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_screen_edge_press
   node scripts/verify/pill-boundary-recordings.mjs
   ```
 

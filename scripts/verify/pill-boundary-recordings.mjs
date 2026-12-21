@@ -4,9 +4,9 @@
 //
 // The frames come from the GTK pill's own paint pass, not from a recreation:
 //
-//   PILL_CAPTURE_DIR=$PWD/target/deform cargo test --locked \
+//   PILL_CAPTURE_DIR=$PWD/target/deform xvfb-run -a cargo test --locked \
 //     --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_deformation
-//   PILL_CAPTURE_DIR=$PWD/target/edge cargo test --locked \
+//   PILL_CAPTURE_DIR=$PWD/target/edge xvfb-run -a cargo test --locked \
 //     --manifest-path packages/rust_gtk_pill/Cargo.toml record_the_screen_edge_press
 //   node scripts/verify/pill-boundary-recordings.mjs
 //

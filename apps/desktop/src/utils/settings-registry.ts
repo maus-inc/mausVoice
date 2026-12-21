@@ -350,6 +350,8 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "deform",
       "shape",
       "lean",
+      "pill edge",
+      "pill deformation",
     ],
   }),
   ...settingsForGroup("appearance", "menu_bar", {

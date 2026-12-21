@@ -95,8 +95,8 @@ mkdirSync(reviewDir, { recursive: true });
 const probe = (file) => {
   const out = execFileSync(
     "ffprobe",
-    ["-v", "error", "-select_streams", "v:0",
-      "-show_entries", "stream=width,height,nb_frames,avg_frame_rate,duration",
+    ["-v", "error", "-select_streams", "v:0", "-count_frames",
+      "-show_entries", "stream=width,height,nb_frames,nb_read_frames,avg_frame_rate,duration",
       "-of", "json", file],
     { encoding: "utf8" },
   );
@@ -105,7 +105,9 @@ const probe = (file) => {
   return {
     width: Number(s.width) || 0,
     height: Number(s.height) || 0,
-    frames: Number(s.nb_frames) || 0,
+    // A GIF carries no nb_frames in its stream header, so the frames are counted by
+    // decoding them. nb_read_frames is the count the sampling below relies on.
+    frames: Number(s.nb_read_frames) || Number(s.nb_frames) || 0,
     fps: den ? Number((num / den).toFixed(2)) : 0,
     durationSec: Number(s.duration) || 0,
   };
@@ -175,31 +177,34 @@ if (maxDelay > 3) warnings.push(`longest static hold is ${maxDelay.toFixed(1)}s`
 if (stats.frames >= 15) checks.push({ id: "length", ok: true, detail: `${stats.frames} frames` });
 else checks.push({ id: "length", ok: false, detail: `only ${stats.frames} frames` });
 
-/* 4. Inspection sheet: 12 evenly spaced frames, labelled, in one image. */
+/* 4. Inspection sheet: up to 12 evenly spaced SOURCE frames, numbered, in one image.
+ *
+ * Sampling is by source frame index, not by a time grid re-timed with `fps=`. GIF
+ * optimisation gives a short final state a long-delay run of its own frames, and a
+ * re-timed grid at the average frame rate can fall between two of its ticks, so the
+ * state is never sampled. uniformFrameIndices always includes the first and last
+ * source frame, so the final state is in both artifacts. The tile is sized to the
+ * unique indices, so a short clip still fills its grid exactly. */
 const inspect = join(reviewDir, "inspect-sheet.png");
 const sampleCount = 12;
-// GIF optimization merges identical frames and gives them longer delays.
-// Sample a regular time grid so a short final state is not lost among the
-// many frame numbers spent on earlier motion.
-const samplingFps = stats.fps > 0 && stats.fps <= 120 ? stats.fps : 30;
-const sampledCount = Math.max(1, Math.round(stats.durationSec * samplingFps) || stats.frames);
-const sampleIndices = uniformFrameIndices(sampledCount, sampleCount);
+const totalFrames = Math.max(1, stats.frames);
+const sampleIndices = uniformFrameIndices(totalFrames, sampleCount);
 const sampleSelect = sampleIndices.map((n) => `eq(n\\,${n})`).join("+");
 run(["-y", "-i", gifFile,
-  "-vf", `fps=${samplingFps},select='${sampleSelect}',scale=426:-1,tile=4x3:padding=6:margin=6`,
+  "-vf", `select='${sampleSelect}',scale=426:-1,tile=${Math.min(4, sampleIndices.length)}x${Math.ceil(sampleIndices.length / 4)}:padding=6:margin=6`,
   "-frames:v", "1", inspect]);
 checks.push({ id: "inspect-sheet", ok: existsSync(inspect), detail: basename(inspect) });
 
 /* 5. Subtitle strip: the bottom band of every sampled frame, stacked, so the
- *    agent can read the full narration in one image instead of scrubbing. */
+ *    agent can read the full narration in one image instead of scrubbing. The
+ *    same source-frame sampling as the inspection sheet, so both show the final state. */
 const strip = join(reviewDir, "subtitle-strip.png");
 const bandH = Math.max(40, Math.round(stats.height * 0.16));
 const bandY = stats.height - bandH - Math.round(stats.height * 0.02);
-const stripCount = Math.min(sampledCount, 16);
-const stripIndices = uniformFrameIndices(sampledCount, stripCount);
+const stripIndices = uniformFrameIndices(totalFrames, Math.min(totalFrames, 16));
 const stripSelect = stripIndices.map((n) => `eq(n\\,${n})`).join("+");
 const stripOut = tryRun(["-y", "-i", gifFile,
-  "-vf", `fps=${samplingFps},select='${stripSelect}',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripCount}`,
+  "-vf", `select='${stripSelect}',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripIndices.length}`,
   "-frames:v", "1", strip]);
 checks.push({ id: "subtitle-strip", ok: Boolean(stripOut) && existsSync(strip), detail: basename(strip) });
 

@@ -40,6 +40,7 @@ import {
   claimArtifactDir,
   lockRootFor,
   claimLock,
+  finishDisplayLock,
   listBundled,
   positional,
   createLogger,
@@ -701,6 +702,9 @@ const children = new Set();
 // The output and display locks this run holds, released with the children.
 let heldLock = null;
 let displayLock = null;
+// Whether this run wrote the quarantine on `displayLock`. A later successful release
+// in the exit cleanup removes only a quarantine this run wrote.
+let displayQuarantinedHere = false;
 // True when `awaitDisplay` adopted a server this process did not start. Our child
 // exiting then says nothing about the display, which is still running.
 let displayReused = false;
@@ -767,19 +771,15 @@ const reap = () => {
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
-  if (displayLock && !released && !displayGone) {
-    try {
-      writeFileSync(
-        displayLock,
-        `QUARANTINED: mouse button release failed on ${DISPLAY}`,
-      );
-    } catch (error) {
-      say(`could not quarantine display ${DISPLAY}: ${error.message}`);
-    }
-  } else if (displayLock) {
-    releaseArtifactDir(displayLock, { log: say });
-    displayLock = null;
-  }
+  const next = finishDisplayLock({
+    lock: displayLock,
+    keep: Boolean(displayLock && !released && !displayGone),
+    quarantinedHere: displayQuarantinedHere,
+    display: DISPLAY,
+    log: say,
+  });
+  displayLock = next.lock;
+  displayQuarantinedHere = next.quarantinedHere;
 };
 
 // The button this process pressed and has not released yet, if any.

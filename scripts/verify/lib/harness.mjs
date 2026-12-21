@@ -231,6 +231,46 @@ export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
   });
 };
 
+/**
+ * Settle a display lock when a run ends. `keep` means a button release failed on a
+ * display that still answers, so the lock becomes a quarantine that the next run
+ * refuses to use. `quarantinedHere` says this run wrote that quarantine. When a later
+ * release succeeds, the run removes its own quarantine. Without that the file would
+ * stay, and every later recording would fail as quarantined on a display that is fine.
+ * Returns the lock and quarantine state the run carries forward.
+ */
+export const finishDisplayLock = ({
+  lock,
+  keep,
+  quarantinedHere,
+  display,
+  log = () => {},
+}) => {
+  if (!lock) return { lock: null, quarantinedHere: false };
+  if (keep) {
+    try {
+      writeFileSync(
+        lock,
+        `QUARANTINED: mouse button release failed on ${display}`,
+      );
+      return { lock, quarantinedHere: true };
+    } catch (error) {
+      log(`could not quarantine display ${display}: ${error.message}`);
+      return { lock, quarantinedHere };
+    }
+  }
+  if (quarantinedHere) {
+    try {
+      rmSync(lock, { force: true });
+    } catch (error) {
+      log(`could not remove quarantine ${lock}: ${error.message}`);
+    }
+  } else {
+    releaseArtifactDir(lock, { log });
+  }
+  return { lock: null, quarantinedHere: false };
+};
+
 export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
   if (!lock) return;
   try {
