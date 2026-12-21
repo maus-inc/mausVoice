@@ -164,14 +164,15 @@ export const sendPillOutcome = (
   );
 
 /**
- * The visibility the native pill last accepted.
+ * The visibility the pill was last told, which outcome routing reads.
  *
  * The preference is not the answer to "can the pill draw this": a hotkey start
  * on a hidden pill sends `while_active` for the session without touching the
  * stored preference, and only the pill knows which value it is drawing from.
- * Recording the accepted value keeps the outcome publisher reading the same
- * state the renderer does. It starts at `while_active` because that is the
- * renderers' own default, used until the first write lands.
+ * Recording the value as it is sent keeps the outcome publisher reading the
+ * same state the renderer does, including a change that is still in flight. It
+ * starts at `while_active` because that is the renderers' own default, used
+ * until the first write lands.
  */
 let pillVisibilitySent: DictationPillVisibility = "while_active";
 
