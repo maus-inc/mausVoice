@@ -34,6 +34,10 @@ export type TerminalOutcomeRoute = {
    */
   surfaceWindow: () => void;
   showSnackbar: (outcome: PillOutcome) => void;
+  /**
+   * Reports a pill delivery failure only. A failure while showing the window is
+   * not a pill error and never reaches this callback.
+   */
   onPillError: (error: unknown) => void;
 };
 
@@ -67,13 +71,13 @@ export const routeTerminalOutcome = (route: TerminalOutcomeRoute): void => {
     return;
   }
   const stillOurs = (): boolean => route.ownsPill() && pillDrawsOutcome(route);
-  void route
-    .sendToPill(route.outcome, stillOurs)
-    .then((delivered) => {
+  void route.sendToPill(route.outcome, stillOurs).then(
+    (delivered) => {
       if (!delivered && route.ownsPill()) showOnWindow(route);
-    })
-    .catch((error: unknown) => {
+    },
+    (error: unknown) => {
       route.onPillError(error);
       if (route.ownsPill()) showOnWindow(route);
-    });
+    },
+  );
 };

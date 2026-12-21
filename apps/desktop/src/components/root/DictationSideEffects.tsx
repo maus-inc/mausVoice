@@ -235,7 +235,10 @@ import {
   getMyUserPreferences,
   getTranscriptionPrefs,
 } from "../../utils/user.utils";
-import { surfaceMainWindow } from "../../utils/window.utils";
+import {
+  surfaceMainWindow,
+  surfaceMainWindowDetached,
+} from "../../utils/window.utils";
 import { resetHotkeyFilter } from "../../utils/hotkey-filter.utils";
 import {
   ActiveRecordingError,
@@ -2144,9 +2147,7 @@ export const DictationSideEffects = () => {
         ownsPill: () => outcomeSessionGateRef.current.owns(session),
         visibilitySentToNative: getPillVisibilitySentToNative,
         sendToPill: sendPillOutcome,
-        surfaceWindow: () => {
-          void surfaceMainWindow();
-        },
+        surfaceWindow: surfaceMainWindowDetached,
         showSnackbar: showOutcomeSnackbar,
         onPillError: (error: unknown) => {
           getLogger().warning(
