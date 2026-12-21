@@ -230,14 +230,17 @@ describe("Soniox transcription session", () => {
     }
   });
 
-  it("joins final token fragments exactly across responses and filters end markers", async () => {
+  it("preserves token-provided word spacing across responses and filters end markers", async () => {
     const { session, socket } = await startSession();
     const onSegment = vi.fn();
     session.setInterimResultCallback(onSegment);
     response(socket, { tokens: [{ text: "trans", is_final: true }] });
     response(socket, {
+      tokens: [{ text: "cription", is_final: true }],
+    });
+    response(socket, {
       tokens: [
-        { text: "cription", is_final: true },
+        { text: " Hello", is_final: true },
         { text: "<end>", is_final: true },
       ],
     });
@@ -250,10 +253,12 @@ describe("Soniox transcription session", () => {
     response(socket, { tokens: [], finished: true });
 
     await expect(finalizing).resolves.toMatchObject({
-      rawTranscript: "transcription",
+      rawTranscript: "transcription Hello",
     });
-    expect(onSegment).toHaveBeenCalledOnce();
-    expect(onSegment).toHaveBeenCalledWith("transcription");
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual([
+      "transcription",
+      "Hello",
+    ]);
   });
 
   it("retains a partial only for interrupted-finalization recovery", async () => {
