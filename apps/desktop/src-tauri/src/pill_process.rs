@@ -728,9 +728,16 @@ fn deliver_message(
 }
 
 /// Send a control message, logging the failure the caller has no answer to.
+///
+/// `deliver_message` reports a rejected write as `Ok(Routed::Failed)`, so both
+/// that and an outer error are logged. Otherwise a broken pipe on a live pill
+/// leaves no diagnostic at all.
 fn send_control(app: &tauri::AppHandle, message: &str, what: &str) {
-    if let Err(err) = deliver_message(app, message, PillMessageKind::Control) {
-        log::error!("Failed to notify pill of {what}: {err}");
+    match deliver_message(app, message, PillMessageKind::Control) {
+        Ok(Routed::Failed(err)) | Err(err) => {
+            log::error!("Failed to notify pill of {what}: {err}");
+        }
+        Ok(Routed::Delivered | Routed::Queued | Routed::NoPill) => {}
     }
 }
 
@@ -750,8 +757,11 @@ pub fn notify_audio_levels(app: &tauri::AppHandle, levels: &[f32]) {
     if let Ok(json) =
         serde_json::to_string(&serde_json::json!({"type": "levels", "levels": levels}))
     {
-        if let Err(err) = deliver_message(app, &json, PillMessageKind::Levels) {
-            log::error!("Failed to notify pill of audio levels: {err}");
+        match deliver_message(app, &json, PillMessageKind::Levels) {
+            Ok(Routed::Failed(err)) | Err(err) => {
+                log::error!("Failed to notify pill of audio levels: {err}");
+            }
+            Ok(Routed::Delivered | Routed::Queued | Routed::NoPill) => {}
         }
     }
 }

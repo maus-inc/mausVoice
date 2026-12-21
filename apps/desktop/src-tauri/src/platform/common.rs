@@ -265,9 +265,16 @@ pub fn try_spawn_native_overlays(
 /// send every review to the composer for the rest of the session.
 pub fn process_pill_surface_status(app: &tauri::AppHandle) -> PillSurfaceStatus {
     match crate::pill_process::wait_for_pill_phase(app, PILL_SURFACE_WAIT) {
-        Some(PillPhase::Ready) => PillSurfaceStatus {
+        // The phase alone cannot answer this: a pill that reported ready and
+        // then exited leaves it at `Ready` while the reader stops, and the
+        // renderer caches the first answer for the session.
+        Some(PillPhase::Ready) if crate::pill_process::pill_is_running(app) => PillSurfaceStatus {
             surface: PillSurface::Native,
             reason: None,
+        },
+        Some(PillPhase::Ready) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("the native pill stopped after it reported ready".to_string()),
         },
         Some(PillPhase::Unavailable(failure)) => PillSurfaceStatus {
             surface: PillSurface::Composer,

@@ -595,12 +595,19 @@ fn handle_window_event(window: &Window, event: &WindowEvent) {
 /// A floating window's URL is validated before it is loaded, but the query is
 /// not part of that validation, so it never reaches the log. Startup
 /// diagnostics should stay shareable without recording what the user was
-/// looking at.
+/// looking at. The origin alone is not enough: userinfo is caller-supplied and
+/// a floating window may load a `data:` URL, which carries the whole document,
+/// so only the schemes the app itself loads keep their host and path.
 fn navigation_url_for_log(url: &tauri::Url) -> String {
-    let mut stripped = url.clone();
-    stripped.set_query(None);
-    stripped.set_fragment(None);
-    stripped.to_string()
+    match url.scheme() {
+        "http" | "https" | "tauri" | "asset" => format!(
+            "{}://{}{}",
+            url.scheme(),
+            url.host_str().unwrap_or_default(),
+            url.path()
+        ),
+        scheme => format!("{scheme}:"),
+    }
 }
 
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -1346,8 +1353,8 @@ pub fn run(context: tauri::Context) -> Result<(), tauri::Error> {
 mod tests {
     use super::{
         default_main_physical_size, infer_maximized_from_work_area, is_maximized_session,
-        is_normal_window_size, is_work_area_window_size, startup_visibility,
-        startup_visibility_after_read, StartupVisibility, WINDOW_STATE_FLAGS,
+        is_normal_window_size, is_work_area_window_size, navigation_url_for_log,
+        startup_visibility, startup_visibility_after_read, StartupVisibility, WINDOW_STATE_FLAGS,
     };
     use crate::db::preferences_queries::StartupSurfacePreferences;
     use tauri::PhysicalSize;
@@ -1528,5 +1535,24 @@ mod tests {
 
         assert_eq!(default_main_physical_size(1.0), one_x);
         assert_eq!(default_main_physical_size(2.0), two_x);
+    }
+
+    #[test]
+    fn the_navigation_log_keeps_only_the_origin_and_path() {
+        let url = tauri::Url::parse("https://user:secret@example.com:8443/window?token=abc#part")
+            .expect("probe URL parses");
+        assert_eq!(
+            navigation_url_for_log(&url),
+            "https://example.com/window",
+            "userinfo, the port, the query and the fragment are not shareable"
+        );
+    }
+
+    #[test]
+    fn the_navigation_log_reduces_other_schemes_to_their_name() {
+        // A floating window may load a `data:` URL, which carries a whole
+        // document rather than an address.
+        let url = tauri::Url::parse("data:text/html,<p>private</p>").expect("probe URL parses");
+        assert_eq!(navigation_url_for_log(&url), "data:");
     }
 }

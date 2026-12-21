@@ -185,6 +185,7 @@ impl StartupTimeline {
 
     /// Time a stage that cannot fail.
     pub fn stage<T>(&self, name: &'static str, body: impl FnOnce() -> T) -> T {
+        self.emit_start(name);
         let began = Instant::now();
         let value = body();
         self.emit(name, "ok", began.elapsed(), None);
@@ -198,6 +199,7 @@ impl StartupTimeline {
         name: &'static str,
         body: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        self.emit_start(name);
         let began = Instant::now();
         match body() {
             Ok(value) => {
@@ -219,6 +221,23 @@ impl StartupTimeline {
             StageOutcome::Failed(reason) => Some(reason.as_str()),
         };
         self.emit(name, outcome.label(), elapsed, detail);
+    }
+
+    /// Record that a stage began.
+    ///
+    /// A stage that never returns is the case this timeline exists to diagnose,
+    /// and without this record the last line would name the stage before it.
+    fn emit_start(&self, name: &'static str) {
+        let _guard = self
+            .inner
+            .emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = self.inner.started.elapsed();
+        log::info!(
+            "startup stage={name} result=start total_ms={}",
+            total.as_millis()
+        );
     }
 
     fn emit(&self, name: &'static str, result: &str, elapsed: Duration, detail: Option<&str>) {
