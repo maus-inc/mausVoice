@@ -20,15 +20,25 @@ export const requestPillPosition = async (): Promise<void> => {
  * pill that fails a moment later would already have been reported as
  * available and the review would open on a surface that never appears.
  *
- * The answer cannot change without restarting the app, so it is resolved once
- * and reused.
+ * Only a native answer is final. A composer answer is provisional in two ways:
+ * a probe can time out while the pill is still starting and go on to succeed,
+ * and a rejected command says nothing about the next attempt. So a native
+ * answer is cached for the session and a composer answer is asked again, which
+ * costs nothing once the pill has settled as unavailable.
  */
 let availability: Promise<boolean> | null = null;
 
 export const isNativePillAvailable = (): Promise<boolean> => {
   availability ??= commands.getPillSurfaceStatus().then(
-    (status) => status.surface === "native",
-    () => false,
+    (status) => {
+      const native = status.surface === "native";
+      if (!native) availability = null;
+      return native;
+    },
+    () => {
+      availability = null;
+      return false;
+    },
   );
   return availability;
 };

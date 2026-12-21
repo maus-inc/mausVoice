@@ -496,7 +496,18 @@ impl PillStartup {
                                  were queued before the pill reported ready"
                             );
                         }
-                        return Routed::Queued;
+                        // A dropped level is one skipped frame, but a dropped
+                        // control message is a promise the caller keeps. A
+                        // forget or reset that reports `Queued` while it was
+                        // dropped leaves its erase declaration outstanding, and
+                        // the closed latch discards every saved position for
+                        // the rest of the launch.
+                        return match kind {
+                            PillMessageKind::Control => Routed::Failed(format!(
+                                "the pill message queue is full ({MAX_QUEUED_PILL_MESSAGES})"
+                            )),
+                            PillMessageKind::Levels => Routed::Queued,
+                        };
                     }
                     inner.queued.push((message.to_string(), kind));
                     return Routed::Queued;
@@ -515,23 +526,37 @@ impl PillStartup {
     }
 
     /// Mark the pill ready and deliver everything queued while it started.
+    ///
+    /// The queue is drained and the phase flipped under the lock, but the
+    /// writes happen outside it: a full pipe blocks `write_all`, and holding
+    /// the lock across that would stall the readiness wait and every later
+    /// message behind one unread frame. Draining in batches keeps the order
+    /// total, because a message that arrives mid-drain lands in the next batch
+    /// rather than overtaking one already taken.
     fn settle_ready<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) {
-        let mut inner = self.lock();
-        inner.phase = PillPhase::Ready;
-        let queued = std::mem::take(&mut inner.queued);
-        if let Some(pill) = app.try_state::<Arc<PillProcess>>() {
-            for (message, kind) in &queued {
-                if let Err(err) = send_to_pill(&pill, message, *kind) {
-                    log::error!("Failed to deliver a queued pill message: {err}");
+        loop {
+            let batch = {
+                let mut inner = self.lock();
+                if inner.queued.is_empty() {
+                    inner.phase = PillPhase::Ready;
+                    break;
                 }
+                std::mem::take(&mut inner.queued)
+            };
+            match app.try_state::<Arc<PillProcess>>() {
+                Some(pill) => {
+                    for (message, kind) in &batch {
+                        if let Err(err) = send_to_pill(&pill, message, *kind) {
+                            log::error!("Failed to deliver a queued pill message: {err}");
+                        }
+                    }
+                }
+                None => log::error!(
+                    "The pill reported ready without a managed process; dropped {} queued message(s)",
+                    batch.len()
+                ),
             }
-        } else if !queued.is_empty() {
-            log::error!(
-                "The pill reported ready without a managed process; dropped {} queued message(s)",
-                queued.len()
-            );
         }
-        drop(inner);
         self.settled.notify_all();
     }
 
@@ -594,7 +619,7 @@ fn send_to_pill(pill: &PillProcess, message: &str, kind: PillMessageKind) -> Res
 /// `None` means a startup was already recorded for this launch, which is not a
 /// failure to retry: Tauri cannot replace a managed state, so a second attempt
 /// would have nowhere to report into.
-fn begin_pill_startup(app: &tauri::AppHandle) -> Option<Arc<PillStartup>> {
+fn begin_pill_startup<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<PillStartup>> {
     let startup = Arc::new(PillStartup::new());
     app.manage(startup.clone()).then_some(startup)
 }
@@ -651,8 +676,17 @@ fn failure_stage(failure: &PillFailure) -> &'static str {
 }
 
 /// Record that the pill could not even be attempted, such as a missing binary.
-pub fn report_pill_unavailable(app: &tauri::AppHandle, failure: PillFailure) {
-    if let Some(startup) = app.try_state::<Arc<PillStartup>>() {
+///
+/// The startup state is created here when nothing published one yet. A missing
+/// binary is detected before [`spawn_pill_async`] runs, so without this the
+/// surface probe would find no state and report the generic did-not-start
+/// reason instead of naming the missing binary.
+pub fn report_pill_unavailable<R: tauri::Runtime>(app: &tauri::AppHandle<R>, failure: PillFailure) {
+    let startup = begin_pill_startup(app).or_else(|| {
+        app.try_state::<Arc<PillStartup>>()
+            .map(|s| Arc::clone(s.inner()))
+    });
+    if let Some(startup) = startup {
         startup.settle_unavailable(failure.clone());
     }
     log::error!(
@@ -666,7 +700,10 @@ pub fn report_pill_unavailable(app: &tauri::AppHandle, failure: PillFailure) {
 /// `None` means this launch never attempted a native pill, which is the macOS
 /// build: its pill is linked into the process and does not go through this
 /// module's startup state.
-pub fn wait_for_pill_phase(app: &tauri::AppHandle, timeout: Duration) -> Option<PillPhase> {
+pub fn wait_for_pill_phase<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    timeout: Duration,
+) -> Option<PillPhase> {
     app.try_state::<Arc<PillStartup>>()
         .map(|startup| startup.wait(timeout))
 }
@@ -2876,6 +2913,47 @@ mod pill_startup_state_tests {
         // The frames that did not fit were dropped, not queued, so the queue is
         // exactly at its cap.
         assert_eq!(startup.lock().queued.len(), super::MAX_QUEUED_PILL_MESSAGES);
+    }
+
+    #[test]
+    fn a_control_message_that_does_not_fit_is_reported_instead_of_queued() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        for index in 0..super::MAX_QUEUED_PILL_MESSAGES {
+            assert_eq!(
+                startup.deliver(&handle, &format!("frame {index}"), PillMessageKind::Levels),
+                Routed::Queued
+            );
+        }
+        // A dropped level is one skipped frame, but a forget or reset that
+        // reported `Queued` while it was dropped would leave its erase
+        // declaration outstanding and close the saved-position latch for the
+        // rest of the launch.
+        assert!(matches!(
+            startup.deliver(
+                &handle,
+                r#"{"type":"forget_position","ack":7}"#,
+                PillMessageKind::Control
+            ),
+            Routed::Failed(_)
+        ));
+        assert_eq!(startup.lock().queued.len(), super::MAX_QUEUED_PILL_MESSAGES);
+    }
+
+    #[test]
+    fn a_missing_binary_publishes_its_own_reason() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+
+        super::report_pill_unavailable(&handle, PillFailure::BinaryMissing);
+
+        assert_eq!(
+            super::wait_for_pill_phase(&handle, Duration::from_secs(1)),
+            Some(PillPhase::Unavailable(PillFailure::BinaryMissing))
+        );
     }
 
     #[test]

@@ -9,8 +9,8 @@ vi.mock("@maus-inc/desktop-native-apis", () => ({
   },
 }));
 
-// The answer is cached for the session, so each case imports a fresh copy of
-// the module rather than sharing one resolution across tests.
+// A native answer is cached for the session, so each case imports a fresh copy
+// of the module rather than sharing one resolution across tests.
 const loadModule = async () => {
   vi.resetModules();
   return import("./native-pill.utils");
@@ -50,5 +50,28 @@ describe("isNativePillAvailable", () => {
     expect(await isNativePillAvailable()).toBe(true);
     expect(await isNativePillAvailable()).toBe(true);
     expect(getPillSurfaceStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again after a composer answer, because a starting pill can still become ready", async () => {
+    getPillSurfaceStatus
+      .mockResolvedValueOnce({
+        surface: "composer",
+        reason: "the native pill is still starting",
+      })
+      .mockResolvedValueOnce({ surface: "native", reason: null });
+    const { isNativePillAvailable } = await loadModule();
+    expect(await isNativePillAvailable()).toBe(false);
+    expect(await isNativePillAvailable()).toBe(true);
+    expect(getPillSurfaceStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again after a rejected command", async () => {
+    getPillSurfaceStatus
+      .mockRejectedValueOnce(new Error("no ipc"))
+      .mockResolvedValueOnce({ surface: "native", reason: null });
+    const { isNativePillAvailable } = await loadModule();
+    expect(await isNativePillAvailable()).toBe(false);
+    expect(await isNativePillAvailable()).toBe(true);
+    expect(getPillSurfaceStatus).toHaveBeenCalledTimes(2);
   });
 });

@@ -778,8 +778,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // History or admit a new row, and it never runs over a clear that is still
     // being recovered: that database is about to be wiped.
     if !clear_recovery_pending {
-        timeline.stage("history-retention", || {
-            match tauri::async_runtime::block_on(
+        timeline.stage(
+            "history-retention",
+            || match tauri::async_runtime::block_on(
                 crate::commands::run_startup_transcription_retention(
                     app.handle().clone(),
                     pool.clone(),
@@ -791,8 +792,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     report.cleared_audio_ids.len()
                 ),
                 Err(err) => log::error!("Failed to enforce the History retention limit: {err}"),
-            }
-        });
+            },
+        );
     }
     drop(_startup_database_write_guard);
 
