@@ -240,6 +240,59 @@ const codePointBefore = (text: string, index: number): number | undefined => {
 const isWordEdge = (code: number | undefined): boolean =>
   code === undefined || code === 0x20 || isCjkCode(code);
 
+const isLatinWordContinuation = (code: number): boolean => {
+  const character = String.fromCodePoint(code);
+  return (
+    !isCjkCode(code) &&
+    (/[\p{L}\p{N}]/u.test(character) || character === "'" || character === "-")
+  );
+};
+
+/**
+ * Whitespace-free CJK match that mirrors `cjk_compact_spans` in `phrase.rs`.
+ * A Latin edge still needs a word boundary, so `你好go` does not match inside
+ * `你好good`, while `你好go now` does match because a space follows it.
+ */
+const cjkCompactDetected = (text: string, phrase: string): boolean => {
+  const phraseChars = [...phrase].filter((character) => !/\s/u.test(character));
+  if (phraseChars.length === 0) return false;
+  const textChars = [...text];
+  const compactChars: string[] = [];
+  const originalIndex: number[] = [];
+  textChars.forEach((character, index) => {
+    if (/\s/u.test(character)) return;
+    compactChars.push(character);
+    originalIndex.push(index);
+  });
+  const startsCjk = isCjk(phraseChars[0]);
+  const endsCjk = isCjk(phraseChars[phraseChars.length - 1]);
+  let from = 0;
+  while (from <= compactChars.length - phraseChars.length) {
+    let matches = true;
+    for (let offset = 0; offset < phraseChars.length; offset += 1) {
+      if (compactChars[from + offset] !== phraseChars[offset]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      const begin = originalIndex[from];
+      const end = originalIndex[from + phraseChars.length - 1] + 1;
+      const before =
+        begin > 0 ? textChars[begin - 1].codePointAt(0) : undefined;
+      const after =
+        end < textChars.length ? textChars[end].codePointAt(0) : undefined;
+      const beforeOk =
+        startsCjk || before === undefined || !isLatinWordContinuation(before);
+      const afterOk =
+        endsCjk || after === undefined || !isLatinWordContinuation(after);
+      if (beforeOk && afterOk) return true;
+    }
+    from += 1;
+  }
+  return false;
+};
+
 /**
  * True when `phrase` appears in `text` on a word edge. Mirrors `timed_spans`
  * and `phrase_detected` in `phrase.rs`: a space or a CJK character bounds the
@@ -263,10 +316,7 @@ const phraseDetected = (text: string, phrase: string): boolean => {
     from = end;
   }
   if (![...phrase].some(isCjk)) return false;
-  const compactPhrase = phrase.replace(/\s+/g, "");
-  return (
-    compactPhrase.length > 0 && text.replace(/\s+/g, "").includes(compactPhrase)
-  );
+  return cjkCompactDetected(text, phrase);
 };
 
 /** The CJK state of a phrase's own edges, which decides whether a boundary is

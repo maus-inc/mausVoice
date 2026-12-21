@@ -910,6 +910,14 @@ mod cpal_impl {
                                 seed.extend_from_slice(&tail[skip..]);
                             }
                         } else {
+                            // The ring starts after the seed end, so the audio
+                            // between them is gone. Pad the gap with silence so
+                            // later stop positions still map to the live stream;
+                            // joining the ranges would shift every one of them.
+                            seed.resize(
+                                seed.len() + (tail_start - seed_end) as usize,
+                                0.0,
+                            );
                             seed.extend_from_slice(&tail);
                         }
                     }
@@ -6796,6 +6804,26 @@ mod cpal_impl {
             );
             assert_eq!(sink.recording_origin(), 1);
             assert_eq!(*buffer.lock().unwrap(), vec![0.2, 0.3, 0.4]);
+        }
+
+        #[test]
+        fn a_seed_that_ends_before_the_warm_tail_keeps_the_timeline_aligned() {
+            // The ring only holds the last two blocks, so the seed ends before
+            // the tail begins. The missing samples are unrecoverable, but the
+            // buffer must still cover the elapsed span or every later stop
+            // position shifts against the recording.
+            let ring = Arc::new(Mutex::new(Preroll::new(2)));
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&ring),
+            });
+            sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
+
+            let (buffer, count) =
+                sink.start_recording_trimmed(None, None, None, None, Some((0, vec![0.2])));
+
+            assert_eq!(count, 4, "one seed, one silence, two tail samples");
+            assert_eq!(sink.recording_origin(), 0);
+            assert_eq!(*buffer.lock().unwrap(), vec![0.2, 0.0, 0.3, 0.4]);
         }
 
         #[test]

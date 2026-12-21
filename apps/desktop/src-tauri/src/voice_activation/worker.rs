@@ -159,6 +159,9 @@ fn plan_gap(gap: u64, sample_rate: u32) -> GapPlan {
 /// 100 ms at 16 kHz. Batching keeps the loopback request rate low without
 /// adding a perceptible delay to a segment that already waits for VAD silence.
 const APPEND_BATCH_SAMPLES: usize = 1_600;
+/// The sidecar rejects a body above `32_000` f32 samples, and a gap fill can
+/// push one batch past it (two seconds of silence plus the current block).
+const MAX_SIDECAR_CHUNK_SAMPLES: usize = 32_000;
 /// The sidecar closes a segment at 30 s even mid-speech
 /// (`packages/rust_transcription/src/voice_activation.rs`), so the ring must
 /// cover that whole segment plus a batching margin. A shorter ring evicts the
@@ -727,43 +730,46 @@ impl Worker {
             return;
         }
         let batch = std::mem::take(&mut self.pending);
-        match self.client.append_chunk(&self.session_id, &batch) {
-            Ok(segments) => {
-                if should_recover(
-                    &mut self.failures,
-                    self.machine.state(),
-                    self.machine.last_reason(),
-                ) {
-                    // Defer the recovery until the recorder releases. Re-arming
-                    // while a take is still recording would report the detector
-                    // as armed with the microphone open, and reconciliation only
-                    // re-emits the halt while the worker is unavailable.
-                    self.pending_recovery = true;
+        for chunk in batch.chunks(MAX_SIDECAR_CHUNK_SAMPLES) {
+            match self.client.append_chunk(&self.session_id, chunk) {
+                Ok(segments) => {
+                    if should_recover(
+                        &mut self.failures,
+                        self.machine.state(),
+                        self.machine.last_reason(),
+                    ) {
+                        // Defer the recovery until the recorder releases. Re-arming
+                        // while a take is still recording would report the detector
+                        // as armed with the microphone open, and reconciliation only
+                        // re-emits the halt while the worker is unavailable.
+                        self.pending_recovery = true;
+                    }
+                    self.process_segments(&segments);
                 }
-                self.process_segments(&segments);
-            }
-            Err(error) => {
-                // A stop cancels the request in flight; that is not a sidecar
-                // failure and must not flicker the state to unavailable.
-                if self.stop.load(Ordering::SeqCst) {
+                Err(error) => {
+                    // A stop cancels the request in flight; that is not a sidecar
+                    // failure and must not flicker the state to unavailable.
+                    if self.stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    // The sidecar may have consumed the batch before the response
+                    // failed, so the timeline is uncertain. Start a fresh stream and
+                    // timeline rather than replay the batch or subtract its length.
+                    // The abandoned session still holds that audio, so delete it
+                    // best effort instead of leaving it to the idle sweeper.
+                    let abandoned = std::mem::take(&mut self.session_id);
+                    self.pending.clear();
+                    self.maps.clear();
+                    self.sidecar_samples = 0;
+                    log::warn!(
+                        "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
+                        self.failures.next_attempt()
+                    );
+                    self.record_failure();
+                    if !abandoned.is_empty() {
+                        self.client.delete(&abandoned);
+                    }
                     return;
-                }
-                // The sidecar may have consumed the batch before the response
-                // failed, so the timeline is uncertain. Start a fresh stream and
-                // timeline rather than replay the batch or subtract its length.
-                // The abandoned session still holds that audio, so delete it
-                // best effort instead of leaving it to the idle sweeper.
-                let abandoned = std::mem::take(&mut self.session_id);
-                self.pending.clear();
-                self.maps.clear();
-                self.sidecar_samples = 0;
-                log::warn!(
-                    "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
-                    self.failures.next_attempt()
-                );
-                self.record_failure();
-                if !abandoned.is_empty() {
-                    self.client.delete(&abandoned);
                 }
             }
         }
@@ -2003,6 +2009,16 @@ mod tests {
             Some(4_800)
         ));
         assert!(!block_belongs_to_voice_take(VaState::Armed, Some(4_800)));
+    }
+
+    #[test]
+    fn a_gap_filled_batch_is_split_under_the_sidecar_limit() {
+        let batch = vec![0.0f32; MAX_SIDECAR_CHUNK_SAMPLES + APPEND_BATCH_SAMPLES];
+        let sizes: Vec<usize> = batch
+            .chunks(MAX_SIDECAR_CHUNK_SAMPLES)
+            .map(<[f32]>::len)
+            .collect();
+        assert_eq!(sizes, vec![MAX_SIDECAR_CHUNK_SAMPLES, APPEND_BATCH_SAMPLES]);
     }
 
     #[test]

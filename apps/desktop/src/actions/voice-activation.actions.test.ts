@@ -845,6 +845,36 @@ describe("clearVoiceActivationSamples", () => {
     ) as Array<{ id: string }>;
     expect(saved.map((entry) => entry.id)).toEqual(["first", "second"]);
   });
+
+  it("restores a cleared list in original order after an earlier delete", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([
+        sampleRecord("a", 0),
+        sampleRecord("b", 1),
+        sampleRecord("c", 2),
+      ]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      applyPrefsUpdate(update as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("a");
+    const removed = await clearVoiceActivationSamples();
+    expect(removed).toEqual(["b", "c"]);
+
+    await expect(
+      undoVoiceActivationSampleDeletes(["a", ...removed]),
+    ).resolves.toBe(true);
+
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved.map((entry) => entry.id)).toEqual(["a", "b", "c"]);
+  });
 });
 
 describe("a start still in flight when the user turns voice activation off", () => {
@@ -889,6 +919,51 @@ describe("a start still in flight when the user turns voice activation off", () 
     expect(commands.lastIndexOf("voice_activation_stop")).toBeGreaterThan(
       commands.indexOf("voice_activation_start"),
     );
+  });
+});
+
+describe("a settings restart while a startup start is in flight", () => {
+  // Interleaving: startup restore suspends inside the native start, and the
+  // user saves new phrases before it resolves. The restart must not reuse that
+  // start, or the worker arms the phrases from before the edit.
+  it("waits for that start before arming the saved phrases", async () => {
+    setPrefs({ ...enabledPrefs });
+    const starts: Array<{ startPhrase?: string }> = [];
+    let releaseStart: () => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown, payload: unknown) => {
+      if (command !== "voice_activation_start") return Promise.resolve();
+      const args = (payload as { args: { startPhrase?: string } }).args;
+      starts.push(args);
+      if (starts.length === 1) {
+        return new Promise<void>((resolve) => {
+          releaseStart = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const restore = restoreVoiceActivation();
+    for (let turn = 0; turn < 50 && starts.length === 0; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(starts).toHaveLength(1);
+
+    setPrefs({ ...enabledPrefs, voiceActivationStartPhrase: "Hey Nova" });
+    const restart = restartVoiceActivationIfEnabled();
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(
+      mocks.invoke.mock.calls.some(
+        (call) => call[0] === "voice_activation_stop",
+      ),
+    ).toBe(false);
+
+    releaseStart();
+    await restore;
+    await expect(restart).resolves.toBe(true);
+    expect(starts).toHaveLength(2);
+    expect(starts[1].startPhrase).toBe("Hey Nova");
   });
 });
 

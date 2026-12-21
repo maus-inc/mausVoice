@@ -463,7 +463,16 @@ export const endVoiceTake = (
   // recording, and must not leave a stop cue for it to consume. The ref is set
   // by every take start, so it names the take that is active now, and a manual
   // take sets it false.
-  if (!voiceRefs.takeActivated.current) return;
+  if (!voiceRefs.takeActivated.current) {
+    // A halt can arrive while a voice start still waits for the pill. The
+    // controller is active in its starting phase, and a toggle there records
+    // the stop request so the start deactivates when it resolves. A manual
+    // start has origin false, so it is never cancelled here.
+    if (voiceRefs.origin.current && controllerRef.current?.isActive) {
+      controllerRef.current.toggle();
+    }
+    return;
+  }
   cueRef.current = payload.cue === "stop" ? "stop" : null;
   if (controllerRef.current?.isActive) controllerRef.current?.toggle();
 };

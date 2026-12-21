@@ -1753,6 +1753,7 @@ describe("endVoiceTake", () => {
 
   it("leaves a manual take and its cue alone when a halt arrives", () => {
     const { cue, refs } = setup();
+    refs.origin.current = false;
     refs.takeActivated.current = false;
     const toggle = vi.fn();
     endVoiceTake(
@@ -1765,23 +1766,47 @@ describe("endVoiceTake", () => {
     expect(cue.current).toBeNull();
   });
 
+  it("cancels a voice start that is still waiting for the pill", () => {
+    // `beginVoiceTake` sets origin before the controller resolves its start.
+    // A halt in that window must reach the controller, or the pending start
+    // opens a recording after the worker that hears the stop phrase is gone.
+    const { cue, refs } = setup();
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(cue.current).toBeNull();
+  });
+
   it("ends a voice take when the halt reaches it", () => {
     // Rust only declines to emit a stop when the retired worker does not own
     // the take, and that is never a voice take: ownership survives every
     // dictating state. So a halt that arrives for a voice take must reach the
     // controller, or the recording and its listening indicator never end.
     const { cue, refs } = setup();
-    const toggle = vi.fn();
     const controller = {
-      current: { isActive: true, isStopping: false, toggle },
+      current: {
+        isActive: true,
+        isStopping: false,
+        toggle: vi.fn(() => {
+          // The controller goes idle once the take's stop runs.
+          controller.current.isActive = false;
+          return 0;
+        }),
+      },
     };
     endVoiceTake(stop(false), cue, controller, refs);
-    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
     // The take's own stop path drops ownership, so a second halt cannot cut
     // whatever records next.
     expect(claimVoiceTakeForStop(refs.takeActivated)).toBe(true);
     endVoiceTake(stop(false), cue, controller, refs);
-    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
   });
 
   it("drops the voice ownership when the take stops", () => {

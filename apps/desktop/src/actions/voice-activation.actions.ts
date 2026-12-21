@@ -168,6 +168,11 @@ const restartVoiceActivationNow = async (
   policy: RestartPolicy,
 ): Promise<boolean> => {
   if (!resolveActivationConfig()) return true;
+  // A start already in flight captured the phrases from before this edit. Let
+  // it settle first, so the stop below tears down that worker and the start
+  // after it arms the phrases the user just saved.
+  const inFlight = runtimeState().startInFlight;
+  if (inFlight) await inFlight.catch(() => false);
   await stopVoiceActivation();
   const started = await startVoiceActivation(policy.allowDownload);
   if (!started && policy.rollbackOnFailure) {
@@ -1035,7 +1040,9 @@ export const clearVoiceActivationSamples = async (): Promise<string[]> => {
       preferences.voiceActivationSamples,
     );
     if (samples.length === 0) return false;
-    samples.forEach((sample, index) => removed.push({ sample, index }));
+    samples.forEach((sample, index) =>
+      removed.push({ sample, index: originalDeleteIndex(index) }),
+    );
     preferences.voiceActivationSamples = serializeVoiceActivationSamples([]);
   }, saveError());
   for (const entry of removed) scheduleVoiceSampleDelete(entry);

@@ -125,6 +125,26 @@ describe("validateVoiceActivationPhrases overlap", () => {
     expect(validateVoiceActivationPhrases("hey maus", "mausoleum")).toBeNull();
     expect(validateVoiceActivationPhrases("hey maus", "they stop")).toBeNull();
   });
+
+  it("does not treat a compact CJK match inside a longer Latin word as overlap", () => {
+    // Native matching keeps the Latin edge, so `你好go` is not inside
+    // `你好good`, and Settings must agree or it refuses a valid pair.
+    expect(
+      validateVoiceActivationPhrases("你好go", "你好good morning"),
+    ).toBeNull();
+    expect(validateVoiceActivationPhrases("xgo你好", "go你好")).toBeNull();
+    expect(validateVoiceActivationPhrases("你好go", "你好go now")).toBe(
+      "overlap",
+    );
+    // A supplementary CJK character is one code point but two UTF-16 units,
+    // so the span map must count code points.
+    expect(
+      validateVoiceActivationPhrases("\u{20000}go", "\u{20000}good"),
+    ).toBeNull();
+    expect(
+      validateVoiceActivationPhrases("\u{20000}go", "\u{20000}go now"),
+    ).toBe("overlap");
+  });
 });
 
 describe("isVoiceActivationPhraseUsable", () => {
