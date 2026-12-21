@@ -175,23 +175,34 @@ export const sendPillOutcome = (
  */
 let pillVisibilitySent: DictationPillVisibility = "while_active";
 
+/** The value the pill last accepted, which a failed write falls back to. */
+let pillVisibilityAccepted: DictationPillVisibility = "while_active";
+
+/** Identifies the newest write, so an older failure cannot undo a newer one. */
+let pillVisibilityWrite = 0;
+
 /**
  * Sends a visibility change and remembers the value the pill was told.
  *
  * The value is recorded before the round trip. An outcome can arrive while the
  * change is still in flight, and routing it by the previous value would send
  * it to a pill that has already been told to hide. A failed write restores the
- * previous value so routing keeps matching what the pill is drawing.
+ * last accepted value so routing keeps matching what the pill is drawing, and
+ * only the newest write may restore: an older write that fails after a newer
+ * one has landed must not undo the value the pill now holds.
  */
 export const syncPillVisibility = async (
   visibility: DictationPillVisibility,
 ): Promise<void> => {
-  const previous = pillVisibilitySent;
+  const write = ++pillVisibilityWrite;
   pillVisibilitySent = visibility;
   try {
     await invoke("set_pill_visibility", { visibility });
+    pillVisibilityAccepted = visibility;
   } catch (error) {
-    pillVisibilitySent = previous;
+    if (write === pillVisibilityWrite) {
+      pillVisibilitySent = pillVisibilityAccepted;
+    }
     throw error;
   }
 };
@@ -203,4 +214,6 @@ export const getPillVisibilitySentToNative = (): DictationPillVisibility =>
 /** Resets the recorded visibility. Test-only: one pill per process. */
 export const resetPillVisibilityForTest = (): void => {
   pillVisibilitySent = "while_active";
+  pillVisibilityAccepted = "while_active";
+  pillVisibilityWrite = 0;
 };
