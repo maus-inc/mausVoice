@@ -161,7 +161,14 @@ describe("custom streaming configuration", () => {
   });
 
   it("rejects access-key names outside encrypted auth", () => {
-    for (const name of ["X-Customer-Access-Key", "X-PrivateKey"]) {
+    for (const name of [
+      "X-Customer-Access-Key",
+      "X-PrivateKey",
+      "Cookie",
+      "X-Webhook-Signature",
+      "X-Provider-Passphrase",
+      "PWD",
+    ]) {
       expect(
         validateCustomWebSocketConfig({
           ...config(),
@@ -171,7 +178,12 @@ describe("custom streaming configuration", () => {
         `Configure ${name} through the Authentication section so its value uses the encrypted API-key field.`,
       );
     }
-    for (const name of ["customer_access_key", "providerAccessKey"]) {
+    for (const name of [
+      "customer_access_key",
+      "providerAccessKey",
+      "sig",
+      "X-Goog-Signature",
+    ]) {
       expect(
         validateCustomWebSocketConfig({
           ...config(),
@@ -197,6 +209,23 @@ describe("custom streaming configuration", () => {
       }),
     ).toContain(
       "Initialization must be valid JSON no larger than 64 KiB and 12 levels deep, and must not contain credentials.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        initialization: { payload: { cookie: "session=plaintext-secret" } },
+      }),
+    ).toContain(
+      "Initialization must be valid JSON no larger than 64 KiB and 12 levels deep, and must not contain credentials.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        endpointUrl:
+          "wss://speech.example.test/listen?X-Goog-Signature=signed-url-secret",
+      }),
+    ).toContain(
+      "Use a valid wss:// endpoint. ws:// is allowed only for localhost.",
     );
   });
 

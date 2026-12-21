@@ -3314,7 +3314,7 @@ pub async fn api_key_create(
     api_key: ApiKeyCreateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
-    crate::domain::validate_custom_streaming_config_size(
+    let custom_streaming_config = crate::domain::normalize_custom_streaming_config(
         api_key.custom_streaming_config.as_deref(),
     )?;
     let _write_guard = acquire_local_data_write_guard().await?;
@@ -3327,7 +3327,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
-        custom_streaming_config,
+        custom_streaming_config: _,
     } = api_key;
 
     let protected = protect_api_key(&key);
@@ -3385,12 +3385,16 @@ pub async fn api_key_delete(
 #[tauri::command]
 #[specta::specta]
 pub async fn api_key_update(
-    request: crate::domain::ApiKeyUpdateRequest,
+    mut request: crate::domain::ApiKeyUpdateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
-    crate::domain::validate_custom_streaming_config_size(
-        request.custom_streaming_config.as_deref(),
-    )?;
+    if request.clear_custom_streaming_config == Some(true) {
+        request.custom_streaming_config = None;
+    } else {
+        request.custom_streaming_config = crate::domain::normalize_custom_streaming_config(
+            request.custom_streaming_config.as_deref(),
+        )?;
+    }
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {
