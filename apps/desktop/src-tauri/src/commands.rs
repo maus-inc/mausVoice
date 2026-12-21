@@ -5745,7 +5745,21 @@ pub fn set_pill_window_size(
 #[tauri::command]
 #[specta::specta]
 pub fn sync_native_pill_assistant(app: AppHandle, payload: String) {
-    crate::platform::overlay::notify_assistant_state(&app, &payload);
+    if let Err(err) = crate::platform::overlay::notify_assistant_state(&app, &payload) {
+        log::warn!("Native pill message not delivered: {err}");
+    }
+}
+
+/// Deliver a terminal outcome to the pill and report whether it arrived.
+///
+/// Separate from `sync_native_pill_assistant` because the two have different
+/// contracts. A toast or an assistant-state update has no other surface, so it
+/// is sent and forgotten. An outcome has the app window behind it, so its
+/// caller needs the failure in order to route the message there.
+#[tauri::command]
+#[specta::specta]
+pub fn deliver_pill_outcome(app: AppHandle, payload: String) -> Result<(), String> {
+    crate::platform::overlay::notify_assistant_state(&app, &payload)
 }
 
 #[tauri::command]

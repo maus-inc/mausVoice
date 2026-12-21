@@ -26,8 +26,20 @@ export type TerminalOutcomeRoute = {
     outcome: PillOutcome,
     shouldShow: () => boolean,
   ) => Promise<void>;
+  /**
+   * Bring the window that owns the snackbar on screen. The window can be
+   * hidden in the tray while the user watches the pill, and a snackbar in a
+   * hidden window is the same as no message at all.
+   */
+  surfaceWindow: () => void;
   showSnackbar: (outcome: PillOutcome) => void;
   onPillError: (error: unknown) => void;
+};
+
+/** Show the outcome on the window, after making sure that window is visible. */
+const showOnWindow = (route: TerminalOutcomeRoute): void => {
+  route.surfaceWindow();
+  route.showSnackbar(route.outcome);
 };
 
 /**
@@ -41,13 +53,13 @@ export type TerminalOutcomeRoute = {
 export const routeTerminalOutcome = (route: TerminalOutcomeRoute): void => {
   if (!route.ownsPill()) return;
   if (outcomeSurfaceFor(route.visibilitySentToNative()) === "snackbar") {
-    route.showSnackbar(route.outcome);
+    showOnWindow(route);
     return;
   }
   void route
     .sendToPill(route.outcome, route.ownsPill)
     .catch((error: unknown) => {
       route.onPillError(error);
-      if (route.ownsPill()) route.showSnackbar(route.outcome);
+      if (route.ownsPill()) showOnWindow(route);
     });
 };

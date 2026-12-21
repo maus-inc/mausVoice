@@ -81,15 +81,18 @@ const enqueueToastCommand = (
   payload: Record<string, unknown>,
   onDelivered?: () => void,
   shouldRun?: () => boolean,
+  /** Report a delivery failure to the caller instead of only logging it. */
+  reportFailure = false,
 ): Promise<void> => {
   const next = toastQueue.then(async () => {
     // A conditional command re-checks its precondition when it reaches the
     // head of the queue, not when it was enqueued. This lets a dismissal
     // scheduled behind a newer show become a no-op once that show lands.
     if (shouldRun && !shouldRun()) return;
-    await invoke<void>("sync_native_pill_assistant", {
-      payload: JSON.stringify(payload),
-    });
+    await invoke<void>(
+      reportFailure ? "deliver_pill_outcome" : "sync_native_pill_assistant",
+      { payload: JSON.stringify(payload) },
+    );
     onDelivered?.();
   });
   // Keep the chain alive after a rejection so one failed toast cannot wedge
@@ -154,6 +157,7 @@ export const enqueuePillBannerCommand = (
       advanceNativeToastGeneration();
     },
     shouldShow,
+    true,
   );
 
 export async function showToast(options: ShowToastOptions): Promise<void> {

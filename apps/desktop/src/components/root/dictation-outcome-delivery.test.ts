@@ -14,16 +14,18 @@ const route = (overrides: {
 }) => {
   const showSnackbar = vi.fn();
   const onPillError = vi.fn();
+  const surfaceWindow = vi.fn();
   routeTerminalOutcome({
     outcome,
     ownsPill: overrides.ownsPill ?? (() => true),
     visibilitySentToNative:
       overrides.visibilitySentToNative ?? (() => "persistent"),
     sendToPill: overrides.sendToPill ?? (() => Promise.resolve()),
+    surfaceWindow,
     showSnackbar,
     onPillError,
   });
-  return { showSnackbar, onPillError };
+  return { showSnackbar, onPillError, surfaceWindow };
 };
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -60,26 +62,51 @@ describe("routeTerminalOutcome", () => {
     expect(showSnackbar).not.toHaveBeenCalled();
   });
 
+  it("leaves the window alone when the pill takes the outcome", async () => {
+    const { surfaceWindow } = route({});
+    await settle();
+
+    expect(surfaceWindow).not.toHaveBeenCalled();
+  });
+
   it("shows the outcome in the app window when the pill is hidden", async () => {
     const sendToPill = vi.fn(() => Promise.resolve());
-    const { showSnackbar } = route({
+    const { showSnackbar, surfaceWindow } = route({
       visibilitySentToNative: () => "hidden",
       sendToPill,
     });
     await settle();
 
     expect(sendToPill).not.toHaveBeenCalled();
+    expect(surfaceWindow).toHaveBeenCalledTimes(1);
     expect(showSnackbar).toHaveBeenCalledWith(outcome);
+  });
+
+  it("surfaces the window before the snackbar, so a hidden window still shows it", async () => {
+    const order: string[] = [];
+    routeTerminalOutcome({
+      outcome,
+      ownsPill: () => true,
+      visibilitySentToNative: () => "hidden",
+      sendToPill: () => Promise.resolve(),
+      surfaceWindow: () => order.push("surface"),
+      showSnackbar: () => order.push("snackbar"),
+      onPillError: () => undefined,
+    });
+    await settle();
+
+    expect(order).toEqual(["surface", "snackbar"]);
   });
 
   it("shows the outcome in the app window when the pill cannot be reached", async () => {
     const failure = new Error("no pill window");
-    const { showSnackbar, onPillError } = route({
+    const { showSnackbar, onPillError, surfaceWindow } = route({
       sendToPill: () => Promise.reject(failure),
     });
     await settle();
 
     expect(onPillError).toHaveBeenCalledWith(failure);
+    expect(surfaceWindow).toHaveBeenCalledTimes(1);
     expect(showSnackbar).toHaveBeenCalledWith(outcome);
   });
 
@@ -96,5 +123,19 @@ describe("routeTerminalOutcome", () => {
 
     expect(onPillError).toHaveBeenCalled();
     expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("does not surface the window for an outcome a newer recording owns", async () => {
+    let owned = true;
+    const { surfaceWindow } = route({
+      ownsPill: () => owned,
+      sendToPill: () => {
+        owned = false;
+        return Promise.reject(new Error("no pill window"));
+      },
+    });
+    await settle();
+
+    expect(surfaceWindow).not.toHaveBeenCalled();
   });
 });

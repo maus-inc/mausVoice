@@ -2144,6 +2144,9 @@ export const DictationSideEffects = () => {
         ownsPill: () => outcomeSessionGateRef.current.owns(session),
         visibilitySentToNative: getPillVisibilitySentToNative,
         sendToPill: sendPillOutcome,
+        surfaceWindow: () => {
+          void surfaceMainWindow();
+        },
         showSnackbar: showOutcomeSnackbar,
         onPillError: (error: unknown) => {
           getLogger().warning(

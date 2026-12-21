@@ -35,7 +35,7 @@ const flushPillQueue = () =>
 
 const lastPayload = (): Record<string, unknown> => {
   const call = mocks.invoke.mock.calls.at(-1);
-  expect(call?.[0]).toBe("sync_native_pill_assistant");
+  expect(call?.[0]).toBe("deliver_pill_outcome");
   return JSON.parse(String(call?.[1]?.payload)) as Record<string, unknown>;
 };
 
@@ -45,6 +45,14 @@ describe("sendPillOutcome", () => {
     mocks.warningMock.mockClear();
     mocks.invoke.mockResolvedValue(undefined);
     resetPillOutcomeSequenceForTest();
+  });
+
+  it("rejects when the pill cannot take the outcome, so the caller can fall back", async () => {
+    mocks.invoke.mockRejectedValue(new Error("no pill window"));
+
+    await expect(
+      sendPillOutcome({ text: "Saved for retry", tone: "success" }),
+    ).rejects.toThrow("no pill window");
   });
 
   it("sends an outcome message the native pill parses", async () => {
