@@ -14,6 +14,7 @@ import {
   setInteractionFeedbackVolume,
 } from "../../actions/user.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { getMyUser } from "../../utils/user.utils";
 import {
   DialogTitleWithClose,
@@ -73,13 +74,42 @@ export const AudioDialog = () => {
       maxWidth="xs"
       fullWidth
       aria-labelledby={titleId}
+      slotProps={{
+        paper: {
+          sx: {
+            containerType: "inline-size",
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              m: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+            "@container (max-width: 220px)": {
+              "& .MuiDialogContent-root": {
+                flex: "0 0 auto",
+                overflow: "visible",
+                px: 1.5,
+                minWidth: 0,
+              },
+              "& .MuiDialogTitle-root": { px: 1.5, overflowWrap: "anywhere" },
+            },
+          },
+        },
+      }}
     >
       <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
         <FormattedMessage defaultMessage="Audio" />
       </DialogTitleWithClose>
       <DialogContent
+        role="group"
+        aria-labelledby={titleId}
+        tabIndex={0}
         sx={{
           pb: 1,
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
           // Two sliders and their explanations need room to read as a column;
           // below this the dialog collapses to a single cramped line.
           minWidth: "min(360px, 100%)",
@@ -113,6 +143,7 @@ export const AudioDialog = () => {
         />
         <Box sx={{ mt: 2.5 }}>
           <SettingSlider
+            compactControlFirst
             title={<FormattedMessage defaultMessage="Pill click volume" />}
             description={
               // Scoped to the pill's own click. The start and stop recording
@@ -130,6 +161,7 @@ export const AudioDialog = () => {
         </Box>
         <Box sx={{ mt: 4 }}>
           <SettingSlider
+            compactControlFirst
             title={
               <FormattedMessage defaultMessage="Dim audio while dictating" />
             }

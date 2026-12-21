@@ -7,6 +7,7 @@ import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
 import { FOCUS_OUTLINE_WIDTH, infoButtonFeedbackSx } from "../../styles/a11y";
+import { progressBarSx } from "../common/progress-bar.styles";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -287,13 +288,12 @@ export function GettingStartedList() {
         variant="determinate"
         value={progress}
         sx={{
-          height: 6,
-          borderRadius: 3,
+          ...progressBarSx,
           bgcolor: "var(--app-palette-level2)",
           mb: 1,
           "& .MuiLinearProgress-bar": {
             bgcolor: "var(--app-palette-chrome)",
-            borderRadius: 3,
+            borderRadius: progressBarSx.borderRadius,
           },
         }}
       />

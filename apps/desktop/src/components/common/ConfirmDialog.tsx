@@ -29,7 +29,7 @@ export type ConfirmDialogProps = {
   busy?: boolean;
   /** Called after the closing transition, when focus has returned. */
   onExited?: () => void;
-  /** Allow the entire confirmation to scroll in a very narrow dialog. */
+  /** Use a viewport-bounded layout for confirmations in narrow viewports. */
   compactViewport?: boolean;
   /** Make a long explanation focusable and focus it when the dialog opens. */
   focusContentOnOpen?: boolean;
@@ -168,22 +168,40 @@ const compactPaperSx: SxProps<Theme> = {
     maxHeight: "calc(100% - 24px)",
   },
   "@container (max-width: 220px)": {
-    "& .MuiDialogTitle-root, & .MuiDialogContent-root": {
+    "& .MuiDialogTitle-root": {
+      flexShrink: 0,
       px: 1.5,
+      py: 1,
+      fontSize: "1rem",
+      lineHeight: 1.25,
       overflowWrap: "anywhere",
     },
     "& .MuiDialogContent-root": {
-      flex: "0 0 auto",
-      overflow: "visible",
+      flex: "1 1 auto",
+      minHeight: 0,
+      overflowY: "auto",
+      px: 1.5,
+      py: 1,
+      overflowWrap: "anywhere",
+      "& .MuiDialogContentText-root": {
+        fontSize: "0.875rem",
+        lineHeight: 1.4,
+      },
     },
     "& .MuiDialogActions-root": {
+      flex: "0 0 auto",
       flexDirection: "column",
       alignItems: "stretch",
-      gap: 1,
+      gap: 0.25,
       px: 1.5,
+      py: 0.25,
       "& > :not(style) ~ :not(style)": { ml: 0 },
       "& .MuiButton-root": {
         minWidth: 0,
+        minHeight: "28px",
+        px: 0.75,
+        py: 0.25,
+        fontSize: "0.8125rem",
         whiteSpace: "normal",
         overflowWrap: "anywhere",
       },

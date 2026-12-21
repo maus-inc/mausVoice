@@ -28,6 +28,8 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// startup path before the renderer loads, which is why it is a column and not
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
+pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
+    include_str!("migrations/104_voice_activation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -748,6 +750,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 103,
             description: "local_style_profiles",
             sql: LOCAL_STYLE_PROFILES_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 104,
+            description: "voice_activation",
+            sql: VOICE_ACTIVATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

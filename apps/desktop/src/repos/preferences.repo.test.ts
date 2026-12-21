@@ -423,3 +423,52 @@ describe("microphone readiness preferences", () => {
     ).toBe(0.5);
   });
 });
+
+describe("voice activation preferences", () => {
+  const roundTrip = (patch: Record<string, unknown>) =>
+    fromLocalPreferences({
+      ...toLocalPreferences(createDefaultPreferences()),
+      ...patch,
+    });
+
+  it("defaults to off and balanced", () => {
+    const defaults = createDefaultPreferences();
+    expect(defaults.voiceActivationEnabled).toBe(false);
+    expect(defaults.voiceActivationSensitivity).toBe("balanced");
+    expect(defaults.voiceActivationStartPhrase).toBeNull();
+    expect(defaults.voiceActivationStopPhrase).toBeNull();
+    expect(defaults.voiceActivationSamples).toBe("[]");
+  });
+
+  it("carries the voice activation fields through a save and load", () => {
+    const saved = toLocalPreferences({
+      ...createDefaultPreferences(),
+      voiceActivationEnabled: true,
+      voiceActivationStartPhrase: "hey maus",
+      voiceActivationStopPhrase: "stop listening",
+      voiceActivationSensitivity: "high",
+      voiceActivationVisualFeedback: false,
+      voiceActivationAudibleFeedback: false,
+      voiceActivationRetainSamples: false,
+      voiceActivationSamples:
+        '[{"id":"a","kind":"start","durationMs":900,"createdAt":1}]',
+    });
+    const loaded = fromLocalPreferences(saved);
+
+    expect(loaded.voiceActivationEnabled).toBe(true);
+    expect(loaded.voiceActivationStartPhrase).toBe("hey maus");
+    expect(loaded.voiceActivationStopPhrase).toBe("stop listening");
+    expect(loaded.voiceActivationSensitivity).toBe("high");
+    expect(loaded.voiceActivationVisualFeedback).toBe(false);
+    expect(loaded.voiceActivationAudibleFeedback).toBe(false);
+    expect(loaded.voiceActivationRetainSamples).toBe(false);
+    expect(loaded.voiceActivationSamples).toContain('"start"');
+  });
+
+  it("maps an unknown sensitivity onto balanced", () => {
+    expect(
+      roundTrip({ voiceActivationSensitivity: "extreme" })
+        .voiceActivationSensitivity,
+    ).toBe("balanced");
+  });
+});

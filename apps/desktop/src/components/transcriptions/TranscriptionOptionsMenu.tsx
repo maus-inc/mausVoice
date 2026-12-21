@@ -848,6 +848,7 @@ export const TranscriptionOptionsMenu = ({
       />
       <MenuPopoverBuilder
         items={items}
+        compactViewportFallback
         onOpenChange={onOpenChange}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}

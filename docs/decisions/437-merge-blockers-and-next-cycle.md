@@ -16,6 +16,16 @@ yet. This decision is based on the incomplete acceptance criteria and stale
 verification below, not a conclusion that every change is defective. Do not
 merge without my explicit authorization, even after the gates pass.
 
+Latest continuation checkpoint (2026-12-05 UTC):
+
+- Branch `arena/5bde659e-mausvoice` remains at topic HEAD `4ba2dd898a4fbc554947f12c5f85304b2c1dd5d5`; a no-commit merge against `c130021bac51f887b060f3a05bf3c71e1252d5fd` is active. All 31 reported conflict paths are staged as resolved; the index also includes the fetched base changes. Restored topic work remains split between staged and unstaged paths, and the new merge visual-comparison note and images are not yet committed. No commit or push has occurred.
+- Focused visual changes to AddTerm, ConfirmDialog, Audio/SettingSlider, Import audio and History Options were compared in the detached-base and current desktop previews. Reviewed captures and scope/limitations are recorded in [437-merge-visual-diff.md](437-merge-visual-diff.md). The images are synthetic Chromium evidence, not native validation; affected individual audit rows remain open.
+- Conflict-resolution review: the merge-tree listed 31 conflicted paths, all now resolved with no unmerged entries or conflict markers. The result keeps migration 103 before base migration 104; retains `tempfile` as a production dependency (used by diagnostics export) without a duplicate dev dependency; combines voice-take wake-release/cue setup with the transcript-preservation fix; combines the existing style-conflict recovery/feedback path; and releases only the refused clear attempt's own marker while preserving pre-existing recovery state. Tone editing remains in the separate accessible edit menu rather than nesting a button in a selection option. Locale additions from both sides are retained. These are source-level merge decisions, not native validation.
+- Current-tree validation completed after the merge resolution: serial Turbo `build check-types lint` passed 17/17 tasks; the eight targeted Vitest paths passed 6 files / 47 tests; Prettier passed for all staged TS/JS/JSON/Markdown files; and Rust formatting passed for the two changed Cargo manifests. Earlier post-resolution full desktop tests passed 554 files / 2 skipped and 7,088 tests / 54 skipped. These checks do not prove native behavior.
+- The Lefthook pre-commit attempt did not complete: with Rust on `PATH`, `gen:bindings` is blocked because the configured `/tmp/cargo-vendor` is missing the locked `age` package (0.11.5); the first hook attempt also ran without Cargo on `PATH`. The TypeScript build/typecheck and lint passed, and the changed generated binding declarations were inspected against the new Rust command/type declarations, but binding regeneration and native compilation remain unverified. This toolchain/vendor limitation is recorded; it is not a native-validation pass.
+- The PR's Full-diff coding standards review still failed previously; `.git/standards-review/receipt.md` is stale and must be completed against the exact commit to be pushed. A fresh review is required after finalizing the merge and tree.
+- Trusted native/toolchain/packaging validation, remaining individual overlay audits and explicit user authorization still block merge readiness. Do not merge without explicit authorization.
+
 Snapshot when written:
 
 - Local branch `arena/5bde659e-mausvoice`: `91b71bd12f9553f471a46532efe58f49d45cf6c2`.
@@ -82,7 +92,14 @@ replacement modes and both AudioDialog sliders. Check all meaningful slider
 states, percentage/value agreement, keyboard and pointer input, persistence,
 small windows and both schemes. A preview or a synthetic fixture cannot verify
 native audio output or durable storage. Do not introduce a behavior or persistence
-change solely for styling.
+change solely for styling. The focused Audio short-window finding and its
+synthetic Chromium verification are documented in
+[437-audio-short-window-evidence.md](437-audio-short-window-evidence.md); the
+AddTermDialog and History menu compact findings have separate partial records
+in [437-add-term-compact-evidence.md](437-add-term-compact-evidence.md) and
+[437-history-menu-compact-evidence.md](437-history-menu-compact-evidence.md).
+These close only their reproduced browser-layout findings, not the native or
+full-audit blockers.
 
 ### 3. Evidence does not yet cover every requested visible change
 

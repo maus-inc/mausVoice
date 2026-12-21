@@ -40,7 +40,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/composer/ComposerPage.tsx` | ContextMenu |
 | `apps/desktop/src/components/dashboard/FeatureReleaseDialog.tsx` | Dialog |
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | Dialog |
-| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | Dialog, ConfirmDialog |
+| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | Dialog, ConfirmDialog (partial compact-preview evidence: [437-add-term-compact-evidence.md](437-add-term-compact-evidence.md); row remains open) |
 | `apps/desktop/src/components/dictionary/DictionaryRow.tsx` | ContextMenu |
 | `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | StatusTooltip |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | Tooltip |
@@ -92,8 +92,8 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/transcriptions/RetranscribeDialog.tsx` | Dialog |
 | `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | ContextMenu |
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | Dialog |
-| `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip, ContextMenu, MenuPopoverBuilder |
-| `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | Dialog |
+| `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip, ContextMenu, MenuPopoverBuilder (partial History Options-menu evidence: [437-history-menu-compact-evidence.md](437-history-menu-compact-evidence.md); row remains open) |
+| `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | Dialog (partial compact Import audio evidence: [437-import-audio-compact-evidence.md](437-import-audio-compact-evidence.md); row remains open) |
 | `apps/desktop/src/preview/PreviewRoot.tsx` | Tooltip, ContextMenu |
 
 ## Completion ledger required for each runtime instance

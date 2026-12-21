@@ -22,6 +22,7 @@ import {
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { visuallyHidden } from "../../styles/a11y";
+import { chromeDialogPaperSx } from "../common/chromeMenu";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import {
   DialogTitleWithClose,
@@ -453,6 +454,7 @@ const TermDiscardConfirmation = ({
     onCancel={onCancel}
     onConfirm={onConfirm}
     onExited={onExited}
+    compactViewport
     cancelButtonProps={{ autoFocus: true }}
     confirmLabel={<FormattedMessage defaultMessage="Discard" />}
     confirmButtonProps={{ color: "warning" }}
@@ -506,7 +508,51 @@ export const AddTermDialog = ({
         fullWidth
         aria-labelledby={titleId}
         slotProps={{
-          paper: { ref: paperRef },
+          paper: {
+            ref: paperRef,
+            sx: (theme) => ({
+              ...(typeof chromeDialogPaperSx === "function"
+                ? chromeDialogPaperSx(theme)
+                : {}),
+              containerType: "inline-size",
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+              "@container (max-width: 340px)": {
+                "& .MuiDialogTitle-root": {
+                  flexShrink: 0,
+                  px: 1.5,
+                  py: 1.5,
+                  overflowWrap: "anywhere",
+                },
+                "& .MuiDialogContent-root": {
+                  flex: "1 1 auto",
+                  minHeight: 0,
+                  overflowY: "auto",
+                  px: 1.5,
+                },
+                "& .MuiDialogActions-root": {
+                  display: "flex",
+                  flex: "0 0 auto",
+                  flexWrap: "nowrap",
+                  gap: 0.5,
+                  justifyContent: "space-between",
+                  px: 1,
+                  py: 0.5,
+                  "& > :not(style) ~ :not(style)": { ml: 0 },
+                  "& > .MuiButton-root": {
+                    minWidth: 0,
+                    px: 1,
+                    py: 0.5,
+                    fontSize: "0.8125rem",
+                    whiteSpace: "nowrap",
+                  },
+                },
+              },
+            }),
+          },
           transition: {
             onEntered: () => {
               // The focus trap can win over autoFocus while the dialog opens.

@@ -39,6 +39,21 @@ import {
 
 const CONFIRMATION_PHRASE = "clear";
 
+/** The code `commands.rs` puts in front of a wipe failure the renderer owns the
+ *  text for, so a non-English user does not read the native English detail. */
+const CAPTURE_TEARDOWN_UNCONFIRMED = "capture-teardown-unconfirmed:";
+
+const localizeClearFailureCode = (
+  message: string,
+  intl: IntlShape,
+): string | null => {
+  if (!message.startsWith(CAPTURE_TEARDOWN_UNCONFIRMED)) return null;
+  return intl.formatMessage({
+    defaultMessage:
+      "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+  });
+};
+
 /**
  * What to tell someone whose clear failed.
  *
@@ -58,12 +73,23 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
         "Your saved recordings and history were removed, but mausVoice could not reach this computer's storage, so some preferences may remain. Check that the app is allowed to store data, then try again.",
     });
   }
-  // Tauri commands reject with their serialized `Result::Err(String)`, not
-  // necessarily an Error instance. Preserve actionable native instructions in
-  // both forms; an empty or unknown rejection still gets a useful fallback.
-  const message = error instanceof Error ? error.message : error;
-  if (typeof message === "string" && message.trim()) {
-    return localizeLocalDataGateMessage(message) ?? message;
+  if (error instanceof Error) {
+    return (
+      localizeClearFailureCode(error.message, intl) ??
+      localizeLocalDataGateMessage(error.message) ??
+      error.message
+    );
+  }
+  // Tauri rejects a `Result<_, String>` command with the string itself, so the
+  // native message arrives here unwrapped. A coded failure is translated, and
+  // an uncoded one is shown as the native command wrote it rather than replaced
+  // with a generic line that names no step.
+  if (typeof error === "string" && error.trim().length > 0) {
+    return (
+      localizeClearFailureCode(error, intl) ??
+      localizeLocalDataGateMessage(error) ??
+      error
+    );
   }
   return intl.formatMessage({
     defaultMessage: "Failed to clear local data.",
@@ -102,6 +128,7 @@ const useLocalDataClearState = () => {
   const errorRef = useRef<HTMLDivElement | null>(null);
   const clearStartedRef = useRef(false);
   const releaseClearRef = useRef<(() => void) | null>(null);
+  const clearMarkerWasPreexistingRef = useRef(false);
 
   useEffect(() => {
     if (errorMessage) errorRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -128,6 +155,7 @@ const useLocalDataClearState = () => {
     errorRef,
     clearStartedRef,
     releaseClearRef,
+    clearMarkerWasPreexistingRef,
   };
 };
 
@@ -355,6 +383,7 @@ export const ClearLocalDataDialog = () => {
     errorRef,
     clearStartedRef,
     releaseClearRef,
+    clearMarkerWasPreexistingRef,
   } = useLocalDataClearState();
 
   const close = () => {
@@ -380,10 +409,35 @@ export const ClearLocalDataDialog = () => {
   const confirmationMatches =
     confirmationValue.trim().toLowerCase() === CONFIRMATION_PHRASE;
 
+  const releaseRefusedClear = () => {
+    releaseClearRef.current?.();
+    releaseClearRef.current = null;
+    if (clearMarkerWasPreexistingRef.current) {
+      setRecoveryRequired(true);
+    } else {
+      removeLocalDataClearPendingMarker();
+      clearStartedRef.current = false;
+      setClearStarted(false);
+    }
+    clearMarkerWasPreexistingRef.current = false;
+  };
+
   const reportClearFailure = (error: unknown, stoppingSubsystems: boolean) => {
-    // An error message cannot establish which native operation produced it or
-    // whether another operation is still running. Once a clear lease exists,
-    // keep its recovery marker and browser gate until completion or restart.
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !stoppingSubsystems &&
+      /Local data is (?:already )?being cleared/i.test(message)
+    ) {
+      // A refusal may belong to a different clear attempt. Release only the
+      // lease this attempt acquired, preserving a marker that predated it.
+      try {
+        releaseRefusedClear();
+      } catch (releaseError) {
+        getLogger().error("Failed to release the refused clear", releaseError);
+      }
+    }
+    // Other failures do not establish whether the native wipe committed. Keep
+    // the recovery marker and browser gate until completion or restart.
     getLogger().error(
       "Failed to clear local data",
       typeof error === "string" ? new Error(error) : error,
@@ -405,6 +459,7 @@ export const ClearLocalDataDialog = () => {
     let stoppingSubsystems = false;
     try {
       if (!releaseClearRef.current) {
+        clearMarkerWasPreexistingRef.current = hasPendingLocalDataClear();
         releaseClearRef.current = await beginLocalDataClear();
         disableAnalyticsPersistenceForLocalDataClear();
         clearStartedRef.current = true;

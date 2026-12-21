@@ -9,21 +9,27 @@ import { theme } from "./theme";
 ensureUiHarness();
 
 describe("switch theme", () => {
-  it("draws a keyboard focus outline around the track", () => {
+  it("gives the unchecked light thumb its ink color and draws a focus outline on the track", () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
     try {
       act(() =>
         root.render(
-          createElement(ThemeProvider, { theme }, createElement(Switch)),
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(Switch, { checked: false, onChange: () => {} }),
+          ),
         ),
       );
       const base = container.querySelector<HTMLElement>(
         ".MuiSwitch-switchBase",
-      )!;
-      const track = container.querySelector<HTMLElement>(".MuiSwitch-track")!;
-      const input = container.querySelector<HTMLInputElement>("input")!;
+      );
+      const track = container.querySelector<HTMLElement>(".MuiSwitch-track");
+      const input = container.querySelector<HTMLInputElement>("input");
+      if (!base || !track || !input) throw new Error("Switch was not rendered");
+      expect(getComputedStyle(base).color).toBe("rgb(28, 29, 32)");
       base.classList.add("Mui-focusVisible");
       expect(getComputedStyle(track).outline).toContain("2px solid");
       expect(getComputedStyle(track).outlineOffset).toBe("2px");
@@ -60,6 +66,34 @@ describe("switch theme", () => {
       expect(getComputedStyle(track).backgroundColor).toBe(
         "rgb(255, 255, 255)",
       );
+    } finally {
+      delete document.documentElement.dataset.muiColorScheme;
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("gives the unchecked dark thumb the chalk color DESIGN.md specifies", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(Switch, { checked: false, onChange: () => {} }),
+          ),
+        ),
+      );
+      const base = container.querySelector<HTMLElement>(
+        ".MuiSwitch-switchBase",
+      );
+      if (!base) throw new Error("Switch was not rendered");
+      expect(getComputedStyle(base).color).toBe("rgb(28, 29, 32)");
+      document.documentElement.dataset.muiColorScheme = "dark";
+      expect(getComputedStyle(base).color).toBe("rgb(255, 255, 255)");
     } finally {
       delete document.documentElement.dataset.muiColorScheme;
       act(() => root.unmount());

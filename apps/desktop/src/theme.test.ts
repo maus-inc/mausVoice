@@ -295,6 +295,43 @@ describe("theme mode configuration", () => {
       theme.vars.palette.error.main,
     );
   });
+
+  it("leaves the caution confirmation on the ordinary contained face", () => {
+    const warningVariant = theme.components?.MuiButton?.variants?.find(
+      (v) =>
+        typeof v.props === "object" &&
+        v.props !== null &&
+        "variant" in v.props &&
+        v.props.variant === "contained" &&
+        "color" in v.props &&
+        v.props.color === "warning",
+    );
+    expect(warningVariant).toBeUndefined();
+  });
+
+  it("draws a caution as a broken outline over no fill", () => {
+    const warningAlert = theme.components?.MuiAlert?.variants?.find(
+      (v) =>
+        typeof v.props === "object" &&
+        v.props !== null &&
+        "severity" in v.props &&
+        v.props.severity === "warning",
+    );
+    if (typeof warningAlert?.style !== "function") {
+      throw new Error("warning alert variant must resolve to a style");
+    }
+
+    const styles = warningAlert.style({ theme }) as Record<string, unknown>;
+    expect(styles["&.MuiAlert-root"]).toMatchObject({
+      border: `1px dashed ${theme.vars.palette.warning.main}`,
+      backgroundColor: "transparent",
+      boxShadow: "none",
+      color: theme.vars.palette.text.primary,
+    });
+    expect(styles["& .MuiAlert-icon"]).toMatchObject({
+      color: theme.vars.palette.warning.main,
+    });
+  });
 });
 
 describe("document scroll ownership", () => {

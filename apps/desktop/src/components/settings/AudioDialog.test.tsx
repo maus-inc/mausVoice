@@ -124,6 +124,12 @@ describe("AudioDialog", () => {
         ),
       ).toBe("100%");
       expect(input).not.toBeNull();
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const region = dialog.querySelector<HTMLElement>('[role="group"]')!;
+      expect(region.tabIndex).toBe(0);
+      expect(region.getAttribute("aria-labelledby")).toBe(
+        dialog.getAttribute("aria-labelledby"),
+      );
       const content = document.querySelector<HTMLElement>(
         '[role="dialog"] .MuiDialogContent-root',
       );

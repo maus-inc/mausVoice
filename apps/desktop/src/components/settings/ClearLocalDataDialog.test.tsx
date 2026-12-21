@@ -591,7 +591,56 @@ describe("ClearLocalDataDialog", () => {
     expect(getAppState().settings.clearLocalDataDialogOpen).toBe(true);
   });
 
-  it("keeps the browser latch when the native gate refuses a clear", async () => {
+  it("translates a coded capture teardown failure", async () => {
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(
+            "capture-teardown-unconfirmed: Local data was cleared, but the microphone could not be released (warm capture stream). Quit and reopen the app to release it.",
+          )
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Local data was cleared, but mausVoice could not release the microphone. Quit and reopen mausVoice to release it.",
+      );
+    });
+    expect(document.body.textContent).not.toContain(
+      "capture-teardown-unconfirmed",
+    );
+    expect(mocks.invoke).not.toHaveBeenCalledWith("complete_local_data_clear");
+    expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
+  it("shows an uncoded native message unchanged", async () => {
+    const nativeMessage =
+      "Database cleared, but recording or keyboard monitoring could not be stopped";
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "clear_local_data"
+        ? Promise.reject(nativeMessage)
+        : Promise.resolve(),
+    );
+
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    act(() => {
+      confirmButton()?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(nativeMessage);
+    });
+  });
+
+  it("releases the browser latch when the native gate refuses a clear", async () => {
     const reload = vi.fn();
     Object.defineProperty(window, "location", {
       configurable: true,
@@ -616,9 +665,11 @@ describe("ClearLocalDataDialog", () => {
     await vi.waitFor(() => {
       expect(
         window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
-      ).toBe("1");
+      ).toBeNull();
     });
-    // A rejected invocation cannot establish the outcome of other native work.
+    // This attempt was refused before the native clear began, so release its
+    // own latch and permit a retry. A marker that predated this attempt is
+    // covered separately below and must remain in place.
     expect(reload).not.toHaveBeenCalled();
     expect(document.querySelector("input")).not.toBeNull();
     expect(getAppState().settings.clearLocalDataDialogOpen).toBe(true);

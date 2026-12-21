@@ -451,12 +451,22 @@ export const TrailingGlyph = ({ children }: { children: ReactNode }) => (
  * properties — so a change to how a value reads had to be made twice or it
  * landed in one surface only.
  */
-export const SettingRowValue = ({ value }: { value?: ReactNode }) =>
+export const SettingRowValue = ({
+  value,
+  tone = "secondary",
+}: {
+  value?: ReactNode;
+  /**
+   * `primary` for a row whose value is the thing the row is about, such as the
+   * phrase a disclosure edits, rather than a setting reported from elsewhere.
+   */
+  tone?: "primary" | "secondary";
+}) =>
   value == null ? null : (
     <Typography
       variant="body2"
       sx={{
-        color: "text.secondary",
+        color: tone === "primary" ? "text.primary" : "text.secondary",
         overflow: "hidden",
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",

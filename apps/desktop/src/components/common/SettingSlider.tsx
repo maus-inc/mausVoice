@@ -1,5 +1,11 @@
 import { Box, Stack, Typography } from "@mui/material";
-import { type FocusEvent, type ReactNode, useId, useState } from "react";
+import {
+  type FocusEvent,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { ElasticSlider } from "./ElasticSlider";
 
@@ -16,6 +22,8 @@ export type SettingSliderProps = {
   disabled?: boolean;
   /** An extra line under the track, for a consequence worth stating. */
   caption?: ReactNode;
+  /** Keep the heading and control together in short, narrow dialogs. */
+  compactControlFirst?: boolean;
 };
 
 /**
@@ -33,6 +41,62 @@ const usePercentFormatter = () => {
       style: "percent",
       maximumFractionDigits: 0,
     });
+};
+
+/** After focus scroll, keep a compact slider's visible name beside its thumb. */
+const keepCompactContextVisible = (
+  target: HTMLInputElement,
+  heading: HTMLElement,
+  control: HTMLElement,
+  content: Element | null,
+): void => {
+  if (!heading.isConnected || document.activeElement !== target) return;
+  const paper = target.closest('[role="dialog"]');
+  const viewport =
+    content && getComputedStyle(content).overflowY !== "visible"
+      ? content
+      : paper;
+  if (!viewport) return;
+  const fits =
+    control.getBoundingClientRect().bottom -
+      heading.getBoundingClientRect().top +
+      4 <=
+    viewport.getBoundingClientRect().height;
+  if (fits) heading.scrollIntoView({ block: "start", inline: "nearest" });
+};
+
+const keepSliderContextVisible = (
+  event: FocusEvent<HTMLDivElement>,
+  compactControlFirst: boolean,
+  heading: HTMLElement | null,
+  control: HTMLElement | null,
+): void => {
+  const target = event.target;
+  if (
+    !(target instanceof HTMLInputElement) ||
+    target.type !== "range" ||
+    !target.matches(":focus-visible")
+  )
+    return;
+  const content = event.currentTarget.closest(".MuiDialogContent-root");
+  if (
+    compactControlFirst &&
+    heading &&
+    control &&
+    getComputedStyle(control).order === "1"
+  ) {
+    requestAnimationFrame(() =>
+      keepCompactContextVisible(target, heading, control, content),
+    );
+    return;
+  }
+  if (
+    content &&
+    event.currentTarget.getBoundingClientRect().height + 4 <=
+      content.getBoundingClientRect().height
+  ) {
+    event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 };
 
 /**
@@ -58,6 +122,7 @@ export const SettingSlider = ({
   formatValue,
   disabled = false,
   caption,
+  compactControlFirst = false,
 }: SettingSliderProps) => {
   const localePercent = usePercentFormatter();
   const format = formatValue ?? localePercent;
@@ -71,39 +136,35 @@ export const SettingSlider = ({
   // here would copy a late-arriving older commit over a newer drag, which is
   // the one way the number and the thumb could disagree.
   const [display, setDisplay] = useState(value);
-
-  const keepContextVisible = (event: FocusEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (
-      !(target instanceof HTMLInputElement) ||
-      target.type !== "range" ||
-      !target.matches(":focus-visible")
-    ) {
-      return;
-    }
-    const content = event.currentTarget.closest(".MuiDialogContent-root");
-    if (
-      content &&
-      event.currentTarget.getBoundingClientRect().height + 4 <=
-        content.getBoundingClientRect().height
-    ) {
-      // When the whole setting fits, keep its heading and live value alongside
-      // the focused thumb. If it cannot fit, leave the browser's focus scroll
-      // alone so the control itself is not pushed out of view.
-      event.currentTarget.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-      });
-    }
-  };
+  const headingRef = useRef<HTMLDivElement>(null);
+  const controlRef = useRef<HTMLDivElement>(null);
 
   return (
     <Stack
       spacing={1}
-      onFocusCapture={keepContextVisible}
-      sx={{ scrollMarginBlock: "2px" }}
+      data-compact-control-first={compactControlFirst}
+      onFocusCapture={(event) =>
+        keepSliderContextVisible(
+          event,
+          compactControlFirst,
+          headingRef.current,
+          controlRef.current,
+        )
+      }
+      sx={{
+        scrollMarginBlock: "2px",
+        '&[data-compact-control-first="true"] > [id$="-description"]': {
+          "@container (max-width: 280px)": { order: 2 },
+          "@media (max-height: 320px)": { order: 2 },
+        },
+        '&[data-compact-control-first="true"] > .MuiBox-root': {
+          "@container (max-width: 280px)": { order: 1 },
+          "@media (max-height: 320px)": { order: 1 },
+        },
+      }}
     >
       <Stack
+        ref={headingRef}
         direction="row"
         spacing={2}
         sx={{ alignItems: "baseline", justifyContent: "space-between" }}
@@ -134,7 +195,7 @@ export const SettingSlider = ({
       >
         {description}
       </Typography>
-      <Box sx={{ pt: 0.5 }}>
+      <Box ref={controlRef} sx={{ pt: 0.5 }}>
         <ElasticSlider
           value={value}
           onCommit={onCommit}

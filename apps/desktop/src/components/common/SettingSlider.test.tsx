@@ -123,3 +123,89 @@ it("keeps the heading and value with keyboard focus only when the setting fits",
     host.remove();
   }
 });
+
+it("keeps the compact heading with the focused control without moving after focus changes", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const originalStyle = window.getComputedStyle;
+  let frame: FrameRequestCallback | undefined;
+  try {
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <div role="dialog">
+            <div className="MuiDialogContent-root">
+              <SettingSlider
+                compactControlFirst
+                title="Volume"
+                description="Explanation"
+                value={0.35}
+                onCommit={() => {}}
+              />
+            </div>
+          </div>
+        </IntlProvider>,
+      ),
+    );
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const title = document.getElementById(
+      slider.getAttribute("aria-labelledby")!,
+    )!;
+    const heading = title.parentElement!;
+    const section = heading.parentElement!;
+    const control = section.children[2] as HTMLElement;
+    const content = slider.closest<HTMLElement>(".MuiDialogContent-root")!;
+    const paper = slider.closest<HTMLElement>('[role="dialog"]')!;
+    const scroll = vi.fn();
+    heading.scrollIntoView = scroll;
+    const matches = vi.spyOn(slider, "matches").mockReturnValue(true);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element, pseudo) => {
+        if (element === control) return { order: "1" } as CSSStyleDeclaration;
+        if (element === content)
+          return { overflowY: "visible" } as CSSStyleDeclaration;
+        return originalStyle(element, pseudo);
+      },
+    );
+    vi.spyOn(heading, "getBoundingClientRect").mockReturnValue({
+      top: 10,
+    } as DOMRect);
+    const controlRect = vi
+      .spyOn(control, "getBoundingClientRect")
+      .mockReturnValue({ bottom: 120 } as DOMRect);
+    vi.spyOn(paper, "getBoundingClientRect").mockReturnValue({
+      height: 150,
+    } as DOMRect);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+
+    act(() => slider.focus());
+    expect(frame).toBeDefined();
+    act(() => frame!(0));
+    expect(scroll).toHaveBeenCalledWith({ block: "start", inline: "nearest" });
+    scroll.mockClear();
+    act(() => slider.blur());
+    frame = undefined;
+    act(() => slider.focus());
+    act(() => slider.blur());
+    act(() => frame!(0));
+    expect(scroll).not.toHaveBeenCalled();
+    frame = undefined;
+    controlRect.mockReturnValue({ bottom: 200 } as DOMRect);
+    act(() => slider.focus());
+    act(() => frame!(0));
+    expect(scroll).not.toHaveBeenCalled();
+    act(() => slider.blur());
+    frame = undefined;
+    matches.mockReturnValue(false);
+    act(() => slider.focus());
+    expect(frame).toBeUndefined();
+  } finally {
+    vi.restoreAllMocks();
+    act(() => root.unmount());
+    host.remove();
+  }
+});

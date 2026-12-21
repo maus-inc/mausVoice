@@ -1,0 +1,91 @@
+# Add term compact-dialog evidence (partial)
+
+This is a focused follow-up to the #437 overlay inventory, not a complete
+AddTermDialog or dictionary audit. It records synthetic Chromium observations
+for the dictionary route and the specific compact-layout issue fixed in the
+current working tree.
+
+## Reproduction and change
+
+On `/dashboard/dictionary`, open **Add** at 360 × 380 CSS pixels and set CSS
+`zoom: 2`. Before the local layout change, the dialog's title, mode control,
+multiline field and action row competed for the unscaled dialog size: the field
+and footer were clipped outside the visible window, and the discard confirmation
+could place its actions off-screen. These were browser-preview reproductions,
+not native OS scaling tests.
+
+The local changes:
+
+- Bound the Add term paper inside short, narrow viewports and use the existing
+  dialog-paper radius token.
+- In narrow paper containers, keep the title and actions from shrinking away,
+  let dialog content own the vertical scroll, and compact the action row so both
+  Cancel and Add remain inside the paper.
+- Use the existing `ConfirmDialog` compact mode for the discard warning. That
+  shared mode previously let the content grow beyond the bounded paper. It now
+  keeps the title/actions fixed, scrolls long content, and uses compact stacked
+  actions; at 200% CSS zoom the full warning and both actions fit in the tested
+  viewport.
+
+## Synthetic interaction matrix
+
+Tested in the desktop preview with Chromium, reduced motion, `mui-mode` set
+before navigation, the preview popup hidden, and CSS zoom applied after route
+load. Viewport dimensions are CSS pixels.
+
+| Theme | Viewport / CSS zoom | Observed interaction |
+| --- | --- | --- |
+| Light | 360 × 300 / 1× | Opened the dialog; title, field and both actions were within the dialog paper; Escape on the blank form closed it. |
+| Light and dark | 360 × 380 / 1×, 1.25×, 2× | Opened; switched to Replacement; reached and filled Original term and Replacement term; Add became enabled; Escape opened Discard changes?; Cancel returned to the form; a second Escape and Discard closed without saving. |
+| Light | 800 × 600 / 1× | Opened the default form and observed the expected controls and actions. |
+
+At 200% the form content is intentionally scrollable: controls do not all fit
+at once. Sequential scrolling/focus reached both replacement fields; the Add
+and Cancel actions remained available. The focused field and the discard warning
+were visually inspected in both schemes. No save was submitted, so this is not
+persistence or batch-write evidence. The browser's synthetic `scrollIntoView`
+and focus behavior was used; physical scaling, WebView-native behavior, screen
+reader output, real glossary persistence/reload, long localized strings, and
+all dictionary states remain unverified.
+
+## Verification
+
+The focused Vitest run covering `AddTermDialog`, `ConfirmDialog`, dialog focus
+restoration, `MenuPopover`, dictionary create/loading, and transcription loading
+passed **7 files / 42 tests**. The final serial root run
+(`pnpm exec turbo run build check-types lint test --concurrency=1`) passed
+**22/22 tasks**; desktop tests reported **550 files passed / 2 skipped, 6,906
+tests passed / 54 skipped**. This included the compact confirmation and menu
+source changes. The preview matrix is still synthetic only.
+
+A local prebuilt `desktop_lib` test binary also reported 4 passing SQLite batch
+commit/rollback/order/conflict tests and 1 passing delayed-generation-after-clear
+test. Its toolchain/vendor provenance and exact source-head relationship are not
+verified; do **not** count that binary run as trusted native validation or CI.
+The durable producer-to-reload, ambiguous IPC outcome, duplicate/retry and
+clear-race acceptance cases remain open.
+
+## Before/after captures
+
+The before stills are from the same synthetic Chromium preview and interaction
+at 360 × 380 CSS pixels / 200% CSS zoom, on local HEAD `4ba2dd8` before the
+current compact-layout patch. They show the title wrapping, the replacement
+text clipped, and the discard warning/actions partly outside the dialog paper:
+[`before-dark-zoom200-glossary.png`](../assets/437-add-term-compact/before-dark-zoom200-glossary.png),
+[`before-dark-zoom200-replacement.png`](../assets/437-add-term-compact/before-dark-zoom200-replacement.png),
+and [`before-dark-zoom200-discard.png`](../assets/437-add-term-compact/before-dark-zoom200-discard.png).
+The matching after stills show the glossary form, replacement field, and discard
+confirmation after the compact `AddTermDialog` / `ConfirmDialog` changes:
+[`dark-zoom200-glossary.png`](../assets/437-add-term-compact/dark-zoom200-glossary.png),
+[`dark-zoom200-replacement.png`](../assets/437-add-term-compact/dark-zoom200-replacement.png),
+and [`dark-zoom200-discard-confirmation.png`](../assets/437-add-term-compact/dark-zoom200-discard-confirmation.png).
+[`add-term-compact-flow.gif`](../assets/437-add-term-compact/add-term-compact-flow.gif)
+is an additional sequence of after states, not a before/after comparison or
+evidence of native persistence. The captures are synthetic browser evidence.
+
+**Status: partial; keep the AddTermDialog inventory row open.** Continue with
+normal-scale visual review, glossary multi-line entry, replacement mode's mode
+switch/hint at compact size, keyboard traversal and focus restoration, error and
+uncertain-save states, all relevant themes/locales, and genuine native storage
+and reload tests. The unresolved stable-identity/ambiguous-write concerns in the
+merge-blocker brief are not addressed here.

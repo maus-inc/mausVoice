@@ -325,13 +325,14 @@ export const MenuPopover = ({
                   {
                     // MUI positions the paper using viewport coordinates; in a
                     // tiny zoomed viewport that can place it outside the window.
-                    // A bounded surface is preferable to an unreachable menu.
+                    // Keep it below the desktop title bar and bound the scrollable
+                    // surface so every action remains reachable.
                     "@container (max-width:320px) or (max-height:320px)": {
-                      top: "24px !important",
+                      top: "48px !important",
                       left: "16px !important",
                       right: "16px !important",
                       maxWidth: "calc(100% - 32px) !important",
-                      maxHeight: "calc(100% - 48px) !important",
+                      maxHeight: "calc(100% - 64px) !important",
                     },
                   },
                 ]
