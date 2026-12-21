@@ -2098,7 +2098,12 @@ export const DictationSideEffects = () => {
         );
         return;
       }
-      sendPillOutcome(outcome);
+      // Asked again when the message reaches the pill queue: a recording can
+      // start while an earlier banner is still queued, and the queue is not
+      // ordered against the phase messages that start it.
+      sendPillOutcome(outcome, () =>
+        outcomeSessionGateRef.current.owns(session),
+      );
     },
     [],
   );

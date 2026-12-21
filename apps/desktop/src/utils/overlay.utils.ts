@@ -52,11 +52,26 @@ export const PILL_OUTCOME_MAX_MS = 5_000;
 /** How long an outcome stays up when the caller names no duration. */
 export const PILL_OUTCOME_DEFAULT_MS = 4_000;
 
-let outcomeSequence = 0;
+/**
+ * The last number the pill was sent.
+ *
+ * A wall-clock reading rather than a count, because the pill keeps its own mark
+ * across a desktop page reload. A counter restarts at one after a reload while
+ * the pill still holds the number it last applied, and every outcome until the
+ * counter caught up would be dropped. A reading always lands past the one
+ * before it, and `Math.max` keeps it monotonic within one page lifetime when the
+ * clock steps backwards.
+ */
+let lastOutcomeSequence = 0;
 
-/** Resets the counter. Test-only: production numbers are monotonic for the run. */
+const nextOutcomeSequence = (): number => {
+  lastOutcomeSequence = Math.max(Date.now(), lastOutcomeSequence + 1);
+  return lastOutcomeSequence;
+};
+
+/** Resets the mark. Test-only: production numbers are monotonic for the run. */
 export const resetPillOutcomeSequenceForTest = (): void => {
-  outcomeSequence = 0;
+  lastOutcomeSequence = 0;
 };
 
 const clampDuration = (durationMs: number | undefined): number => {
@@ -81,20 +96,26 @@ const clampDuration = (durationMs: number | undefined): number => {
  * The sequence grows across recordings because the pill compares it across
  * them: an outcome from an older recording is dropped instead of replacing the
  * newer one's.
+ *
+ * `shouldShow` is asked again when the message reaches the head of the toast
+ * queue. The caller's own check runs when the outcome is produced, and a
+ * recording can start while an earlier banner is still queued, so the check has
+ * to be repeated at delivery or the outcome lands over the new recording.
  */
-export const sendPillOutcome = ({
-  text,
-  tone = "info",
-  durationMs,
-}: PillOutcome): void => {
-  outcomeSequence += 1;
-  enqueuePillBannerCommand({
-    type: "outcome",
-    text,
-    tone,
-    duration_ms: clampDuration(durationMs),
-    seq: outcomeSequence,
-  }).catch((error: unknown) => {
+export const sendPillOutcome = (
+  { text, tone = "info", durationMs }: PillOutcome,
+  shouldShow?: () => boolean,
+): void => {
+  enqueuePillBannerCommand(
+    {
+      type: "outcome",
+      text,
+      tone,
+      duration_ms: clampDuration(durationMs),
+      seq: nextOutcomeSequence(),
+    },
+    shouldShow,
+  ).catch((error: unknown) => {
     getLogger().warning(`Failed to show pill outcome: ${error}`);
   });
 };

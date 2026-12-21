@@ -135,10 +135,26 @@ const enqueueShowToast = async (options: ShowToastOptions): Promise<number> => {
  * A terminal outcome writes the same banner a toast does, so it joins this
  * queue rather than racing it: two separate round trips can arrive in either
  * order, and the pill would then show the older message.
+ *
+ * Replacing the banner retires the generation it belonged to, the same way a
+ * toast and a dismissal do. Without that, a dismissal queued for the toast this
+ * message replaced still matches and removes the newer message.
+ *
+ * `shouldShow` is re-checked when the message reaches the head of the queue, so
+ * a message that described a recording the app has since left can be dropped
+ * instead of painted over the recording that replaced it.
  */
 export const enqueuePillBannerCommand = (
   payload: Record<string, unknown>,
-): Promise<void> => enqueueToastCommand(payload);
+  shouldShow?: () => boolean,
+): Promise<void> =>
+  enqueueToastCommand(
+    payload,
+    () => {
+      advanceNativeToastGeneration();
+    },
+    shouldShow,
+  );
 
 export async function showToast(options: ShowToastOptions): Promise<void> {
   await enqueueShowToast(options);

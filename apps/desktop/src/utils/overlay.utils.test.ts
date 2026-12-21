@@ -53,7 +53,7 @@ describe("sendPillOutcome", () => {
       text: "Saved for retry",
       tone: "success",
       duration_ms: PILL_OUTCOME_DEFAULT_MS,
-      seq: 1,
+      seq: expect.any(Number),
     });
   });
 
@@ -87,9 +87,37 @@ describe("sendPillOutcome", () => {
 
   it("numbers each outcome so a late one can be dropped", async () => {
     sendPillOutcome({ text: "first" });
+    await flushPillQueue();
+    const first = lastPayload().seq as number;
     sendPillOutcome({ text: "second" });
     await flushPillQueue();
-    expect(lastPayload().seq).toBe(2);
+    expect(lastPayload().seq as number).toBeGreaterThan(first);
+  });
+
+  it("keeps numbering past a page reload, so the pill accepts the next outcome", async () => {
+    sendPillOutcome({ text: "before reload" });
+    await flushPillQueue();
+    const before = lastPayload().seq as number;
+
+    // A backup restore reloads the page. The pill keeps the number it applied,
+    // so the fresh page must not start below it.
+    vi.resetModules();
+    const reloaded = await import("./overlay.utils");
+    reloaded.sendPillOutcome({ text: "after reload" });
+    await flushPillQueue();
+    expect(lastPayload().seq as number).toBeGreaterThanOrEqual(before);
+  });
+
+  it("drops an outcome whose recording no longer owns the pill", async () => {
+    sendPillOutcome({ text: "Saved for retry" }, () => false);
+    await flushPillQueue();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("shows an outcome while its recording still owns the pill", async () => {
+    sendPillOutcome({ text: "Saved for retry" }, () => true);
+    await flushPillQueue();
+    expect(lastPayload().text).toBe("Saved for retry");
   });
 
   it("logs a failed IPC without throwing into the recording path", async () => {
