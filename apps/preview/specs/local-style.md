@@ -6,7 +6,7 @@
 
 ## Purpose
 
-The on-device style editor. It tunes one style at a time, a built-in style or a custom local profile, and previews the result beside the controls so a setting's effect is visible without leaving the dialog. Everything it edits runs locally: no provider, no network call.
+The on-device style editor. It tunes one style at a time, a built-in style or a custom local profile, and previews the result so a setting's effect is visible without leaving the dialog. A wide container pins the preview beside the controls. A narrow container stacks it below them, and the post-processing dialog holds the panel at that narrow measure in every mode. Everything it edits runs locally: no provider, no network call.
 
 ## Visual tokens
 
