@@ -1555,4 +1555,12 @@ mod tests {
         let url = tauri::Url::parse("data:text/html,<p>private</p>").expect("probe URL parses");
         assert_eq!(navigation_url_for_log(&url), "data:");
     }
+
+    #[test]
+    fn the_navigation_log_keeps_the_brackets_of_an_ipv6_host() {
+        // `host_str` keeps the brackets the authority needs, so rebuilding the
+        // origin does not turn `http://[::1]/` into the malformed `http://::1/`.
+        let url = tauri::Url::parse("http://[::1]:1420/window").expect("probe URL parses");
+        assert_eq!(navigation_url_for_log(&url), "http://[::1]/window");
+    }
 }

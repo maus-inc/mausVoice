@@ -753,15 +753,26 @@ pub fn notify_phase(app: &tauri::AppHandle, phase: &OverlayPhase) {
     send_control(app, &msg, &format!("phase {phase_str}"));
 }
 
+/// Set by the first audio-level frame the pill did not accept, so a pill that
+/// has gone away is reported once instead of once per frame.
+static LEVELS_DELIVERY_FAILED: AtomicBool = AtomicBool::new(false);
+
 pub fn notify_audio_levels(app: &tauri::AppHandle, levels: &[f32]) {
     if let Ok(json) =
         serde_json::to_string(&serde_json::json!({"type": "levels", "levels": levels}))
     {
         match deliver_message(app, &json, PillMessageKind::Levels) {
+            // Levels arrive on every frame, so a pill that has gone away would
+            // otherwise write one error sixty times a second. The first failure
+            // is the diagnostic; the rest are repeats of it.
             Ok(Routed::Failed(err)) | Err(err) => {
-                log::error!("Failed to notify pill of audio levels: {err}");
+                if !LEVELS_DELIVERY_FAILED.swap(true, Ordering::Relaxed) {
+                    log::error!("Failed to notify pill of audio levels: {err}");
+                } else {
+                    log::debug!("Failed to notify pill of audio levels: {err}");
+                }
             }
-            Ok(Routed::Delivered | Routed::Queued | Routed::NoPill) => {}
+            Ok(_) => LEVELS_DELIVERY_FAILED.store(false, Ordering::Relaxed),
         }
     }
 }
