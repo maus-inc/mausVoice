@@ -43,6 +43,7 @@ vi.mock("../microphone/MicrophoneSelector", () => ({
 vi.mock("./OnboardingCommon", () => ({
   BackButton: () => null,
   DualPaneLayout: ({ left }: { left: ReactNode }) => left,
+  OnboardingFormHeader: () => null,
   OnboardingFormLayout: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("react-intl", () => ({

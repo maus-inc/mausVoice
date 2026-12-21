@@ -15,7 +15,6 @@ const allowHex = new Set([
   "styles/palette.ts",
   "styles/tokens.css",
   "styles/shadows.ts",
-  "components/onboarding/TutorialForm.tsx",
   "components/welcome/VectorField.tsx",
 ]);
 

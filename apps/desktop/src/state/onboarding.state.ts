@@ -16,6 +16,36 @@ export type OnboardingPageKey =
   | "unlockedPro"
   | "tutorial";
 
+export type OnboardingDictationOutcome = {
+  seq: number;
+  status: "completed" | "empty" | "cancelled" | "failed";
+  text?: string;
+  error?: string;
+};
+
+export type OnboardingStepDefinition = {
+  page: OnboardingPageKey;
+  optional: boolean;
+};
+
+export const getActiveOnboardingSteps = ({
+  isMac,
+  includePersonalCredentials,
+}: {
+  isMac: boolean;
+  includePersonalCredentials: boolean;
+}): OnboardingPageKey[] => {
+  const steps: OnboardingPageKey[] = ["signIn", "chooseTranscription"];
+  if (includePersonalCredentials) {
+    steps.push("personalCredentials");
+  }
+  if (isMac) {
+    steps.push("micPerms", "a11yPerms");
+  }
+  steps.push("keybindings", "micCheck", "tutorial");
+  return steps;
+};
+
 export type OnboardingState = {
   name: string;
   firstName: string;
@@ -35,6 +65,8 @@ export type OnboardingState = {
   didSignUpWithAccount: boolean;
   referralSource: string;
   dictationOverrideEnabled: boolean;
+  /** Transient outcome emitted by DictationSideEffects while tutorial dictation is enabled. */
+  lastDictationOutcome: OnboardingDictationOutcome | null;
   /** Uid for which we have already auto-advanced past signIn. Lives in
    *  Zustand state (not a component ref) so it survives SignInForm
    *  unmount/remount across Back navigation. */
@@ -179,6 +211,7 @@ export const INITIAL_ONBOARDING_STATE: OnboardingState = {
   didSignUpWithAccount: false,
   referralSource: "",
   dictationOverrideEnabled: false,
+  lastDictationOutcome: null,
   autoAdvancedForSessionUserId: null,
 };
 

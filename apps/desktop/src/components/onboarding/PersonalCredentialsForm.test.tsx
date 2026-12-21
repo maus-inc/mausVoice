@@ -4,6 +4,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { produceAppState, setAppState } from "../../store";
 
 const mocks = vi.hoisted(() => ({
   goToOnboardingPage: vi.fn(),
@@ -26,30 +28,38 @@ vi.mock("../../utils/analytics.utils", () => ({
   trackButtonClick: mocks.trackButtonClick,
 }));
 
+vi.mock("../../utils/env.utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/env.utils")>()),
+  isMacOS: () => false,
+}));
+
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: mocks.openUrl,
 }));
 
 vi.mock("react-intl", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react-intl")>();
-  return {
-    ...actual,
-    FormattedMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-      defaultMessage,
-    useIntl: () => ({
-      formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-        defaultMessage,
-    }),
-  };
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
 });
 
 vi.mock("./OnboardingCommon", async (importOriginal) => {
   const { createElement: create } = await import("react");
-
   const actual = await importOriginal<typeof import("./OnboardingCommon")>();
 
   return {
     OnboardingFormHeader: actual.OnboardingFormHeader,
+    OnboardingStageCard: ({ children }: { children?: ReactNode }) =>
+      create("div", null, children),
+    OnboardingContinueButton: ({
+      onClick,
+      disabled,
+      label,
+    }: {
+      onClick: () => void;
+      disabled?: boolean;
+      label?: ReactNode;
+    }) => create("button", { onClick, disabled }, label ?? "Continue"),
     BackButton: () => null,
     DualPaneLayout: ({
       left,
@@ -75,6 +85,7 @@ import { PersonalCredentialsForm } from "./PersonalCredentialsForm";
 ensureUiHarness();
 
 const testTheme = createTheme({
+  cssVariables: true,
   components: { MuiDialog: { defaultProps: { transitionDuration: 0 } } },
 });
 
@@ -91,10 +102,9 @@ const findButton = (
   return button;
 };
 
-/** The skip dialog, throwing rather than returning `null` to the caller. */
 const findDialog = (): HTMLElement => {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-  if (!dialog) throw new Error("Skip API key setup dialog was not rendered");
+  if (!dialog) throw new Error("Discard confirmation dialog was not rendered");
   return dialog;
 };
 
@@ -104,7 +114,18 @@ const click = async (element: HTMLElement) => {
   });
 };
 
-describe("PersonalCredentialsForm API key skip confirmation", () => {
+const setInputValue = (input: HTMLInputElement, value: string) => {
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
+  act(() => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+
+describe("PersonalCredentialsForm", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -122,6 +143,7 @@ describe("PersonalCredentialsForm API key skip confirmation", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -133,65 +155,72 @@ describe("PersonalCredentialsForm API key skip confirmation", () => {
     document.body.innerHTML = "";
   });
 
-  it("describes where to get each provider key", async () => {
+  it("describes Deepgram and Groq accurately with console links", async () => {
     await renderForm();
 
     expect(container.querySelector("h1")?.textContent).toBe(
       "Connect your API keys",
     );
+    expect(container.textContent).toContain("batch transcription");
     expect(findButton("Grab your Deepgram API key")).toBeDefined();
     expect(findButton("Grab your Groq API key")).toBeDefined();
   });
 
-  it("names the dialog title and performance warning, then keeps the user on the form", async () => {
+  it("skips directly without a confirmation dialog when no unsaved key was entered", async () => {
     await renderForm();
     await click(findButton("Skip for now"));
 
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    const titleId = dialog?.getAttribute("aria-labelledby");
-    const contentId = dialog?.getAttribute("aria-describedby");
-    expect(document.getElementById(titleId ?? "")?.textContent).toBe(
-      "Skip API key setup?",
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(mocks.goToOnboardingPage).toHaveBeenCalledWith(
+      "keybindings",
+      "skip",
     );
-    expect(document.getElementById(contentId ?? "")?.textContent).toBe(
-      "Local models use more system resources and run slower than API-based models. You can add your keys later in Settings.",
-    );
-    expect(document.activeElement?.textContent?.trim()).toBe("Go back");
-    expect(mocks.goToOnboardingPage).not.toHaveBeenCalled();
-    expect(mocks.trackButtonClick).toHaveBeenCalledWith(
-      "onboarding_open_skip_api_key_confirmation",
-    );
+  });
 
-    await click(findButton("Go back", findDialog()));
+  it("asks before discarding unsaved key input on skip", async () => {
+    await renderForm();
+    const inputs = container.querySelectorAll<HTMLInputElement>("input");
+    setInputValue(inputs[1], "gsk_unsaved_test_value");
+
+    await click(findButton("Skip for now"));
+    const dialog = findDialog();
+    expect(dialog.textContent).toContain("Skip without saving?");
+    expect(mocks.goToOnboardingPage).not.toHaveBeenCalled();
+
+    await click(findButton("Go back", dialog));
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')).toBeNull(),
     );
     expect(mocks.goToOnboardingPage).not.toHaveBeenCalled();
-    expect(mocks.trackButtonClick).not.toHaveBeenCalledWith(
-      "onboarding_personal_credentials_skip",
-    );
-    expect(mocks.trackButtonClick).toHaveBeenCalledWith(
-      "onboarding_cancel_skip_api_key_confirmation",
+
+    await click(findButton("Skip for now"));
+    await click(findButton("Skip for now", findDialog()));
+    expect(mocks.goToOnboardingPage).toHaveBeenCalledWith(
+      "keybindings",
+      "skip",
     );
   });
 
-  it("advances to transcription setup with a skip outcome only after confirmation", async () => {
+  it("detects and reuses existing usable API keys without re-saving", async () => {
+    produceAppState((draft) => {
+      draft.apiKeyById = {
+        "personal-groq": {
+          id: "personal-groq",
+          name: "Personal Groq",
+          provider: "groq",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          keySuffix: "…8k2m",
+          keyFull: "gsk_existing",
+          credentialStatus: "usable",
+        },
+      };
+    });
+
     await renderForm();
-    await click(findButton("Skip for now"));
+    expect(container.textContent).toContain("Connected");
+    await click(findButton("Keep existing keys"));
 
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(mocks.goToOnboardingPage).not.toHaveBeenCalled();
-    await click(findButton("Skip for now", findDialog()));
-
-    expect(mocks.goToOnboardingPage).toHaveBeenCalledTimes(1);
-    expect(mocks.goToOnboardingPage).toHaveBeenCalledWith(
-      "chooseTranscription",
-      "skip",
-    );
-    expect(mocks.trackButtonClick).toHaveBeenCalledWith(
-      "onboarding_personal_credentials_skip",
-    );
+    expect(mocks.savePersonalGroqApiKey).not.toHaveBeenCalled();
+    expect(mocks.goToOnboardingPage).toHaveBeenCalledWith("keybindings");
   });
 });

@@ -596,6 +596,88 @@ describe("onboarding flow migration", () => {
     expect(getAppState().onboarding.history).toEqual([]);
     expect(trackOnboardingOutcome).not.toHaveBeenCalled();
   });
+
+  it("preserves existing user stats and settings during submitOnboarding", async () => {
+    const state = getAppState();
+    const next = structuredClone(state);
+    next.auth = {
+      uid: "personal-id",
+      email: null,
+      displayName: "Personal User",
+      providers: ["personal"],
+    };
+    next.userById["personal-id"] = {
+      id: "personal-id",
+      createdAt: "2025-05-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      name: "Old Name",
+      onboarded: false,
+      playInteractionChime: false,
+      hasFinishedTutorial: false,
+      wordsThisMonth: 1200,
+      wordsTotal: 4500,
+      streak: 14,
+    };
+    next.onboarding.name = "Ada Lovelace";
+    next.onboarding.firstName = "Ada";
+    next.onboarding.lastName = "Lovelace";
+    setAppState(next, true);
+    actionMocks.setMyUser.mockImplementation(async (user) => user);
+
+    await submitOnboarding();
+
+    expect(actionMocks.setMyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "personal-id",
+        name: "Ada Lovelace",
+        createdAt: "2025-05-01T00:00:00.000Z",
+        playInteractionChime: false,
+        wordsTotal: 4500,
+        wordsThisMonth: 1200,
+        streak: 14,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("distinguishes skipped vs completed tutorial outcomes and tolerates auto-launch failure", async () => {
+    const state = getAppState();
+    const next = structuredClone(state);
+    next.auth = {
+      uid: "personal-id",
+      email: null,
+      displayName: "Ada Lovelace",
+      providers: ["personal"],
+    };
+    next.userById["personal-id"] = {
+      id: "personal-id",
+      createdAt: "2025-05-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      name: "Ada Lovelace",
+      onboarded: false,
+      playInteractionChime: true,
+      hasFinishedTutorial: false,
+      wordsThisMonth: 0,
+      wordsTotal: 0,
+    };
+    setAppState(next, true);
+    actionMocks.setMyUser.mockImplementation(async (user) => user);
+    actionMocks.setAutoLaunchEnabled.mockRejectedValueOnce(
+      new Error("LaunchAgents permission denied"),
+    );
+
+    await finishOnboarding({ tutorialOutcome: "skipped" });
+
+    expect(actionMocks.setMyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onboarded: true,
+        hasFinishedTutorial: false,
+      }),
+      expect.anything(),
+    );
+    expect(getAppState().local.onboardingResumePage).toBeNull();
+    expect(getAppState().onboarding.dictationOverrideEnabled).toBe(false);
+  });
 });
 
 describe("prerequisites and tips", () => {

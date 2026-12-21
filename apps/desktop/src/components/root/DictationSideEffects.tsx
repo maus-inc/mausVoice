@@ -17,6 +17,7 @@ import {
   sendChatMessage,
 } from "../../actions/chat.actions";
 import { refreshMember } from "../../actions/member.actions";
+import { recordOnboardingDictationOutcome } from "../../actions/onboarding.actions";
 import {
   declineVoiceActivationWake,
   recoverVoiceActivationSidecar,
@@ -1487,6 +1488,14 @@ const createPostProcessStopResponse = async (
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
   recordDictationLifecycle(input.lifecycle, "finalization-completed");
+  if (getAppState().onboarding.dictationOverrideEnabled) {
+    const deliveredText = (sanitizedTranscript ?? transcript ?? "").trim();
+    recordOnboardingDictationOutcome(
+      deliveredText.length > 0
+        ? { status: "completed", text: deliveredText }
+        : { status: "empty" },
+    );
+  }
   if (shouldSendIdle) {
     // Bounded, because this wait is the last thing between a finished take and
     // the slot the next one is queued behind: `sendIdle` dispatches `set_phase`
@@ -3075,6 +3084,9 @@ export const DictationSideEffects = () => {
       const transcribeResult = await transcription;
       if (take.cancelled) {
         getLogger().info("dictation take cancelled before delivery");
+        if (getAppState().onboarding.dictationOverrideEnabled) {
+          recordOnboardingDictationOutcome({ status: "cancelled" });
+        }
         return { shouldContinue: false };
       }
       markPipeline(take.pipelineTrace, "audioFinalized");
@@ -3096,6 +3108,9 @@ export const DictationSideEffects = () => {
       if (!rawTranscript || !trimmedResult) {
         await preserveFailedRecording(trimmedResult);
         getLogger().warning("finalizeCapturedTake: no complete transcript");
+        if (getAppState().onboarding.dictationOverrideEnabled) {
+          recordOnboardingDictationOutcome({ status: "empty" });
+        }
         return { shouldContinue: false };
       }
 
@@ -3190,11 +3205,16 @@ export const DictationSideEffects = () => {
           : cancelTakesOfUtterance(utterance);
       const abortsLiveRecording =
         utterance === undefined || utterance === utteranceRef.current;
-      if (
-        abortsLiveRecording &&
-        (getAppState().activeRecordingMode !== null || !cancelledTake)
-      ) {
+      const hadActiveRecording =
+        abortsLiveRecording && getAppState().activeRecordingMode !== null;
+      if (abortsLiveRecording && (hadActiveRecording || !cancelledTake)) {
         await abortRecording();
+      }
+      if (
+        (cancelledTake || hadActiveRecording) &&
+        getAppState().onboarding.dictationOverrideEnabled
+      ) {
+        recordOnboardingDictationOutcome({ status: "cancelled" });
       }
     },
     [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],
@@ -3240,6 +3260,12 @@ export const DictationSideEffects = () => {
         getLogger().error(
           `Error during dictation finalization: ${error}${errorName}`,
         );
+        if (getAppState().onboarding.dictationOverrideEnabled) {
+          recordOnboardingDictationOutcome({
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
         res = { shouldContinue: false, abortMessage: String(error) };
       } finally {
         // Kept registered until its typing has settled: a cancel that arrives
@@ -3918,6 +3944,12 @@ export const DictationSideEffects = () => {
       // failure so the user knows what to do.
       const errorMessage =
         error instanceof Error ? error.message : String(error);
+      if (getAppState().onboarding.dictationOverrideEnabled) {
+        recordOnboardingDictationOutcome({
+          status: "failed",
+          error: errorMessage,
+        });
+      }
       const needsRestart = errorMessage.includes("restart MausVoice");
       runToast(
         showToast({

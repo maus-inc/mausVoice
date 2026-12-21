@@ -162,23 +162,15 @@ describe("SignInForm name editing", () => {
     ).find((button) => button.textContent === "Continue");
     expect(firstNameInput?.value).toBe("");
     expect(continueButton?.disabled).toBe(true);
-    expect(lastNameInput?.readOnly).toBe(true);
-    expect(lastNameInput?.getAttribute("aria-disabled")).toBe("true");
+    expect(lastNameInput?.readOnly).toBe(false);
+    expect(lastNameInput?.getAttribute("aria-disabled")).toBeNull();
     expect(getAppState().onboarding.name).toBe("");
 
     if (!firstNameInput || !lastNameInput) {
       throw new Error("Name inputs were not rendered");
     }
     setInputValue(firstNameInput, "Mary");
-    act(() => {
-      lastNameInput.dispatchEvent(
-        new MouseEvent("mouseover", { bubbles: true }),
-      );
-    });
-
-    expect(lastNameInput.readOnly).toBe(false);
-    expect(lastNameInput.getAttribute("aria-disabled")).toBe("false");
-    expect(getAppState().onboarding.lastNameEnabled).toBe(true);
+    expect(continueButton?.disabled).toBe(false);
 
     setInputValue(lastNameInput, "Watson");
     expect(getAppState().onboarding.name).toBe("Mary Watson");

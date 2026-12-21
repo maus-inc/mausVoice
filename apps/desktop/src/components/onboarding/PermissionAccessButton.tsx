@@ -1,21 +1,24 @@
-import { Check, OpenInNew } from "@mui/icons-material";
+import { Check, ExternalLink } from "lucide-react";
 import { Button } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 
 type PermissionAccessButtonProps = {
   isAuthorized: boolean;
   requesting: boolean;
+  isDeniedOrRestricted?: boolean;
   onAllow: () => void;
 };
 
 /**
  * Shared grant/denied state button for the permission onboarding steps. When
  * the permission is already granted the button is a disabled confirmation;
- * otherwise it opens the system permission dialog.
+ * when denied/restricted it guides the user to System Settings; otherwise it
+ * opens the system permission dialog.
  */
 export const PermissionAccessButton = ({
   isAuthorized,
   requesting,
+  isDeniedOrRestricted = false,
   onAllow,
 }: PermissionAccessButtonProps) => {
   if (isAuthorized) {
@@ -23,7 +26,7 @@ export const PermissionAccessButton = ({
       <Button
         variant="outlined"
         color="success"
-        startIcon={<Check />}
+        startIcon={<Check size={16} strokeWidth={2.2} />}
         disabled
         sx={{ alignSelf: "flex-start" }}
       >
@@ -37,10 +40,14 @@ export const PermissionAccessButton = ({
       variant="outlined"
       onClick={onAllow}
       disabled={requesting}
-      endIcon={<OpenInNew />}
+      endIcon={<ExternalLink size={15} strokeWidth={1.9} />}
       sx={{ alignSelf: "flex-start" }}
     >
-      <FormattedMessage defaultMessage="Allow access" />
+      {isDeniedOrRestricted ? (
+        <FormattedMessage defaultMessage="Open System Settings" />
+      ) : (
+        <FormattedMessage defaultMessage="Allow access" />
+      )}
     </Button>
   );
 };

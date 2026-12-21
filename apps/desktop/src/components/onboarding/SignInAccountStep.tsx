@@ -1,4 +1,4 @@
-import { ArrowForward, Email } from "@mui/icons-material";
+import { ArrowRight, Mail } from "lucide-react";
 import {
   Button,
   Dialog,
@@ -15,7 +15,6 @@ import {
 import { useAppStore } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { getShouldShowEmailForm } from "../../utils/login.utils";
-import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LoginForm } from "../login/LoginForm";
 import { TermsNotice } from "../login/TermsNotice";
@@ -31,7 +30,6 @@ export const SignInAccountStep = ({
   onEmailDialogOpenChange,
 }: SignInAccountStepProps) => {
   const [confirmLocalSetupOpen, setConfirmLocalSetupOpen] = useState(false);
-  const isPersonalUse = isPersonalUseEnabled();
   const loginStatus = useAppStore((state) => state.login.status);
   const showEmailButton = useAppStore((state) => getShouldShowEmailForm(state));
 
@@ -44,9 +42,7 @@ export const SignInAccountStep = ({
     trackButtonClick("onboarding_confirm_local_setup");
     setConfirmLocalSetupOpen(false);
     setDidSignUpWithAccount(false);
-    goToOnboardingPage(
-      isPersonalUse ? "personalCredentials" : "chooseTranscription",
-    );
+    goToOnboardingPage("chooseTranscription");
   };
 
   const handleCancelLocalSetup = () => {
@@ -70,29 +66,31 @@ export const SignInAccountStep = ({
         <Button
           onClick={handleClickLocalSetup}
           variant="text"
-          endIcon={<ArrowForward />}
-          sx={{ color: "text.disabled", fontWeight: 400 }}
+          endIcon={<ArrowRight size={16} strokeWidth={1.9} />}
+          sx={{ color: "text.secondary", fontWeight: 500 }}
         >
-          <FormattedMessage defaultMessage="Local set up" />
+          <FormattedMessage defaultMessage="Continue locally" />
         </Button>
       }
     >
       <Stack spacing={2}>
         <Typography
+          component="h1"
           variant="h4"
           sx={{
             fontWeight: 600,
-            pb: 1,
+            letterSpacing: "-0.02em",
+            pb: 0.5,
           }}
         >
-          <FormattedMessage defaultMessage="Create your account" />
+          <FormattedMessage defaultMessage="Set up your profile" />
         </Typography>
 
         {showEmailButton && (
           <Button
             fullWidth
             variant="outlined"
-            startIcon={<Email />}
+            startIcon={<Mail size={17} strokeWidth={1.9} />}
             onClick={handleOpenEmailDialog}
             disabled={loginStatus === "loading"}
           >
@@ -118,11 +116,13 @@ export const SignInAccountStep = ({
         isOpen={confirmLocalSetupOpen}
         onCancel={handleCancelLocalSetup}
         onConfirm={handleConfirmLocalSetup}
-        title={<FormattedMessage defaultMessage="⚠️ Advanced Setup Required" />}
-        content={
-          <FormattedMessage defaultMessage="Local set up is complicated and requires a strong technical background. We recommend the free plan for most users." />
+        title={
+          <FormattedMessage defaultMessage="Continue without an account?" />
         }
-        confirmLabel={<FormattedMessage defaultMessage="Accept" />}
+        content={
+          <FormattedMessage defaultMessage="You can use local models on your device or connect your own provider API keys in the next step." />
+        }
+        confirmLabel={<FormattedMessage defaultMessage="Continue" />}
         cancelLabel={<FormattedMessage defaultMessage="Go back" />}
       />
     </OnboardingFormLayout>

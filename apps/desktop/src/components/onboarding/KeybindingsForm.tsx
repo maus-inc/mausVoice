@@ -1,12 +1,15 @@
-import { ArrowRight } from "lucide-react";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { ArrowRight, Check, RefreshCw } from "lucide-react";
+import { Alert, Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { invoke } from "@tauri-apps/api/core";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { getHotkeyRepo } from "../../repos";
 import { getAppState, produceAppState, useAppStore } from "../../store";
+import { hairline, premiumSurface } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
@@ -36,6 +39,7 @@ import { KeyPressSimulator } from "../common/KeyPressSimulator";
 import {
   BackButton,
   DualPaneLayout,
+  OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
 
@@ -69,24 +73,46 @@ const rollbackHotkey = (
 
 export const KeybindingsForm = () => {
   const intl = useIntl();
+  const isDark = useIsDarkMode();
   const [isListening, setIsListening] = useState(false);
+  const [retryingListener, setRetryingListener] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const focusFrameRef = useRef<number | null>(null);
 
   const keysHeld = useAppStore((s) => s.keysHeld);
   const hotkeyStrategy = useAppStore((s) => s.hotkeyStrategy);
-  const hotkeys = useAppStore((state) =>
-    state.settings.hotkeyIds
-      .map((id) => state.hotkeyById[id])
-      .filter((hotkey) => hotkey?.actionName === DICTATE_HOTKEY),
+  const listenerHealth = useAppStore((s) => s.keyboardListenerHealth);
+  const hotkeyIds = useAppStore((state) => state.settings.hotkeyIds);
+  const hotkeyById = useAppStore((state) => state.hotkeyById);
+  const hotkeys = useMemo(
+    () =>
+      hotkeyIds
+        .map((id) => hotkeyById[id])
+        .filter((hotkey) => hotkey?.actionName === DICTATE_HOTKEY),
+    [hotkeyIds, hotkeyById],
   );
 
   const defaultCombos = getDefaultHotkeyCombosForAction(DICTATE_HOTKEY);
   const [primaryHotkey] = hotkeys;
   const currentKeys =
     primaryHotkey?.keys ?? (defaultCombos.length > 0 ? defaultCombos[0] : []);
+  const comboCurrentlyHeld =
+    currentKeys.length > 0 &&
+    currentKeys.every((key) => keysHeld.includes(key));
+  const listenerUnavailable =
+    listenerHealth === "failed" || listenerHealth === "grab_failed";
+  const listenerDegraded = listenerHealth === "degraded_listen_fallback";
 
   const previousKeysHeldRef = useRef<string[]>([]);
   const captureArmedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (focusFrameRef.current !== null) {
+        cancelAnimationFrame(focusFrameRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isListening) return;
@@ -213,9 +239,32 @@ export const KeybindingsForm = () => {
     previousKeysHeldRef.current = [];
     captureArmedRef.current = getAppState().keysHeld.length === 0;
     setIsListening(true);
-    setTimeout(() => {
+    if (focusFrameRef.current !== null) {
+      cancelAnimationFrame(focusFrameRef.current);
+    }
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = null;
       boxRef.current?.focus();
-    }, 0);
+    });
+  };
+
+  const handleRetryListener = async () => {
+    if (retryingListener) return;
+    trackButtonClick("onboarding_hotkey_retry_listener");
+    setRetryingListener(true);
+    try {
+      await invoke("retry_key_listener");
+    } catch (error) {
+      console.error("Failed to retry keyboard listener", error);
+      showErrorSnackbar(
+        intl.formatMessage({
+          defaultMessage:
+            "Could not restart the keyboard listener. Please try again.",
+        }),
+      );
+    } finally {
+      setRetryingListener(false);
+    }
   };
 
   const handleConfirm = () => {
@@ -224,33 +273,57 @@ export const KeybindingsForm = () => {
   };
 
   const form = (
-    <OnboardingFormLayout back={<BackButton />} actions={<div />}>
-      <Stack
-        spacing={2}
-        sx={{
-          pb: 8,
-        }}
-      >
-        <Typography
-          variant="h4"
-          sx={{
-            fontWeight: 600,
-          }}
-        >
-          <FormattedMessage defaultMessage="Test your keyboard shortcut" />
-        </Typography>
-        <Typography
-          variant="body1"
-          sx={{
-            color: "text.secondary",
-          }}
-        >
-          <FormattedMessage
-            defaultMessage="The {recommendedKey} key works great for most users."
-            values={{
-              recommendedKey: <HotkeyBadge keys={defaultCombos[0] ?? []} />,
-            }}
-          />
+    <OnboardingFormLayout back={<BackButton />}>
+      <Stack spacing={2.25}>
+        <OnboardingFormHeader
+          title={
+            <FormattedMessage defaultMessage="Test your keyboard shortcut" />
+          }
+          subtitle={
+            <FormattedMessage
+              defaultMessage="Hold {recommendedKey} to dictate from any app. Press it now to confirm the keycap responds."
+              values={{
+                recommendedKey: (
+                  <HotkeyBadge
+                    key="recommended-key"
+                    keys={defaultCombos[0] ?? []}
+                    appearance="classic"
+                    sx={{ verticalAlign: "middle", mx: 0.4, mt: "-2px" }}
+                  />
+                ),
+              }}
+            />
+          }
+        />
+
+        {listenerUnavailable && (
+          <Alert
+            severity="warning"
+            sx={{ boxShadow: "none" }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={retryingListener}
+                startIcon={<RefreshCw size={13} strokeWidth={1.9} />}
+                onClick={() => void handleRetryListener()}
+              >
+                <FormattedMessage defaultMessage="Retry" />
+              </Button>
+            }
+          >
+            <FormattedMessage defaultMessage="The global keyboard listener is not active right now. Check Accessibility access or retry." />
+          </Alert>
+        )}
+
+        {listenerDegraded && (
+          <Alert severity="info" sx={{ boxShadow: "none" }}>
+            <FormattedMessage defaultMessage="Running in compatibility listen mode. Shortcuts work, though some apps may also receive the keypress." />
+          </Alert>
+        )}
+
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="Tip: some system-reserved keys (such as Globe/Fn or OS shortcuts) cannot be captured by desktop apps. Press Escape while recording to cancel." />
         </Typography>
       </Stack>
     </OnboardingFormLayout>
@@ -268,55 +341,56 @@ export const KeybindingsForm = () => {
       ref={boxRef}
       tabIndex={0}
       onBlur={handleBlur}
-      spacing={3}
-      sx={{
-        bgcolor: "level1",
-        borderRadius: 2,
-        p: 4,
-        maxWidth: 400,
-        outline: "none",
-      }}
+      spacing={2.5}
+      sx={(theme) => ({
+        bgcolor: "background.default",
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+        boxShadow: isDark
+          ? premiumSurface.dark.rest
+          : premiumSurface.light.rest,
+        borderRadius: 3,
+        p: { xs: 2.5, sm: 3.5 },
+        width: "100%",
+        maxWidth: 420,
+        outlineOffset: 2,
+        "&:focus-visible": {
+          outline: `2px solid ${theme.vars.palette.text.primary}`,
+        },
+      })}
     >
-      <Typography
-        variant="h6"
-        sx={{
-          fontWeight: 600,
-        }}
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ alignItems: "center", justifyContent: "space-between" }}
       >
-        {isListening ? (
-          <FormattedMessage defaultMessage="Press your hotkey combo, then release" />
-        ) : (
-          <>
-            <Box
-              component="span"
-              sx={{ "@media (forced-colors: active)": { display: "none" } }}
-            >
-              <FormattedMessage defaultMessage="Does the key light up green when pressed?" />
-            </Box>
-            <Box
-              component="span"
-              sx={{
-                display: "none",
-                "@media (forced-colors: active)": { display: "inline" },
-              }}
-            >
-              <FormattedMessage defaultMessage="Does the shortcut highlight when pressed?" />
-            </Box>
-          </>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+          {isListening ? (
+            <FormattedMessage defaultMessage="Press your hotkey combo, then release" />
+          ) : (
+            <FormattedMessage defaultMessage="Does the shortcut highlight when pressed?" />
+          )}
+        </Typography>
+        {comboCurrentlyHeld && !isListening && (
+          <Chip
+            size="small"
+            color="success"
+            icon={<Check size={12} strokeWidth={2.2} />}
+            label={<FormattedMessage defaultMessage="Detected" />}
+          />
         )}
-      </Typography>
+      </Stack>
 
       <Box
         sx={{
           bgcolor: "level2",
-          borderRadius: 2,
+          borderRadius: 2.5,
           p: 3,
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          minHeight: 80,
-          border: "2px solid",
-          borderColor: isListening ? "primary.main" : "transparent",
+          minHeight: 112,
+          border: "1.5px solid",
+          borderColor: isListening ? "text.primary" : "transparent",
         }}
       >
         {isListening ? (
@@ -331,12 +405,7 @@ export const KeybindingsForm = () => {
                 justifyContent: "center",
               }}
             >
-              <Typography
-                variant="body2"
-                sx={{
-                  color: "text.secondary",
-                }}
-              >
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
                 <FormattedMessage defaultMessage="Press your new key combo..." />
               </Typography>
             </Box>
@@ -348,9 +417,10 @@ export const KeybindingsForm = () => {
 
       <Stack
         direction="row"
-        spacing={2}
+        spacing={1.25}
         sx={{
           justifyContent: "flex-end",
+          flexWrap: "wrap",
         }}
       >
         <Button
@@ -363,7 +433,7 @@ export const KeybindingsForm = () => {
         <Button
           variant="contained"
           onClick={handleConfirm}
-          endIcon={<ArrowRight size={18} strokeWidth={1.9} />}
+          endIcon={<ArrowRight size={17} strokeWidth={1.9} />}
           disabled={isListening}
         >
           <FormattedMessage defaultMessage="It works" />
@@ -374,10 +444,11 @@ export const KeybindingsForm = () => {
 
   return (
     <DualPaneLayout
-      flex={[2, 3]}
+      flex={[1, 1.15]}
       left={form}
       right={rightContent}
-      rightSx={{ bgcolor: "transparent" }}
+      rightSx={{ bgcolor: "level1" }}
+      stackBelowMd
     />
   );
 };

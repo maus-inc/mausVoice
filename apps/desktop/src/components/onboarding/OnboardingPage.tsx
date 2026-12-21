@@ -1,25 +1,39 @@
-import { Stack } from "@mui/material";
-import { useEffect, useState, type ComponentType } from "react";
+import { Box, Stack, useMediaQuery } from "@mui/material";
+import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   ensureOnboardingFlow,
   markOnboardingStepEntered,
   resumeOnboardingPage,
 } from "../../actions/onboarding.actions";
-import { trackOnboardingStep } from "../../utils/analytics.utils";
+import {
+  getActiveOnboardingSteps,
+  type OnboardingPageKey,
+} from "../../state/onboarding.state";
 import { useAppStore } from "../../store";
+import {
+  enterTransition,
+  exitTransition,
+  fadeVariants,
+  reducedMotionQuery,
+  riseVariants,
+} from "../../styles/motion";
+import { trackOnboardingStep } from "../../utils/analytics.utils";
+import { isMacOS } from "../../utils/env.utils";
+import { getEffectiveTranscriptionMode } from "../../utils/user.utils";
 import { A11yPermsForm } from "./A11yPermsForm";
 import { ChooseLlmForm } from "./ChooseLlmForm";
 import { ChooseTranscriptionForm } from "./ChooseTranscriptionForm";
 import { KeybindingsForm } from "./KeybindingsForm";
-import { PersonalCredentialsForm } from "./PersonalCredentialsForm";
 import { MicCheckForm } from "./MicCheckForm";
 import { MicPermsForm } from "./MicPermsForm";
+import { OnboardingProgress } from "./OnboardingCommon";
+import { PersonalCredentialsForm } from "./PersonalCredentialsForm";
 import { ReferralSourceForm } from "./ReferralSourceForm";
 import { SignInForm } from "./SignInForm";
 import { TutorialForm } from "./TutorialForm";
 import { UnlockedProForm } from "./UnlockedProForm";
 import { UserDetailsForm } from "./UserDetailsForm";
-import type { OnboardingPageKey } from "../../state/onboarding.state";
 
 const PAGE_FORMS: Record<OnboardingPageKey, ComponentType> = {
   signIn: SignInForm,
@@ -38,9 +52,12 @@ const PAGE_FORMS: Record<OnboardingPageKey, ComponentType> = {
 
 export default function OnboardingPage() {
   const currentPage = useAppStore((state) => state.onboarding.currentPage);
+  const history = useAppStore((state) => state.onboarding.history);
+  const transcriptionMode = useAppStore(getEffectiveTranscriptionMode);
   const authUid = useAppStore((state) => state.auth?.uid);
   const initialized = useAppStore((state) => state.initialized);
   const authSessionNonce = useAppStore((state) => state.authSessionNonce);
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const [resumeCheckedNonce, setResumeCheckedNonce] = useState<number | null>(
     null,
   );
@@ -53,8 +70,22 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     markOnboardingStepEntered(currentPage);
-    trackOnboardingStep(`v3_${currentPage}`);
+    trackOnboardingStep(`v4_${currentPage}`);
   }, [currentPage]);
+
+  const includePersonalCredentials =
+    transcriptionMode === "api" ||
+    currentPage === "personalCredentials" ||
+    history.includes("personalCredentials");
+
+  const activeSteps = useMemo(
+    () =>
+      getActiveOnboardingSteps({
+        isMac: isMacOS(),
+        includePersonalCredentials,
+      }),
+    [includePersonalCredentials],
+  );
 
   if (
     resumeCheckedNonce !== authSessionNonce ||
@@ -63,18 +94,54 @@ export default function OnboardingPage() {
     return null;
 
   const PageForm = PAGE_FORMS[currentPage];
+  const variants = reducedMotion ? fadeVariants : riseVariants;
 
   return (
     <Stack
       component="main"
-      direction="row"
       sx={{
-        alignItems: "center",
-        justifyContent: "center",
         height: "100%",
+        width: "100%",
+        minHeight: 0,
+        overflow: "hidden",
       }}
     >
-      <PageForm />
+      <OnboardingProgress
+        steps={activeSteps}
+        currentPage={currentPage}
+        history={history}
+      />
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          width: "100%",
+          position: "relative",
+          overflow: "hidden",
+        }}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={currentPage}
+            variants={variants}
+            initial="hidden"
+            animate="shown"
+            exit={{
+              ...(variants.gone as Record<string, unknown>),
+              transition: reducedMotion ? { duration: 0.08 } : exitTransition,
+            }}
+            transition={reducedMotion ? { duration: 0.1 } : enterTransition}
+            style={{
+              height: "100%",
+              width: "100%",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <PageForm />
+          </motion.div>
+        </AnimatePresence>
+      </Box>
     </Stack>
   );
 }

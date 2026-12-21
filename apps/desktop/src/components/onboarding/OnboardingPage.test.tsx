@@ -101,7 +101,7 @@ describe("OnboardingPage auth handoff", () => {
     expect(getAppState().onboarding.title).toBe("");
     expect(getAppState().onboarding.company).toBe("");
     expect(getAppState().local.onboardingResumePage).toBe(
-      "personalCredentials",
+      "chooseTranscription",
     );
     expect(getAppState().local.onboardingNameDraft).toBe("Bob Jones");
     expect(getAppState().local.onboardingNameDraftUserId).toBe(

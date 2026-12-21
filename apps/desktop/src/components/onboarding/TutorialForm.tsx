@@ -1,895 +1,668 @@
 import {
-  ArrowForward,
   Check,
-  Email,
-  Refresh,
-  TouchApp,
-} from "@mui/icons-material";
+  Mail,
+  MessageSquare,
+  Mic,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
 import {
+  Alert,
   Box,
   Button,
-  keyframes,
+  Chip,
+  CircularProgress,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { motion, useReducedMotion } from "framer-motion";
-import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
+import { countWords } from "@maus-inc/utilities";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { showConfetti, showErrorSnackbar } from "../../actions/app.actions";
-import { clearLocalStorageValue } from "../../actions/local-storage.actions";
+import { useNavigate } from "react-router-dom";
 import {
+  clearOnboardingDictationOutcome,
   finishOnboarding,
+  goToOnboardingPage,
   submitOnboarding,
 } from "../../actions/onboarding.actions";
-import { isOnboardingNameDraftOwnedByAuth } from "../../state/onboarding.state";
-import { setSelectedToneId } from "../../actions/user.actions";
+import { refreshLocalTranscriptionModelStatuses } from "../../actions/settings-local-transcription.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { isLocalTranscriptionModelSelectable } from "../../state/settings.state";
 import { produceAppState, useAppStore } from "../../store";
+import { hairline, premiumSurface } from "../../styles/shadows";
+import { cssTransition } from "../../styles/motion";
 import {
-  cssTransition,
-  duration,
-  easeOutCubic,
-  reducedMotionQuery,
-} from "../../styles/motion";
-import { trackButtonClick } from "../../utils/analytics.utils";
+  trackButtonClick,
+  trackOnboardingOutcome,
+} from "../../utils/analytics.utils";
+import { isApiKeyUsable } from "../../utils/api-key.utils";
 import {
   DICTATE_HOTKEY,
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
-import { POLISHED_TONE_ID, EMAIL_TONE_ID } from "../../utils/tone.utils";
-import { getMyUser } from "../../utils/user.utils";
-import { DictationInstruction } from "../common/DictationInstruction";
+import { LOCAL_MODEL_OPTIONS } from "../../utils/local-transcription.utils";
+import { getEffectiveTranscriptionMode } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
-import { BouncyTooltip } from "./BouncyTooltip";
 import {
   BackButton,
   DualPaneLayout,
+  OnboardingContinueButton,
+  OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
 
-// The surrounding card deliberately mimics a third-party notes app, so its
-// greys stay literal; only the focus accent follows the mausVoice chrome token.
-const pulseNotes = keyframes`
-  0%, 100% {
-    border-color: color-mix(in srgb, var(--app-palette-chrome) 40%, transparent);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--app-palette-chrome) 40%, transparent);
-  }
-  50% {
-    border-color: var(--app-palette-chrome);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--app-palette-chrome) 30%, transparent);
-  }
-`;
+type PracticeTemplate = "message" | "email";
 
-const pulseEmail = keyframes`
-  0%, 100% {
-    border-color: rgba(26, 115, 232, 0.4);
-    box-shadow: 0 0 0 0 rgba(26, 115, 232, 0.4);
-  }
-  50% {
-    border-color: rgba(26, 115, 232, 1);
-    box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.3);
-  }
-`;
-
-const PAGE_COUNT = 2;
-
-/**
- * The notes/email demo card mimics a third-party app window: white card with a
- * grey header strip. `overlay` is rendered inside the relative container so
- * absolutely-positioned tooltips keep anchoring to the card. The bottom padding
- * is the strip the tooltip occupies, which is what keeps it from reaching the
- * step dots below; BouncyTooltip is bottom-anchored into it.
- */
-const TutorialWindow = ({
-  header,
-  children,
-  overlay,
-}: {
-  header: React.ReactNode;
-  children: React.ReactNode;
-  overlay?: React.ReactNode;
-}) => {
-  return (
-    <Box sx={{ position: "relative", pb: 6 }}>
-      <Stack
-        spacing={0}
-        sx={{
-          bgcolor: "#ffffff",
-          borderRadius: 1.33,
-          boxShadow: "0 8px 32px rgba(0, 0, 0, 0.15)",
-          overflow: "hidden",
-          position: "relative",
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            px: 2,
-            py: 1.5,
-            borderBottom: "1px solid #e0e0e0",
-            bgcolor: "#f5f5f5",
-          }}
-        >
-          {header}
-        </Box>
-        <Box sx={{ p: 2 }}>{children}</Box>
-      </Stack>
-      {overlay}
-    </Box>
-  );
-};
-
-const TutorialStepIntro = ({
-  title,
-  description,
-}: {
-  title: React.ReactNode;
-  description: React.ReactNode;
-}) => {
-  return (
-    <Stack
-      spacing={2}
-      sx={{
-        pb: 8,
-      }}
-    >
-      <Typography
-        variant="h4"
-        sx={{
-          fontWeight: 600,
-        }}
-      >
-        {title}
-      </Typography>
-      <Typography
-        variant="body1"
-        sx={{
-          color: "text.secondary",
-        }}
-      >
-        {description}
-      </Typography>
-      <DictationInstruction />
-    </Stack>
-  );
-};
-
-const TutorialActionButtons = ({
-  isLastStep,
-  canContinue,
-  submitting,
-  disabled,
-  onSkip,
-  onContinue,
-}: {
-  isLastStep: boolean;
-  canContinue: boolean;
-  submitting: boolean;
-  disabled?: boolean;
-  onSkip: () => void;
-  onContinue: () => void;
-}) => {
-  return (
-    <Stack direction="row" spacing={2}>
-      <Button variant="text" onClick={onSkip} disabled={submitting || disabled}>
-        <FormattedMessage defaultMessage="Skip" />
-      </Button>
-      <Button
-        variant="contained"
-        onClick={onContinue}
-        disabled={!canContinue || submitting || disabled}
-        endIcon={isLastStep ? <Check /> : <ArrowForward />}
-      >
-        {isLastStep ? (
-          <FormattedMessage defaultMessage="Finish" />
-        ) : (
-          <FormattedMessage defaultMessage="Continue" />
-        )}
-      </Button>
-    </Stack>
-  );
-};
-
-const TutorialTooltips = ({
-  isFieldFocused,
-  hasStartedDictating,
-  primaryHotkey,
-}: {
-  isFieldFocused: boolean;
-  hasStartedDictating: boolean;
-  primaryHotkey: string[];
-}) => {
-  return (
-    <>
-      <BouncyTooltip
-        visible={!isFieldFocused && !hasStartedDictating}
-        delay={0.7}
-      >
-        <TouchApp fontSize="small" />
-        <Typography
-          variant="body2"
-          sx={{
-            fontWeight: 500,
-          }}
-        >
-          <FormattedMessage defaultMessage="Click on the text field" />
-        </Typography>
-      </BouncyTooltip>
-      <BouncyTooltip
-        visible={isFieldFocused && !hasStartedDictating}
-        delay={0.7}
-      >
-        <Typography
-          variant="body2"
-          sx={{
-            fontWeight: 500,
-          }}
-        >
-          <FormattedMessage defaultMessage="Now press and hold" />
-        </Typography>
-        <HotkeyBadge
-          keys={primaryHotkey}
-          sx={{
-            bgcolor: "level2",
-            borderColor: "divider",
-            color: "text.primary",
-          }}
-        />
-        <Typography
-          variant="body2"
-          sx={{
-            fontWeight: 500,
-          }}
-        >
-          <FormattedMessage defaultMessage="to dictate" />
-        </Typography>
-      </BouncyTooltip>
-    </>
-  );
-};
-
-type TutorialFieldProps = {
-  value: string;
-  submitting: boolean;
-  isFieldFocused: boolean;
-  placeholder: string;
-  overlay: React.ReactNode;
-  onChange: (
-    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-  ) => void;
-  onFocus: () => void;
-  onBlur: () => void;
-};
-
-type TutorialFieldSxArgs = {
-  isFieldFocused: boolean;
-  pulse: string;
-  focusBorderColor: string;
-  placeholderColor?: string;
-};
-
-// Shared demo-window field styling: white card, pulse animation until focused,
-// brand focus color, and (for the notes field) a muted placeholder.
-const tutorialFieldSx = ({
-  isFieldFocused,
-  pulse,
-  focusBorderColor,
-  placeholderColor,
-}: TutorialFieldSxArgs) => ({
-  "& .MuiOutlinedInput-root": {
-    bgcolor: "#ffffff",
-    borderRadius: 1,
-    "& fieldset": isFieldFocused
-      ? { borderColor: "#e0e0e0" }
-      : {
-          borderWidth: 2,
-          animation: `${pulse} 1.5s ease-in-out infinite`,
-          [`@media ${reducedMotionQuery}`]: {
-            animation: "none",
-          },
-        },
-    "&:hover fieldset": {
-      borderColor: isFieldFocused ? "#e0e0e0" : undefined,
-    },
-    "&.Mui-focused fieldset": {
-      borderColor: focusBorderColor,
-    },
-  },
-  "& .MuiInputBase-input": {
-    color: "#202124",
-    ...(placeholderColor
-      ? {
-          "&::placeholder": {
-            color: placeholderColor,
-            opacity: 1,
-          },
-        }
-      : {}),
-  },
-});
-
-const NotesStep = ({
-  value,
-  submitting,
-  isFieldFocused,
-  placeholder,
-  overlay,
-  onChange,
-  onFocus,
-  onBlur,
-}: TutorialFieldProps) => {
-  return (
-    <TutorialWindow
-      header={
-        <Typography
-          variant="body2"
-          sx={{
-            fontWeight: 600,
-            color: "#202124",
-          }}
-        >
-          Notes
-        </Typography>
-      }
-      overlay={overlay}
-    >
-      <TextField
-        multiline
-        minRows={4}
-        fullWidth
-        placeholder={placeholder}
-        value={value}
-        onChange={onChange}
-        disabled={submitting}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        sx={tutorialFieldSx({
-          isFieldFocused,
-          pulse: pulseNotes,
-          focusBorderColor: "var(--app-palette-chrome)",
-          placeholderColor: "#5f6368",
-        })}
-      />
-    </TutorialWindow>
-  );
-};
-
-const EmailStep = ({
-  value,
-  submitting,
-  isFieldFocused,
-  placeholder,
-  overlay,
-  onChange,
-  onFocus,
-  onBlur,
-}: TutorialFieldProps) => {
-  // Focus the field explicitly once it has mounted rather than with a DOM
-  // `autoFocus` prop: `autoFocus` fires as an attribute and cannot be deferred,
-  // so it races anything that moves focus in the same commit. This mirrors
-  // ContextMenu's own "focus after commit, not via autoFocus" rule. `EmailStep`
-  // mounts when the tutorial reaches this step, so the mount effect lands at the
-  // same point the removed `autoFocus` attribute did.
-  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
-  useEffect(() => {
-    fieldRef.current?.focus();
-  }, []);
-  return (
-    <TutorialWindow
-      header={
-        <>
-          <Email sx={{ fontSize: 20, color: "#d93025" }} />
-          <Typography
-            variant="body2"
-            sx={{
-              fontWeight: 600,
-              color: "#202124",
-            }}
-          >
-            Email
-          </Typography>
-        </>
-      }
-      overlay={overlay}
-    >
-      <Box sx={{ mb: 2 }}>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 0.5,
-            mb: 1,
-            pb: 1,
-            borderBottom: "1px solid #e0e0e0",
-          }}
-        >
-          <Typography variant="caption" sx={{ color: "#5f6368" }}>
-            To:
-          </Typography>
-          <Typography variant="body2" sx={{ color: "#202124" }}>
-            sarah@company.com
-          </Typography>
-        </Box>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 0.5,
-            pb: 1,
-            borderBottom: "1px solid #e0e0e0",
-          }}
-        >
-          <Typography variant="caption" sx={{ color: "#5f6368" }}>
-            Subject:
-          </Typography>
-          <Typography variant="body2" sx={{ color: "#202124" }}>
-            Great chatting yesterday! 🎉
-          </Typography>
-        </Box>
-      </Box>
-      <Box sx={{ position: "relative" }}>
-        <TextField
-          inputRef={fieldRef}
-          multiline
-          minRows={8}
-          fullWidth
-          value={value}
-          onChange={onChange}
-          disabled={submitting}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          sx={tutorialFieldSx({
-            isFieldFocused,
-            pulse: pulseEmail,
-            focusBorderColor: "#1a73e8",
-          })}
-        />
-        {value.length === 0 && (
-          <Typography
-            variant="body1"
-            sx={{
-              position: "absolute",
-              top: 16.5,
-              left: 14,
-              right: 14,
-              color: "#5f6368",
-              pointerEvents: "none",
-              whiteSpace: "pre-wrap",
-            }}
-          >
-            {placeholder}
-          </Typography>
-        )}
-      </Box>
-    </TutorialWindow>
-  );
-};
-
-const TutorialStepper = ({
-  stepIndex,
-  onSelect,
-}: {
-  stepIndex: number;
-  onSelect: (index: number) => void;
-}) => {
-  return (
-    <Stack
-      direction="row"
-      spacing={1}
-      sx={{
-        justifyContent: "center",
-        mt: 2,
-      }}
-    >
-      {[0, 1].map((index) => (
-        <Box
-          key={index}
-          onClick={() => onSelect(index)}
-          sx={{
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            bgcolor: stepIndex === index ? "primary.main" : "action.disabled",
-            transition: cssTransition("background-color", duration.base),
-            cursor: "pointer",
-            "&:hover": {
-              bgcolor: stepIndex === index ? "primary.main" : "action.hover",
-            },
-          }}
-        />
-      ))}
-    </Stack>
-  );
-};
-
-/**
- * Runs the onboarding submission once on mount and keeps the dictation
- * override enabled for the tutorial session, restoring it on unmount.
- */
-const useTutorialSubmission = ({
-  setChatTone,
-}: {
-  setChatTone: (toneId: string, force?: boolean) => Promise<void>;
-}) => {
-  const submittedRef = useRef(false);
-  const submissionCompleteRef = useRef(false);
-  const [initializing, setInitializing] = useState(true);
-  const [submissionFailed, setSubmissionFailed] = useState(false);
-  const setChatToneRef = useRef(setChatTone);
-  const initRef = useRef<() => Promise<void>>(() => Promise.resolve());
-
-  useEffect(() => {
-    setChatToneRef.current = setChatTone;
-  }, [setChatTone]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      setInitializing(true);
-      setSubmissionFailed(false);
-      try {
-        if (!submittedRef.current) {
-          submittedRef.current = true;
-          const savedUser = await submitOnboarding();
-          if (savedUser === null) {
-            submittedRef.current = false;
-            if (cancelled) return;
-            produceAppState((draft) => {
-              draft.onboarding.dictationOverrideEnabled = true;
-            });
-            setSubmissionFailed(true);
-            return;
-          }
-          submissionCompleteRef.current = Boolean(savedUser);
-        }
-
-        if (cancelled) return;
-
-        produceAppState((draft) => {
-          draft.onboarding.dictationOverrideEnabled = true;
-        });
-      } catch (error) {
-        // submitOnboarding wraps all awaits in its own try/catch and
-        // returns null, so this branch is defensive. It still needs
-        // to surface a retry path rather than leaving the page inert.
-        if (cancelled) return;
-        submittedRef.current = false;
-        produceAppState((draft) => {
-          draft.onboarding.dictationOverrideEnabled = true;
-        });
-        setSubmissionFailed(true);
-        showErrorSnackbar(error);
-      } finally {
-        if (!cancelled) {
-          setInitializing(false);
-        }
-      }
-    };
-    initRef.current = init;
-
-    void init();
-    return () => {
-      cancelled = true;
-      // Unmount-only cleanup (tone reset, checklist clear, override
-      // disable). Not run on retry.
-      void setChatToneRef
-        .current(POLISHED_TONE_ID, submissionCompleteRef.current)
-        .catch((error) => {
-          console.error("Failed to reset tutorial tone on unmount", error);
-        })
-        .finally(() => {
-          clearLocalStorageValue("mausvoice:checklist-writing-style");
-        });
-      produceAppState((draft) => {
-        draft.onboarding.dictationOverrideEnabled = false;
-      });
-    };
-  }, []);
-
-  // Retry re-runs init() without tearing the effect down (so the unmount
-  // cleanup does not run between retries and no tone/checklist/dictation
-  // state is lost mid-session).
-  const retry = useCallback(() => {
-    submittedRef.current = false;
-    submissionCompleteRef.current = false;
-    void initRef.current();
-  }, []);
-
-  return { initializing, submissionFailed, retry };
-};
-
-/** Marks the tutorial as "started" once the user holds the hotkey combo. */
-const useTutorialDictationStart = ({
-  primaryHotkey,
-  keysHeld,
-  isFieldFocused,
-  onStarted,
-}: {
-  primaryHotkey: string[];
-  keysHeld: string[];
-  isFieldFocused: boolean;
-  onStarted: () => void;
-}) => {
-  const onStartedRef = useRef(onStarted);
-
-  useEffect(() => {
-    onStartedRef.current = onStarted;
-  }, [onStarted]);
-
-  useEffect(() => {
-    if (primaryHotkey.length === 0) {
-      return;
-    }
-    const hotkeySet = new Set(primaryHotkey);
-    const allHotkeyKeysHeld = primaryHotkey.every((key) =>
-      keysHeld.includes(key),
-    );
-    if (
-      allHotkeyKeysHeld &&
-      keysHeld.length >= hotkeySet.size &&
-      isFieldFocused
-    ) {
-      onStartedRef.current();
-    }
-  }, [keysHeld, primaryHotkey, isFieldFocused]);
-};
-
-/** Applies the writing style matching the current tutorial step. */
-const useTutorialToneSync = ({
-  stepIndex,
-  userExists,
-  setChatTone,
-}: {
-  stepIndex: number;
-  userExists: boolean;
-  setChatTone: (toneId: string, force?: boolean) => Promise<void>;
-}) => {
-  const setChatToneRef = useRef(setChatTone);
-
-  useEffect(() => {
-    setChatToneRef.current = setChatTone;
-  }, [setChatTone]);
-
-  // `setChatTone` rejects when the tone cannot be persisted: it awaits
-  // `setSelectedToneId`, which awaits `updateUser`, whose own catch rethrows after
-  // showing the snackbar. Nothing in between catches, so a failed tone write
-  // surfaces as a rejection on the promise this effect discards. The `userExists`
-  // guard does not help -- it gates this effect to `true`, which is the one case
-  // where `setChatTone` does not return early. The unmount cleanup earlier in this
-  // file already handles this for the same function; this effect did not, which is
-  // why a save failure during onboarding became an unhandled rejection rather than
-  // a logged one.
-  const reportToneFailure = (error: unknown): void => {
-    console.error("Failed to apply the tutorial writing style", error);
-  };
-
-  useEffect(() => {
-    if (!userExists) {
-      return;
-    }
-    if (stepIndex === 0) {
-      // Notes step
-      void setChatToneRef.current(POLISHED_TONE_ID).catch(reportToneFailure);
-    } else if (stepIndex === 1) {
-      // Email step
-      void setChatToneRef.current(EMAIL_TONE_ID).catch(reportToneFailure);
-    }
-  }, [stepIndex, userExists]);
-};
-
-const getTutorialRightPaneMotion = (reduceMotion: boolean | null) => ({
-  initial: reduceMotion ? (false as const) : { opacity: 0, y: 20 },
-  animate: { opacity: 1, y: 0 },
-  transition: {
-    duration: reduceMotion ? 0 : duration.enter,
-    ease: easeOutCubic,
-  },
-});
+const EMPTY_COMBO: string[] = [];
+const PRACTICE_TEMPLATES: readonly PracticeTemplate[] = ["message", "email"];
 
 export const TutorialForm = () => {
   const intl = useIntl();
-  const [stepIndex, setStepIndex] = useState(0);
-  const [dictationValue, setDictationValue] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [isFieldFocused, setIsFieldFocused] = useState(false);
-  const [hasStartedDictating, setHasStartedDictating] = useState(false);
-  const userExists = useAppStore((state) => Boolean(getMyUser(state)));
+  const navigate = useNavigate();
+  const isDark = useIsDarkMode();
+  const mountedRef = useRef(true);
+  const intlRef = useRef(intl);
+  intlRef.current = intl;
+  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lastCelebratedSeqRef = useRef<number | null>(null);
 
-  const hotkeyCombos = useAppStore((state) =>
-    getHotkeyCombosForAction(state, DICTATE_HOTKEY),
+  const [template, setTemplate] = useState<PracticeTemplate>("message");
+  const [practiceText, setPracticeText] = useState("");
+  const [typedWithoutDictation, setTypedWithoutDictation] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [retryingSubmit, setRetryingSubmit] = useState(false);
+
+  const overlayPhase = useAppStore((state) => state.overlayPhase);
+  const lastOutcome = useAppStore(
+    (state) => state.onboarding.lastDictationOutcome,
   );
-  const primaryHotkey = hotkeyCombos[0] ?? [];
-  const keysHeld = useAppStore((state) => state.keysHeld);
-  const onboardingFullName = useAppStore((state) => {
-    const draftBelongsToUser = isOnboardingNameDraftOwnedByAuth(
-      state.local.onboardingNameDraftUserId,
-      state.auth?.uid,
+  const transcription = useAppStore((state) => state.settings.aiTranscription);
+  const effectiveMode = useAppStore(getEffectiveTranscriptionMode);
+  const apiKeyById = useAppStore((state) => state.apiKeyById);
+  const userName = useAppStore(
+    (state) =>
+      state.onboarding.firstName.trim() || state.onboarding.name.trim(),
+  );
+  const hotkeyById = useAppStore((state) => state.hotkeyById);
+  const dictateCombo = useMemo(() => {
+    const combos = getHotkeyCombosForAction(
+      { hotkeyById } as Parameters<typeof getHotkeyCombosForAction>[0],
+      DICTATE_HOTKEY,
     );
-    if (!draftBelongsToUser) return getMyUser(state)?.name || "Alex";
-    return (
-      state.onboarding.name ||
-      state.local.onboardingNameDraft ||
-      getMyUser(state)?.name ||
-      "Alex"
-    );
-  });
-  const userName = onboardingFullName;
+    return combos.length > 0 ? combos[0] : EMPTY_COMBO;
+  }, [hotkeyById]);
 
-  const setChatTone = async (toneId: string, force = false): Promise<void> => {
-    if (!userExists && !force) {
-      return;
-    }
+  const hasReadyLocalModel = useMemo(
+    () =>
+      LOCAL_MODEL_OPTIONS.some((option) =>
+        isLocalTranscriptionModelSelectable(transcription, option.value),
+      ),
+    [transcription],
+  );
 
-    await setSelectedToneId(toneId);
-  };
+  const hasReadyApiKey = useMemo(() => {
+    if (!transcription.selectedApiKeyId) return false;
+    return isApiKeyUsable(apiKeyById[transcription.selectedApiKeyId]);
+  }, [apiKeyById, transcription.selectedApiKeyId]);
 
-  const { initializing, submissionFailed, retry } = useTutorialSubmission({
-    setChatTone,
-  });
-  useTutorialDictationStart({
-    primaryHotkey,
-    keysHeld,
-    isFieldFocused,
-    onStarted: () => setHasStartedDictating(true),
-  });
-  useTutorialToneSync({ stepIndex, userExists, setChatTone });
+  const engineNotReady =
+    effectiveMode === "local"
+      ? transcription.localModelManagement.modelStatusesLoaded &&
+        !hasReadyLocalModel
+      : !hasReadyApiKey;
 
-  const isLastStep = stepIndex === PAGE_COUNT - 1;
-  const canContinue = dictationValue.trim().length > 0;
+  const dictationVerified = lastOutcome?.status === "completed";
+  const verifiedWordCount = useMemo(() => {
+    if (!dictationVerified) return 0;
+    return countWords(lastOutcome.text ?? practiceText);
+  }, [dictationVerified, lastOutcome?.text, practiceText]);
 
-  const handleDictationChange = (
-    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-  ) => {
-    setDictationValue(event.target.value);
-  };
-
-  const handleFinish = async () => {
-    setSubmitting(true);
+  const runInitialSubmit = useCallback(async () => {
+    setRetryingSubmit(true);
+    setSubmitError(null);
     try {
-      const savedUser = await finishOnboarding();
-      if (!savedUser) {
-        setSubmitting(false);
+      const saved = await submitOnboarding();
+      if (!saved && mountedRef.current) {
+        setSubmitError(
+          intlRef.current.formatMessage({
+            defaultMessage:
+              "We could not save your setup preferences yet. You can retry before finishing.",
+          }),
+        );
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setSubmitError(
+          error instanceof Error
+            ? error.message
+            : intlRef.current.formatMessage({
+                defaultMessage: "We could not save your setup preferences yet.",
+              }),
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRetryingSubmit(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    clearOnboardingDictationOutcome();
+    produceAppState((draft) => {
+      draft.onboarding.dictationOverrideEnabled = true;
+    });
+    void runInitialSubmit();
+
+    return () => {
+      mountedRef.current = false;
+      produceAppState((draft) => {
+        draft.onboarding.dictationOverrideEnabled = false;
+        draft.onboarding.lastDictationOutcome = null;
+      });
+    };
+  }, [runInitialSubmit]);
+
+  useEffect(() => {
+    if (effectiveMode !== "local") return;
+    void refreshLocalTranscriptionModelStatuses();
+  }, [effectiveMode]);
+
+  useEffect(() => {
+    if (
+      lastOutcome?.status === "completed" &&
+      lastOutcome.seq !== lastCelebratedSeqRef.current
+    ) {
+      lastCelebratedSeqRef.current = lastOutcome.seq;
+      setTypedWithoutDictation(false);
+      if (lastOutcome.text && practiceText.trim().length === 0) {
+        setPracticeText(lastOutcome.text);
+      }
+      produceAppState((draft) => {
+        draft.confettiCounter += 1;
+      });
+    }
+  }, [lastOutcome, practiceText]);
+
+  const handlePracticeChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = event.target.value;
+    setPracticeText(nextValue);
+    if (!dictationVerified && nextValue.trim().length > 0) {
+      setTypedWithoutDictation(true);
+    }
+  };
+
+  const handleRetryPractice = () => {
+    trackButtonClick("onboarding_tutorial_retry");
+    clearOnboardingDictationOutcome();
+    setPracticeText("");
+    setTypedWithoutDictation(false);
+    inputRef.current?.focus();
+  };
+
+  const handleFixEngine = () => {
+    trackButtonClick("onboarding_tutorial_fix_engine");
+    goToOnboardingPage("chooseTranscription");
+  };
+
+  const handleTemplateKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex =
+      (index + delta + PRACTICE_TEMPLATES.length) % PRACTICE_TEMPLATES.length;
+    setTemplate(PRACTICE_TEMPLATES[nextIndex]);
+    tabRefs.current[nextIndex]?.focus();
+  };
+
+  const completeOnboarding = async (
+    tutorialOutcome: "completed" | "skipped",
+  ) => {
+    if (finishing) return;
+    setFinishing(true);
+    setFinishError(null);
+    trackButtonClick(
+      tutorialOutcome === "completed"
+        ? "onboarding_tutorial_finish"
+        : "onboarding_tutorial_skip",
+    );
+    try {
+      const saved = await finishOnboarding({ tutorialOutcome });
+      if (!saved) {
+        if (mountedRef.current) {
+          setFinishError(
+            intl.formatMessage({
+              defaultMessage:
+                "Could not finish setup right now. Please try again.",
+            }),
+          );
+        }
         return;
       }
-      showConfetti();
-    } catch (err) {
-      showErrorSnackbar(err);
-      setSubmitting(false);
+      trackOnboardingOutcome(
+        "tutorial",
+        tutorialOutcome === "completed" ? "complete" : "skip",
+      );
+      navigate("/dashboard", { replace: true });
+    } catch (error) {
+      if (mountedRef.current) {
+        setFinishError(
+          error instanceof Error
+            ? error.message
+            : intl.formatMessage({
+                defaultMessage:
+                  "Could not finish setup right now. Please try again.",
+              }),
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setFinishing(false);
+      }
     }
   };
 
-  const handleContinue = async () => {
-    if (!isLastStep) {
-      trackButtonClick("onboarding_tutorial_continue");
-      setStepIndex(stepIndex + 1);
-      setDictationValue("");
-    } else {
-      trackButtonClick("onboarding_tutorial_finish");
-      await handleFinish();
-    }
-  };
+  const isListening = overlayPhase === "recording";
+  const isTranscribing = overlayPhase === "loading";
 
-  const handleSkip = async () => {
-    trackButtonClick("onboarding_tutorial_skip");
-    await handleFinish();
-  };
-
-  const step1Placeholder = intl.formatMessage({
-    defaultMessage: "Bagels are the breakfast of champions.",
-  });
-
-  const step2Placeholder = `Hey Bob,
-
-Great meeting you yesterday! Looking forward to next steps.
-
-Best,
-${userName}`;
+  const statusChip = dictationVerified ? (
+    <Chip
+      size="small"
+      color="success"
+      icon={<Check size={12} strokeWidth={2.2} />}
+      label={
+        <FormattedMessage
+          defaultMessage="Dictation verified ({count, plural, one {# word} other {# words}})"
+          values={{ count: verifiedWordCount }}
+        />
+      }
+    />
+  ) : isListening ? (
+    <Chip
+      size="small"
+      color="primary"
+      icon={<Mic size={12} strokeWidth={1.9} />}
+      label={<FormattedMessage defaultMessage="Listening" />}
+    />
+  ) : isTranscribing ? (
+    <Chip
+      size="small"
+      icon={<CircularProgress size={11} aria-hidden="true" />}
+      label={<FormattedMessage defaultMessage="Transcribing" />}
+    />
+  ) : lastOutcome?.status === "failed" ? (
+    <Chip
+      size="small"
+      color="error"
+      icon={<TriangleAlert size={12} strokeWidth={2} />}
+      label={<FormattedMessage defaultMessage="Dictation failed" />}
+    />
+  ) : lastOutcome?.status === "empty" ? (
+    <Chip
+      size="small"
+      color="warning"
+      label={<FormattedMessage defaultMessage="No speech detected" />}
+    />
+  ) : lastOutcome?.status === "cancelled" ? (
+    <Chip
+      size="small"
+      variant="outlined"
+      label={<FormattedMessage defaultMessage="Cancelled" />}
+    />
+  ) : (
+    <Chip
+      size="small"
+      variant="outlined"
+      label={<FormattedMessage defaultMessage="Ready to test" />}
+    />
+  );
 
   const form = (
     <OnboardingFormLayout
       back={<BackButton />}
       actions={
-        <TutorialActionButtons
-          isLastStep={isLastStep}
-          canContinue={canContinue}
-          submitting={submitting}
-          disabled={submissionFailed || initializing}
-          onSkip={() => void handleSkip()}
-          onContinue={() => void handleContinue()}
-        />
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Button
+            onClick={() => void completeOnboarding("skipped")}
+            disabled={finishing}
+            sx={{ color: "text.secondary" }}
+          >
+            <FormattedMessage defaultMessage="Skip tutorial" />
+          </Button>
+          <OnboardingContinueButton
+            onClick={() => void completeOnboarding("completed")}
+            disabled={finishing || !dictationVerified}
+            loading={finishing}
+            label={<FormattedMessage defaultMessage="Finish setup" />}
+          />
+        </Stack>
       }
     >
-      {stepIndex === 0 && (
-        <TutorialStepIntro
-          title={<FormattedMessage defaultMessage="Try out dictation" />}
-          description={
-            <FormattedMessage defaultMessage="Press and hold your hotkey, then start talking. When you release the key, your speech will be converted to text." />
+      <Stack spacing={2.25}>
+        <OnboardingFormHeader
+          title={<FormattedMessage defaultMessage="Try your first dictation" />}
+          subtitle={
+            <FormattedMessage
+              defaultMessage="Click in the practice field, hold {shortcut}, say a short sentence, then release."
+              values={{
+                shortcut: (
+                  <HotkeyBadge
+                    key="shortcut"
+                    keys={dictateCombo}
+                    appearance="classic"
+                    sx={{
+                      verticalAlign: "middle",
+                      ml: 0.25,
+                      mr: 0.1,
+                      mt: "-2px",
+                    }}
+                  />
+                ),
+              }}
+            />
           }
         />
-      )}
-      {stepIndex === 1 && (
-        <TutorialStepIntro
-          title={<FormattedMessage defaultMessage="Now try an email" />}
-          description={
-            <FormattedMessage defaultMessage="Dictate a short email. mausVoice works great for longer-form content like messages, notes, and documents." />
-          }
-        />
-      )}
+
+        {engineNotReady && (
+          <Alert
+            severity="warning"
+            sx={{ boxShadow: "none" }}
+            action={
+              <Button color="inherit" size="small" onClick={handleFixEngine}>
+                {effectiveMode === "local" ? (
+                  <FormattedMessage defaultMessage="Choose model" />
+                ) : (
+                  <FormattedMessage defaultMessage="Add key" />
+                )}
+              </Button>
+            }
+          >
+            {effectiveMode === "local" ? (
+              <FormattedMessage defaultMessage="No local model is downloaded yet. Download a model before testing dictation, or skip the tutorial for now." />
+            ) : (
+              <FormattedMessage defaultMessage="No transcription API key is connected yet. Connect a key before testing dictation, or skip the tutorial for now." />
+            )}
+          </Alert>
+        )}
+
+        {submitError && (
+          <Alert
+            severity="warning"
+            sx={{ boxShadow: "none" }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={retryingSubmit}
+                onClick={() => void runInitialSubmit()}
+              >
+                <FormattedMessage defaultMessage="Retry" />
+              </Button>
+            }
+          >
+            {submitError}
+          </Alert>
+        )}
+
+        {finishError && (
+          <Alert severity="error" sx={{ boxShadow: "none" }}>
+            {finishError}
+          </Alert>
+        )}
+
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          {dictationVerified ? (
+            <FormattedMessage defaultMessage="Your shortcut, microphone, and transcription path all worked together. Select Finish setup to open mausVoice." />
+          ) : (
+            <FormattedMessage defaultMessage="Only a real dictation marks this check complete. You can also skip this step and test later in any app." />
+          )}
+        </Typography>
+      </Stack>
     </OnboardingFormLayout>
   );
 
-  const fieldProps: Omit<TutorialFieldProps, "overlay"> = {
-    value: dictationValue,
-    submitting,
-    isFieldFocused,
-    placeholder: stepIndex === 0 ? step1Placeholder : step2Placeholder,
-    onChange: handleDictationChange,
-    onFocus: () => setIsFieldFocused(true),
-    onBlur: () => setIsFieldFocused(false),
-  };
-
-  const tooltips = (
-    <TutorialTooltips
-      isFieldFocused={isFieldFocused}
-      hasStartedDictating={hasStartedDictating}
-      primaryHotkey={primaryHotkey}
-    />
-  );
-
-  const stepContent =
-    stepIndex === 0 ? (
-      <NotesStep {...fieldProps} overlay={tooltips} />
-    ) : (
-      <EmailStep {...fieldProps} overlay={tooltips} />
-    );
-
-  const reduceMotion = useReducedMotion();
   const rightContent = (
-    <Stack sx={{ width: "100%", maxWidth: 400, alignItems: "stretch" }}>
-      {!initializing && (
-        <motion.div {...getTutorialRightPaneMotion(reduceMotion)}>
-          {submissionFailed ? (
-            <Stack spacing={2} sx={{ alignItems: "center", py: 2 }}>
-              <Typography variant="body1" sx={{ textAlign: "center" }}>
-                <FormattedMessage defaultMessage="Something went wrong." />
-              </Typography>
-              <Button
-                variant="contained"
-                onClick={retry}
-                startIcon={<Refresh />}
+    <Stack
+      spacing={2}
+      sx={{
+        bgcolor: "background.default",
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+        boxShadow: isDark
+          ? premiumSurface.dark.rest
+          : premiumSurface.light.rest,
+        borderRadius: 3,
+        p: { xs: 2.5, sm: 3 },
+        width: "100%",
+        maxWidth: 440,
+      }}
+    >
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+        }}
+      >
+        <Box
+          role="tablist"
+          aria-label={intl.formatMessage({
+            defaultMessage: "Practice format",
+          })}
+          sx={{
+            display: "inline-flex",
+            gap: 0.5,
+            p: 0.5,
+            borderRadius: 999,
+            bgcolor: "level2",
+          }}
+        >
+          {PRACTICE_TEMPLATES.map((key, index) => {
+            const active = template === key;
+            const Icon = key === "message" ? MessageSquare : Mail;
+            return (
+              <Box
+                component="button"
+                ref={(el: HTMLButtonElement | null) => {
+                  tabRefs.current[index] = el;
+                }}
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onClick={() => setTemplate(key)}
+                onKeyDown={(event) => handleTemplateKeyDown(event, index)}
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.75,
+                  px: 1.5,
+                  py: 0.5,
+                  border: 0,
+                  borderRadius: 999,
+                  font: "inherit",
+                  fontSize: "0.78rem",
+                  fontWeight: active ? 600 : 500,
+                  cursor: "pointer",
+                  bgcolor: active ? "background.paper" : "transparent",
+                  color: active ? "text.primary" : "text.secondary",
+                  transition: cssTransition("background-color"),
+                }}
               >
-                <FormattedMessage defaultMessage="Try again" />
-              </Button>
-            </Stack>
-          ) : (
-            stepContent
+                <Icon size={13} strokeWidth={1.9} aria-hidden="true" />
+                {key === "message" ? (
+                  <FormattedMessage defaultMessage="Message" />
+                ) : (
+                  <FormattedMessage defaultMessage="Email" />
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+        {statusChip}
+      </Stack>
+
+      <Box
+        sx={{
+          borderRadius: 2.5,
+          bgcolor: "level1",
+          border: isDark ? hairline.dark(0.07) : hairline.light(0.07),
+          p: 2,
+        }}
+      >
+        {template === "email" && (
+          <Stack
+            spacing={0.5}
+            sx={{
+              mb: 1.5,
+              pb: 1.25,
+              borderBottom: isDark ? hairline.dark(0.06) : hairline.light(0.06),
+            }}
+          >
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              <FormattedMessage defaultMessage="To: Team" />
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              <FormattedMessage defaultMessage="Subject: Quick update" />
+            </Typography>
+          </Stack>
+        )}
+
+        <TextField
+          inputRef={inputRef}
+          multiline
+          minRows={4}
+          fullWidth
+          variant="standard"
+          value={practiceText}
+          onChange={handlePracticeChange}
+          label={
+            template === "message"
+              ? intl.formatMessage({ defaultMessage: "Practice message" })
+              : intl.formatMessage({ defaultMessage: "Practice email" })
+          }
+          placeholder={intl.formatMessage(
+            {
+              defaultMessage:
+                'Click here, hold your shortcut, and say: "Hi, this is {name} testing mausVoice."',
+            },
+            {
+              name: userName || intl.formatMessage({ defaultMessage: "me" }),
+            },
           )}
-          {!submissionFailed && (
-            <TutorialStepper
-              stepIndex={stepIndex}
-              onSelect={(index) => {
-                if (index === stepIndex) {
-                  return;
-                }
-                setStepIndex(index);
-                setDictationValue("");
-                setHasStartedDictating(false);
-              }}
+          slotProps={{
+            input: { disableUnderline: true },
+            inputLabel: { shrink: true },
+          }}
+        />
+      </Box>
+
+      {typedWithoutDictation && !dictationVerified && (
+        <Alert severity="info" sx={{ boxShadow: "none" }}>
+          <FormattedMessage defaultMessage="Typed text does not verify dictation. Hold your shortcut and speak to complete this test." />
+        </Alert>
+      )}
+
+      {lastOutcome?.status === "empty" && (
+        <Alert
+          severity="warning"
+          sx={{ boxShadow: "none" }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              startIcon={<RefreshCw size={13} strokeWidth={1.9} />}
+              onClick={handleRetryPractice}
+            >
+              <FormattedMessage defaultMessage="Try again" />
+            </Button>
+          }
+        >
+          <FormattedMessage defaultMessage="Nothing was transcribed from that recording. Speak closer to the microphone and try again." />
+        </Alert>
+      )}
+
+      {lastOutcome?.status === "failed" && (
+        <Alert
+          severity="error"
+          sx={{ boxShadow: "none" }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              startIcon={<RefreshCw size={13} strokeWidth={1.9} />}
+              onClick={handleRetryPractice}
+            >
+              <FormattedMessage defaultMessage="Try again" />
+            </Button>
+          }
+        >
+          {lastOutcome.error ? (
+            <FormattedMessage
+              defaultMessage="Dictation failed: {error}"
+              values={{ error: lastOutcome.error }}
             />
+          ) : (
+            <FormattedMessage defaultMessage="Dictation failed. Check your model or API key and try again." />
           )}
-        </motion.div>
+        </Alert>
+      )}
+
+      {lastOutcome?.status === "cancelled" && (
+        <Alert
+          severity="info"
+          sx={{ boxShadow: "none" }}
+          action={
+            <Button color="inherit" size="small" onClick={handleRetryPractice}>
+              <FormattedMessage defaultMessage="Try again" />
+            </Button>
+          }
+        >
+          <FormattedMessage defaultMessage="Dictation was cancelled. Hold your shortcut when you are ready to try again." />
+        </Alert>
+      )}
+
+      {dictationVerified && (
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: "center", justifyContent: "space-between" }}
+        >
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{ alignItems: "center", color: "success.main" }}
+          >
+            <Check size={16} strokeWidth={2.2} aria-hidden="true" />
+            <Typography variant="caption" sx={{ fontWeight: 600 }}>
+              <FormattedMessage defaultMessage="Real dictation confirmed" />
+            </Typography>
+          </Stack>
+          <Button size="small" variant="text" onClick={handleRetryPractice}>
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
+        </Stack>
       )}
     </Stack>
   );
 
   return (
     <DualPaneLayout
-      flex={[2, 3]}
+      flex={[1, 1.15]}
       left={form}
       right={rightContent}
-      rightSx={{ bgcolor: "transparent" }}
+      rightSx={{ bgcolor: "level1" }}
+      stackBelowMd
     />
   );
 };

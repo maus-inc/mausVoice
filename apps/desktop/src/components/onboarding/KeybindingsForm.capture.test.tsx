@@ -44,6 +44,19 @@ vi.mock("./OnboardingCommon", () => ({
   BackButton: () => null,
   DualPaneLayout: ({ left, right }: { left: ReactNode; right: ReactNode }) =>
     createElement("div", null, left, right),
+  OnboardingFormHeader: ({
+    title,
+    subtitle,
+  }: {
+    title: ReactNode;
+    subtitle?: ReactNode;
+  }) =>
+    createElement(
+      "div",
+      null,
+      createElement("h1", null, title),
+      subtitle ? createElement("p", null, subtitle) : null,
+    ),
   OnboardingFormLayout: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
 }));
@@ -93,7 +106,7 @@ beforeEach(() => {
     root.render(
       createElement(
         ThemeProvider,
-        { theme: createTheme() },
+        { theme: createTheme({ cssVariables: true }) },
         createElement(KeybindingsForm),
       ),
     ),
@@ -462,7 +475,7 @@ it("serializes a new recording after the form remounts during a pending save", a
     root.render(
       createElement(
         ThemeProvider,
-        { theme: createTheme() },
+        { theme: createTheme({ cssVariables: true }) },
         createElement(KeybindingsForm),
       ),
     ),
@@ -544,7 +557,7 @@ it("orders onboarding and settings saves of the same shortcut", async () => {
     root.render(
       createElement(
         ThemeProvider,
-        { theme: createTheme() },
+        { theme: createTheme({ cssVariables: true }) },
         createElement(KeybindingsForm),
         createElement(HotkeySetting, {
           title: "Dictation",
@@ -591,7 +604,7 @@ it("does not roll back a later settings save of the same shortcut value", async 
       root.render(
         createElement(
           ThemeProvider,
-          { theme: createTheme() },
+          { theme: createTheme({ cssVariables: true }) },
           createElement(KeybindingsForm),
           createElement(HotkeySetting, {
             title: "Dictation",
@@ -642,7 +655,7 @@ it("rolls back to an intervening settings save if a later onboarding save fails"
       root.render(
         createElement(
           ThemeProvider,
-          { theme: createTheme() },
+          { theme: createTheme({ cssVariables: true }) },
           createElement(KeybindingsForm),
           createElement(HotkeySetting, {
             title: "Dictation",
@@ -702,7 +715,7 @@ it.each(["save", "delete"] as const)(
         root.render(
           createElement(
             ThemeProvider,
-            { theme: createTheme() },
+            { theme: createTheme({ cssVariables: true }) },
             createElement(HotkeySetting, {
               title: "Custom",
               description: "",

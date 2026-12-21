@@ -6,6 +6,7 @@ import {
   createOnboardingNameDraft,
   INITIAL_ONBOARDING_STATE,
   isOnboardingNameDraftOwnedByAuth,
+  type OnboardingDictationOutcome,
   OnboardingPageKey,
   OnboardingState,
   resolveOnboardingName,
@@ -49,9 +50,27 @@ import {
 } from "../utils/local-data-write-gate";
 import { VOICE_ACTIVATION_DEFAULT_PREFERENCES } from "../utils/voice-activation.utils";
 
-export const CURRENT_ONBOARDING_FLOW_VERSION = 3;
+export const CURRENT_ONBOARDING_FLOW_VERSION = 4;
 
-const postPermissionsPage = (): OnboardingPageKey =>
+let dictationOutcomeSeq = 0;
+
+export const recordOnboardingDictationOutcome = (
+  outcome: Omit<OnboardingDictationOutcome, "seq">,
+): void => {
+  dictationOutcomeSeq += 1;
+  const seq = dictationOutcomeSeq;
+  produceAppState((draft) => {
+    draft.onboarding.lastDictationOutcome = { seq, ...outcome };
+  });
+};
+
+export const clearOnboardingDictationOutcome = (): void => {
+  produceAppState((draft) => {
+    draft.onboarding.lastDictationOutcome = null;
+  });
+};
+
+export const postPermissionsPage = (): OnboardingPageKey =>
   isMacOS() ? "micPerms" : "keybindings";
 
 const stepEnteredAt = new Map<OnboardingPageKey, number>();
@@ -306,6 +325,24 @@ export const goToOnboardingPage = (
   }
 };
 
+export const goBackToOnboardingStep = (targetPage: OnboardingPageKey) => {
+  const state = getAppState();
+  const leaving = state.onboarding.currentPage;
+  if (leaving === targetPage) {
+    return;
+  }
+  const idx = state.onboarding.history.lastIndexOf(targetPage);
+  produceAppState((draft) => {
+    draft.onboarding.isResuming = false;
+    if (idx !== -1) {
+      draft.onboarding.history = draft.onboarding.history.slice(0, idx);
+    }
+    draft.onboarding.currentPage = targetPage;
+    draft.local.onboardingResumePage = targetPage;
+  });
+  recordStepOutcome(leaving, "back");
+};
+
 export const resetOnboarding = () => {
   produceAppState((draft) => {
     Object.assign(draft.onboarding, INITIAL_ONBOARDING_STATE);
@@ -500,31 +537,42 @@ export const submitOnboarding = async () => {
     }
     const currentState = getAppState();
     const userId = getMyEffectiveUserId(currentState);
+    const existingUser = getMyUser(currentState);
 
     const user: User = {
       id: userId,
-      createdAt: now,
+      createdAt: existingUser?.createdAt ?? now,
       updatedAt: now,
       name: trimmedName,
       title: getOptionalText(currentState.onboarding.title),
       company: getOptionalText(currentState.onboarding.company),
-      bio: null,
-      onboarded: false,
-      onboardedAt: null,
-      timezone: null,
-      preferredMicrophone: null,
-      preferredLanguage: detectLocale(),
-      wordsThisMonth: 0,
-      wordsThisMonthMonth: null,
-      wordsTotal: 0,
-      playInteractionChime: true,
-      hasFinishedTutorial: false,
+      bio: existingUser?.bio ?? null,
+      onboarded: existingUser?.onboarded ?? false,
+      onboardedAt: existingUser?.onboardedAt ?? null,
+      timezone: existingUser?.timezone ?? null,
+      preferredMicrophone: existingUser?.preferredMicrophone ?? null,
+      preferredLanguage: existingUser?.preferredLanguage ?? detectLocale(),
+      wordsThisMonth: existingUser?.wordsThisMonth ?? 0,
+      wordsThisMonthMonth: existingUser?.wordsThisMonthMonth ?? null,
+      wordsTotal: existingUser?.wordsTotal ?? 0,
+      playInteractionChime: existingUser?.playInteractionChime ?? true,
+      interactionFeedbackVolume: existingUser?.interactionFeedbackVolume,
+      hasFinishedTutorial: existingUser?.hasFinishedTutorial ?? false,
       hasMigratedPreferredMicrophone: true,
-      cohort: CURRENT_COHORT,
-      stylingMode: "manual",
-      activeToneIds: [POLISHED_TONE_ID, EMAIL_TONE_ID, VERBATIM_TONE_ID],
-      selectedToneId: POLISHED_TONE_ID,
-      referralSource: currentState.onboarding.referralSource || null,
+      cohort: existingUser?.cohort ?? CURRENT_COHORT,
+      stylingMode: existingUser?.stylingMode ?? "manual",
+      activeToneIds: existingUser?.activeToneIds ?? [
+        POLISHED_TONE_ID,
+        EMAIL_TONE_ID,
+        VERBATIM_TONE_ID,
+      ],
+      selectedToneId: existingUser?.selectedToneId ?? POLISHED_TONE_ID,
+      streak: existingUser?.streak,
+      streakRecordedAt: existingUser?.streakRecordedAt,
+      referralSource:
+        currentState.onboarding.referralSource ||
+        existingUser?.referralSource ||
+        null,
     };
 
     const preferences = createOnboardingPreferences(
@@ -591,7 +639,14 @@ export const submitOnboarding = async () => {
   }
 };
 
-export const finishOnboarding = async () => {
+export type FinishOnboardingOptions = {
+  tutorialOutcome?: "completed" | "skipped";
+};
+
+export const finishOnboarding = async (
+  options: FinishOnboardingOptions = {},
+) => {
+  const { tutorialOutcome = "completed" } = options;
   const state = getAppState();
   if (state.auth && !state.initialized) return null;
   const initiatingAuthSessionNonce = state.authSessionNonce;
@@ -628,7 +683,7 @@ export const finishOnboarding = async () => {
       updatedAt: now,
       onboarded: true,
       onboardedAt: now,
-      hasFinishedTutorial: true,
+      hasFinishedTutorial: tutorialOutcome === "completed",
     };
 
     const savedUser = await repo.setMyUser(updatedUser, lease);
@@ -637,6 +692,8 @@ export const finishOnboarding = async () => {
     }
     produceAppState((draft) => {
       setCurrentUser(draft, savedUser);
+      draft.onboarding.lastDictationOutcome = null;
+      draft.onboarding.dictationOverrideEnabled = false;
       draft.local.onboardingResumePage = null;
       draft.local.onboardingNameDraft = "";
       draft.local.onboardingNameDraftUserId = null;
@@ -644,7 +701,15 @@ export const finishOnboarding = async () => {
       draft.local.onboardingFlowVersion = CURRENT_ONBOARDING_FLOW_VERSION;
     }, lease);
 
-    await setAutoLaunchEnabled(true, lease);
+    try {
+      await setAutoLaunchEnabled(true, lease);
+    } catch (autoLaunchError) {
+      // Autostart is best-effort once onboarding completion is already saved.
+      console.warn(
+        "Could not enable launch at login after onboarding:",
+        autoLaunchError,
+      );
+    }
     if (getAppState().authSessionNonce !== initiatingAuthSessionNonce) {
       return null;
     }

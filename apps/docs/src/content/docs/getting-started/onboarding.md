@@ -5,24 +5,25 @@ sidebar:
   order: 6
 ---
 
-Onboarding establishes the permissions and processing path needed for a useful first recording. It is a guided setup, not a permanent lock-in: its choices can be revisited from **Settings**.
+Onboarding guides you from first launch to a verified first dictation. You can go backward using **Back** or by selecting any completed step in the progress bar, skip optional steps, resume interrupted setup, and revisit every choice later in **Settings**.
 
 ## What onboarding covers
 
-The current desktop build initializes a local personal profile automatically. It does not require or connect to a mausVoice cloud account. Some account-oriented screens and labels remain in the source tree for compatibility, but they are not an active authentication path.
+The desktop build initializes a local personal profile automatically. Legacy hosted login is retained in the tree but is not an active authentication path, and no mausVoice cloud account is required.
 
 The reachable first-run flow is:
 
-1. **Local profile.** Continue from the initialized personal profile into onboarding. No email address, password, or hosted account is required.
-2. **API credentials.** Add an optional Deepgram key for streaming transcription and/or a Groq key for transcription and AI post-processing. Either field can be skipped and configured later.
-3. **Profile.** Enter a display name and optional role/company details, followed by a referral-source question.
-4. **Permissions.** macOS receives dedicated Microphone and Accessibility screens. Other platforms proceed to the shortcut test and rely on their platform-specific input setup.
-5. **Shortcut test.** Confirm that the hold-to-dictate combination can be observed outside the main window.
-6. **Microphone test.** Select an input and check that a signal reaches the recorder.
-7. **Tutorial recording.** Practice the hold, speak, release cycle and observe the recording pill.
-
-Do not rush through a failed permission check. A shortcut can appear valid in the settings UI while the operating system still blocks global capture, and a listed microphone can be unavailable to the app because its privacy permission was denied. Local models that have not yet been downloaded are prepared later inside **AI transcription**.
+1. **Welcome.** Start setup from the local-first welcome screen. No email address, password, or hosted account is required.
+2. **Name.** Enter a first name and optional last name for your local profile. Both fields are editable with keyboard, mouse, or touch.
+3. **Processing.** Choose **On your device** (local models) or **Your own API key** (cloud providers) before entering any credentials.
+   - In local mode, mausVoice inspects your device hardware and recommends a fitting model with explicit download, pause, resume, cancel, delete, and retry controls. Nothing downloads in the background without your action.
+   - In API mode, existing saved keys are detected for reuse, and you can select any supported provider or open the quick Deepgram and Groq setup. Contextual disclosures note whether audio streams as you speak or uploads in chunks, and note when AI post-processing or Assistant Mode sends text to a cloud provider.
+4. **API keys (conditional).** Shown when you pick API mode without a usable saved key, or when you open the quick Deepgram and Groq setup. Deepgram provides live streaming transcription; Groq provides batch transcription, AI post-processing, and Assistant Mode. You can keep existing keys or skip straight to the next step without a confirmation prompt when no unsaved input is entered.
+5. **Permissions (macOS).** Dedicated **Microphone access** and **Accessibility** screens explain why each permission is needed, show the live grant state (including denied and restricted states), provide **Check again** and **Open System Settings** actions, and let you retry the keyboard listener if Accessibility is granted but global capture has not started. Windows and Linux proceed directly to the shortcut test because their permission models differ.
+6. **Shortcut test.** Confirm that the hold-to-dictate shortcut responds, or record a new combination. Displays listener health warnings and retry controls when global capture is unavailable or running in compatibility mode, and notes that system-reserved keys cannot be captured.
+7. **Microphone test.** Pick an input device and check that the waveform reacts to your voice. Shows signal detection, quiet-microphone hints, Bluetooth latency notes, missing-device warnings, and retry controls on capture errors.
+8. **Practice dictation.** Try a real dictation inside the Message or Email practice tab. Typing manually does not mark this step verified; only a real completed dictation satisfies the check. You receive explicit feedback for empty, failed, cancelled, or model-not-ready states, and can select **Skip tutorial** cleanly (recorded separately from completion).
 
 ## Changing a decision later
 
-Open **Settings** from the bottom of the left navigation. **Microphone**, **Hotkey shortcuts**, **AI transcription**, and **AI post processing** reopen the important choices individually. Local model downloads are managed inside **AI transcription** rather than through a separate installer.
+Open **Settings** from the bottom of the left navigation. **Microphone**, **Hotkey shortcuts**, **AI transcription**, and **AI post processing** reopen each choice individually. Local model downloads are managed inside **AI transcription**.

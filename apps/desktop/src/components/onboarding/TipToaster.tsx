@@ -155,6 +155,8 @@ const useVoiceTypingTipDockLeft = (
   return dockBottomLeft;
 };
 
+const EMPTY_DISMISSED_TIPS: string[] = [];
+
 /**
  * The floating tip stack: live onboarding tips and the sustained-typing voice
  * tip render here, bottom-right in the app's toast corner (shifting the voice
@@ -166,7 +168,9 @@ const useVoiceTypingTipDockLeft = (
 export const TipToaster = () => {
   const intl = useIntl();
   const { pathname } = useLocation();
-  const dismissed = useAppStore((s) => s.local.dismissedTipIds ?? []);
+  const dismissed = useAppStore(
+    (s) => s.local.dismissedTipIds ?? EMPTY_DISMISSED_TIPS,
+  );
   const voiceTypingTipPrompt = useAppStore((s) => s.voiceTypingTipPrompt);
 
   const tips = filterRouteOnboardingTips(pathname, dismissed);
