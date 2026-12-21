@@ -49,11 +49,6 @@ const finalizeCapturedTakeBody = () =>
     "const finalizeCapturedTake = useCallback(",
     "const runDictationTake = useCallback(",
   );
-const resolveFinalizationContextBody = () =>
-  bodyBetween(
-    "const resolveFinalizationContext =",
-    "const saveTakeStyleForApp =",
-  );
 const captureBody = () =>
   bodyBetween(
     "const captureStopRecordingInfo = useCallback(",
@@ -326,12 +321,10 @@ describe("detached finalize", () => {
     // on a stalled one holds the slot every later take's insert is queued
     // behind, so the wait is bounded and the take goes on without it.
     const body = finalizeCapturedTakeBody();
-    const contextResolver = resolveFinalizationContextBody();
-    expect(body).toContain("await resolveFinalizationContext(context)");
-    expect(contextResolver).toContain(
-      'withTimeout(context, STOP_CONTEXT_TIMEOUT_MS, "stop context")',
-    );
-    expect(contextResolver).toContain("continuing without focus context");
+    expect(body).toContain("await withTimeout(");
+    expect(body).toContain("STOP_CONTEXT_TIMEOUT_MS");
+    expect(body).toContain('"stop context"');
+    expect(body).toContain("continuing without focus context");
   });
 
   it("reads nothing from the recording surface after the handoff", () => {
